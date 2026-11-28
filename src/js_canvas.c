@@ -28,12 +28,15 @@ static cairo_surface_t *ns_ctx_drawimage_source(JSContext *ctx, JSValueConst src
 
 /* Cairo stores path points in 24.8 fixed point, so a point beyond about
  * 2^23 device pixels wraps around, and filling or clipping such a path
- * crashes inside Cairo. Page script can pass any coordinate, and the
- * current transform can scale a small one up, so every point that goes
- * into a path is held within 2^22 device pixels, far outside any canvas.
+ * crashes inside Cairo. The rasterizer also takes differences of two
+ * points in the same format, so an edge spanning 2^23 pixels fills the
+ * wrong side even when both ends fit. Page script can pass any
+ * coordinate, and the current transform can scale a small one up, so
+ * every point that goes into a path is held within 2^21 device pixels,
+ * far outside any canvas.
  * Points already in range, and non-finite ones, are passed on untouched,
  * so ordinary drawing is unchanged. */
-#define NS_CR_COORD_MAX 4194304.0
+#define NS_CR_COORD_MAX 2097152.0
 
 static void
 ns_cr_bound_point(cairo_t *cr, double *x, double *y)
