@@ -116,10 +116,13 @@ headless process with `iterationCount=1`: all 20 score, geomean **3.0**.
 The slowest are NewsSite-Next (0.74), NewsSite-Nuxt (0.81), Perf-Dashboard
 (1.27), Editor-TipTap (1.57) and TodoMVC-jQuery (1.87).
 
-JetStream (WebKit `main`), one test per fresh process: 64 of 83 tests
-score. The whole-suite page does not get past preloading (it stops at
-resource 508 of 677). The scores are those of an interpreter: richards 39,
-splay 44, Babylon 87, raytrace 17, typescript-octane 3.8.
+JetStream (WebKit `main`), one test per fresh process: 72 of 83 tests
+score. (The first count here was 64: the checkout had CRLF line endings,
+which fails the start-up workloads' own source check. Clone JetStream with
+`core.autocrlf=false` on Windows.) The whole-suite page does not get past
+preloading (it stops at resource 508 of 677). The scores are those of an
+interpreter: richards 39, splay 44, Babylon 87, raytrace 17,
+typescript-octane 3.8.
 
 Page loads, headless, private mode: google.com paints in 0.3 to 0.4 s;
 youtube.com in 2.1 to 2.9 s, of which 1.5 to 2.2 s is script.
@@ -187,9 +190,16 @@ What remains, largest first:
 - **Allocation churn in layout.** Each of those layouts allocates and frees
   the whole box tree, its attribute lists and font descriptions.
 - **Script speed.** JetStream and youtube.com are bound by the interpreter.
-- **JetStream coverage.** 19 tests fail or time out, most of them the
-  large WebAssembly and start-up workloads, and the whole-suite preload
-  stalls.
+- **JetStream coverage.** 11 tests fail, and the whole-suite preload
+  stalls. Nine are limits of the WebAssembly runtime:
+  Dart-flute-complex-wasm, Dart-flute-todomvc-wasm, j2cl-box2d-wasm and
+  Kotlin-compose-wasm need WasmGC; sqlite3-wasm puts a function of a second
+  instance into the first one's table, which `Table.set` refuses;
+  dotnet-interp-wasm and dotnet-aot-wasm stop at "unknown value type" when
+  the module loads; transformersjs-bert-wasm and transformersjs-whisper-wasm
+  stop at "failed to link import memory". The other two, cdjs and mandreel,
+  run one task for longer than the 60 s script budget
+  (`js_eval_budget_ms`), and ML passes close to it.
 
 ## Snapshot (release build, Windows 11, GTK 4.22, 2026-06-05)
 

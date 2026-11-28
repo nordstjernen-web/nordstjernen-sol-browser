@@ -3,6 +3,11 @@ Changelog:
 
 1.0.53-dev:
 ======
+* `URL.searchParams` no longer depends on the page's global
+  `URLSearchParams`. A script that replaced the global (JetStream's sqlite3
+  workload sets it to `Map`) got `undefined` or an object whose methods
+  threw "Illegal invocation". `URL` and `URLSearchParams` now keep the
+  constructors and prototypes each realm started with, in frames too.
 * New `--kiosk` option: the window opens chromeless, with no title bar, tab
   bar, toolbar, status text or window frame, showing only the page. Ported
   from eliot-akira's Weststar change (nordstjernen-web/weststar-sdl-browser#2).
