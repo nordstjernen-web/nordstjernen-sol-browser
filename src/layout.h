@@ -77,6 +77,7 @@ typedef enum ns_inline_attr_kind {
     NS_INLINE_EMPTY_ELEMENT,
     NS_INLINE_GENERATED,
     NS_INLINE_LETTER_SPACING,
+    NS_INLINE_PICKER_CELL,
 } ns_inline_attr_kind;
 
 typedef enum ns_field_text_map {
@@ -108,6 +109,7 @@ typedef struct ns_inline_attr {
     gsize value_skip;
     const char *family;
     const ns_node *dom;
+    int picker_code;
     const ns_style *style;
     const char *bg_image_src;
     void *bg_image;
@@ -301,6 +303,11 @@ gboolean ns_layout_frame_viewport(const ns_node *frame, double *w, double *h);
 
 void ns_layout_set_open_select(const ns_node *select);
 void ns_layout_set_datalist_open(gboolean open);
+#define NS_DATE_PICKER_PREVIOUS 1
+#define NS_DATE_PICKER_NEXT 2
+void ns_layout_set_date_picker(const ns_node *input, int year, int month);
+int ns_layout_date_picker_hit(const struct ns_box *root, double x, double y,
+                              const ns_node *input);
 char *ns_vertical_stack_text(const char *text);
 
 void ns_layout_collect_images(const ns_box *root, GPtrArray *out_boxes);

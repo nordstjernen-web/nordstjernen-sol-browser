@@ -119,6 +119,9 @@ struct ns_browser {
     const ns_node  *hover_node;
     const ns_node  *open_select;
     gboolean        datalist_suppressed;
+    const ns_node  *date_picker_input;
+    int             date_picker_year;
+    int             date_picker_month;
     const ns_node  *press_node;
     ns_node        *range_drag;
     char           *range_drag_start;
@@ -297,6 +300,9 @@ browser_relayout(ns_browser *b)
                            ns_node_is_tag(fn, NS_TAG_INPUT) &&
                            ns_element_get_attr(fn, "list") != NULL;
         ns_layout_set_datalist_open(dl_open);
+        if (b->date_picker_input != fn) b->date_picker_input = NULL;
+        ns_layout_set_date_picker(b->date_picker_input, b->date_picker_year,
+                                  b->date_picker_month);
     }
     gint64 relayout_t0 = g_get_monotonic_time();
     b->styles = ns_engine_relayout(b->doc, b->base_url, b->vw, b->vh,
@@ -4883,6 +4889,79 @@ browser_datalist_click(ns_browser *browser, const ns_node *node)
 }
 
 static gboolean
+browser_input_takes_date_picker(const ns_node *node)
+{
+    const char *type = node && ns_node_is_tag(node, NS_TAG_INPUT)
+        ? ns_element_get_attr(node, "type") : NULL;
+    return type && g_ascii_strcasecmp(type, "date") == 0 &&
+           !ns_element_effectively_disabled(node) &&
+           !ns_element_get_attr(node, "readonly");
+}
+
+static void
+browser_date_picker_open(ns_browser *browser, const ns_node *input)
+{
+    int year = 0, month = 0, day = 0;
+    const char *value = ns_input_used_value(input);
+    if (!value || sscanf(value, "%d-%d-%d", &year, &month, &day) != 3 ||
+        !g_date_valid_dmy((GDateDay)day, (GDateMonth)month, (GDateYear)year)) {
+        GDateTime *now = g_date_time_new_now_local();
+        year = g_date_time_get_year(now);
+        month = g_date_time_get_month(now);
+        g_date_time_unref(now);
+    }
+    browser->date_picker_input = input;
+    browser->date_picker_year = year;
+    browser->date_picker_month = month;
+}
+
+static void
+browser_date_picker_turn_page(ns_browser *browser, int months)
+{
+    int index = browser->date_picker_year * 12 + browser->date_picker_month -
+                1 + months;
+    if (index < 12 || index >= 10000 * 12) return;
+    browser->date_picker_year = index / 12;
+    browser->date_picker_month = index % 12 + 1;
+}
+
+static gboolean
+browser_date_picker_click(ns_browser *browser, const ns_node *node,
+                          int x, int y)
+{
+    if (!browser_input_takes_date_picker(node)) return FALSE;
+    int code = browser->date_picker_input == node && browser->layout
+        ? ns_layout_date_picker_hit(browser->layout, (double)x, (double)y, node)
+        : 0;
+    browser->dirty = TRUE;
+    if (code == 0) {
+        if (browser->date_picker_input == node)
+            browser->date_picker_input = NULL;
+        else
+            browser_date_picker_open(browser, node);
+        return FALSE;
+    }
+    if (code == NS_DATE_PICKER_PREVIOUS || code == NS_DATE_PICKER_NEXT) {
+        browser_date_picker_turn_page(browser,
+                                      code == NS_DATE_PICKER_NEXT ? 1 : -1);
+        return TRUE;
+    }
+    char iso[16];
+    g_snprintf(iso, sizeof iso, "%04d-%02d-%02d", code / 10000,
+               code / 100 % 100, code % 100);
+    ns_node *input = (ns_node *)node;
+    const char *current = ns_node_editable_value(input);
+    browser_input_replace(browser, input, 0, current ? strlen(current) : 0,
+                          iso, "insertReplacementText");
+    if (browser->js) {
+        ns_js_commit_change(browser->js, input);
+        ns_js_consume_mutated(browser->js);
+    }
+    browser->date_picker_input = NULL;
+    return TRUE;
+}
+
+static gboolean
 browser_dropdown_click(ns_browser *browser, const ns_node *node)
 {
     if (browser_datalist_click(browser, node)) return TRUE;
@@ -5095,7 +5174,9 @@ ns_browser_release_full(ns_browser *browser, int x, int y, int button,
     if (selected) prevented = TRUE;
 
     gboolean select_consumed =
-        !prevented && node && browser_dropdown_click(browser, node);
+        !prevented && node &&
+        (browser_date_picker_click(browser, node, x, y) ||
+         browser_dropdown_click(browser, node));
 
     if (!select_consumed) {
     const ns_node *focused_before = ns_js_focused_node(browser->js);
@@ -5574,7 +5655,12 @@ ns_browser_key_full(ns_browser *browser, int kind, const char *key,
             }
         } else if (!prevented && kind == 0) {
             const ns_node *f = ns_js_focused_node(browser->js);
-            if (f && ns_node_is_tag(f, NS_TAG_INPUT) &&
+            if (browser->date_picker_input && key &&
+                strcmp(key, "Escape") == 0) {
+                browser->date_picker_input = NULL;
+                browser->dirty = TRUE;
+                if (out_prevented) *out_prevented = 1;
+            } else if (f && ns_node_is_tag(f, NS_TAG_INPUT) &&
                 !browser->datalist_suppressed && key &&
                 strcmp(key, "Escape") == 0 &&
                 ns_element_get_attr(f, "list") != NULL) {
