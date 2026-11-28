@@ -13,9 +13,10 @@ Changelog:
   crashes the tab. Cairo keeps path points in fixed point and overflowed
   beyond about 8.4 million device pixels, so `fill()` or `clip()` of such a
   path, drawn directly, under a large `setTransform` or through `Path2D`,
-  crashed the renderer. Path points are now held within 4.2 million device
-  pixels; points inside that range are unchanged. The headless smoke test
-  draws these paths.
+  crashed the renderer. Path points are now held within 2.1 million device
+  pixels, where Cairo also fills such long edges on the right side; points
+  inside that range are unchanged. The headless smoke test draws these
+  paths and checks the pixels on both sides of the long edge.
 * Quirks mode: pages without a doctype get more of the layout old sites
   rely on. `html` and `body` fill the viewport when their height is auto,
   and a percentage height resolves through auto-height ancestors, so
