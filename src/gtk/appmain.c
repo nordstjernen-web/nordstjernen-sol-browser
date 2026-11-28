@@ -493,6 +493,7 @@ ns_print_version_or_help(int argc, char **argv)
             fputs("Usage: nordstjernen [OPTION...] [URL]\n"
                   "\n"
                   "  --private              open a private window\n"
+                  "  --kiosk                open a window with no browser controls\n"
                   "  --window-size=WxH      initial window size\n"
                   "  --proxy=URL            send traffic through this proxy\n"
                   "  --enable-webgpu        allow WebGPU even when Settings turns it off\n"
@@ -682,6 +683,8 @@ main(int argc, char **argv)
             gsk_renderer_override = argv[i] + 15;
         } else if (g_strcmp0(argv[i], "--private") == 0) {
             private_window = TRUE;
+        } else if (g_strcmp0(argv[i], "--kiosk") == 0) {
+            ns_procapp_set_chromeless(TRUE);
         } else if (g_strcmp0(argv[i], "--remote-control") == 0) {
             ns_remote_control_request();
         } else if (g_str_has_prefix(argv[i], "--window-size=")) {
