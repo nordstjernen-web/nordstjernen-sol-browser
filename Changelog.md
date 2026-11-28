@@ -3,6 +3,10 @@ Changelog:
 
 1.0.53-dev:
 ======
+* docs: the README is checked against the tree and shortened. The
+  dependency tables move to `docs/Dependencies.md`; the download table gains
+  the AppImage; the HTML conformance tally, the line counts and the
+  description of the local Safe Browsing list are corrected.
 * Packaging: the `.deb` no longer carries private copies of libavif and the
   AV1 libraries behind it (libaom, dav1d, rav1e, SVT-AV1, libyuv and
   others). They are ordinary dependencies again, so the distribution's

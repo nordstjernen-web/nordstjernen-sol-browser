@@ -24,6 +24,7 @@ focused on modern HTML, CSS and JavaScript standards.
 | Android 14 or later (arm64, x86_64) | [Google Play](https://play.google.com/store/apps/details?id=org.nordstjernen.WebBrowser) |
 | macOS (Apple Silicon) | notarised `.dmg` on [GitHub Releases](https://github.com/nordstjernen-web/nordstjernen-sol-browser/releases) |
 | Debian 13, Ubuntu 26.04, Fedora 45 | `.deb` and `.rpm` packages and a portable Linux `.zip` on [GitHub Releases](https://github.com/nordstjernen-web/nordstjernen-sol-browser/releases) |
+| Other Linux (x86_64, glibc) | `.AppImage` on [GitHub Releases](https://github.com/nordstjernen-web/nordstjernen-sol-browser/releases) |
 | npm (Linux, macOS, BSD, Windows) | [`nordstjernen-browser`](https://www.npmjs.com/package/nordstjernen-browser), see below |
 | Java/JVM | [`org.nordstjernen:nordstjernen-java`](https://github.com/nordstjernen-web/nordstjernen-sol-browser/packages) on GitHub Packages (Maven) |
 | Alpine (musl), Arch, FreeBSD, NetBSD | build from source — see [docs/](docs/README.md) |
@@ -61,7 +62,7 @@ deletes it again. See [pip/README.md](pip/README.md).
 **Standards.** Behaviour is measured against the spec text, section by
 section, not against another browser. The walk-through of the in-scope WHATWG
 HTML standard (§1–§16) in [docs/HTML-compatibility.md](docs/HTML-compatibility.md)
-records **141 spec rows fully implemented, 31 partial, 0 absent** (July 2026),
+records **143 spec rows fully implemented, 29 partial, 0 absent** (November 2026),
 besides a handful of non-goals by design: `embed`/`object` plugins,
 `frame`/`frameset`, `applet`/`marquee`, telemetry, and AI-style web APIs.
 The shared test suites, run locally:
@@ -85,8 +86,8 @@ are active. See
 [docs/security-model.md](docs/security-model.md); to report a vulnerability,
 see [SECURITY.md](SECURITY.md).
 
-**Minimalism.** The browser is about 296,000 lines of project C and headers
-(about 275,000 for the engine without the GTK shell), excluding vendored
+**Minimalism.** The browser is about 305,000 lines of project C and headers
+(about 284,000 for the engine without the GTK shell), excluding vendored
 libraries and generated assets — small enough for one person to read and
 audit end to end.
 [docs/Software-Architecture.md](docs/Software-Architecture.md) maps the whole
@@ -180,7 +181,7 @@ system.
   and `--private` windows leave no cookies, HTTP cache or IndexedDB data
   behind ([docs/privacy-policy.md](docs/privacy-policy.md)).
 - **UI** — tabs, bookmarks, history, downloads, find-in-page, zoom, full
-  screen, light/dark/system themes, `view-source:`, printing and saving as PDF
+  screen, a chromeless `--kiosk` window, light/dark/system themes, `view-source:`, printing and saving as PDF
   or PNG, Developer Tools (Console, Network, Performance, Layout and
   Elements), a Task Manager (`Shift+Esc`), recovery of open tabs after a
   crash, optional spell checking through Enchant, and a C embedding API
@@ -219,7 +220,8 @@ malware or unwanted software, checking every navigation and redirect.
 - **On by default.** Turn it off under Settings → Privacy → "Block dangerous
   sites". about:nordstjernen shows its status and list sizes.
 - **Builds without a key** (`NS_SAFE_BROWSING_API_KEY` at compile time) use
-  only the local blocklist, `~/.config/nordstjernen/safebrowsing.list`.
+  only the local blocklist: the list shipped with the browser plus your own
+  `~/.config/nordstjernen/safebrowsing.list`.
 
 ## Build
 
@@ -240,75 +242,16 @@ Windows, Fedora, openSUSE, Arch Linux and macOS instructions are in
 [docs/](docs/README.md); keyboard, mouse and touch controls are in
 [docs/Controls.md](docs/Controls.md).
 
+Nordstjernen is an independent engine with no upstream browser code. A
+build needs a C compiler, `rustc` 1.100 or newer, meson, GTK 4 and libcurl
+8.11 or newer, among others; [docs/Dependencies.md](docs/Dependencies.md)
+lists every vendored, downloaded, required and optional library with its
+minimum version and build switch.
+
 `meson install` also installs `open-browser-nordstjernen`, a link to
 `nordstjernen`. The `.deb` and `.rpm` packages register it with
 `update-alternatives`, and on Windows the installer and the MSIX package
 register it as a command alias. It replaces the old `internet-browser` name.
-
-## Dependencies
-
-Nordstjernen is an independent engine — no upstream browser code.
-
-The HTML5 parser (`src/html5_rs/`) and the WHATWG URL parser (`src/url_rs/`)
-are the project's own, in safe Rust with no crates, shared with Southstar.
-Building therefore needs `rustc` 1.100 or newer; meson compiles the crates
-with plain `rustc`, no Cargo.
-
-**Vendored in-tree**, with no submodules:
-[QuickJS](https://github.com/bellard/quickjs) (fork of
-Bellard's engine, no JIT), [pl_mpeg](https://github.com/phoboslab/pl_mpeg)
-(MPEG-1 video and MP2 audio), [minimp3](https://github.com/lieff/minimp3)
-(MP3) and web-text-lib (the Pango fork).
-
-**Downloaded by meson.** Unless they are installed, the first `meson setup`
-fetches pinned upstream releases through the wraps in `subprojects/` and
-checks their SHA-256; Wuffs and WAMR get their local patches from
-`subprojects/packagefiles/`. They are [Wuffs](https://github.com/google/wuffs)
-(memory-safe image decoding, always needed),
-[WAMR](https://github.com/bytecodealliance/wasm-micro-runtime) (the
-WebAssembly interpreter; `-Dwasm=disabled` drops it),
-[PDF.js](https://mozilla.github.io/pdf.js/) (`-Dpdfjs=disabled`),
-[wgpu-native](https://github.com/gfx-rs/wgpu-native) for WebGPU, linked
-statically (`-Dwebgpu=disabled`), and the header-only
-[SIMDe](https://github.com/simd-everywhere/simde) for WebAssembly SIMD
-(`-Dwasm_simd=disabled`). For a build without network, fetch the Wuffs,
-WAMR and PDF.js tarballs ahead of time with
-`scripts/fetch-wrap-sources.sh subprojects/packagecache`.
-
-**Required system libraries:**
-
-| Library | Min version | Role |
-|---------|-------------|------|
-| GTK 4 | **≥ 4.22.1 on Windows** (MSYS2 stock), ≥ 4.14 elsewhere (≥ 4.22 preferred) | UI toolkit, GSK renderer |
-| GLib / GModule, Pango, cairo, HarfBuzz, FriBidi, fontconfig | (ship with GTK; web-text-lib needs GLib ≥ 2.80, cairo ≥ 1.18, HarfBuzz ≥ 8.3, FriBidi ≥ 1.0.6, fontconfig ≥ 2.15) | core types, dynamic module loading, text shaping, 2D drawing |
-| libepoxy | — (with EGL on Linux) | OpenGL/ES function dispatch for WebGL |
-| glslang | — (desktop; `-Dglslang=disabled` drops WebGL) | validates every WebGL shader before it reaches the GPU driver |
-| libcurl | ≥ 8.11, built with the `ws`/`wss` protocols | HTTP/2 networking, HSTS, native WebSocket (cookies are handled by the browser, see `docs/cookies.md`) |
-| OpenSSL (libcrypto) | — | WebCrypto (`crypto.subtle`) |
-| uchardet | — | charset detection |
-| libpsl | — | public-suffix list for cookie scoping |
-| SQLite | — | IndexedDB persistent storage |
-| libwebp, libwebpdemux | — | extended (alpha and animated) WebP decoding |
-| zlib | — | `CompressionStream` / `DecompressionStream` |
-| FFmpeg libav\* | ≥ 6.0 (Linux, Windows; optional on macOS and the BSDs) | inline WebM/Ogg (VP9/VP8/Theora video, Opus/Vorbis audio) |
-| libseccomp | — (Linux only) | renderer syscall sandbox |
-| GStreamer | ≥ 1.20 (Linux; optional on the BSDs) | H.264/AAC, and VP9/AV1/HEVC in hardware through VA-API |
-
-**Optional libraries**, auto-detected or selected at build time:
-
-| Library | Build switch | Role |
-|---------|--------------|------|
-| SDL3 | `-Daudio` | audio output and microphone capture; without it the build is silent |
-| FFmpeg libav\* | `-Dlibav` (macOS and the BSDs) | inline WebM/Ogg where it is not required |
-| GStreamer | `-Dgstreamer` (the BSDs) | H.264/AAC where it is not required |
-| brotli | auto | `br` content encoding and WOFF2 fonts |
-| zstd | auto | `zstd` content encoding |
-| FreeType | auto | WOFF/WOFF2 unpacking |
-| libavif | `-Davif` | AVIF images |
-| libjxl | `-Djxl` | JPEG XL images |
-| Enchant | `-Denchant` | spell checking of editable text |
-| pdfjs-dist | `-Dpdfjs` (fetched by a meson wrap, installed to `share/nordstjernen/pdfjs`) | the PDF viewer |
-| wgpu-native | `-Dwebgpu` (the BSDs, musl, Windows on Arm) | WebGPU where wgpu-native publishes no release; not built for Android |
 
 ## License
 
@@ -348,4 +291,4 @@ Project home: <https://nordstjernen.org>
 
 ----
 
-Copyright 2026 Andreas Røsdal ·  
+Copyright 2026 Andreas Røsdal
