@@ -3,6 +3,13 @@ Changelog:
 
 1.0.53-dev:
 ======
+* Canvas: a path with points millions of pixels outside the canvas no longer
+  crashes the tab. Cairo keeps path points in fixed point and overflowed
+  beyond about 8.4 million device pixels, so `fill()` or `clip()` of such a
+  path, drawn directly, under a large `setTransform` or through `Path2D`,
+  crashed the renderer. Path points are now held within 4.2 million device
+  pixels; points inside that range are unchanged. The headless smoke test
+  draws these paths.
 * Tables: three faults in automatic table layout are fixed. Column widths
   now account for the slots a `rowspan` cell occupies in later rows; before,
   the cells of those rows were measured against the wrong columns. A cell

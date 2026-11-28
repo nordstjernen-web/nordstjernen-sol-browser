@@ -26,6 +26,80 @@ static cairo_surface_t *ns_ctx_drawimage_source(JSContext *ctx, JSValueConst src
                                                 int *out_w, int *out_h,
                                                 gboolean *origin_clean);
 
+/* Cairo stores path points in 24.8 fixed point, so a point beyond about
+ * 2^23 device pixels wraps around, and filling or clipping such a path
+ * crashes inside Cairo. Page script can pass any coordinate, and the
+ * current transform can scale a small one up, so every point that goes
+ * into a path is held within 2^22 device pixels, far outside any canvas.
+ * Points already in range, and non-finite ones, are passed on untouched,
+ * so ordinary drawing is unchanged. */
+#define NS_CR_COORD_MAX 4194304.0
+
+static void
+ns_cr_bound_point(cairo_t *cr, double *x, double *y)
+{
+    if (!isfinite(*x) || !isfinite(*y)) return;
+    double dx = *x, dy = *y;
+    cairo_user_to_device(cr, &dx, &dy);
+    if (fabs(dx) <= NS_CR_COORD_MAX && fabs(dy) <= NS_CR_COORD_MAX) return;
+    dx = fmax(-NS_CR_COORD_MAX, fmin(NS_CR_COORD_MAX, dx));
+    dy = fmax(-NS_CR_COORD_MAX, fmin(NS_CR_COORD_MAX, dy));
+    cairo_device_to_user(cr, &dx, &dy);
+    *x = dx;
+    *y = dy;
+}
+
+static void
+ns_cr_move_to(cairo_t *cr, double x, double y)
+{
+    ns_cr_bound_point(cr, &x, &y);
+    cairo_move_to(cr, x, y);
+}
+
+static void
+ns_cr_line_to(cairo_t *cr, double x, double y)
+{
+    ns_cr_bound_point(cr, &x, &y);
+    cairo_line_to(cr, x, y);
+}
+
+static void
+ns_cr_curve_to(cairo_t *cr, double x1, double y1, double x2, double y2,
+               double x3, double y3)
+{
+    ns_cr_bound_point(cr, &x1, &y1);
+    ns_cr_bound_point(cr, &x2, &y2);
+    ns_cr_bound_point(cr, &x3, &y3);
+    cairo_curve_to(cr, x1, y1, x2, y2, x3, y3);
+}
+
+/* cairo_append_path through the same bound: a copied path can land on a
+ * context with another transform (a Path2D drawn under a scale, addPath
+ * with a matrix, a shadow layer). */
+static void
+ns_cr_append_path(cairo_t *cr, const cairo_path_t *path)
+{
+    for (int i = 0; i < path->num_data; i += path->data[i].header.length) {
+        const cairo_path_data_t *d = &path->data[i];
+        switch (d->header.type) {
+        case CAIRO_PATH_MOVE_TO:
+            ns_cr_move_to(cr, d[1].point.x, d[1].point.y);
+            break;
+        case CAIRO_PATH_LINE_TO:
+            ns_cr_line_to(cr, d[1].point.x, d[1].point.y);
+            break;
+        case CAIRO_PATH_CURVE_TO:
+            ns_cr_curve_to(cr, d[1].point.x, d[1].point.y,
+                           d[2].point.x, d[2].point.y,
+                           d[3].point.x, d[3].point.y);
+            break;
+        case CAIRO_PATH_CLOSE_PATH:
+            cairo_close_path(cr);
+            break;
+        }
+    }
+}
+
 static JSClassID ns_path2d_class_id;
 
 static void
@@ -1366,7 +1440,7 @@ ns_paint_rect_keeping_path(cairo_t *cr, double x, double y, double w, double h,
     cairo_rectangle(cr, x, y, w, h);
     if (stroke) cairo_stroke(cr);
     else cairo_fill(cr);
-    cairo_append_path(cr, current);
+    ns_cr_append_path(cr, current);
     cairo_path_destroy(current);
 }
 
@@ -1466,7 +1540,7 @@ ns_ctx_moveTo(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *arg
     if (argc < 2) return JS_UNDEFINED;
     double x = ns_arg_d(ctx, argv[0]), y = ns_arg_d(ctx, argv[1]);
     ns_canvas_state *st = ns_ctx_state(ctx, this_val);
-    if (st) cairo_move_to(st->cr, x, y);
+    if (st) ns_cr_move_to(st->cr, x, y);
     return JS_UNDEFINED;
 }
 
@@ -1476,7 +1550,7 @@ ns_ctx_lineTo(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *arg
     if (argc < 2) return JS_UNDEFINED;
     double x = ns_arg_d(ctx, argv[0]), y = ns_arg_d(ctx, argv[1]);
     ns_canvas_state *st = ns_ctx_state(ctx, this_val);
-    if (st) cairo_line_to(st->cr, x, y);
+    if (st) ns_cr_line_to(st->cr, x, y);
     return JS_UNDEFINED;
 }
 
@@ -1525,7 +1599,7 @@ ns_replay_path2d(cairo_t *target, JSValueConst path_v)
     if (!p) return;
     cairo_path_t *cp = cairo_copy_path(p->cr);
     cairo_new_path(target);
-    cairo_append_path(target, cp);
+    ns_cr_append_path(target, cp);
     cairo_path_destroy(cp);
 }
 
@@ -1564,7 +1638,7 @@ ns_ctx_restore_path(cairo_t *cr, cairo_path_t *saved)
 {
     if (!saved) return;
     cairo_new_path(cr);
-    cairo_append_path(cr, saved);
+    ns_cr_append_path(cr, saved);
     cairo_path_destroy(saved);
 }
 
@@ -1574,7 +1648,7 @@ ns_draw_fillpath(cairo_t *cr, void *vud)
     ns_draw_path_ud *u = vud;
     if (cr != u->st->cr) {
         cairo_new_path(cr);
-        if (u->snapshot) cairo_append_path(cr, u->snapshot);
+        if (u->snapshot) ns_cr_append_path(cr, u->snapshot);
     }
     ns_ctx_set_fill_source_on(u->ctx, u->this_val, u->st, cr);
     cairo_set_fill_rule(cr, u->fill_rule);
@@ -1589,7 +1663,7 @@ ns_draw_strokepath(cairo_t *cr, void *vud)
     ns_draw_path_ud *u = vud;
     if (cr != u->st->cr) {
         cairo_new_path(cr);
-        if (u->snapshot) cairo_append_path(cr, u->snapshot);
+        if (u->snapshot) ns_cr_append_path(cr, u->snapshot);
         ns_ctx_copy_line_style(u->st->cr, cr);
     }
     ns_ctx_set_stroke_source_on(u->ctx, u->this_val, u->st, cr);
@@ -2057,12 +2131,12 @@ ns_ctx_paint_text(JSContext *ctx, JSValueConst this_val,
     if (stroke) {
         ns_ctx_set_stroke_source(ctx, this_val, st);
         cairo_set_line_width(st->cr, st->line_width);
-        cairo_move_to(st->cr, 0, 0);
+        ns_cr_move_to(st->cr, 0, 0);
         ns_pango_cairo_layout_path(st->cr, layout);
         cairo_stroke(st->cr);
     } else {
         ns_ctx_set_fill_source(ctx, this_val, st);
-        cairo_move_to(st->cr, 0, 0);
+        ns_cr_move_to(st->cr, 0, 0);
         ns_pango_cairo_show_layout(st->cr, layout);
     }
     cairo_restore(st->cr);
@@ -2138,9 +2212,9 @@ ns_ctx_quadraticCurveTo(JSContext *ctx, JSValueConst this_val,
     double x   = ns_arg_d(ctx, argv[2]), y   = ns_arg_d(ctx, argv[3]);
     double x0, y0;
     if (!cairo_has_current_point(st->cr))
-        cairo_move_to(st->cr, cpx, cpy);
+        ns_cr_move_to(st->cr, cpx, cpy);
     cairo_get_current_point(st->cr, &x0, &y0);
-    cairo_curve_to(st->cr,
+    ns_cr_curve_to(st->cr,
                    x0 + 2.0 / 3.0 * (cpx - x0), y0 + 2.0 / 3.0 * (cpy - y0),
                    x  + 2.0 / 3.0 * (cpx - x),  y  + 2.0 / 3.0 * (cpy - y),
                    x, y);
@@ -2156,7 +2230,7 @@ ns_ctx_bezierCurveTo(JSContext *ctx, JSValueConst this_val,
     double x2 = ns_arg_d(ctx, argv[2]), y2 = ns_arg_d(ctx, argv[3]);
     double x3 = ns_arg_d(ctx, argv[4]), y3 = ns_arg_d(ctx, argv[5]);
     ns_canvas_state *st = ns_ctx_state(ctx, this_val);
-    if (st) cairo_curve_to(st->cr, x1, y1, x2, y2, x3, y3);
+    if (st) ns_cr_curve_to(st->cr, x1, y1, x2, y2, x3, y3);
     return JS_UNDEFINED;
 }
 
@@ -2175,17 +2249,17 @@ ns_ctx_arcTo(JSContext *ctx, JSValueConst this_val,
                                    "arcTo radius must not be negative");
     double x0, y0;
     if (!cairo_has_current_point(st->cr))
-        cairo_move_to(st->cr, x1, y1);
+        ns_cr_move_to(st->cr, x1, y1);
     cairo_get_current_point(st->cr, &x0, &y0);
     double a1x = x0 - x1, a1y = y0 - y1;
     double a2x = x2 - x1, a2y = y2 - y1;
     double l1 = hypot(a1x, a1y), l2 = hypot(a2x, a2y);
-    if (l1 == 0 || l2 == 0 || r == 0) { cairo_line_to(st->cr, x1, y1); return JS_UNDEFINED; }
+    if (l1 == 0 || l2 == 0 || r == 0) { ns_cr_line_to(st->cr, x1, y1); return JS_UNDEFINED; }
     double u1x = a1x / l1, u1y = a1y / l1;
     double u2x = a2x / l2, u2y = a2y / l2;
     double cos_t = u1x * u2x + u1y * u2y;
     if (cos_t >= 1.0 || cos_t <= -1.0) {
-        cairo_line_to(st->cr, x1, y1);
+        ns_cr_line_to(st->cr, x1, y1);
         return JS_UNDEFINED;
     }
     double tan_half = sqrt((1 - cos_t) / (1 + cos_t));
@@ -2194,14 +2268,14 @@ ns_ctx_arcTo(JSContext *ctx, JSValueConst this_val,
     double t2x = x1 + u2x * dist, t2y = y1 + u2y * dist;
     double bisx = (u1x + u2x), bisy = (u1y + u2y);
     double blen = hypot(bisx, bisy);
-    if (blen == 0) { cairo_line_to(st->cr, t1x, t1y); return JS_UNDEFINED; }
+    if (blen == 0) { ns_cr_line_to(st->cr, t1x, t1y); return JS_UNDEFINED; }
     bisx /= blen; bisy /= blen;
     double cdist = sqrt(r * r + dist * dist);
     double cx = x1 + bisx * cdist, cy = y1 + bisy * cdist;
     double ang1 = atan2(t1y - cy, t1x - cx);
     double ang2 = atan2(t2y - cy, t2x - cx);
     double cross = u1x * u2y - u1y * u2x;
-    cairo_line_to(st->cr, t1x, t1y);
+    ns_cr_line_to(st->cr, t1x, t1y);
     if (cross < 0) cairo_arc_negative(st->cr, cx, cy, r, ang1, ang2);
     else           cairo_arc(st->cr, cx, cy, r, ang1, ang2);
     return JS_UNDEFINED;
@@ -2547,7 +2621,7 @@ ns_draw_image(cairo_t *cr, void *vud)
     else                     cairo_paint(cr);
     cairo_restore(cr);
     cairo_new_path(cr);
-    cairo_append_path(cr, current);
+    ns_cr_append_path(cr, current);
     cairo_path_destroy(current);
 }
 
@@ -2973,7 +3047,7 @@ ns_round_rect_corner(cairo_t *cr, double kx, double ky, double ex, double ey)
     const double kappa = 0.5522847498307936;
     double sx, sy;
     cairo_get_current_point(cr, &sx, &sy);
-    cairo_curve_to(cr, sx + kappa * (kx - sx), sy + kappa * (ky - sy),
+    ns_cr_curve_to(cr, sx + kappa * (kx - sx), sy + kappa * (ky - sy),
                    ex + kappa * (kx - ex), ey + kappa * (ky - ey), ex, ey);
 }
 
@@ -3024,17 +3098,17 @@ ns_round_rect_apply(JSContext *ctx, cairo_t *cr, int argc, JSValueConst *argv)
     }
     double sx = w < 0 ? -1.0 : 1.0, sy = h < 0 ? -1.0 : 1.0;
     cairo_new_sub_path(cr);
-    cairo_move_to(cr, x + sx * ul.x, y);
-    cairo_line_to(cr, x + w - sx * ur.x, y);
+    ns_cr_move_to(cr, x + sx * ul.x, y);
+    ns_cr_line_to(cr, x + w - sx * ur.x, y);
     ns_round_rect_corner(cr, x + w, y, x + w, y + sy * ur.y);
-    cairo_line_to(cr, x + w, y + h - sy * lr.y);
+    ns_cr_line_to(cr, x + w, y + h - sy * lr.y);
     ns_round_rect_corner(cr, x + w, y + h, x + w - sx * lr.x, y + h);
-    cairo_line_to(cr, x + sx * ll.x, y + h);
+    ns_cr_line_to(cr, x + sx * ll.x, y + h);
     ns_round_rect_corner(cr, x, y + h, x, y + h - sy * ll.y);
-    cairo_line_to(cr, x, y + sy * ul.y);
+    ns_cr_line_to(cr, x, y + sy * ul.y);
     ns_round_rect_corner(cr, x, y, x + sx * ul.x, y);
     cairo_close_path(cr);
-    cairo_move_to(cr, x, y);
+    ns_cr_move_to(cr, x, y);
     return JS_UNDEFINED;
 }
 
@@ -3163,7 +3237,7 @@ ns_path2d_moveTo(JSContext *ctx, JSValueConst this_val,
     JSValue err = ns_path2d_get_cr(ctx, this_val, &cr);
     if (JS_IsException(err)) return err;
     if (argc < 2) return JS_UNDEFINED;
-    cairo_move_to(cr, ns_arg_d(ctx, argv[0]), ns_arg_d(ctx, argv[1]));
+    ns_cr_move_to(cr, ns_arg_d(ctx, argv[0]), ns_arg_d(ctx, argv[1]));
     return JS_UNDEFINED;
 }
 
@@ -3176,8 +3250,8 @@ ns_path2d_lineTo(JSContext *ctx, JSValueConst this_val,
     if (JS_IsException(err)) return err;
     if (argc < 2) return JS_UNDEFINED;
     if (!cairo_has_current_point(cr))
-        cairo_move_to(cr, ns_arg_d(ctx, argv[0]), ns_arg_d(ctx, argv[1]));
-    cairo_line_to(cr, ns_arg_d(ctx, argv[0]), ns_arg_d(ctx, argv[1]));
+        ns_cr_move_to(cr, ns_arg_d(ctx, argv[0]), ns_arg_d(ctx, argv[1]));
+    ns_cr_line_to(cr, ns_arg_d(ctx, argv[0]), ns_arg_d(ctx, argv[1]));
     return JS_UNDEFINED;
 }
 
@@ -3201,7 +3275,7 @@ ns_path2d_bezierCurveTo(JSContext *ctx, JSValueConst this_val,
     JSValue err = ns_path2d_get_cr(ctx, this_val, &cr);
     if (JS_IsException(err)) return err;
     if (argc < 6) return JS_UNDEFINED;
-    cairo_curve_to(cr,
+    ns_cr_curve_to(cr,
         ns_arg_d(ctx, argv[0]), ns_arg_d(ctx, argv[1]),
         ns_arg_d(ctx, argv[2]), ns_arg_d(ctx, argv[3]),
         ns_arg_d(ctx, argv[4]), ns_arg_d(ctx, argv[5]));
@@ -3219,9 +3293,9 @@ ns_path2d_quadraticCurveTo(JSContext *ctx, JSValueConst this_val,
     double cpx = ns_arg_d(ctx, argv[0]), cpy = ns_arg_d(ctx, argv[1]);
     double x   = ns_arg_d(ctx, argv[2]), y   = ns_arg_d(ctx, argv[3]);
     double x0, y0;
-    if (!cairo_has_current_point(cr)) cairo_move_to(cr, cpx, cpy);
+    if (!cairo_has_current_point(cr)) ns_cr_move_to(cr, cpx, cpy);
     cairo_get_current_point(cr, &x0, &y0);
-    cairo_curve_to(cr,
+    ns_cr_curve_to(cr,
                    x0 + 2.0 / 3.0 * (cpx - x0), y0 + 2.0 / 3.0 * (cpy - y0),
                    x  + 2.0 / 3.0 * (cpx - x),  y  + 2.0 / 3.0 * (cpy - y),
                    x, y);
@@ -3258,31 +3332,31 @@ ns_path2d_arcTo(JSContext *ctx, JSValueConst this_val,
     double x1 = ns_arg_d(ctx, argv[0]), y1 = ns_arg_d(ctx, argv[1]);
     double x2 = ns_arg_d(ctx, argv[2]), y2 = ns_arg_d(ctx, argv[3]);
     double r  = ns_arg_d(ctx, argv[4]);
-    if (!cairo_has_current_point(cr)) cairo_move_to(cr, x1, y1);
+    if (!cairo_has_current_point(cr)) ns_cr_move_to(cr, x1, y1);
     double x0, y0;
     cairo_get_current_point(cr, &x0, &y0);
     double a1x = x0 - x1, a1y = y0 - y1;
     double a2x = x2 - x1, a2y = y2 - y1;
     double l1 = hypot(a1x, a1y), l2 = hypot(a2x, a2y);
-    if (l1 == 0 || l2 == 0 || r == 0) { cairo_line_to(cr, x1, y1); return JS_UNDEFINED; }
+    if (l1 == 0 || l2 == 0 || r == 0) { ns_cr_line_to(cr, x1, y1); return JS_UNDEFINED; }
     double u1x = a1x / l1, u1y = a1y / l1;
     double u2x = a2x / l2, u2y = a2y / l2;
     double cos_t = u1x * u2x + u1y * u2y;
-    if (cos_t >= 1.0 || cos_t <= -1.0) { cairo_line_to(cr, x1, y1); return JS_UNDEFINED; }
+    if (cos_t >= 1.0 || cos_t <= -1.0) { ns_cr_line_to(cr, x1, y1); return JS_UNDEFINED; }
     double tan_half = sqrt((1 - cos_t) / (1 + cos_t));
     double dist = r / tan_half;
     double t1x = x1 + u1x * dist, t1y = y1 + u1y * dist;
     double t2x = x1 + u2x * dist, t2y = y1 + u2y * dist;
     double bisx = (u1x + u2x), bisy = (u1y + u2y);
     double blen = hypot(bisx, bisy);
-    if (blen == 0) { cairo_line_to(cr, t1x, t1y); return JS_UNDEFINED; }
+    if (blen == 0) { ns_cr_line_to(cr, t1x, t1y); return JS_UNDEFINED; }
     bisx /= blen; bisy /= blen;
     double cdist = sqrt(r * r + dist * dist);
     double cx = x1 + bisx * cdist, cy = y1 + bisy * cdist;
     double ang1 = atan2(t1y - cy, t1x - cx);
     double ang2 = atan2(t2y - cy, t2x - cx);
     double cross = u1x * u2y - u1y * u2x;
-    cairo_line_to(cr, t1x, t1y);
+    ns_cr_line_to(cr, t1x, t1y);
     if (cross < 0) cairo_arc_negative(cr, cx, cy, r, ang1, ang2);
     else           cairo_arc(cr, cx, cy, r, ang1, ang2);
     (void)t2x; (void)t2y;
@@ -3364,7 +3438,7 @@ ns_path2d_addPath(JSContext *ctx, JSValueConst this_val,
         cairo_matrix_init(&m, a, b, c, d, e, f);
         cairo_transform(cr, &m);
     }
-    cairo_append_path(cr, cp);
+    ns_cr_append_path(cr, cp);
     cairo_path_destroy(cp);
     cairo_restore(cr);
     return JS_UNDEFINED;
@@ -3395,7 +3469,7 @@ ns_path2d_arc_svg(cairo_t *cr, double x1, double y1,
                   gboolean large_arc, gboolean sweep,
                   double x2, double y2)
 {
-    if (rx == 0 || ry == 0) { cairo_line_to(cr, x2, y2); return; }
+    if (rx == 0 || ry == 0) { ns_cr_line_to(cr, x2, y2); return; }
     rx = fabs(rx); ry = fabs(ry);
     double phi = phi_deg * G_PI / 180.0;
     double cos_phi = cos(phi), sin_phi = sin(phi);
@@ -3465,25 +3539,25 @@ ns_path2d_parse_svg(cairo_t *cr, const char *d)
         case 'M': case 'm':
             if (!ns_svg_read_number(&p, &x) || !ns_svg_read_number(&p, &y)) return;
             if (rel) { x += cx; y += cy; }
-            cairo_move_to(cr, x, y);
+            ns_cr_move_to(cr, x, y);
             cx = x; cy = y; sx = x; sy = y;
             break;
         case 'L': case 'l':
             if (!ns_svg_read_number(&p, &x) || !ns_svg_read_number(&p, &y)) return;
             if (rel) { x += cx; y += cy; }
-            cairo_line_to(cr, x, y);
+            ns_cr_line_to(cr, x, y);
             cx = x; cy = y;
             break;
         case 'H': case 'h':
             if (!ns_svg_read_number(&p, &x)) return;
             if (rel) x += cx;
-            cairo_line_to(cr, x, cy);
+            ns_cr_line_to(cr, x, cy);
             cx = x;
             break;
         case 'V': case 'v':
             if (!ns_svg_read_number(&p, &y)) return;
             if (rel) y += cy;
-            cairo_line_to(cr, cx, y);
+            ns_cr_line_to(cr, cx, y);
             cy = y;
             break;
         case 'Z': case 'z':
@@ -3495,7 +3569,7 @@ ns_path2d_parse_svg(cairo_t *cr, const char *d)
                 !ns_svg_read_number(&p, &x2) || !ns_svg_read_number(&p, &y2) ||
                 !ns_svg_read_number(&p, &x)  || !ns_svg_read_number(&p, &y)) return;
             if (rel) { x1 += cx; y1 += cy; x2 += cx; y2 += cy; x += cx; y += cy; }
-            cairo_curve_to(cr, x1, y1, x2, y2, x, y);
+            ns_cr_curve_to(cr, x1, y1, x2, y2, x, y);
             last_cx = x2; last_cy = y2;
             cx = x; cy = y;
             break;
@@ -3507,7 +3581,7 @@ ns_path2d_parse_svg(cairo_t *cr, const char *d)
                 prev_cmd == 'S' || prev_cmd == 's') {
                 x1 = 2 * cx - last_cx; y1 = 2 * cy - last_cy;
             } else { x1 = cx; y1 = cy; }
-            cairo_curve_to(cr, x1, y1, x2, y2, x, y);
+            ns_cr_curve_to(cr, x1, y1, x2, y2, x, y);
             last_cx = x2; last_cy = y2;
             cx = x; cy = y;
             break;
@@ -3515,7 +3589,7 @@ ns_path2d_parse_svg(cairo_t *cr, const char *d)
             if (!ns_svg_read_number(&p, &x1) || !ns_svg_read_number(&p, &y1) ||
                 !ns_svg_read_number(&p, &x)  || !ns_svg_read_number(&p, &y)) return;
             if (rel) { x1 += cx; y1 += cy; x += cx; y += cy; }
-            cairo_curve_to(cr,
+            ns_cr_curve_to(cr,
                 cx + 2.0 / 3.0 * (x1 - cx), cy + 2.0 / 3.0 * (y1 - cy),
                 x  + 2.0 / 3.0 * (x1 - x),  y  + 2.0 / 3.0 * (y1 - y),
                 x, y);
@@ -3529,7 +3603,7 @@ ns_path2d_parse_svg(cairo_t *cr, const char *d)
                 prev_cmd == 'T' || prev_cmd == 't') {
                 x1 = 2 * cx - last_qx; y1 = 2 * cy - last_qy;
             } else { x1 = cx; y1 = cy; }
-            cairo_curve_to(cr,
+            ns_cr_curve_to(cr,
                 cx + 2.0 / 3.0 * (x1 - cx), cy + 2.0 / 3.0 * (y1 - cy),
                 x  + 2.0 / 3.0 * (x1 - x),  y  + 2.0 / 3.0 * (y1 - y),
                 x, y);
@@ -3571,7 +3645,7 @@ ns_path2d_ctor(JSContext *ctx, JSValueConst this_val,
         ns_path2d *src = JS_GetOpaque(argv[0], ns_path2d_class_id);
         if (src) {
             cairo_path_t *cp = cairo_copy_path(src->cr);
-            cairo_append_path(p->cr, cp);
+            ns_cr_append_path(p->cr, cp);
             cairo_path_destroy(cp);
         }
     } else if (argc >= 1 && JS_IsString(argv[0])) {
