@@ -4715,7 +4715,7 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
                             g_ascii_strcasecmp(type, "time") == 0 ||
                             g_ascii_strcasecmp(type, "month") == 0 ||
                             g_ascii_strcasecmp(type, "week") == 0)) {
-            const char *v = ns_element_get_attr(n, "value");
+            const char *v = ns_input_used_value(n);
             gsize start = ctx->out->len;
             g_string_append(ctx->out, "\xc2\xa0");
             if (v && *v) g_string_append(ctx->out, v);

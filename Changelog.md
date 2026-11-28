@@ -3,6 +3,9 @@ Changelog:
 
 1.0.53-dev:
 ======
+* Forms: date, time, month, week and datetime-local inputs show their current
+  value. They painted the `value` attribute, so a value set by script was
+  not shown and a field without the attribute stayed at `____-__-__`.
 * docs: the README is checked against the tree and shortened. The
   dependency tables move to `docs/Dependencies.md`; the download table gains
   the AppImage; the HTML conformance tally, the line counts and the
