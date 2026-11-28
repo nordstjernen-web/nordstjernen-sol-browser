@@ -3,6 +3,13 @@ Changelog:
 
 1.0.53-dev:
 ======
+* Packaging: the `INSTALL.md` in the Linux zip is corrected. Its install
+  step keeps the whole folder together (renderer, audio helper, WebGPU
+  library and `share/`) instead of copying only the main binary; the
+  requirements list GStreamer and SDL 3; it points at the released AppImage
+  instead of calling one future work; a glibc build no longer shows an
+  Alpine command; and WebGPU is described as on by default. The zip now
+  also carries the Safe Browsing fallback list.
 * `URL.searchParams` no longer depends on the page's global
   `URLSearchParams`. A script that replaced the global (JetStream's sqlite3
   workload sets it to `Map`) got `undefined` or an object whose methods
