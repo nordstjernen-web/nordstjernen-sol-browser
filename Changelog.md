@@ -3,6 +3,13 @@ Changelog:
 
 1.0.53-dev:
 ======
+* Canvas: a path with points millions of pixels outside the canvas no longer
+  crashes the tab. Cairo keeps path points in fixed point and overflowed
+  beyond about 8.4 million device pixels, so `fill()` or `clip()` of such a
+  path, drawn directly, under a large `setTransform` or through `Path2D`,
+  crashed the renderer. Path points are now held within 4.2 million device
+  pixels; points inside that range are unchanged. The headless smoke test
+  draws these paths.
 * Quirks mode: pages without a doctype get more of the layout old sites
   rely on. `html` and `body` fill the viewport when their height is auto,
   and a percentage height resolves through auto-height ancestors, so
