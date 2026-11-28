@@ -1,0 +1,68 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Canvas huge coordinates</title>
+</head>
+<body>
+<canvas id="c" width="300" height="150"></canvas>
+<div id="out">FAIL</div>
+<script>
+// Path points beyond 2^23 device pixels overflow Cairo's fixed point and
+// used to crash the renderer in fill or clip. Each case must draw and
+// return; the page then reports PASS.
+var ctx = document.getElementById('c').getContext('2d');
+var v = 1e7;
+
+function tri(c) {
+  c.moveTo(-v, 0);
+  c.lineTo(v, 100);
+  c.lineTo(0, 100);
+  c.closePath();
+}
+
+function paths(transform) {
+  ctx.save();
+  if (transform) ctx.setTransform(1e5, 0, 0, 1e5, 0, 0);
+  var s = transform ? 1e-5 : 1;
+
+  ctx.beginPath(); ctx.moveTo(-v * s, 0); ctx.lineTo(v * s, 100 * s);
+  ctx.lineTo(0, 100 * s); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(-v * s, 0); ctx.lineTo(v * s, 100 * s);
+  ctx.lineTo(0, 100 * s); ctx.closePath(); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(0, 0);
+  ctx.bezierCurveTo(v * s, -v * s, -v * s, v * s, 300 * s, 150 * s);
+  ctx.quadraticCurveTo(-v * s, v * s, 0, 150 * s); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(0, 0); ctx.arcTo(v * s, 0, v * s, v * s, 10 * s);
+  ctx.lineTo(0, 100 * s); ctx.fill();
+
+  ctx.save();
+  ctx.beginPath(); ctx.moveTo(-v * s, 0); ctx.lineTo(v * s, 100 * s);
+  ctx.lineTo(0, 100 * s); ctx.clip();
+  ctx.fillRect(0, 0, 300 * s, 150 * s);
+  ctx.restore();
+
+  // Path2D built at canvas scale, replayed under the transform.
+  var p = new Path2D();
+  tri(p);
+  ctx.fill(p); ctx.stroke(p);
+  var q = new Path2D('M -10000000 0 L 10000000 100 L 0 100 Z');
+  ctx.fill(q);
+  var r = new Path2D();
+  r.addPath(q, { a: 1e5, b: 0, c: 0, d: 1e5, e: 0, f: 0 });
+  ctx.fill(r);
+  ctx.save(); ctx.clip(p); ctx.fillRect(0, 0, 300 * s, 150 * s); ctx.restore();
+  ctx.restore();
+}
+
+paths(false);
+paths(true);
+// Ordinary drawing still lands where it should.
+ctx.fillStyle = '#0a0';
+ctx.fillRect(10, 10, 20, 20);
+var px = ctx.getImageData(20, 20, 1, 1).data;
+document.getElementById('out').textContent =
+  px[1] === 170 && px[3] === 255 ? 'PASS' : 'FAIL pixel ' + px.join(',');
+</script>
+</body>
+</html>

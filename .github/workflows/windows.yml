@@ -179,6 +179,17 @@ jobs:
           NS_ALLOW_ROOT: '1'
         run: python3 scripts/pdf-smoke.py ./builddir/src/gtk/nordstjernen.exe
 
+      # Canvas paths far outside Cairo's fixed-point range used to crash in
+      # cairo_fill; the page prints PASS once every case has drawn.
+      - name: Headless canvas smoke (huge path coordinates)
+        if: hashFiles('builddir/src/gtk/nordstjernen.exe') != ''
+        env:
+          NS_ALLOW_ROOT: '1'
+        run: |
+          set -o pipefail
+          ./builddir/src/gtk/nordstjernen.exe --headless --dump=text --settle-ms=300 data/fixtures/canvas-huge-coords.html | tee canvas.txt
+          grep -q PASS canvas.txt
+
       - name: Upload build log
         if: always() && hashFiles('build.log') != ''
         continue-on-error: true
