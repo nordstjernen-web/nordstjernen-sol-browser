@@ -1,7 +1,7 @@
 Changelog:
 ==Significant changes in each release:
 
-1.0.52-dev:
+1.0.52:
 ======
 * Build: the browser shell links the thread library explicitly. The FreeBSD
   build failed at link time with an undefined `pthread_create` from the

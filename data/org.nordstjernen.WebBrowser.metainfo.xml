@@ -60,6 +60,18 @@
   </branding>
 
   <releases>
+    <release version="1.0.52" date="2026-11-28">
+      <description>
+        <p>Security, media, layout and performance release.</p>
+        <ul>
+          <li>Security fixes for cross-origin frames: reading a framed document, realms of removed frames, window proxies and external SVG references.</li>
+          <li>Video sound and picture stay in step, playback continues while the window is hidden, and AAC audio plays correctly on Linux.</li>
+          <li>Layout fixes for generated content and counters, positioned boxes, auto-sized iframes and table cells.</li>
+          <li>Speedometer 3.1 runs faster, and stylesheets pick their character encoding more reliably.</li>
+          <li>QuickJS and minimp3 move to newer upstream versions.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.51" date="2026-11-23">
       <description>
         <p>CSS, layout, WebAssembly and security release.</p>
