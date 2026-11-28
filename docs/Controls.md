@@ -86,6 +86,10 @@ marked with a distinct icon in the tab bar. Launching with `--private`
 opens the first tab this way. (Private tabs require the default
 multi-process mode; the entry is disabled under `--single-process`.)
 
+Clicking a date field opens a calendar under it: the arrows change the
+month, a click on a day fills the field, and `Escape` or another click on
+the field closes it. The date can still be typed as `YYYY-MM-DD`.
+
 Launching with `--kiosk` opens a chromeless window: no title bar, tab bar,
 toolbar, status text or window frame, only the page. It combines with
 `--window-size=WxH` and `--private`. Keyboard shortcuts still work, so

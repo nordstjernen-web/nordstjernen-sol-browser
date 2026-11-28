@@ -3,6 +3,12 @@ Changelog:
 
 1.0.53-dev:
 ======
+* Forms: a date field has a calendar. Clicking `<input type=date>` opens a
+  month grid under the field, in the system language and starting on
+  Monday; the arrows change the month, a click on a day sets the value
+  and fires `input` and `change`, and `Escape` or a second click on the
+  field closes it. Typing the date still works. Time, month, week and
+  datetime-local fields have no picker yet.
 * Quirks mode: pages without a doctype get more of the layout old sites
   rely on. `html` and `body` fill the viewport when their height is auto,
   and a percentage height resolves through auto-height ancestors, so

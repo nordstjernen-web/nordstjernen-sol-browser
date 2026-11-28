@@ -1837,6 +1837,18 @@ ns_layout_set_datalist_open(gboolean open)
     g_datalist_open_for_layout = open;
 }
 
+static const ns_node *g_date_picker_input_for_layout;
+static int g_date_picker_year_for_layout;
+static int g_date_picker_month_for_layout;
+
+void
+ns_layout_set_date_picker(const ns_node *input, int year, int month)
+{
+    g_date_picker_input_for_layout = input;
+    g_date_picker_year_for_layout = year;
+    g_date_picker_month_for_layout = month;
+}
+
 char *
 ns_vertical_stack_text(const char *text)
 {
@@ -4314,6 +4326,96 @@ emit_datalist_suggestions(collector_ctx *ctx, const ns_node *input)
     g_free(needle);
 }
 
+static void
+emit_date_picker_cell(collector_ctx *ctx, const ns_node *input,
+                      const char *label, int code)
+{
+    (void)input;
+    gsize start = ctx->out->len;
+    g_string_append(ctx->out, "\xc2\xa0");
+    g_string_append(ctx->out, label);
+    g_string_append(ctx->out, "\xc2\xa0");
+    ns_inline_attr cell = {
+        .kind = NS_INLINE_PICKER_CELL, .start = start,
+        .len = ctx->out->len - start, .picker_code = code,
+    };
+    g_array_append_val(ctx->attrs, cell);
+}
+
+static void
+emit_date_picker_tint(collector_ctx *ctx, ns_inline_attr_kind kind,
+                      gsize start, guint8 r, guint8 g, guint8 b)
+{
+    ns_inline_attr a = {
+        .kind = kind, .start = start, .len = ctx->out->len - start,
+        .r = r, .g = g, .b = b, .a = 255,
+    };
+    g_array_append_val(ctx->attrs, a);
+}
+
+static void
+emit_date_picker(collector_ctx *ctx, const ns_node *input)
+{
+    int year = g_date_picker_year_for_layout;
+    int month = g_date_picker_month_for_layout;
+    if (!g_date_valid_dmy(1, (GDateMonth)month, (GDateYear)year)) return;
+    GDate day;
+    g_date_set_dmy(&day, 1, (GDateMonth)month, (GDateYear)year);
+    g_date_subtract_days(&day, (guint)g_date_get_weekday(&day) - 1);
+
+    g_string_append(ctx->out, "\xe2\x80\xa8");
+    emit_date_picker_cell(ctx, input, "\xe2\x97\x80", NS_DATE_PICKER_PREVIOUS);
+    GDateTime *first = g_date_time_new_local(year, month, 1, 12, 0, 0);
+    char *title = first ? g_date_time_format(first, "%B %Y") : NULL;
+    g_string_append_printf(ctx->out, "\xc2\xa0\xc2\xa0%s\xc2\xa0\xc2\xa0",
+                           title ? title : "");
+    g_free(title);
+    if (first) g_date_time_unref(first);
+    emit_date_picker_cell(ctx, input, "\xe2\x96\xb6", NS_DATE_PICKER_NEXT);
+
+    const char *value = ns_input_used_value(input);
+    int vy = 0, vm = 0, vd = 0;
+    if (!value || sscanf(value, "%d-%d-%d", &vy, &vm, &vd) != 3) vy = 0;
+
+    g_string_append(ctx->out, "\xe2\x80\xa8");
+    gsize weekdays_start = ctx->out->len;
+    GDate weekday = day;
+    for (int col = 0; col < 7; col++) {
+        char name[32];
+        g_date_strftime(name, sizeof name, "%a", &weekday);
+        char *two = g_utf8_substring(name, 0, MIN(g_utf8_strlen(name, -1), 2));
+        g_string_append_printf(ctx->out, "\xc2\xa0%s\xc2\xa0", two);
+        g_free(two);
+        g_date_add_days(&weekday, 1);
+    }
+    emit_date_picker_tint(ctx, NS_INLINE_COLOR, weekdays_start,
+                          0x66, 0x66, 0x66);
+
+    for (int row = 0; row < 6; row++) {
+        g_string_append(ctx->out, "\xe2\x80\xa8");
+        for (int col = 0; col < 7; col++) {
+            int y = g_date_get_year(&day), m = g_date_get_month(&day);
+            int d = g_date_get_day(&day);
+            char label[16];
+            g_snprintf(label, sizeof label, "%s%d",
+                       d < 10 ? "\xe2\x80\x87" : "", d);
+            gsize start = ctx->out->len;
+            emit_date_picker_cell(ctx, input, label, y * 10000 + m * 100 + d);
+            if (y == vy && m == vm && d == vd) {
+                emit_date_picker_tint(ctx, NS_INLINE_BG_COLOR, start,
+                                      0x1a, 0x73, 0xe8);
+                emit_date_picker_tint(ctx, NS_INLINE_COLOR, start,
+                                      0xff, 0xff, 0xff);
+            } else if (m != month) {
+                emit_date_picker_tint(ctx, NS_INLINE_COLOR, start,
+                                      0x99, 0x99, 0x99);
+            }
+            g_date_add_days(&day, 1);
+        }
+    }
+    g_string_append(ctx->out, "\xe2\x80\xa8");
+}
+
 static void collect_walk(const ns_node *n, collector_ctx *ctx, int depth);
 
 static gboolean
@@ -4778,6 +4880,8 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
             else         g_string_append(ctx->out, "____-__-__");
             g_string_append(ctx->out, "\xc2\xa0");
             emit_form_attr_sized(ctx->attrs, NS_INLINE_INPUT_FIELD, start, ctx->out->len, n, ctx->styles);
+            if (n == g_date_picker_input_for_layout)
+                emit_date_picker(ctx, n);
         }
         return;
     }
@@ -9400,12 +9504,21 @@ inline_attr_is_form_hit(ns_inline_attr_kind k)
 {
     return k == NS_INLINE_INPUT_FIELD ||
            k == NS_INLINE_INPUT_FIELD_FOCUSED ||
+           k == NS_INLINE_PICKER_CELL ||
            k == NS_INLINE_RANGE ||
            k == NS_INLINE_BUTTON ||
            k == NS_INLINE_CHECKBOX ||
            k == NS_INLINE_CHECKBOX_CHECKED ||
            k == NS_INLINE_RADIO ||
            k == NS_INLINE_RADIO_CHECKED;
+}
+
+static const ns_node *
+inline_attr_hit_owner(const ns_inline_attr *r)
+{
+    if (r->kind == NS_INLINE_PICKER_CELL)
+        return g_date_picker_input_for_layout;
+    return r->dom;
 }
 
 static gboolean
@@ -9451,6 +9564,8 @@ inline_box_hit_layout(const ns_box *box, const ns_style *parent_style,
 }
 
 static gboolean g_form_hit_dropdown_only;
+static __thread int g_form_hit_picker_code;
+static __thread gboolean g_form_hit_picker_only;
 
 static gboolean
 inline_box_has_form_hit_candidate(const ns_box *box)
@@ -9465,7 +9580,10 @@ inline_box_has_form_hit_candidate(const ns_box *box)
         for (guint i = 0; i < box->attrs->len; i++) {
             const ns_inline_attr *r =
                 &g_array_index(box->attrs, ns_inline_attr, i);
-            if (r->dom && inline_attr_is_form_hit(r->kind)) return TRUE;
+            if (g_form_hit_picker_only && r->kind != NS_INLINE_PICKER_CELL)
+                continue;
+            if (inline_attr_is_form_hit(r->kind) && inline_attr_hit_owner(r))
+                return TRUE;
         }
     return FALSE;
 }
@@ -9507,14 +9625,22 @@ inline_box_form_hit(const ns_box *box, double local_x, double local_y,
                 const ns_inline_attr *r =
                     &g_array_index(box->attrs, ns_inline_attr, i);
                 if (!inline_attr_is_form_hit(r->kind)) continue;
-                if (!r->dom) continue;
-                if (g_form_hit_dropdown_only &&
-                    !ns_option_in_dropdown(r->dom)) continue;
+                const ns_node *owner = inline_attr_hit_owner(r);
+                if (!owner) continue;
+                if (g_form_hit_picker_only
+                        ? r->kind != NS_INLINE_PICKER_CELL
+                        : g_form_hit_dropdown_only &&
+                          !ns_option_in_dropdown(owner))
+                    continue;
                 const ns_style *rs = r->style ? r->style : parent_style;
                 if (style_blocks_hit_testing(rs)) continue;
                 if (idx < r->start || idx >= r->start + r->len) continue;
-                if (inline_attr_is_button_hit(r->kind)) button_hit = r->dom;
-                else if (!field_hit)             field_hit = r->dom;
+                if (inline_attr_is_button_hit(r->kind)) {
+                    button_hit = owner;
+                } else if (!field_hit) {
+                    field_hit = owner;
+                    g_form_hit_picker_code = r->picker_code;
+                }
             }
         }
     }
@@ -9523,9 +9649,10 @@ inline_box_form_hit(const ns_box *box, double local_x, double local_y,
             const ns_inline_attr *r =
                 &g_array_index(box->attrs, ns_inline_attr, i);
             if (!inline_attr_is_form_hit(r->kind)) continue;
-            if (!r->dom) continue;
+            const ns_node *owner = inline_attr_hit_owner(r);
+            if (!owner || r->kind == NS_INLINE_PICKER_CELL) continue;
             if (g_form_hit_dropdown_only &&
-                !ns_option_in_dropdown(r->dom)) continue;
+                !ns_option_in_dropdown(owner)) continue;
             const ns_style *rs = r->style ? r->style : parent_style;
             if (style_blocks_hit_testing(rs)) continue;
             NsPangoRectangle r0, r1;
@@ -9551,8 +9678,12 @@ inline_box_form_hit(const ns_box *box, double local_x, double local_y,
             }
             if (local_x < x0 || local_x > x1 || local_y < y0 || local_y > y1)
                 continue;
-            if (inline_attr_is_button_hit(r->kind)) button_hit = r->dom;
-            else if (!field_hit)             field_hit = r->dom;
+            if (inline_attr_is_button_hit(r->kind)) {
+                button_hit = r->dom;
+            } else if (!field_hit) {
+                field_hit = r->dom;
+                g_form_hit_picker_code = r->picker_code;
+            }
         }
     }
     g_object_unref(layout);
@@ -22901,6 +23032,20 @@ const ns_node *
 ns_box_hit_form_dom(const ns_box *root, double x, double y)
 {
     return ns_form_hit_walk(root, x, y, NULL);
+}
+
+int
+ns_layout_date_picker_hit(const ns_box *root, double x, double y,
+                          const ns_node *input)
+{
+    gboolean saved = g_form_hit_dropdown_only;
+    g_form_hit_dropdown_only = TRUE;
+    g_form_hit_picker_only = TRUE;
+    g_form_hit_picker_code = 0;
+    const ns_node *hit = ns_form_hit_walk(root, x, y, NULL);
+    g_form_hit_picker_only = FALSE;
+    g_form_hit_dropdown_only = saved;
+    return hit == input ? g_form_hit_picker_code : 0;
 }
 
 static const ns_node *
