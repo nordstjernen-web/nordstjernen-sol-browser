@@ -172,16 +172,11 @@ jobs:
             exit 1
           fi
           # The container runs as root, which the browser refuses without
-          # opt-in. It opens local files only from Downloads and system
-          # folders, so the test page goes in Downloads.
-          mkdir -p "$HOME/Downloads"
-          page="$HOME/Downloads/appimage-smoke.html"
-          printf '%s\n' '<!doctype html><title>smoke</title><h1>AppImage smoke test</h1>' \
-            '<p id=p>static</p>' \
-            "<script>document.getElementById('p').textContent = 'script ran: ' + (1 + 2);</script>" \
-            > "$page"
+          # opt-in. A headless run is sandboxed like a tab renderer and reads
+          # no file under the home directory, so the test page is a data: URL.
+          page='data:text/html,<!doctype html><title>smoke</title><h1>AppImage smoke test</h1><p id=p>static</p><script>document.getElementById("p").textContent = "script ran: " + (1 + 2);</script>'
           out=$(NS_ALLOW_ROOT=1 "$want" --appimage-extract-and-run --headless \
-                  --dump=text --settle-ms=500 "file://$page" 2>/dev/null)
+                  --dump=text --settle-ms=500 "$page" 2>/dev/null)
           echo "$out"
           grep -q 'AppImage smoke test' <<<"$out"
           grep -q 'script ran: 3' <<<"$out"
