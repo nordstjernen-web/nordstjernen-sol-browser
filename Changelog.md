@@ -3,6 +3,9 @@ Changelog:
 
 1.0.53-dev:
 ======
+* Windows build: MinGW64 toolchains whose headers target a Windows
+  version before 10 1607 compile again; the right-click menu reads the
+  system DPI through `GetDeviceCaps` instead of `GetDpiForSystem`.
 * Forms: a date field has a calendar. Clicking `<input type=date>` opens a
   month grid under the field, in the system language and starting on
   Monday; the arrows change the month, a click on a day sets the value
