@@ -86,6 +86,11 @@ marked with a distinct icon in the tab bar. Launching with `--private`
 opens the first tab this way. (Private tabs require the default
 multi-process mode; the entry is disabled under `--single-process`.)
 
+Launching with `--kiosk` opens a chromeless window: no title bar, tab bar,
+toolbar, status text or window frame, only the page. It combines with
+`--window-size=WxH` and `--private`. Keyboard shortcuts still work, so
+`Ctrl+Q` (or the window manager's close shortcut) closes it.
+
 Settings includes a **Search engine** drop-down with the common engines
 (Google — the default — DuckDuckGo, Startpage, Bing, Brave, Wikipedia) plus a
 **Custom…** entry for any `…?q=%s`-style query URL. The choice drives both

@@ -3,6 +3,9 @@ Changelog:
 
 1.0.53-dev:
 ======
+* New `--kiosk` option: the window opens chromeless, with no title bar, tab
+  bar, toolbar, status text or window frame, showing only the page. Ported
+  from eliot-akira's Weststar change (nordstjernen-web/weststar-sdl-browser#2).
 * Release workflow: the AppImage smoke test loads its page from a `data:`
   URL. It used a file in `~/Downloads`, which a headless run can no longer
   read since it is sandboxed like a tab renderer, so the 1.0.52 AppImage

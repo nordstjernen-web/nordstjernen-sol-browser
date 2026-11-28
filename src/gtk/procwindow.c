@@ -51,6 +51,14 @@ ns_procapp_set_window_size(int width, int height)
     g_initial_win_h = height;
 }
 
+static gboolean g_chromeless;
+
+void
+ns_procapp_set_chromeless(gboolean chromeless)
+{
+    g_chromeless = chromeless;
+}
+
 typedef struct {
     GtkApplication *app;
     GtkWidget      *window;
@@ -1702,7 +1710,8 @@ pw_render_status(ProcWindow *pw)
     const char *base = pw->status_base ? pw->status_base : "";
     gtk_label_set_text(GTK_LABEL(pw->status), base);
     gtk_widget_set_visible(pw->status,
-                           !pw->element_fullscreen && *base != '\0');
+                           !g_chromeless && !pw->element_fullscreen &&
+                           *base != '\0');
 }
 
 static void
@@ -1787,8 +1796,8 @@ pw_set_element_fullscreen(ProcWindow *pw, gboolean active)
     if (!pw || pw->element_fullscreen == active) return;
     pw->element_fullscreen = active;
     pw->fullscreen_view = active ? current_view(pw) : NULL;
-    gtk_widget_set_visible(pw->header, !active);
-    gtk_widget_set_visible(pw->toolbar, !active);
+    gtk_widget_set_visible(pw->header, !active && !g_chromeless);
+    gtk_widget_set_visible(pw->toolbar, !active && !g_chromeless);
     pw_render_status(pw);
     if (active) {
         gtk_window_fullscreen(GTK_WINDOW(pw->window));
@@ -3951,6 +3960,11 @@ proc_window_new(GtkApplication *app)
 
     gtk_window_set_child(GTK_WINDOW(pw->window), vbox);
     install_shortcuts(pw);
+    if (g_chromeless) {
+        gtk_widget_set_visible(pw->header, FALSE);
+        gtk_widget_set_visible(pw->toolbar, FALSE);
+        gtk_window_set_decorated(GTK_WINDOW(pw->window), FALSE);
+    }
 
     GtkSettings *settings = gtk_settings_get_default();
     if (settings) {

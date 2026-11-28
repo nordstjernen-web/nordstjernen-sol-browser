@@ -17,6 +17,7 @@ int ns_procapp_run(const char *startup_url, const char *instance_id,
                    gboolean private_mode);
 
 void ns_procapp_set_window_size(int width, int height);
+void ns_procapp_set_chromeless(gboolean chromeless);
 
 typedef struct {
     int         id;
