@@ -11199,19 +11199,128 @@ grid_natural_width(ns_box *box, const ns_style *child_style)
     return grid_max_content_width(box, child_style);
 }
 
+typedef struct {
+    guint max_cols;
+    guint col;
+    guint high;
+    int *remain;
+} table_col_cursor;
+
+typedef struct {
+    guint col;
+    int span;
+    double natural;
+    double min;
+} table_span;
+
+static void
+table_cursor_init(table_col_cursor *c, guint max_cols)
+{
+    c->max_cols = max_cols;
+    c->col = 0;
+    c->high = 0;
+    c->remain = g_new0(int, max_cols > 0 ? max_cols : 1);
+}
+
+static void
+table_cursor_rewind(table_col_cursor *c)
+{
+    memset(c->remain, 0, sizeof(int) * (c->max_cols > 0 ? c->max_cols : 1));
+    c->col = 0;
+    c->high = 0;
+}
+
+static guint
+table_cursor_place(table_col_cursor *c, const ns_box *cell)
+{
+    while (c->col < c->max_cols && c->remain[c->col] > 0) c->col++;
+    guint start = c->col;
+    guint span = cell->colspan > 0 ? (guint)cell->colspan : 1;
+    if (cell->rowspan > 1) {
+        for (guint i = 0; i < span && start + i < c->max_cols; i++)
+            c->remain[start + i] = cell->rowspan;
+        guint end = MIN(start + span, c->max_cols);
+        if (end > c->high) c->high = end;
+    }
+    c->col = start + span;
+    return start;
+}
+
+static guint
+table_cursor_row_extent(const table_col_cursor *c)
+{
+    guint extent = MIN(c->col, c->max_cols);
+    for (guint i = c->high; i > extent; i--)
+        if (c->remain[i - 1] > 0) return i;
+    return extent;
+}
+
+static void
+table_cursor_end_row(table_col_cursor *c)
+{
+    for (guint i = 0; i < c->high; i++)
+        if (c->remain[i] > 0) c->remain[i]--;
+    c->col = 0;
+}
+
+static gint
+table_span_cmp(gconstpointer a, gconstpointer b)
+{
+    const table_span *x = a, *y = b;
+    return x->span - y->span;
+}
+
+static void
+table_spread_spans(double *cols, const gboolean *fixed, guint max_cols,
+                   GArray *spans, double hsp, gboolean use_min)
+{
+    g_array_sort(spans, table_span_cmp);
+    for (guint k = 0; k < spans->len; k++) {
+        const table_span *sp = &g_array_index(spans, table_span, k);
+        if (sp->col >= max_cols) continue;
+        guint n = MIN((guint)sp->span, max_cols - sp->col);
+        double sum = 0;
+        gboolean any_elastic = FALSE;
+        for (guint i = 0; i < n; i++) {
+            sum += cols[sp->col + i];
+            if (fixed && !fixed[sp->col + i]) any_elastic = TRUE;
+        }
+        double excess = (use_min ? sp->min : sp->natural) - sum -
+                        hsp * (double)(n - 1);
+        if (excess <= 0) continue;
+        double weight = 0;
+        guint count = 0;
+        for (guint i = 0; i < n; i++) {
+            if (any_elastic && fixed[sp->col + i]) continue;
+            weight += cols[sp->col + i];
+            count++;
+        }
+        for (guint i = 0; i < n; i++) {
+            if (any_elastic && fixed[sp->col + i]) continue;
+            cols[sp->col + i] += weight > 0
+                ? excess * cols[sp->col + i] / weight
+                : excess / (double)count;
+        }
+    }
+}
+
 static guint
 table_column_count(const ns_box *box)
 {
     guint max_cols = 0;
+    table_col_cursor cur;
+    table_cursor_init(&cur, NS_TABLE_MAX_COLS);
     for (ns_box *row = box->first_child; row; row = row->next_sibling) {
         if (row->kind != NS_BOX_TABLE_ROW) continue;
-        guint c = 0;
         for (ns_box *cell = row->first_child; cell; cell = cell->next_sibling) {
-            c += cell->colspan > 0 ? (guint)cell->colspan : 1;
-            if (c > NS_TABLE_MAX_COLS) { c = NS_TABLE_MAX_COLS; break; }
+            table_cursor_place(&cur, cell);
+            if (cur.col >= NS_TABLE_MAX_COLS) break;
         }
+        guint c = table_cursor_row_extent(&cur);
         if (c > max_cols) max_cols = c;
+        table_cursor_end_row(&cur);
     }
+    g_free(cur.remain);
     return max_cols;
 }
 
@@ -11287,11 +11396,16 @@ table_intrinsic_width(ns_box *box, const ns_style *inherited, gboolean min)
     guint max_cols = table_column_count(box);
     if (max_cols == 0) return captions;
     double *cols = g_new0(double, max_cols);
+    double hsp = 0, vsp = 0;
+    table_border_spacing(box->style, &hsp, &vsp);
+    GArray *spans = g_array_new(FALSE, FALSE, sizeof(table_span));
+    table_col_cursor cur;
+    table_cursor_init(&cur, max_cols);
     for (ns_box *row = box->first_child; row; row = row->next_sibling) {
         if (row->kind != NS_BOX_TABLE_ROW) continue;
-        guint col = 0;
-        for (ns_box *cell = row->first_child; cell && col < max_cols;
-             cell = cell->next_sibling) {
+        for (ns_box *cell = row->first_child; cell; cell = cell->next_sibling) {
+            guint col = table_cursor_place(&cur, cell);
+            if (col >= max_cols) break;
             int span = cell->colspan > 0 ? cell->colspan : 1;
             const ns_style *cs = cell->style ? cell->style : inherited;
             ns_edges m = {0}, pd = {0}, bd = {0};
@@ -11307,11 +11421,17 @@ table_intrinsic_width(ns_box *box, const ns_style *inherited, gboolean min)
                 double e = length_resolve(wv, 0, -1);
                 if (e >= 0) w = e > content_min ? e : content_min;
             }
-            table_widen_columns(cols, max_cols, col, span,
-                                table_cell_clamp(cell, extra, w + extra));
-            col += (guint)span;
+            double outer = table_cell_clamp(cell, extra, w + extra);
+            if (span > 1) {
+                table_span sp = { col, span, outer, outer };
+                g_array_append_val(spans, sp);
+            } else if (outer > cols[col]) {
+                cols[col] = outer;
+            }
         }
+        table_cursor_end_row(&cur);
     }
+    g_free(cur.remain);
     if (box->table_col_hints) {
         guint col = 0;
         for (guint i = 0; i < box->table_col_hints->len && col < max_cols; i++) {
@@ -11328,8 +11448,8 @@ table_intrinsic_width(ns_box *box, const ns_style *inherited, gboolean min)
             col += (guint)hspan;
         }
     }
-    double hsp = 0, vsp = 0;
-    table_border_spacing(box->style, &hsp, &vsp);
+    table_spread_spans(cols, NULL, max_cols, spans, hsp, FALSE);
+    g_array_free(spans, TRUE);
     double sum = (double)(max_cols + 1) * hsp;
     for (guint i = 0; i < max_cols; i++) sum += cols[i];
     g_free(cols);
@@ -12850,10 +12970,14 @@ layout_table(ns_box *box, double parent_content_width, const ns_style *inherited
             box->content_width = cw;
         }
     } else {
+        GArray *spans = g_array_new(FALSE, FALSE, sizeof(table_span));
+        table_col_cursor cur;
+        table_cursor_init(&cur, max_cols);
         for (ns_box *row = box->first_child; row; row = row->next_sibling) {
             if (row->kind != NS_BOX_TABLE_ROW) continue;
-            guint col = 0;
             for (ns_box *cell = row->first_child; cell; cell = cell->next_sibling) {
+                guint col = table_cursor_place(&cur, cell);
+                if (col >= max_cols) break;
                 int span = cell->colspan > 0 ? cell->colspan : 1;
                 const ns_style *cs = cell->style ? cell->style : measure_inherited;
                 double natural = measure_natural_width(cell, cs);
@@ -12876,22 +13000,25 @@ layout_table(ns_box *box, double parent_content_width, const ns_style *inherited
                                 table_cell_clamp(cell, h_extra, w + h_extra);
                     }
                 }
-                double per_col = cell_outer / (double)span;
-                for (int i = 0; i < span && col + (guint)i < max_cols; i++) {
-                    if (per_col > col_widths[col + i])
-                        col_widths[col + i] = per_col;
-                    if (cell_fixed && span == 1) {
-                        col_fixed[col + i] = TRUE;
-                        has_explicit_cols = TRUE;
-                    }
-                    if (cell_explicit >= 0 && span == 1 &&
-                        cell_explicit > col_explicit[col + i]) {
-                        col_explicit[col + i] = cell_explicit;
-                        has_explicit_cols = TRUE;
-                    }
+                if (span > 1) {
+                    table_span sp = {
+                        col, span,
+                        cell_explicit >= 0 ? cell_explicit : cell_outer, 0,
+                    };
+                    g_array_append_val(spans, sp);
+                    continue;
                 }
-                col += (guint)span;
+                if (cell_outer > col_widths[col]) col_widths[col] = cell_outer;
+                if (cell_fixed) {
+                    col_fixed[col] = TRUE;
+                    has_explicit_cols = TRUE;
+                }
+                if (cell_explicit > col_explicit[col]) {
+                    col_explicit[col] = cell_explicit;
+                    has_explicit_cols = TRUE;
+                }
             }
+            table_cursor_end_row(&cur);
         }
         if (box->table_col_hints) {
             guint col = 0;
@@ -12911,11 +13038,16 @@ layout_table(ns_box *box, double parent_content_width, const ns_style *inherited
         }
         double natural_sum_pre = 0;
         for (guint i = 0; i < max_cols; i++) natural_sum_pre += col_widths[i];
-        if (has_explicit_cols || natural_sum_pre > col_avail) {
+        gboolean need_min = has_explicit_cols || spans->len > 0 ||
+                            natural_sum_pre > col_avail;
+        if (need_min) {
+            guint span_index = 0;
+            table_cursor_rewind(&cur);
             for (ns_box *row = box->first_child; row; row = row->next_sibling) {
                 if (row->kind != NS_BOX_TABLE_ROW) continue;
-                guint col = 0;
                 for (ns_box *cell = row->first_child; cell; cell = cell->next_sibling) {
+                    guint col = table_cursor_place(&cur, cell);
+                    if (col >= max_cols) break;
                     int span = cell->colspan > 0 ? cell->colspan : 1;
                     const ns_style *cs = cell->style ? cell->style : measure_inherited;
                     ns_edges m = {0}, pd = {0}, bd = {0};
@@ -12923,17 +13055,22 @@ layout_table(ns_box *box, double parent_content_width, const ns_style *inherited
                                      &m, &pd, &bd);
                     double h_extra = pd.left + pd.right + bd.left + bd.right +
                                      m.left + m.right;
-                    double per_col_min =
+                    double cell_min =
                         table_cell_clamp(cell, h_extra,
                                          min_content_width_of(cell, cs)
-                                         + h_extra) / (double)span;
-                    for (int i = 0; i < span && col + (guint)i < max_cols; i++)
-                        if (per_col_min > col_min[col + i])
-                            col_min[col + i] = per_col_min;
-                    col += (guint)span;
+                                         + h_extra);
+                    if (span > 1) {
+                        if (span_index < spans->len)
+                            g_array_index(spans, table_span,
+                                          span_index++).min = cell_min;
+                        continue;
+                    }
+                    if (cell_min > col_min[col]) col_min[col] = cell_min;
                 }
+                table_cursor_end_row(&cur);
             }
         }
+        g_free(cur.remain);
         for (guint i = 0; i < max_cols; i++) {
             if (col_explicit[i] >= 0) {
                 double e = col_explicit[i];
@@ -12942,6 +13079,17 @@ layout_table(ns_box *box, double parent_content_width, const ns_style *inherited
                 col_fixed[i] = TRUE;
             }
         }
+        if (need_min) {
+            table_spread_spans(col_min, NULL, max_cols, spans, hsp, TRUE);
+            for (guint i = 0; i < spans->len; i++) {
+                table_span *sp = &g_array_index(spans, table_span, i);
+                if (sp->natural < sp->min) sp->natural = sp->min;
+            }
+        }
+        table_spread_spans(col_widths, col_fixed, max_cols, spans, hsp, FALSE);
+        g_array_free(spans, TRUE);
+        for (guint i = 0; i < max_cols; i++)
+            if (col_widths[i] < col_min[i]) col_widths[i] = col_min[i];
         double natural_sum = 0;
         for (guint i = 0; i < max_cols; i++) natural_sum += col_widths[i];
         if (natural_sum > col_avail) {
@@ -13142,10 +13290,38 @@ layout_table(ns_box *box, double parent_content_width, const ns_style *inherited
         for (ns_box *row = box->first_child; row; row = row->next_sibling)
             if (row->kind == NS_BOX_TABLE_ROW) nrows++;
         if (nrows > 0 && target > grid_height + 0.5) {
-            double per = (target - grid_height) / nrows;
-            double shift = 0;
+            double *grow = g_new0(double, nrows);
+            gboolean *percent_row = g_new0(gboolean, nrows);
+            double left = target - grid_height;
+            int auto_rows = 0, ri = 0;
             for (ns_box *row = box->first_child; row; row = row->next_sibling) {
                 if (row->kind != NS_BOX_TABLE_ROW) continue;
+                const ns_css_value *rhv = row->style
+                    ? row->style->values[NS_CSS_HEIGHT] : NULL;
+                if (rhv && value_is_percent(rhv)) {
+                    percent_row[ri] = TRUE;
+                    double want = length_resolve(rhv, target, -1) -
+                                  row->content_height;
+                    if (want > left) want = left;
+                    if (want > 0) {
+                        grow[ri] = want;
+                        left -= want;
+                    }
+                } else {
+                    auto_rows++;
+                }
+                ri++;
+            }
+            int sharers = auto_rows > 0 ? auto_rows : nrows;
+            for (ri = 0; ri < nrows; ri++)
+                if (auto_rows == 0 || !percent_row[ri])
+                    grow[ri] += left / sharers;
+            g_free(percent_row);
+            double shift = 0;
+            ri = 0;
+            for (ns_box *row = box->first_child; row; row = row->next_sibling) {
+                if (row->kind != NS_BOX_TABLE_ROW) continue;
+                double per = grow[ri++];
                 if (shift > 0) translate_subtree(row, 0, shift);
                 row->content_height += per;
                 for (ns_box *cell = row->first_child; cell;
@@ -13168,6 +13344,7 @@ layout_table(ns_box *box, double parent_content_width, const ns_style *inherited
                 }
                 shift += per;
             }
+            g_free(grow);
             grid_height = target;
         }
     }

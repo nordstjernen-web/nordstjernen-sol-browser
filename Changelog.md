@@ -3,6 +3,13 @@ Changelog:
 
 1.0.53-dev:
 ======
+* Tables: three faults in automatic table layout are fixed. Column widths
+  now account for the slots a `rowspan` cell occupies in later rows; before,
+  the cells of those rows were measured against the wrong columns. A cell
+  with `colspan` only widens its columns by what they lack, shared in
+  proportion to their content, instead of forcing each to an equal share of
+  its width. A row with a percentage `height` takes that share of a table
+  with a set height.
 * Forms: date, time, month, week and datetime-local inputs show their current
   value. They painted the `value` attribute, so a value set by script was
   not shown and a field without the attribute stayed at `____-__-__`.
