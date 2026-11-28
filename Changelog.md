@@ -1,12 +1,15 @@
 Changelog:
 ==Significant changes in each release:
 
-1.0.52:
+1.0.53-dev:
 ======
 * Release workflow: the AppImage smoke test loads its page from a `data:`
   URL. It used a file in `~/Downloads`, which a headless run can no longer
   read since it is sandboxed like a tab renderer, so the 1.0.52 AppImage
   job failed.
+
+1.0.52:
+======
 * Build: the browser shell links the thread library explicitly. The FreeBSD
   build failed at link time with an undefined `pthread_create` from the
   thread-dump signal handler.

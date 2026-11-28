@@ -1,7 +1,7 @@
 project(
   'nordstjernen',
   'c',
-  version: '1.0.52',
+  version: '1.0.53-dev',
   license: 'LicenseRef-NSL-1.0 OR GPL-3.0-or-later',
   default_options: [
     'c_std=gnu2x,c2x,gnu11,c11',
