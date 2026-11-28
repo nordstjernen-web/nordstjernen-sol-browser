@@ -10,6 +10,16 @@ Changelog:
   crashed the renderer. Path points are now held within 4.2 million device
   pixels; points inside that range are unchanged. The headless smoke test
   draws these paths.
+* Quirks mode: pages without a doctype get more of the layout old sites
+  rely on. `html` and `body` fill the viewport when their height is auto,
+  and a percentage height resolves through auto-height ancestors, so
+  `height: 100%` layouts work. A bare number is a pixel length
+  (`width: 120`) and six or three hex digits are a colour
+  (`color: ff0000`) on the properties the Quirks standard lists; neither
+  applies in standards mode, to `CSS.supports()` or to `element.style`.
+  Pages with a transitional doctype (limited-quirks mode) now get the
+  line-height quirk, so an image in a table cell no longer leaves a gap
+  below it. Class and id selectors still match case-sensitively.
 * Tables: three faults in automatic table layout are fixed. Column widths
   now account for the slots a `rowspan` cell occupies in later rows; before,
   the cells of those rows were measured against the wrong columns. A cell

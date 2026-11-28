@@ -986,6 +986,7 @@ typedef struct ns_css_decl {
     ns_css_value *value;
     gboolean important;
     gboolean flow_relative;
+    gboolean quirk;
 } ns_css_decl;
 
 typedef struct ns_css_pending_decl {
