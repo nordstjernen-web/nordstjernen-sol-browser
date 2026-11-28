@@ -100,6 +100,7 @@ system.
 | **Nordstjernen Sol** (this repository) | the full browser: tabs in sandboxed renderer processes, builds for desktop and Android | [![GitHub All Releases](https://img.shields.io/github/downloads/nordstjernen-web/nordstjernen-sol-browser/total?style=flat-square&logo=github)](https://github.com/nordstjernen-web/nordstjernen-sol-browser/releases) |
 | [Northstar Web Browser](https://github.com/nordstjernen-web/northstar-web-browser) | the GPL-only minimalist edition: one process, one page per window | [![GitHub All Releases](https://img.shields.io/github/downloads/nordstjernen-web/northstar-web-browser/total?style=flat-square&logo=github)](https://github.com/nordstjernen-web/northstar-web-browser/releases) |
 | [Southstar](https://github.com/nordstjernen-web/southstar-browser) | this browser rewritten in Rust | [![GitHub All Releases](https://img.shields.io/github/downloads/nordstjernen-web/southstar-browser/total?style=flat-square&logo=github)](https://github.com/nordstjernen-web/southstar-browser/releases) |
+| [Weststar](https://github.com/nordstjernen-web/weststar-sdl-browser) | a fork of Northstar on SDL instead of GTK, with its own rasterizer and text layout; runs on Linux and Windows, including Windows XP | [![GitHub All Releases](https://img.shields.io/github/downloads/nordstjernen-web/weststar-sdl-browser/total?style=flat-square&logo=github)](https://github.com/nordstjernen-web/weststar-sdl-browser/releases) |
 
 <img src="docs/nordstjernen-now.gif" alt="Nordstjernen Now!" width="140">
 
