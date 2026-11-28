@@ -3,6 +3,15 @@ Changelog:
 
 1.0.53-dev:
 ======
+* Packaging: the `.deb` no longer carries private copies of libavif and the
+  AV1 libraries behind it (libaom, dav1d, rav1e, SVT-AV1, libyuv and
+  others). They are ordinary dependencies again, so the distribution's
+  security updates reach them; each `.deb` is already built for one
+  distribution release, which was the only reason to bundle them. The one
+  library still shipped inside is `libwgpu_native.so`, which no
+  distribution packages. The libcurl dependency now asks for 8.11, the
+  version the build requires, instead of the 7.86 that symbol versions
+  suggested, and the package installs the Safe Browsing fallback list.
 * Packaging: the `INSTALL.md` in the Linux zip is corrected. Its install
   step keeps the whole folder together (renderer, audio helper, WebGPU
   library and `share/`) instead of copying only the main binary; the
