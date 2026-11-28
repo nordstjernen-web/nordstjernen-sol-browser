@@ -208,10 +208,64 @@ box_is_doc_root(const ns_box *b)
 
 static double containing_block_definite_height(const ns_box *box);
 static gboolean style_is_absolute_or_fixed(const ns_style *s);
+
+static unsigned
+box_document_flags(const ns_box *box)
+{
+    for (const ns_box *b = box; b; b = b->parent) {
+        if (!b->dom) continue;
+        const ns_node *n = b->dom;
+        while (n->parent && n->kind != NS_NODE_DOCUMENT) n = n->parent;
+        return n->kind == NS_NODE_DOCUMENT ? n->flags : 0;
+    }
+    return 0;
+}
+
+static gboolean
+box_in_quirks_document(const ns_box *box)
+{
+    return (box_document_flags(box) & NS_NODE_QUIRKS) != 0;
+}
 static gboolean height_keyword_stretches(const ns_css_value *v);
 static gboolean size_keyword_is_intrinsic(const ns_css_value *v);
 static double intrinsic_keyword_width(ns_box *box, const char *kw,
                                       const ns_style *mi, double avail);
+
+static double box_viewport_height(const ns_box *box);
+
+static double
+box_vertical_edges(const ns_box *box)
+{
+    return box->margin.top + box->margin.bottom +
+           box->border.top + box->border.bottom +
+           box->padding.top + box->padding.bottom;
+}
+
+static double
+quirks_auto_height_basis(const ns_box *p)
+{
+    if (!p->dom || !p->style || style_is_absolute_or_fixed(p->style) ||
+        !box_in_quirks_document(p))
+        return -1;
+    double base;
+    if (ns_node_is_tag(p->dom, NS_TAG_HTML))
+        base = box_viewport_height(p) - box_vertical_edges(p);
+    else if (ns_node_is_tag(p->dom, NS_TAG_BODY))
+        base = containing_block_definite_height(p) - box_vertical_edges(p);
+    else if (p->kind == NS_BOX_BLOCK)
+        base = containing_block_definite_height(p);
+    else
+        return -1;
+    return MAX(base, 0);
+}
+
+static double
+quirks_root_fill_height(const ns_box *box, const ns_css_value *height)
+{
+    if ((height && height->kind != NS_CSS_V_KEYWORD) || !box_is_doc_root(box))
+        return -1;
+    return quirks_auto_height_basis(box);
+}
 
 static double
 box_viewport_height(const ns_box *box)
@@ -406,7 +460,9 @@ containing_block_definite_height(const ns_box *box)
             bottom && !length_is_auto(bottom) &&
             p->content_height > 0)
             return p->content_height;
-        return box_ratio_height_within_limits(p);
+        double ratio_height = box_ratio_height_within_limits(p);
+        if (ratio_height >= 0) return ratio_height;
+        return quirks_auto_height_basis(p);
     }
     if (value_is_percent(h)) {
         double base = box_is_doc_root(p) ? box_viewport_height(p)
@@ -8543,7 +8599,8 @@ inline_box_in_quirks_document(const ns_box *box)
         if (!b->dom) continue;
         const ns_node *n = b->dom;
         while (n->parent) n = n->parent;
-        return n->kind == NS_NODE_DOCUMENT && (n->flags & NS_NODE_QUIRKS);
+        return n->kind == NS_NODE_DOCUMENT &&
+               (n->flags & (NS_NODE_QUIRKS | NS_NODE_LIMITED_QUIRKS));
     }
     return FALSE;
 }
@@ -19730,6 +19787,9 @@ flex_done: ;
         min_h = measured;
     if (min_h >= 0 && box->content_height < min_h)
         box->content_height = min_h;
+    double quirks_fill_h = quirks_root_fill_height(box, hv);
+    if (quirks_fill_h > box->content_height)
+        box->content_height = quirks_fill_h;
     double align_shift = block_align_content_shift(box, box->content_height - measured);
     if (align_shift != 0) {
         for (ns_box *c = box->first_child; c; c = c->next_sibling) {

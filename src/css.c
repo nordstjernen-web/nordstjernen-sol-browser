@@ -19573,16 +19573,101 @@ decls_mark_flow_relative(GArray *decls, guint from, gboolean flow_relative)
 }
 
 static void
+decls_mark_quirk(GArray *decls, guint from, gboolean quirk)
+{
+    if (!decls || !quirk) return;
+    for (guint i = from; i < decls->len; i++)
+        g_array_index(decls, ns_css_decl, i).quirk = TRUE;
+}
+
+static gboolean
+css_name_in_list(const char *name, const char *const *list, gsize n)
+{
+    for (gsize i = 0; i < n; i++)
+        if (strcmp(name, list[i]) == 0) return TRUE;
+    return FALSE;
+}
+
+static gboolean
+css_token_is_nonzero_number(const char *t)
+{
+    const char *p = t;
+    if (*p == '+' || *p == '-') p++;
+    gboolean digits = FALSE, nonzero = FALSE, dot = FALSE;
+    for (; *p; p++) {
+        if (*p == '.' && !dot) { dot = TRUE; continue; }
+        if (!g_ascii_isdigit(*p)) return FALSE;
+        digits = TRUE;
+        if (*p != '0') nonzero = TRUE;
+    }
+    return digits && nonzero;
+}
+
+static gboolean
+css_token_is_hashless_hex(const char *t)
+{
+    gsize n = strlen(t);
+    if (n != 3 && n != 6) return FALSE;
+    for (gsize i = 0; i < n; i++)
+        if (!g_ascii_isxdigit(t[i])) return FALSE;
+    return TRUE;
+}
+
+static char *
+css_quirks_mode_value(const char *pname, const char *vtext)
+{
+    static const char *const unitless[] = {
+        "border-spacing", "border-top-width", "border-right-width",
+        "border-bottom-width", "border-left-width", "bottom", "font-size",
+        "height", "left", "letter-spacing", "margin", "margin-right",
+        "margin-left", "margin-top", "margin-bottom", "padding",
+        "padding-top", "padding-bottom", "padding-left", "padding-right",
+        "right", "top", "vertical-align", "width", "word-spacing",
+        "max-height", "max-width", "min-height", "min-width", "text-indent",
+    };
+    static const char *const hashless[] = {
+        "background-color", "border-color", "border-top-color",
+        "border-right-color", "border-bottom-color", "border-left-color",
+        "color",
+    };
+    gboolean lengths = css_name_in_list(pname, unitless, G_N_ELEMENTS(unitless));
+    gboolean colors = css_name_in_list(pname, hashless, G_N_ELEMENTS(hashless));
+    if ((!lengths && !colors) || strpbrk(vtext, "(,/\"\'#"))
+        return NULL;
+    char **tokens = g_strsplit_set(vtext, " \t\n\r\f", -1);
+    GString *out = g_string_new(NULL);
+    gboolean changed = FALSE;
+    for (char **t = tokens; *t; t++) {
+        if (!**t) continue;
+        if (out->len) g_string_append_c(out, ' ');
+        if (lengths && css_token_is_nonzero_number(*t)) {
+            g_string_append_printf(out, "%spx", *t);
+            changed = TRUE;
+        } else if (colors && css_token_is_hashless_hex(*t)) {
+            g_string_append_printf(out, "#%s", *t);
+            changed = TRUE;
+        } else {
+            g_string_append(out, *t);
+        }
+    }
+    g_strfreev(tokens);
+    return g_string_free(out, !changed);
+}
+
+static void
 parse_declaration_block(const char **pp, const char *end,
                         GArray *decls_out, ns_css_rule *capture)
 {
     const char *p = *pp;
     guint flow_relative_from = decls_out ? decls_out->len : 0;
     gboolean flow_relative = FALSE;
+    gboolean quirk = FALSE;
     while (p < end && *p != '}') {
         decls_mark_flow_relative(decls_out, flow_relative_from, flow_relative);
+        decls_mark_quirk(decls_out, flow_relative_from, quirk);
         flow_relative_from = decls_out ? decls_out->len : 0;
         flow_relative = FALSE;
+        quirk = FALSE;
         p = css_skip_ws_comments(p, end);
         while (p < end && *p == ';') {
             p++;
@@ -19714,6 +19799,12 @@ parse_declaration_block(const char **pp, const char *end,
         g_free(raw_vtext);
         gboolean important = FALSE;
         css_strip_important(vtext, &important);
+        char *quirk_vtext = css_quirks_mode_value(pname, vtext);
+        if (quirk_vtext) {
+            g_free(vtext);
+            vtext = quirk_vtext;
+            quirk = TRUE;
+        }
 
         if (strcmp(pname, "all") == 0) {
             ns_css_value *wide = parse_css_wide_keyword(vtext);
@@ -21274,6 +21365,7 @@ parse_declaration_block(const char **pp, const char *end,
     }
     if (p < end && *p == '}') p++;
     decls_mark_flow_relative(decls_out, flow_relative_from, flow_relative);
+    decls_mark_quirk(decls_out, flow_relative_from, quirk);
     *pp = p;
 }
 
@@ -21992,7 +22084,10 @@ ns_css_supports_declaration(const char *property, const char *value)
     gboolean ok = FALSE;
     if (sh && sh->rules && sh->rules->len > 0) {
         ns_css_rule *r = g_ptr_array_index(sh->rules, 0);
-        if (r && ((r->decls && r->decls->len > 0) ||
+        gboolean standard_decl = FALSE;
+        for (guint i = 0; r && r->decls && i < r->decls->len && !standard_decl; i++)
+            standard_decl = !g_array_index(r->decls, ns_css_decl, i).quirk;
+        if (r && (standard_decl ||
                   (r->vars && g_hash_table_size(r->vars) > 0) ||
                   (r->pending && r->pending->len > 0)))
             ok = TRUE;
@@ -31004,6 +31099,7 @@ typedef struct match_entry {
     ns_css_value *value;
     ns_css_prop  prop;
     gboolean     flow_relative;
+    gboolean     quirk;
 } match_entry;
 
 typedef struct var_match {
@@ -31673,6 +31769,7 @@ gather_matches_multi(const ns_css_stylesheet *sheet, int origin,
                     .value = d->value,
                     .prop  = d->prop,
                     .flow_relative = d->flow_relative,
+                    .quirk = d->quirk,
                 };
                 g_array_append_val(dst->out, e);
             }
@@ -33008,6 +33105,7 @@ append_pending_decls(const pending_match *pm, const char *value_text,
             .value = d->value,
             .prop  = d->prop,
             .flow_relative = d->flow_relative,
+            .quirk = d->quirk,
         };
         g_array_append_val(matches, me);
         if (per_element) g_ptr_array_add(owned_values, d->value);
@@ -34516,6 +34614,21 @@ border_widths_default_to_medium(ns_style *out)
             continue;
         out->values[sides[i].width] = calc_px_value(3);
     }
+}
+
+static void
+cascade_drop_quirk_declarations(GArray *matches, const ns_node *node)
+{
+    gboolean any = FALSE;
+    for (guint i = 0; i < matches->len && !any; i++)
+        any = g_array_index(matches, match_entry, i).quirk;
+    if (!any) return;
+    const ns_node *doc = node;
+    while (doc->parent && doc->kind != NS_NODE_DOCUMENT) doc = doc->parent;
+    if (doc->kind == NS_NODE_DOCUMENT && (doc->flags & NS_NODE_QUIRKS)) return;
+    for (guint i = matches->len; i > 0; i--)
+        if (g_array_index(matches, match_entry, i - 1).quirk)
+            g_array_remove_index(matches, i - 1);
 }
 
 static void
@@ -39604,6 +39717,7 @@ cascade_walk(ns_node *node,
                         .value = d->value,
                         .prop  = d->prop,
                         .flow_relative = d->flow_relative,
+                        .quirk = d->quirk,
                     };
                     g_array_append_val(matches, e);
                 }
@@ -39668,6 +39782,7 @@ cascade_walk(ns_node *node,
                         .value = d->value,
                         .prop  = d->prop,
                         .flow_relative = d->flow_relative,
+                        .quirk = d->quirk,
                     };
                     g_array_append_val(matches, e);
                 }
@@ -39750,6 +39865,7 @@ cascade_walk(ns_node *node,
                                          matches, owned_values, node,
                                          *root_px);
 
+            cascade_drop_quirk_declarations(matches, node);
             cascade_for(matches, s, parent_style, layout_parent,
                     node->parent &&
                         node->parent->kind == NS_NODE_DOCUMENT, *root_px);
@@ -39776,6 +39892,7 @@ cascade_walk(ns_node *node,
                 ps->vars = build_vars_for_element(s, pe_vars);
                 resolve_pending_into_matches(pe_pending, ps->vars, pm, pe_owned,
                                              node, *root_px);
+                cascade_drop_quirk_declarations(pm, node);
                 cascade_for(pm, ps, s,
                             pe == NS_CSS_PE_BEFORE || pe == NS_CSS_PE_AFTER
                                 ? s : NULL,
