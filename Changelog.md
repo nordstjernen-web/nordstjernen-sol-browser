@@ -3,6 +3,9 @@ Changelog:
 
 1.0.52-dev:
 ======
+* Build: the browser shell links the thread library explicitly. The FreeBSD
+  build failed at link time with an undefined `pthread_create` from the
+  thread-dump signal handler.
 * Performance: retiring the realm of a removed or replaced frame no longer
   looks up the constructor of every detached node wrapper's prototype. The
   owning realm is found once per prototype during the walk, which a

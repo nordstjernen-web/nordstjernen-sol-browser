@@ -24,7 +24,7 @@ endif
 
 nordstjernen_gtk_deps = nordstjernen_platform_deps + [gtk4_dep, cairo, libcrypto,
                                                     libm, libpsl, libfontconfig,
-                                                    ns_win_system_libs]
+                                                    ns_win_system_libs, dependency('threads')]
 if host_machine.system() == 'windows'
   nordstjernen_gtk_sources += files('webauthn_win.c')
 else
