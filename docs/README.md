@@ -22,6 +22,7 @@ reporting in [SECURITY.md](../SECURITY.md), the threat model and defences in
 
 ## Install, build & packaging
 
+- [Dependencies.md](Dependencies.md) — vendored code, downloaded sources, and required and optional libraries with their minimum versions.
 - [Linux.md](Linux.md) — build, run, and package on Linux.
 - [Windows.md](Windows.md) · [windows-store.md](windows-store.md) — Windows build and the Microsoft Store package.
 - [macOS.md](macOS.md) — macOS install (first-launch quarantine step, troubleshooting), build, `.app`/`.dmg`, and distribution (Developer ID notarisation, Mac App Store).
