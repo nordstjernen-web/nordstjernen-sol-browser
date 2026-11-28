@@ -22408,8 +22408,8 @@ ns_url_install_helper(JSContext *ctx, ns_js *jsx)
 {
     static const char *helper_src =
         "(function(urlParts, urlSet){ "
+        " var URLp = URL.prototype, USP = URLSearchParams; "
         " return function(u, proto){ "
-        "  var URLp = URL.prototype; "
         "  if (!URLp.__ndReady) { "
         "    function nm(fn, n){ try { Object.defineProperty(fn, 'name', { value: n, configurable: true }); } catch(e) {} return fn; } "
         "    function st(o){ var d = o !== null && typeof o === 'object' ? o.__nd : undefined; if (!d) throw new TypeError('Illegal invocation'); return d; } "
@@ -22423,7 +22423,7 @@ ns_url_install_helper(JSContext *ctx, ns_js *jsx)
         "    function method(name, fn){ Object.defineProperty(URLp, name, { configurable: true, enumerable: true, writable: true, value: nm(fn, name) }); } "
         "    method('toString', function(){ return st(this).href; }); "
         "    method('toJSON', function(){ return st(this).href; }); "
-        "    URLp.__ndSync = function(){ try { var sp = new URLSearchParams(this.__nd.search); if (this.__ndSP) { this.__ndSP.__ndPairs = sp.__ndPairs; } else { sp.__ndOwner = this; this.__ndSP = sp; } } catch(e) {} }; "
+        "    URLp.__ndSync = function(){ try { var sp = new USP(this.__nd.search); if (this.__ndSP) { this.__ndSP.__ndPairs = sp.__ndPairs; } else { sp.__ndOwner = this; this.__ndSP = sp; } } catch(e) {} }; "
         "    URLp.__ndSetSearchRaw = function(v){ var p = urlSet(this.__nd.href, 'search', String(v)); if (p) { this.__nd = p; this.__ndSync(); } }; "
         "    try { Object.defineProperty(URLp, Symbol.toStringTag, { value: 'URL', configurable: true }); } catch(e) {} "
         "    URLp.__ndReady = true; "
@@ -22521,8 +22521,9 @@ ns_url_get_searchParams_value(JSContext *ctx, JSValueConst init,
     JSValue *usp_helper = jsx ? ns_js_helper(jsx, ctx, NS_HELPER_SEARCH_PARAMS, &usp_helper_set) : NULL;
     if (usp_helper && !*usp_helper_set) {
         static const char *helper_src =
-            "(function(init, proto){ "
+            "(function(){ "
             " var USPp = URLSearchParams.prototype; "
+            " return function(init, proto){ "
             " if (!USPp.__ndReady) { "
             "   function nm(fn,n){ try { Object.defineProperty(fn,'name',{ value:n, configurable:true }); } catch(e){} return fn; } "
             "   function fenc(s){ return encodeURIComponent(String(s)).replace(/[!~'()]/g,function(c){return '%'+c.charCodeAt(0).toString(16).toUpperCase();}).replace(/%20/g,'+'); } "
@@ -22604,7 +22605,8 @@ ns_url_get_searchParams_value(JSContext *ctx, JSValueConst init,
             " o.__ndPairs = pairs; "
             " o.__ndOwner = null; "
             " return o; "
-            "}) ";
+            " }; "
+            "})() ";
         JSValue h = JS_Eval(ctx, helper_src, strlen(helper_src),
                             "<usp-helper>", JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_HIDE_SOURCE);
         if (!JS_IsException(h)) {
@@ -58646,6 +58648,8 @@ ns_iframe_make_realm_context(ns_js *js, ns_node *iframe,
         ns_js_brand_node_interfaces(fctx, ns_element_class_id, ns_attr_class_id);
         ns_realm_protos_seed(js, fctx, cloner->src);
         ns_realm_protos_capture(fctx);
+        ns_usp_install_interface(fctx);
+        ns_url_install_interface(fctx);
     }
     if (ok) {
         JSValue parent_performance =
