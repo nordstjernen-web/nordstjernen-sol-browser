@@ -3,6 +3,19 @@ Changelog:
 
 1.0.53-dev:
 ======
+* Linux: the browser no longer crashes at startup on a Wayland compositor
+  that offers linux-dmabuf version 6, such as KWin in current Plasma, when
+  it runs on GTK 4.15 to 4.19. The AppImage bundles GTK 4.18, so since
+  1.0.52, which made it run natively on Wayland, it did not start on
+  CachyOS's Plasma session (#1357). Those GTK releases bind the newest
+  linux-dmabuf version a compositor offers, and a version 6 compositor no
+  longer sends the `main_device` event that GTK waits for before it
+  records a format tranche, so GTK dereferenced a NULL pointer while it
+  opened the display. Before GTK starts, the browser now reads the
+  compositor's linux-dmabuf version and, on those GTK releases, opens its
+  window through XWayland instead, as the AppImage did before 1.0.52.
+  GTK 4.20 and newer cap the version they bind and keep running on
+  Wayland, and a `GDK_BACKEND` the user sets still decides.
 * Performance: pages built from web components with shadow DOM parse each
   distinct stylesheet once instead of once per component. Shadow styles
   were scoped by rewriting their selectors with an id unique to each host,
