@@ -918,6 +918,7 @@ typedef struct ns_css_simple {
     gboolean   never_match;
     gboolean   known_unmatched;
     gboolean   ns_none;
+    char      *ns_uri;
 } ns_css_simple;
 
 typedef enum ns_css_comb {

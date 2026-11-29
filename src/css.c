@@ -2300,6 +2300,7 @@ ns_css_simple_free(ns_css_simple *s)
     g_free(s->type);
     g_free(s->type_cased);
     g_free(s->id);
+    g_free(s->ns_uri);
     g_ptr_array_free(s->classes, TRUE);
     g_array_free(s->class_lens, TRUE);
     if (s->attrs)   g_array_free(s->attrs,   TRUE);
@@ -2341,6 +2342,17 @@ static __thread gboolean g_sel_has_hover;
 static __thread gboolean g_sel_has_active;
 static __thread gboolean g_sel_strict;
 static __thread int g_sel_has_depth;
+static __thread GHashTable *g_sel_namespaces;
+
+static const char *
+css_namespace_for_prefix(const char *prefix, gsize len)
+{
+    if (!g_sel_namespaces || len == 0) return NULL;
+    char *key = g_strndup(prefix, len);
+    const char *uri = g_hash_table_lookup(g_sel_namespaces, key);
+    g_free(key);
+    return uri;
+}
 
 static ns_css_selector *parse_one_selector_rel(const char **pp, const char *end,
                                                int depth, gboolean relative);
@@ -3028,16 +3040,28 @@ parse_one_selector_rel(const char **pp, const char *end, int depth,
                 }
                 char *type = read_css_ident(&p, end);
                 if (p < end && *p == '|' && !(p + 1 < end && p[1] == '=')) {
-                    g_sel_ns_prefix = TRUE;
-                    cmp->never_match = TRUE;
+                    const char *uri = css_namespace_for_prefix(type, strlen(type));
                     p++;
-                    if (p < end && *p == '*') {
-                        p++;
+                    char *local = NULL;
+                    if (p < end && *p == '*') p++;
+                    else local = read_css_ident(&p, end);
+                    if (!uri || (local && !*local)) {
+                        g_sel_ns_prefix = TRUE;
+                        g_sel_parse_error = TRUE;
+                        cmp->never_match = TRUE;
                     }
                     else {
-                        char *unused = read_css_ident(&p, end);
-                        g_free(unused);
+                        cmp->ns_uri = g_strdup(uri);
+                        if (local && !cmp->type) {
+                            cmp->type = ascii_lower(local, strlen(local));
+                            css_simple_keep_type_case(cmp, local);
+                            sel->spec_c += 1;
+                        }
+                        else if (!cmp->type) {
+                            cmp->type = g_strdup("*");
+                        }
                     }
+                    g_free(local);
                 }
                 else if (!cmp->type) {
                     cmp->type = ascii_lower(type, strlen(type));
@@ -3303,6 +3327,8 @@ parse_one_selector_rel(const char **pp, const char *end, int depth,
                     && !(p + 1 < end && p[1] == '='))
                 {
                     g_sel_ns_prefix = TRUE;
+                    if (!css_namespace_for_prefix(attr_name, strlen(attr_name)))
+                        g_sel_parse_error = TRUE;
                     g_free(attr_name);
                     p++;
                     attr_name = read_css_ident(&p, end);
@@ -23560,6 +23586,28 @@ css_parse_import_prelude(ns_css_stylesheet *sh, const char *current_layer,
 }
 
 static void
+css_parse_namespace_prelude(const char *start, const char *end)
+{
+    if (!g_sel_namespaces) return;
+    const char *p = css_skip_ws_comments(start, end);
+    char *prefix = NULL;
+    if (p < end && is_ident_start(*p) &&
+        !(end - p >= 4 && g_ascii_strncasecmp(p, "url(", 4) == 0)) {
+        prefix = read_css_ident(&p, end);
+        p = css_skip_ws_comments(p, end);
+    }
+    char *uri = css_parse_import_url(&p, end);
+    p = css_skip_ws_comments(p, end);
+    if (uri && p == end)
+        g_hash_table_replace(g_sel_namespaces,
+                             prefix ? prefix : g_strdup(""), uri);
+    else {
+        g_free(prefix);
+        g_free(uri);
+    }
+}
+
+static void
 ns_css_scope_text_free(gpointer data)
 {
     ns_css_scope_text *s = data;
@@ -24216,6 +24264,7 @@ parse_rules_until(const char **pp, const char *end,
         at_depth++;
     }
     const char *p = *pp;
+    gboolean namespaces_open = !nested;
     while (p < end) {
         p = css_skip_ws_comments(p, end);
         if (p >= end) break;
@@ -24236,6 +24285,8 @@ parse_rules_until(const char **pp, const char *end,
             p = css_skip_invalid_qualified_rule(p + 1, end, FALSE);
             continue;
         }
+        if (*p != '@')
+            namespaces_open = FALSE;
         if (*p == '@') {
             const char *at_start = p;
             p++;
@@ -24246,6 +24297,24 @@ parse_rules_until(const char **pp, const char *end,
                 skip_at_rule(&p, end);
                 continue;
             }
+            if (g_ascii_strcasecmp(at_name, "namespace") == 0) {
+                char term = 0;
+                const char *prelude_end = css_scan_segment(p, end, &term);
+                if (term == ';' && namespaces_open)
+                    css_parse_namespace_prelude(p, prelude_end);
+                if (term == ';') {
+                    p = prelude_end + 1;
+                } else {
+                    p = at_start;
+                    skip_at_rule(&p, end);
+                }
+                g_free(at_name);
+                continue;
+            }
+            if (g_ascii_strcasecmp(at_name, "charset") != 0 &&
+                g_ascii_strcasecmp(at_name, "import") != 0 &&
+                g_ascii_strcasecmp(at_name, "layer") != 0)
+                namespaces_open = FALSE;
             if (g_ascii_strcasecmp(at_name, "import") == 0) {
                 char term = 0;
                 const char *prelude_start = p;
@@ -25192,7 +25261,12 @@ css_stylesheet_parse(const char *text, gssize len_in, gboolean lazy_decls)
     int source_order = 0;
     GPtrArray *scope_stack =
         g_ptr_array_new_with_free_func(ns_css_scope_text_free);
+    GHashTable *outer_namespaces = g_sel_namespaces;
+    g_sel_namespaces = g_hash_table_new_full(g_str_hash, g_str_equal,
+                                             g_free, g_free);
     parse_rules_until(&p, end, sh, &source_order, 0, NULL, scope_stack);
+    g_hash_table_destroy(g_sel_namespaces);
+    g_sel_namespaces = outer_namespaces;
     g_ptr_array_free(scope_stack, TRUE);
     g_free(flattened);
     return sh;
@@ -26971,6 +27045,13 @@ match_simple(const ns_css_simple *sel, const ns_node *el)
                            !(el->flags & NS_NODE_SVG_NS) &&
                            !ns_element_namespace_uri(el);
         if (!null_ns) return FALSE;
+    }
+    if (sel->ns_uri) {
+        const char *uri = ns_element_namespace_uri(el);
+        if (!uri && !(el->flags & (NS_NODE_SVG_NS | NS_NODE_MATHML_NS |
+                                   NS_NODE_FOREIGN_NS)))
+            uri = "http://www.w3.org/1999/xhtml";
+        if (g_strcmp0(uri, sel->ns_uri) != 0) return FALSE;
     }
     if (sel->type && !(sel->type[0] == '*' && sel->type[1] == '\0')) {
         if (!el->name) return FALSE;
