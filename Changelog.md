@@ -13,6 +13,14 @@ Changelog:
   the winner alone, so it picks and prepares the same font as before.
   `NS_PANGO_FAMILY_INDEX=verify` matches both ways and warns on any
   difference; `NS_PANGO_FAMILY_INDEX=0` turns the index off.
+* Text decoration: underlines, dotted and dashed lines and line-through
+  stay on their text in a paragraph whose lines have different heights,
+  such as a line holding an inline-block or a picture. They were placed by
+  the text library's own line positions instead of the lines as laid out,
+  so on anthropic.com the underline of "research" ran through the word,
+  and on Yahoo's consent dialog a link's underline struck the line below.
+  Checkboxes, radio buttons and range sliders in such paragraphs sit on
+  the baseline of their line as well.
 * IndexedDB: 34 more web-platform-tests pass in every global (126 test
   files). A cursor now sees records that were deleted or changed after it
   was opened, instead of walking a copy made at the start. Using a deleted
