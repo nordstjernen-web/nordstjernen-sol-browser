@@ -3,6 +3,14 @@ Changelog:
 
 1.0.53-dev:
 ======
+* CSS: `@namespace` prefixes work in selectors, and a selector with an
+  undeclared prefix is dropped as Chrome drops it. A prefix such as
+  `svg|circle` never matched, so `:not(svg|*)` matched every element, and
+  the reset `#didomi-host :not(svg|*) { all: unset }` of the Didomi
+  consent dialog, whose `@namespace` rule comes too late in its sheet to
+  count, applied to every element of the dialog: its logo, headings and
+  lists lost their layout on Yahoo and the other sites that use it.
+  `@namespace` is honoured only before the other rules of a sheet.
 * IndexedDB: 34 more web-platform-tests pass in every global (126 test
   files). A cursor now sees records that were deleted or changed after it
   was opened, instead of walking a copy made at the start. Using a deleted
