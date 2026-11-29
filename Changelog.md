@@ -3,6 +3,19 @@ Changelog:
 
 1.0.53-dev:
 ======
+* IndexedDB: 34 more web-platform-tests pass in every global (126 test
+  files). A cursor now sees records that were deleted or changed after it
+  was opened, instead of walking a copy made at the start. Using a deleted
+  object store or index throws `InvalidStateError`, and that check, the
+  inactive-transaction check and the key check now come in the standard
+  order. `success` events reach capturing listeners on the transaction and
+  the database, `abort` fires after `abort()` returns, and
+  `deleteDatabase()` reports the old version in its `success` event.
+  `db.transaction()` throws while an upgrade is running, a connection closed
+  during its upgrade ends the open request with `AbortError`,
+  `continuePrimaryKey()` rejects a position at or before the cursor,
+  `getAll()` and `getAllKeys()` range-check `count` and reject invalid keys,
+  and `keyPath` returns the same array each time.
 * Multi-column layout: a paragraph of plain text in a `column-count` or
   `columns` container is split across its columns again. Its lines were all
   drawn in the last column, starting above the container and running over
