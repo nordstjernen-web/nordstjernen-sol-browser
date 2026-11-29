@@ -3,6 +3,10 @@ Changelog:
 
 1.0.53-dev:
 ======
+* Multi-column layout: a paragraph of plain text in a `column-count` or
+  `columns` container is split across its columns again. Its lines were all
+  drawn in the last column, starting above the container and running over
+  whatever followed, with the first column empty.
 * Windows build: MinGW64 toolchains whose headers target a Windows
   version before 10 1607 compile again; the right-click menu reads the
   system DPI through `GetDeviceCaps` instead of `GetDpiForSystem`.
