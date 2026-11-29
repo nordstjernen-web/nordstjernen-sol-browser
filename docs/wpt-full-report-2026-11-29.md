@@ -196,6 +196,31 @@ deleted while it iterates.
    `cross-origin-opener-policy` hold 866 of them.
 5. **`css/selectors` timeouts.** 193 files.
 
+## Fixed after this run
+
+The IndexedDB causes listed under *Files one subtest short* were fixed on
+the same branch as this report. Rerunning the `IndexedDB` directory against
+the fixed build, compared with the full run:
+
+| | Full run | After the fixes |
+|---|---|---|
+| Files fully passing | 340 / 820 | **466 / 820** |
+| Subtests passing | 3,218 / 5,816 | **3,552 / 5,816** |
+
+126 files pass that did not, which is 34 distinct tests across the window,
+worker, shared worker and service worker globals. 48 more files gained
+subtests without passing fully, and no file lost any. The rest of the suite
+was not rerun: the change is confined to the IndexedDB script.
+
+Two things seen along the way are still open:
+
+- **Aborted transactions are not rolled back.** The storage backend has no
+  rollback, so `idbfactory_open` ("error in upgradeneeded resets db") and
+  the `transaction-abort-*-metadata-revert` tests cannot pass yet.
+- **Cursors are slow.** Each step is a `setTimeout(0)` task, about 4 ms
+  apart: walking 3,000 records while updating them takes 23 s. This was
+  the same before the fixes.
+
 ## Reproducing
 
 ```sh
