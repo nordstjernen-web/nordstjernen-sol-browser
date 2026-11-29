@@ -1123,6 +1123,7 @@ gboolean           ns_css_supports_condition(const char *condition,
                                              gboolean allow_bare_declaration);
 ns_css_stylesheet *ns_css_stylesheet_from_style_element_cached(ns_node *style);
 char              *ns_css_style_element_text(ns_node *style);
+void     ns_css_shadow_adopted_scope(ns_node *root);
 char              *ns_css_shadow_adopted_css(ns_node *root);
 guint              ns_css_stylesheet_cache_generation(void);
 typedef void (*ns_css_text_builder)(GString *out, gpointer data);
