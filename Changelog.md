@@ -3,6 +3,10 @@ Changelog:
 
 1.0.53-dev:
 ======
+* Forms: `<progress>` and `<meter>` take Chrome's default size, 10em and
+  5em wide by 1em tall and lowered by 0.2em, and honour a `width` or
+  `height` from CSS. Both were the width of twelve spaces whatever the
+  page asked for, so a 300 px progress bar showed about 50 px wide.
 * IndexedDB: 34 more web-platform-tests pass in every global (126 test
   files). A cursor now sees records that were deleted or changed after it
   was opened, instead of walking a copy made at the start. Using a deleted
