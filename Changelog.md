@@ -3,6 +3,10 @@ Changelog:
 
 1.0.53-dev:
 ======
+* Forms: `<progress>` and `<meter>` take Chrome's default size, 10em and
+  5em wide by 1em tall and lowered by 0.2em, and honour a `width` or
+  `height` from CSS. Both were the width of twelve spaces whatever the
+  page asked for, so a 300 px progress bar showed about 50 px wide.
 * Linux: the browser no longer crashes at startup on a Wayland compositor
   that offers linux-dmabuf version 6, such as KWin in current Plasma, when
   it runs on GTK 4.15 to 4.19. The AppImage bundles GTK 4.18, so since
