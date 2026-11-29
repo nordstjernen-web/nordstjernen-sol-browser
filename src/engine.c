@@ -1337,7 +1337,25 @@ typedef struct {
     guint64             pass;
     gboolean            viewport_media;
     ns_css_stylesheet  *sheet;
+    char               *pool_key;
 } adopted_sheet_entry;
+
+typedef struct {
+    ns_css_stylesheet *sheet;
+    gboolean           viewport_media;
+    guint              refs;
+} pooled_sheet;
+
+static GHashTable *g_pooled_sheets;
+
+static void
+pooled_sheet_free(gpointer data)
+{
+    pooled_sheet *ps = data;
+    ps->sheet->cached = FALSE;
+    ns_css_stylesheet_free(ps->sheet);
+    g_free(ps);
+}
 
 static GHashTable *g_adopted_sheets;
 static guint64     g_adopted_pass;
@@ -1347,7 +1365,13 @@ adopted_sheet_entry_free(gpointer data)
 {
     adopted_sheet_entry *e = data;
     if (!e) return;
-    if (e->sheet) {
+    if (e->pool_key) {
+        pooled_sheet *ps = g_pooled_sheets
+            ? g_hash_table_lookup(g_pooled_sheets, e->pool_key) : NULL;
+        if (ps && ps->sheet == e->sheet && --ps->refs == 0)
+            g_hash_table_remove(g_pooled_sheets, e->pool_key);
+        g_free(e->pool_key);
+    } else if (e->sheet) {
         e->sheet->cached = FALSE;
         ns_css_stylesheet_free(e->sheet);
     }
@@ -1596,11 +1620,33 @@ large_style_entry(ns_node *style, guint64 hash, gsize len, const char *base_url)
     char *css = ns_css_style_element_text(style);
     if (!css) return NULL;
     key.host_id = style_shadow_host_id(style);
-    ns_css_stylesheet *sheet = ns_css_stylesheet_parse_author(css, -1);
-    gboolean media_dep = css_has_viewport_media(css);
+    gsize css_len = strlen(css);
+    char *pool_key = g_strdup_printf("%016" G_GINT64_MODIFIER "x:%"
+                                     G_GSIZE_MODIFIER "u:%g:%g:%u:%s",
+                                     adopted_text_hash(css, css_len), css_len,
+                                     key.vw, key.vh, key.generation,
+                                     base_url ? base_url : "");
+    if (!g_pooled_sheets)
+        g_pooled_sheets = g_hash_table_new_full(g_str_hash, g_str_equal,
+                                                g_free, pooled_sheet_free);
+    pooled_sheet *ps = g_hash_table_lookup(g_pooled_sheets, pool_key);
+    if (!ps) {
+        ns_css_stylesheet *sheet = ns_css_stylesheet_parse_author(css, -1);
+        if (!sheet) {
+            g_free(css);
+            g_free(pool_key);
+            return NULL;
+        }
+        sheet->cached = TRUE;
+        ps = g_new0(pooled_sheet, 1);
+        ps->sheet = sheet;
+        ps->viewport_media = css_has_viewport_media(css);
+        g_hash_table_insert(g_pooled_sheets, g_strdup(pool_key), ps);
+    }
     g_free(css);
-    if (!sheet) return NULL;
-    e = adopted_sheet_entry_new(hash, &key, media_dep, sheet);
+    ps->refs++;
+    e = adopted_sheet_entry_new(hash, &key, ps->viewport_media, ps->sheet);
+    e->pool_key = pool_key;
     g_hash_table_replace(g_large_style_sheets, style, e);
     return e;
 }
@@ -1871,6 +1917,31 @@ collect_stylesheets_walk(ns_node *n, const char *base_url,
 }
 
 static void
+sheets_drop_earlier_duplicates(GPtrArray *out, GPtrArray *docs)
+{
+    if (!out || out->len < 2) return;
+    gboolean paired = docs && docs->len == out->len;
+    GHashTable *later = g_hash_table_new(g_int64_hash, g_int64_equal);
+    gint64 *keys = g_new(gint64, out->len);
+    guint keep = out->len;
+    for (guint i = out->len; i-- > 0;) {
+        gpointer sh = g_ptr_array_index(out, i);
+        keys[i] = (gint64)(guintptr)sh * 0x9e3779b97f4a7c15LL ^
+                  (paired ? (gint64)(guintptr)g_ptr_array_index(docs, i) : 0);
+        if (g_hash_table_contains(later, &keys[i])) continue;
+        g_hash_table_add(later, &keys[i]);
+        keep--;
+        out->pdata[keep] = sh;
+        if (paired) docs->pdata[keep] = docs->pdata[i];
+    }
+    g_hash_table_destroy(later);
+    g_free(keys);
+    if (keep == 0) return;
+    g_ptr_array_remove_range(out, 0, keep);
+    if (paired) g_ptr_array_remove_range(docs, 0, keep);
+}
+
+static void
 engine_collect_stylesheets(ns_node *doc, const char *page_url, ns_js *js,
                            GPtrArray *out, GPtrArray *out_docs,
                            GHashTable *css_cache)
@@ -1894,6 +1965,7 @@ engine_collect_stylesheets(ns_node *doc, const char *page_url, ns_js *js,
     };
     collect_stylesheets_walk(doc, base_url ? base_url : page_url, &cc, 0);
     sheet_docs_sync(&cc);
+    sheets_drop_earlier_duplicates(out, out_docs);
     g_array_free(cc.run_chunks, TRUE);
     ns_css_style_element_cache_end();
 }

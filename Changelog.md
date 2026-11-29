@@ -3,6 +3,15 @@ Changelog:
 
 1.0.53-dev:
 ======
+* Performance: pages built from web components with shadow DOM parse each
+  distinct stylesheet once instead of once per component. Shadow styles
+  were scoped by rewriting their selectors with an id unique to each host,
+  so 400 components carrying the same 300 KB `<style>`, as Reddit's do,
+  meant 400 parses: 2.2 GB of memory and 5 s before the first frame on a
+  page that reproduces it, now 218 MB and 0.3 s. A shadow style is now
+  scoped by a token derived from its text, which every host that carries
+  that text lists, and large style elements with the same scoped text
+  share one parsed sheet.
 * IndexedDB: 34 more web-platform-tests pass in every global (126 test
   files). A cursor now sees records that were deleted or changed after it
   was opened, instead of walking a copy made at the start. Using a deleted

@@ -26620,6 +26620,21 @@ css_assigned_slot(const ns_node *el)
 }
 
 static gboolean
+css_word_list_has(const char *list, const char *word)
+{
+    if (!list || !word || !*word) return FALSE;
+    gsize n = strlen(word);
+    for (const char *p = list; *p; ) {
+        while (*p == ' ') p++;
+        const char *e = p;
+        while (*e && *e != ' ') e++;
+        if ((gsize)(e - p) == n && memcmp(p, word, n) == 0) return TRUE;
+        p = e;
+    }
+    return FALSE;
+}
+
+static gboolean
 css_slotted_into_host(const ns_node *el, const char *host_id)
 {
     if (!host_id) return FALSE;
@@ -26628,7 +26643,7 @@ css_slotted_into_host(const ns_node *el, const char *host_id)
         const ns_node *host = cur->parent;
         if (!host || host->kind != NS_NODE_ELEMENT) return FALSE;
         const char *id = ns_element_get_attr(host, NS_HOST_SCOPE_ATTR);
-        gboolean host_matches = id && strcmp(id, host_id) == 0;
+        gboolean host_matches = css_word_list_has(id, host_id);
         if (level == 0 && host_matches) return TRUE;
         const ns_node *slot = css_assigned_slot(cur);
         if (!slot) return FALSE;
@@ -40069,25 +40084,35 @@ append_text_children(const ns_node *n, GString *out, int depth)
 static int g_host_scope_counter;
 
 static char *
-shadow_root_host_scope_id(ns_node *root)
+shadow_style_scope_token(ns_node *root, const char *css, gsize len)
 {
     if (!root || !root->parent) return NULL;
+    guint64 h = 1469598103934665603ULL;
+    for (gsize i = 0; i < len; i++) {
+        h ^= (guchar)css[i];
+        h *= 1099511628211ULL;
+    }
+    char token[40];
+    g_snprintf(token, sizeof token, "s%016" G_GINT64_MODIFIER "x%"
+               G_GSIZE_MODIFIER "x", h, len);
     ns_node *host = root->parent;
     const char *existing = ns_element_get_attr(host, NS_HOST_SCOPE_ATTR);
-    if (existing) return g_strdup(existing);
-    char buf[32];
-    g_snprintf(buf, sizeof buf, "%d", ++g_host_scope_counter);
-    ns_element_set_attr(host, NS_HOST_SCOPE_ATTR, buf);
-    return g_strdup(buf);
+    if (!css_word_list_has(existing, token)) {
+        char *list = existing && *existing
+            ? g_strconcat(existing, " ", token, NULL) : g_strdup(token);
+        ns_element_set_attr(host, NS_HOST_SCOPE_ATTR, list);
+        g_free(list);
+    }
+    return g_strdup(token);
 }
 
 static char *
-style_host_scope_id(ns_node *style_el)
+style_host_scope_id(ns_node *style_el, const char *css, gsize len)
 {
     for (ns_node *a = style_el; a && a->kind != NS_NODE_DOCUMENT; a = a->parent)
         if (a->kind == NS_NODE_ELEMENT &&
             ns_element_has_shadow_marker(a))
-            return shadow_root_host_scope_id(a);
+            return shadow_style_scope_token(a, css, len);
     return NULL;
 }
 
@@ -40123,7 +40148,7 @@ rewrite_host_selectors(const char *css, const char *host_id)
 {
     GString *out = g_string_new(NULL);
     char marker[96];
-    g_snprintf(marker, sizeof marker, "[" NS_HOST_SCOPE_ATTR "=\"%s\"]", host_id);
+    g_snprintf(marker, sizeof marker, "[" NS_HOST_SCOPE_ATTR "~=\"%s\"]", host_id);
     for (const char *p = css; *p; ) {
         if (p[0] == ':' && g_ascii_strncasecmp(p, "::slotted(", 10) == 0) {
             const char *inner = p + 10;
@@ -40379,7 +40404,7 @@ scope_shadow_css(const char *flat_css, const char *host_id, gboolean frame_scope
 {
     GString *out = g_string_new(NULL);
     char marker[96];
-    g_snprintf(marker, sizeof marker, "[" NS_HOST_SCOPE_ATTR "=\"%s\"]", host_id);
+    g_snprintf(marker, sizeof marker, "[" NS_HOST_SCOPE_ATTR "~=\"%s\"]", host_id);
     scope_rule_list(out, flat_css, flat_css + strlen(flat_css), marker, host_id, 0,
                     frame_scope);
     return g_string_free(out, FALSE);
@@ -40430,7 +40455,7 @@ style_element_final_css(ns_node *style)
         return NULL;
     }
     gboolean frame_scope = FALSE;
-    char *host_id = style_host_scope_id(style);
+    char *host_id = style_host_scope_id(style, buf->str, buf->len);
     if (!host_id) {
         host_id = style_iframe_scope_id(style);
         frame_scope = host_id != NULL;
@@ -40456,7 +40481,7 @@ ns_css_shadow_adopted_css(ns_node *root)
 {
     const char *css = ns_element_get_attr(root, NS_ADOPTED_CSS_ATTR);
     if (!css || !*css) return NULL;
-    char *host_id = shadow_root_host_scope_id(root);
+    char *host_id = shadow_style_scope_token(root, css, strlen(css));
     if (!host_id) return NULL;
     char *scoped = scoped_css_cached(css, strlen(css), host_id, FALSE);
     g_free(host_id);
