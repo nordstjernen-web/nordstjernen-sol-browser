@@ -1710,6 +1710,7 @@ adopted_sheet_for(ns_node *root, const char *base_url, gboolean *viewport_media)
         g_adopted_sheets = g_hash_table_new_full(g_int64_hash, g_int64_equal,
                                                  NULL, adopted_sheet_entry_free);
     gsize len = strlen(css);
+    ns_css_shadow_adopted_scope(root);
     const char *host_id = ns_element_get_attr(root->parent, NS_HOST_SCOPE_ATTR);
     adopted_sheet_key key = adopted_sheet_key_now(len, host_id, base_url);
     guint64 hash = adopted_sheet_hash(css, len, host_id);

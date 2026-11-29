@@ -40476,6 +40476,14 @@ ns_css_style_element_text(ns_node *style)
     return style_element_final_css(style);
 }
 
+void
+ns_css_shadow_adopted_scope(ns_node *root)
+{
+    const char *css = ns_element_get_attr(root, NS_ADOPTED_CSS_ATTR);
+    if (css && *css)
+        g_free(shadow_style_scope_token(root, css, strlen(css)));
+}
+
 char *
 ns_css_shadow_adopted_css(ns_node *root)
 {
