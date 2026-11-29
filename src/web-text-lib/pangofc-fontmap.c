@@ -170,6 +170,9 @@ struct _PangoFcFontMapPrivate
 
   FcConfig *config;
   FcFontSet *fonts;
+  struct _SharedFonts *shared_fonts;
+  FcFontSet *shared_fonts_source;
+  int shared_fonts_n;
 
   GAsyncQueue *queue;
 };
@@ -809,15 +812,56 @@ typedef enum {
   FC_END,
 } FcOp;
 
+/* A copy of the font map's font set that every fontconfig job reads,
+ * shared until a font is added.
+ */
+typedef struct _SharedFonts {
+  FcFontSet *set;
+} SharedFonts;
+
 typedef struct {
   FcOp op;
   FcConfig *config;
   FcFontSet *fonts;
+  SharedFonts *shared;
   FcPattern *pattern;
   NsPangoFcPatterns *patterns;
 } ThreadData;
 
 static FcFontSet *ns_pango_fc_font_map_get_config_fonts (NsPangoFcFontMap *fcfontmap);
+
+static void
+shared_fonts_clear (gpointer data)
+{
+  SharedFonts *shared = data;
+
+  g_clear_pointer (&shared->set, FcFontSetDestroy);
+}
+
+static void
+shared_fonts_unref (SharedFonts *shared)
+{
+  g_atomic_rc_box_release_full (shared, shared_fonts_clear);
+}
+
+static SharedFonts *
+shared_fonts_ref (NsPangoFcFontMap *fontmap)
+{
+  NsPangoFcFontMapPrivate *priv = fontmap->priv;
+  FcFontSet *fonts = ns_pango_fc_font_map_get_config_fonts (fontmap);
+
+  if (!priv->shared_fonts || priv->shared_fonts_source != fonts ||
+      priv->shared_fonts_n != (fonts ? fonts->nfont : 0))
+    {
+      g_clear_pointer (&priv->shared_fonts, shared_fonts_unref);
+      priv->shared_fonts = g_atomic_rc_box_new0 (SharedFonts);
+      priv->shared_fonts->set = font_set_copy (fonts);
+      priv->shared_fonts_source = fonts;
+      priv->shared_fonts_n = fonts ? fonts->nfont : 0;
+    }
+
+  return g_atomic_rc_box_acquire (priv->shared_fonts);
+}
 
 static ThreadData *
 thread_data_new (FcOp             op,
@@ -839,7 +883,8 @@ thread_data_new (FcOp             op,
   td->pattern = FcPatternDuplicate (patterns->pattern);
 
   td->config = FcConfigReference (ns_pango_fc_font_map_get_config (patterns->fontmap));
-  td->fonts = font_set_copy (ns_pango_fc_font_map_get_config_fonts (patterns->fontmap));
+  td->shared = shared_fonts_ref (patterns->fontmap);
+  td->fonts = td->shared->set;
 
   return td;
 }
@@ -850,7 +895,8 @@ thread_data_free (gpointer data)
   ThreadData *td = data;
   NsPangoFcFontMap *fontmap = td->patterns ? td->patterns->fontmap : NULL;
 
-  g_clear_pointer (&td->fonts, FcFontSetDestroy);
+  td->fonts = NULL;
+  g_clear_pointer (&td->shared, shared_fonts_unref);
   if (td->pattern)
     FcPatternDestroy (td->pattern);
   if (td->config)
@@ -978,6 +1024,7 @@ enum {
 
 typedef struct {
   GPtrArray *fonts;
+  FcFontSet *synced;
   GHashTable *families;
   GHashTable *scored_fonts;
   GPtrArray *candidates;
@@ -1063,6 +1110,10 @@ family_index_sync (FamilyIndex *index,
 {
   guint i, first;
 
+  if (index->fonts && index->synced == fonts &&
+      index->fonts->len == (guint) fonts->nfont)
+    return;
+  index->synced = fonts;
   if (index->fonts && index->fonts->len > (guint) fonts->nfont)
     family_index_clear (index);
   for (i = 0; index->fonts && i < index->fonts->len; i++)
@@ -2210,6 +2261,7 @@ ns_pango_fc_font_map_fini (NsPangoFcFontMap *fcfontmap)
   NsPangoFcFontMapPrivate *priv = fcfontmap->priv;
   int i;
 
+  g_clear_pointer (&priv->shared_fonts, shared_fonts_unref);
   g_clear_pointer (&priv->fonts, FcFontSetDestroy);
 
   g_queue_free (priv->fontset_cache);
