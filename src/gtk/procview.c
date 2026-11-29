@@ -4956,7 +4956,9 @@ ctx_room_below_on_screen(NsProcView *v, int room_in_window)
     HMONITOR mon = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
     if (!mon || !GetMonitorInfoW(mon, &info)) return room_in_window;
     int scale = gtk_widget_get_scale_factor(v->area);
-    UINT dpi = GetDpiForSystem();
+    HDC screen = GetDC(NULL);
+    int dpi = screen ? GetDeviceCaps(screen, LOGPIXELSY) : 0;
+    if (screen) ReleaseDC(NULL, screen);
     double px_per_unit = dpi > 0 ? dpi / 96.0 : (double)MAX(scale, 1);
     int room_on_screen = (int)((info.rcWork.bottom - cursor.y) / px_per_unit);
     return MIN(room_in_window, room_on_screen);
