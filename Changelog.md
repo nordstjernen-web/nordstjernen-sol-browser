@@ -3,6 +3,44 @@ Changelog:
 
 1.0.53-dev:
 ======
+* Linux: the browser no longer crashes at startup on a Wayland compositor
+  that offers linux-dmabuf version 6, such as KWin in current Plasma, when
+  it runs on GTK 4.15 to 4.19. The AppImage bundles GTK 4.18, so since
+  1.0.52, which made it run natively on Wayland, it did not start on
+  CachyOS's Plasma session (#1357). Those GTK releases bind the newest
+  linux-dmabuf version a compositor offers, and a version 6 compositor no
+  longer sends the `main_device` event that GTK waits for before it
+  records a format tranche, so GTK dereferenced a NULL pointer while it
+  opened the display. Before GTK starts, the browser now reads the
+  compositor's linux-dmabuf version and, on those GTK releases, opens its
+  window through XWayland instead, as the AppImage did before 1.0.52.
+  GTK 4.20 and newer cap the version they bind and keep running on
+  Wayland, and a `GDK_BACKEND` the user sets still decides.
+* Performance: pages built from web components with shadow DOM parse each
+  distinct stylesheet once instead of once per component. Shadow styles
+  were scoped by rewriting their selectors with an id unique to each host,
+  so 400 components carrying the same 300 KB `<style>`, as Reddit's do,
+  meant 400 parses: 2.2 GB of memory and 5 s before the first frame on a
+  page that reproduces it, now 218 MB and 0.3 s. A shadow style is now
+  scoped by a token derived from its text, which every host that carries
+  that text lists, and large style elements with the same scoped text
+  share one parsed sheet.
+* CSS: `@namespace` prefixes work in selectors, and a selector with an
+  undeclared prefix is dropped as Chrome drops it. A prefix such as
+  `svg|circle` never matched, so `:not(svg|*)` matched every element, and
+  the reset `#didomi-host :not(svg|*) { all: unset }` of the Didomi
+  consent dialog, whose `@namespace` rule comes too late in its sheet to
+  count, applied to every element of the dialog: its logo, headings and
+  lists lost their layout on Yahoo and the other sites that use it.
+  `@namespace` is honoured only before the other rules of a sheet.
+* Text decoration: underlines, dotted and dashed lines and line-through
+  stay on their text in a paragraph whose lines have different heights,
+  such as a line holding an inline-block or a picture. They were placed by
+  the text library's own line positions instead of the lines as laid out,
+  so on anthropic.com the underline of "research" ran through the word,
+  and on Yahoo's consent dialog a link's underline struck the line below.
+  Checkboxes, radio buttons and range sliders in such paragraphs sit on
+  the baseline of their line as well.
 * Performance: pages paint their first frame 22 % sooner (summed over 58
   frozen sites, faster on 56 of them, up to 39 % on Naver and 37 % on ESPN
   and Wikipedia). Fontconfig scored every installed font, 2,668 on a stock
@@ -13,31 +51,6 @@ Changelog:
   the winner alone, so it picks and prepares the same font as before.
   `NS_PANGO_FAMILY_INDEX=verify` matches both ways and warns on any
   difference; `NS_PANGO_FAMILY_INDEX=0` turns the index off.
-* Text decoration: underlines, dotted and dashed lines and line-through
-  stay on their text in a paragraph whose lines have different heights,
-  such as a line holding an inline-block or a picture. They were placed by
-  the text library's own line positions instead of the lines as laid out,
-  so on anthropic.com the underline of "research" ran through the word,
-  and on Yahoo's consent dialog a link's underline struck the line below.
-  Checkboxes, radio buttons and range sliders in such paragraphs sit on
-  the baseline of their line as well.
-* CSS: `@namespace` prefixes work in selectors, and a selector with an
-  undeclared prefix is dropped as Chrome drops it. A prefix such as
-  `svg|circle` never matched, so `:not(svg|*)` matched every element, and
-  the reset `#didomi-host :not(svg|*) { all: unset }` of the Didomi
-  consent dialog, whose `@namespace` rule comes too late in its sheet to
-  count, applied to every element of the dialog: its logo, headings and
-  lists lost their layout on Yahoo and the other sites that use it.
-  `@namespace` is honoured only before the other rules of a sheet.
-* Performance: pages built from web components with shadow DOM parse each
-  distinct stylesheet once instead of once per component. Shadow styles
-  were scoped by rewriting their selectors with an id unique to each host,
-  so 400 components carrying the same 300 KB `<style>`, as Reddit's do,
-  meant 400 parses: 2.2 GB of memory and 5 s before the first frame on a
-  page that reproduces it, now 218 MB and 0.3 s. A shadow style is now
-  scoped by a token derived from its text, which every host that carries
-  that text lists, and large style elements with the same scoped text
-  share one parsed sheet.
 * IndexedDB: 34 more web-platform-tests pass in every global (126 test
   files). A cursor now sees records that were deleted or changed after it
   was opened, instead of walking a copy made at the start. Using a deleted

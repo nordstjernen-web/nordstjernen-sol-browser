@@ -25,6 +25,14 @@ endif
 nordstjernen_gtk_deps = nordstjernen_platform_deps + [gtk4_dep, cairo, libcrypto,
                                                     libm, libpsl, libfontconfig,
                                                     ns_win_system_libs, dependency('threads')]
+if gtk4_dep.version().version_compare('<4.20')
+  wayland_client_dep = dependency('wayland-client', required: false)
+  if wayland_client_dep.found()
+    nordstjernen_gtk_deps += declare_dependency(
+      compile_args: '-DNS_HAVE_WAYLAND_CLIENT=1',
+      dependencies: wayland_client_dep)
+  endif
+endif
 if host_machine.system() == 'windows'
   nordstjernen_gtk_sources += files('webauthn_win.c')
 else
