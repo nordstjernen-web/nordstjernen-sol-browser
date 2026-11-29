@@ -1050,6 +1050,15 @@ inline_run_last_line(const ns_box *run, double *top, double *height,
 }
 
 static void
+box_link_child(ns_box *parent, ns_box *child)
+{
+    child->parent = parent;
+    if (!parent->first_child) parent->first_child = child;
+    else                       parent->last_child->next_sibling = child;
+    parent->last_child = child;
+}
+
+static void
 box_append_child(ns_box *parent, ns_box *child)
 {
     if (parent->last_child && parent->last_child->kind == NS_BOX_INLINE &&
@@ -1067,10 +1076,7 @@ box_append_child(ns_box *parent, ns_box *child)
         parent->last_child = merged;
         return;
     }
-    child->parent = parent;
-    if (!parent->first_child) parent->first_child = child;
-    else                       parent->last_child->next_sibling = child;
-    parent->last_child = child;
+    box_link_child(parent, child);
 }
 
 void
@@ -9886,9 +9892,8 @@ layout_multicol_single_inline(ns_box *box, double inner_x, double inner_y,
     box->last_child = NULL;
     for (guint i = 0; i < fragments->len; i++) {
         ns_box *frag = g_ptr_array_index(fragments, i);
-        frag->parent = NULL;
         frag->next_sibling = NULL;
-        box_append_child(box, frag);
+        box_link_child(box, frag);
     }
     g_ptr_array_free(fragments, TRUE);
     src->parent = NULL;

@@ -3,6 +3,10 @@ Changelog:
 
 1.0.53-dev:
 ======
+* Multi-column layout: a paragraph of plain text in a `column-count` or
+  `columns` container is split across its columns again. Its lines were all
+  drawn in the last column, starting above the container and running over
+  whatever followed, with the first column empty.
 * Forms: a date field has a calendar. Clicking `<input type=date>` opens a
   month grid under the field, in the system language and starting on
   Monday; the arrows change the month, a click on a day sets the value
