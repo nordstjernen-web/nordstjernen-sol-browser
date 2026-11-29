@@ -4431,17 +4431,26 @@ apply_nowrap_align_width(NsPangoLayout *layout, const ns_box *b)
 
 static void paint_walk(cairo_t *cr, const ns_box *b, const char *highlight);
 
+static double *paint_inline_line_baselines(const ns_box *b,
+                                           NsPangoLayout *layout,
+                                           double y_origin);
+
 static double
-layout_baseline_at_index(NsPangoLayout *layout, int index)
+inline_baseline_at_index(const ns_box *b, NsPangoLayout *layout,
+                         double y_origin, int index)
 {
-    double baseline = 0;
+    double *baselines = paint_inline_line_baselines(b, layout, y_origin);
+    int n = ns_pango_layout_get_line_count(layout);
+    int line_no = 0;
     NsPangoLayoutIter *iter = ns_pango_layout_get_iter(layout);
     do {
         NsPangoLayoutLine *line = ns_pango_layout_iter_get_line_readonly(iter);
-        baseline = (double)ns_pango_layout_iter_get_baseline(iter) / NS_PANGO_SCALE;
         if (line && index < line->start_index + line->length) break;
+        if (line_no + 1 < n) line_no++;
     } while (ns_pango_layout_iter_next_line(iter));
     ns_pango_layout_iter_free(iter);
+    double baseline = baselines[line_no];
+    g_free(baselines);
     return baseline;
 }
 
@@ -4837,14 +4846,15 @@ paint_inline_dashed_decorations(cairo_t *cr, const ns_box *b, NsPangoLayout *lay
     if (!iter)
         return;
     const inline_layers *L = inline_layers_of(b, layout);
+    double *baselines = paint_inline_line_baselines(b, layout, y_origin);
+    int n_lines = ns_pango_layout_get_line_count(layout);
     int line_no = -1;
     do {
         line_no++;
         NsPangoLayoutLine *line = ns_pango_layout_iter_get_line_readonly(iter);
-        if (!line)
+        if (!line || line_no >= n_lines)
             continue;
-        double base_y = y_origin +
-            (double)ns_pango_layout_iter_get_baseline(iter) / NS_PANGO_SCALE;
+        double base_y = baselines[line_no];
         int line_start = line->start_index;
         int line_end = line->start_index + line->length;
         for (guint i = 0; i < b->attrs->len; i++) {
@@ -4868,6 +4878,7 @@ paint_inline_dashed_decorations(cairo_t *cr, const ns_box *b, NsPangoLayout *lay
         }
     } while (ns_pango_layout_iter_next_line(iter));
     ns_pango_layout_iter_free(iter);
+    g_free(baselines);
 }
 
 static void
@@ -6301,8 +6312,8 @@ paint_inline_ranges(cairo_t *cr, const ns_box *b, const ns_style *s,
         NsPangoRectangle r0;
         ns_pango_layout_index_to_pos(layout, (int)r->start, &r0);
         double x = text_x + (double)r0.x / NS_PANGO_SCALE + m[3];
-        double y = y_origin +
-            layout_baseline_at_index(layout, (int)r->start) - h;
+        double y = inline_baseline_at_index(b, layout, y_origin,
+                                            (int)r->start) - h;
         double dx, dy;
         ns_inline_offset_at(b, r->start, &dx, &dy);
         x += dx;
@@ -6694,8 +6705,8 @@ paint_inline(cairo_t *cr, const ns_box *b, const char *highlight)
             double side, margins[4];
             ns_inline_toggle_geometry(r, &side, margins);
             double bx = text_x + (double)r0.x / NS_PANGO_SCALE + margins[3];
-            double by = y_origin +
-                layout_baseline_at_index(layout, (int)r->start) - side;
+            double by = inline_baseline_at_index(b, layout, y_origin,
+                                                 (int)r->start) - side;
             double dx, dy;
             ns_inline_offset_at(b, r->start, &dx, &dy);
             bx += dx;
@@ -7241,12 +7252,13 @@ ns_paint_inline_toggle_rect(const ns_box *b, const ns_inline_attr *r,
     NsPangoLayout *layout = ns_paint_build_inline_layout(NULL, b);
     if (!layout) return FALSE;
     double y_offset = ns_paint_inline_y_offset_for_layout(b, layout);
-    double baseline = layout_baseline_at_index(layout, (int)r->start);
+    double baseline = inline_baseline_at_index(b, layout, b->y + y_offset,
+                                               (int)r->start) - b->y;
     g_object_unref(layout);
     double dx, dy;
     ns_inline_offset_at(b, r->start, &dx, &dy);
     *out_x = ex + margins[3] + dx;
-    *out_y = y_offset + baseline - side + dy;
+    *out_y = baseline - side + dy;
     *out_w = side;
     *out_h = side;
     return TRUE;
