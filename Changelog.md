@@ -3,6 +3,13 @@ Changelog:
 
 1.0.53-dev:
 ======
+* Performance: fallback font sorts and font matches cost less. Fonts with
+  many family names, such as the 380 instances of the macOS system font
+  with 31 localized names each, are scored through copies that keep only
+  the names the pattern mentions, and the font set is copied once for all
+  fontconfig jobs instead of once per job. Sorting time per page drops by
+  about a quarter (CNN 35 to 26 ms, the New York Times 43 to 33 ms), and
+  main-thread CPU to first paint by 2 to 6 % on news front pages.
 * Forms: `<progress>` and `<meter>` take Chrome's default size, 10em and
   5em wide by 1em tall and lowered by 0.2em, and honour a `width` or
   `height` from CSS. Both were the width of twelve spaces whatever the
