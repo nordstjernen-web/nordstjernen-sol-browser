@@ -236,6 +236,16 @@ ns_paint_inline_font_attr(const ns_inline_attr *r)
         NsPangoRectangle rect = { 0, 0, ns_paint_int_saturate(r->box_w * NS_PANGO_SCALE), 0 };
         return ns_pango_attr_shape_new(&rect, &rect);
     }
+    case NS_INLINE_PROGRESS:
+    case NS_INLINE_METER: {
+        if (!(r->box_w > 0) || !(r->box_h > 0)) return NULL;
+        NsPangoRectangle rect = {
+            0, ns_paint_int_saturate(-(r->box_h + r->rise_px) * NS_PANGO_SCALE),
+            ns_paint_int_saturate(r->box_w * NS_PANGO_SCALE),
+            ns_paint_int_saturate(r->box_h * NS_PANGO_SCALE),
+        };
+        return ns_pango_attr_shape_new(&rect, &rect);
+    }
     default:
         return NULL;
     }
@@ -6778,6 +6788,15 @@ paint_inline(cairo_t *cr, const ns_box *b, const char *highlight)
             double gy1 = y_origin + (double)(r0.y + r0.height) / NS_PANGO_SCALE;
             inline_shift_rect(b, r->start, &gx0, &gy0, &gx1, &gy1);
             if (gx1 < gx0) { double t = gx0; gx0 = gx1; gx1 = t; }
+            if (r->box_w > 0 && r->box_h > 0) {
+                double base = inline_baseline_at_index(b, layout, y_origin,
+                                                       (int)r->start);
+                double sx0 = 0, sy0 = 0, sx1 = 0, sy1 = 0;
+                inline_shift_rect(b, r->start, &sx0, &sy0, &sx1, &sy1);
+                gx1 = gx0 + r->box_w;
+                gy0 = base - r->box_h - r->rise_px + sy0;
+                gy1 = gy0 + r->box_h;
+            }
             double pad_x = 2;
             double bx = gx0 + pad_x;
             double bw = gx1 - gx0 - pad_x * 2;
@@ -7235,6 +7254,33 @@ ns_paint_inline_empty_rect(const ns_box *b, const ns_inline_attr *r,
     *out_x = (double)pos.x / NS_PANGO_SCALE + range.dx;
     *out_y = y0 + range.dy - b->y;
     *out_h = y1 - y0;
+    return TRUE;
+}
+
+gboolean
+ns_paint_inline_bar_rect(const ns_box *b, const ns_inline_attr *r,
+                         double *out_x, double *out_y,
+                         double *out_w, double *out_h)
+{
+    if ((r->kind != NS_INLINE_PROGRESS && r->kind != NS_INLINE_METER) ||
+        !(r->box_w > 0) || !(r->box_h > 0))
+        return FALSE;
+    double ex, ey, ew, eh;
+    if (!ns_paint_inline_range_extents(b, r->start, r->len, NULL,
+                                       &ex, &ey, &ew, &eh))
+        return FALSE;
+    NsPangoLayout *layout = ns_paint_build_inline_layout(NULL, b);
+    if (!layout) return FALSE;
+    double y_offset = ns_paint_inline_y_offset_for_layout(b, layout);
+    double baseline = inline_baseline_at_index(b, layout, b->y + y_offset,
+                                               (int)r->start) - b->y;
+    g_object_unref(layout);
+    double dx, dy;
+    ns_inline_offset_at(b, r->start, &dx, &dy);
+    *out_x = ex + dx;
+    *out_y = baseline - r->box_h - r->rise_px + dy;
+    *out_w = r->box_w;
+    *out_h = r->box_h;
     return TRUE;
 }
 
