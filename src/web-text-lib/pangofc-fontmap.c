@@ -933,22 +933,22 @@ pattern_has_size (FcPattern *pattern)
          FcPatternGet (pattern, FC_SIZE, 0, &value) == FcResultMatch;
 }
 
-/* The font in @fonts that @match was prepared from, when exactly one
- * font has its file and index, is variable or not as it is, and comes
- * in every size.
+/* The position in @fonts of the font that @match was prepared from, when
+ * exactly one font has its file and index and is variable or not as it
+ * is, or -1.
  */
-static FcPattern *
-font_set_find_source (FcFontSet *fonts,
-                      FcPattern *match)
+static int
+font_set_find_font (FcFontSet *fonts,
+                    FcPattern *match)
 {
-  FcPattern *source = NULL;
+  int found = -1;
   FcChar8 *file, *font_file;
   int index, font_index;
   FcBool variable, font_variable;
   int i;
 
   if (FcPatternGetString (match, FC_FILE, 0, &file) != FcResultMatch)
-    return NULL;
+    return -1;
   if (FcPatternGetInteger (match, FC_INDEX, 0, &index) != FcResultMatch)
     index = 0;
   if (FcPatternGetBool (match, FC_VARIABLE, 0, &variable) != FcResultMatch)
@@ -964,10 +964,23 @@ font_set_find_source (FcFontSet *fonts,
           FcPatternGetString (fonts->fonts[i], FC_FILE, 0, &font_file) != FcResultMatch ||
           strcmp ((const char *) font_file, (const char *) file) != 0)
         continue;
-      if (source)
-        return NULL;
-      source = fonts->fonts[i];
+      if (found >= 0)
+        return -1;
+      found = i;
     }
+
+  return found;
+}
+
+/* The font in @fonts that @match was prepared from, as found by
+ * font_set_find_font(), when it comes in every size.
+ */
+static FcPattern *
+font_set_find_source (FcFontSet *fonts,
+                      FcPattern *match)
+{
+  int i = font_set_find_font (fonts, match);
+  FcPattern *source = i >= 0 ? fonts->fonts[i] : NULL;
 
   if (!source || pattern_has_size (source))
     return NULL;
@@ -976,21 +989,365 @@ font_set_find_source (FcFontSet *fonts,
   return source;
 }
 
-static gpointer
-match_in_thread (gpointer task_data)
+/* Fonts by family name, folded as FcStrCmpIgnoreBlanksAndCase() folds it,
+ * so that a match can score only the fonts that carry a family the pattern
+ * asks for, each with only the family names the pattern mentions.  It
+ * belongs to the fontconfig thread.
+ */
+typedef struct {
+  guint font;
+  guint name;
+} FamilyHit;
+
+enum {
+  WANTED_STRONG = 1 << 0,
+  WANTED_WHOLE = 1 << 1,
+};
+
+typedef struct {
+  GPtrArray *fonts;
+  GHashTable *families;
+  GPtrArray *candidates;
+  GPtrArray *scored_candidates;
+  FcPattern **scored;
+  guint64 *scored_names;
+  guint64 *names;
+  guint8 *wanted;
+} FamilyIndex;
+
+typedef enum {
+  FAMILY_INDEX_ON,
+  FAMILY_INDEX_OFF,
+  FAMILY_INDEX_VERIFY,
+} FamilyIndexMode;
+
+static FamilyIndexMode
+family_index_mode (void)
 {
-  ThreadData *td = task_data;
+  static gsize mode = 0;
+
+  if (g_once_init_enter (&mode))
+    {
+      const char *env = g_getenv ("NS_PANGO_FAMILY_INDEX");
+      FamilyIndexMode m = FAMILY_INDEX_ON;
+
+      if (g_strcmp0 (env, "0") == 0)
+        m = FAMILY_INDEX_OFF;
+      else if (g_strcmp0 (env, "verify") == 0)
+        m = FAMILY_INDEX_VERIFY;
+      g_once_init_leave (&mode, m + 1);
+    }
+
+  return (FamilyIndexMode) (mode - 1);
+}
+
+static char *
+family_index_key (const FcChar8 *family)
+{
+  FcChar8 *folded = FcStrDowncase (family);
+  const FcChar8 *s;
+  char *key, *k;
+
+  if (!folded)
+    return NULL;
+
+  key = k = g_malloc (strlen ((const char *) folded) + 1);
+  for (s = folded; *s; s++)
+    if (*s != ' ')
+      *k++ = (char) *s;
+  *k = '\0';
+
+  FcStrFree (folded);
+  return key;
+}
+
+static void
+family_index_clear (FamilyIndex *index)
+{
+  guint i;
+
+  for (i = 0; index->fonts && i < index->fonts->len; i++)
+    if (index->scored[i])
+      FcPatternDestroy (index->scored[i]);
+  g_clear_pointer (&index->fonts, g_ptr_array_unref);
+  g_clear_pointer (&index->families, g_hash_table_destroy);
+  g_clear_pointer (&index->candidates, g_ptr_array_unref);
+  g_clear_pointer (&index->scored_candidates, g_ptr_array_unref);
+  g_clear_pointer (&index->scored, g_free);
+  g_clear_pointer (&index->scored_names, g_free);
+  g_clear_pointer (&index->names, g_free);
+  g_clear_pointer (&index->wanted, g_free);
+}
+
+static void
+family_index_sync (FamilyIndex *index,
+                   FcFontSet   *fonts)
+{
+  guint i, first;
+
+  if (index->fonts && index->fonts->len > (guint) fonts->nfont)
+    family_index_clear (index);
+  for (i = 0; index->fonts && i < index->fonts->len; i++)
+    if (g_ptr_array_index (index->fonts, i) != fonts->fonts[i])
+      {
+        family_index_clear (index);
+        break;
+      }
+
+  if (!index->fonts)
+    {
+      index->fonts = g_ptr_array_new_with_free_func ((GDestroyNotify) FcPatternDestroy);
+      index->families = g_hash_table_new_full (g_str_hash, g_str_equal, g_free,
+                                               (GDestroyNotify) g_array_unref);
+      index->candidates = g_ptr_array_new ();
+      index->scored_candidates = g_ptr_array_new ();
+    }
+  else if (index->fonts->len == (guint) fonts->nfont)
+    return;
+
+  first = index->fonts->len;
+  for (i = first; i < (guint) fonts->nfont; i++)
+    {
+      FcPattern *font = fonts->fonts[i];
+      FcChar8 *family;
+      int id;
+
+      FcPatternReference (font);
+      g_ptr_array_add (index->fonts, font);
+
+      for (id = 0; FcPatternGetString (font, FC_FAMILY, id, &family) == FcResultMatch; id++)
+        {
+          char *key = family_index_key (family);
+          FamilyHit hit = { i, (guint) id };
+          GArray *hits;
+
+          if (!key)
+            continue;
+          hits = g_hash_table_lookup (index->families, key);
+          if (hits)
+            g_free (key);
+          else
+            {
+              hits = g_array_new (FALSE, FALSE, sizeof (FamilyHit));
+              g_hash_table_insert (index->families, key, hits);
+            }
+          g_array_append_val (hits, hit);
+        }
+    }
+
+  index->scored = g_renew (FcPattern *, index->scored, index->fonts->len);
+  index->scored_names = g_renew (guint64, index->scored_names, index->fonts->len);
+  index->names = g_renew (guint64, index->names, index->fonts->len);
+  index->wanted = g_renew (guint8, index->wanted, index->fonts->len);
+  for (i = first; i < index->fonts->len; i++)
+    {
+      index->scored[i] = NULL;
+      index->scored_names[i] = 0;
+      index->names[i] = 0;
+      index->wanted[i] = 0;
+    }
+}
+
+/* A copy of a font that fontconfig scores as it scores the font against a
+ * pattern that mentions only the family names in @names: the other names
+ * can never match, and the localized names it drops are not scored.
+ */
+static FcPattern *
+family_index_scored (FamilyIndex *index,
+                     guint        font,
+                     guint64      names)
+{
+  FcPattern *original = g_ptr_array_index (index->fonts, font);
+  FcPattern *scored = index->scored[font];
+  FcChar8 *family;
+  int id;
+
+  if (scored && index->scored_names[font] == names)
+    return scored;
+
+  if (scored)
+    FcPatternDestroy (scored);
+  scored = FcPatternDuplicate (original);
+  FcPatternDel (scored, FC_FAMILY);
+  FcPatternDel (scored, FC_FAMILYLANG);
+  FcPatternDel (scored, FC_STYLELANG);
+  FcPatternDel (scored, FC_FULLNAME);
+  FcPatternDel (scored, FC_FULLNAMELANG);
+  for (id = 0; id < 64 && FcPatternGetString (original, FC_FAMILY, id, &family) == FcResultMatch; id++)
+    if (names & (G_GUINT64_CONSTANT (1) << id))
+      FcPatternAddString (scored, FC_FAMILY, family);
+
+  index->scored[font] = scored;
+  index->scored_names[font] = names;
+  return scored;
+}
+
+/* Whether @font scores zero on boolean @object, the best any font can. */
+static gboolean
+font_scores_zero_on_bool (FcPattern  *pattern,
+                          FcPattern  *font,
+                          const char *object)
+{
+  FcValue want, have;
+  gboolean zero = FALSE;
+  int id;
+
+  if (FcPatternGet (pattern, object, 0, &want) != FcResultMatch)
+    return TRUE;
+  if (want.type != FcTypeBool)
+    return FALSE;
+
+  for (id = 0; FcPatternGet (font, object, id, &have) == FcResultMatch; id++)
+    {
+      if (have.type != FcTypeBool)
+        return FALSE;
+      if ((have.u.b ^ want.u.b) != 1)
+        zero = TRUE;
+    }
+
+  return id == 0 || zero;
+}
+
+/* FcFontSetMatch() over only the fonts that carry a family the pattern
+ * binds strongly, or NULL when that may differ from matching every font.
+ *
+ * Fontconfig ranks fonts first by the objects it scores before the
+ * family: file, wrapper, format, foundry, charset and four booleans.  When
+ * the pattern names none of the first five, and the winner among the
+ * candidates scores zero, the best possible, on each boolean the pattern
+ * names, every font ties with it up to the family.  There a strongly bound
+ * family of the pattern beats any font without one, which leaves only the
+ * candidates in the running, in the order fontconfig would see them.  The
+ * winner is then matched alone, which prepares it exactly as a match over
+ * every font does.
+ */
+static FcPattern *
+match_by_family (FamilyIndex *index,
+                 ThreadData  *td,
+                 FcResult    *result)
+{
+  static const char * const ranked_before_family[] = {
+    FC_FILE, FC_FONT_WRAPPER, FC_FONTFORMAT, FC_FOUNDRY, FC_CHARSET,
+  };
+  static const char * const booleans_before_family[] = {
+    FC_VARIABLE, FC_NAMED_INSTANCE, FC_SCALABLE, FC_COLOR,
+  };
+  FcFontSet subset, *sets[1];
+  FcPattern *match, *winner;
+  FcValueBinding binding;
+  FcValue value;
+  guint i;
+  int id, k;
+
+  if (!td->fonts || td->fonts->nfont == 0)
+    return NULL;
+  for (i = 0; i < G_N_ELEMENTS (ranked_before_family); i++)
+    if (FcPatternGet (td->pattern, ranked_before_family[i], 0, &value) == FcResultMatch)
+      return NULL;
+
+  family_index_sync (index, td->fonts);
+
+  for (id = 0; FcPatternGetWithBinding (td->pattern, FC_FAMILY, id, &value, &binding) == FcResultMatch; id++)
+    {
+      char *key;
+      GArray *hits;
+
+      if (value.type != FcTypeString)
+        continue;
+      key = family_index_key (value.u.s);
+      hits = key ? g_hash_table_lookup (index->families, key) : NULL;
+      g_free (key);
+      for (i = 0; hits && i < hits->len; i++)
+        {
+          FamilyHit *hit = &g_array_index (hits, FamilyHit, i);
+
+          if (hit->name < 64)
+            index->names[hit->font] |= G_GUINT64_CONSTANT (1) << hit->name;
+          else
+            index->wanted[hit->font] |= WANTED_WHOLE;
+          if (binding != FcValueBindingWeak)
+            index->wanted[hit->font] |= WANTED_STRONG;
+        }
+    }
+
+  g_ptr_array_set_size (index->candidates, 0);
+  g_ptr_array_set_size (index->scored_candidates, 0);
+  for (i = 0; i < index->fonts->len; i++)
+    {
+      if (index->wanted[i] & WANTED_STRONG)
+        {
+          FcPattern *font = g_ptr_array_index (index->fonts, i);
+
+          g_ptr_array_add (index->candidates, font);
+          g_ptr_array_add (index->scored_candidates,
+                           index->wanted[i] & WANTED_WHOLE ? font
+                                                           : family_index_scored (index, i, index->names[i]));
+        }
+      index->wanted[i] = 0;
+      index->names[i] = 0;
+    }
+
+  if (index->candidates->len == 0)
+    return NULL;
+
+  subset.nfont = subset.sfont = (int) index->scored_candidates->len;
+  subset.fonts = (FcPattern **) index->scored_candidates->pdata;
+  sets[0] = &subset;
+
+  match = FcFontSetMatch (td->config, sets, 1, td->pattern, result);
+  if (!match)
+    return NULL;
+  k = font_set_find_font (&subset, match);
+  FcPatternDestroy (match);
+  if (k < 0)
+    return NULL;
+
+  winner = g_ptr_array_index (index->candidates, k);
+  for (i = 0; i < G_N_ELEMENTS (booleans_before_family); i++)
+    if (!font_scores_zero_on_bool (td->pattern, winner, booleans_before_family[i]))
+      return NULL;
+
+  subset.nfont = subset.sfont = 1;
+  subset.fonts = &winner;
+  return FcFontSetMatch (td->config, sets, 1, td->pattern, result);
+}
+
+static gpointer
+match_in_thread (ThreadData  *td,
+                 FamilyIndex *index)
+{
   FcResult result;
-  FcPattern *match;
+  FcPattern *match = NULL;
   FcPattern *source = NULL;
+  FamilyIndexMode mode = family_index_mode ();
   gint64 before G_GNUC_UNUSED;
 
   before = NS_PANGO_TRACE_CURRENT_TIME;
 
-  match = FcFontSetMatch (td->config,
-                          &td->fonts, 1,
-                          td->pattern,
-                          &result);
+  if (mode != FAMILY_INDEX_OFF)
+    match = match_by_family (index, td, &result);
+
+  if (mode == FAMILY_INDEX_VERIFY && match)
+    {
+      FcResult full_result;
+      FcPattern *full = FcFontSetMatch (td->config, &td->fonts, 1, td->pattern, &full_result);
+
+      if (!full || !FcPatternEqual (match, full))
+        {
+          FcChar8 *pattern = FcNameUnparse (td->pattern);
+
+          g_warning ("family index matched another font than fontconfig for %s", pattern);
+          free (pattern);
+        }
+      if (full)
+        FcPatternDestroy (full);
+    }
+
+  if (!match)
+    match = FcFontSetMatch (td->config,
+                            &td->fonts, 1,
+                            td->pattern,
+                            &result);
 
   if (match && !pattern_has_size (td->pattern))
     source = font_set_find_source (td->fonts, match);
@@ -1020,6 +1377,7 @@ static gpointer
 fc_thread_func (gpointer data)
 {
   GAsyncQueue *queue = data;
+  FamilyIndex index = { 0 };
   gboolean done = FALSE;
 
   while (!done)
@@ -1033,7 +1391,7 @@ fc_thread_func (gpointer data)
           break;
 
         case FC_MATCH:
-          match_in_thread (td);
+          match_in_thread (td, &index);
           break;
 
         case FC_SORT:
@@ -1050,6 +1408,7 @@ fc_thread_func (gpointer data)
         }
     }
 
+  family_index_clear (&index);
   g_async_queue_unref (queue);
 
   ns_pango_trace_mark (NS_PANGO_TRACE_CURRENT_TIME, "end fontconfig thread", NULL);

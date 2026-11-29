@@ -3,6 +3,16 @@ Changelog:
 
 1.0.53-dev:
 ======
+* Performance: pages paint their first frame 22 % sooner (summed over 58
+  frozen sites, faster on 56 of them, up to 39 % on Naver and 37 % on ESPN
+  and Wikipedia). Fontconfig scored every installed font, 2,668 on a stock
+  macOS, for each family, weight and size a page uses, and layout waited
+  for it: about 1.4 ms a match and 168 matches on AP News. A match now
+  scores only the fonts that carry a family the pattern binds strongly,
+  each with only the family names the pattern mentions, and then matches
+  the winner alone, so it picks and prepares the same font as before.
+  `NS_PANGO_FAMILY_INDEX=verify` matches both ways and warns on any
+  difference; `NS_PANGO_FAMILY_INDEX=0` turns the index off.
 * IndexedDB: 34 more web-platform-tests pass in every global (126 test
   files). A cursor now sees records that were deleted or changed after it
   was opened, instead of walking a copy made at the start. Using a deleted
