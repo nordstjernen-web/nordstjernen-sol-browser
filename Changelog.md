@@ -3,6 +3,13 @@ Changelog:
 
 1.0.53-dev:
 ======
+* Performance: fallback font sorts and font matches cost less. Fonts with
+  many family names, such as the 380 instances of the macOS system font
+  with 31 localized names each, are scored through copies that keep only
+  the names the pattern mentions, and the font set is copied once for all
+  fontconfig jobs instead of once per job. First paint over 58 frozen
+  sites falls a further 4 %, and main-thread CPU by up to 6 % on news
+  front pages.
 * Performance: pages paint their first frame 22 % sooner (summed over 58
   frozen sites, faster on 56 of them, up to 39 % on Naver and 37 % on ESPN
   and Wikipedia). Fontconfig scored every installed font, 2,668 on a stock
