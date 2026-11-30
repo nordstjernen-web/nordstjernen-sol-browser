@@ -52,6 +52,15 @@ Websites you visit receive the information any browser sends them
 (your IP address, requested URLs, cookies they set) and are governed
 by their own privacy policies.
 
+## The agent
+
+The agent panel is off by default. When you turn it on and send a
+message, your message and the content of the pages the agent reads for
+it go to the agent program you chose (Claude Code or Codex), which runs
+on your device under your own account and sends them to its provider.
+That provider's privacy policy covers them. Nothing goes to the
+Nordstjernen project, and the browser keeps no copy of the conversation.
+
 ## Privacy preference signals
 
 To help you exercise your rights under laws such as the California

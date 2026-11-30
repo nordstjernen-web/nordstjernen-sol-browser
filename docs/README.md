@@ -17,6 +17,7 @@ reporting in [SECURITY.md](../SECURITY.md), the threat model and defences in
 - [media.md](media.md) — how `<video>`/`<audio>` play (MPEG-1, WebM via FFmpeg, the audio and video helper processes, WebVTT `<track>` captions).
 - [Proxy.md](Proxy.md) — proxies and VPNs.
 - [privacy-policy.md](privacy-policy.md) — what the browser does and does not collect.
+- [agent-panel.md](agent-panel.md): the built-in agent panel, where you ask about a page or give a task and your own Claude Code or Codex answers.
 - [remote-control.md](remote-control.md) — let a local agent such as Claude Code drive the browser through the built-in MCP server (`nordstjernen --mcp`).
 - [webdriver.md](webdriver.md) — drive the browser from Selenium, WebdriverIO and other WebDriver clients (`nordstjernen --webdriver`).
 

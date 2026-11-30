@@ -3,6 +3,17 @@ Changelog:
 
 1.0.53-dev:
 ======
+* Agent (work in progress, off by default): a panel beside the page
+  where you ask about the page or give a task, and an agent reads,
+  clicks and types in real tabs while you watch. It runs your own Claude
+  Code or Codex on this computer over the Agent Client Protocol; the
+  browser holds no model and no key. Each chat gets its own in-memory
+  token on the remote-control channel, and the shell checks every
+  command: only the chat's tabs, no browser pages, a per-site "Agent"
+  permission, a question before each script, and no password or payment
+  fields. "Always accept" drops the questions. Settings has an Agent
+  section, Ctrl+Shift+A opens the panel, and Ctrl+Enter in the address
+  bar sends a request with spaces to it (`docs/agent-panel.md`).
 * Performance: pages paint their first frame 22 % sooner (summed over 58
   frozen sites, faster on 56 of them, up to 39 % on Naver and 37 % on ESPN
   and Wikipedia). Fontconfig scored every installed font, 2,668 on a stock

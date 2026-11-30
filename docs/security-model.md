@@ -277,6 +277,13 @@ Both bind loopback only.
   when started with its flag, and also whenever the `remote_control`
   setting is on: switched on in Settings (after the confirmation dialog)
   or written to the config file while the browser runs.
+- The built-in agent (`docs/agent-panel.md`) uses the same listener with a token
+  of its own per chat, held in memory only. A connection that presents it
+  is bound to that chat, and every command passes
+  `ns_agent_session_check` (`src/gtk/agentsession.c`) first: tab scope, no
+  browser pages, the per-site `agent` capability, no password or payment
+  fields. The agent program runs outside the shell's sandbox, started by a
+  broker that only launches two fixed programs.
 
 ## Known gaps
 
@@ -288,6 +295,9 @@ Both bind loopback only.
   every site, not only the one it shows. Moving networking, cookies, cache
   and storage behind the shell is not built.
 - The shell has no seccomp filter (see "Linux sandbox" above).
+- The agent program is not confined by the browser. Claude Code is
+  started with its own tools off; Codex keeps a read-only shell tool
+  (`docs/agent-panel.md`, "Limits").
 - Extensions have no permission model (content scripts are injected by
   `matches` alone) and run content scripts in the page's JavaScript
   world.

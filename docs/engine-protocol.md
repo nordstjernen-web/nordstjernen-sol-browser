@@ -118,6 +118,7 @@ name or a default:
 | `popups` | allow | `window.open()` returns null on deny (the engine keeps the state); on ask the shell holds the open request while the prompt is open |
 | `pointer-lock` | allow | `requestPointerLock()` fires `pointerlockerror` on deny; on ask the element waits in the engine and the lock engages (`pointerlockchange`) or fails when the shell answers |
 | `fullscreen` | allow | `requestFullscreen()` rejects with `TypeError` and fires `fullscreenerror` on deny; on ask the promise stays pending until the shell answers |
+| `agent` | ask | shell only: whether the built-in agent may work on the site (`docs/agent-panel.md`); the engine never requests it |
 
 The flow is the same for every kind:
 

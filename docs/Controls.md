@@ -18,6 +18,8 @@ These work from anywhere in the window.
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl+L` | Focus the address bar (selects the URL) |
+| `Ctrl+Enter` in the address bar | One word: open `www.<word>.com`. Text with spaces: send it to the agent, when the agent is on ([agent-panel.md](agent-panel.md)) |
+| `Ctrl+Shift+A` | Open or close the agent panel |
 | `Alt+←` | Back |
 | `Alt+→` | Forward |
 | `Alt+Home` | Go to the home page |
