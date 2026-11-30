@@ -14,7 +14,7 @@ focused on modern HTML, CSS and JavaScript standards.
 
 ![Nordstjernen 1.0.52 showing Google Street View of Times Square in Google Maps](docs/screenshot.png)
 
-**Current release:** **1.0.52** (November 2026) — see [Changelog.md](Changelog.md).
+**Current release:** **1.0.53** (November 2026) — see [Changelog.md](Changelog.md).
 
 ## Download
 

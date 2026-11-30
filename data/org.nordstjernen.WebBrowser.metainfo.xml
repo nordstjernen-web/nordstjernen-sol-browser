@@ -60,6 +60,18 @@
   </branding>
 
   <releases>
+    <release version="1.0.53" date="2026-11-30">
+      <description>
+        <p>Performance, layout, forms and stability release.</p>
+        <ul>
+          <li>Pages paint their first frame sooner: font matching is faster, and web components share one parsed copy of the same shadow stylesheet.</li>
+          <li>Fixes a startup crash on Wayland compositors offering linux-dmabuf version 6, and a tab crash on canvas paths far outside the canvas.</li>
+          <li>Date fields have a calendar, date and time inputs show their value, and progress bars and meters take their CSS size.</li>
+          <li>Layout fixes for multi-column text, tables, quirks mode, text decoration, summary lines and CSS namespace selectors.</li>
+          <li>IndexedDB passes more web-platform-tests, and a new --kiosk option opens a chromeless window.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.52" date="2026-11-28">
       <description>
         <p>Security, media, layout and performance release.</p>
