@@ -135,10 +135,13 @@ is the shader validator WebGL is built with.
 release architectures are Linux, so it always applies. `cmake` is **not**
 a build dependency: QuickJS and web-text-lib build in-tree via meson
 `subdir()`, Wuffs and WAMR build as meson subprojects from their wrap
-tarballs, and there are no CMake subprojects. `rustc` (1.100 or
-newer) **is** one: meson compiles the in-tree Rust HTML and URL parsers
-(`src/html5_rs/`, `src/url_rs/`) with plain `rustc`, without Cargo or any
-crates.
+tarballs, and there are no CMake subprojects. `rustc` **is** one: meson
+compiles the in-tree Rust HTML and URL parsers (`src/html5_rs/`,
+`src/url_rs/`) with plain `rustc`, without Cargo or any crates. Upstream
+asks for rustc 1.100; unstable had 1.99.1 at the 1.0.53 upload, which
+builds the parsers unchanged, so `debian/control` asks for 1.99 and
+`debian/patches/rustc-1.99.patch` lowers the check in `meson.build` to
+match. Drop both when unstable has 1.100.
 
 Runtime dependencies are computed automatically by `dh_shlibdeps`
 (`${shlibs:Depends}`) from the linked shared libraries — nothing is
@@ -287,6 +290,16 @@ Update this section after each upload and each review.
 |---|---|---|---|
 | #1 | `nordstjernen 1.0.35+ds-1` | 2026-10-20 | Needs work (two reviews, 2026-10-21); deleted from mentors by the uploader |
 | #2 | `nordstjernen-browser 1.0.36+ds-1` | 2026-10-23 | Uploaded; source lintian clean, binary build verified in `debian:unstable` |
+| #3 | `nordstjernen-browser 1.0.53+ds-1` | 2026-11-30 | Uploaded; source lintian clean, binary build verified in `debian:unstable` with rustc 1.99.1 |
+
+Upload #3 was made from the `1.0.53` tag: `gradle-wrapper.jar` removed
+for the `+ds` tarball, the wrap tarballs fetched into `debian/vendor/`,
+`debian/changelog` collapsed to one `Initial release` entry for
+`unstable`, and the rustc 1.99 patch described under
+[Build dependencies](#build-dependencies). The binary build's lintian
+warnings are `no-manual-page`, `font-in-non-font-package` and
+`duplicate-font-file` for the bundled fonts, and
+`initial-upload-closes-no-bugs` (no ITP yet).
 
 The two reviews of upload #1 asked for an ITP closed from a single
 `Initial release` changelog entry, `execute_after_dh_auto_install`
