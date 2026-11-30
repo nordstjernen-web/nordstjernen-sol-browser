@@ -3,6 +3,11 @@ Changelog:
 
 1.0.54-dev:
 ======
+* Debian: the package builds in unstable. Its `rustc` build
+  dependency is 1.99 instead of 1.100, with a `debian/patches` patch that
+  lowers the version check in `meson.build` to match; unstable ships rustc
+  1.99.1, which builds the HTML and URL parsers unchanged. 1.0.53+ds-1 was
+  uploaded to mentors.debian.net this way.
 * Java package: the Maven build uses current plugins (compiler 3.16.0,
   jar 3.5.1, source 3.4.0, javadoc 3.12.0, gpg 3.2.8 and the Central
   publishing plugin 0.12.0). The javadoc jar no longer carries the
