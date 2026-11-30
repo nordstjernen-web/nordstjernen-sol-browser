@@ -46,7 +46,24 @@ command to copy.
 
 While the agent works, the address box says "Agent working", the tab
 and the page carry a gold edge, and a pointer marked "Agent" shows where
-it clicked.
+it clicked. When an answer comes from the page, the agent marks the
+sentences it used in the page itself (the `highlight` tool).
+
+The page button in the panel's header opens the **activity log**: one
+line for every page the agent read, every step it ran, every step that
+was refused and every answer you gave, with the time and the site. It is
+a text file in the state directory (`agent-log.txt`), kept on this
+device and capped at 512 KB.
+
+![A question about the page, with the source marked](agent-panel/ask.png)
+
+![The question before the agent works on a site](agent-panel/site-question.png)
+
+![The agent working in the tab](agent-panel/working.png)
+
+![A password field: the agent hands the step back](agent-panel/your-turn.png)
+
+![The Settings section](agent-panel/settings.png)
 
 ## What the agent may do
 
@@ -118,10 +135,11 @@ GTK shell                           broker (started before the sandbox)
 
 ## Limits
 
-- Codex keeps its own read-only shell tool. The browser sets Codex to
-  its read-only mode and rejects its permission requests, but Codex can
-  still read files with commands it considers safe. Treat Codex as
-  experimental here until its adapter can switch that tool off.
+- Codex keeps its own shell and file tools: its adapter has no switch
+  for them. The browser rejects every permission request that is not a
+  Nordstjernen tool, but Codex decides by itself which commands need a
+  request. Treat Codex as experimental here until that switch exists.
+  Claude Code has no such gap.
 - Enabling the agent takes effect after a restart, because the broker
   must exist before the sandbox.
 - The agent program keeps its usual local state (login, logs). What it

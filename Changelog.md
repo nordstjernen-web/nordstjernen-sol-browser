@@ -11,7 +11,8 @@ Changelog:
   token on the remote-control channel, and the shell checks every
   command: only the chat's tabs, no browser pages, a per-site "Agent"
   permission, a question before each script, and no password or payment
-  fields. "Always accept" drops the questions. Settings has an Agent
+  fields. "Always accept" drops the questions. Answers mark their source
+  in the page, and an activity log lists every step. Settings has an Agent
   section, Ctrl+Shift+A opens the panel, and Ctrl+Enter in the address
   bar sends a request with spaces to it (`docs/agent-panel.md`).
 * Performance: fallback font sorts and font matches cost less. Fonts with
