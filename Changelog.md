@@ -3,6 +3,11 @@ Changelog:
 
 1.0.53-dev:
 ======
+* `<details>`: a `<summary>` line has the height of its text again, and
+  its disclosure triangle is drawn as Chrome draws it, 1.06em wide. The
+  triangle was a text glyph that Arial and most web fonts lack, and the
+  fallback font that drew it made every summary line 21 px tall at 16 px
+  instead of 18 px, pushing everything below a `<details>` down.
 * Performance: fallback font sorts and font matches cost less. Fonts with
   many family names, such as the 380 instances of the macOS system font
   with 31 localized names each, are scored through copies that keep only

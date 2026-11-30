@@ -5445,9 +5445,24 @@ decoration_stops_at(const ns_style *s)
            ns_display_is_atomic_inline(ns_css_display_of(s));
 }
 
+static gboolean
+marker_is_disclosure(const char *marker)
+{
+    static const char *const glyphs[] = {
+        "\xe2\x96\xb8 ", "\xe2\x96\xbe ", "\xe2\x97\x82 ",
+    };
+    for (gsize i = 0; i < G_N_ELEMENTS(glyphs); i++)
+        if (strcmp(marker, glyphs[i]) == 0) return TRUE;
+    return FALSE;
+}
+
 static const char *
 inside_marker_text(char *marker)
 {
+    if (marker_is_disclosure(marker)) {
+        g_strlcpy(marker, "\xef\xbf\xbc", 4);
+        return marker;
+    }
     static const char *const symbols[] = {
         "\xe2\x80\xa2 ", "\xe2\x97\x8b ", "\xe2\x96\xaa ",
     };
@@ -5849,8 +5864,18 @@ build_inline_run_impl(const ns_node *first, const ns_node *last_excl,
     gsize marker_end = 0;
     char marker[64];
     if (run_inside_marker(first, styles, marker, sizeof marker)) {
+        gsize marker_start = buf->len;
         g_string_append(buf, marker);
         marker_end = buf->len;
+        if (strcmp(marker, "\xef\xbf\xbc") == 0) {
+            const ns_style *ms = g_hash_table_lookup(styles, first->parent);
+            double fs = ms ? length_or(ms->values[NS_CSS_FONT_SIZE], 16) : 16;
+            ns_inline_attr disclosure = {
+                .kind = NS_INLINE_SPACER, .start = marker_start, .len = 3,
+                .box_w = fs * 1.06, .dom = first->parent, .style = ms,
+            };
+            g_array_append_val(raw_attrs, disclosure);
+        }
     }
     for (const ns_node *n = first; n && n != last_excl; n = n->next_sibling)
         collect_walk(n, &ctx, g_inline_collect_depth);
