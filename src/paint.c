@@ -4834,6 +4834,53 @@ paint_dashed_decoration(cairo_t *cr, const dashed_decoration *d,
 }
 
 static void
+paint_inline_disclosure_markers(cairo_t *cr, const ns_box *b,
+                                NsPangoLayout *layout, double text_x,
+                                double y_origin)
+{
+    for (guint i = 0; b->attrs && i < b->attrs->len; i++) {
+        const ns_inline_attr *r = &g_array_index(b->attrs, ns_inline_attr, i);
+        if (r->kind != NS_INLINE_SPACER || !r->dom || !r->style ||
+            !ns_node_is_tag(r->dom, NS_TAG_SUMMARY))
+            continue;
+        const ns_css_value *lst = r->style->values[NS_CSS_LIST_STYLE_TYPE];
+        const char *kw = lst && lst->kind == NS_CSS_V_KEYWORD
+            ? lst->u.keyword : NULL;
+        if (!kw || strncmp(kw, "disclosure-", 11) != 0) continue;
+        gboolean open = strcmp(kw, "disclosure-open") == 0;
+        gboolean rtl = keyword_is(r->style->values[NS_CSS_DIRECTION], "rtl");
+        double em = length_or(r->style->values[NS_CSS_FONT_SIZE], 16);
+        NsPangoRectangle pos;
+        ns_pango_layout_index_to_pos(layout, (int)r->start, &pos);
+        double dx, dy;
+        ns_inline_offset_at(b, r->start, &dx, &dy);
+        double x = text_x + dx + (double)MIN(pos.x, pos.x + pos.width) / NS_PANGO_SCALE;
+        double base = inline_baseline_at_index(b, layout, y_origin,
+                                               (int)r->start) + dy;
+        double side = em * 0.55;
+        double cx = rtl ? x + r->box_w - em * 0.12 - side / 2
+                        : x + em * 0.12 + side / 2;
+        double cy = base - em * 0.36;
+        cairo_save(cr);
+        set_source_rgba(cr, rgba_of(r->style->values[NS_CSS_COLOR], 0, 0, 0, 1));
+        cairo_new_path(cr);
+        if (open) {
+            cairo_move_to(cr, cx - side / 2, cy - side * 0.43);
+            cairo_line_to(cr, cx + side / 2, cy - side * 0.43);
+            cairo_line_to(cr, cx, cy + side * 0.43);
+        } else {
+            double d = rtl ? -1 : 1;
+            cairo_move_to(cr, cx - d * side * 0.43, cy - side / 2);
+            cairo_line_to(cr, cx - d * side * 0.43, cy + side / 2);
+            cairo_line_to(cr, cx + d * side * 0.43, cy);
+        }
+        cairo_close_path(cr);
+        cairo_fill(cr);
+        cairo_restore(cr);
+    }
+}
+
+static void
 paint_inline_dashed_decorations(cairo_t *cr, const ns_box *b, NsPangoLayout *layout,
                                double text_x, double y_origin,
                                const ns_style *s, rgba base)
@@ -6654,6 +6701,7 @@ paint_inline(cairo_t *cr, const ns_box *b, const char *highlight)
         paint_selection_foreground(cr, b, &src, text_x, y_origin, sel_run);
 
     paint_inline_dashed_decorations(cr, b, layout, text_x, y_origin, s, color);
+    paint_inline_disclosure_markers(cr, b, layout, text_x, y_origin);
 
     if (b->attrs) {
         for (guint i = 0; i < b->attrs->len; i++) {
