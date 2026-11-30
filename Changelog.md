@@ -3,6 +3,16 @@ Changelog:
 
 1.0.54-dev:
 ======
+* JavaScript: QuickJS moves to upstream `802848b`, seventeen commits newer.
+  `Object.isFrozen` and `Object.isSealed` no longer leak when a property
+  lookup throws and test extensibility first, in the standard's order;
+  `indexOf` and `includes` are correct when converting
+  the start index grows the array; `at`, `with`, `toReversed`, `toSorted`
+  and `toSpliced` read elements without a `[[HasProperty]]` check; a
+  function with a destructuring rest parameter reports the right `length`;
+  array destructuring at module top level exports its names; and a direct
+  `eval` is limited in how many closure variables it may capture. Long
+  loops in the array functions can be interrupted by upstream's own checks.
 
 1.0.53:
 ======
