@@ -1,6 +1,9 @@
 Changelog:
 ==Significant changes in each release:
 
+1.0.54-dev:
+======
+
 1.0.53:
 ======
 * `<details>`: a `<summary>` line has the height of its text again, and
