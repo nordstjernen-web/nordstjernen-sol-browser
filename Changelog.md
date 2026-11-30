@@ -15,6 +15,11 @@ Changelog:
   in the page, and an activity log lists every step. Settings has an Agent
   section, Ctrl+Shift+A opens the panel, and Ctrl+Enter in the address
   bar sends a request with spaces to it (`docs/agent-panel.md`).
+* `<details>`: a `<summary>` line has the height of its text again, and
+  its disclosure triangle is drawn as Chrome draws it, 1.06em wide. The
+  triangle was a text glyph that Arial and most web fonts lack, and the
+  fallback font that drew it made every summary line 21 px tall at 16 px
+  instead of 18 px, pushing everything below a `<details>` down.
 * Performance: fallback font sorts and font matches cost less. Fonts with
   many family names, such as the 380 instances of the macOS system font
   with 31 localized names each, are scored through copies that keep only
