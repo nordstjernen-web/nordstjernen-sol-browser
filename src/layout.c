@@ -4617,7 +4617,16 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
     if (ns_node_is_tag(n, NS_TAG_PROGRESS) || ns_node_is_tag(n, NS_TAG_METER)) {
         gboolean is_meter = ns_node_is_tag(n, NS_TAG_METER);
         gsize start = ctx->out->len;
-        for (int i = 0; i < 12; i++) g_string_append(ctx->out, "\xc2\xa0");
+        g_string_append(ctx->out, "\xef\xbf\xbc");
+        double fs = s ? length_or(s->values[NS_CSS_FONT_SIZE], 16) : 16;
+        double box_w = s ? control_dim_px_clamped(s, NS_CSS_WIDTH,
+                                                  NS_CSS_MIN_WIDTH,
+                                                  NS_CSS_MAX_WIDTH, fs, 0) : 0;
+        double box_h = s ? control_dim_px_clamped(s, NS_CSS_HEIGHT,
+                                                  NS_CSS_MIN_HEIGHT,
+                                                  NS_CSS_MAX_HEIGHT, fs, 0) : 0;
+        if (box_w <= 0) box_w = (is_meter ? 5 : 10) * fs;
+        if (box_h <= 0) box_h = fs;
         double frac = 0;
         guint8 r = 0, g = 0, b = 0, alpha = 0;
         if (is_meter) {
@@ -4633,6 +4642,7 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
             .kind = is_meter ? NS_INLINE_METER : NS_INLINE_PROGRESS,
             .start = start, .len = ctx->out->len - start,
             .font_size_px = frac,
+            .box_w = box_w, .box_h = box_h, .rise_px = -0.2 * fs,
             .r = r, .g = g, .b = b, .a = alpha,
             .dom = n,
         };
@@ -24578,6 +24588,8 @@ box_inline_union_for_dom(const ns_box *root, const ns_node *target,
             } else if (r->len == 0 ||
                        (!ns_paint_inline_toggle_rect(root, r, &ex, &ey,
                                                      &ew, &eh) &&
+                        !ns_paint_inline_bar_rect(root, r, &ex, &ey,
+                                                  &ew, &eh) &&
                         !ns_paint_inline_range_extents(root, r->start, r->len,
                                                        inline_attr_element(r),
                                                        &ex, &ey, &ew, &eh))) {

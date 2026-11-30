@@ -18,6 +18,10 @@
 #include <mach-o/dyld.h>
 #endif
 
+#ifdef NS_HAVE_WAYLAND_CLIENT
+#include <wayland-client.h>
+#endif
+
 #if defined(G_OS_WIN32) && defined(NS_HAVE_FONTCONFIG)
 #include <fontconfig/fontconfig.h>
 #endif
@@ -363,6 +367,66 @@ ns_apply_gsk_renderer(const char *pref)
               "(expected one of: auto, gl, ngl, vulkan, cairo)", pref);
 }
 
+#if defined(NS_HAVE_WAYLAND_CLIENT) && defined(GDK_WINDOWING_WAYLAND) && \
+    defined(GDK_WINDOWING_X11)
+static void
+note_linux_dmabuf_global(void *data, struct wl_registry *registry,
+                         uint32_t name, const char *interface,
+                         uint32_t version)
+{
+    (void)registry;
+    (void)name;
+    if (strcmp(interface, "zwp_linux_dmabuf_v1") == 0)
+        *(uint32_t *)data = version;
+}
+
+static void
+ignore_global_remove(void *data, struct wl_registry *registry, uint32_t name)
+{
+    (void)data;
+    (void)registry;
+    (void)name;
+}
+
+static uint32_t
+wayland_linux_dmabuf_version(void)
+{
+    static const struct wl_registry_listener listener = {
+        note_linux_dmabuf_global,
+        ignore_global_remove,
+    };
+    struct wl_display *display = wl_display_connect(NULL);
+    if (!display) return 0;
+    uint32_t version = 0;
+    struct wl_registry *registry = wl_display_get_registry(display);
+    wl_registry_add_listener(registry, &listener, &version);
+    wl_display_roundtrip(display);
+    wl_registry_destroy(registry);
+    wl_display_disconnect(display);
+    return version;
+}
+#endif
+
+static void
+ns_avoid_gtk_linux_dmabuf_v6_crash(void)
+{
+#if defined(NS_HAVE_WAYLAND_CLIENT) && defined(GDK_WINDOWING_WAYLAND) && \
+    defined(GDK_WINDOWING_X11)
+    if (gtk_get_major_version() != 4 || gtk_get_minor_version() < 15 ||
+        gtk_get_minor_version() >= 20)
+        return;
+    if (g_getenv("GDK_BACKEND") || g_getenv("WAYLAND_SOCKET") ||
+        !g_getenv("WAYLAND_DISPLAY") || !g_getenv("DISPLAY"))
+        return;
+    uint32_t version = wayland_linux_dmabuf_version();
+    if (version < 6) return;
+    gdk_set_allowed_backends("x11");
+    g_message("GTK %u.%u crashes on linux-dmabuf v%u from this Wayland "
+              "compositor (fixed in GTK 4.20); using X11 through XWayland",
+              gtk_get_major_version(), gtk_get_minor_version(), version);
+#endif
+}
+
 static gboolean
 ns_proc_mode_wanted(int argc, char **argv)
 {
@@ -547,6 +611,7 @@ ns_run_proc_gui(int argc, char **argv, const char *url,
     const ns_config *cfg = ns_config_get();
     ns_apply_gsk_renderer(gsk_renderer_override ? gsk_renderer_override
                           : (cfg ? cfg->gsk_renderer : NULL));
+    ns_avoid_gtk_linux_dmabuf_v6_crash();
     const char *start = url;
     if (!start || !*start)
         start = (cfg && cfg->home_url && *cfg->home_url) ? cfg->home_url
