@@ -8,6 +8,18 @@ Changelog:
   publishing plugin 0.12.0). The javadoc jar no longer carries the
   DejaVu web fonts newer JDKs add to generated documentation, and is
   0.6 MB instead of 4.6 MB.
+* JavaScript: `Map` and `Set` use upstream QuickJS's new implementation
+  (the engine moves on to upstream `1febd3c`). A map keeps its records in
+  one array instead of one allocation per entry, and deleted entries are
+  compacted away while iterators keep their place. A script that fills a
+  million-entry `Map` and `Set` and then reads, deletes, re-inserts and
+  iterates them peaks at 123 MB instead of 166 MB and runs its loop in
+  0.43 s instead of 0.81 s. The heap hardening
+  carries over: the record array and hash table are compressed fields,
+  every record index is bounded before use, and a `WeakMap` value that
+  refers to its own key is still collected. Proxy invariant checks test
+  the target's extensibility through `IsExtensible`, so a target that is
+  itself a proxy is asked.
 * JavaScript: QuickJS moves to upstream `802848b`, seventeen commits newer.
   `Object.isFrozen` and `Object.isSealed` no longer leak when a property
   lookup throws and test extensibility first, in the standard's order;

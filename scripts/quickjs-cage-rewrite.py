@@ -13,8 +13,8 @@ upstream refresh, run
 
 The field table below is the single list of what is compressed. A new
 compressed field is added here, declared JS_CPTR(T) in the struct, and
-the script converts its sites. Address-taking sites (&x->field) and slot
-to slot moves (weak-reference chains) are reported for manual review.
+the script converts its sites. Address-taking sites (&x->field) and the
+hash tables are reported for manual review.
 """
 import argparse
 import re
@@ -73,7 +73,7 @@ FIELDS = [
     (r"re1?", r"(?:pattern|bytecode)", "JSString *"),
     (OBJECT_HEAD, r"u\.regexp\.(?:pattern|bytecode)", "JSString *"),
     (ABUF_HEAD, r"data", "uint8_t *"),
-    (r"it", r"cur_record", "JSMapRecord *"),
+    (r"(?:s|ms|t)", r"records", "JSMapRecord *"),
     (r"it", r"tab_atom", "JSPropertyEnum *"),
     (r"it", r"(?:iters|nexts|padding)", "JSValue *"),
     (r"s", r"presolved", "JSPromiseFunctionDataResolved *"),
@@ -96,7 +96,7 @@ FIELDS = [
     (r"(?:me|res_me|me1)", r"u\.local\.var_ref", "JSVarRef *"),
 ] + [(OBJECT_HEAD, r"u\." + m, t) for m, t in UNION_MEMBERS.items()]
 
-MANUAL_FIELDS = ["hash_next", "hash_table"]
+MANUAL_FIELDS = ["hash_table"]
 
 SOURCE = SRC / "quickjs-bellard" / "quickjs.c"
 
