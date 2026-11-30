@@ -3751,6 +3751,9 @@ wgl_readPixels(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *ar
             return JS_UNDEFINED;
         }
         glReadPixels(x, y, w, h, format, type, (void *)(intptr_t)offset);
+        if (g->elem_data)
+            g_hash_table_remove(g->elem_data,
+                                GUINT_TO_POINTER((GLuint)pack_buffer));
         return JS_UNDEFINED;
     }
     if (!JS_IsObject(argv[6])) return JS_UNDEFINED;
@@ -4889,6 +4892,7 @@ wgl_pauseTransformFeedback(JSContext *ctx, JSValueConst this_val, int argc, JSVa
     (void)argc; (void)argv;
     WGL_GET(0);
     glPauseTransformFeedback();
+    if (g->elem_data) g_hash_table_remove_all(g->elem_data);
     return JS_UNDEFINED;
 }
 
