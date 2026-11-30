@@ -2055,6 +2055,8 @@ on_view_notify(NsProcView *v, NsProcEvent evt, const char *text,
         break;
     }
     case NS_PROC_EVT_URL:
+        if (pw->agent)
+            ns_agent_panel_tab_moved(pw->agent, ns_procapp_tab_id(v));
         if (pw->element_fullscreen && v == pw->fullscreen_view)
             pw_set_element_fullscreen(pw, FALSE);
         if (idx >= 0)

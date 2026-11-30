@@ -471,6 +471,66 @@
     return 'Title: ' + document.title + '\nURL: ' + location.href + '\n\n' + t;
   }
 
+  function quoteRange(quote) {
+    var want = String(quote).replace(/\s+/g, ' ').trim().toLowerCase();
+    if (!want) return null;
+    var flat = '', nodes = [], offsets = [], space = true, visited = 0;
+    (function walk(node) {
+      if (flat.length > 400000 || ++visited > MAX_NODES) return;
+      if (node.nodeType === 3) {
+        var data = node.data;
+        for (var i = 0; i < data.length; i++) {
+          var blank = /\s/.test(data.charAt(i));
+          if (blank && space) continue;
+          flat += blank ? ' ' : data.charAt(i).toLowerCase();
+          nodes.push(node);
+          offsets.push(i);
+          space = blank;
+        }
+      } else if (node.nodeType === 1 && !SKIP[node.tagName]) {
+        var kids = childrenOf(node);
+        for (var k = 0; k < kids.length; k++) walk(kids[k]);
+      }
+    })(document.body || document.documentElement);
+    var at = flat.indexOf(want);
+    if (at < 0) return null;
+    var last = at + want.length - 1;
+    var range = document.createRange();
+    range.setStart(nodes[at], offsets[at]);
+    range.setEnd(nodes[last], offsets[last] + 1);
+    return range;
+  }
+
+  function highlight(quotes) {
+    var registry = page.CSS && page.CSS.highlights;
+    if (!page.Highlight || !registry) throw new Error('this page cannot show highlights');
+    var list = (Array.isArray(quotes) ? quotes : [quotes]).slice(0, 12);
+    var ranges = [];
+    for (var i = 0; i < list.length; i++) {
+      var range = quoteRange(list[i]);
+      if (range) ranges.push(range);
+    }
+    if (!ranges.length) {
+      registry.delete('ns-agent');
+      return 'None of the passages were found in the page text. Quote the page word for word.';
+    }
+    var mark = new page.Highlight();
+    for (var r = 0; r < ranges.length; r++) mark.add(ranges[r]);
+    registry.set('ns-agent', mark);
+    if (!document.getElementById('ns-agent-highlight')) {
+      var style = document.createElement('style');
+      style.id = 'ns-agent-highlight';
+      style.textContent = '::highlight(ns-agent){background-color:#ffe49a;color:#1c1f26}';
+      (document.head || document.documentElement).appendChild(style);
+    }
+    var first = ranges[0].startContainer.parentNode;
+    var box = first && rectOf(first);
+    if (first && (!box || box.top < 0 || box.bottom > page.innerHeight)) {
+      try { first.scrollIntoView({ block: 'center' }); } catch (e) { first.scrollIntoView(); }
+    }
+    return 'Marked ' + ranges.length + ' of ' + list.length + ' passages in the page.';
+  }
+
   function format(v) {
     if (v === undefined) return 'undefined';
     if (typeof v === 'string') return v;
@@ -515,7 +575,8 @@
 
   var api = {
     readPage: readPage, find: find, point: point, setValue: setValue,
-    pageText: pageText, run: run, poll: poll, focusKind: focusKind
+    pageText: pageText, run: run, poll: poll, focusKind: focusKind,
+    highlight: highlight
   };
   return function (request) {
     var call = JSON.parse(request);

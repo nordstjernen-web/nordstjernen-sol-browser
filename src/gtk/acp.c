@@ -316,11 +316,9 @@ acp_session_started(NsAcp *acp, const RjValue *result)
         acp_set_option(acp, acp->model_option, acp->wanted_model);
     const RjValue *mode = option_by_role(options, "mode");
     const char *mode_id = rj_get_str(mode, "id");
-    if (mode_id && option_has_value(mode, "read-only") &&
-        g_strcmp0(rj_get_str(mode, "currentValue"), "read-only") != 0)
-        acp_set_option(acp, mode_id, "read-only");
-    else if (mode_id && option_has_value(mode, "default") &&
-             g_strcmp0(rj_get_str(mode, "currentValue"), "default") != 0)
+    if (mode_id && g_strcmp0(acp->program, "claude") == 0 &&
+        option_has_value(mode, "default") &&
+        g_strcmp0(rj_get_str(mode, "currentValue"), "default") != 0)
         acp_set_option(acp, mode_id, "default");
     acp->ready = TRUE;
     if (acp->events.ready)
@@ -351,6 +349,10 @@ tool_short_name(const char *name)
 static gboolean
 tool_is_ours(const RjValue *call)
 {
+    const RjValue *raw = rj_get(call, "rawInput");
+    if (rj_get_str(raw, "tool") &&
+        g_strcmp0(rj_get_str(raw, "server"), ACP_SERVER_NAME) == 0)
+        return TRUE;
     const char *kind = rj_get_str(call, "kind");
     if (kind && (!strcmp(kind, "execute") || !strcmp(kind, "edit") ||
                  !strcmp(kind, "delete") || !strcmp(kind, "move")))
@@ -396,11 +398,16 @@ static char *
 tool_output_text(const RjValue *update)
 {
     const RjValue *content = rj_get(update, "content");
+    if (!content)
+        content = rj_get(rj_get(rj_get(update, "rawOutput"), "result"),
+                         "content");
     GString *out = g_string_new(NULL);
     for (guint i = 0; content && content->type == RJ_ARR &&
                       i < content->items->len; i++) {
         const RjValue *item = g_ptr_array_index(content->items, i);
         const char *text = rj_get_str(rj_get(item, "content"), "text");
+        if (!text)
+            text = rj_get_str(item, "text");
         if (text) {
             if (out->len)
                 g_string_append_c(out, '\n');
@@ -432,9 +439,13 @@ acp_tool_update(NsAcp *acp, const RjValue *update)
         : NS_ACP_TOOL_PENDING;
     char *output = tool_output_text(update);
     char *tool_copy = g_strdup(tool);
+    const RjValue *input = rj_get(update, "rawInput");
+    const RjValue *nested = rj_get(input, "arguments");
+    if (nested && nested->type == RJ_OBJ && rj_get_str(input, "tool"))
+        input = nested;
     if (acp->events.tool)
-        acp->events.tool(acp, call_id, tool_copy, state,
-                         rj_get(update, "rawInput"), output, acp->user_data);
+        acp->events.tool(acp, call_id, tool_copy, state, input, output,
+                         acp->user_data);
     g_free(tool_copy);
     g_free(output);
 }

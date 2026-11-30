@@ -32,6 +32,7 @@ void          ns_agent_panel_opened(NsAgentPanel *panel);
 void          ns_agent_panel_prompt(NsAgentPanel *panel, const char *text);
 void          ns_agent_panel_stop(NsAgentPanel *panel);
 void          ns_agent_panel_tab_closed(NsAgentPanel *panel, int tab);
+void          ns_agent_panel_tab_moved(NsAgentPanel *panel, int tab);
 
 G_END_DECLS
 

@@ -59,6 +59,8 @@ enum {
 typedef void (*NsAgentResume)(gboolean allowed, const char *error,
                               gpointer op);
 
+char           *ns_agent_log_path(void);
+
 NsAgentSession *ns_agent_session_for_token(const char *token);
 guint           ns_agent_session_count(void);
 NsAgentVerdict  ns_agent_session_check(NsAgentSession *session, RjValue *req,

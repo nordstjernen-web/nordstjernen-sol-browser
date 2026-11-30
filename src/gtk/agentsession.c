@@ -2,7 +2,9 @@
 
 #include "agentsession.h"
 
+#include <glib/gstdio.h>
 #include <openssl/rand.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "capability.h"
@@ -16,6 +18,8 @@
 #define AGENT_SCRIPT_SHOWN    4000
 #define AGENT_TAB_USER        1
 #define AGENT_TAB_OPENED      2
+#define AGENT_LOG_FILE        "agent-log.txt"
+#define AGENT_LOG_MAX_BYTES   (512 * 1024)
 
 typedef enum {
     CMD_META,
@@ -62,6 +66,54 @@ struct NsAgentSession {
 };
 
 static GList *sessions;
+
+char *
+ns_agent_log_path(void)
+{
+    return g_build_filename(g_get_user_state_dir(), NS_APP_DIR_NAME,
+                            AGENT_LOG_FILE, NULL);
+}
+
+static void
+log_trim(const char *path)
+{
+    GStatBuf st;
+    char *text = NULL;
+    gsize len = 0;
+    if (g_stat(path, &st) != 0 || st.st_size <= AGENT_LOG_MAX_BYTES ||
+        !g_file_get_contents(path, &text, &len, NULL))
+        return;
+    const char *half = text + len / 2;
+    const char *line = strchr(half, '\n');
+    if (line)
+        g_file_set_contents_full(path, line + 1, -1,
+                                 G_FILE_SET_CONTENTS_CONSISTENT, 0600, NULL);
+    g_free(text);
+}
+
+static void
+log_line(const char *what, const char *detail, const char *site)
+{
+    char *path = ns_agent_log_path();
+    char *dir = g_path_get_dirname(path);
+    g_mkdir_with_parents(dir, 0700);
+    g_free(dir);
+    log_trim(path);
+    GDateTime *now = g_date_time_new_now_local();
+    char *stamp = g_date_time_format(now, "%Y-%m-%d %H:%M:%S");
+    g_date_time_unref(now);
+    char *line = g_strdup_printf("%s  %-8s %-14s %s\n", stamp, what,
+                                 detail ? detail : "", site ? site : "");
+    FILE *f = g_fopen(path, "a");
+    if (f) {
+        g_chmod(path, 0600);
+        fputs(line, f);
+        fclose(f);
+    }
+    g_free(line);
+    g_free(stamp);
+    g_free(path);
+}
 
 static void
 ask_free(gpointer data)
@@ -249,7 +301,7 @@ classify_remote_call(RjValue *req)
     if (fn) {
         if (!strcmp(fn, "readPage") || !strcmp(fn, "find") ||
             !strcmp(fn, "point") || !strcmp(fn, "pageText") ||
-            !strcmp(fn, "poll"))
+            !strcmp(fn, "poll") || !strcmp(fn, "highlight"))
             cls = CMD_READ;
         else if (!strcmp(fn, "setValue"))
             cls = CMD_ACT;
@@ -339,6 +391,9 @@ ns_agent_session_answer(NsAgentSession *s, guint ask_id, NsAgentAnswer answer)
     }
     if (s->hooks.ask_closed)
         s->hooks.ask_closed(s, ask_id, s->user_data);
+    log_line(answer == NS_AGENT_ANSWER_DENY ? "denied"
+             : answer == NS_AGENT_ANSWER_ALWAYS ? "always" : "allowed",
+             a->kind == NS_AGENT_ASK_SCRIPT ? "script" : "site", a->origin);
     NsAgentResume resume = a->resume;
     gpointer op = a->op;
     gboolean script_once = a->kind == NS_AGENT_ASK_SCRIPT &&
@@ -396,6 +451,8 @@ focus_probe_done(const char *text, gpointer data)
         gboolean plain = text && !sensitive && strstr(text, "plain");
         if (sensitive && s && s->hooks.handoff)
             s->hooks.handoff(s, p->tab, s->user_data);
+        log_line(plain ? "run" : "refused", "typing",
+                 sensitive ? "password or payment field" : NULL);
         p->resume(plain,
                   plain ? "focus"
                   : sensitive ? "the focused field is a password or payment "
@@ -454,9 +511,49 @@ check_open(NsAgentSession *s, RjValue *req, const char *cmd, char **error,
     return verdict;
 }
 
+static NsAgentVerdict session_check(NsAgentSession *s, RjValue *req,
+                                    guint *passed, char **error,
+                                    NsAgentResume resume, gpointer op);
+
+static gboolean
+command_is_logged(const char *cmd, const char *fn)
+{
+    if (!cmd || !strcmp(cmd, "hello") || !strcmp(cmd, "state") ||
+        !strcmp(cmd, "wait_load") || !strcmp(cmd, "tabs"))
+        return FALSE;
+    return !fn || (strcmp(fn, "point") && strcmp(fn, "poll"));
+}
+
 NsAgentVerdict
 ns_agent_session_check(NsAgentSession *s, RjValue *req, guint *passed,
                        char **error, NsAgentResume resume, gpointer op)
+{
+    char *cmd = g_strdup(rj_get_str(req, "cmd"));
+    const char *request = rj_get_str(req, "request");
+    RjValue *call = request ? rj_parse(request, strlen(request)) : NULL;
+    char *fn = g_strdup(rj_get_str(call, "fn"));
+    rj_free(call);
+    guint before = *passed;
+    NsAgentVerdict verdict = session_check(s, req, passed, error, resume, op);
+    if (command_is_logged(cmd, fn) && !(verdict == NS_AGENT_GO && before)) {
+        const char *target = rj_get_str(req, "url");
+        NsProcView *v = ns_procapp_tab_view(s->current_tab);
+        const char *url = target && *target ? target
+                                            : v ? ns_proc_view_url(v) : NULL;
+        char *origin = url ? ns_proc_url_origin(url) : NULL;
+        log_line(verdict == NS_AGENT_GO ? "run"
+                 : verdict == NS_AGENT_HOLD ? "waiting" : "refused",
+                 fn ? fn : cmd, origin);
+        g_free(origin);
+    }
+    g_free(fn);
+    g_free(cmd);
+    return verdict;
+}
+
+static NsAgentVerdict
+session_check(NsAgentSession *s, RjValue *req, guint *passed, char **error,
+              NsAgentResume resume, gpointer op)
 {
     const char *cmd = rj_get_str(req, "cmd");
     if (!cmd) {

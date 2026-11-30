@@ -843,6 +843,29 @@ tool_get_page_text(const RjValue *args, McpResult *r)
 }
 
 static void
+tool_highlight(const RjValue *args, McpResult *r)
+{
+    const RjValue *quotes = rj_get(args, "quotes");
+    if (!quotes || quotes->type != RJ_ARR) {
+        res_fail(r, "quotes must be a list of passages");
+        return;
+    }
+    GString *call = g_string_new("highlight(");
+    rj_write(call, quotes);
+    g_string_append_c(call, ')');
+    char *error = NULL;
+    char *text = page_call(arg_tab(args), call->str, &error);
+    g_string_free(call, TRUE);
+    if (!text) {
+        res_fail(r, "%s", error);
+        g_free(error);
+        return;
+    }
+    res_add(r, "%s", text);
+    g_free(text);
+}
+
+static void
 tool_javascript(const RjValue *args, McpResult *r)
 {
     int tab = arg_tab(args);
@@ -1124,6 +1147,10 @@ static const McpTool tools[] = {
       "Return the page's readable text (title, URL and body text) without markup.",
       "{\"type\":\"object\",\"properties\":{\"max_chars\":{\"type\":\"integer\",\"description\":\"Truncate after this many characters (default 100000).\"}," TAB_PROP "}}",
       tool_get_page_text },
+    { "highlight", "Highlight passages",
+      "Mark passages in the page so the user sees where an answer comes from. Each quote must be text of the page, word for word. Replaces earlier marks.",
+      "{\"type\":\"object\",\"properties\":{\"quotes\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Up to 12 passages, each copied exactly from the page.\"}," TAB_PROP "},\"required\":[\"quotes\"]}",
+      tool_highlight },
     { "wait", "Wait", "Wait for a number of milliseconds (at most 30000), e.g. for a page to update.",
       "{\"type\":\"object\",\"properties\":{\"ms\":{\"type\":\"integer\",\"description\":\"Milliseconds to wait (default 1000).\"}}}",
       tool_wait },
