@@ -13171,6 +13171,9 @@ static JSValue
 ns_cam_label(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     (void)this_val; (void)argc; (void)argv;
+    ns_js *js = js_from_ctx(ctx);
+    if (!js || !ns_media_origin_granted(js, ctx))
+        return JS_NewString(ctx, "Camera");
     ns_camera *cam = ns_camera_active();
     GPtrArray *list = ns_camera_enumerate();
     const char *label = NULL;
@@ -13196,6 +13199,9 @@ static JSValue
 ns_cam_enumerate(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     (void)this_val; (void)argc; (void)argv;
+    ns_js *js = js_from_ctx(ctx);
+    if (!js || !ns_media_origin_granted(js, ctx))
+        return JS_NewArray(ctx);
     GPtrArray *list = ns_camera_enumerate();
     JSValue arr = JS_NewArray(ctx);
     uint32_t n = 0;
@@ -20952,6 +20958,7 @@ ns_computed_lookup(JSContext *ctx, const ns_node *n, const char *name)
         const ns_css_value *sv = s ? s->values[pid] : NULL;
         if (sv && sv->kind == NS_CSS_V_KEYWORD && sv->u.keyword &&
             ns_css_text_has_anchor_fn(sv->u.keyword)) {
+            g_autofree char *anchor_kw = g_strdup(sv->u.keyword);
             ns_js_flush_layout(js);
             const struct ns_box *ab = js->layout_root
                 ? ns_box_find_by_dom(js->layout_root, n) : NULL;
@@ -20959,7 +20966,7 @@ ns_computed_lookup(JSContext *ctx, const ns_node *n, const char *name)
             if (rv && !(rv->kind == NS_CSS_V_KEYWORD && rv->u.keyword &&
                         ns_css_text_has_anchor_fn(rv->u.keyword)))
                 return ns_css_value_serialize(rv);
-            char *fallback = ns_css_anchor_fn_fallback(sv->u.keyword);
+            char *fallback = ns_css_anchor_fn_fallback(anchor_kw);
             if (fallback) return fallback;
             const char *initial = ns_computed_initial_value(canonical);
             return g_strdup(initial ? initial : "auto");
