@@ -5577,22 +5577,47 @@ ns_net_url_is_chrome_page(const char *url)
 static gboolean
 about_page_is_privileged(const char *page)
 {
-    static const char *const exact[] = { "history", "config", "nordstjernen",
-                                         "about" };
+    static const char *const exact[] = {
+        "history", "config", "nordstjernen", "about", "start", "home", "newtab"
+    };
     static const char *const prefixes[] = { "ai", "settings" };
     for (gsize i = 0; i < G_N_ELEMENTS(exact); i++)
-        if (g_str_equal(page, exact[i]))
+        if (g_ascii_strcasecmp(page, exact[i]) == 0)
             return TRUE;
     for (gsize i = 0; i < G_N_ELEMENTS(prefixes); i++)
-        if (g_str_has_prefix(page, prefixes[i]))
+        if (g_ascii_strncasecmp(page, prefixes[i], strlen(prefixes[i])) == 0)
             return TRUE;
     return FALSE;
+}
+
+static gboolean
+about_page_is_settings_page(const char *url)
+{
+    if (!url || g_ascii_strncasecmp(url, "about:", 6) != 0) return FALSE;
+    const char *page = url + 6;
+    gsize len = 0;
+    if (g_ascii_strncasecmp(page, "settings", 8) == 0)
+        len = 8;
+    else if (g_ascii_strncasecmp(page, "config", 6) == 0)
+        len = 6;
+    else
+        return FALSE;
+    char c = page[len];
+    return c == '\0' || c == '?' || c == '#';
+}
+
+static gboolean
+about_page_is_settings_api(const char *url)
+{
+    if (!url || g_ascii_strncasecmp(url, "about:", 6) != 0) return FALSE;
+    const char *page = url + 6;
+    return g_ascii_strncasecmp(page, "settings-", 9) == 0;
 }
 
 gboolean
 ns_net_url_is_privileged_page(const char *url)
 {
-    if (!url || !g_str_has_prefix(url, "about:")) return FALSE;
+    if (!url || g_ascii_strncasecmp(url, "about:", 6) != 0) return FALSE;
     g_autofree char *what = g_strndup(url + strlen("about:"),
                                       strcspn(url + strlen("about:"), "?#"));
     return about_page_is_privileged(what);
@@ -5602,6 +5627,8 @@ static gboolean
 about_request_refused(const char *url, const char *top_url,
                       gboolean is_navigation)
 {
+    if (about_page_is_settings_api(url))
+        return is_navigation || !about_page_is_settings_page(top_url);
     if (ns_net_url_is_chrome_page(top_url)) return FALSE;
     if (ns_net_url_is_privileged_page(url)) return TRUE;
     return !is_navigation && ns_net_url_is_chrome_page(url);
