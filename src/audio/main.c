@@ -1192,6 +1192,11 @@ audio_tmp_dir(void)
         g_chmod(dir, 0700);
     }
     return dir;
+#elif defined(_WIN32)
+    const char *d = getenv("TEMP");
+    if (!d || !*d) d = getenv("TMP");
+    if (!d || !*d) d = getenv("TMPDIR");
+    return (d && *d) ? d : ".";
 #else
     const char *d = getenv("TMPDIR");
     return (d && *d) ? d : "/tmp";
