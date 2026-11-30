@@ -3,6 +3,11 @@ Changelog:
 
 1.0.54-dev:
 ======
+* Java package: the Maven build uses current plugins (compiler 3.16.0,
+  jar 3.5.1, source 3.4.0, javadoc 3.12.0, gpg 3.2.8 and the Central
+  publishing plugin 0.12.0). The javadoc jar no longer carries the
+  DejaVu web fonts newer JDKs add to generated documentation, and is
+  0.6 MB instead of 4.6 MB.
 * JavaScript: QuickJS moves to upstream `802848b`, seventeen commits newer.
   `Object.isFrozen` and `Object.isSealed` no longer leak when a property
   lookup throws and test extensibility first, in the standard's order;
