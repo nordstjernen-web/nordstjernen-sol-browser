@@ -9,7 +9,7 @@
 
   <groupId>org.nordstjernen</groupId>
   <artifactId>nordstjernen-java</artifactId>
-  <version>1.0.52</version>
+  <version>1.0.53</version>
   <packaging>jar</packaging>
 
   <name>Nordstjernen for Java</name>

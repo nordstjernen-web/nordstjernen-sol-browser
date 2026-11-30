@@ -1,7 +1,7 @@
 Changelog:
 ==Significant changes in each release:
 
-1.0.53-dev:
+1.0.53:
 ======
 * `<details>`: a `<summary>` line has the height of its text again, and
   its disclosure triangle is drawn as Chrome draws it, 1.06em wide. The
