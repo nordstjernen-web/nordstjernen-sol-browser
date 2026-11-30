@@ -157,6 +157,7 @@ static int
 conn_read_line(http_conn *c, char *out, size_t cap)
 {
     size_t n = 0;
+    int overflow = 0;
     for (;;) {
         if (c->len == 0 && conn_fill(c) != 0)
             return -1;
@@ -164,6 +165,8 @@ conn_read_line(http_conn *c, char *out, size_t cap)
         c->start++;
         c->len--;
         if (ch == '\n') {
+            if (overflow)
+                return -1;
             while (n > 0 && out[n - 1] == '\r')
                 n--;
             out[n] = '\0';
@@ -171,6 +174,8 @@ conn_read_line(http_conn *c, char *out, size_t cap)
         }
         if (n + 1 < cap)
             out[n++] = (char)ch;
+        else
+            overflow = 1;
     }
 }
 
