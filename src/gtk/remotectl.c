@@ -8,6 +8,7 @@
 #include <openssl/rand.h>
 #include <string.h>
 
+#include "agentsession.h"
 #include "config.h"
 #include "procview.h"
 #include "procwindow.h"
@@ -16,6 +17,7 @@
 #include "version.h"
 
 #define RC_MAX_CONNS        4
+#define RC_MAX_AGENT_CONNS  16
 #define RC_MAX_LINE         (16 * 1024 * 1024)
 #define RC_AUTH_TIMEOUT_S   10
 #define RC_POLL_MS          50
@@ -40,6 +42,7 @@ struct RcConn {
     gboolean           closed;
     gboolean           close_after_write;
     guint              auth_timer;
+    NsAgentSession    *agent;
 };
 
 typedef enum {
@@ -61,6 +64,7 @@ typedef struct {
     gint64       deadline_us;
     RcWaitKind   wait;
     gboolean     saw_loading;
+    guint        agent_passed;
 } RcOp;
 
 static struct {
@@ -129,9 +133,11 @@ static int
 rc_authed_count(void)
 {
     int n = 0;
-    for (GList *l = rc.conns; l; l = l->next)
-        if (((RcConn *)l->data)->authed)
+    for (GList *l = rc.conns; l; l = l->next) {
+        RcConn *c = l->data;
+        if (c->authed && !c->agent)
             n++;
+    }
     return n;
 }
 
@@ -525,14 +531,19 @@ rc_send_keys(NsProcView *v, const char *spec, char **error)
 }
 
 static void
-rc_tabs_json(GString *s)
+rc_tabs_json(GString *s, NsAgentSession *agent)
 {
     GArray *tabs = ns_procapp_tabs();
+    gboolean first = TRUE;
     g_string_append(s, "{\"tabs\":[");
     for (guint i = 0; i < tabs->len; i++) {
         NsProcTab *t = &g_array_index(tabs, NsProcTab, i);
-        if (i)
+        if (agent && (!ns_agent_session_owns_tab(agent, t->id) ||
+                      ns_proc_view_is_private(t->view)))
+            continue;
+        if (!first)
             g_string_append_c(s, ',');
+        first = FALSE;
         g_string_append_printf(s, "{\"tab\":%d,\"window\":%d,\"active\":%s,"
                                "\"private\":%s,", t->id, t->window,
                                t->active ? "true" : "false",
@@ -553,15 +564,17 @@ rc_set_client(const char *name)
 }
 
 static void
-rc_dispatch(RcOp *op)
+rc_run(RcOp *op)
 {
     const RjValue *req = op->req;
     const char *cmd = rj_get_str(req, "cmd");
+    NsAgentSession *agent = op->conn->agent;
     double num = 0;
     op->tab = rj_get_num(req, "tab", &num) ? (int)num : 0;
 
     if (!g_strcmp0(cmd, "hello")) {
-        rc_set_client(rj_get_str(req, "client"));
+        if (!agent)
+            rc_set_client(rj_get_str(req, "client"));
         GString *s = g_string_new(NULL);
         g_string_append_printf(s, "{\"version\":\"%s\",\"pid\":%d}",
                                NS_VERSION, (int)ns_rproc_self_pid());
@@ -571,14 +584,20 @@ rc_dispatch(RcOp *op)
     }
     if (!g_strcmp0(cmd, "tabs")) {
         GString *s = g_string_new(NULL);
-        rc_tabs_json(s);
+        rc_tabs_json(s, agent);
         rc_op_ok(op, s->str);
         g_string_free(s, TRUE);
         return;
     }
     if (!g_strcmp0(cmd, "tab_new")) {
         const char *url = rj_get_str(req, "url");
-        int id = ns_procapp_tab_new(url && *url ? url : "about:blank");
+        if (!url || !*url)
+            url = "about:blank";
+        int id = agent
+            ? ns_procapp_tab_new_beside(ns_agent_session_tab(agent), url)
+            : ns_procapp_tab_new(url);
+        if (agent)
+            ns_agent_session_tab_opened(agent, id);
         if (id <= 0) {
             rc_op_err(op, "could not open a tab");
             return;
@@ -725,7 +744,45 @@ rc_dispatch(RcOp *op)
                       "missing)");
         return;
     }
+    if (agent)
+        ns_agent_session_acted(agent, op->tab);
     rc_op_settle(op, v, RC_WAIT_SETTLE);
+}
+
+static void rc_dispatch(RcOp *op);
+
+static void
+rc_agent_resume(gboolean allowed, const char *note, gpointer data)
+{
+    RcOp *op = data;
+    if (!allowed || op->conn->closed || !op->conn->agent) {
+        rc_op_err(op, note ? note : "the agent may not do that");
+        return;
+    }
+    if (!g_strcmp0(note, "script"))
+        op->agent_passed |= NS_AGENT_PASSED_SCRIPT;
+    else if (!g_strcmp0(note, "focus"))
+        op->agent_passed |= NS_AGENT_PASSED_FOCUS;
+    rc_dispatch(op);
+}
+
+static void
+rc_dispatch(RcOp *op)
+{
+    NsAgentSession *agent = op->conn->agent;
+    if (agent) {
+        char *error = NULL;
+        NsAgentVerdict verdict = ns_agent_session_check(
+            agent, op->req, &op->agent_passed, &error, rc_agent_resume, op);
+        if (verdict == NS_AGENT_HOLD)
+            return;
+        if (verdict == NS_AGENT_REFUSE) {
+            rc_op_err(op, error ? error : "the agent may not do that");
+            g_free(error);
+            return;
+        }
+    }
+    rc_run(op);
 }
 
 static void
@@ -746,8 +803,11 @@ rc_handle_line(RcConn *c, const char *line, gsize len)
         g_free(id_json);
         return;
     }
-    if (!rc.service || !rc.token[0] ||
-        !rc_token_equal(rj_get_str(req, "token"), rc.token)) {
+    const char *token = rj_get_str(req, "token");
+    NsAgentSession *agent = ns_agent_session_for_token(token);
+    gboolean general = rc.token[0] && rc_token_equal(token, rc.token);
+    if (!rc.service || (c->authed ? agent != c->agent || (!agent && !general)
+                                  : !agent && !general)) {
         c->close_after_write = TRUE;
         rc_reply_err(c, id_json, "bad token");
         rj_free(req);
@@ -756,6 +816,7 @@ rc_handle_line(RcConn *c, const char *line, gsize len)
     }
     if (!c->authed) {
         c->authed = TRUE;
+        c->agent = agent;
         if (c->auth_timer) {
             g_source_remove(c->auth_timer);
             c->auth_timer = 0;
@@ -839,7 +900,9 @@ rc_on_incoming(GSocketService *service, GSocketConnection *connection,
                GObject *source, gpointer data)
 {
     (void)service; (void)source; (void)data;
-    if (g_list_length(rc.conns) >= RC_MAX_CONNS) {
+    guint limit = RC_MAX_CONNS +
+                  MIN(ns_agent_session_count() * 2, RC_MAX_AGENT_CONNS);
+    if (g_list_length(rc.conns) >= limit) {
         g_io_stream_close(G_IO_STREAM(connection), NULL, NULL);
         return TRUE;
     }
@@ -924,15 +987,11 @@ rc_remove_file(void)
     g_free(contents);
 }
 
-static void
-rc_start(void)
+static gboolean
+rc_listen(void)
 {
     if (rc.service)
-        return;
-    if (!rc_make_token()) {
-        g_warning("remote control: no random source for the token");
-        return;
-    }
+        return TRUE;
     GInetAddress *lo = g_inet_address_new_loopback(G_SOCKET_FAMILY_IPV4);
     GSocketAddress *addr = g_inet_socket_address_new(lo, 0);
     g_object_unref(lo);
@@ -948,40 +1007,93 @@ rc_start(void)
         g_clear_error(&err);
         g_object_unref(addr);
         g_object_unref(service);
-        return;
+        return FALSE;
     }
     g_object_unref(addr);
     rc.port = g_inet_socket_address_get_port(G_INET_SOCKET_ADDRESS(effective));
     g_object_unref(effective);
     g_signal_connect(service, "incoming", G_CALLBACK(rc_on_incoming), NULL);
     rc.service = service;
+    g_socket_service_start(service);
+    return TRUE;
+}
+
+static void
+rc_close_conns(NsAgentSession *agent)
+{
+    GList *all = g_list_copy(rc.conns);
+    for (GList *l = all; l; l = l->next) {
+        RcConn *c = l->data;
+        if (c->agent == agent && (agent || c->authed || !ns_agent_session_count())) {
+            c->agent = NULL;
+            rc_conn_close(c);
+        }
+    }
+    g_list_free(all);
+}
+
+static void
+rc_stop_listening_if_unused(void)
+{
+    if (!rc.service || rc.token[0] || ns_agent_session_count() > 0)
+        return;
+    while (rc.conns)
+        rc_conn_close(rc.conns->data);
+    g_socket_service_stop(rc.service);
+    g_socket_listener_close(G_SOCKET_LISTENER(rc.service));
+    g_clear_object(&rc.service);
+}
+
+static void
+rc_start(void)
+{
+    if (rc.token[0])
+        return;
+    if (!rc_listen())
+        return;
+    if (!rc_make_token()) {
+        g_warning("remote control: no random source for the token");
+        rc_stop_listening_if_unused();
+        return;
+    }
     if (!rc.file_path)
         rc.file_path = ns_remote_control_file_path();
     if (!rc_write_file()) {
-        g_socket_service_stop(service);
-        g_socket_listener_close(G_SOCKET_LISTENER(service));
-        g_clear_object(&rc.service);
+        memset(rc.token, 0, sizeof rc.token);
+        rc_stop_listening_if_unused();
         return;
     }
-    g_socket_service_start(service);
     rc_update_indicator();
+}
+
+guint16
+ns_remote_control_agent_port(void)
+{
+    return rc_listen() ? rc.port : 0;
+}
+
+void
+ns_remote_control_agent_closed(NsAgentSession *agent)
+{
+    rc_close_conns(agent);
+    rc_stop_listening_if_unused();
 }
 
 static void
 rc_close_all(gboolean user_stopped)
 {
-    while (rc.conns)
-        rc_conn_close(rc.conns->data);
-    if (rc.service) {
-        g_socket_service_stop(rc.service);
-        g_socket_listener_close(G_SOCKET_LISTENER(rc.service));
-        g_clear_object(&rc.service);
+    gboolean was_on = rc.token[0] != '\0';
+    rc_close_conns(NULL);
+    if (!was_on) {
+        rc_stop_listening_if_unused();
+        return;
     }
     if (user_stopped)
         rc_write_stopped();
     else
         rc_remove_file();
     memset(rc.token, 0, sizeof rc.token);
+    rc_stop_listening_if_unused();
     rc_update_indicator();
 }
 

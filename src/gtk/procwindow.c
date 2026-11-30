@@ -1,6 +1,7 @@
 /* Nordstjernen — GTK tabbed process-per-tab browser shell (IPC renderer). */
 
 #include "procwindow.h"
+#include "agentpanel.h"
 #include <glib/gstdio.h>
 #include "icons.h"
 #include "procview.h"
@@ -95,7 +96,20 @@ typedef struct {
     GtkWidget      *task_mgr_win;
     GtkWidget      *downloads_win;
     GtkWidget      *downloads_list;
+    GtkWidget      *agent_button;
+    GtkWidget      *agent_chip;
+    GtkWidget      *agent_revealer;
+    NsAgentPanel   *agent;
+    NsAgentState    agent_state;
+    int             agent_tab;
 } ProcWindow;
+
+static void pw_agent_sync(ProcWindow *pw);
+static void pw_agent_set_open(ProcWindow *pw, gboolean open);
+static void pw_agent_show(gpointer data);
+static void pw_agent_close(gpointer data);
+static void pw_agent_open_url(gpointer data, const char *url);
+static void pw_agent_open_settings(gpointer data);
 
 static const char *
 ns_brand_versioned(void)
@@ -126,6 +140,7 @@ procwindow_free(gpointer data)
     g_free(pw->status_base);
     if (pw->bookmarks)
         ns_bookmarks_free(pw->bookmarks);
+    ns_agent_panel_free(pw->agent);
     g_free(pw);
 }
 
@@ -444,6 +459,22 @@ install_chrome_css(void)
         ".ns-toolbar button.ns-security-chip:hover {"
         "  background-color: alpha(currentColor, 0.14);"
         "}"
+        ".ns-toolbar button.ns-agent-chip {"
+        "  min-height: 26px;"
+        "  margin: 0 0 0 4px;"
+        "  padding: 0 11px;"
+        "  border: none;"
+        "  border-radius: 999px;"
+        "  background-image: none;"
+        "  background-color: alpha(#f5a524, 0.24);"
+        "  box-shadow: none;"
+        "  font-size: 12.5px;"
+        "  font-weight: 600;"
+        "}"
+        ".ns-toolbar button.ns-nav-button.ns-agent-open {"
+        "  background-color: alpha(currentColor, 0.12);"
+        "}"
+        ".ns-tab.ns-tab-agent { box-shadow: inset 0 2px 0 #f5a524; }"
         ".ns-toolbar button.ns-security-chip.ns-danger {"
         "  background-color: alpha(#e5484d, 0.12);"
         "  color: #b42318;"
@@ -1098,6 +1129,7 @@ update_chrome(ProcWindow *pw)
     update_security_indicator(pw, v);
     update_zoom_indicator(pw, v);
     update_bookmark_indicator(pw);
+    pw_agent_sync(pw);
 }
 
 static void proc_window_add_tab(ProcWindow *pw, const char *url,
@@ -1938,12 +1970,25 @@ pw_confirm_history_clear(ProcWindow *pw)
 }
 
 static void
+pw_agent_sync_all(void)
+{
+    for (GList *l = g_procapp ? gtk_application_get_windows(g_procapp) : NULL;
+         l; l = l->next) {
+        ProcWindow *pw = g_object_get_data(G_OBJECT(l->data), "ns-procwindow");
+        if (pw)
+            pw_agent_sync(pw);
+    }
+}
+
+static void
 pw_config_confirmed(GObject *src, GAsyncResult *res, gpointer data)
 {
     char *text = data;
     int choice = gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(src), res, NULL);
-    if (choice == 1)
+    if (choice == 1) {
         ns_config_apply_text(text, NULL);
+        pw_agent_sync_all();
+    }
     g_free(text);
 }
 
@@ -1960,6 +2005,7 @@ pw_handle_renderer_config(ProcWindow *pw, const char *encoded)
     char *changes = ns_config_sensitive_changes(text);
     if (!changes) {
         ns_config_apply_text(text, NULL);
+        pw_agent_sync_all();
         g_free(text);
         return;
     }
@@ -2144,6 +2190,8 @@ static void
 proc_window_close_page(ProcWindow *pw, GtkWidget *page)
 {
     pw_popup_tab_gone(page_tab_id(page));
+    if (pw->agent)
+        ns_agent_panel_tab_closed(pw->agent, page_tab_id(page));
     GtkWidget *wrapper = g_object_get_data(G_OBJECT(page), "ns-strip-tab");
     int idx = gtk_notebook_page_num(GTK_NOTEBOOK(pw->notebook), page);
     if (pw->element_fullscreen && view_for_page(page) == pw->fullscreen_view)
@@ -2645,6 +2693,15 @@ on_address_key_pressed(GtkEventControllerKey *controller, guint keyval,
         return FALSE;
     char *text =
         g_strstrip(g_strdup(gtk_editable_get_text(GTK_EDITABLE(pw->address))));
+    if (ctrl && !shift && strchr(text, ' ') && !strstr(text, "://") &&
+        ns_agent_enabled()) {
+        NsProcView *v = current_view(pw);
+        set_address_text(pw, v ? ns_proc_view_display_url(v) : "");
+        pw_agent_set_open(pw, TRUE);
+        ns_agent_panel_prompt(pw->agent, text);
+        g_free(text);
+        return TRUE;
+    }
     if (!*text || strstr(text, "://") || strchr(text, ' ') ||
         g_str_has_prefix(text, "about:") ||
         g_str_has_prefix(text, "file:") ||
@@ -2663,6 +2720,118 @@ on_address_key_pressed(GtkEventControllerKey *controller, guint keyval,
     g_free(host);
     on_address_activate(GTK_ENTRY(pw->address), pw);
     return TRUE;
+}
+
+static int
+pw_agent_current_tab(gpointer data)
+{
+    ProcWindow *pw = data;
+    return ns_procapp_tab_id(current_view(pw));
+}
+
+static void
+pw_agent_sync(ProcWindow *pw)
+{
+    gboolean enabled = ns_agent_enabled();
+    gboolean open = gtk_revealer_get_reveal_child(
+        GTK_REVEALER(pw->agent_revealer));
+    gtk_widget_set_visible(pw->agent_button, enabled || open);
+    toggle_css_class(pw->agent_button, "ns-agent-open", open);
+    gboolean here = pw->agent_state != NS_AGENT_IDLE &&
+                    pw->agent_tab == pw_agent_current_tab(pw);
+    gtk_widget_set_visible(pw->agent_chip, here);
+    gtk_button_set_label(GTK_BUTTON(pw->agent_chip),
+                         pw->agent_state == NS_AGENT_YOUR_TURN
+                             ? ns_i18n("Your turn") : ns_i18n("Agent working"));
+    for (GtkWidget *w = gtk_widget_get_first_child(pw->tabbox); w;
+         w = gtk_widget_get_next_sibling(w)) {
+        GtkWidget *page = g_object_get_data(G_OBJECT(w), "ns-page");
+        toggle_css_class(w, "ns-tab-agent",
+                         page && pw->agent_state == NS_AGENT_WORKING &&
+                         page_tab_id(page) == pw->agent_tab);
+    }
+}
+
+static void
+pw_agent_state_changed(gpointer data, NsAgentState state, int tab)
+{
+    ProcWindow *pw = data;
+    pw->agent_state = state;
+    pw->agent_tab = tab;
+    pw_agent_sync(pw);
+}
+
+static void
+pw_agent_set_open(ProcWindow *pw, gboolean open)
+{
+    static const NsAgentHost host = {
+        .current_tab = pw_agent_current_tab,
+        .state_changed = pw_agent_state_changed,
+        .show = pw_agent_show,
+        .close = pw_agent_close,
+        .open_url = pw_agent_open_url,
+        .open_settings = pw_agent_open_settings,
+    };
+    if (open && !pw->agent) {
+        pw->agent = ns_agent_panel_new(&host, pw);
+        gtk_revealer_set_child(GTK_REVEALER(pw->agent_revealer),
+                               ns_agent_panel_widget(pw->agent));
+    }
+    gtk_revealer_set_reveal_child(GTK_REVEALER(pw->agent_revealer), open);
+    if (open)
+        ns_agent_panel_opened(pw->agent);
+    else if (current_view(pw))
+        ns_proc_view_focus(current_view(pw));
+    pw_agent_sync(pw);
+}
+
+static void
+pw_agent_show(gpointer data)
+{
+    ProcWindow *pw = data;
+    if (!gtk_revealer_get_reveal_child(GTK_REVEALER(pw->agent_revealer)))
+        pw_agent_set_open(pw, TRUE);
+}
+
+static void
+pw_agent_close(gpointer data)
+{
+    pw_agent_set_open(data, FALSE);
+}
+
+static void
+pw_agent_open_url(gpointer data, const char *url)
+{
+    proc_window_add_tab(data, url, TRUE);
+}
+
+static void
+pw_agent_open_settings(gpointer data)
+{
+    proc_window_add_tab(data, "about:settings#agent", TRUE);
+}
+
+static void
+on_agent_clicked(GtkButton *b, gpointer ud)
+{
+    (void)b;
+    ProcWindow *pw = ud;
+    pw_agent_set_open(pw, !gtk_revealer_get_reveal_child(
+                              GTK_REVEALER(pw->agent_revealer)));
+}
+
+static void
+on_agent_chip_clicked(GtkButton *b, gpointer ud)
+{
+    (void)b;
+    pw_agent_set_open(ud, TRUE);
+}
+
+static void
+act_agent(GSimpleAction *a, GVariant *p, gpointer ud)
+{
+    (void)a; (void)p;
+    on_agent_clicked(NULL, ud);
 }
 
 static void
@@ -3617,6 +3786,8 @@ install_shortcuts(ProcWindow *pw)
     install_action(pw, "fullscreen", G_CALLBACK(act_fullscreen), NULL);
     install_action(pw, "settings", G_CALLBACK(act_settings),
                    (const char *[]){ "<Ctrl>comma", NULL });
+    install_action(pw, "agent", G_CALLBACK(act_agent),
+                   (const char *[]){ "<Ctrl><Shift>a", NULL });
     install_action(pw, "quit", G_CALLBACK(act_quit),
                    (const char *[]){ "<Ctrl>q", NULL });
 
@@ -3802,6 +3973,15 @@ proc_window_new(GtkApplication *app)
     gtk_widget_set_visible(pw->security_chip, FALSE);
     g_signal_connect_swapped(pw->security_chip, "clicked",
                              G_CALLBACK(show_site_permissions), pw);
+    pw->agent_chip = gtk_button_new_with_label("");
+    gtk_button_set_has_frame(GTK_BUTTON(pw->agent_chip), FALSE);
+    gtk_widget_add_css_class(pw->agent_chip, "ns-agent-chip");
+    gtk_widget_set_valign(pw->agent_chip, GTK_ALIGN_CENTER);
+    gtk_widget_set_tooltip_text(pw->agent_chip, ns_i18n("Show the agent"));
+    gtk_widget_set_visible(pw->agent_chip, FALSE);
+    g_signal_connect(pw->agent_chip, "clicked",
+                     G_CALLBACK(on_agent_chip_clicked), pw);
+    gtk_box_append(GTK_BOX(pw->address_box), pw->agent_chip);
     gtk_box_append(GTK_BOX(pw->address_box), pw->security_chip);
     gtk_box_append(GTK_BOX(pw->address_box), pw->address);
     GtkEventController *addr_focus = gtk_event_controller_focus_new();
@@ -3843,6 +4023,15 @@ proc_window_new(GtkApplication *app)
                      G_CALLBACK(on_remote_badge_clicked), pw);
     pw_apply_remote_status(pw);
 
+    pw->agent_button = toolbar_button("nordstjernen-agent-symbolic",
+                                      ns_i18n("Agent (Ctrl+Shift+A)"),
+                                      G_CALLBACK(on_agent_clicked), pw);
+    pw->agent_revealer = gtk_revealer_new();
+    gtk_revealer_set_transition_type(GTK_REVEALER(pw->agent_revealer),
+                                     GTK_REVEALER_TRANSITION_TYPE_SLIDE_LEFT);
+    gtk_revealer_set_transition_duration(GTK_REVEALER(pw->agent_revealer), 220);
+    gtk_widget_set_hexpand(pw->agent_revealer, FALSE);
+
     pw->bookmarks_button = toolbar_button("nordstjernen-bookmarks-symbolic",
                                           ns_i18n("Bookmarks"),
                                           G_CALLBACK(on_bookmarks_clicked), pw);
@@ -3881,6 +4070,8 @@ proc_window_new(GtkApplication *app)
                       "<Ctrl>u");
     menu_append_accel(sec_tools, ns_i18n("JavaScript Console"), "win.console",
                       "<Ctrl><Shift>j");
+    menu_append_accel(sec_tools, ns_i18n("Agent"), "win.agent",
+                      "<Ctrl><Shift>a");
     menu_append_accel(sec_tools, ns_i18n("Task Manager"), "win.task-manager",
                       NULL);
     menu_append_accel(sec_tools, ns_i18n("Settings"), "win.settings", NULL);
@@ -3914,6 +4105,7 @@ proc_window_new(GtkApplication *app)
     gtk_box_append(GTK_BOX(pw->toolbar), pw->reload);
     gtk_box_append(GTK_BOX(pw->toolbar), home);
     gtk_box_append(GTK_BOX(pw->toolbar), pw->address_box);
+    gtk_box_append(GTK_BOX(pw->toolbar), pw->agent_button);
     gtk_box_append(GTK_BOX(pw->toolbar), pw->remote_badge);
     gtk_box_append(GTK_BOX(pw->toolbar), pw->zoom_button);
     gtk_box_append(GTK_BOX(pw->toolbar), pw->bookmarks_button);
@@ -3956,8 +4148,12 @@ proc_window_new(GtkApplication *app)
     gtk_overlay_add_overlay(GTK_OVERLAY(page_overlay), pw->fullscreen_notice);
     gtk_widget_set_hexpand(page_overlay, TRUE);
     gtk_widget_set_vexpand(page_overlay, TRUE);
-    gtk_box_append(GTK_BOX(vbox), page_overlay);
-
+    GtkWidget *content = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_box_append(GTK_BOX(content), page_overlay);
+    gtk_box_append(GTK_BOX(content), pw->agent_revealer);
+    gtk_widget_set_vexpand(content, TRUE);
+    gtk_box_append(GTK_BOX(vbox), content);
+    pw_agent_sync(pw);
     gtk_window_set_child(GTK_WINDOW(pw->window), vbox);
     install_shortcuts(pw);
     if (g_chromeless) {
@@ -4627,6 +4823,23 @@ ns_procapp_tab_new(const char *url)
         return 0;
     proc_window_add_tab(pw, url, TRUE);
     return ns_procapp_tab_id(current_view(pw));
+}
+
+int
+ns_procapp_tab_new_beside(int id, const char *url)
+{
+    ProcWindow *pw = NULL;
+    GtkWidget *page = NULL;
+    if (!find_tab(id, &pw, &page))
+        return 0;
+    proc_window_add_tab(pw, url, TRUE);
+    return ns_procapp_tab_id(current_view(pw));
+}
+
+char *
+ns_procapp_resolve_url(const char *input)
+{
+    return normalize_url(input);
 }
 
 gboolean

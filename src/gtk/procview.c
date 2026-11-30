@@ -6343,6 +6343,19 @@ ns_proc_view_remote_geometry(NsProcView *v, int *width, int *height,
     *scale = s;
 }
 
+void
+ns_proc_view_remote_pointer(NsProcView *v, double *x, double *y)
+{
+    *x = v ? v->pointer_x : 0;
+    *y = v ? v->pointer_y : 0;
+}
+
+GtkWidget *
+ns_proc_view_overlay(NsProcView *v)
+{
+    return v ? v->overlay : NULL;
+}
+
 static cairo_status_t
 screenshot_png_sink(void *closure, const unsigned char *data,
                     unsigned int length)

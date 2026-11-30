@@ -5210,6 +5210,9 @@ static const char k_about_settings_html[] =
     "<rect x=\"2.25\" y=\"2.75\" width=\"11.5\" height=\"10.5\""
     " rx=\"2\"/><path d=\"M2.25 6h11.5\"/>")
     "Content</a>"
+"<a href=\"#agent\">" SETTINGS_NAV_ICON(
+    "<path d=\"M8 1.5 8.9 7.1 14.5 8 8.9 8.9 8 14.5 7.1 8.9 1.5 8 7.1 7.1z\"/>")
+    "Agent</a>"
 "<a href=\"#cookies\">" SETTINGS_NAV_ICON(
     "<circle cx=\"8\" cy=\"8\" r=\"5.75\"/>"
     "<circle cx=\"6\" cy=\"6.5\" r=\".6\"/><circle cx=\"9.5\" cy=\"9.5\" r=\".6\"/>"
@@ -5290,6 +5293,28 @@ SETTINGS_SWITCH("cache_enabled",
     "Cache",
     "Keep copies of pages and files to load them faster.")
 "</div></section>\n"
+"<section id=\"agent\"><h2 class=\"group-label\">Agent</h2>"
+"<div class=\"card\">\n"
+SETTINGS_SWITCH("agent_enabled",
+    "Turn on the agent",
+    "Ask about a page or give the browser a task. It runs your own Claude "
+    "Code or Codex on this computer. Nothing is sent until you ask. Takes "
+    "effect after a restart.")
+"<div class=\"row\"><span class=\"txt\"><span class=\"lbl\">Agent program"
+"</span><span class=\"desc\">Which program answers. You choose the model "
+"in the agent panel.</span></span>"
+"<select id=\"agent_program\" aria-label=\"Agent program\">"
+"<option value=\"claude\">Claude Code</option>"
+"<option value=\"codex\">Codex</option></select></div>\n"
+SETTINGS_SWITCH("agent_always_accept",
+    "Always accept",
+    "Let the agent click, type, open sites and run scripts without asking "
+    "first. Password and payment fields stay off limits.")
+SETTINGS_SWITCH("agent_javascript",
+    "Let the agent run JavaScript",
+    "The agent may run scripts in a page. It asks each time unless Always "
+    "accept is on.")
+"</div></section>\n"
 "<section id=\"cookies\"><h2 class=\"group-label\">Site data</h2>"
 "<div class=\"card\">"
 "<div class=\"danger-row\"><span class=\"txt\"><span class=\"lbl\">"
@@ -5321,7 +5346,7 @@ SETTINGS_SWITCH("cache_enabled",
 "var toggles=['do_not_track','global_privacy_control','safe_browsing',"
 "'strip_tracking_params','https_first','remote_control','images_enabled',"
 "'javascript_enabled','webgl_enabled','webgpu_enabled','local_storage_enabled',"
-"'cache_enabled'];\n"
+"'cache_enabled','agent_enabled','agent_always_accept','agent_javascript'];\n"
 "var loaded=false,toastTimer=0;\n"
 "function toast(t){var s=$('status');s.textContent=t;s.className='toast show';"
 "clearTimeout(toastTimer);toastTimer=setTimeout(function(){"
@@ -5339,6 +5364,7 @@ SETTINGS_SWITCH("cache_enabled",
 "$('home_url').value=c.home_url||'';showHome(c.home_url||'');"
 "$('search_engine').value=c.search_engine||'';buildPick(c.search_engine||'');"
 "$('cookie_policy').value=''+(c.cookie_policy||0);"
+"$('agent_program').value=c.agent_program||'claude';"
 "toggles.forEach(function(k){$(k).checked=!!c[k];});loaded=true;});}\n"
 "function ready(){document.body.classList.add('ready');}\n"
 "document.addEventListener('pointerdown',ready,{once:true});\n"
@@ -5358,7 +5384,7 @@ SETTINGS_SWITCH("cache_enabled",
 "$('search_pick').onchange=function(){"
 "var v=this.value;$('custom_wrap').hidden=v!=='custom';"
 "if(v!=='custom'){$('search_engine').value=v;saveField('search_engine');}};\n"
-"['home_url','search_engine','cookie_policy'].forEach(function(k){"
+"['home_url','search_engine','cookie_policy','agent_program'].forEach(function(k){"
 "$(k).onchange=function(){saveField(k);};});\n"
 "toggles.forEach(function(k){$(k).onchange=function(){"
 "var o={};o[k]=bv(k);save(o);};});\n"
@@ -5450,6 +5476,8 @@ about_settings_json(void)
     const ns_config *c = ns_config_get();
     char *home = about_json_escape(c && c->home_url ? c->home_url : "");
     char *eng = about_json_escape(c && c->search_engine ? c->search_engine : "");
+    char *agent = about_json_escape(c && c->agent_program ? c->agent_program
+                                                          : "claude");
     char *json = g_strdup_printf(
         "{\"home_url\":\"%s\",\"search_engine\":\"%s\",\"cookie_policy\":%d,"
         "\"do_not_track\":%s,\"global_privacy_control\":%s,"
@@ -5458,7 +5486,9 @@ about_settings_json(void)
         "\"images_enabled\":%s,\"javascript_enabled\":%s,"
         "\"webgl_enabled\":%s,\"webgpu_enabled\":%s,"
         "\"local_storage_enabled\":%s,\"cache_enabled\":%s,"
-        "\"remote_control\":%s}",
+        "\"remote_control\":%s,\"agent_enabled\":%s,"
+        "\"agent_program\":\"%s\",\"agent_always_accept\":%s,"
+        "\"agent_javascript\":%s}",
         home, eng, c ? (int)c->cookie_policy : 1,
         (c && c->do_not_track) ? "true" : "false",
         (c && c->global_privacy_control) ? "true" : "false",
@@ -5471,10 +5501,14 @@ about_settings_json(void)
         (c && c->webgpu_enabled) ? "true" : "false",
         (c && c->local_storage_enabled) ? "true" : "false",
         (c && c->cache_enabled) ? "true" : "false",
-        (c && c->remote_control) ? "true" : "false");
+        (c && c->remote_control) ? "true" : "false",
+        (c && c->agent_enabled) ? "true" : "false", agent,
+        (c && c->agent_always_accept) ? "true" : "false",
+        (c && c->agent_javascript) ? "true" : "false");
     ns_config_unlock();
     g_free(home);
     g_free(eng);
+    g_free(agent);
     return json;
 }
 
@@ -5521,6 +5555,16 @@ about_settings_save(const char *form)
         c->cache_enabled = atoi(v) != 0;
     if ((v = g_hash_table_lookup(q, "remote_control")))
         c->remote_control = atoi(v) != 0;
+    if ((v = g_hash_table_lookup(q, "agent_enabled")))
+        c->agent_enabled = atoi(v) != 0;
+    if ((v = g_hash_table_lookup(q, "agent_always_accept")))
+        c->agent_always_accept = atoi(v) != 0;
+    if ((v = g_hash_table_lookup(q, "agent_javascript")))
+        c->agent_javascript = atoi(v) != 0;
+    if ((v = g_hash_table_lookup(q, "agent_program")) &&
+        (!strcmp(v, "claude") || !strcmp(v, "codex"))) {
+        g_free(c->agent_program); c->agent_program = g_strdup(v);
+    }
     ns_config_save(NULL);
     ns_config_unlock();
     g_hash_table_destroy(q);

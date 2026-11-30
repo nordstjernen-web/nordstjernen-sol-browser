@@ -9,6 +9,7 @@
   var nextRef = 1;
   var pending = new Map();
   var nextPending = 1;
+  var agent = false;
   var MAX_NODES = 30000;
 
   var INTERACTIVE_ROLES = {
@@ -192,6 +193,34 @@
     return false;
   }
 
+  function sensitive(el) {
+    if (!el || el.nodeType !== 1) return false;
+    var tag = el.tagName;
+    if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') return false;
+    if (tag === 'INPUT' && (el.type || '').toLowerCase() === 'password') return true;
+    var ac = (attr(el, 'autocomplete') || '').toLowerCase();
+    if (/(^|\s)(cc-[a-z-]+|current-password|new-password|one-time-code)(\s|$)/.test(ac)) return true;
+    var hint = ((attr(el, 'name') || '') + ' ' + (el.id || '')).toLowerCase();
+    return /card.?num|cc.?num|cvc|cvv|security.?code/.test(hint);
+  }
+
+  function focusKind() {
+    var el = document.activeElement;
+    for (var depth = 0; el && depth < 16; depth++) {
+      if (el.tagName === 'IFRAME' || el.tagName === 'FRAME') {
+        var inner = null;
+        try { inner = el.contentDocument; } catch (e) {}
+        if (!inner) return 'frame';
+        el = inner.activeElement;
+      } else if (el.shadowRoot && el.shadowRoot.activeElement) {
+        el = el.shadowRoot.activeElement;
+      } else {
+        break;
+      }
+    }
+    return sensitive(el) ? 'sensitive' : 'plain';
+  }
+
   function describe(el, r, rect) {
     var parts = [];
     var label = r || el.tagName.toLowerCase();
@@ -206,7 +235,7 @@
       var t = (el.type || 'text').toLowerCase();
       parts.push('type=' + t);
       if (t === 'checkbox' || t === 'radio') parts.push(el.checked ? 'checked' : 'unchecked');
-      else if (t === 'password') { if (el.value) parts.push('value=\u2022\u2022\u2022'); }
+      else if (t === 'password' || (agent && sensitive(el))) { if (el.value) parts.push('value=\u2022\u2022\u2022'); }
       else if (el.value && t !== 'submit' && t !== 'button' && t !== 'reset')
         parts.push('value=' + JSON.stringify(clip(el.value, 80)));
     }
@@ -400,6 +429,8 @@
     var el = byRef(ref);
     var tag = el.tagName;
     if (el.disabled) throw new Error(ref + ' is disabled');
+    if (agent && sensitive(el))
+      throw new Error(ref + ' is a password or payment field. The agent may not fill it in. Ask the user to do this step');
     if (typeof el.focus === 'function') el.focus();
     if (tag === 'SELECT') {
       var want = Array.isArray(value) ? value.map(String) : [String(value)];
@@ -484,7 +515,7 @@
 
   var api = {
     readPage: readPage, find: find, point: point, setValue: setValue,
-    pageText: pageText, run: run, poll: poll
+    pageText: pageText, run: run, poll: poll, focusKind: focusKind
   };
   return function (request) {
     var call = JSON.parse(request);
@@ -492,6 +523,7 @@
     if (!fn) throw new Error('unknown remote call ' + call.fn);
     document = page.document;
     location = page.location;
+    agent = call.agent === true;
     return fn.apply(null, Array.isArray(call.args) ? call.args : []);
   };
 })

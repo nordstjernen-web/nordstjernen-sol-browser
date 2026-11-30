@@ -30,6 +30,7 @@
 #include "debuglog.h"
 #include "history.h"
 #include "i18n.h"
+#include "agentproc.h"
 #include "mcp.h"
 #include "proc_limits.h"
 #include "procview.h"
@@ -580,6 +581,9 @@ main(int argc, char **argv)
     if (!ns_security_refuse_root()) return 77;
     if (!ns_security_require_landlock()) return 78;
     init_self_exe(argc > 0 ? argv[0] : NULL);
+    for (int i = 1; i < argc; i++)
+        if (g_strcmp0(argv[i], NS_AGENT_BROKER_FLAG) == 0)
+            return ns_agent_broker_main();
     ns_i18n_init(g_self_exe);
     if (ns_private_mode_wanted(argc, argv))
         g_setenv("NS_PRIVATE", "1", TRUE);
@@ -647,6 +651,10 @@ main(int argc, char **argv)
         ns_proc_single_tab_enable();
 
     if (proc_mode) {
+        const ns_config *agent_cfg = ns_config_get();
+        if (agent_cfg && agent_cfg->agent_enabled &&
+            !ns_private_mode_wanted(argc, argv))
+            ns_agent_broker_start(g_self_exe);
         ns_security_add_writable_dir("/dev/shm");
         char *rpath = ns_proc_renderer_path();
         if (rpath) {

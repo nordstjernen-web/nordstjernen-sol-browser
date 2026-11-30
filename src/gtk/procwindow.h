@@ -30,6 +30,8 @@ GArray     *ns_procapp_tabs(void);
 NsProcView *ns_procapp_tab_view(int id);
 int         ns_procapp_tab_id(NsProcView *view);
 int         ns_procapp_tab_new(const char *url);
+int         ns_procapp_tab_new_beside(int id, const char *url);
+char       *ns_procapp_resolve_url(const char *input);
 gboolean    ns_procapp_tab_close(int id);
 gboolean    ns_procapp_tab_select(int id, gboolean present);
 gboolean    ns_procapp_tab_load(int id, const char *url);

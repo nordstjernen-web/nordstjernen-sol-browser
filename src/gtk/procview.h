@@ -155,6 +155,8 @@ void     ns_proc_view_remote_geometry(NsProcView *view, int *width,
                                       int *scroll_y, double *scale);
 GBytes  *ns_proc_view_remote_screenshot(NsProcView *view, int *out_w,
                                         int *out_h);
+void     ns_proc_view_remote_pointer(NsProcView *view, double *x, double *y);
+GtkWidget *ns_proc_view_overlay(NsProcView *view);
 
 G_END_DECLS
 

@@ -15,6 +15,10 @@ void     ns_remote_control_init(void);
 void     ns_remote_control_stop(void);
 void     ns_remote_control_shutdown(void);
 
+struct NsAgentSession;
+guint16  ns_remote_control_agent_port(void);
+void     ns_remote_control_agent_closed(struct NsAgentSession *agent);
+
 G_END_DECLS
 
 #endif

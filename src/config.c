@@ -130,6 +130,9 @@ static const cfg_field cfg_fields[] = {
     FS(no_proxy,              ""),
     FS(doh_url,               ""),
     FS(gsk_renderer,          "auto"),
+    FS(agent_program,         "claude"),
+    FS(agent_claude_model,    ""),
+    FS(agent_codex_model,     ""),
     FE(referer_policy,        CFG_REFERER,      NS_REFERER_STRICT_ORIGIN_WHEN_CROSS),
     FE(cookie_policy,         CFG_COOKIE,       NS_COOKIE_FIRST_PARTY),
     FE(color_scheme,          CFG_COLOR_SCHEME,    NS_COLOR_SCHEME_PREF_AUTO),
@@ -150,6 +153,9 @@ static const cfg_field cfg_fields[] = {
     FB(tls_allow_insecure_override, FALSE),
     FB(watchdog_enabled,      TRUE),
     FB(remote_control,        FALSE),
+    FB(agent_enabled,         FALSE),
+    FB(agent_always_accept,   FALSE),
+    FB(agent_javascript,      TRUE),
     FI(cache_cap_mb,          256),
     FI(js_eval_budget_ms,     60000),
     FI(js_memory_cap_mb,      2048),
@@ -336,6 +342,9 @@ ns_config_shutdown(void)
     g_free(g_cfg.no_proxy);
     g_free(g_cfg.doh_url);
     g_free(g_cfg.gsk_renderer);
+    g_free(g_cfg.agent_program);
+    g_free(g_cfg.agent_claude_model);
+    g_free(g_cfg.agent_codex_model);
     memset(&g_cfg, 0, sizeof(g_cfg));
     g_clear_pointer(&g_cfg_path, g_free);
 }
@@ -456,7 +465,7 @@ config_free_strings(ns_config *c)
 
 static const char *const unprompted_keys[] = {
     "speculative_preload", "async_image_decode", "images_enabled",
-    "cache_cap_mb",
+    "cache_cap_mb", "agent_claude_model", "agent_codex_model",
 };
 
 static gboolean
@@ -542,6 +551,8 @@ static const char *const renderer_keys[] = {
     "safe_browsing", "global_privacy_control", "strip_tracking_params",
     "https_first", "images_enabled", "javascript_enabled", "webgl_enabled",
     "webgpu", "local_storage_enabled", "cache_enabled", "remote_control",
+    "agent_enabled", "agent_program", "agent_always_accept",
+    "agent_javascript",
 };
 
 static gboolean
@@ -688,6 +699,10 @@ ns_config_dump(void)
     g_string_append_printf(s, "tls_allow_insecure_override = %s\n", c->tls_allow_insecure_override ? "true" : "false");
     g_string_append_printf(s, "watchdog_enabled      = %s\n", c->watchdog_enabled ? "true" : "false");
     g_string_append_printf(s, "remote_control        = %s\n", c->remote_control ? "true" : "false");
+    g_string_append_printf(s, "agent_enabled         = %s\n", c->agent_enabled ? "true" : "false");
+    g_string_append_printf(s, "agent_program         = %s\n", c->agent_program);
+    g_string_append_printf(s, "agent_always_accept   = %s\n", c->agent_always_accept ? "true" : "false");
+    g_string_append_printf(s, "agent_javascript      = %s\n", c->agent_javascript ? "true" : "false");
     g_string_append_printf(s, "private_mode          = %s\n", c->private_mode ? "true" : "false");
     g_string_append_printf(s, "cache_cap_mb          = %d\n", c->cache_cap_mb);
     g_string_append_printf(s, "js_eval_budget_ms     = %d\n", c->js_eval_budget_ms);

@@ -304,10 +304,42 @@ launch_gui(void)
 }
 
 static gboolean
+ctl_try_agent(const char *port_text, const char *token)
+{
+    guint64 port = g_ascii_strtoull(port_text, NULL, 10);
+    if (port == 0 || port > 65535)
+        return FALSE;
+    GSocketConnection *conn = g_socket_client_connect_to_host(
+        mcp.client, "127.0.0.1", (guint16)port, NULL, NULL);
+    if (!conn)
+        return FALSE;
+    mcp.conn = conn;
+    mcp.in = g_io_stream_get_input_stream(G_IO_STREAM(conn));
+    mcp.out = g_io_stream_get_output_stream(G_IO_STREAM(conn));
+    mcp.token = g_strdup(token);
+    char *error = NULL;
+    RjValue *resp = ctl_roundtrip("hello", 0, "\"client\":\"agent\"", &error);
+    gboolean ok = resp && rj_get_bool(resp, "ok", FALSE);
+    rj_free(resp);
+    g_free(error);
+    if (!ok)
+        ctl_drop();
+    return ok;
+}
+
+static gboolean
 ctl_ensure(char **error)
 {
     if (mcp.conn)
         return TRUE;
+    const char *agent_port = g_getenv("NS_AGENT_PORT");
+    const char *agent_token = g_getenv("NS_AGENT_TOKEN");
+    if (agent_port && agent_token) {
+        if (ctl_try_agent(agent_port, agent_token))
+            return TRUE;
+        *error = g_strdup("the browser closed this conversation");
+        return FALSE;
+    }
     if (ctl_try_file())
         return TRUE;
     if (ctl_stopped_by_user()) {
