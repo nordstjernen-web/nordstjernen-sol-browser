@@ -13196,23 +13196,32 @@ ns_cam_label(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv
 }
 
 static JSValue
+ns_cam_device_info(JSContext *ctx, const char *id, const char *label)
+{
+    JSValue dev = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, dev, "deviceId", JS_NewString(ctx, id));
+    JS_SetPropertyStr(ctx, dev, "groupId", JS_NewString(ctx, id));
+    JS_SetPropertyStr(ctx, dev, "kind", JS_NewString(ctx, "videoinput"));
+    JS_SetPropertyStr(ctx, dev, "label", JS_NewString(ctx, label));
+    return dev;
+}
+
+static JSValue
 ns_cam_enumerate(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     (void)this_val; (void)argc; (void)argv;
     ns_js *js = js_from_ctx(ctx);
-    if (!js || !ns_media_origin_granted(js, ctx))
-        return JS_NewArray(ctx);
+    gboolean granted = js && ns_media_origin_granted(js, ctx);
     GPtrArray *list = ns_camera_enumerate();
     JSValue arr = JS_NewArray(ctx);
+    if (!granted && list->len > 0)
+        JS_SetPropertyUint32(ctx, arr, 0, ns_cam_device_info(ctx, "", ""));
     uint32_t n = 0;
     for (guint i = 0; i < list->len; i++) {
         ns_camera_info *info = g_ptr_array_index(list, i);
-        JSValue dev = JS_NewObject(ctx);
-        JS_SetPropertyStr(ctx, dev, "deviceId", JS_NewString(ctx, info->device));
-        JS_SetPropertyStr(ctx, dev, "groupId", JS_NewString(ctx, info->device));
-        JS_SetPropertyStr(ctx, dev, "kind", JS_NewString(ctx, "videoinput"));
-        JS_SetPropertyStr(ctx, dev, "label", JS_NewString(ctx, info->label));
-        JS_SetPropertyUint32(ctx, arr, n++, dev);
+        if (granted)
+            JS_SetPropertyUint32(ctx, arr, n++,
+                                 ns_cam_device_info(ctx, info->device, info->label));
         ns_camera_info_free(info);
     }
     g_ptr_array_free(list, TRUE);
