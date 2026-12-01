@@ -3,6 +3,15 @@ Changelog:
 
 1.0.54-dev:
 ======
+* Camera: before a site is granted camera access,
+  navigator.mediaDevices.enumerateDevices() lists one camera with an empty
+  deviceId, groupId and label, as the Media Capture spec asks, instead of
+  every camera's name and ID. A site can still tell that a camera exists and
+  offer to use it, but can no longer read the device names to fingerprint
+  the machine.
+* WebDriver: the local WebDriver server refuses malformed or ambiguous
+  requests (duplicate or conflicting headers, a bad Content-Length or chunk
+  size, a Host that is not loopback) and accepts POST bodies only as JSON.
 * Workers: a dedicated Worker that is idle, with no messages queued to it,
   no replies waiting for the page and no timers, fetches or sockets of its
   own, no longer keeps the page ticking at 60 Hz. Before, any live worker
