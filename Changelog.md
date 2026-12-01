@@ -3,6 +3,14 @@ Changelog:
 
 1.0.54-dev:
 ======
+* Images: an animated GIF, APNG or WebP whose boxes are all more than a
+  viewport away from the visible area no longer repaints the page on each
+  frame. It keeps its place in the animation and repaints again once it is
+  scrolled near the viewport. An image in a fixed, sticky or transformed
+  box, inside an inner scroll container, or not found in the layout still
+  repaints as before. One offscreen 40-frame emoji on reddit.com had kept
+  the renderer at about half a core while the page sat idle; it now idles
+  at about 1%.
 * Animations: an animation on an element that is not rendered, because it
   or a flat-tree ancestor is `display: none` or it is a shadow host's child
   that no slot takes, no longer forces relayouts or repaints. CSS
