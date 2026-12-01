@@ -3,6 +3,15 @@ Changelog:
 
 1.0.54-dev:
 ======
+* Painting: positioned and z-indexed boxes are put into paint order much
+  faster. Each one's z-index and tree position are worked out once, not on
+  every comparison, where each comparison had walked the DOM to the root.
+  Boxes found while painting a non-isolating positioned box are merged into
+  the sorted queue, not re-sorted with it. The paint order is unchanged:
+  checked against the old sort over the render tests and several large
+  sites, over 300 million comparisons on github.com alone. On github.com,
+  where one flush grows from 200 to 600 boxes, a tile render drops from
+  38 ms to 26 ms.
 * Camera: before a site is granted camera access,
   navigator.mediaDevices.enumerateDevices() lists one camera with an empty
   deviceId, groupId and label, as the Media Capture spec asks, instead of
