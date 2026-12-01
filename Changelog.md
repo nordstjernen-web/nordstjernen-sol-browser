@@ -3,6 +3,14 @@ Changelog:
 
 1.0.54-dev:
 ======
+* Workers: a dedicated Worker that is idle, with no messages queued to it,
+  no replies waiting for the page and no timers, fetches or sockets of its
+  own, no longer keeps the page ticking at 60 Hz. Before, any live worker
+  did, for as long as it existed. Replies still arrive at once: an echo
+  round trip takes 1-7 ms, and a reply sent from the worker's own timer
+  arrives on time. Idle reddit.com, which keeps one worker alive, now uses
+  about 0.8% of a core in the window process and 1.5% in the renderer,
+  instead of 2% each.
 * Images: an animated GIF, APNG or WebP whose boxes are all more than a
   viewport away from the visible area no longer repaints the page on each
   frame. It keeps its place in the animation and repaints again once it is
