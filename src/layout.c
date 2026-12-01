@@ -6788,6 +6788,23 @@ layout_flat_parent(const ns_node *n)
     return slot ? slot : p;
 }
 
+const ns_node *
+ns_layout_flat_parent(const ns_node *n)
+{
+    return layout_flat_parent(n);
+}
+
+gboolean
+ns_layout_node_unslotted(const ns_node *n)
+{
+    const ns_node *p = n ? n->parent : NULL;
+    if (!p || n->kind != NS_NODE_ELEMENT) return FALSE;
+    const ns_node *sr = layout_shadow_root(p);
+    if (!sr || sr == n) return FALSE;
+    const char *name = ns_element_get_attr(n, "slot");
+    return layout_find_slot(sr, name ? name : "", 0) == NULL;
+}
+
 static ns_box *build_block_impl(const ns_node *n, GHashTable *styles);
 static void apply_position_offsets(ns_box *box, double parent_w,
                                    double parent_h);

@@ -149,6 +149,9 @@ struct ns_worker_host {
     gboolean      cross_origin_isolated;
     gint          sw_active;
     gint          terminated;
+    gint          work_seq;
+    gint          quiet_seq;
+    gint          owner_inflight;
     char         *scope;
     ns_js_log_cb  log_cb;
     gpointer      log_user_data;
@@ -28363,6 +28366,45 @@ ns_worker_host_unref(ns_worker_host *host)
     g_free(host);
 }
 
+static void
+ns_worker_invoke(ns_worker_host *host, GSourceFunc fn, gpointer data,
+                 GDestroyNotify notify)
+{
+    g_atomic_int_inc(&host->work_seq);
+    g_main_context_invoke_full(host->context, G_PRIORITY_DEFAULT, fn, data,
+                               notify);
+}
+
+static void
+ns_worker_invoke_owner(ns_worker_host *host, GSourceFunc fn, gpointer data)
+{
+    g_atomic_int_inc(&host->owner_inflight);
+    g_main_context_invoke_full(NULL, G_PRIORITY_DEFAULT, fn, data, NULL);
+}
+
+static void
+ns_worker_owner_received(ns_worker_host *host)
+{
+    if (host) g_atomic_int_dec_and_test(&host->owner_inflight);
+}
+
+static void
+ns_worker_note_quiet(ns_worker_host *host, ns_js *js)
+{
+    guint seen = (guint)g_atomic_int_get(&host->work_seq);
+    gboolean quiet = !g_main_context_pending(host->context) &&
+                     !ns_js_needs_tick(js);
+    g_atomic_int_set(&host->quiet_seq, quiet ? (gint)(seen + 1u) : 0);
+}
+
+static gboolean
+ns_worker_host_busy(ns_worker_host *host)
+{
+    if (g_atomic_int_get(&host->owner_inflight) > 0) return TRUE;
+    guint seen = (guint)g_atomic_int_get(&host->work_seq);
+    return (guint)g_atomic_int_get(&host->quiet_seq) != seen + 1u;
+}
+
 static gboolean
 ns_worker_quit_cb(gpointer data)
 {
@@ -28378,10 +28420,8 @@ static void
 ns_worker_host_request_quit(ns_worker_host *host)
 {
     if (!host || !host->context) return;
-    g_main_context_invoke_full(host->context, G_PRIORITY_DEFAULT,
-                               ns_worker_quit_cb,
-                               ns_worker_host_ref(host),
-                               (GDestroyNotify)ns_worker_host_unref);
+    ns_worker_invoke(host, ns_worker_quit_cb, ns_worker_host_ref(host),
+                     (GDestroyNotify)ns_worker_host_unref);
 }
 
 static void
@@ -30553,6 +30593,7 @@ ns_worker_deliver_owner(gpointer data)
 {
     ns_worker_message *msg = data;
     ns_worker_host *host = msg->host;
+    ns_worker_owner_received(host);
     if (!host || !g_atomic_int_get(&host->owner_alive) ||
         !host->owner_ctx || JS_IsUndefined(host->owner_obj) ||
         (g_atomic_int_get(&host->terminated) && !msg->is_sw_state)) {
@@ -30652,8 +30693,7 @@ ns_worker_post_owner_message(ns_worker_host *host, ns_worker_message *msg)
         ns_worker_message_free(msg);
         return;
     }
-    g_main_context_invoke_full(NULL, G_PRIORITY_DEFAULT,
-                               ns_worker_deliver_owner, msg, NULL);
+    ns_worker_invoke_owner(host, ns_worker_deliver_owner, msg);
 }
 
 static void
@@ -30686,6 +30726,7 @@ static gboolean
 ns_worker_log_deliver(gpointer data)
 {
     ns_worker_log_delivery *d = data;
+    ns_worker_owner_received(d->host);
     if (d->host && g_atomic_int_get(&d->host->owner_alive) &&
         d->host->log_cb && d->line)
         d->host->log_cb(d->line, d->host->log_user_data);
@@ -30703,8 +30744,7 @@ ns_worker_log_cb(const char *line, gpointer user_data)
     ns_worker_log_delivery *d = g_new0(ns_worker_log_delivery, 1);
     d->host = ns_worker_host_ref(host);
     d->line = g_strdup(line);
-    g_main_context_invoke_full(NULL, G_PRIORITY_DEFAULT,
-                               ns_worker_log_deliver, d, NULL);
+    ns_worker_invoke_owner(host, ns_worker_log_deliver, d);
 }
 
 static gboolean
@@ -31090,16 +31130,14 @@ ns_worker_msg_send(ns_worker_host *host, ns_worker_message *msg,
     if (to_owner)
         ns_worker_post_owner_message(host, msg);
     else
-        g_main_context_invoke_full(host->context, G_PRIORITY_DEFAULT,
-                                   ns_worker_deliver_worker, msg, NULL);
+        ns_worker_invoke(host, ns_worker_deliver_worker, msg, NULL);
     if (followups) {
         for (guint i = 0; i < followups->len; i++) {
             ns_worker_message *fm = g_ptr_array_index(followups, i);
             if (to_owner)
                 ns_worker_post_owner_message(host, fm);
             else
-                g_main_context_invoke_full(host->context, G_PRIORITY_DEFAULT,
-                                           ns_worker_deliver_worker, fm, NULL);
+                ns_worker_invoke(host, ns_worker_deliver_worker, fm, NULL);
         }
         g_ptr_array_free(followups, TRUE);
     }
@@ -31678,8 +31716,7 @@ ns_sw_post_fetch_request(ns_worker_host *host, guint id,
         memcpy(r->body, body, body_len);
         r->body_len = body_len;
     }
-    g_main_context_invoke_full(host->context, G_PRIORITY_DEFAULT,
-                               ns_sw_dispatch_fetch_on_worker, r, NULL);
+    ns_worker_invoke(host, ns_sw_dispatch_fetch_on_worker, r, NULL);
 }
 
 static JSValue ns_illegal_constructor(JSContext *ctx, JSValueConst this_val,
@@ -32729,12 +32766,15 @@ ns_worker_thread(gpointer data)
         ns_sw_fire_lifecycle(js);
 
     if (runs && !g_atomic_int_get(&host->closing)) {
-        GMainLoop *loop = g_main_loop_new(host->context, FALSE);
+        GMainLoop *loop = g_main_loop_new(host->context, TRUE);
         g_mutex_lock(&host->lock);
         host->loop = loop;
         g_mutex_unlock(&host->lock);
-        if (!g_atomic_int_get(&host->closing))
-            g_main_loop_run(loop);
+        while (g_main_loop_is_running(loop) &&
+               !g_atomic_int_get(&host->closing)) {
+            ns_worker_note_quiet(host, js);
+            g_main_context_iteration(host->context, TRUE);
+        }
         g_mutex_lock(&host->lock);
         host->loop = NULL;
         g_mutex_unlock(&host->lock);
@@ -38403,8 +38443,9 @@ ns_js_has_pending_tasks(const ns_js *js)
         return TRUE;
     if (js->workers) {
         for (guint i = 0; i < js->workers->len; i++) {
-            const ns_worker_host *h = g_ptr_array_index(js->workers, i);
-            if (h && !h->is_service_worker && !g_atomic_int_get(&h->closing))
+            ns_worker_host *h = g_ptr_array_index(js->workers, i);
+            if (h && !h->is_service_worker && !g_atomic_int_get(&h->closing) &&
+                ns_worker_host_busy(h))
                 return TRUE;
         }
     }

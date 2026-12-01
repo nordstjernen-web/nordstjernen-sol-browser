@@ -888,6 +888,13 @@ ns_image_anim_finished(const ns_image *img, gint64 now_us)
 gboolean
 ns_image_cache_tick(ns_image_cache *cache, gint64 now_us)
 {
+    return ns_image_cache_tick_frames(cache, now_us, NULL);
+}
+
+gboolean
+ns_image_cache_tick_frames(ns_image_cache *cache, gint64 now_us,
+                           GHashTable *advanced)
+{
     if (!cache) return FALSE;
     gboolean any = FALSE;
     GHashTableIter it;
@@ -916,6 +923,7 @@ ns_image_cache_tick(ns_image_cache *cache, gint64 now_us)
             ns_image_anim_frame *f =
                 &g_array_index(img->anim_frames, ns_image_anim_frame, idx);
             img->texture = f->texture;
+            if (advanced) g_hash_table_add(advanced, img);
             any = TRUE;
         }
     }

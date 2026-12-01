@@ -3,6 +3,31 @@ Changelog:
 
 1.0.54-dev:
 ======
+* Workers: a dedicated Worker that is idle, with no messages queued to it,
+  no replies waiting for the page and no timers, fetches or sockets of its
+  own, no longer keeps the page ticking at 60 Hz. Before, any live worker
+  did, for as long as it existed. Replies still arrive at once: an echo
+  round trip takes 1-7 ms, and a reply sent from the worker's own timer
+  arrives on time. Idle reddit.com, which keeps one worker alive, now uses
+  about 0.8% of a core in the window process and 1.5% in the renderer,
+  instead of 2% each.
+* Images: an animated GIF, APNG or WebP whose boxes are all more than a
+  viewport away from the visible area no longer repaints the page on each
+  frame. It keeps its place in the animation and repaints again once it is
+  scrolled near the viewport. An image in a fixed, sticky or transformed
+  box, inside an inner scroll container, or not found in the layout still
+  repaints as before. One offscreen 40-frame emoji on reddit.com had kept
+  the renderer at about half a core while the page sat idle; it now idles
+  at about 1%.
+* Animations: an animation on an element that is not rendered, because it
+  or a flat-tree ancestor is `display: none` or it is a shadow host's child
+  that no slot takes, no longer forces relayouts or repaints. CSS
+  animations there are cancelled. Web Animations made by script keep their
+  timing and still resolve `finished`, but the page only wakes when they are
+  due to end. Before, every frame of such an animation relaid out and
+  repainted the whole page. Reddit's hidden share-button and video-player
+  spinners kept the renderer at 98% of a core while the page sat idle; full
+  relayouts there drop from about 3 a second to almost none.
 * Debian: the package builds in unstable. Its `rustc` build
   dependency is 1.99 instead of 1.100, with a `debian/patches` patch that
   lowers the version check in `meson.build` to match; unstable ships rustc

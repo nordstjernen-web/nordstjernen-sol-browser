@@ -130,6 +130,8 @@ ns_texture *ns_image_decode_ico(const guchar *data, gsize len,
                                 int *out_w, int *out_h);
 
 gboolean ns_image_cache_tick(ns_image_cache *cache, gint64 now_us);
+gboolean ns_image_cache_tick_frames(ns_image_cache *cache, gint64 now_us,
+                                    GHashTable *advanced);
 gboolean ns_image_cache_animating(const ns_image_cache *cache);
 gint64   ns_image_cache_next_frame_us(const ns_image_cache *cache,
                                       gint64 now_us);
