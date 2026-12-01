@@ -72,11 +72,20 @@ typedef struct ns_webgl {
     GHashTable    *syncs;
     GHashTable    *bound_buffers;
     GHashTable    *buffer_sizes;
+    GHashTable    *buffer_gens;
+    GHashTable    *vao_states;
     GHashTable    *elem_data;
     GHashTable    *shader_src;
     GHashTable    *shader_log;
+    GLuint         bound_vao;
+    uint64_t       next_buf_gen;
     int            next_sync;
 } ns_webgl;
+
+typedef struct ns_wgl_vao {
+    uint64_t attrib_buf_gen[64];
+    uint64_t elem_buf_gen;
+} ns_wgl_vao;
 
 static JSClassID ns_webgl_class_id;
 static GHashTable *g_webgl_by_node;
@@ -493,6 +502,8 @@ ns_webgl_free(ns_webgl *g)
     if (g->syncs) g_hash_table_destroy(g->syncs);
     if (g->bound_buffers) g_hash_table_destroy(g->bound_buffers);
     if (g->buffer_sizes) g_hash_table_destroy(g->buffer_sizes);
+    if (g->buffer_gens) g_hash_table_destroy(g->buffer_gens);
+    if (g->vao_states) g_hash_table_destroy(g->vao_states);
     if (g->attrib_masks) g_hash_table_destroy(g->attrib_masks);
     if (g->elem_data) g_hash_table_destroy(g->elem_data);
     if (g->shader_src) g_hash_table_destroy(g->shader_src);
@@ -752,6 +763,54 @@ wgl_bound_buffer(ns_webgl *g, GLenum target)
 }
 
 static void
+wgl_new_buffer_gen(ns_webgl *g, GLuint name)
+{
+    if (!g || !name) return;
+    if (!g->buffer_gens)
+        g->buffer_gens = g_hash_table_new_full(g_direct_hash, g_direct_equal,
+                                               NULL, g_free);
+    uint64_t *gen = g_new(uint64_t, 1);
+    *gen = ++g->next_buf_gen;
+    g_hash_table_insert(g->buffer_gens, GUINT_TO_POINTER(name), gen);
+}
+
+static uint64_t
+wgl_buffer_gen(ns_webgl *g, GLuint name)
+{
+    if (!g || !name || !g->buffer_gens) return 0;
+    const uint64_t *gen = g_hash_table_lookup(g->buffer_gens,
+                                              GUINT_TO_POINTER(name));
+    return gen ? *gen : 0;
+}
+
+static ns_wgl_vao *
+wgl_vao_state(ns_webgl *g, GLuint vao, gboolean create)
+{
+    if (!g) return NULL;
+    if (!g->vao_states) {
+        if (!create) return NULL;
+        g->vao_states = g_hash_table_new_full(g_direct_hash, g_direct_equal,
+                                              NULL, g_free);
+    }
+    ns_wgl_vao *st = g_hash_table_lookup(g->vao_states, GUINT_TO_POINTER(vao));
+    if (!st && create) {
+        st = g_new0(ns_wgl_vao, 1);
+        g_hash_table_insert(g->vao_states, GUINT_TO_POINTER(vao), st);
+    }
+    return st;
+}
+
+static gboolean
+wgl_elem_buffer_valid(ns_webgl *g, GLuint ebuf)
+{
+    if (!ebuf) return FALSE;
+    uint64_t cur_gen = wgl_buffer_gen(g, ebuf);
+    if (!cur_gen) return FALSE;
+    ns_wgl_vao *vao = wgl_vao_state(g, g->bound_vao, FALSE);
+    return vao && vao->elem_buf_gen == cur_gen;
+}
+
+static void
 wgl_set_bound_buffer(ns_webgl *g, GLenum target, GLuint name)
 {
     if (!g) return;
@@ -759,6 +818,8 @@ wgl_set_bound_buffer(ns_webgl *g, GLenum target, GLuint name)
         g->bound_array_buffer = name;
     } else if (target == GL_ELEMENT_ARRAY_BUFFER) {
         g->bound_element_array_buffer = name;
+        ns_wgl_vao *vao = wgl_vao_state(g, g->bound_vao, name != 0);
+        if (vao) vao->elem_buf_gen = name ? wgl_buffer_gen(g, name) : 0;
     } else {
         if (!g->bound_buffers)
             g->bound_buffers = g_hash_table_new(g_direct_hash, g_direct_equal);
@@ -947,6 +1008,7 @@ wgl_attribs_cover(ns_webgl *g, int64_t vertex_last, int64_t instances)
         g->injected_error = GL_INVALID_OPERATION;
         return FALSE;
     }
+    ns_wgl_vao *vao = wgl_vao_state(g, g->bound_vao, FALSE);
     uint64_t used = wgl_program_attrib_mask(g);
     for (int i = 0; i < 64; i++) {
         if (!(used & ((uint64_t)1 << i))) continue;
@@ -957,6 +1019,9 @@ wgl_attribs_cover(ns_webgl *g, int64_t vertex_last, int64_t instances)
         if (!enabled) continue;
         glGetVertexAttribiv(index, GL_VERTEX_ATTRIB_ARRAY_BUFFER_BINDING, &buffer);
         if (buffer <= 0) goto out_of_range;
+        uint64_t cur_gen = wgl_buffer_gen(g, (GLuint)buffer);
+        if (!cur_gen || !vao || vao->attrib_buf_gen[i] != cur_gen)
+            goto out_of_range;
         glGetVertexAttribiv(index, GL_VERTEX_ATTRIB_ARRAY_SIZE, &size);
         glGetVertexAttribiv(index, GL_VERTEX_ATTRIB_ARRAY_TYPE, &type);
         glGetVertexAttribiv(index, GL_VERTEX_ATTRIB_ARRAY_STRIDE, &stride);
@@ -1757,9 +1822,14 @@ wgl_multi_draw(JSContext *ctx, JSValueConst gl_obj, int argc, JSValueConst *argv
     GByteArray *shadow = NULL;
     if (elements) {
         GLuint ebuf = wgl_bound_buffer(g, GL_ELEMENT_ARRAY_BUFFER);
-        shadow = wgl_elem_shadow_get(g, ebuf);
-        if (!shadow || wgl_transform_feedback_active(g))
-            shadow = wgl_elem_shadow_load(g, ebuf);
+        if (ebuf && !wgl_elem_buffer_valid(g, ebuf)) {
+            ok = FALSE;
+            g->injected_error = GL_INVALID_OPERATION;
+        } else {
+            shadow = wgl_elem_shadow_get(g, ebuf);
+            if (!shadow || wgl_transform_feedback_active(g))
+                shadow = wgl_elem_shadow_load(g, ebuf);
+        }
     }
     for (int32_t i = 0; i < drawcount && ok; i++) {
         int64_t inst = instanced ? c[i] : 1;
@@ -2531,8 +2601,15 @@ wgl_del_obj(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv,
     return JS_UNDEFINED;
 }
 
-static JSValue wgl_createBuffer(JSContext *c, JSValueConst t, int a, JSValueConst *v)
-{ return wgl_gen_obj(c, t, a, v, "buffer", glGenBuffers); }
+static JSValue
+wgl_createBuffer(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    WGL_GET(0);
+    GLuint n = 0;
+    glGenBuffers(1, &n);
+    if (n) wgl_new_buffer_gen(g, n);
+    return wgl_wrap(g, ctx, n, "buffer");
+}
 static JSValue
 wgl_deleteBuffer(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
@@ -2541,6 +2618,10 @@ wgl_deleteBuffer(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *
     if (n) {
         if (g->bound_array_buffer == n) g->bound_array_buffer = 0;
         if (g->bound_element_array_buffer == n) g->bound_element_array_buffer = 0;
+        if (wgl_bound_buffer(g, GL_ELEMENT_ARRAY_BUFFER) == n) {
+            ns_wgl_vao *vao = wgl_vao_state(g, g->bound_vao, FALSE);
+            if (vao) vao->elem_buf_gen = 0;
+        }
         if (g->bound_buffers) {
             GHashTableIter it;
             gpointer key, value;
@@ -2552,6 +2633,8 @@ wgl_deleteBuffer(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *
         }
         if (g->buffer_sizes)
             g_hash_table_remove(g->buffer_sizes, GUINT_TO_POINTER(n));
+        if (g->buffer_gens)
+            g_hash_table_remove(g->buffer_gens, GUINT_TO_POINTER(n));
         wgl_elem_shadow_clear(g, n);
         glDeleteBuffers(1, &n);
     }
@@ -2775,12 +2858,17 @@ wgl_vertexAttribPointer(JSContext *ctx, JSValueConst this_val, int argc, JSValue
     GLsizei stride = argi(ctx, argc, argv, 4);
     GLintptr offset = (GLintptr)argi(ctx, argc, argv, 5);
     if (size < 0 || stride < 0 || offset < 0) return JS_UNDEFINED;
-    if (!wgl_bound_buffer(g, GL_ARRAY_BUFFER)) {
+    GLuint buf = wgl_bound_buffer(g, GL_ARRAY_BUFFER);
+    if (!buf) {
         g->injected_error = GL_INVALID_OPERATION;
         return JS_UNDEFINED;
     }
     glVertexAttribPointer(index, size, type, norm, stride,
                           (const void *)offset);
+    if (index < 64) {
+        ns_wgl_vao *vao = wgl_vao_state(g, g->bound_vao, TRUE);
+        if (vao) vao->attrib_buf_gen[index] = wgl_buffer_gen(g, buf);
+    }
     return JS_UNDEFINED;
 }
 
@@ -3058,9 +3146,13 @@ static gboolean
 wgl_draw_elements_ok(ns_webgl *g, GLsizei count, GLenum type, GLintptr offset,
                      int64_t instances)
 {
+    GLuint ebuf = wgl_bound_buffer(g, GL_ELEMENT_ARRAY_BUFFER);
+    if (ebuf && !wgl_elem_buffer_valid(g, ebuf)) {
+        g->injected_error = GL_INVALID_OPERATION;
+        return FALSE;
+    }
     if (!wgl_elements_in_range(g, count, type, offset)) return FALSE;
     if (count <= 0 || instances <= 0) return TRUE;
-    GLuint ebuf = wgl_bound_buffer(g, GL_ELEMENT_ARRAY_BUFFER);
     GByteArray *sh = wgl_elem_shadow_get(g, ebuf);
     if (!sh || wgl_transform_feedback_active(g))
         sh = wgl_elem_shadow_load(g, ebuf);
@@ -3325,13 +3417,21 @@ wgl_tex_source_pixels(JSContext *ctx, ns_webgl *g, JSValueConst src,
 
 static int
 wgl_unpack_pbo_offset(JSContext *ctx, ns_webgl *g, JSValueConst v,
+                      int w, int h, int depth, int format, int type,
                       const void **out)
 {
     if (g->version < 2 || !JS_IsNumber(v)) return 0;
     GLint unpack_buffer = 0;
     glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &unpack_buffer);
     int64_t off = 0;
-    if (!unpack_buffer || JS_ToInt64(ctx, &off, v) < 0 || off < 0) {
+    if (arg64(ctx, v, &off) < 0) return -2;
+    if (!unpack_buffer || off < 0) {
+        g->injected_error = GL_INVALID_OPERATION;
+        return -1;
+    }
+    size_t need = wgl_transfer_bytes(g, w, h, depth, format, type, FALSE);
+    if (need == SIZE_MAX ||
+        !wgl_buffer_range_ok(g, GL_PIXEL_UNPACK_BUFFER, (GLintptr)off, need)) {
         g->injected_error = GL_INVALID_OPERATION;
         return -1;
     }
@@ -3358,7 +3458,9 @@ wgl_texImage2D(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *ar
         size_t len = 0;
         const uint8_t *px = NULL;
         const void *pbo = NULL;
-        int pbo_state = wgl_unpack_pbo_offset(ctx, g, argv[8], &pbo);
+        int pbo_state = wgl_unpack_pbo_offset(ctx, g, argv[8], w, h, 1,
+                                              (int)format, (int)type, &pbo);
+        if (pbo_state == -2) return JS_EXCEPTION;
         if (pbo_state) {
             if (pbo_state > 0)
                 glTexImage2D(target, level, internalformat, w, h, border, format,
@@ -3465,7 +3567,9 @@ wgl_texSubImage2D(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst 
         size_t len = 0;
         const uint8_t *px = NULL;
         const void *pbo = NULL;
-        int pbo_state = wgl_unpack_pbo_offset(ctx, g, argv[8], &pbo);
+        int pbo_state = wgl_unpack_pbo_offset(ctx, g, argv[8], w, h, 1,
+                                              (int)format, (int)type, &pbo);
+        if (pbo_state == -2) return JS_EXCEPTION;
         if (pbo_state) {
             if (pbo_state > 0)
                 glTexSubImage2D(target, level, xoff, yoff, w, h, format,
@@ -3746,11 +3850,27 @@ wgl_readPixels(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *ar
     if (g->version >= 2) glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &pack_buffer);
     if (pack_buffer) {
         int64_t offset = 0;
-        if (JS_IsObject(argv[6]) || JS_ToInt64(ctx, &offset, argv[6]) || offset < 0) {
+        if (JS_IsObject(argv[6])) {
+            g->injected_error = GL_INVALID_OPERATION;
+            return JS_UNDEFINED;
+        }
+        if (arg64(ctx, argv[6], &offset) < 0)
+            return JS_EXCEPTION;
+        if (offset < 0) {
+            g->injected_error = GL_INVALID_OPERATION;
+            return JS_UNDEFINED;
+        }
+        size_t need = wgl_transfer_bytes(g, w, h, 1, format, type, TRUE);
+        if (need == SIZE_MAX ||
+            !wgl_buffer_range_ok(g, GL_PIXEL_PACK_BUFFER,
+                                 (GLintptr)offset, need)) {
             g->injected_error = GL_INVALID_OPERATION;
             return JS_UNDEFINED;
         }
         glReadPixels(x, y, w, h, format, type, (void *)(intptr_t)offset);
+        if (g->elem_data)
+            g_hash_table_remove(g->elem_data,
+                                GUINT_TO_POINTER((GLuint)pack_buffer));
         return JS_UNDEFINED;
     }
     if (!JS_IsObject(argv[6])) return JS_UNDEFINED;
@@ -3993,14 +4113,29 @@ static JSValue wgl_vertexAttrib4fv(JSContext *c, JSValueConst t, int a, JSValueC
 
 static JSValue wgl_createVertexArray(JSContext *c, JSValueConst t, int a, JSValueConst *v)
 { return wgl_gen_obj(c, t, a, v, "vertexarray", glGenVertexArrays); }
-static JSValue wgl_deleteVertexArray(JSContext *c, JSValueConst t, int a, JSValueConst *v)
-{ return wgl_del_obj(c, t, a, v, glDeleteVertexArrays); }
+static JSValue
+wgl_deleteVertexArray(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    WGL_GET(0);
+    GLuint n = argc >= 1 ? (GLuint)wgl_name(ctx, argv[0]) : 0;
+    if (n) {
+        if (g->bound_vao == n) g->bound_vao = 0;
+        if (g->vao_states)
+            g_hash_table_remove(g->vao_states, GUINT_TO_POINTER(n));
+        glDeleteVertexArrays(1, &n);
+    }
+    return JS_UNDEFINED;
+}
 
 static JSValue
 wgl_bindVertexArray(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     WGL_GET(0);
-    glBindVertexArray(argc >= 1 ? (GLuint)wgl_name(ctx, argv[0]) : 0);
+    GLuint n = argc >= 1 ? (GLuint)wgl_name(ctx, argv[0]) : 0;
+    glBindVertexArray(n);
+    GLint cur = 0;
+    glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &cur);
+    g->bound_vao = cur > 0 ? (GLuint)cur : 0;
     return JS_UNDEFINED;
 }
 
@@ -4068,17 +4203,23 @@ static JSValue
 wgl_vertexAttribIPointer(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     WGL_GET(0);
+    GLuint index = (GLuint)argi(ctx, argc, argv, 0);
     GLint size = argi(ctx, argc, argv, 1);
     GLsizei stride = argi(ctx, argc, argv, 3);
     GLintptr offset = (GLintptr)argi(ctx, argc, argv, 4);
     if (size < 0 || stride < 0 || offset < 0) return JS_UNDEFINED;
-    if (!wgl_bound_buffer(g, GL_ARRAY_BUFFER)) {
+    GLuint buf = wgl_bound_buffer(g, GL_ARRAY_BUFFER);
+    if (!buf) {
         g->injected_error = GL_INVALID_OPERATION;
         return JS_UNDEFINED;
     }
-    glVertexAttribIPointer((GLuint)argi(ctx, argc, argv, 0), size,
+    glVertexAttribIPointer(index, size,
                            (GLenum)argi(ctx, argc, argv, 2), stride,
                            (const void *)offset);
+    if (index < 64) {
+        ns_wgl_vao *vao = wgl_vao_state(g, g->bound_vao, TRUE);
+        if (vao) vao->attrib_buf_gen[index] = wgl_buffer_gen(g, buf);
+    }
     return JS_UNDEFINED;
 }
 
@@ -4698,7 +4839,9 @@ wgl_texImage3D(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *ar
     size_t len = 0;
     const uint8_t *px = NULL;
     const void *pbo = NULL;
-    int pbo_state = argc >= 10 ? wgl_unpack_pbo_offset(ctx, g, argv[9], &pbo) : 0;
+    int pbo_state = argc >= 10 ? wgl_unpack_pbo_offset(ctx, g, argv[9], w, h, d,
+                                                       (int)format, (int)type, &pbo) : 0;
+    if (pbo_state == -2) return JS_EXCEPTION;
     if (pbo_state) {
         if (pbo_state > 0)
             glTexImage3D(target, level, internalformat, w, h, d, border, format,
@@ -4754,7 +4897,9 @@ wgl_texSubImage3D(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst 
     size_t len = 0;
     const uint8_t *px = NULL;
     const void *pbo = NULL;
-    int pbo_state = argc >= 11 ? wgl_unpack_pbo_offset(ctx, g, argv[10], &pbo) : 0;
+    int pbo_state = argc >= 11 ? wgl_unpack_pbo_offset(ctx, g, argv[10], w, h, d,
+                                                       (int)format, (int)type, &pbo) : 0;
+    if (pbo_state == -2) return JS_EXCEPTION;
     if (pbo_state) {
         if (pbo_state > 0)
             glTexSubImage3D(target, level, xoff, yoff, zoff, w, h, d, format,
@@ -4889,6 +5034,7 @@ wgl_pauseTransformFeedback(JSContext *ctx, JSValueConst this_val, int argc, JSVa
     (void)argc; (void)argv;
     WGL_GET(0);
     glPauseTransformFeedback();
+    if (g->elem_data) g_hash_table_remove_all(g->elem_data);
     return JS_UNDEFINED;
 }
 
@@ -5230,15 +5376,19 @@ wgl_compressed_upload(JSContext *ctx, JSValueConst this_val, int argc,
     }
     if (data_at < argc && JS_IsNumber(argv[data_at])) {
         GLsizei image_size = argi(ctx, argc, argv, data_at);
-        GLintptr pbo_off = (GLintptr)argi(ctx, argc, argv, data_at + 1);
+        int64_t pbo_off = 0;
+        if (data_at + 1 < argc && arg64(ctx, argv[data_at + 1], &pbo_off) < 0)
+            return JS_EXCEPTION;
         GLint unpack_buffer = 0;
         if (g->version >= 2)
             glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &unpack_buffer);
-        if (!unpack_buffer || image_size < 0 || pbo_off < 0) {
+        if (!unpack_buffer || image_size < 0 || pbo_off < 0 ||
+            !wgl_buffer_range_ok(g, GL_PIXEL_UNPACK_BUFFER,
+                                 (GLintptr)pbo_off, (size_t)image_size)) {
             g->injected_error = GL_INVALID_OPERATION;
             return JS_UNDEFINED;
         }
-        const void *ptr = (const void *)pbo_off;
+        const void *ptr = (const void *)(intptr_t)pbo_off;
         if (three_d && sub)
             glCompressedTexSubImage3D(target, level, off[0], off[1], off[2], w, h, d,
                                       fmt, image_size, ptr);

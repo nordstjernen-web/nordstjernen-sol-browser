@@ -559,10 +559,14 @@ wg_queue_writeBuffer(JSContext *ctx, JSValueConst this_val,
     ns_wg_buffer *buf = JS_GetOpaque(argv[0], g_buffer_class);
     if (!buf) return JS_UNDEFINED;
     int64_t buffer_offset = 0;
-    JS_ToInt64(ctx, &buffer_offset, argv[1]);
+    if (JS_ToInt64(ctx, &buffer_offset, argv[1]) < 0) return JS_EXCEPTION;
     int64_t data_offset = 0, size = -1;
-    if (argc >= 4 && !JS_IsUndefined(argv[3])) JS_ToInt64(ctx, &data_offset, argv[3]);
-    if (argc >= 5 && !JS_IsUndefined(argv[4])) JS_ToInt64(ctx, &size, argv[4]);
+    if (argc >= 4 && !JS_IsUndefined(argv[3]) &&
+        JS_ToInt64(ctx, &data_offset, argv[3]) < 0)
+        return JS_EXCEPTION;
+    if (argc >= 5 && !JS_IsUndefined(argv[4]) &&
+        JS_ToInt64(ctx, &size, argv[4]) < 0)
+        return JS_EXCEPTION;
 
     size_t byte_len = 0;
     size_t view_off = 0, view_len = 0, bpe = 0;
@@ -578,8 +582,10 @@ wg_queue_writeBuffer(JSContext *ctx, JSValueConst this_val,
         }
         JS_FreeValue(ctx, abuf);
     } else {
-        JS_FreeValue(ctx, abuf);
+        JS_FreeValue(ctx, JS_GetException(ctx));
         bytes = JS_GetArrayBuffer(ctx, &byte_len, argv[2]);
+        if (!bytes && JS_HasException(ctx))
+            JS_FreeValue(ctx, JS_GetException(ctx));
     }
     if (!bytes) return JS_UNDEFINED;
 
@@ -824,8 +830,12 @@ wg_buffer_getMappedRange(JSContext *ctx, JSValueConst this_val,
         return JS_ThrowTypeError(ctx,
             "OperationError: getMappedRange: buffer is not mapped");
     int64_t offset = 0, size = -1;
-    if (argc >= 1 && !JS_IsUndefined(argv[0])) JS_ToInt64(ctx, &offset, argv[0]);
-    if (argc >= 2 && !JS_IsUndefined(argv[1])) JS_ToInt64(ctx, &size, argv[1]);
+    if (argc >= 1 && !JS_IsUndefined(argv[0]) &&
+        JS_ToInt64(ctx, &offset, argv[0]) < 0)
+        return JS_EXCEPTION;
+    if (argc >= 2 && !JS_IsUndefined(argv[1]) &&
+        JS_ToInt64(ctx, &size, argv[1]) < 0)
+        return JS_EXCEPTION;
     if (offset < 0 || (offset & 7))
         return JS_ThrowTypeError(ctx,
             "OperationError: getMappedRange: offset must be a non-negative "
@@ -882,9 +892,14 @@ wg_buffer_mapAsync(JSContext *ctx, JSValueConst this_val,
     ns_wg_buffer *b = JS_GetOpaque(this_val, g_buffer_class);
     if (!b || !b->buffer) return wg_promise_rejected(ctx, "mapAsync: buffer");
     int64_t mode = 1, offset = 0, size = -1;
-    if (argc >= 1) JS_ToInt64(ctx, &mode, argv[0]);
-    if (argc >= 2 && !JS_IsUndefined(argv[1])) JS_ToInt64(ctx, &offset, argv[1]);
-    if (argc >= 3 && !JS_IsUndefined(argv[2])) JS_ToInt64(ctx, &size, argv[2]);
+    if (argc >= 1 && JS_ToInt64(ctx, &mode, argv[0]) < 0)
+        return JS_EXCEPTION;
+    if (argc >= 2 && !JS_IsUndefined(argv[1]) &&
+        JS_ToInt64(ctx, &offset, argv[1]) < 0)
+        return JS_EXCEPTION;
+    if (argc >= 3 && !JS_IsUndefined(argv[2]) &&
+        JS_ToInt64(ctx, &size, argv[2]) < 0)
+        return JS_EXCEPTION;
     if (offset < 0 || (uint64_t)offset > b->size)
         return wg_promise_rejected(ctx, "mapAsync: range");
     size_t sz = size < 0 ? (size_t)(b->size - (uint64_t)offset) : (size_t)size;
@@ -926,12 +941,13 @@ wg_device_createBuffer(JSContext *ctx, JSValueConst this_val,
     JSValue jusage = JS_GetPropertyStr(ctx, argv[0], "usage");
     JSValue jmap = JS_GetPropertyStr(ctx, argv[0], "mappedAtCreation");
     int64_t size = 0; uint32_t usage = 0;
-    JS_ToInt64(ctx, &size, jsize);
-    JS_ToUint32(ctx, &usage, jusage);
-    int mapped = JS_ToBool(ctx, jmap);
+    int bad_size = JS_ToInt64(ctx, &size, jsize) < 0;
+    if (!bad_size) JS_ToUint32(ctx, &usage, jusage);
+    int mapped = bad_size ? 0 : JS_ToBool(ctx, jmap);
     JS_FreeValue(ctx, jsize);
     JS_FreeValue(ctx, jusage);
     JS_FreeValue(ctx, jmap);
+    if (bad_size) return JS_EXCEPTION;
 
     WGPUBufferDescriptor desc;
     memset(&desc, 0, sizeof desc);
@@ -1992,10 +2008,12 @@ wg_pass_setVertexBuffer(JSContext *ctx, JSValueConst this_val,
     ns_wg_buffer *b = JS_GetOpaque(argv[1], g_buffer_class);
     if (!b || !b->buffer) return JS_UNDEFINED;
     int64_t offset = 0;
-    if (argc >= 3) JS_ToInt64(ctx, &offset, argv[2]);
+    if (argc >= 3 && JS_ToInt64(ctx, &offset, argv[2]) < 0)
+        return JS_EXCEPTION;
     uint64_t size = b->size > (uint64_t)offset ? b->size - (uint64_t)offset : 0;
     if (argc >= 4 && !JS_IsUndefined(argv[3])) {
-        int64_t s = 0; JS_ToInt64(ctx, &s, argv[3]);
+        int64_t s = 0;
+        if (JS_ToInt64(ctx, &s, argv[3]) < 0) return JS_EXCEPTION;
         if (s > 0) size = (uint64_t)s;
     }
     wgpuRenderPassEncoderSetVertexBuffer(p->pass, (uint32_t)slot, b->buffer,
@@ -2016,10 +2034,12 @@ wg_pass_setIndexBuffer(JSContext *ctx, JSValueConst this_val,
     if (fs && strcmp(fs, "uint16") == 0) fmt = WGPUIndexFormat_Uint16;
     if (fs) JS_FreeCString(ctx, fs);
     int64_t offset = 0;
-    if (argc >= 3) JS_ToInt64(ctx, &offset, argv[2]);
+    if (argc >= 3 && JS_ToInt64(ctx, &offset, argv[2]) < 0)
+        return JS_EXCEPTION;
     uint64_t size = b->size > (uint64_t)offset ? b->size - (uint64_t)offset : 0;
     if (argc >= 4 && !JS_IsUndefined(argv[3])) {
-        int64_t s = 0; JS_ToInt64(ctx, &s, argv[3]);
+        int64_t s = 0;
+        if (JS_ToInt64(ctx, &s, argv[3]) < 0) return JS_EXCEPTION;
         if (s > 0) size = (uint64_t)s;
     }
     wgpuRenderPassEncoderSetIndexBuffer(p->pass, b->buffer, fmt,
@@ -2080,6 +2100,7 @@ wg_pass_setBindGroup(JSContext *ctx, JSValueConst this_val,
     ns_wg_bindgroup *bg = JS_GetOpaque(argv[1], g_bindgroup_class);
     uint32_t offsets[NS_WG_MAX_DYNAMIC_OFFSETS];
     size_t n = wg_read_dynamic_offsets(ctx, argc, argv, offsets);
+    if (JS_HasException(ctx)) return JS_EXCEPTION;
     wgpuRenderPassEncoderSetBindGroup(p->pass, index,
                                       bg ? bg->group : NULL, n, offsets);
     return JS_UNDEFINED;
@@ -3693,8 +3714,12 @@ wg_encoder_clearBuffer(JSContext *ctx, JSValueConst this_val,
     ns_wg_buffer *b = JS_GetOpaque(argv[0], g_buffer_class);
     if (!b || !b->buffer) return JS_UNDEFINED;
     int64_t off = 0, size = -1;
-    if (argc >= 2 && !JS_IsUndefined(argv[1])) JS_ToInt64(ctx, &off, argv[1]);
-    if (argc >= 3 && !JS_IsUndefined(argv[2])) JS_ToInt64(ctx, &size, argv[2]);
+    if (argc >= 2 && !JS_IsUndefined(argv[1]) &&
+        JS_ToInt64(ctx, &off, argv[1]) < 0)
+        return JS_EXCEPTION;
+    if (argc >= 3 && !JS_IsUndefined(argv[2]) &&
+        JS_ToInt64(ctx, &size, argv[2]) < 0)
+        return JS_EXCEPTION;
     if (off < 0) off = 0;
     if (size == 0) return JS_UNDEFINED;
     wgpuCommandEncoderClearBuffer(e->enc, b->buffer, (uint64_t)off,
@@ -3722,10 +3747,10 @@ wg_encoder_copyBufferToBuffer(JSContext *ctx, JSValueConst this_val,
     ns_wg_buffer *dst = JS_GetOpaque(argv[2], g_buffer_class);
     if (!src || !dst) return JS_UNDEFINED;
     int64_t soff = 0, doff = 0, size = 0;
-    JS_ToInt64(ctx, &soff, argv[1]);
-    JS_ToInt64(ctx, &doff, argv[3]);
+    if (JS_ToInt64(ctx, &soff, argv[1]) < 0) return JS_EXCEPTION;
+    if (JS_ToInt64(ctx, &doff, argv[3]) < 0) return JS_EXCEPTION;
     if (JS_IsUndefined(argv[4])) size = (int64_t)src->size - soff;
-    else JS_ToInt64(ctx, &size, argv[4]);
+    else if (JS_ToInt64(ctx, &size, argv[4]) < 0) return JS_EXCEPTION;
     if (soff < 0 || doff < 0 || size < 0) return JS_UNDEFINED;
     wgpuCommandEncoderCopyBufferToBuffer(e->enc, src->buffer, (uint64_t)soff,
                                          dst->buffer, (uint64_t)doff,
@@ -4013,8 +4038,10 @@ wg_queue_writeTexture(JSContext *ctx, JSValueConst this_val,
         }
         JS_FreeValue(ctx, abuf);
     } else {
-        JS_FreeValue(ctx, abuf);
+        JS_FreeValue(ctx, JS_GetException(ctx));
         bytes = JS_GetArrayBuffer(ctx, &byte_len, argv[1]);
+        if (!bytes && JS_HasException(ctx))
+            JS_FreeValue(ctx, JS_GetException(ctx));
     }
     if (bytes)
         wgpuQueueWriteTexture(q->queue, &dst, bytes, byte_len, &layout, &ext);
@@ -4060,8 +4087,19 @@ wg_queue_copyExternalImageToTexture(JSContext *ctx, JSValueConst this_val,
     gboolean premultiply = JS_ToBool(ctx, jpremul);
     JS_FreeValue(ctx, jpremul);
 
+    if (w > 32768 || h > 32768) {
+        wg_hold_release(&hold);
+        cairo_surface_destroy(s);
+        return JS_UNDEFINED;
+    }
+    guint64 total_bytes = (guint64)w * (guint64)h * 4u;
+    if (total_bytes == 0 || total_bytes > (256u * 1024u * 1024u)) {
+        wg_hold_release(&hold);
+        cairo_surface_destroy(s);
+        return JS_UNDEFINED;
+    }
     size_t bpr = (size_t)w * 4u;
-    uint8_t *out = g_try_malloc(bpr * (size_t)h);
+    uint8_t *out = g_try_malloc((size_t)total_bytes);
     if (!out) {
         wg_hold_release(&hold);
         cairo_surface_destroy(s);
@@ -4167,7 +4205,7 @@ wg_encoder_resolveQuerySet(JSContext *ctx, JSValueConst this_val,
     int64_t doff = 0;
     JS_ToUint32(ctx, &first, argv[1]);
     JS_ToUint32(ctx, &count, argv[2]);
-    JS_ToInt64(ctx, &doff, argv[4]);
+    if (JS_ToInt64(ctx, &doff, argv[4]) < 0) return JS_EXCEPTION;
     wgpuCommandEncoderResolveQuerySet(e->enc, q->qs, first, count,
                                       dst->buffer, (uint64_t)doff);
     return JS_UNDEFINED;
@@ -4448,6 +4486,7 @@ wg_bundle_setBindGroup(JSContext *ctx, JSValueConst this_val,
     ns_wg_bindgroup *bg = JS_GetOpaque(argv[1], g_bindgroup_class);
     uint32_t offsets[NS_WG_MAX_DYNAMIC_OFFSETS];
     size_t n = wg_read_dynamic_offsets(ctx, argc, argv, offsets);
+    if (JS_HasException(ctx)) return JS_EXCEPTION;
     wgpuRenderBundleEncoderSetBindGroup(enc, index, bg ? bg->group : NULL, n, offsets);
     return JS_UNDEFINED;
 }
@@ -4461,8 +4500,12 @@ wg_bundle_setVertexBuffer(JSContext *ctx, JSValueConst this_val,
     ns_wg_buffer *b = JS_GetOpaque(argv[1], g_buffer_class);
     if (!b || !b->buffer) return JS_UNDEFINED;
     int64_t off = 0, size = -1;
-    if (argc >= 3 && !JS_IsUndefined(argv[2])) JS_ToInt64(ctx, &off, argv[2]);
-    if (argc >= 4 && !JS_IsUndefined(argv[3])) JS_ToInt64(ctx, &size, argv[3]);
+    if (argc >= 3 && !JS_IsUndefined(argv[2]) &&
+        JS_ToInt64(ctx, &off, argv[2]) < 0)
+        return JS_EXCEPTION;
+    if (argc >= 4 && !JS_IsUndefined(argv[3]) &&
+        JS_ToInt64(ctx, &size, argv[3]) < 0)
+        return JS_EXCEPTION;
     wgpuRenderBundleEncoderSetVertexBuffer(enc, wg_arg_u32(ctx, argc, argv, 0, 0),
         b->buffer, off > 0 ? (uint64_t)off : 0,
         size < 0 ? WGPU_WHOLE_SIZE : (uint64_t)size);
@@ -4482,8 +4525,12 @@ wg_bundle_setIndexBuffer(JSContext *ctx, JSValueConst this_val,
         ? WGPUIndexFormat_Uint16 : WGPUIndexFormat_Uint32;
     if (fs) JS_FreeCString(ctx, fs);
     int64_t off = 0, size = -1;
-    if (argc >= 3 && !JS_IsUndefined(argv[2])) JS_ToInt64(ctx, &off, argv[2]);
-    if (argc >= 4 && !JS_IsUndefined(argv[3])) JS_ToInt64(ctx, &size, argv[3]);
+    if (argc >= 3 && !JS_IsUndefined(argv[2]) &&
+        JS_ToInt64(ctx, &off, argv[2]) < 0)
+        return JS_EXCEPTION;
+    if (argc >= 4 && !JS_IsUndefined(argv[3]) &&
+        JS_ToInt64(ctx, &size, argv[3]) < 0)
+        return JS_EXCEPTION;
     wgpuRenderBundleEncoderSetIndexBuffer(enc, b->buffer, fmt,
         off > 0 ? (uint64_t)off : 0, size < 0 ? WGPU_WHOLE_SIZE : (uint64_t)size);
     return JS_UNDEFINED;
