@@ -3,6 +3,15 @@ Changelog:
 
 1.0.54-dev:
 ======
+* Animations: an animation on an element that is not rendered, because it
+  or a flat-tree ancestor is `display: none` or it is a shadow host's child
+  that no slot takes, no longer forces relayouts or repaints. CSS
+  animations there are cancelled. Web Animations made by script keep their
+  timing and still resolve `finished`, but the page only wakes when they are
+  due to end. Before, every frame of such an animation relaid out and
+  repainted the whole page. Reddit's hidden share-button and video-player
+  spinners kept the renderer at 98% of a core while the page sat idle; full
+  relayouts there drop from about 3 a second to almost none.
 * Debian: the package builds in unstable. Its `rustc` build
   dependency is 1.99 instead of 1.100, with a `debian/patches` patch that
   lowers the version check in `meson.build` to match; unstable ships rustc

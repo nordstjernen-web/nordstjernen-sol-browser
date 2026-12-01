@@ -2645,7 +2645,7 @@ browser_needs_frame_tick(ns_browser *browser)
            (browser->refresh_url && !browser->refresh_due_us) ||
            browser_images_outstanding(browser) > 0 ||
            (browser->js && ns_js_needs_frame_tick(browser->js)) ||
-           (browser->anim && ns_anim_has_active(browser->anim)) ||
+           (browser->anim && ns_anim_needs_frames(browser->anim)) ||
            ns_smil_has_active(browser->smil) ||
            ns_paint_svg_images_animating(g_get_monotonic_time()) ||
            (browser->videos && ns_video_cache_animating(browser->videos)) ||
@@ -2687,6 +2687,8 @@ ns_browser_wake_ms(ns_browser *browser)
         due = browser_earliest(due,
                                ns_image_cache_next_frame_us(browser->images,
                                                             now));
+    if (browser->anim)
+        due = browser_earliest(due, ns_anim_next_due_us(browser->anim, now));
     int timeout = browser_main_context_timeout_ms();
     if (timeout >= 0)
         due = browser_earliest(due, now + (gint64)timeout * 1000);

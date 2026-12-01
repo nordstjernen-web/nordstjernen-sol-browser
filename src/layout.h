@@ -300,6 +300,8 @@ ns_box *ns_layout_build(const ns_node *doc, GHashTable *styles,
                         const char *base_url);
 
 gboolean ns_layout_frame_viewport(const ns_node *frame, double *w, double *h);
+const ns_node *ns_layout_flat_parent(const ns_node *n);
+gboolean ns_layout_node_unslotted(const ns_node *n);
 
 void ns_layout_set_open_select(const ns_node *select);
 void ns_layout_set_datalist_open(gboolean open);
