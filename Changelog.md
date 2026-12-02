@@ -12,9 +12,12 @@ Changelog:
   command: only the chat's tabs, no browser pages, a per-site "Agent"
   permission, a question before each script, and no password or payment
   fields. "Always accept" drops the questions. Answers mark their source
-  in the page, and an activity log lists every step. Settings has an Agent
-  section, Ctrl+Shift+A opens the panel, and Ctrl+Enter in the address
-  bar sends a request with spaces to it (`docs/agent-panel.md`).
+  in the page, and an activity log lists every step. The panel shows each
+  step with an icon for what it did, keeps every permission answer as a
+  line in the chat, and has a button to hand a password step back to the
+  agent. Settings has an Agent section, Ctrl+Shift+A opens the panel, and
+  Ctrl+Enter in the address bar sends a request with spaces to it
+  (`docs/agent-panel.md`).
 * `<details>`: a `<summary>` line has the height of its text again, and
   its disclosure triangle is drawn as Chrome draws it, 1.06em wide. The
   triangle was a text glyph that Arial and most web fonts lack, and the

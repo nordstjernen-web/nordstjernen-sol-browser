@@ -33,7 +33,9 @@ command to copy.
   Ctrl+Shift+A, or from the menu.
 - **Ask or give a task** in the box. There are no modes: the agent reads
   the page for a question and acts only when the request needs it.
-  "Stop before paying" in the request is enough.
+  "Stop before paying" in the request is enough. An empty chat offers
+  three requests to start from, and the chip above the box names the site
+  of the tab the agent will read.
 - **From the address bar**: type a request with spaces and press
   Ctrl+Enter. Enter still searches, and Ctrl+Enter on a single word
   still completes `www.….com`.
@@ -45,15 +47,21 @@ command to copy.
   stops it.
 
 While the agent works, the address box says "Agent working", the tab
-and the page carry a gold edge, and a pointer marked "Agent" shows where
-it clicked. When an answer comes from the page, the agent marks the
-sentences it used in the page itself (the `highlight` tool).
+and the page carry a gold edge, and a pointer marked "Agent" moves to
+where it clicked. The panel lists every step with an icon for what it
+did (read, type, click, scroll, run a script) and the time it took, and
+the bar at the bottom of the page names the step in progress. When an
+answer comes from the page, the agent marks the sentences it used in the
+page itself (the `highlight` tool). With "reduce motion" on in the
+desktop settings the marks stand still.
 
-The page button in the panel's header opens the **activity log**: one
+The list button in the panel's header opens the **activity log**: one
 line for every page the agent read, every step it ran, every step that
 was refused and every answer you gave, with the time and the site. It is
 a text file in the state directory (`agent-log.txt`), kept on this
 device and capped at 512 KB.
+
+![An empty chat with three requests to start from](agent-panel/intro.png)
 
 ![A question about the page, with the source marked](agent-panel/ask.png)
 
@@ -62,6 +70,8 @@ device and capped at 512 KB.
 ![The agent working in the tab](agent-panel/working.png)
 
 ![A password field: the agent hands the step back](agent-panel/your-turn.png)
+
+![The agent working, in the dark theme](agent-panel/dark.png)
 
 ![The Settings section](agent-panel/settings.png)
 
@@ -77,9 +87,9 @@ or on what a page tells it.
 | Nothing is sent before you ask | The agent program is started when the panel opens. A page is read only inside a turn you started. |
 | Tabs | The agent sees the tab you were on when you sent each message, and tabs it opened itself. It can close only its own tabs. Private tabs are never visible to it. |
 | Browser pages | `about:`, `file:`, `data:` and `view-source:` pages cannot be read or used. The agent can only open `http` and `https` addresses. |
-| Sites | Reading the site you asked from is free. Clicking, typing, and opening or reading any other site needs the per-site **Agent** permission. In "Ask first" the panel asks once per site per chat (Allow, Always, Don't allow). "Always" is stored in the site permissions next to camera and pop-ups, where you can also block a site. |
+| Sites | Reading the site you asked from is free. Clicking, typing, and opening or reading any other site needs the per-site **Agent** permission. In "Ask first" the panel asks once per site per chat (Allow, Always, Don't allow), and the answer stays in the chat as one line. "Always" is stored in the site permissions next to camera and pop-ups, where you can also block a site. |
 | JavaScript | The `javascript` tool asks every time and shows the code (Run, Allow in this chat, Don't run). `agent_javascript = false` removes the tool. |
-| Password and payment fields | The agent cannot fill them. `form_input` refuses, and typing is refused while such a field has the focus. Their values are masked in what the agent reads. Typing into a frame from another site is refused too, because the shell cannot see which field has the focus there. The panel shows "Your turn". |
+| Password and payment fields | The agent cannot fill them. `form_input` refuses, and typing is refused while such a field has the focus. Their values are masked in what the agent reads. Typing into a frame from another site is refused too, because the shell cannot see which field has the focus there. The panel shows "Your turn" with a button that tells the agent to go on once you did the step. |
 | The agent program's own tools | Claude Code is started with its file, shell and web tools off, without your settings, skills, plugins and connectors, and without saving the chat. Any tool call that is not a Nordstjernen tool is rejected. |
 
 ### Always accept
@@ -130,6 +140,9 @@ GTK shell                           broker (started before the sandbox)
   "Controlled by" badge is not shown for it.
 - **`src/gtk/agentpanel.c`**: the panel, and the edge, pointer and Stop
   pill it lays over the driven page.
+- **`src/gtk/agentfx.c`**: the two drawn widgets of the panel, a label
+  with a moving highlight and the ring and star marks that show work in
+  progress.
 - **`data/js/remote-page.js`**: knows which fields are sensitive
   (`sensitive`, `focusKind`) when a call comes from the agent.
 
