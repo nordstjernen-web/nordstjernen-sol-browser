@@ -92,9 +92,9 @@ ns_camera_clear_decisions(void)
 }
 
 int
-ns_camera_permission(ns_js *js)
+ns_camera_permission(ns_js *js, const char *realm_url)
 {
-    const char *url = ns_js_current_url(js);
+    const char *url = realm_url && *realm_url ? realm_url : ns_js_current_url(js);
     char *origin = ns_url_origin_from(url);
     gboolean opaque = !origin || !*origin || strcmp(origin, "null") == 0;
     if (opaque) {

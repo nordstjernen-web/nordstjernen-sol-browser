@@ -272,6 +272,7 @@ struct ns_js {
     GPtrArray    *link_fetches;
     GHashTable   *link_results;
     GPtrArray    *pending_ws;
+    GPtrArray    *pending_es;
     GPtrArray    *pending_aborts;
     GPtrArray    *filereader_idles;
     GHashTable   *local_storage;
