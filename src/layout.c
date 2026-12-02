@@ -10411,7 +10411,7 @@ typedef struct {
 
 typedef struct {
     const ns_node *node;
-    int part;
+    ns_tree_part part;
 } tree_position;
 
 static gboolean node_is_ancestor_of(const ns_node *a, const ns_node *n);
@@ -10424,16 +10424,22 @@ box_pseudo_host_box(const ns_box *b)
     return h;
 }
 
+static ns_tree_part
+pseudo_part(gboolean after)
+{
+    return after ? NS_TREE_PART_AFTER : NS_TREE_PART_BEFORE;
+}
+
 static tree_position
 box_tree_position(const ns_box *b)
 {
-    if (b->dom) return (tree_position){ b->dom, 0 };
+    if (b->dom) return (tree_position){ b->dom, NS_TREE_PART_ELEMENT };
     if (b->pseudo_host)
-        return (tree_position){ b->pseudo_host, b->pseudo_after ? 2 : 1 };
+        return (tree_position){ b->pseudo_host, pseudo_part(b->pseudo_after) };
     const ns_box *h = box_pseudo_host_box(b);
-    if (!h) return (tree_position){ NULL, 0 };
+    if (!h) return (tree_position){ NULL, NS_TREE_PART_ELEMENT };
     gboolean after = h->style && h->style->after == b->style;
-    return (tree_position){ h->dom, after ? 2 : 1 };
+    return (tree_position){ h->dom, pseudo_part(after) };
 }
 
 static int
@@ -10441,15 +10447,25 @@ tree_position_cmp(tree_position a, tree_position b)
 {
     if (a.node == b.node) return (a.part > b.part) - (a.part < b.part);
     if (!a.node || !b.node) return a.node ? 1 : -1;
-    if (node_is_ancestor_of(a.node, b.node)) return a.part == 2 ? 1 : -1;
-    if (node_is_ancestor_of(b.node, a.node)) return b.part == 2 ? -1 : 1;
+    if (node_is_ancestor_of(a.node, b.node))
+        return a.part == NS_TREE_PART_AFTER ? 1 : -1;
+    if (node_is_ancestor_of(b.node, a.node))
+        return b.part == NS_TREE_PART_AFTER ? -1 : 1;
     return ns_node_document_order_cmp(a.node, b.node);
 }
 
-const ns_node *
-ns_layout_tree_position(const ns_box *b, const ns_node *dom, int *part)
+static tree_position
+tree_position_of(const ns_box *b, const ns_node *dom)
 {
-    tree_position p = dom ? (tree_position){ dom, 0 } : box_tree_position(b);
+    return dom ? (tree_position){ dom, NS_TREE_PART_ELEMENT }
+               : box_tree_position(b);
+}
+
+const ns_node *
+ns_layout_tree_position(const ns_box *b, const ns_node *dom,
+                        ns_tree_part *part)
+{
+    tree_position p = tree_position_of(b, dom);
     *part = p.part;
     return p.node;
 }
@@ -10458,8 +10474,8 @@ int
 ns_layout_tree_order_cmp(const ns_box *a, const ns_node *a_dom,
                          const ns_box *b, const ns_node *b_dom)
 {
-    tree_position pa = a_dom ? (tree_position){ a_dom, 0 } : box_tree_position(a);
-    tree_position pb = b_dom ? (tree_position){ b_dom, 0 } : box_tree_position(b);
+    tree_position pa = tree_position_of(a, a_dom);
+    tree_position pb = tree_position_of(b, b_dom);
     if (!pa.node && !pb.node) return 0;
     return tree_position_cmp(pa, pb);
 }
