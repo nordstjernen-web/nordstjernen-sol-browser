@@ -46,6 +46,16 @@ Changelog:
   repainted the whole page. Reddit's hidden share-button and video-player
   spinners kept the renderer at 98% of a core while the page sat idle; full
   relayouts there drop from about 3 a second to almost none.
+* JavaScript: `toLocaleString`, `toLocaleDateString` and
+  `Intl.DateTimeFormat` with numeric fields put the day, month and year in
+  the locale's order with its separators, and use the locale's hour cycle.
+  Every locale but English got "12 2, 2026, 7:37:05 PM": the numeric date
+  was assembled in English order, and the hour cycle was 12-hour unless
+  the locale was German or Japanese. German now gives "02.12.2026,
+  19:37:05" and French "02/12/2026 19:37:05". Of 17 common locales, 10
+  format a default `toLocaleString()` exactly as Chrome (1 before) and 15
+  a two-digit time (4 before); the others differ only in zero padding,
+  which Chrome takes from CLDR data the engine does not carry.
 * Debian: the package builds in unstable. Its `rustc` build
   dependency is 1.99 instead of 1.100, with a `debian/patches` patch that
   lowers the version check in `meson.build` to match; unstable ships rustc
@@ -78,16 +88,6 @@ Changelog:
   array destructuring at module top level exports its names; and a direct
   `eval` is limited in how many closure variables it may capture. Long
   loops in the array functions can be interrupted by upstream's own checks.
-* JavaScript: `toLocaleString`, `toLocaleDateString` and
-  `Intl.DateTimeFormat` with numeric fields put the day, month and year in
-  the locale's order with its separators, and use the locale's hour cycle.
-  Every locale but English got "12 2, 2026, 7:37:05 PM": the numeric date
-  was assembled in English order, and the hour cycle was 12-hour unless
-  the locale was German or Japanese. German now gives "02.12.2026,
-  19:37:05" and French "02/12/2026 19:37:05". Of 17 common locales, 10
-  format a default `toLocaleString()` exactly as Chrome (1 before) and 15
-  a two-digit time (4 before); the others differ only in zero padding,
-  which Chrome takes from CLDR data the engine does not carry.
 
 1.0.53:
 ======
