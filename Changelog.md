@@ -51,6 +51,14 @@ Changelog:
   lowers the version check in `meson.build` to match; unstable ships rustc
   1.99.1, which builds the HTML and URL parsers unchanged. 1.0.53+ds-1 was
   uploaded to mentors.debian.net this way.
+* IndexedDB: databases open when the profile path goes through a symbolic
+  link, such as a home directory or `XDG_DATA_HOME` that is a link, or a
+  profile under macOS's `/tmp` or `/var/folders`. Every `indexedDB.open()`
+  failed there with an UnknownError, because the database is opened with
+  SQLite's no-follow flag, which refuses a link anywhere in the path. The
+  profile directory is now resolved first; a link put in place of the
+  database file itself is still refused. discord.com and youtube.com
+  logged 1 and 3 failed opens on such a profile, now none.
 * Java package: the Maven build uses current plugins (compiler 3.16.0,
   jar 3.5.1, source 3.4.0, javadoc 3.12.0, gpg 3.2.8 and the Central
   publishing plugin 0.12.0). The javadoc jar no longer carries the

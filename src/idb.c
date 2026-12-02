@@ -9,6 +9,7 @@
 #include <glib/gstdio.h>
 #include <sqlite3.h>
 #include <stdarg.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "config.h"
@@ -137,6 +138,14 @@ ns_idb_partition_dir(JSContext *ctx)
                                  "indexeddb", hash, NULL);
     g_mkdir_with_parents(dir, 0700);
     g_chmod(dir, 0700);
+#ifndef G_OS_WIN32
+    char *resolved = realpath(dir, NULL);
+    if (resolved) {
+        g_free(dir);
+        dir = g_strdup(resolved);
+        free(resolved);
+    }
+#endif
     return dir;
 }
 
