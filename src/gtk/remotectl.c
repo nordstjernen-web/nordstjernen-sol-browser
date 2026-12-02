@@ -389,6 +389,8 @@ rc_eval_done(const char *text, gpointer data)
     if (!text) {
         rc_op_err(op, "the page did not answer (it may be loading or busy)");
     } else {
+        if (op->conn->agent && !op->conn->closed)
+            ns_agent_session_call_done(op->conn->agent, op->req, op->tab, text);
         GString *s = g_string_new("{\"text\":");
         rj_append_str(s, text);
         g_string_append_c(s, '}');

@@ -466,6 +466,24 @@ focus_probe_done(const char *text, gpointer data)
     g_free(p);
 }
 
+void
+ns_agent_session_call_done(NsAgentSession *s, const RjValue *req, int tab,
+                           const char *result)
+{
+    const char *request = rj_get_str(req, "request");
+    RjValue *call = request ? rj_parse(request, strlen(request)) : NULL;
+    gboolean refused_field =
+        g_strcmp0(rj_get_str(call, "fn"), "setValue") == 0 &&
+        strstr(result, "is a password or payment field. The agent may not "
+                       "fill it in");
+    rj_free(call);
+    if (!refused_field)
+        return;
+    log_line("refused", "form_input", "password or payment field");
+    if (s->hooks.handoff)
+        s->hooks.handoff(s, tab, s->user_data);
+}
+
 static NsAgentVerdict
 probe_focus(NsAgentSession *s, NsProcView *v, int tab, NsAgentResume resume,
             gpointer op)

@@ -69,6 +69,9 @@ NsAgentVerdict  ns_agent_session_check(NsAgentSession *session, RjValue *req,
 gboolean        ns_agent_session_owns_tab(NsAgentSession *session, int tab);
 void            ns_agent_session_tab_opened(NsAgentSession *session, int tab);
 void            ns_agent_session_acted(NsAgentSession *session, int tab);
+void            ns_agent_session_call_done(NsAgentSession *session,
+                                           const RjValue *req, int tab,
+                                           const char *result);
 
 G_END_DECLS
 
