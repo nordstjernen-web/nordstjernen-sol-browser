@@ -78,6 +78,16 @@ Changelog:
   array destructuring at module top level exports its names; and a direct
   `eval` is limited in how many closure variables it may capture. Long
   loops in the array functions can be interrupted by upstream's own checks.
+* JavaScript: `toLocaleString`, `toLocaleDateString` and
+  `Intl.DateTimeFormat` with numeric fields put the day, month and year in
+  the locale's order with its separators, and use the locale's hour cycle.
+  Every locale but English got "12 2, 2026, 7:37:05 PM": the numeric date
+  was assembled in English order, and the hour cycle was 12-hour unless
+  the locale was German or Japanese. German now gives "02.12.2026,
+  19:37:05" and French "02/12/2026 19:37:05". Of 17 common locales, 10
+  format a default `toLocaleString()` exactly as Chrome (1 before) and 15
+  a two-digit time (4 before); the others differ only in zero padding,
+  which Chrome takes from CLDR data the engine does not carry.
 
 1.0.53:
 ======
