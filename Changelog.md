@@ -37,6 +37,18 @@ Changelog:
   repaints as before. One offscreen 40-frame emoji on reddit.com had kept
   the renderer at about half a core while the page sat idle; it now idles
   at about 1%.
+* JavaScript: `Intl.DateTimeFormat`, `toLocaleString` and Temporal know the
+  rules of every time zone in the tz database, not only the 60 zones the
+  test262 suite names. The other zones, among them Europe/Madrid,
+  Asia/Shanghai, Australia/Sydney, Europe/Istanbul and Africa/Cairo,
+  formatted every date in UTC, so `new Date().toLocaleString()` showed the
+  wrong hour for anyone living there. Of the 598 zone names, 596 now give
+  Chrome's offset at five dates from 1985 to 2035 (96 before); Cuba differs
+  only because the two tz database versions do. A zone name without a
+  slash, such as `EST` or `Japan`, is accepted, an unknown one such as
+  `Mars/Olympus` throws a RangeError as in Chrome, and the resolved name
+  is spelled as the database spells it. The data adds 358 KB to the
+  renderer; zones with the same history share one table.
 * Animations: an animation on an element that is not rendered, because it
   or a flat-tree ancestor is `display: none` or it is a shadow host's child
   that no slot takes, no longer forces relayouts or repaints. CSS
