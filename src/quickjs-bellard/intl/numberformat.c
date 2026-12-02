@@ -1309,21 +1309,22 @@ JSValue js_numberformat_constructor(JSContext *ctx,
         if (js_canonicalizeLocaleList_first(ctx, argc > 0 ? argv[0] : JS_UNDEFINED, &canonical) < 0)
             goto fail;
         s->locale_canonical = canonical;
+        char *ns_str = canonical
+            ? js_intl_locale_get_numbering_system(ctx, canonical) : NULL;
         if (canonical) {
-            char *ns_str = js_intl_locale_get_numbering_system(ctx, canonical);
-            if (ns_str) {
-                int ns = js_intl_string_to_numbering_system(ns_str);
-                if (ns != NS_UNKNOWN)
-                    s->numberingSystem = ns;
-                js_free(ctx, ns_str);
+            char *stripped = js_intl_strip_unicode_extensions(ctx, canonical);
+            if (stripped) {
+                js_free(ctx, s->locale);
+                s->locale = stripped;
             }
-            {
-                char *stripped = js_intl_strip_unicode_extensions(ctx, canonical);
-                if (stripped) {
-                    js_free(ctx, s->locale);
-                    s->locale = stripped;
-                }
-            }
+        }
+        if (ns_str) {
+            int ns = js_intl_string_to_numbering_system(ns_str);
+            if (ns != NS_UNKNOWN)
+                s->numberingSystem = ns;
+            js_free(ctx, ns_str);
+        } else {
+            s->numberingSystem = js_intl_default_numbering_system(s->locale);
         }
     }
 

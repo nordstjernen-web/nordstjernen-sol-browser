@@ -56,6 +56,13 @@ Changelog:
   publishing plugin 0.12.0). The javadoc jar no longer carries the
   DejaVu web fonts newer JDKs add to generated documentation, and is
   0.6 MB instead of 4.6 MB.
+* JavaScript: `Intl.NumberFormat` and `Intl.DateTimeFormat` pick the
+  digits a locale uses by default as Chrome does. Numbers in Arabic for
+  Egypt and Saudi Arabia, Persian, Bengali and Marathi used Latin digits
+  with the locale's separators ("1٬234٫5"), while dates in Hindi, Tamil,
+  Telugu, Thai and other Indian and Southeast Asian languages used native
+  digits where Chrome uses Latin ones. The numbering system resolved for
+  35 common locales now matches Chrome for all of them (9 before).
 * JavaScript: `Map` and `Set` use upstream QuickJS's new implementation
   (the engine moves on to upstream `1febd3c`). A map keeps its records in
   one array instead of one allocation per entry, and deleted entries are

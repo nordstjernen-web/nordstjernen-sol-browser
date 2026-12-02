@@ -1797,6 +1797,53 @@ static const IntlPrefData *locale_find_pref(const IntlPrefData *tab, int count,
     return NULL;
 }
 
+/* Return the numbering system a locale uses by default, as Chrome resolves
+   it: Arabic-Indic digits for Arabic in the Mashriq, extended ones for
+   Persian, Bengali and Marathi digits, and Latin digits elsewhere. */
+int js_intl_default_numbering_system(const char *locale)
+{
+    static const char *const mashriq[] = {
+        "BH", "DJ", "EG", "ER", "IQ", "JO", "KM", "KW", "LB", "OM", "PS",
+        "QA", "SA", "SD", "SO", "SS", "SY", "TD", "YE",
+    };
+    char tag[64], lang[16] = "", script[8] = "", region[8] = "";
+    char *p, *tok, *save = NULL;
+    int i;
+
+    pstrcpy(tag, sizeof(tag), locale ? locale : "");
+    for (i = 0, tok = strtok_r(tag, "-_", &save); tok;
+         i++, tok = strtok_r(NULL, "-_", &save)) {
+        size_t len = strlen(tok);
+        if (len == 1)
+            break;
+        if (i == 0) {
+            pstrcpy(lang, sizeof(lang), tok);
+        } else if (len == 4 && !*script && !*region) {
+            pstrcpy(script, sizeof(script), tok);
+        } else if ((len == 2 || len == 3) && !*region) {
+            pstrcpy(region, sizeof(region), tok);
+            for (p = region; *p; p++)
+                *p = toupper((unsigned char)*p);
+        }
+    }
+    if (!strcmp(lang, "ar")) {
+        for (i = 0; i < countof(mashriq); i++) {
+            if (!strcmp(region, mashriq[i]))
+                return NS_ARAB;
+        }
+        return NS_LATN;
+    }
+    if (!strcmp(lang, "fa") ||
+        (!strcmp(lang, "ur") && !strcmp(region, "IN")) ||
+        (!strcmp(lang, "uz") && !strcasecmp(script, "Arab")))
+        return NS_ARABEXT;
+    if (!strcmp(lang, "bn"))
+        return NS_BENG;
+    if (!strcmp(lang, "mr"))
+        return NS_DEVA;
+    return NS_LATN;
+}
+
 static const IntlWeekData *locale_find_week(const char *region)
 {
     int lo = 0, hi = week_data_count - 1;
