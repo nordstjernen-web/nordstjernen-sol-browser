@@ -10446,6 +10446,14 @@ tree_position_cmp(tree_position a, tree_position b)
     return ns_node_document_order_cmp(a.node, b.node);
 }
 
+const ns_node *
+ns_layout_tree_position(const ns_box *b, const ns_node *dom, int *part)
+{
+    tree_position p = dom ? (tree_position){ dom, 0 } : box_tree_position(b);
+    *part = p.part;
+    return p.node;
+}
+
 int
 ns_layout_tree_order_cmp(const ns_box *a, const ns_node *a_dom,
                          const ns_box *b, const ns_node *b_dom)
