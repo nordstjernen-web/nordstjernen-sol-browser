@@ -78,6 +78,13 @@ Changelog:
   array destructuring at module top level exports its names; and a direct
   `eval` is limited in how many closure variables it may capture. Long
   loops in the array functions can be interrupted by upstream's own checks.
+* Lists: an outside list marker is drawn with the list item's own font
+  (or its `::marker` font) through the text layout, so a marker glyph the
+  font lacks comes from a fallback font, as Chrome does. `::marker {
+  content: "✓ " }`, arrows and stars were drawn as empty boxes, and an
+  ordered marker used a generic sans font instead of the item's (Georgia
+  numbers came out in Arial). A string `list-style-type`, such as
+  `list-style: "→ "`, now draws that string; it drew "1." before.
 
 1.0.53:
 ======

@@ -9243,21 +9243,26 @@ static char *
 marker_counter_style_text(const ns_node *li, const char *style_kw)
 {
     if (!style_kw || !li) return NULL;
+    if (*style_kw == '"' || *style_kw == '\'')
+        return marker_resolve_content_text(style_kw, li, NULL);
     return ns_css_counter_style_marker(style_kw, list_item_ordinal(li));
 }
 
 static void
 paint_marker_label(cairo_t *cr, const char *label, double edge_x,
-                   gboolean rtl, double baseline_y, double font_size)
+                   gboolean rtl, double baseline_y, const ns_style *font_style)
 {
     if (!label || !*label) return;
-    cairo_set_font_size(cr, font_size);
-    cairo_text_extents_t ext;
-    cairo_text_extents(cr, label, &ext);
-    double x = rtl ? edge_x + font_size * 0.35 - ext.x_bearing
-                   : edge_x - font_size * 0.35 - ext.width - ext.x_bearing;
-    cairo_move_to(cr, x, baseline_y);
-    cairo_show_text(cr, label);
+    NsPangoLayout *layout = paint_create_layout();
+    ns_paint_apply_inline_font(layout, font_style);
+    ns_pango_layout_set_text(layout, label, -1);
+    NsPangoRectangle logical;
+    ns_pango_layout_get_extents(layout, NULL, &logical);
+    double width = logical.width / (double)NS_PANGO_SCALE;
+    double ascent = ns_pango_layout_get_baseline(layout) / (double)NS_PANGO_SCALE;
+    cairo_move_to(cr, rtl ? edge_x : edge_x - width, baseline_y - ascent);
+    ns_pango_cairo_show_layout(cr, layout);
+    g_object_unref(layout);
 }
 
 static void
@@ -9471,9 +9476,10 @@ paint_marker(cairo_t *cr, const ns_box *b)
     rgba color = rgba_of(cval, 0.1, 0.1, 0.1, 1);
     set_source_rgba(cr, color);
 
+    const ns_style *label_style = ms ? ms : s;
     if (!custom) custom = marker_counter_style_text(b->dom, style_kw);
     if (custom) {
-        paint_marker_label(cr, custom, edge_x, rtl, cy, font_size);
+        paint_marker_label(cr, custom, edge_x, rtl, cy, label_style);
         g_free(custom);
     } else if (marker_is_ordered(b->dom, style_kw)) {
         int n = list_item_ordinal(b->dom);
@@ -9481,8 +9487,8 @@ paint_marker(cairo_t *cr, const ns_box *b)
         char buf[32];
         format_ordered_label(kind, n, buf, sizeof buf);
         char with_dot[40];
-        g_snprintf(with_dot, sizeof with_dot, "%s.", buf);
-        paint_marker_label(cr, with_dot, edge_x, rtl, cy, font_size);
+        g_snprintf(with_dot, sizeof with_dot, "%s. ", buf);
+        paint_marker_label(cr, with_dot, edge_x, rtl, cy, label_style);
     } else if (disclosure_glyph(style_kw, rtl)) {
         gboolean open = strcmp(style_kw, "disclosure-open") == 0;
         double sz = font_size * 0.3;
