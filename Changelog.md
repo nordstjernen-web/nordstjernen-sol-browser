@@ -78,6 +78,16 @@ Changelog:
   array destructuring at module top level exports its names; and a direct
   `eval` is limited in how many closure variables it may capture. Long
   loops in the array functions can be interrupted by upstream's own checks.
+* JavaScript: `WeakMap.prototype.has` and `get`, and `WeakSet.prototype.has`,
+  no longer crash the page when called with a number, a string or another
+  value that cannot be a weak key. The lookup tested whether the key it was
+  given was still alive by reading it as an object, so `weakMap.has(1)`
+  read memory at a script-chosen offset in the heap and usually hit a
+  guard page. Since the Map rewrite of 1.0.54-dev this crashed the renderer
+  on youtube.com, tiktok.com, discord.com, temu.com, espn.com,
+  microsoft.com and roblox.com. The lookup now tests the stored key, as the
+  delete path already did, and such calls return `false` and `undefined`
+  as in Chrome.
 
 1.0.53:
 ======
