@@ -1797,6 +1797,58 @@ static const IntlPrefData *locale_find_pref(const IntlPrefData *tab, int count,
     return NULL;
 }
 
+/* Return the hour cycle the locale prefers (0 = h11, 1 = h12, 2 = h23,
+   3 = h24), from the CLDR time data of its language and region. A locale
+   without a region takes the one its likely subtags give. */
+int js_intl_locale_hour_cycle(const char *locale)
+{
+    char tag[64], lang[16] = "", script[8] = "", region[8] = "";
+    char full[64], key[40];
+    const IntlPrefData *entry = NULL;
+    char *p, *tok, *save = NULL;
+    int i;
+
+    pstrcpy(tag, sizeof(tag), locale ? locale : "");
+    for (i = 0, tok = strtok_r(tag, "-_", &save); tok;
+         i++, tok = strtok_r(NULL, "-_", &save)) {
+        size_t len = strlen(tok);
+        if (len == 1)
+            break;
+        if (i == 0) {
+            pstrcpy(lang, sizeof(lang), tok);
+        } else if (len == 4 && !*script && !*region) {
+            pstrcpy(script, sizeof(script), tok);
+        } else if ((len == 2 || len == 3) && !*region) {
+            pstrcpy(region, sizeof(region), tok);
+            for (p = region; *p; p++)
+                *p = toupper((unsigned char)*p);
+        }
+    }
+    if (!*region && locale_add_likely_subtags(lang, script, NULL,
+                                              full, sizeof(full)) == 0) {
+        p = strrchr(full, '-');
+        if (p && (strlen(p + 1) == 2 || strlen(p + 1) == 3))
+            pstrcpy(region, sizeof(region), p + 1);
+    }
+    if (*lang && *region) {
+        snprintf(key, sizeof(key), "%s-%s", lang, region);
+        entry = locale_find_pref(time_data_tab, time_data_count, key);
+    }
+    if (!entry && *region)
+        entry = locale_find_pref(time_data_tab, time_data_count, region);
+    if (!entry)
+        entry = locale_find_pref(time_data_tab, time_data_count, "001");
+    if (!entry)
+        return 2;
+    if (!strncmp(entry->value, "h11", 3))
+        return 0;
+    if (!strncmp(entry->value, "h12", 3))
+        return 1;
+    if (!strncmp(entry->value, "h24", 3))
+        return 3;
+    return 2;
+}
+
 static const IntlWeekData *locale_find_week(const char *region)
 {
     int lo = 0, hi = week_data_count - 1;
