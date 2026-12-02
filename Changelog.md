@@ -21,6 +21,16 @@ Changelog:
 * WebDriver: the local WebDriver server refuses malformed or ambiguous
   requests (duplicate or conflicting headers, a bad Content-Length or chunk
   size, a Host that is not loopback) and accepts POST bodies only as JSON.
+* JavaScript: `WeakMap.prototype.has` and `get`, and `WeakSet.prototype.has`,
+  no longer crash the page when called with a number, a string or another
+  value that cannot be a weak key. The lookup tested whether the key it was
+  given was still alive by reading it as an object, so `weakMap.has(1)`
+  read memory at a script-chosen offset in the heap and usually hit a
+  guard page. Since the Map rewrite of 1.0.54-dev this crashed the renderer
+  on youtube.com, tiktok.com, discord.com, temu.com, espn.com,
+  microsoft.com and roblox.com. The lookup now tests the stored key, as the
+  delete path already did, and such calls return `false` and `undefined`
+  as in Chrome.
 * Workers: a dedicated Worker that is idle, with no messages queued to it,
   no replies waiting for the page and no timers, fetches or sockets of its
   own, no longer keeps the page ticking at 60 Hz. Before, any live worker
@@ -78,16 +88,6 @@ Changelog:
   array destructuring at module top level exports its names; and a direct
   `eval` is limited in how many closure variables it may capture. Long
   loops in the array functions can be interrupted by upstream's own checks.
-* JavaScript: `WeakMap.prototype.has` and `get`, and `WeakSet.prototype.has`,
-  no longer crash the page when called with a number, a string or another
-  value that cannot be a weak key. The lookup tested whether the key it was
-  given was still alive by reading it as an object, so `weakMap.has(1)`
-  read memory at a script-chosen offset in the heap and usually hit a
-  guard page. Since the Map rewrite of 1.0.54-dev this crashed the renderer
-  on youtube.com, tiktok.com, discord.com, temu.com, espn.com,
-  microsoft.com and roblox.com. The lookup now tests the stored key, as the
-  delete path already did, and such calls return `false` and `undefined`
-  as in Chrome.
 
 1.0.53:
 ======
