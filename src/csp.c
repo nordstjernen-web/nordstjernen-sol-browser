@@ -13,6 +13,8 @@ typedef struct {
     GPtrArray *sources[NS_CSP_KIND_COUNT];
     gboolean   set[NS_CSP_KIND_COUNT];
     int        rank[NS_CSP_KIND_COUNT];
+    GPtrArray *script_base;
+    GPtrArray *script_attr;
     GPtrArray *style_base;
     GPtrArray *style_attr;
     gboolean   upgrade_insecure_requests;
@@ -114,6 +116,15 @@ policy_parse(const char *policy_text)
         }
         int rank = 0;
         ns_csp_kind k = directive_kind(toks[0], &rank);
+        if (k == NS_CSP_SCRIPT && rank != NS_CSP_RANK_ELEM) {
+            GPtrArray **refined = rank == NS_CSP_RANK_ATTR ? &p->script_attr
+                                                           : &p->script_base;
+            if (!*refined) *refined = policy_source_list(toks);
+            if (rank == NS_CSP_RANK_ATTR) {
+                g_strfreev(toks);
+                continue;
+            }
+        }
         if (k == NS_CSP_STYLE && rank != NS_CSP_RANK_ELEM) {
             GPtrArray **refined = rank == NS_CSP_RANK_ATTR ? &p->style_attr
                                                            : &p->style_base;
@@ -148,6 +159,8 @@ policy_free(ns_csp_policy *p)
     if (!p) return;
     for (int i = 0; i < NS_CSP_KIND_COUNT; i++)
         if (p->sources[i]) g_ptr_array_free(p->sources[i], TRUE);
+    if (p->script_base) g_ptr_array_free(p->script_base, TRUE);
+    if (p->script_attr) g_ptr_array_free(p->script_attr, TRUE);
     if (p->style_base) g_ptr_array_free(p->style_base, TRUE);
     if (p->style_attr) g_ptr_array_free(p->style_attr, TRUE);
     g_free(p);
@@ -535,9 +548,14 @@ ns_csp_inline_script_allowed(const ns_csp *csp,
 static gboolean
 policy_inline_event_handler_allowed(const ns_csp_policy *p)
 {
-    ns_csp_kind k = inline_script_kind(p);
-    if (k == NS_CSP_KIND_COUNT) return TRUE;
-    const GPtrArray *list = p->sources[k];
+    const GPtrArray *list = NULL;
+    if (p->script_attr) list = p->script_attr;
+    else if (p->script_base) list = p->script_base;
+    else {
+        ns_csp_kind k = inline_script_kind(p);
+        if (k == NS_CSP_KIND_COUNT) return TRUE;
+        list = p->sources[k];
+    }
     if (!list) return FALSE;
     if (list_has_token(list, "'strict-dynamic'")) return FALSE;
     if (list_has_nonce_or_hash(list)) return FALSE;
