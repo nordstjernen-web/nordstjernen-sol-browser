@@ -18,6 +18,13 @@ Changelog:
   every camera's name and ID. A site can still tell that a camera exists and
   offer to use it, but can no longer read the device names to fingerprint
   the machine.
+* Lists: an outside list marker is drawn with the list item's own font
+  (or its `::marker` font) through the text layout, so a marker glyph the
+  font lacks comes from a fallback font, as Chrome does. `::marker {
+  content: "✓ " }`, arrows and stars were drawn as empty boxes, and an
+  ordered marker used a generic sans font instead of the item's (Georgia
+  numbers came out in Arial). A string `list-style-type`, such as
+  `list-style: "→ "`, now draws that string; it drew "1." before.
 * WebDriver: the local WebDriver server refuses malformed or ambiguous
   requests (duplicate or conflicting headers, a bad Content-Length or chunk
   size, a Host that is not loopback) and accepts POST bodies only as JSON.
