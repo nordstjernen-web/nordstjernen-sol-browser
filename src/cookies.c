@@ -911,7 +911,9 @@ secure_cookie_blocks_overlay(ns_cookie_partition *p, const ns_cookie *fresh)
         if (!domain_matches(fresh->domain, old->domain) &&
             !domain_matches(old->domain, fresh->domain))
             continue;
-        if (path_matches(fresh->path, old->path)) return TRUE;
+        if (path_matches(fresh->path, old->path) ||
+            path_matches(old->path, fresh->path))
+            return TRUE;
     }
     return FALSE;
 }
