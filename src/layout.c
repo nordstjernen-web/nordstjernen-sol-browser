@@ -5235,9 +5235,10 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
     double own_rise = inline_vertical_align_rise(n, s, ctx->styles);
     ctx->rise += own_rise;
     gsize rise_start = ctx->out->len;
-    gboolean small_caps = s && keyword_is(s->values[NS_CSS_FONT_VARIANT],
-                                          "small-caps");
-    gsize sc_start = ctx->out->len;
+    int font_variant_self = ns_paint_font_variant(s);
+    gboolean font_variant_active = s && font_variant_self !=
+        ns_paint_font_variant(inline_parent_box_style(n, ctx->styles));
+    gsize variant_start = ctx->out->len;
 
     double font_size_self = 0;
     if (s && s->values[NS_CSS_FONT_SIZE]) {
@@ -5347,8 +5348,13 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
         emit_attr_styled(ctx->attrs, NS_INLINE_STRIKETHROUGH, ctx->strike_start,
                          ctx->out->len, decor_style);
     emit_rise_attr(ctx, rise_start, own_rise);
-    if (small_caps && ctx->out->len > sc_start)
-        emit_attr(ctx->attrs, NS_INLINE_SMALL_CAPS, sc_start, ctx->out->len);
+    if (font_variant_active && ctx->out->len > variant_start) {
+        ns_inline_attr a = { .kind = NS_INLINE_FONT_VARIANT,
+                             .start = variant_start,
+                             .len = ctx->out->len - variant_start,
+                             .font_variant = font_variant_self };
+        g_array_append_val(ctx->attrs, a);
+    }
     if (is_q) {
         ctx->q_depth--;
         char *close_q = quotes_string_for(s, ctx->q_depth, TRUE);
@@ -8670,7 +8676,7 @@ inline_attr_affects_measure(ns_inline_attr_kind k)
     case NS_INLINE_FONT_FEATURES:
     case NS_INLINE_FONT_VARIATIONS:
     case NS_INLINE_FONT_FAMILY:
-    case NS_INLINE_SMALL_CAPS:
+    case NS_INLINE_FONT_VARIANT:
     case NS_INLINE_LETTER_SPACING:
         return TRUE;
     default:

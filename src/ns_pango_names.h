@@ -88,6 +88,7 @@
 #define ns_pango_font_description_set_family              pango_font_description_set_family
 #define ns_pango_font_description_set_stretch             pango_font_description_set_stretch
 #define ns_pango_font_description_set_style               pango_font_description_set_style
+#define ns_pango_font_description_set_variant             pango_font_description_set_variant
 #define ns_pango_font_description_set_variations          pango_font_description_set_variations
 #define ns_pango_font_description_set_weight              pango_font_description_set_weight
 #define ns_pango_font_description_to_string               pango_font_description_to_string
@@ -191,7 +192,13 @@
 #define NS_PANGO_UNDERLINE_DOUBLE                         PANGO_UNDERLINE_DOUBLE
 #define NS_PANGO_UNDERLINE_ERROR                          PANGO_UNDERLINE_ERROR
 #define NS_PANGO_UNDERLINE_SINGLE                         PANGO_UNDERLINE_SINGLE
+#define NS_PANGO_VARIANT_ALL_PETITE_CAPS                  PANGO_VARIANT_ALL_PETITE_CAPS
+#define NS_PANGO_VARIANT_ALL_SMALL_CAPS                   PANGO_VARIANT_ALL_SMALL_CAPS
+#define NS_PANGO_VARIANT_NORMAL                           PANGO_VARIANT_NORMAL
+#define NS_PANGO_VARIANT_PETITE_CAPS                      PANGO_VARIANT_PETITE_CAPS
 #define NS_PANGO_VARIANT_SMALL_CAPS                       PANGO_VARIANT_SMALL_CAPS
+#define NS_PANGO_VARIANT_TITLE_CAPS                       PANGO_VARIANT_TITLE_CAPS
+#define NS_PANGO_VARIANT_UNICASE                          PANGO_VARIANT_UNICASE
 #define ns_pango_version_string                           pango_version_string
 #define NS_PANGO_WEIGHT_BOLD                              PANGO_WEIGHT_BOLD
 #define ns_pango_weight_from_css                          pango_weight_from_css
@@ -237,6 +244,7 @@
 #define NsPangoTabAlign                                   PangoTabAlign
 #define NsPangoTabArray                                   PangoTabArray
 #define NsPangoUnderline                                  PangoUnderline
+#define NsPangoVariant                                    PangoVariant
 #define NsPangoWeight                                     PangoWeight
 #define NsPangoWrapMode                                   PangoWrapMode
 

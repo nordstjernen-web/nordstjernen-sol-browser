@@ -67,7 +67,7 @@ typedef enum ns_inline_attr_kind {
     NS_INLINE_FONT_FAMILY,
     NS_INLINE_BG_COLOR,
     NS_INLINE_RISE,
-    NS_INLINE_SMALL_CAPS,
+    NS_INLINE_FONT_VARIANT,
     NS_INLINE_CARET,
     NS_INLINE_SELECTION,
     NS_INLINE_ELEMENT,
@@ -96,6 +96,7 @@ typedef struct ns_inline_attr {
     const ns_node *rel_layer;
     int font_weight;
     int font_stretch;
+    int font_variant;
     int font_kerning;
     const char *font_ligatures;
     const char *font_numeric;

@@ -126,6 +126,14 @@ Changelog:
   array destructuring at module top level exports its names; and a direct
   `eval` is limited in how many closure variables it may capture. Long
   loops in the array functions can be interrupted by upstream's own checks.
+* CSS: `font-variant-caps` (and `font-variant: small-caps`) is drawn for
+  block text, not only inside an inline element, and its other values work:
+  `all-small-caps`, `petite-caps`, `all-petite-caps`, `unicase` and
+  `titling-caps`. A font without small capitals gets them synthesized as
+  Chrome does: lowercase letters become capitals at 0.7 of the font size,
+  and spaces keep the full size. A small-caps heading in Arial is now
+  203.86 px wide where Chrome gives 203.88 px; before it was drawn in
+  ordinary lowercase.
 
 1.0.53:
 ======
