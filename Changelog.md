@@ -78,6 +78,15 @@ Changelog:
   array destructuring at module top level exports its names; and a direct
   `eval` is limited in how many closure variables it may capture. Long
   loops in the array functions can be interrupted by upstream's own checks.
+* JavaScript: `Date.parse` and `new Date(string)` accept any whitespace
+  between the parts of a date, as Chrome does: the narrow no-break space
+  that `toLocaleString('en-US')` puts before "PM", a no-break space, tabs,
+  newlines, ideographic and other Unicode spaces. They gave an Invalid
+  Date, so `new Date(d.toLocaleString('en-US', { timeZone }))`, a common
+  way to shift a date to another zone, failed. foxnews.com loops over the
+  days of that date to find the start of daylight saving time, and the
+  loop never ended: every load spent 60 s of CPU until the script was
+  interrupted. A leading no-break space no longer parses to a wrong date.
 
 1.0.53:
 ======
