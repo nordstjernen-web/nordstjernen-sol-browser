@@ -13063,9 +13063,17 @@ ns_cam_request(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *ar
     ns_js *js = js_from_ctx(ctx);
     gboolean want_video = argc > 0 && JS_ToBool(ctx, argv[0]);
     gboolean want_audio = argc > 1 && JS_ToBool(ctx, argv[1]);
-    int d = ns_camera_permission(js);
+    if (!js) return JS_NewString(ctx, "denied");
+    if (want_video && !ns_js_feature_allowed(js, ctx, "camera"))
+        return JS_NewString(ctx, "denied");
+    if (want_audio && !ns_js_feature_allowed(js, ctx, "microphone"))
+        return JS_NewString(ctx, "denied");
+    const char *realm_url = ns_js_realm_url_or_current(js, ctx);
+    g_autofree char *realm_origin = ns_url_origin_from(realm_url);
+    if (!realm_origin || !*realm_origin || strcmp(realm_origin, "null") == 0)
+        return JS_NewString(ctx, "denied");
+    int d = ns_camera_permission(js, realm_url);
     if (d == 1) {
-        if (!js) return JS_NewString(ctx, "denied");
         if (want_video && ns_camera_acquire()) js->camera_holds++;
         if (want_audio && ns_mic_acquire()) js->mic_holds++;
         if (!js->media_grant_origins)
@@ -13172,7 +13180,8 @@ ns_cam_label(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv
 {
     (void)this_val; (void)argc; (void)argv;
     ns_js *js = js_from_ctx(ctx);
-    if (!js || !ns_media_origin_granted(js, ctx))
+    if (!js || !ns_js_feature_allowed(js, ctx, "camera") ||
+        !ns_media_origin_granted(js, ctx))
         return JS_NewString(ctx, "Camera");
     ns_camera *cam = ns_camera_active();
     GPtrArray *list = ns_camera_enumerate();
@@ -13211,7 +13220,8 @@ ns_cam_enumerate(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *
 {
     (void)this_val; (void)argc; (void)argv;
     ns_js *js = js_from_ctx(ctx);
-    gboolean granted = js && ns_media_origin_granted(js, ctx);
+    gboolean granted = js && ns_js_feature_allowed(js, ctx, "camera") &&
+                       ns_media_origin_granted(js, ctx);
     GPtrArray *list = ns_camera_enumerate();
     JSValue arr = JS_NewArray(ctx);
     if (!granted && list->len > 0)
@@ -28112,6 +28122,7 @@ ns_es_class_finalizer(JSRuntime *rt, JSValue val)
     (void)rt;
     ns_js_es *s = JS_GetOpaque(val, ns_es_class_id);
     if (!s) return;
+    if (s->js && s->js->pending_es) g_ptr_array_remove_fast(s->js->pending_es, s);
     if (s->es) { ns_es_free(s->es); s->es = NULL; }
     g_free(s->origin);
     g_free(s);
@@ -28313,6 +28324,7 @@ ns_window_eventsource_ctor(JSContext *ctx, JSValueConst this_val,
 
     s->pinned = TRUE;
     JS_DupValue(ctx, obj);
+    if (js && js->pending_es) g_ptr_array_add(js->pending_es, s);
     return obj;
 }
 
@@ -67389,6 +67401,7 @@ ns_js_new(ns_js_log_cb log_cb, gpointer log_user_data,
     js->next_fetch_id = 0;
     js->pending_xhrs    = g_ptr_array_new();
     js->pending_ws      = g_ptr_array_new();
+    js->pending_es      = g_ptr_array_new();
     js->pending_aborts  = g_ptr_array_new();
     js->local_storage   = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
     js->session_storage = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
@@ -71491,6 +71504,25 @@ ns_js_free(ns_js *js)
         }
         g_ptr_array_free(js->pending_ws, TRUE);
         js->pending_ws = NULL;
+    }
+    if (js->pending_es) {
+        for (guint i = 0; i < js->pending_es->len; i++) {
+            ns_js_es *s = g_ptr_array_index(js->pending_es, i);
+            if (!s) continue;
+            if (s->es) { ns_es_free(s->es); s->es = NULL; }
+            JSValue wrapper = s->wrapper;
+            gboolean pinned = s->pinned;
+            s->pinned = FALSE;
+            s->ctx = NULL;
+            s->js  = NULL;
+            JS_SetOpaque(wrapper, NULL);
+            g_free(s->origin);
+            g_free(s);
+            if (pinned)
+                JS_FreeValue(js->ctx, wrapper);
+        }
+        g_ptr_array_free(js->pending_es, TRUE);
+        js->pending_es = NULL;
     }
     if (js->observer_tick_source) {
         g_source_remove(js->observer_tick_source);
