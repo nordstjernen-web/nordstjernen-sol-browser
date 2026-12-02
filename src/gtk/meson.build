@@ -1,5 +1,6 @@
 nordstjernen_gtk_sources = files(
   'acp.c',
+  'agentfx.c',
   'agentpanel.c',
   'agentproc.c',
   'agentsession.c',

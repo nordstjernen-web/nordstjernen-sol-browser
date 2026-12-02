@@ -2,9 +2,11 @@
 
 #include "agentpanel.h"
 
+#include <math.h>
 #include <string.h>
 
 #include "acp.h"
+#include "agentfx.h"
 #include "agentproc.h"
 #include "agentsession.h"
 #include "config.h"
@@ -14,9 +16,14 @@
 #include "procwindow.h"
 #include "remotectl.h"
 #include "uiscale.h"
-#define AGENT_PANEL_WIDTH   380
-#define AGENT_TEXT_SHOWN    48
-#define AGENT_STEPS_FOLD    4
+#define AGENT_PANEL_WIDTH     400
+#define AGENT_TEXT_SHOWN      48
+#define AGENT_STEPS_FOLD      4
+#define AGENT_POINTER_MOVE_US 420000
+#define AGENT_RIPPLE_SIZE     46
+#define AGENT_RIPPLE_MS       600
+#define AGENT_CODE_OPEN       "<span font_family=\"monospace\" size=\"smaller\">"
+#define AGENT_CODE_CLOSE      "</span>"
 
 static const char agent_instructions[] =
     "You are the agent built into the Nordstjernen web browser. The user "
@@ -47,9 +54,12 @@ static const char agent_instructions[] =
 
 typedef struct {
     GtkWidget *row;
-    GtkWidget *dot;
+    GtkWidget *mark;
+    GtkWidget *icon;
+    GtkWidget *live;
     GtkWidget *label;
     GtkWidget *time;
+    char      *tool;
     RjValue   *input;
     gint64     started_us;
     gboolean   done;
@@ -60,6 +70,7 @@ step_row_free(gpointer data)
 {
     StepRow *row = data;
     rj_free(row->input);
+    g_free(row->tool);
     g_free(row);
 }
 
@@ -67,11 +78,18 @@ struct NsAgentPanel {
     NsAgentHost     host;
     gpointer        host_data;
     GtkWidget      *root;
+    GtkWidget      *stack;
+    GtkWidget      *intro;
     GtkWidget      *scroller;
     GtkWidget      *log;
-    GtkWidget      *intro;
+    GtkWidget      *status;
+    GtkWidget      *status_time;
+    guint           status_timer;
+    gint64          turn_started_us;
     GtkWidget      *text;
     GtkWidget      *placeholder;
+    GtkWidget      *page_chip;
+    GtkWidget      *page_chip_label;
     GtkWidget      *send;
     GtkWidget      *model_button;
     GtkWidget      *mode_button;
@@ -82,20 +100,30 @@ struct NsAgentPanel {
     int             state_tab;
     gboolean        handed_off;
     gboolean        taken_over;
+    GtkWidget      *handoff_button;
+    GtkWidget      *failure_card;
     GtkWidget      *steps;
     GtkWidget      *answer;
     GString        *answer_text;
     GHashTable     *step_rows;
     GPtrArray      *turn_steps;
     GHashTable     *ask_cards;
+    gboolean        ask_answered;
+    NsAgentAnswer   ask_answer;
     NsProcView     *marked_view;
     GtkWidget      *edge;
     GtkWidget      *pill;
     GtkWidget      *pill_label;
     GtkWidget      *pointer;
+    double          pointer_x, pointer_y;
+    double          pointer_from_x, pointer_from_y;
+    double          pointer_to_x, pointer_to_y;
+    gint64          pointer_started_us;
+    guint           pointer_tick;
     GtkEventController *mark_click;
     GtkEventController *mark_keys;
     gboolean        follow;
+    guint           follow_idle;
     double          scrolled_to;
     guint           render_idle;
 };
@@ -103,6 +131,7 @@ struct NsAgentPanel {
 static void panel_start(NsAgentPanel *p);
 static void panel_reset(NsAgentPanel *p);
 static void panel_set_state(NsAgentPanel *p, NsAgentState state, int tab);
+static void panel_send(NsAgentPanel *p, const char *raw);
 static void marks_detach(NsAgentPanel *p);
 
 static void
@@ -116,115 +145,235 @@ install_agent_css(void)
     GtkCssProvider *provider = gtk_css_provider_new();
     char *css = ns_ui_scale_css(
         "@define-color ns_agent_gold #f5a524;"
-        ".ns-agent {"
-        "  background-color: mix(@theme_base_color, #3a5a9a, 0.03);"
-        "  border-left: 1px solid alpha(currentColor, 0.1);"
+        "@define-color ns_agent_raised @theme_base_color;"
+        "@define-color ns_agent_surface mix(@theme_base_color, #3a5a9a, 0.03);"
+        "@keyframes ns-agent-in {"
+        "  from { opacity: 0; transform: translateY(8px); }"
+        "  to { opacity: 1; transform: translateY(0); }"
         "}"
-        ".ns-agent-head { padding: 7px 6px 5px 16px; }"
+        "@keyframes ns-agent-breathe {"
+        "  from {"
+        "    box-shadow: inset 0 0 0 2px alpha(@ns_agent_gold, 0.85),"
+        "                inset 0 0 16px alpha(@ns_agent_gold, 0.12);"
+        "  }"
+        "  to {"
+        "    box-shadow: inset 0 0 0 2px @ns_agent_gold,"
+        "                inset 0 0 38px alpha(@ns_agent_gold, 0.36);"
+        "  }"
+        "}"
+        "@keyframes ns-agent-ripple {"
+        "  from { opacity: 0.7; transform: scale(0.2); }"
+        "  to { opacity: 0; transform: scale(1); }"
+        "}"
+        ".ns-agent {"
+        "  background-color: @ns_agent_surface;"
+        "  border-left: 1px solid alpha(currentColor, 0.09);"
+        "}"
+        "window.ns-dark .ns-agent {"
+        "  background-color: #1d222c;"
+        "  border-left-color: alpha(white, 0.07);"
+        "}"
+        ".ns-agent-scroll undershoot.top, .ns-agent-scroll undershoot.bottom {"
+        "  border: none; box-shadow: none; background-repeat: no-repeat;"
+        "  background-size: 100% 20px;"
+        "}"
+        ".ns-agent-scroll undershoot.top {"
+        "  background-position: top;"
+        "  background-image: linear-gradient(to bottom, @ns_agent_surface,"
+        "                                    alpha(@ns_agent_surface, 0));"
+        "}"
+        ".ns-agent-scroll undershoot.bottom {"
+        "  background-position: bottom;"
+        "  background-image: linear-gradient(to top, @ns_agent_surface,"
+        "                                    alpha(@ns_agent_surface, 0));"
+        "}"
+        "window.ns-dark .ns-agent-scroll undershoot.top {"
+        "  background-image: linear-gradient(to bottom, #1d222c, alpha(#1d222c, 0));"
+        "}"
+        "window.ns-dark .ns-agent-scroll undershoot.bottom {"
+        "  background-image: linear-gradient(to top, #1d222c, alpha(#1d222c, 0));"
+        "}"
+        ".ns-agent-in { animation: ns-agent-in 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }"
+        ".ns-agent-head { padding: 8px 8px 6px 16px; }"
         ".ns-agent-head > label { font-size: 13px; font-weight: 600; }"
-        ".ns-agent-head > image { -gtk-icon-size: 16px; }"
+        ".ns-agent-head > image { -gtk-icon-size: 15px; color: @ns_agent_gold; }"
         ".ns-agent button.ns-agent-icon {"
         "  min-width: 30px; min-height: 30px; margin: 0; padding: 0;"
         "  border: none; border-radius: 999px; background: none;"
         "  box-shadow: none; -gtk-icon-size: 16px;"
-        "  color: alpha(currentColor, 0.78);"
+        "  color: alpha(currentColor, 0.7);"
+        "  transition: background-color 120ms ease-out, color 120ms ease-out;"
         "}"
         ".ns-agent button.ns-agent-icon:hover {"
-        "  background-color: alpha(currentColor, 0.08);"
+        "  background-color: alpha(currentColor, 0.08); color: currentColor;"
         "}"
-        ".ns-agent-log { padding: 8px 16px 4px 16px; }"
-        ".ns-agent-req { font-size: 15px; font-weight: 600; }"
-        ".ns-agent-ans { font-size: 14px; }"
-        ".ns-agent-step { font-size: 13px; color: alpha(currentColor, 0.72); }"
-        ".ns-agent-step.ns-live { color: currentColor; font-weight: 600; }"
-        ".ns-agent-time { font-size: 12px; color: alpha(currentColor, 0.55); }"
-        ".ns-agent-dot {"
-        "  min-width: 7px; min-height: 7px; margin: 0 10px 0 2px;"
-        "  border-radius: 999px; background-color: alpha(currentColor, 0.34);"
+        ".ns-agent-log { padding: 8px 16px 14px 16px; }"
+        ".ns-agent-req {"
+        "  padding: 8px 14px 9px 14px; border-radius: 18px;"
+        "  background-color: alpha(currentColor, 0.07); font-size: 14px;"
         "}"
-        ".ns-agent-dot.ns-live {"
-        "  background-color: @ns_agent_gold;"
-        "  box-shadow: 0 0 0 3px alpha(@ns_agent_gold, 0.3);"
+        ".ns-agent-ans { font-size: 14px; line-height: 1.5; }"
+        ".ns-agent-steprow { min-height: 26px; }"
+        ".ns-agent-glyph {"
+        "  min-width: 16px; margin-right: 9px; -gtk-icon-size: 14px;"
+        "  color: alpha(currentColor, 0.5);"
         "}"
-        ".ns-agent-dot.ns-failed { background-color: @error_color; }"
-        ".ns-agent-fold > title { font-size: 12.5px; color: alpha(currentColor, 0.62); }"
+        ".ns-agent-glyph.ns-busy { color: @ns_agent_gold; }"
+        ".ns-agent-steprow.ns-failed .ns-agent-glyph { color: @error_color; }"
+        ".ns-agent-step { font-size: 13px; color: alpha(currentColor, 0.66); }"
+        ".ns-agent-step.ns-live { color: currentColor; }"
+        ".ns-agent-time {"
+        "  margin-left: 8px; font-size: 12px; color: alpha(currentColor, 0.45);"
+        "  font-variant-numeric: tabular-nums;"
+        "}"
+        ".ns-agent-status { min-height: 26px; }"
+        ".ns-agent-thinking { font-size: 13px; font-weight: 500; }"
+        ".ns-agent-receipt { min-height: 22px; }"
+        ".ns-agent-receipt > image { margin-top: 2px; }"
+        ".ns-agent-receipt-text { font-size: 12.5px; color: alpha(currentColor, 0.6); }"
+        ".ns-agent-fold title {"
+        "  min-height: 26px; font-size: 12.5px; color: alpha(currentColor, 0.6);"
+        "  transition: color 120ms ease-out;"
+        "}"
+        ".ns-agent-fold title:hover { color: currentColor; }"
+        ".ns-agent-fold title > expander {"
+        "  min-width: 16px; min-height: 16px; margin-right: 9px; -gtk-icon-size: 12px;"
+        "}"
+        ".ns-agent-card, .ns-agent-note {"
+        "  padding: 14px; border-radius: 16px;"
+        "  border: 1px solid alpha(currentColor, 0.1);"
+        "  background-color: @ns_agent_raised;"
+        "  box-shadow: 0 1px 2px alpha(black, 0.04), 0 6px 18px alpha(black, 0.05);"
+        "}"
         ".ns-agent-card {"
-        "  padding: 14px 16px 16px 16px; border-radius: 14px;"
-        "  background-color: alpha(@ns_agent_gold, 0.17);"
+        "  border-color: alpha(@ns_agent_gold, 0.65);"
+        "  box-shadow: 0 0 0 3px alpha(@ns_agent_gold, 0.15),"
+        "              0 6px 18px alpha(black, 0.06);"
         "}"
-        ".ns-agent-note {"
-        "  padding: 12px 14px 14px 14px; border-radius: 14px;"
+        "window.ns-dark .ns-agent-card, window.ns-dark .ns-agent-note,"
+        "window.ns-dark .ns-agent-comp {"
+        "  background-color: #272d39;"
+        "}"
+        ".ns-agent-card-head > image {"
+        "  margin: 1px 9px 0 0; -gtk-icon-size: 16px; color: alpha(currentColor, 0.6);"
+        "}"
+        ".ns-agent-card .ns-agent-card-head > image { color: @ns_agent_gold; }"
+        ".ns-agent-card-title { font-size: 14px; font-weight: 600; }"
+        ".ns-agent-card-text {"
+        "  font-size: 13px; line-height: 1.4; color: alpha(currentColor, 0.72);"
+        "}"
+        ".ns-agent-code {"
+        "  margin-top: 4px; padding: 9px 11px; border-radius: 10px;"
+        "  font-family: monospace; font-size: 12px;"
         "  background-color: alpha(currentColor, 0.06);"
         "}"
-        ".ns-agent-card-title { font-size: 14px; font-weight: 600; }"
-        ".ns-agent-card-text { font-size: 13.5px; }"
-        ".ns-agent-code {"
-        "  padding: 8px 10px; border-radius: 8px; font-family: monospace;"
-        "  font-size: 12px; background-color: alpha(currentColor, 0.08);"
-        "}"
         ".ns-agent button.ns-agent-action {"
-        "  min-height: 30px; padding: 0 14px; border: none;"
+        "  min-height: 30px; padding: 0 14px;"
+        "  border: 1px solid alpha(currentColor, 0.16);"
         "  border-radius: 999px; box-shadow: none; font-size: 13px;"
-        "  font-weight: 600; background-image: none;"
-        "  background-color: alpha(currentColor, 0.1);"
+        "  font-weight: 600; background-image: none; background-color: transparent;"
+        "  transition: background-color 120ms ease-out, border-color 120ms ease-out;"
         "}"
         ".ns-agent button.ns-agent-action:hover {"
-        "  background-color: alpha(currentColor, 0.16);"
+        "  background-color: alpha(currentColor, 0.07);"
         "}"
+        ".ns-agent button.ns-agent-action:active { transform: scale(0.97); }"
+        ".ns-agent button.ns-agent-action:disabled { opacity: 0.4; }"
         ".ns-agent button.ns-agent-action.ns-primary {"
+        "  border-color: transparent;"
         "  background-color: @theme_fg_color; color: @theme_base_color;"
         "}"
+        ".ns-agent button.ns-agent-action.ns-primary:hover {"
+        "  background-color: alpha(@theme_fg_color, 0.84);"
+        "}"
+        ".ns-agent-intro { padding: 0 28px 28px 28px; }"
+        ".ns-agent-intro-mark {"
+        "  padding: 14px; border-radius: 999px; -gtk-icon-size: 24px;"
+        "  background-color: alpha(@ns_agent_gold, 0.16); color: @ns_agent_gold;"
+        "}"
+        ".ns-agent-intro-title { margin-top: 16px; font-size: 17px; font-weight: 700; }"
+        ".ns-agent-intro-text {"
+        "  margin: 6px 0 20px 0; font-size: 13px; line-height: 1.45;"
+        "  color: alpha(currentColor, 0.62);"
+        "}"
+        ".ns-agent button.ns-agent-suggest {"
+        "  min-height: 34px; padding: 0 16px;"
+        "  border: 1px solid alpha(currentColor, 0.13);"
+        "  border-radius: 999px; box-shadow: none; background-image: none;"
+        "  background-color: transparent; font-size: 13px; font-weight: 500;"
+        "  transition: background-color 120ms ease-out, border-color 120ms ease-out;"
+        "}"
+        ".ns-agent button.ns-agent-suggest:hover {"
+        "  background-color: alpha(currentColor, 0.06);"
+        "  border-color: alpha(currentColor, 0.24);"
+        "}"
+        ".ns-agent button.ns-agent-suggest:active { transform: scale(0.98); }"
         ".ns-agent-comp {"
-        "  margin: 8px 12px 12px 12px; padding: 10px 8px 8px 6px;"
-        "  border: 1px solid transparent; border-radius: 18px;"
-        "  background-color: alpha(currentColor, 0.065);"
-        "  transition: background-color 150ms ease-out,"
-        "              border-color 150ms ease-out, box-shadow 150ms ease-out;"
+        "  margin: 4px 12px 12px 12px; padding: 10px 8px 8px 8px;"
+        "  border: 1px solid alpha(currentColor, 0.12); border-radius: 20px;"
+        "  background-color: @ns_agent_raised;"
+        "  box-shadow: 0 1px 2px alpha(black, 0.04), 0 8px 24px alpha(black, 0.07);"
+        "  transition: border-color 150ms ease-out, box-shadow 150ms ease-out;"
         "}"
         ".ns-agent-comp:focus-within {"
-        "  background-color: @theme_base_color;"
-        "  border-color: @theme_selected_bg_color;"
-        "  box-shadow: 0 0 0 3px alpha(@theme_selected_bg_color, 0.22);"
+        "  border-color: alpha(@theme_selected_bg_color, 0.75);"
+        "  box-shadow: 0 0 0 3px alpha(@theme_selected_bg_color, 0.16),"
+        "              0 8px 24px alpha(black, 0.07);"
+        "}"
+        ".ns-agent-page {"
+        "  margin: 0 0 6px 4px; padding: 2px 9px 2px 7px; border-radius: 999px;"
+        "  background-color: alpha(currentColor, 0.06); font-size: 12px;"
+        "  color: alpha(currentColor, 0.72); -gtk-icon-size: 12px;"
         "}"
         ".ns-agent-comp overlay { margin-left: 6px; }"
         ".ns-agent-comp scrolledwindow, .ns-agent-comp textview,"
         ".ns-agent-comp textview > text {"
         "  background: none; font-size: 14px;"
         "}"
-        ".ns-agent-placeholder { font-size: 14px; color: alpha(currentColor, 0.55); }"
+        ".ns-agent-placeholder { font-size: 14px; color: alpha(currentColor, 0.5); }"
         ".ns-agent-comp button.ns-agent-choice,"
         ".ns-agent-comp menubutton.ns-agent-choice > button {"
         "  min-height: 28px; padding: 0 9px; border: none;"
         "  border-radius: 999px; background: none; box-shadow: none;"
-        "  font-size: 12.5px; font-weight: 600;"
+        "  font-size: 12.5px; font-weight: 600; color: alpha(currentColor, 0.78);"
+        "  transition: background-color 120ms ease-out;"
         "}"
         ".ns-agent-comp menubutton.ns-agent-choice > button:hover,"
         ".ns-agent-comp menubutton.ns-agent-choice > button:checked {"
-        "  background-color: alpha(currentColor, 0.09);"
+        "  background-color: alpha(currentColor, 0.08); color: currentColor;"
+        "}"
+        ".ns-agent-comp menubutton.ns-agent-choice.ns-always > button {"
+        "  background-color: alpha(@ns_agent_gold, 0.2); color: currentColor;"
         "}"
         ".ns-agent-comp button.ns-agent-send {"
-        "  min-width: 30px; min-height: 30px; padding: 0; border: none;"
+        "  min-width: 32px; min-height: 32px; padding: 0; border: none;"
         "  border-radius: 999px; box-shadow: none; -gtk-icon-size: 14px;"
         "  background-image: none;"
-        "  background-color: alpha(currentColor, 0.1);"
-        "  color: alpha(currentColor, 0.6);"
+        "  background-color: alpha(currentColor, 0.08);"
+        "  color: alpha(currentColor, 0.45);"
+        "  transition: background-color 140ms ease-out, color 140ms ease-out;"
         "}"
         ".ns-agent-comp button.ns-agent-send.ns-armed {"
         "  background-color: @theme_fg_color; color: @theme_base_color;"
         "}"
+        ".ns-agent-comp button.ns-agent-send.ns-armed:hover {"
+        "  background-color: alpha(@theme_fg_color, 0.84);"
+        "}"
+        ".ns-agent-comp button.ns-agent-send:active { transform: scale(0.94); }"
         "popover.ns-agent-menu > contents { padding: 5px; border-radius: 14px; }"
         ".ns-agent-menu-head {"
         "  padding: 6px 10px 4px 10px; font-size: 12px; font-weight: 600;"
-        "  color: alpha(currentColor, 0.62);"
+        "  color: alpha(currentColor, 0.6);"
         "}"
         ".ns-agent-menu-hint {"
         "  padding: 0 10px 6px 10px; font-size: 12px;"
-        "  color: alpha(currentColor, 0.62);"
+        "  color: alpha(currentColor, 0.6);"
         "}"
         "popover.ns-agent-menu button.ns-agent-option {"
         "  min-height: 32px; padding: 0 10px; border: none;"
         "  border-radius: 9px; background: none; box-shadow: none;"
-        "  font-size: 13.5px; font-weight: normal;"
+        "  font-size: 13.5px; font-weight: normal; -gtk-icon-size: 14px;"
+        "  transition: background-color 100ms ease-out;"
         "}"
         "popover.ns-agent-menu button.ns-agent-option:hover,"
         "popover.ns-agent-menu button.ns-agent-option.ns-current {"
@@ -233,23 +382,37 @@ install_agent_css(void)
         ".ns-agent-edge {"
         "  box-shadow: inset 0 0 0 2px @ns_agent_gold,"
         "              inset 0 0 26px alpha(@ns_agent_gold, 0.24);"
+        "  animation: ns-agent-breathe 1900ms ease-in-out infinite alternate;"
         "}"
         ".ns-agent-pagepill {"
-        "  margin-bottom: 20px; padding: 6px 7px 6px 16px;"
-        "  border-radius: 999px; background: alpha(black, 0.85);"
-        "  color: white; border: 1px solid alpha(white, 0.2);"
-        "  box-shadow: 0 6px 24px alpha(black, 0.3); font-size: 13.5px;"
+        "  margin-bottom: 22px; padding: 6px 6px 6px 14px;"
+        "  border-radius: 999px; background-color: alpha(#14161a, 0.93);"
+        "  color: white; border: 1px solid alpha(white, 0.16);"
+        "  box-shadow: 0 10px 30px alpha(black, 0.28), 0 2px 6px alpha(black, 0.2);"
+        "  font-size: 13px;"
+        "  animation: ns-agent-in 280ms cubic-bezier(0.2, 0.8, 0.2, 1) both;"
+        "}"
+        ".ns-agent-pagepill > image { margin-right: 9px; color: @ns_agent_gold; }"
+        ".ns-agent-pill-hint {"
+        "  margin-left: 12px; padding-left: 12px;"
+        "  border-left: 1px solid alpha(white, 0.2); color: alpha(white, 0.6);"
         "}"
         ".ns-agent-pagepill button {"
-        "  min-height: 28px; margin-left: 6px; padding: 0 13px; border: none;"
+        "  min-height: 28px; margin-left: 12px; padding: 0 14px; border: none;"
         "  border-radius: 999px; box-shadow: none; background-image: none;"
-        "  background-color: white; color: black; font-size: 12.5px;"
-        "  font-weight: 600;"
+        "  background-color: white; color: #14161a; font-size: 12.5px;"
+        "  font-weight: 600; transition: background-color 120ms ease-out;"
         "}"
+        ".ns-agent-pagepill button:hover { background-color: alpha(white, 0.86); }"
         ".ns-agent-pointer-tag {"
         "  margin: 19px 0 0 -4px; padding: 2px 8px; border-radius: 999px;"
-        "  background: alpha(black, 0.85); color: white; font-size: 11px;"
-        "  font-weight: 600;"
+        "  background-color: @ns_agent_gold; color: #2a1c00; font-size: 11px;"
+        "  font-weight: 700; box-shadow: 0 2px 6px alpha(black, 0.25);"
+        "}"
+        ".ns-agent-ripple {"
+        "  border-radius: 999px; border: 2px solid @ns_agent_gold;"
+        "  background-color: alpha(@ns_agent_gold, 0.22);"
+        "  animation: ns-agent-ripple 560ms cubic-bezier(0.2, 0.7, 0.3, 1) both;"
         "}");
     gtk_css_provider_load_from_string(provider, css);
     g_free(css);
@@ -348,7 +511,7 @@ markup_inline(GString *out, const char *s, gsize len)
     for (gsize i = 0; i < len; i++) {
         char c = s[i];
         if (c == '`') {
-            g_string_append(out, code ? "</tt>" : "<tt>");
+            g_string_append(out, code ? AGENT_CODE_CLOSE : AGENT_CODE_OPEN);
             code = !code;
         } else if (!code && c == '*' && i + 1 < len && s[i + 1] == '*') {
             g_string_append(out, bold ? "</b>" : "<b>");
@@ -387,7 +550,7 @@ markup_inline(GString *out, const char *s, gsize len)
         }
     }
     if (code)
-        g_string_append(out, "</tt>");
+        g_string_append(out, AGENT_CODE_CLOSE);
     if (italic)
         g_string_append(out, "</i>");
     if (bold)
@@ -410,7 +573,8 @@ markdown_markup(const char *md)
             g_string_append_c(out, '\n');
         if (fenced) {
             char *esc = g_markup_escape_text(line, -1);
-            g_string_append_printf(out, "<tt>%s</tt>", esc);
+            g_string_append_printf(out, AGENT_CODE_OPEN "%s" AGENT_CODE_CLOSE,
+                                   esc);
             g_free(esc);
             continue;
         }
@@ -439,13 +603,26 @@ markdown_markup(const char *md)
     return g_string_free(out, FALSE);
 }
 
-static void
-on_log_resized(GtkAdjustment *adj, gpointer data)
+static gboolean
+log_follow(gpointer data)
 {
     NsAgentPanel *p = data;
+    GtkAdjustment *adj = gtk_scrolled_window_get_vadjustment(
+        GTK_SCROLLED_WINDOW(p->scroller));
+    p->follow_idle = 0;
     if (p->follow)
         gtk_adjustment_set_value(adj, gtk_adjustment_get_upper(adj) -
                                       gtk_adjustment_get_page_size(adj));
+    return G_SOURCE_REMOVE;
+}
+
+static void
+on_log_resized(GtkAdjustment *adj, gpointer data)
+{
+    (void)adj;
+    NsAgentPanel *p = data;
+    if (p->follow && !p->follow_idle)
+        p->follow_idle = g_idle_add(log_follow, p);
 }
 
 static void
@@ -465,15 +642,57 @@ static void
 log_scroll(NsAgentPanel *p)
 {
     p->follow = TRUE;
-    on_log_resized(gtk_scrolled_window_get_vadjustment(
-                       GTK_SCROLLED_WINDOW(p->scroller)), p);
+    on_log_resized(NULL, p);
 }
 
 static void
 log_add(NsAgentPanel *p, GtkWidget *w)
 {
-    gtk_box_append(GTK_BOX(p->log), w);
+    GtkWidget *ask = gtk_widget_get_last_child(p->log);
+    gtk_widget_add_css_class(w, "ns-agent-in");
+    if (ask && g_object_get_data(G_OBJECT(ask), "ns-ask-site"))
+        gtk_box_insert_child_after(GTK_BOX(p->log), w,
+                                   gtk_widget_get_prev_sibling(ask));
+    else
+        gtk_box_append(GTK_BOX(p->log), w);
+    gtk_stack_set_visible_child(GTK_STACK(p->stack), p->scroller);
     log_scroll(p);
+}
+
+static guint
+live_steps(NsAgentPanel *p)
+{
+    guint live = 0;
+    GHashTableIter it;
+    gpointer value;
+    g_hash_table_iter_init(&it, p->step_rows);
+    while (g_hash_table_iter_next(&it, NULL, &value))
+        live += !((StepRow *)value)->done;
+    return live;
+}
+
+static void
+status_sync(NsAgentPanel *p)
+{
+    gboolean after_steps = p->steps &&
+                           gtk_widget_get_last_child(p->log) == p->steps;
+    gtk_widget_set_margin_top(p->status, after_steps ? 0 : ns_ui_px(12));
+    gtk_widget_set_visible(p->status,
+                           p->state == NS_AGENT_WORKING && !p->answer &&
+                           g_hash_table_size(p->ask_cards) == 0 &&
+                           live_steps(p) == 0);
+}
+
+static gboolean
+on_status_second(gpointer data)
+{
+    NsAgentPanel *p = data;
+    gint64 secs = (g_get_monotonic_time() - p->turn_started_us +
+                   G_USEC_PER_SEC / 2) / G_USEC_PER_SEC;
+    char *elapsed = g_strdup_printf("%" G_GINT64_FORMAT " s", secs);
+    gtk_label_set_text(GTK_LABEL(p->status_time), elapsed);
+    g_free(elapsed);
+    return G_SOURCE_CONTINUE;
 }
 
 static GtkWidget *
@@ -502,13 +721,30 @@ action_button(const char *label, gboolean primary, GCallback cb, gpointer data)
 }
 
 static GtkWidget *
-card_new(const char *css_class, const char *title, const char *text)
+glyph_row(const char *css_class, const char *icon, const char *text,
+          const char *text_class)
+{
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_add_css_class(row, css_class);
+    GtkWidget *glyph = ns_icon_image_new(icon);
+    gtk_widget_set_valign(glyph, GTK_ALIGN_START);
+    GtkWidget *label = wrapped_label(text, text_class);
+    gtk_widget_set_hexpand(label, TRUE);
+    gtk_box_append(GTK_BOX(row), glyph);
+    gtk_box_append(GTK_BOX(row), label);
+    return row;
+}
+
+static GtkWidget *
+card_new(const char *css_class, const char *icon, const char *title,
+         const char *text)
 {
     GtkWidget *card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
     gtk_widget_add_css_class(card, css_class);
     if (title)
         gtk_box_append(GTK_BOX(card),
-                       wrapped_label(title, "ns-agent-card-title"));
+                       glyph_row("ns-agent-card-head", icon, title,
+                                 "ns-agent-card-title"));
     if (text)
         gtk_box_append(GTK_BOX(card), wrapped_label(text, "ns-agent-card-text"));
     return card;
@@ -518,7 +754,7 @@ static GtkWidget *
 card_buttons(GtkWidget *card)
 {
     GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    gtk_widget_set_margin_top(row, 6);
+    gtk_widget_set_margin_top(row, 8);
     gtk_box_append(GTK_BOX(card), row);
     return row;
 }
@@ -526,7 +762,16 @@ card_buttons(GtkWidget *card)
 static void
 log_note(NsAgentPanel *p, const char *text)
 {
-    log_add(p, card_new("ns-agent-note", NULL, text));
+    log_add(p, card_new("ns-agent-note", NULL, NULL, text));
+}
+
+static GtkWidget *
+receipt_row(const char *icon, const char *text)
+{
+    GtkWidget *row = glyph_row("ns-agent-receipt", icon, text,
+                               "ns-agent-receipt-text");
+    gtk_widget_add_css_class(gtk_widget_get_first_child(row), "ns-agent-glyph");
+    return row;
 }
 
 static void
@@ -538,18 +783,31 @@ turn_widgets_reset(NsAgentPanel *p)
 }
 
 static gboolean
+markup_parses(const char *markup)
+{
+    GString *probe = g_string_new(markup);
+    g_string_replace(probe, "<a href=", "<span lang=", 0);
+    g_string_replace(probe, "</a>", "</span>", 0);
+    gboolean ok = pango_parse_markup(probe->str, -1, 0, NULL, NULL, NULL, NULL);
+    g_string_free(probe, TRUE);
+    return ok;
+}
+
+static gboolean
 answer_render(gpointer data)
 {
     NsAgentPanel *p = data;
     p->render_idle = 0;
     if (!p->answer)
         return G_SOURCE_REMOVE;
-    char *markup = markdown_markup(p->answer_text->str);
-    if (pango_parse_markup(markup, -1, 0, NULL, NULL, NULL, NULL))
+    char *text = g_strchomp(g_strdup(p->answer_text->str));
+    char *markup = markdown_markup(text);
+    if (markup_parses(markup))
         gtk_label_set_markup(GTK_LABEL(p->answer), markup);
     else
-        gtk_label_set_text(GTK_LABEL(p->answer), p->answer_text->str);
+        gtk_label_set_text(GTK_LABEL(p->answer), text);
     g_free(markup);
+    g_free(text);
     return G_SOURCE_REMOVE;
 }
 
@@ -575,6 +833,7 @@ on_acp_text(NsAcp *acp, const char *chunk, gpointer data)
         g_string_truncate(p->answer_text, 0);
         p->steps = NULL;
         log_add(p, p->answer);
+        status_sync(p);
     }
     g_string_append(p->answer_text, chunk);
     if (!p->render_idle)
@@ -725,11 +984,89 @@ step_text(const char *tool, gboolean done, const RjValue *input,
     return g_strdup(tool);
 }
 
+static const char *
+step_icon(const char *tool)
+{
+    static const struct { const char *tool; const char *icon; } icons[] = {
+        { "navigate",      "nordstjernen-globe-symbolic" },
+        { "tabs_create",   "nordstjernen-globe-symbolic" },
+        { "reload",        "nordstjernen-reload-symbolic" },
+        { "read_page",     "nordstjernen-agent-read-symbolic" },
+        { "get_page_text", "nordstjernen-agent-read-symbolic" },
+        { "screenshot",    "nordstjernen-agent-look-symbolic" },
+        { "find",          "nordstjernen-agent-find-symbolic" },
+        { "highlight",     "nordstjernen-agent-mark-symbolic" },
+        { "click",         "nordstjernen-agent-click-symbolic" },
+        { "double_click",  "nordstjernen-agent-click-symbolic" },
+        { "hover",         "nordstjernen-agent-click-symbolic" },
+        { "type",          "nordstjernen-agent-type-symbolic" },
+        { "key",           "nordstjernen-agent-type-symbolic" },
+        { "form_input",    "nordstjernen-agent-fill-symbolic" },
+        { "scroll",        "nordstjernen-agent-scroll-symbolic" },
+        { "javascript",    "nordstjernen-agent-script-symbolic" },
+        { "wait",          "nordstjernen-agent-wait-symbolic" },
+        { "tabs_list",     "nordstjernen-agent-tabs-symbolic" },
+        { "tabs_close",    "nordstjernen-agent-tabs-symbolic" },
+        { "tab_select",    "nordstjernen-agent-tabs-symbolic" },
+    };
+    for (gsize i = 0; i < G_N_ELEMENTS(icons); i++)
+        if (!strcmp(tool, icons[i].tool))
+            return icons[i].icon;
+    return "nordstjernen-agent-symbolic";
+}
+
 static void
 pill_set_text(NsAgentPanel *p, const char *text)
 {
     if (p->pill_label)
         gtk_label_set_text(GTK_LABEL(p->pill_label), text);
+}
+
+static StepRow *
+step_row_new(const char *tool)
+{
+    StepRow *row = g_new0(StepRow, 1);
+    row->tool = g_strdup(tool);
+    row->started_us = g_get_monotonic_time();
+    row->row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_add_css_class(row->row, "ns-agent-steprow");
+    gtk_widget_add_css_class(row->row, "ns-agent-in");
+    row->mark = ns_agent_mark_new(NS_AGENT_MARK_RING, ns_ui_px(13));
+    gtk_widget_add_css_class(row->mark, "ns-agent-glyph");
+    gtk_widget_add_css_class(row->mark, "ns-busy");
+    row->icon = ns_icon_image_new(step_icon(tool));
+    gtk_widget_add_css_class(row->icon, "ns-agent-glyph");
+    gtk_widget_set_visible(row->icon, FALSE);
+    row->live = ns_agent_shimmer_new("");
+    gtk_widget_set_hexpand(row->live, TRUE);
+    gtk_widget_set_valign(row->live, GTK_ALIGN_CENTER);
+    gtk_widget_add_css_class(row->live, "ns-agent-step");
+    gtk_widget_add_css_class(row->live, "ns-live");
+    row->label = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(row->label), 0.0f);
+    gtk_label_set_ellipsize(GTK_LABEL(row->label), PANGO_ELLIPSIZE_END);
+    gtk_label_set_max_width_chars(GTK_LABEL(row->label), 24);
+    gtk_widget_set_hexpand(row->label, TRUE);
+    gtk_widget_add_css_class(row->label, "ns-agent-step");
+    gtk_widget_set_visible(row->label, FALSE);
+    row->time = gtk_label_new("");
+    gtk_widget_add_css_class(row->time, "ns-agent-time");
+    gtk_box_append(GTK_BOX(row->row), row->mark);
+    gtk_box_append(GTK_BOX(row->row), row->icon);
+    gtk_box_append(GTK_BOX(row->row), row->live);
+    gtk_box_append(GTK_BOX(row->row), row->label);
+    gtk_box_append(GTK_BOX(row->row), row->time);
+    return row;
+}
+
+static void
+step_row_settle(StepRow *row)
+{
+    row->done = TRUE;
+    gtk_widget_set_visible(row->mark, FALSE);
+    gtk_widget_set_visible(row->live, FALSE);
+    gtk_widget_set_visible(row->icon, TRUE);
+    gtk_widget_set_visible(row->label, TRUE);
 }
 
 static void
@@ -742,30 +1079,12 @@ on_acp_tool(NsAcp *acp, const char *call_id, const char *tool,
     StepRow *row = g_hash_table_lookup(p->step_rows, call_id);
     if (!row) {
         if (!p->steps) {
-            p->steps = gtk_box_new(GTK_ORIENTATION_VERTICAL, 7);
+            p->steps = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
             g_ptr_array_add(p->turn_steps, p->steps);
             p->answer = NULL;
             log_add(p, p->steps);
         }
-        row = g_new0(StepRow, 1);
-        row->started_us = g_get_monotonic_time();
-        row->row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-        row->dot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-        gtk_widget_add_css_class(row->dot, "ns-agent-dot");
-        gtk_widget_add_css_class(row->dot, "ns-live");
-        gtk_widget_set_valign(row->dot, GTK_ALIGN_CENTER);
-        row->label = gtk_label_new("");
-        gtk_label_set_xalign(GTK_LABEL(row->label), 0.0f);
-        gtk_label_set_ellipsize(GTK_LABEL(row->label), PANGO_ELLIPSIZE_END);
-        gtk_label_set_max_width_chars(GTK_LABEL(row->label), 24);
-        gtk_widget_set_hexpand(row->label, TRUE);
-        gtk_widget_add_css_class(row->label, "ns-agent-step");
-        gtk_widget_add_css_class(row->label, "ns-live");
-        row->time = gtk_label_new("");
-        gtk_widget_add_css_class(row->time, "ns-agent-time");
-        gtk_box_append(GTK_BOX(row->row), row->dot);
-        gtk_box_append(GTK_BOX(row->row), row->label);
-        gtk_box_append(GTK_BOX(row->row), row->time);
+        row = step_row_new(tool);
         gtk_box_append(GTK_BOX(p->steps), row->row);
         g_hash_table_insert(p->step_rows, g_strdup(call_id), row);
         log_scroll(p);
@@ -786,17 +1105,18 @@ on_acp_tool(NsAcp *acp, const char *call_id, const char *tool,
         text = failed;
     }
     gtk_label_set_text(GTK_LABEL(row->label), text);
+    ns_agent_shimmer_set_text(row->live, text);
     if (!done) {
         pill_set_text(p, text);
         g_free(text);
+        status_sync(p);
         return;
     }
     g_free(text);
-    row->done = TRUE;
-    gtk_widget_remove_css_class(row->dot, "ns-live");
-    gtk_widget_remove_css_class(row->label, "ns-live");
+    step_row_settle(row);
     if (state == NS_ACP_TOOL_FAILED) {
-        gtk_widget_add_css_class(row->dot, "ns-failed");
+        ns_icon_image_set(GTK_IMAGE(row->icon), "nordstjernen-warning-symbolic");
+        gtk_widget_add_css_class(row->row, "ns-failed");
         if (output && *output)
             gtk_widget_set_tooltip_text(row->label, output);
     }
@@ -807,6 +1127,7 @@ on_acp_tool(NsAcp *acp, const char *call_id, const char *tool,
         g_free(t);
     }
     pill_set_text(p, ns_i18n("Thinking"));
+    status_sync(p);
 }
 
 static void
@@ -829,7 +1150,7 @@ turn_fold_steps(NsAgentPanel *p)
         GtkWidget *before = gtk_widget_get_prev_sibling(steps);
         g_object_ref(steps);
         gtk_box_remove(GTK_BOX(p->log), steps);
-        gtk_widget_set_margin_top(steps, 8);
+        gtk_widget_set_margin_top(steps, 2);
         gtk_expander_set_child(GTK_EXPANDER(fold), steps);
         g_object_unref(steps);
         gtk_box_insert_child_after(GTK_BOX(p->log), fold, before);
@@ -846,7 +1167,9 @@ composer_sync(NsAgentPanel *p)
     gtk_widget_set_visible(p->placeholder, empty);
     gtk_label_set_text(GTK_LABEL(p->placeholder),
                        busy ? ns_i18n("The agent is working")
-                            : ns_i18n("Ask about this page or give a task"));
+                       : p->state == NS_AGENT_YOUR_TURN
+                           ? ns_i18n("Tell the agent when you are done")
+                           : ns_i18n("Ask about this page or give a task"));
     ns_icon_button_set(GTK_BUTTON(p->send),
                        busy ? "nordstjernen-halt-symbolic"
                             : "nordstjernen-send-symbolic");
@@ -870,11 +1193,8 @@ on_acp_turn_done(NsAcp *acp, const char *stop_reason, gpointer data)
     GHashTableIter it;
     gpointer value;
     g_hash_table_iter_init(&it, p->step_rows);
-    while (g_hash_table_iter_next(&it, NULL, &value)) {
-        StepRow *row = value;
-        gtk_widget_remove_css_class(row->dot, "ns-live");
-        gtk_widget_remove_css_class(row->label, "ns-live");
-    }
+    while (g_hash_table_iter_next(&it, NULL, &value))
+        step_row_settle(value);
     g_hash_table_remove_all(p->step_rows);
     turn_fold_steps(p);
     turn_widgets_reset(p);
@@ -883,21 +1203,41 @@ on_acp_turn_done(NsAcp *acp, const char *stop_reason, gpointer data)
         ns_agent_session_set_paused(p->session, FALSE);
     }
     if (p->taken_over)
-        log_note(p, ns_i18n("You took over. The agent stopped."));
+        log_add(p, receipt_row("nordstjernen-agent-you-symbolic",
+                               ns_i18n("You took over. The agent stopped.")));
     else if (g_strcmp0(stop_reason, "cancelled") == 0)
-        log_note(p, ns_i18n("Stopped."));
+        log_add(p, receipt_row("nordstjernen-halt-symbolic",
+                               ns_i18n("Stopped")));
     else if (stop_reason && strcmp(stop_reason, "end_turn") != 0 &&
              strcmp(stop_reason, "max_turn_requests") != 0) {
         char *msg = g_strdup_printf("%s (%s)",
                                     ns_i18n("The agent stopped early."),
                                     stop_reason);
-        log_note(p, msg);
+        log_add(p, receipt_row("nordstjernen-warning-symbolic", msg));
         g_free(msg);
     }
+    if (p->handoff_button)
+        gtk_widget_set_sensitive(p->handoff_button,
+                                 p->handed_off && !p->taken_over);
     panel_set_state(p, p->handed_off && !p->taken_over ? NS_AGENT_YOUR_TURN
                                                        : NS_AGENT_IDLE,
                     p->state_tab);
     p->taken_over = FALSE;
+}
+
+static void
+weak_clear(gpointer *slot)
+{
+    if (*slot)
+        g_object_remove_weak_pointer(G_OBJECT(*slot), slot);
+    *slot = NULL;
+}
+
+static void
+weak_set(gpointer *slot, gpointer object)
+{
+    *slot = object;
+    g_object_add_weak_pointer(G_OBJECT(object), slot);
 }
 
 static void
@@ -926,7 +1266,8 @@ on_acp_failed(NsAcp *acp, NsAcpFailure why, const char *detail, gpointer data)
     if (why == NS_ACP_FAIL_MISSING) {
         char *title = filled(ns_i18n("%s is not set up for the browser yet"),
                              name);
-        card = card_new("ns-agent-note", title,
+        card = card_new("ns-agent-note", "nordstjernen-downloads-symbolic",
+                        title,
                         ns_i18n("Install its adapter with this command, then "
                                 "start a new chat."));
         g_free(title);
@@ -942,7 +1283,8 @@ on_acp_failed(NsAcp *acp, NsAcpFailure why, const char *detail, gpointer data)
                                      G_CALLBACK(on_new_chat), p));
     } else if (why == NS_ACP_FAIL_SIGN_IN) {
         char *title = filled(ns_i18n("Sign in to %s first"), name);
-        card = card_new("ns-agent-note", title,
+        card = card_new("ns-agent-note", "nordstjernen-agent-you-symbolic",
+                        title,
                         ns_i18n("Run this command in a terminal, sign in, "
                                 "then start a new chat."));
         g_free(title);
@@ -954,7 +1296,8 @@ on_acp_failed(NsAcp *acp, NsAcpFailure why, const char *detail, gpointer data)
                                      G_CALLBACK(on_new_chat), p));
     } else {
         char *title = filled(ns_i18n("%s stopped"), name);
-        card = card_new("ns-agent-note", title,
+        card = card_new("ns-agent-note", "nordstjernen-warning-symbolic",
+                        title,
                         detail && *detail && strcmp(detail, "exited") != 0
                             ? detail
                             : ns_i18n("The agent program ended. Start a new "
@@ -965,9 +1308,18 @@ on_acp_failed(NsAcp *acp, NsAcpFailure why, const char *detail, gpointer data)
                        action_button(ns_i18n("New chat"), TRUE,
                                      G_CALLBACK(on_new_chat), p));
     }
-    log_add(p, card);
+    GHashTableIter it;
+    gpointer value;
+    g_hash_table_iter_init(&it, p->step_rows);
+    while (g_hash_table_iter_next(&it, NULL, &value))
+        step_row_settle(value);
     g_hash_table_remove_all(p->step_rows);
     turn_widgets_reset(p);
+    if (p->failure_card)
+        gtk_box_remove(GTK_BOX(p->log), p->failure_card);
+    weak_clear((gpointer *)&p->failure_card);
+    weak_set((gpointer *)&p->failure_card, card);
+    log_add(p, card);
     panel_set_state(p, NS_AGENT_IDLE, p->state_tab);
 }
 
@@ -983,9 +1335,14 @@ model_button_sync(NsAgentPanel *p)
 static void
 mode_button_sync(NsAgentPanel *p)
 {
+    gboolean always = config_always_accept();
     gtk_menu_button_set_label(GTK_MENU_BUTTON(p->mode_button),
-                              config_always_accept() ? ns_i18n("Always accept")
-                                                     : ns_i18n("Ask first"));
+                              always ? ns_i18n("Always accept")
+                                     : ns_i18n("Ask first"));
+    if (always)
+        gtk_widget_add_css_class(p->mode_button, "ns-always");
+    else
+        gtk_widget_remove_css_class(p->mode_button, "ns-always");
 }
 
 static void
@@ -1009,7 +1366,8 @@ menu_option(const char *label, gboolean current, GCallback cb, gpointer data)
     gtk_widget_set_hexpand(text, TRUE);
     gtk_box_append(GTK_BOX(row), text);
     if (current)
-        gtk_box_append(GTK_BOX(row), gtk_label_new("\u2713"));
+        gtk_box_append(GTK_BOX(row),
+                       ns_icon_image_new("nordstjernen-agent-check-symbolic"));
     gtk_button_set_child(GTK_BUTTON(b), row);
     g_signal_connect(b, "clicked", cb, data);
     return b;
@@ -1187,17 +1545,26 @@ build_mode_menu(GtkMenuButton *button, gpointer data)
 }
 
 static void
-on_ask_answered(GtkButton *b, gpointer data)
+panel_answer(NsAgentPanel *p, guint ask_id, NsAgentAnswer answer)
 {
-    NsAgentPanel *p = data;
-    guint id = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(b), "ns-ask-id"));
-    NsAgentAnswer answer = GPOINTER_TO_INT(
-        g_object_get_data(G_OBJECT(b), "ns-ask-answer"));
-    if (p->session)
-        ns_agent_session_answer(p->session, id, answer);
+    if (!p->session)
+        return;
+    p->ask_answered = TRUE;
+    p->ask_answer = answer;
+    ns_agent_session_answer(p->session, ask_id, answer);
+    p->ask_answered = FALSE;
 }
 
 static void
+on_ask_answered(GtkButton *b, gpointer data)
+{
+    guint id = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(b), "ns-ask-id"));
+    NsAgentAnswer answer = GPOINTER_TO_INT(
+        g_object_get_data(G_OBJECT(b), "ns-ask-answer"));
+    panel_answer(data, id, answer);
+}
+
+static GtkWidget *
 ask_button(NsAgentPanel *p, GtkWidget *row, const char *label, gboolean primary,
            guint ask_id, NsAgentAnswer answer)
 {
@@ -1205,6 +1572,31 @@ ask_button(NsAgentPanel *p, GtkWidget *row, const char *label, gboolean primary,
     g_object_set_data(G_OBJECT(b), "ns-ask-id", GUINT_TO_POINTER(ask_id));
     g_object_set_data(G_OBJECT(b), "ns-ask-answer", GINT_TO_POINTER(answer));
     gtk_box_append(GTK_BOX(row), b);
+    return b;
+}
+
+static GtkWidget *
+ask_receipt(GtkWidget *card, NsAgentAnswer answer)
+{
+    const char *site = g_object_get_data(G_OBJECT(card), "ns-ask-site");
+    gboolean script = g_object_get_data(G_OBJECT(card), "ns-ask-script") != NULL;
+    const char *pattern =
+        answer == NS_AGENT_ANSWER_DENY
+            ? (script ? ns_i18n("Script not run on %s")
+                      : ns_i18n("Not allowed on %s"))
+        : answer == NS_AGENT_ANSWER_ALWAYS
+            ? (script ? ns_i18n("Scripts allowed on %s for this chat")
+                      : ns_i18n("Always allowed on %s"))
+            : (script ? ns_i18n("Script run once on %s")
+                      : ns_i18n("Allowed on %s for this chat"));
+    char *text = filled(pattern, site);
+    GtkWidget *row = receipt_row(answer == NS_AGENT_ANSWER_DENY
+                                     ? "nordstjernen-agent-block-symbolic"
+                                     : "nordstjernen-agent-check-symbolic",
+                                 text);
+    gtk_widget_add_css_class(row, "ns-agent-in");
+    g_free(text);
+    return row;
 }
 
 static void
@@ -1218,20 +1610,25 @@ on_session_ask(NsAgentSession *session, guint ask_id, NsAgentAskKind kind,
     GtkWidget *card;
     if (kind == NS_AGENT_ASK_SITE) {
         char *title = filled(ns_i18n("Let the agent work on %s?"), site);
-        card = card_new("ns-agent-card", title,
+        card = card_new("ns-agent-card", "nordstjernen-shield-symbolic", title,
                         ns_i18n("It reads pages, presses buttons and fills in "
                                 "forms there for this chat."));
         g_free(title);
         GtkWidget *row = card_buttons(card);
         ask_button(p, row, ns_i18n("Allow"), TRUE, ask_id, NS_AGENT_ANSWER_ONCE);
-        ask_button(p, row, ns_i18n("Always"), FALSE, ask_id,
-                   NS_AGENT_ANSWER_ALWAYS);
+        gtk_widget_set_tooltip_text(
+            ask_button(p, row, ns_i18n("Always"), FALSE, ask_id,
+                       NS_AGENT_ANSWER_ALWAYS),
+            ns_i18n("Allow on this site in every chat. The site permissions "
+                    "can take it back."));
         ask_button(p, row, ns_i18n("Don\u2019t allow"), FALSE, ask_id,
                    NS_AGENT_ANSWER_DENY);
     } else {
         char *title = filled(ns_i18n("Run this script on %s?"), site);
-        card = card_new("ns-agent-card", title, NULL);
+        card = card_new("ns-agent-card", "nordstjernen-agent-script-symbolic",
+                        title, NULL);
         g_free(title);
+        g_object_set_data(G_OBJECT(card), "ns-ask-script", GINT_TO_POINTER(1));
         char *shown = shorten(detail ? detail : "", 600);
         gtk_box_append(GTK_BOX(card), wrapped_label(shown, "ns-agent-code"));
         g_free(shown);
@@ -1242,11 +1639,14 @@ on_session_ask(NsAgentSession *session, guint ask_id, NsAgentAskKind kind,
         ask_button(p, row, ns_i18n("Don\u2019t run"), FALSE, ask_id,
                    NS_AGENT_ANSWER_DENY);
     }
+    g_object_set_data_full(G_OBJECT(card), "ns-ask-site", g_strdup(site),
+                           g_free);
     g_free(host);
     g_hash_table_insert(p->ask_cards, GUINT_TO_POINTER(ask_id), card);
     p->steps = NULL;
     p->answer = NULL;
     log_add(p, card);
+    status_sync(p);
     pill_set_text(p, ns_i18n("Waiting for your answer"));
     p->host.show(p->host_data);
 }
@@ -1261,23 +1661,12 @@ on_session_ask_closed(NsAgentSession *session, guint ask_id, gpointer data)
     if (!card)
         return;
     g_hash_table_remove(p->ask_cards, GUINT_TO_POINTER(ask_id));
+    if (p->ask_answered)
+        gtk_box_insert_child_after(GTK_BOX(p->log),
+                                   ask_receipt(card, p->ask_answer), card);
     gtk_box_remove(GTK_BOX(p->log), card);
     pill_set_text(p, ns_i18n("Thinking"));
-}
-
-static void
-weak_clear(gpointer *slot)
-{
-    if (*slot)
-        g_object_remove_weak_pointer(G_OBJECT(*slot), slot);
-    *slot = NULL;
-}
-
-static void
-weak_set(gpointer *slot, gpointer object)
-{
-    *slot = object;
-    g_object_add_weak_pointer(G_OBJECT(object), slot);
+    status_sync(p);
 }
 
 static void
@@ -1302,6 +1691,7 @@ marks_detach(NsAgentPanel *p)
     weak_clear((gpointer *)&p->pointer);
     weak_clear((gpointer *)&p->mark_click);
     weak_clear((gpointer *)&p->mark_keys);
+    p->pointer_tick = 0;
     p->marked_view = NULL;
 }
 
@@ -1361,28 +1751,31 @@ marks_attach(NsAgentPanel *p, int tab)
     gtk_overlay_add_overlay(GTK_OVERLAY(overlay), edge);
     weak_set((gpointer *)&p->edge, edge);
 
-    GtkWidget *pill = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    GtkWidget *pill = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_widget_add_css_class(pill, "ns-agent-pagepill");
     gtk_widget_set_halign(pill, GTK_ALIGN_CENTER);
     gtk_widget_set_valign(pill, GTK_ALIGN_END);
-    GtkWidget *spinner = gtk_spinner_new();
-    gtk_spinner_start(GTK_SPINNER(spinner));
     GtkWidget *label = gtk_label_new(ns_i18n("Thinking"));
     gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
-    gtk_label_set_max_width_chars(GTK_LABEL(label), 48);
+    gtk_label_set_max_width_chars(GTK_LABEL(label), 40);
+    GtkWidget *hint = gtk_label_new(ns_i18n("Click the page to take over"));
+    gtk_widget_add_css_class(hint, "ns-agent-pill-hint");
     GtkWidget *stop = gtk_button_new_with_label(ns_i18n("Stop"));
     gtk_widget_set_tooltip_text(
         stop, ns_i18n("Stop the agent. Clicking or typing in the page also "
                       "stops it."));
     g_signal_connect(stop, "clicked", G_CALLBACK(on_pill_stop), p);
-    gtk_box_append(GTK_BOX(pill), spinner);
+    gtk_box_append(GTK_BOX(pill),
+                   ns_agent_mark_new(NS_AGENT_MARK_RING, ns_ui_px(14)));
     gtk_box_append(GTK_BOX(pill), label);
+    gtk_box_append(GTK_BOX(pill), hint);
     gtk_box_append(GTK_BOX(pill), stop);
     gtk_overlay_add_overlay(GTK_OVERLAY(overlay), pill);
     weak_set((gpointer *)&p->pill, pill);
     weak_set((gpointer *)&p->pill_label, label);
 
     GtkWidget *pointer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_add_css_class(pointer, "ns-agent-pointer");
     gtk_widget_set_halign(pointer, GTK_ALIGN_START);
     gtk_widget_set_valign(pointer, GTK_ALIGN_START);
     gtk_widget_set_can_target(pointer, FALSE);
@@ -1414,6 +1807,90 @@ marks_attach(NsAgentPanel *p, int tab)
 }
 
 static void
+pointer_place(NsAgentPanel *p, double x, double y)
+{
+    p->pointer_x = x;
+    p->pointer_y = y;
+    gtk_widget_set_margin_start(p->pointer, MAX(0, (int)x - ns_ui_px(5)));
+    gtk_widget_set_margin_top(p->pointer, MAX(0, (int)y - ns_ui_px(2)));
+}
+
+static gboolean
+ripple_remove(gpointer data)
+{
+    GtkWidget *ripple = data;
+    GtkWidget *parent = gtk_widget_get_parent(ripple);
+    if (GTK_IS_OVERLAY(parent))
+        gtk_overlay_remove_overlay(GTK_OVERLAY(parent), ripple);
+    g_object_unref(ripple);
+    return G_SOURCE_REMOVE;
+}
+
+static void
+pointer_ripple(NsAgentPanel *p)
+{
+    GtkWidget *overlay = gtk_widget_get_parent(p->pointer);
+    if (!GTK_IS_OVERLAY(overlay) || !ns_agent_motion_enabled())
+        return;
+    int half = ns_ui_px(AGENT_RIPPLE_SIZE) / 2;
+    GtkWidget *ripple = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_add_css_class(ripple, "ns-agent-ripple");
+    gtk_widget_set_size_request(ripple, 2 * half, 2 * half);
+    gtk_widget_set_halign(ripple, GTK_ALIGN_START);
+    gtk_widget_set_valign(ripple, GTK_ALIGN_START);
+    gtk_widget_set_can_target(ripple, FALSE);
+    gtk_widget_set_margin_start(ripple, MAX(0, (int)p->pointer_x - half));
+    gtk_widget_set_margin_top(ripple, MAX(0, (int)p->pointer_y - half));
+    gtk_widget_insert_before(ripple, overlay, p->pointer);
+    g_timeout_add(AGENT_RIPPLE_MS, ripple_remove, g_object_ref(ripple));
+}
+
+static gboolean
+pointer_step(GtkWidget *widget, GdkFrameClock *clock, gpointer data)
+{
+    (void)widget;
+    NsAgentPanel *p = data;
+    double t = (double)(gdk_frame_clock_get_frame_time(clock) -
+                        p->pointer_started_us) / AGENT_POINTER_MOVE_US;
+    if (t >= 1.0) {
+        pointer_place(p, p->pointer_to_x, p->pointer_to_y);
+        p->pointer_tick = 0;
+        pointer_ripple(p);
+        return G_SOURCE_REMOVE;
+    }
+    double eased = 1.0 - pow(1.0 - MAX(t, 0.0), 3);
+    pointer_place(p,
+                  p->pointer_from_x + (p->pointer_to_x - p->pointer_from_x) * eased,
+                  p->pointer_from_y + (p->pointer_to_y - p->pointer_from_y) * eased);
+    return G_SOURCE_CONTINUE;
+}
+
+static void
+pointer_move(NsAgentPanel *p, double x, double y)
+{
+    gboolean shown = gtk_widget_get_visible(p->pointer);
+    if (shown && fabs(x - p->pointer_to_x) < 1 && fabs(y - p->pointer_to_y) < 1)
+        return;
+    p->pointer_to_x = x;
+    p->pointer_to_y = y;
+    if (!shown || !ns_agent_motion_enabled()) {
+        if (p->pointer_tick)
+            gtk_widget_remove_tick_callback(p->pointer, p->pointer_tick);
+        p->pointer_tick = 0;
+        pointer_place(p, x, y);
+        gtk_widget_set_visible(p->pointer, TRUE);
+        pointer_ripple(p);
+        return;
+    }
+    p->pointer_from_x = p->pointer_x;
+    p->pointer_from_y = p->pointer_y;
+    p->pointer_started_us = g_get_monotonic_time();
+    if (!p->pointer_tick)
+        p->pointer_tick = gtk_widget_add_tick_callback(p->pointer, pointer_step,
+                                                       p, NULL);
+}
+
+static void
 panel_set_state(NsAgentPanel *p, NsAgentState state, int tab)
 {
     p->state = state;
@@ -1422,6 +1899,14 @@ panel_set_state(NsAgentPanel *p, NsAgentState state, int tab)
         marks_attach(p, tab);
     else
         marks_detach(p);
+    if (state == NS_AGENT_WORKING && !p->status_timer) {
+        p->turn_started_us = g_get_monotonic_time();
+        gtk_label_set_text(GTK_LABEL(p->status_time), "");
+        p->status_timer = g_timeout_add_seconds(1, on_status_second, p);
+    } else if (state != NS_AGENT_WORKING) {
+        g_clear_handle_id(&p->status_timer, g_source_remove);
+    }
+    status_sync(p);
     composer_sync(p);
     p->host.state_changed(p->host_data, state, tab);
 }
@@ -1440,9 +1925,15 @@ on_session_acted(NsAgentSession *session, int tab, gpointer data)
         return;
     double x = 0, y = 0;
     ns_proc_view_remote_pointer(v, &x, &y);
-    gtk_widget_set_margin_start(p->pointer, MAX(0, (int)x - ns_ui_px(5)));
-    gtk_widget_set_margin_top(p->pointer, MAX(0, (int)y - ns_ui_px(2)));
-    gtk_widget_set_visible(p->pointer, TRUE);
+    pointer_move(p, x, y);
+}
+
+static void
+on_handoff_done(GtkButton *b, gpointer data)
+{
+    NsAgentPanel *p = data;
+    gtk_widget_set_sensitive(GTK_WIDGET(b), FALSE);
+    panel_send(p, ns_i18n("I did that step. Go on."));
 }
 
 static void
@@ -1455,11 +1946,19 @@ on_session_handoff(NsAgentSession *session, int tab, gpointer data)
     p->handed_off = TRUE;
     p->steps = NULL;
     p->answer = NULL;
-    log_add(p, card_new("ns-agent-card", ns_i18n("Your turn"),
-                        ns_i18n("This step needs a password or payment field. "
-                                "The agent does not fill those in. Do this "
-                                "step yourself, then tell the agent to go "
-                                "on.")));
+    GtkWidget *card = card_new(
+        "ns-agent-card", "nordstjernen-agent-you-symbolic",
+        ns_i18n("Your turn"),
+        ns_i18n("This step needs a password or payment field. The agent does "
+                "not fill those in. Do this step yourself, then let the agent "
+                "go on."));
+    GtkWidget *done = action_button(ns_i18n("I did it, go on"), TRUE,
+                                    G_CALLBACK(on_handoff_done), p);
+    gtk_widget_set_sensitive(done, FALSE);
+    gtk_box_append(GTK_BOX(card_buttons(card)), done);
+    weak_clear((gpointer *)&p->handoff_button);
+    weak_set((gpointer *)&p->handoff_button, done);
+    log_add(p, card);
 }
 
 static void
@@ -1486,7 +1985,8 @@ panel_usable(NsAgentPanel *p, gboolean explain)
         log_note(p, ns_i18n("The agent is not available in private windows."));
     } else if (!enabled) {
         GtkWidget *card = card_new(
-            "ns-agent-note", ns_i18n("The agent is off"),
+            "ns-agent-note", "nordstjernen-agent-symbolic",
+            ns_i18n("The agent is off"),
             ns_i18n("Turn it on in Settings. It uses your own Claude Code or "
                     "Codex on this computer, and nothing is sent until you "
                     "ask."));
@@ -1559,7 +2059,29 @@ log_clear(NsAgentPanel *p)
     GtkWidget *c;
     while ((c = gtk_widget_get_first_child(p->log)))
         gtk_box_remove(GTK_BOX(p->log), c);
-    p->intro = NULL;
+}
+
+static void
+intro_sync(NsAgentPanel *p)
+{
+    if (!gtk_widget_get_first_child(p->log) && panel_usable(p, TRUE))
+        gtk_stack_set_visible_child(GTK_STACK(p->stack), p->intro);
+}
+
+static void
+page_chip_sync(NsAgentPanel *p)
+{
+    NsProcView *v = ns_procapp_tab_view(p->host.current_tab(p->host_data));
+    const char *url = v && !ns_proc_view_is_private(v) ? ns_proc_view_url(v)
+                                                       : NULL;
+    char *host = url && (g_str_has_prefix(url, "http://") ||
+                         g_str_has_prefix(url, "https://"))
+        ? ns_proc_url_host(url) : NULL;
+    gboolean web = host && *host;
+    if (web)
+        gtk_label_set_text(GTK_LABEL(p->page_chip_label), host);
+    gtk_widget_set_visible(p->page_chip, web);
+    g_free(host);
 }
 
 static void
@@ -1577,11 +2099,14 @@ panel_reset(NsAgentPanel *p)
     ask_cards_clear(p);
     g_ptr_array_set_size(p->turn_steps, 0);
     turn_widgets_reset(p);
+    weak_clear((gpointer *)&p->handoff_button);
+    weak_clear((gpointer *)&p->failure_card);
     log_clear(p);
     p->handed_off = FALSE;
     p->taken_over = FALSE;
     panel_set_state(p, NS_AGENT_IDLE, 0);
     model_button_sync(p);
+    intro_sync(p);
 }
 
 static void
@@ -1622,11 +2147,15 @@ panel_send(NsAgentPanel *p, const char *raw)
         "title \"%s\"]", tab, url && *url ? url : "about:blank",
         title ? title : "");
     turn_widgets_reset(p);
-    if (p->intro) {
-        gtk_box_remove(GTK_BOX(p->log), p->intro);
-        p->intro = NULL;
-    }
-    log_add(p, wrapped_label(text, "ns-agent-req"));
+    if (p->handoff_button)
+        gtk_widget_set_sensitive(p->handoff_button, FALSE);
+    weak_clear((gpointer *)&p->handoff_button);
+    GtkWidget *request = wrapped_label(text, "ns-agent-req");
+    gtk_label_set_max_width_chars(GTK_LABEL(request), 38);
+    gtk_widget_set_halign(request, GTK_ALIGN_END);
+    if (gtk_widget_get_first_child(p->log))
+        gtk_widget_set_margin_top(request, ns_ui_px(10));
+    log_add(p, request);
     p->handed_off = FALSE;
     p->taken_over = FALSE;
     ns_acp_prompt(p->acp, context, text);
@@ -1786,10 +2315,58 @@ choice_button(GtkMenuButtonCreatePopupFunc build, const char *tooltip,
     return b;
 }
 
+static void
+on_suggestion(GtkButton *b, gpointer data)
+{
+    panel_send(data, gtk_button_get_label(b));
+}
+
+static GtkWidget *
+build_intro(NsAgentPanel *p)
+{
+    static const char *const suggestions[] = {
+        "Summarise this page",
+        "Pull out the key facts",
+        "What can I do on this page?",
+    };
+    GtkWidget *intro = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_add_css_class(intro, "ns-agent-intro");
+    gtk_widget_set_valign(intro, GTK_ALIGN_CENTER);
+    GtkWidget *mark = ns_icon_image_new("nordstjernen-agent-symbolic");
+    gtk_widget_add_css_class(mark, "ns-agent-intro-mark");
+    gtk_widget_set_halign(mark, GTK_ALIGN_CENTER);
+    GtkWidget *title = gtk_label_new(ns_i18n("Ask about this page"));
+    gtk_widget_add_css_class(title, "ns-agent-intro-title");
+    GtkWidget *text = gtk_label_new(
+        ns_i18n("Or give the agent a task. It clicks and types only when "
+                "your request needs it."));
+    gtk_label_set_wrap(GTK_LABEL(text), TRUE);
+    gtk_label_set_justify(GTK_LABEL(text), GTK_JUSTIFY_CENTER);
+    gtk_label_set_max_width_chars(GTK_LABEL(text), 36);
+    gtk_widget_add_css_class(text, "ns-agent-intro-text");
+    gtk_box_append(GTK_BOX(intro), mark);
+    gtk_box_append(GTK_BOX(intro), title);
+    gtk_box_append(GTK_BOX(intro), text);
+    GtkWidget *list = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    for (gsize i = 0; i < G_N_ELEMENTS(suggestions); i++) {
+        GtkWidget *b = gtk_button_new_with_label(ns_i18n(suggestions[i]));
+        gtk_widget_add_css_class(b, "ns-agent-suggest");
+        gtk_widget_set_halign(b, GTK_ALIGN_CENTER);
+        g_signal_connect(b, "clicked", G_CALLBACK(on_suggestion), p);
+        gtk_box_append(GTK_BOX(list), b);
+    }
+    gtk_box_append(GTK_BOX(intro), list);
+    GtkWidget *scroller = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroller),
+                                   GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroller), intro);
+    return scroller;
+}
+
 static GtkWidget *
 build_composer(NsAgentPanel *p)
 {
-    GtkWidget *comp = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    GtkWidget *comp = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_add_css_class(comp, "ns-agent-comp");
 
     p->text = gtk_text_view_new();
@@ -1824,9 +2401,25 @@ build_composer(NsAgentPanel *p)
     GtkWidget *entry = gtk_overlay_new();
     gtk_overlay_set_child(GTK_OVERLAY(entry), scroll);
     gtk_overlay_add_overlay(GTK_OVERLAY(entry), p->placeholder);
+
+    p->page_chip = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 5);
+    gtk_widget_add_css_class(p->page_chip, "ns-agent-page");
+    gtk_widget_set_halign(p->page_chip, GTK_ALIGN_START);
+    gtk_widget_set_tooltip_text(
+        p->page_chip,
+        ns_i18n("The agent reads this tab when you send a message"));
+    p->page_chip_label = gtk_label_new("");
+    gtk_label_set_ellipsize(GTK_LABEL(p->page_chip_label), PANGO_ELLIPSIZE_END);
+    gtk_label_set_max_width_chars(GTK_LABEL(p->page_chip_label), 30);
+    gtk_box_append(GTK_BOX(p->page_chip),
+                   ns_icon_image_new("nordstjernen-globe-symbolic"));
+    gtk_box_append(GTK_BOX(p->page_chip), p->page_chip_label);
+    gtk_widget_set_visible(p->page_chip, FALSE);
+    gtk_box_append(GTK_BOX(comp), p->page_chip);
     gtk_box_append(GTK_BOX(comp), entry);
 
     GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+    gtk_widget_set_margin_top(row, 6);
     p->model_button = choice_button(build_model_menu,
                                     ns_i18n("Agent program and model"), p);
     p->mode_button = choice_button(
@@ -1873,11 +2466,11 @@ ns_agent_panel_new(const NsAgentHost *host, gpointer host_data)
                    ns_icon_image_new("nordstjernen-agent-symbolic"));
     gtk_box_append(GTK_BOX(head), title);
     gtk_box_append(GTK_BOX(head),
-                   icon_button("nordstjernen-page-symbolic",
+                   icon_button("nordstjernen-agent-log-symbolic",
                                ns_i18n("Agent activity"),
                                G_CALLBACK(on_show_log), p));
     gtk_box_append(GTK_BOX(head),
-                   icon_button("nordstjernen-new-tab-symbolic",
+                   icon_button("nordstjernen-agent-compose-symbolic",
                                ns_i18n("New chat"), G_CALLBACK(on_new_chat), p));
     gtk_box_append(GTK_BOX(head),
                    icon_button("nordstjernen-close-symbolic",
@@ -1885,20 +2478,47 @@ ns_agent_panel_new(const NsAgentHost *host, gpointer host_data)
                                G_CALLBACK(on_close_clicked), p));
     gtk_box_append(GTK_BOX(p->root), head);
 
-    p->log = gtk_box_new(GTK_ORIENTATION_VERTICAL, 14);
-    gtk_widget_add_css_class(p->log, "ns-agent-log");
-    gtk_widget_set_valign(p->log, GTK_ALIGN_START);
+    p->log = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    p->status = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_add_css_class(p->status, "ns-agent-status");
+    GtkWidget *spark = ns_agent_mark_new(NS_AGENT_MARK_STAR, ns_ui_px(15));
+    gtk_widget_add_css_class(spark, "ns-agent-glyph");
+    gtk_widget_add_css_class(spark, "ns-busy");
+    GtkWidget *thinking = ns_agent_shimmer_new(ns_i18n("Thinking"));
+    gtk_widget_add_css_class(thinking, "ns-agent-thinking");
+    gtk_widget_set_hexpand(thinking, TRUE);
+    gtk_widget_set_valign(thinking, GTK_ALIGN_CENTER);
+    p->status_time = gtk_label_new("");
+    gtk_widget_add_css_class(p->status_time, "ns-agent-time");
+    gtk_box_append(GTK_BOX(p->status), spark);
+    gtk_box_append(GTK_BOX(p->status), thinking);
+    gtk_box_append(GTK_BOX(p->status), p->status_time);
+    gtk_widget_set_visible(p->status, FALSE);
+    GtkWidget *body = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_add_css_class(body, "ns-agent-log");
+    gtk_widget_set_valign(body, GTK_ALIGN_START);
+    gtk_box_append(GTK_BOX(body), p->log);
+    gtk_box_append(GTK_BOX(body), p->status);
     p->scroller = gtk_scrolled_window_new();
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(p->scroller),
                                    GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
-    gtk_widget_set_vexpand(p->scroller, TRUE);
-    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(p->scroller), p->log);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(p->scroller), body);
+    gtk_widget_add_css_class(p->scroller, "ns-agent-scroll");
     GtkAdjustment *adj = gtk_scrolled_window_get_vadjustment(
         GTK_SCROLLED_WINDOW(p->scroller));
     g_signal_connect(adj, "changed", G_CALLBACK(on_log_resized), p);
     g_signal_connect(adj, "value-changed", G_CALLBACK(on_log_scrolled), p);
     p->follow = TRUE;
-    gtk_box_append(GTK_BOX(p->root), p->scroller);
+
+    p->intro = build_intro(p);
+    p->stack = gtk_stack_new();
+    gtk_stack_set_transition_type(GTK_STACK(p->stack),
+                                  GTK_STACK_TRANSITION_TYPE_CROSSFADE);
+    gtk_stack_set_transition_duration(GTK_STACK(p->stack), 180);
+    gtk_widget_set_vexpand(p->stack, TRUE);
+    gtk_stack_add_child(GTK_STACK(p->stack), p->scroller);
+    gtk_stack_add_child(GTK_STACK(p->stack), p->intro);
+    gtk_box_append(GTK_BOX(p->root), p->stack);
     gtk_box_append(GTK_BOX(p->root), build_composer(p));
 
     model_button_sync(p);
@@ -1915,6 +2535,10 @@ ns_agent_panel_free(NsAgentPanel *p)
     g_clear_pointer(&p->acp, ns_acp_free);
     ns_agent_session_free(p->session);
     marks_detach(p);
+    weak_clear((gpointer *)&p->handoff_button);
+    weak_clear((gpointer *)&p->failure_card);
+    g_clear_handle_id(&p->status_timer, g_source_remove);
+    g_clear_handle_id(&p->follow_idle, g_source_remove);
     if (p->render_idle)
         g_source_remove(p->render_idle);
     g_hash_table_unref(p->step_rows);
@@ -1935,17 +2559,16 @@ void
 ns_agent_panel_opened(NsAgentPanel *p)
 {
     mode_button_sync(p);
-    if (!gtk_widget_get_first_child(p->log)) {
-        if (panel_usable(p, TRUE)) {
-            p->intro = wrapped_label(
-                ns_i18n("Ask about this page or give it a task. The agent "
-                        "clicks and types only when your request needs it."),
-                "ns-agent-step");
-            log_add(p, p->intro);
-        }
-    }
+    page_chip_sync(p);
+    intro_sync(p);
     panel_start(p);
     gtk_widget_grab_focus(p->text);
+}
+
+void
+ns_agent_panel_page_changed(NsAgentPanel *p)
+{
+    page_chip_sync(p);
 }
 
 void

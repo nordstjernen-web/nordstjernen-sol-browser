@@ -98,6 +98,7 @@ typedef struct {
     GtkWidget      *downloads_list;
     GtkWidget      *agent_button;
     GtkWidget      *agent_chip;
+    GtkWidget      *agent_chip_label;
     GtkWidget      *agent_revealer;
     NsAgentPanel   *agent;
     NsAgentState    agent_state;
@@ -459,21 +460,40 @@ install_chrome_css(void)
         ".ns-toolbar button.ns-security-chip:hover {"
         "  background-color: alpha(currentColor, 0.14);"
         "}"
+        "@keyframes ns-agent-pulse {"
+        "  from { opacity: 1; }"
+        "  to { opacity: 0.3; }"
+        "}"
         ".ns-toolbar button.ns-agent-chip {"
         "  min-height: 26px;"
         "  margin: 0 0 0 4px;"
-        "  padding: 0 11px;"
+        "  padding: 0 11px 0 9px;"
         "  border: none;"
         "  border-radius: 999px;"
         "  background-image: none;"
-        "  background-color: alpha(#f5a524, 0.24);"
+        "  background-color: alpha(#f5a524, 0.22);"
         "  box-shadow: none;"
         "  font-size: 12.5px;"
         "  font-weight: 600;"
+        "  transition: background-color 120ms ease-out;"
+        "}"
+        ".ns-toolbar button.ns-agent-chip:hover {"
+        "  background-color: alpha(#f5a524, 0.32);"
+        "}"
+        ".ns-agent-chip-dot {"
+        "  min-width: 7px;"
+        "  min-height: 7px;"
+        "  margin-right: 7px;"
+        "  border-radius: 999px;"
+        "  background-color: #f5a524;"
+        "}"
+        ".ns-agent-chip.ns-agent-busy .ns-agent-chip-dot {"
+        "  animation: ns-agent-pulse 900ms ease-in-out infinite alternate;"
         "}"
         ".ns-toolbar button.ns-nav-button.ns-agent-open {"
         "  background-color: alpha(currentColor, 0.12);"
         "}"
+        ".ns-toolbar button.ns-nav-button.ns-agent-busy { color: #f5a524; }"
         ".ns-tab.ns-tab-agent { box-shadow: inset 0 2px 0 #f5a524; }"
         ".ns-toolbar button.ns-security-chip.ns-danger {"
         "  background-color: alpha(#e5484d, 0.12);"
@@ -2741,10 +2761,15 @@ pw_agent_sync(ProcWindow *pw)
     toggle_css_class(pw->agent_button, "ns-agent-open", open);
     gboolean here = pw->agent_state != NS_AGENT_IDLE &&
                     pw->agent_tab == pw_agent_current_tab(pw);
+    gboolean working = pw->agent_state == NS_AGENT_WORKING;
     gtk_widget_set_visible(pw->agent_chip, here);
-    gtk_button_set_label(GTK_BUTTON(pw->agent_chip),
-                         pw->agent_state == NS_AGENT_YOUR_TURN
-                             ? ns_i18n("Your turn") : ns_i18n("Agent working"));
+    gtk_label_set_text(GTK_LABEL(pw->agent_chip_label),
+                       working ? ns_i18n("Agent working")
+                               : ns_i18n("Your turn"));
+    toggle_css_class(pw->agent_chip, "ns-agent-busy", working);
+    toggle_css_class(pw->agent_button, "ns-agent-busy", working);
+    if (pw->agent)
+        ns_agent_panel_page_changed(pw->agent);
     for (GtkWidget *w = gtk_widget_get_first_child(pw->tabbox); w;
          w = gtk_widget_get_next_sibling(w)) {
         GtkWidget *page = g_object_get_data(G_OBJECT(w), "ns-page");
@@ -3975,7 +4000,15 @@ proc_window_new(GtkApplication *app)
     gtk_widget_set_visible(pw->security_chip, FALSE);
     g_signal_connect_swapped(pw->security_chip, "clicked",
                              G_CALLBACK(show_site_permissions), pw);
-    pw->agent_chip = gtk_button_new_with_label("");
+    pw->agent_chip = gtk_button_new();
+    GtkWidget *chip_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    GtkWidget *chip_dot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_add_css_class(chip_dot, "ns-agent-chip-dot");
+    gtk_widget_set_valign(chip_dot, GTK_ALIGN_CENTER);
+    pw->agent_chip_label = gtk_label_new("");
+    gtk_box_append(GTK_BOX(chip_row), chip_dot);
+    gtk_box_append(GTK_BOX(chip_row), pw->agent_chip_label);
+    gtk_button_set_child(GTK_BUTTON(pw->agent_chip), chip_row);
     gtk_button_set_has_frame(GTK_BUTTON(pw->agent_chip), FALSE);
     gtk_widget_add_css_class(pw->agent_chip, "ns-agent-chip");
     gtk_widget_set_valign(pw->agent_chip, GTK_ALIGN_CENTER);

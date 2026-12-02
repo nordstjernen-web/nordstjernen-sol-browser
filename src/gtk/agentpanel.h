@@ -29,6 +29,7 @@ NsAgentPanel *ns_agent_panel_new(const NsAgentHost *host, gpointer host_data);
 void          ns_agent_panel_free(NsAgentPanel *panel);
 GtkWidget    *ns_agent_panel_widget(NsAgentPanel *panel);
 void          ns_agent_panel_opened(NsAgentPanel *panel);
+void          ns_agent_panel_page_changed(NsAgentPanel *panel);
 void          ns_agent_panel_prompt(NsAgentPanel *panel, const char *text);
 void          ns_agent_panel_stop(NsAgentPanel *panel);
 void          ns_agent_panel_tab_closed(NsAgentPanel *panel, int tab);
