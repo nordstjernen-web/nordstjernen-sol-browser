@@ -78,6 +78,18 @@ Changelog:
   array destructuring at module top level exports its names; and a direct
   `eval` is limited in how many closure variables it may capture. Long
   loops in the array functions can be interrupted by upstream's own checks.
+* JavaScript: `Intl.DateTimeFormat`, `toLocaleString` and Temporal know the
+  rules of every time zone in the tz database, not only the 60 zones the
+  test262 suite names. The other zones, among them Europe/Madrid,
+  Asia/Shanghai, Australia/Sydney, Europe/Istanbul and Africa/Cairo,
+  formatted every date in UTC, so `new Date().toLocaleString()` showed the
+  wrong hour for anyone living there. Of the 598 zone names, 596 now give
+  Chrome's offset at five dates from 1985 to 2035 (96 before); Cuba differs
+  only because the two tz database versions do. A zone name without a
+  slash, such as `EST` or `Japan`, is accepted, an unknown one such as
+  `Mars/Olympus` throws a RangeError as in Chrome, and the resolved name
+  is spelled as the database spells it. The data adds 358 KB to the
+  renderer; zones with the same history share one table.
 
 1.0.53:
 ======
