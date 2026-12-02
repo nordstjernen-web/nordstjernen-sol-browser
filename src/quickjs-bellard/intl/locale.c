@@ -1797,6 +1797,22 @@ static const IntlPrefData *locale_find_pref(const IntlPrefData *tab, int count,
     return NULL;
 }
 
+static const IntlWeekData *locale_find_week(const char *region)
+{
+    int lo = 0, hi = week_data_count - 1;
+    while (lo <= hi) {
+        int mid = lo + (hi - lo) / 2;
+        int c = strcmp(week_data_tab[mid].region, region);
+        if (c == 0)
+            return &week_data_tab[mid];
+        if (c < 0)
+            lo = mid + 1;
+        else
+            hi = mid - 1;
+    }
+    return NULL;
+}
+
 /* Return the numbering system a locale uses by default, as Chrome resolves
    it: Arabic-Indic digits for Arabic in the Mashriq, extended ones for
    Persian, Bengali and Marathi digits, and Latin digits elsewhere. */
@@ -1842,22 +1858,6 @@ int js_intl_default_numbering_system(const char *locale)
     if (!strcmp(lang, "mr"))
         return NS_DEVA;
     return NS_LATN;
-}
-
-static const IntlWeekData *locale_find_week(const char *region)
-{
-    int lo = 0, hi = week_data_count - 1;
-    while (lo <= hi) {
-        int mid = lo + (hi - lo) / 2;
-        int c = strcmp(week_data_tab[mid].region, region);
-        if (c == 0)
-            return &week_data_tab[mid];
-        if (c < 0)
-            lo = mid + 1;
-        else
-            hi = mid - 1;
-    }
-    return NULL;
 }
 
 /* LookupMatchingLocaleByPrefix: return the locale data matching the
