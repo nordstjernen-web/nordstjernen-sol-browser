@@ -29,6 +29,15 @@ Changelog:
   arrives on time. Idle reddit.com, which keeps one worker alive, now uses
   about 0.8% of a core in the window process and 1.5% in the renderer,
   instead of 2% each.
+* JavaScript: `Date.parse` and `new Date(string)` accept any whitespace
+  between the parts of a date, as Chrome does: the narrow no-break space
+  that `toLocaleString('en-US')` puts before "PM", a no-break space, tabs,
+  newlines, ideographic and other Unicode spaces. They gave an Invalid
+  Date, so `new Date(d.toLocaleString('en-US', { timeZone }))`, a common
+  way to shift a date to another zone, failed. foxnews.com loops over the
+  days of that date to find the start of daylight saving time, and the
+  loop never ended: every load spent 60 s of CPU until the script was
+  interrupted. A leading no-break space no longer parses to a wrong date.
 * Images: an animated GIF, APNG or WebP whose boxes are all more than a
   viewport away from the visible area no longer repaints the page on each
   frame. It keeps its place in the animation and repaints again once it is
