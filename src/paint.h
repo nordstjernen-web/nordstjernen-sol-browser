@@ -136,6 +136,7 @@ void ns_paint_sync_inline_atomic_offsets(ns_box *root);
 void ns_paint_register_font_oracle(void);
 
 void ns_paint_apply_inline_font(NsPangoLayout *layout, const ns_style *style);
+int ns_paint_font_variant(const ns_style *style);
 void ns_paint_atomic_index_pos(NsPangoLayout *layout, int index,
                                NsPangoRectangle *pos);
 void ns_paint_apply_text_align(NsPangoLayout *layout, const ns_style *s);

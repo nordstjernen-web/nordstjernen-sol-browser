@@ -230,8 +230,8 @@ ns_paint_inline_font_attr(const ns_inline_attr *r)
     }
     case NS_INLINE_RISE:
         return ns_pango_attr_rise_new(ns_paint_int_saturate(round(r->rise_px * NS_PANGO_SCALE)));
-    case NS_INLINE_SMALL_CAPS:
-        return ns_pango_attr_variant_new(NS_PANGO_VARIANT_SMALL_CAPS);
+    case NS_INLINE_FONT_VARIANT:
+        return ns_pango_attr_variant_new((NsPangoVariant)r->font_variant);
     case NS_INLINE_SPACER: {
         NsPangoRectangle rect = { 0, 0, ns_paint_int_saturate(r->box_w * NS_PANGO_SCALE), 0 };
         return ns_pango_attr_shape_new(&rect, &rect);
@@ -4286,6 +4286,23 @@ ns_paint_register_font_oracle(void)
     ns_css_set_font_metrics_cb(ns_paint_font_metrics);
 }
 
+int
+ns_paint_font_variant(const ns_style *s)
+{
+    static const struct { const char *keyword; NsPangoVariant variant; } map[] = {
+        { "small-caps",      NS_PANGO_VARIANT_SMALL_CAPS },
+        { "all-small-caps",  NS_PANGO_VARIANT_ALL_SMALL_CAPS },
+        { "petite-caps",     NS_PANGO_VARIANT_PETITE_CAPS },
+        { "all-petite-caps", NS_PANGO_VARIANT_ALL_PETITE_CAPS },
+        { "unicase",         NS_PANGO_VARIANT_UNICASE },
+        { "titling-caps",    NS_PANGO_VARIANT_TITLE_CAPS },
+    };
+    const char *kw = s ? ns_style_keyword(s, NS_CSS_FONT_VARIANT) : NULL;
+    for (gsize i = 0; kw && i < G_N_ELEMENTS(map); i++)
+        if (strcmp(kw, map[i].keyword) == 0) return map[i].variant;
+    return NS_PANGO_VARIANT_NORMAL;
+}
+
 void
 ns_paint_apply_inline_font(NsPangoLayout *layout, const ns_style *s)
 {
@@ -4310,6 +4327,9 @@ ns_paint_apply_inline_font(NsPangoLayout *layout, const ns_style *s)
         ns_pango_font_description_set_style(desc, NS_PANGO_STYLE_ITALIC);
     else if (keyword_is(s ? s->values[NS_CSS_FONT_STYLE] : NULL, "oblique"))
         ns_pango_font_description_set_style(desc, NS_PANGO_STYLE_OBLIQUE);
+    int variant = ns_paint_font_variant(s);
+    if (variant != NS_PANGO_VARIANT_NORMAL)
+        ns_pango_font_description_set_variant(desc, (NsPangoVariant)variant);
     char *variations = paint_font_variations_from_css(
         ns_style_keyword(s, NS_CSS_FONT_VARIATION_SETTINGS));
     if (variations) {
@@ -4552,8 +4572,9 @@ apply_first_line_attrs(NsPangoAttrList *attrs, const ns_style *fl,
         attr_insert_range(attrs, ns_pango_attr_family_new(pf), start, len);
         g_free(pf);
     }
-    if (keyword_is(fl->values[NS_CSS_FONT_VARIANT], "small-caps"))
-        attr_insert_range(attrs, ns_pango_attr_variant_new(NS_PANGO_VARIANT_SMALL_CAPS),
+    int variant = ns_paint_font_variant(fl);
+    if (variant != NS_PANGO_VARIANT_NORMAL)
+        attr_insert_range(attrs, ns_pango_attr_variant_new((NsPangoVariant)variant),
                           start, len);
     ns_paint_apply_font_features(attrs, fl, start, end);
     attr_insert_range(attrs,

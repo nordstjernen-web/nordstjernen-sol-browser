@@ -1141,8 +1141,6 @@ collect_font_scale (NsPangoContext  *context,
               ScaleItem *entry;
               int y_scale;
               hb_position_t y_size;
-              hb_position_t cap_height;
-              hb_position_t x_height;
 
               entry = g_new (ScaleItem, 1);
               entry->attr = attr;
@@ -1183,20 +1181,7 @@ collect_font_scale (NsPangoContext  *context,
                     }
                   break;
                 case NS_PANGO_FONT_SCALE_SMALL_CAPS:
-                  if (item->analysis.font &&
-                      hb_ot_metrics_get_position (ns_pango_font_get_hb_font (item->analysis.font),
-                                                  HB_OT_METRICS_TAG_CAP_HEIGHT,
-                                                  &cap_height) &&
-                      hb_ot_metrics_get_position (ns_pango_font_get_hb_font (item->analysis.font),
-                                                  HB_OT_METRICS_TAG_X_HEIGHT,
-                                                  &x_height))
-                    {
-                      entry->scale = x_height / (double) cap_height;
-                    }
-                  else
-                    {
-                      entry->scale = 0.8;
-                    }
+                  entry->scale = 0.7;
                   break;
                 default:
                   g_assert_not_reached ();
@@ -1455,7 +1440,7 @@ split_item_for_variant (const char   *text,
       wc = g_utf8_get_char (p);
       is_word_start = log_attrs && log_attrs[offset].is_word_start;
       while (p < end && (item_transform == NS_PANGO_TEXT_TRANSFORM_LOWERCASE ||
-                         consider_as_space (wc) ||
+                         (consider_as_space (wc) && lowercase_scale == uppercase_scale) ||
                          (g_unichar_islower (wc) &&
                           !(item_transform == NS_PANGO_TEXT_TRANSFORM_UPPERCASE ||
                             (item_transform == NS_PANGO_TEXT_TRANSFORM_CAPITALIZE && is_word_start)))))
