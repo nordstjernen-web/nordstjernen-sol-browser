@@ -276,12 +276,20 @@ if host_machine.system() == 'darwin'
   nordstjernen_deps += [dependency('appleframeworks', modules: ['OpenGL'])]
 endif
 
-sdl3_dep = dependency('sdl3', version: '>=3.2.0', required: get_option('audio'))
-if not sdl3_dep.found() and not is_mobile and get_option('audio').auto()
-  warning('SDL3 not found: building WITHOUT audio, so pages and videos ' +
-          'play silently. Install the SDL3 (3.2 or newer) development ' +
-          'package (libsdl3-dev, SDL3-devel, sdl3-dev or sdl3) or pass ' +
-          '-Daudio=disabled to silence this warning.')
+ns_audio_opt = get_option('audio')
+ns_audio_optional = is_mobile or ns_profile_claude
+if ns_audio_opt.disabled()
+  sdl3_dep = dependency('', required: false)
+else
+  sdl3_dep = dependency('sdl3', version: '>=3.2.0',
+                        required: ns_audio_opt.enabled() or not ns_audio_optional,
+                        not_found_message: 'Nordstjernen needs SDL3 3.2 or ' +
+                          'newer for audio (libsdl3-dev, SDL3-devel, sdl3-dev, ' +
+                          'sdl3, or MSYS2 mingw-w64-*-sdl3). Pass ' +
+                          '-Daudio=disabled to build a browser that plays no sound.')
+endif
+if not sdl3_dep.found() and ns_profile_claude and not ns_audio_opt.disabled()
+  warning('profile=claude: SDL3 not found, building WITHOUT audio.')
 endif
 ns_lib_c_args = []
 ns_sdl_deps = []

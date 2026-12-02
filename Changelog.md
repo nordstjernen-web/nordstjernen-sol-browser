@@ -3,6 +3,12 @@ Changelog:
 
 1.0.54-dev:
 ======
+* Build: SDL3 (3.2 or newer) is now required on desktop. A machine without
+  it used to get only a warning and a browser that played every video and
+  page silently, which is easy to miss: a YouTube video then had no sound.
+  `meson setup` now stops and names the package. Android and
+  `-Dprofile=claude` still build without it, and `-Daudio=disabled` still
+  makes a silent build on purpose.
 * Painting: positioned and z-indexed boxes are put into paint order much
   faster. Each one's z-index and tree position are worked out once, not on
   every comparison, where each comparison had walked the DOM to the root.
