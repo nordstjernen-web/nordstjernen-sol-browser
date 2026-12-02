@@ -558,38 +558,7 @@ static void dtf_extract_fields(double ms, const char *timeZone, DTFDateFields *o
    This is a pragmatic mapping for common locales. */
 static int dtf_default_numbering_system(const char *locale)
 {
-    if (strstart(locale, "ar", NULL))
-        return NS_ARAB;
-    if (strstart(locale, "th", NULL))
-        return NS_THAI;
-    if (strstart(locale, "bn", NULL))
-        return NS_BENG;
-    if (strstart(locale, "hi", NULL) || strstart(locale, "mr", NULL) ||
-        strstart(locale, "ne", NULL) || strstart(locale, "sa", NULL))
-        return NS_DEVA;
-    if (strstart(locale, "pa", NULL))
-        return NS_GURU;
-    if (strstart(locale, "gu", NULL))
-        return NS_GUJR;
-    if (strstart(locale, "ta", NULL))
-        return NS_TAML;
-    if (strstart(locale, "te", NULL))
-        return NS_TELU;
-    if (strstart(locale, "kn", NULL))
-        return NS_KNDA;
-    if (strstart(locale, "ml", NULL))
-        return NS_MLYM;
-    if (strstart(locale, "or", NULL))
-        return NS_ORYA;
-    if (strstart(locale, "my", NULL))
-        return NS_MYMR;
-    if (strstart(locale, "km", NULL))
-        return NS_KHMR;
-    if (strstart(locale, "lo", NULL))
-        return NS_LAOO;
-    if (strstart(locale, "am", NULL))
-        return NS_ETHI;
-    return NS_LATN;
+    return js_intl_default_numbering_system(locale);
 }
 
 /* Return the separator used before dayPeriod for a given locale.
