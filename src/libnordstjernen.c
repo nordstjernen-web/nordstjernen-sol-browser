@@ -3691,9 +3691,25 @@ static void
 browser_sync_field_selection(ns_browser *b)
 {
     const ns_node *field = b->js ? ns_js_focused_node(b->js) : NULL;
-    if (field && ns_node_editable_value(field))
+    if (field && ns_node_is_contenteditable_host(field))
+        ns_js_set_editable_selection(b->js, field, b->sel_anchor_byte,
+                                     b->caret_byte, FALSE);
+    else if (field && ns_node_editable_value(field))
         ns_js_set_text_control_selection(b->js, field, b->sel_anchor_byte,
                                          b->caret_byte);
+}
+
+static void
+browser_adopt_page_selection(ns_browser *b)
+{
+    const ns_node *field = b->js ? ns_js_focused_node(b->js) : NULL;
+    gsize anchor = 0, caret = 0;
+    if (!field || !ns_js_get_editable_selection(b->js, field, &anchor, &caret))
+        return;
+    if (anchor == b->sel_anchor_byte && caret == b->caret_byte) return;
+    b->sel_anchor_byte = anchor;
+    b->caret_byte = caret;
+    b->dirty = TRUE;
 }
 
 static int
@@ -5428,6 +5444,8 @@ browser_input_replace(ns_browser *b, ns_node *node, gsize del_start,
     b->caret_byte = del_start + ins_len;
     b->sel_anchor_byte = b->caret_byte;
     g_string_free(s, TRUE);
+    ns_js_set_editable_selection(b->js, node, b->sel_anchor_byte,
+                                 b->caret_byte, TRUE);
     if (b->js) {
         ns_js_dispatch_input_event(b->js, node, "input", input_type, data,
                                    NULL);
@@ -5736,6 +5754,7 @@ ns_browser_key_full(ns_browser *browser, int kind, const char *key,
         browser->keydown_prevented = kind == 0 && prevented;
         browser->key_text_suppressed = kind == 0 && prevented;
         if (ns_js_consume_mutated(browser->js)) browser->dirty = TRUE;
+        if (kind == 0 && prevented) browser_adopt_page_selection(browser);
 
         if (kind == 0 && !prevented && key && strcmp(key, "Enter") == 0 &&
             (mods & (2 | 4 | 8)) == 0) {

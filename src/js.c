@@ -54618,6 +54618,82 @@ ns_js_set_text_control_selection(ns_js *js, const ns_node *el,
     JS_FreeValue(ctx, element);
 }
 
+static ns_node *
+ns_js_editable_selection_node(const ns_node *host, const char **out_text)
+{
+    ns_node *text = ns_node_editable_text_node(host);
+    *out_text = text ? text->text : "";
+    return text ? text : ns_node_editable_text_container((ns_node *)host);
+}
+
+void
+ns_js_set_editable_selection(ns_js *js, const ns_node *host,
+                             gsize anchor_byte, gsize caret_byte,
+                             gboolean silent)
+{
+    if (!js || !js->ctx || js->halted ||
+        !ns_node_is_contenteditable_host(host))
+        return;
+    const char *text = NULL;
+    const ns_node *node = ns_js_editable_selection_node(host, &text);
+    gsize len = strlen(text);
+    JSContext *ctx = js->ctx;
+    JSValue global = JS_GetGlobalObject(ctx);
+    JSValue fn = JS_GetPropertyStr(ctx, global, "__ndCaretToSelection");
+    if (JS_IsFunction(ctx, fn)) {
+        JSValue args[4] = {
+            ns_make_node_wrapper(ctx, node),
+            JS_NewInt64(ctx, ns_utf16_units_before(text, MIN(anchor_byte, len))),
+            JS_NewInt64(ctx, ns_utf16_units_before(text, MIN(caret_byte, len))),
+            JS_NewBool(ctx, silent),
+        };
+        JSValue ret = JS_Call(ctx, fn, global, 4, args);
+        if (JS_IsException(ret)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, ret);
+        JS_FreeValue(ctx, args[0]);
+    }
+    JS_FreeValue(ctx, fn);
+    JS_FreeValue(ctx, global);
+}
+
+gboolean
+ns_js_get_editable_selection(ns_js *js, const ns_node *host,
+                             gsize *anchor_byte, gsize *caret_byte)
+{
+    if (!js || !js->ctx || js->halted ||
+        !ns_node_is_contenteditable_host(host))
+        return FALSE;
+    const char *text = NULL;
+    const ns_node *node = ns_js_editable_selection_node(host, &text);
+    JSContext *ctx = js->ctx;
+    JSValue global = JS_GetGlobalObject(ctx);
+    JSValue fn = JS_GetPropertyStr(ctx, global, "__ndSelectionToCaret");
+    gboolean found = FALSE;
+    if (JS_IsFunction(ctx, fn)) {
+        JSValue arg = ns_make_node_wrapper(ctx, node);
+        JSValue ret = JS_Call(ctx, fn, global, 1, &arg);
+        if (JS_IsException(ret)) JS_FreeValue(ctx, JS_GetException(ctx));
+        if (JS_IsArray(ret)) {
+            int64_t anchor = 0, focus = 0;
+            JSValue a = JS_GetPropertyUint32(ctx, ret, 0);
+            JSValue f = JS_GetPropertyUint32(ctx, ret, 1);
+            if (JS_ToInt64(ctx, &anchor, a) == 0 &&
+                JS_ToInt64(ctx, &focus, f) == 0 && anchor >= 0 && focus >= 0) {
+                *anchor_byte = (gsize)(ns_utf16_offset_to_ptr(text, (glong)anchor) - text);
+                *caret_byte = (gsize)(ns_utf16_offset_to_ptr(text, (glong)focus) - text);
+                found = TRUE;
+            }
+            JS_FreeValue(ctx, a);
+            JS_FreeValue(ctx, f);
+        }
+        JS_FreeValue(ctx, ret);
+        JS_FreeValue(ctx, arg);
+    }
+    JS_FreeValue(ctx, fn);
+    JS_FreeValue(ctx, global);
+    return found;
+}
+
 static JSValue
 ns_text_selection_fire_job(JSContext *ctx, int argc, JSValueConst *argv)
 {

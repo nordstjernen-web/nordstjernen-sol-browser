@@ -1828,6 +1828,7 @@ static const ns_node *g_focused_input_for_layout;
 static const ns_node *g_open_select_for_layout;
 static gboolean       g_focused_is_contenteditable_for_layout;
 static const ns_node *g_focused_editable_text_for_layout;
+static const ns_node *g_focused_editable_empty_for_layout;
 static gsize          g_focused_caret_byte_for_layout;
 static gsize          g_focused_sel_anchor_byte_for_layout;
 static gboolean       g_datalist_open_for_layout;
@@ -4604,6 +4605,13 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
     if (!n->name) {
         for (const ns_node *c = n->first_child; c; c = c->next_sibling)
             collect_walk(c, ctx, depth + 1);
+        return;
+    }
+    if (ns_node_is_tag(n, NS_TAG_BR) &&
+        n->parent == g_focused_editable_empty_for_layout && !n->prev_sibling) {
+        gsize caret_pos = ctx->out->len;
+        g_string_append(ctx->out, "\xc2\xa0");
+        emit_attr(ctx->attrs, NS_INLINE_CARET, caret_pos, caret_pos + 1);
         return;
     }
     if (ns_node_is_tag(n, NS_TAG_BR)) {
@@ -20251,6 +20259,10 @@ ns_layout_build(const ns_node *doc, GHashTable *styles, double viewport_width,
     g_focused_editable_text_for_layout =
         g_focused_is_contenteditable_for_layout
             ? ns_node_editable_text_node(focused_input) : NULL;
+    g_focused_editable_empty_for_layout =
+        g_focused_is_contenteditable_for_layout &&
+        !g_focused_editable_text_for_layout
+            ? ns_node_editable_text_container((ns_node *)focused_input) : NULL;
     g_focused_caret_byte_for_layout = focused_caret_byte;
     g_focused_sel_anchor_byte_for_layout = focused_sel_anchor_byte;
     g_image_cache_for_layout = image_cache;
@@ -20274,6 +20286,7 @@ ns_layout_build(const ns_node *doc, GHashTable *styles, double viewport_width,
     g_focused_input_for_layout = NULL;
     g_focused_is_contenteditable_for_layout = FALSE;
     g_focused_editable_text_for_layout = NULL;
+    g_focused_editable_empty_for_layout = NULL;
     g_focused_caret_byte_for_layout = 0;
     g_focused_sel_anchor_byte_for_layout = 0;
     g_image_cache_for_layout = NULL;

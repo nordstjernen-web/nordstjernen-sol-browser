@@ -12741,6 +12741,24 @@
         function getSelectionImpl() { return theSelection; }
         global.getSelection = getSelectionImpl;
         if (doc) { try { doc.getSelection = getSelectionImpl; } catch (e) {} }
+
+        var caretEventPending = false;
+        Object.defineProperty(global, '__ndCaretToSelection', { value: function (node, anchor, focus, silent) {
+            var s = theSelection;
+            if (!(s._range && s.anchorNode === node && s.focusNode === node &&
+                  s.anchorOffset === anchor && s.focusOffset === focus)) {
+                try { s.setBaseAndExtent(node, anchor, node, focus); } catch (e) { return; }
+                caretEventPending = true;
+            }
+            if (silent || !caretEventPending) return;
+            caretEventPending = false;
+            if (doc) { try { doc.dispatchEvent(new Event('selectionchange')); } catch (e) {} }
+        } });
+        Object.defineProperty(global, '__ndSelectionToCaret', { value: function (node) {
+            var s = theSelection;
+            if (!s._range || s.focusNode !== node) return null;
+            return [s.anchorNode === node ? s.anchorOffset : s.focusOffset, s.focusOffset];
+        } });
     })();
 
     (function () {
