@@ -56,9 +56,9 @@
 
 #if defined(__linux__) || defined(__APPLE__)
 static gboolean ns_runtime_dir_writable = TRUE;
+static gboolean ns_config_dir_writable = TRUE;
 #endif
 #ifdef __linux__
-static gboolean ns_config_dir_writable = TRUE;
 static gboolean ns_landlock_scope_abstract_sockets;
 #endif
 
@@ -100,7 +100,7 @@ ns_security_capture_devices_allowed(void)
 void
 ns_security_config_dir_read_only(void)
 {
-#ifdef __linux__
+#if defined(__linux__) || defined(__APPLE__)
     ns_config_dir_writable = FALSE;
 #endif
 }
@@ -1338,16 +1338,27 @@ ns_security_sandbox_init(const char *self_exe)
         "  (subpath \"/tmp\")\n"
         "  (subpath \"/dev\")\n");
 
-    sb_append_subpath(prof, g_get_user_runtime_dir());
+    if (ns_runtime_dir_writable)
+        sb_append_subpath(prof, g_get_user_runtime_dir());
 
-    sb_append_own_dir(prof, g_get_user_config_dir());
+    if (ns_config_dir_writable) {
+        sb_append_own_dir(prof, g_get_user_config_dir());
+    } else {
+        const char *cfg_root = g_get_user_config_dir();
+        if (cfg_root && *cfg_root) {
+            char *cookies_dir =
+                g_build_filename(cfg_root, "nordstjernen", "cookies", NULL);
+            sb_append_subpath(prof, cookies_dir);
+            g_free(cookies_dir);
+        }
+    }
     sb_append_own_dir(prof, g_get_user_data_dir());
     sb_append_own_dir(prof, g_get_user_cache_dir());
-    if (ns_runtime_dir_writable)
+    if (ns_runtime_dir_writable) {
         sb_append_own_dir(prof, g_get_user_state_dir());
-
-    const char *dl = g_get_user_special_dir(G_USER_DIRECTORY_DOWNLOAD);
-    sb_append_subpath(prof, dl);
+        const char *dl = g_get_user_special_dir(G_USER_DIRECTORY_DOWNLOAD);
+        sb_append_subpath(prof, dl);
+    }
 
     if (ns_extra_writable_dirs) {
         for (guint i = 0; i < ns_extra_writable_dirs->len; i++)
@@ -1356,6 +1367,15 @@ ns_security_sandbox_init(const char *self_exe)
     }
 
     g_string_append(prof, ")\n");
+
+    if (!ns_runtime_dir_writable) {
+        const char *state_root = g_get_user_state_dir();
+        if (state_root && *state_root) {
+            g_string_append(prof, "(deny file-read*\n");
+            sb_append_own_dir(prof, state_root);
+            g_string_append(prof, ")\n");
+        }
+    }
 
     if (ns_process_exec_denied)
         g_string_append(prof,
@@ -1368,13 +1388,15 @@ ns_security_sandbox_init(const char *self_exe)
     int rc = sandbox_init(prof->str, 0, &err);
 #pragma clang diagnostic pop
     if (rc != 0) {
-        g_warning("sandbox: macOS Seatbelt init failed, process is NOT "
-                  "filesystem-confined: %s", err ? err : "unknown error");
+        g_critical("sandbox: macOS Seatbelt init failed, refusing to run "
+                   "unconfined: %s", err ? err : "unknown error");
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
         if (err)
             sandbox_free_error(err);
 #pragma clang diagnostic pop
+        g_string_free(prof, TRUE);
+        _exit(78);
     } else {
         ns_status.seatbelt_enforced = TRUE;
         g_info("sandbox: macOS Seatbelt filesystem write-confinement active");
