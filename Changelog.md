@@ -1,7 +1,7 @@
 Changelog:
 ==Significant changes in each release:
 
-1.0.54-dev:
+1.0.54:
 ======
 * WebAssembly: a shared memory that a module defines itself now lives
   on its own, so a SharedArrayBuffer or a worker's Memory that outlives
