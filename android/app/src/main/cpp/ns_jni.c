@@ -11,6 +11,7 @@
 
 #include "ipc_http.h"
 #include "libnordstjernen.h"
+#include "net.h"
 #include "proc_limits.h"
 #include "renderer_serve.h"
 #include "rproc_http.h"
@@ -362,6 +363,7 @@ Java_org_nordstjernen_WebBrowser_NativeBrowser_nativeInit(JNIEnv *env, jclass cl
 
     int rc = ns_browser_init();
     if (rc == 0) {
+        ns_net_set_allow_file_urls(FALSE);
         ns_rproc_http_set_inproc(android_inproc_attach);
         g_engine_inited = 1;
     }

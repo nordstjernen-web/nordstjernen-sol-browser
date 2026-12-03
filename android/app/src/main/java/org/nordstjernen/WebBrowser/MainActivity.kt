@@ -248,17 +248,34 @@ class MainActivity : AppCompatActivity() {
      * shared to the app, a system web search, or text sent through the
      * "process text" menu of another app.
      */
+    private fun isAllowedExternalUrl(url: String): Boolean {
+        val lower = url.trim().lowercase()
+        return lower.startsWith("http://") || lower.startsWith("https://")
+    }
+
+    private fun isAllowedPageNavUrl(url: String): Boolean {
+        val lower = url.trim().lowercase()
+        return lower.startsWith("http://") ||
+            lower.startsWith("https://") ||
+            lower.startsWith("data:") ||
+            lower.startsWith("blob:") ||
+            lower == "about:blank"
+    }
+
     private fun initialUrl(): String {
         val i = intent ?: return getString(R.string.home_url)
         val data = i.data?.toString()
-        if (!data.isNullOrEmpty()) return data
+        if (!data.isNullOrEmpty() && isAllowedExternalUrl(data)) return data
         val shared = when (i.action) {
             Intent.ACTION_SEND -> i.getStringExtra(Intent.EXTRA_TEXT)
             Intent.ACTION_WEB_SEARCH -> i.getStringExtra(android.app.SearchManager.QUERY)
             Intent.ACTION_PROCESS_TEXT -> i.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
             else -> null
         }
-        if (!shared.isNullOrBlank()) return normalizeUrl(shared.trim())
+        if (!shared.isNullOrBlank()) {
+            val normalized = normalizeUrl(shared.trim())
+            if (isAllowedExternalUrl(normalized)) return normalized
+        }
         return getString(R.string.home_url)
     }
 
@@ -271,7 +288,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun navigateFromPage(url: String) {
-        if (!initialized || url.isEmpty()) return
+        if (!initialized || url.isEmpty() || !isAllowedPageNavUrl(url)) return
         pushHistory(url)
         load(history[historyIndex], reuseCurrent = true, fromHistory = false)
     }
