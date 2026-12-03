@@ -182,11 +182,18 @@ ns_os_vdec_send(ns_os_vdec *d, const uint8_t *data, size_t len, int64_t pts_us)
 static int
 vdec_copy(ns_os_vdec *d, const uint8_t *buf, size_t size, ns_os_frame *out)
 {
+    if (d->crop_left < 0 || d->crop_top < 0 ||
+        d->crop_right < d->crop_left || d->crop_bottom < d->crop_top ||
+        d->stride <= 0 || d->slice_height <= 0 ||
+        d->crop_right >= d->stride || d->crop_bottom >= d->slice_height)
+        return 0;
     int w = d->crop_right - d->crop_left + 1;
     int h = d->crop_bottom - d->crop_top + 1;
-    if (w <= 0 || h <= 0 || d->stride <= 0 || d->slice_height <= 0) return 0;
-    size_t luma = (size_t)d->stride * (size_t)d->slice_height;
-    if (size < luma + luma / 2) return 0;
+    if (w <= 0 || h <= 0 || w > NS_OS_MAX_DIM || h > NS_OS_MAX_DIM) return 0;
+    size_t luma = 0;
+    if (__builtin_mul_overflow((size_t)d->stride, (size_t)d->slice_height, &luma))
+        return 0;
+    if (size < luma || size - luma < luma / 2) return 0;
     const uint8_t *y = buf + (size_t)d->crop_top * (size_t)d->stride + (size_t)d->crop_left;
     if (d->color_format == NS_MC_COLOR_NV12) {
         const uint8_t *uv = buf + luma + (size_t)(d->crop_top / 2) * (size_t)d->stride +
@@ -221,7 +228,10 @@ ns_os_vdec_receive(ns_os_vdec *d, ns_os_frame *out)
         size_t size = 0;
         uint8_t *buf = AMediaCodec_getOutputBuffer(d->codec, (size_t)idx, &size);
         int ok = 0;
-        if (buf && info.size > 0 && !(info.flags & NS_MC_FLAG_CONFIG))
+        if (buf && info.offset >= 0 && info.size > 0 &&
+            (size_t)info.offset <= size &&
+            (size_t)info.size <= size - (size_t)info.offset &&
+            !(info.flags & NS_MC_FLAG_CONFIG))
             ok = vdec_copy(d, buf + info.offset, (size_t)info.size, out);
         AMediaCodec_releaseOutputBuffer(d->codec, (size_t)idx, false);
         if (info.flags & NS_MC_FLAG_EOS && !ok) return NS_OS_AGAIN;
@@ -369,7 +379,9 @@ ns_os_adec_decode(ns_os_adec *d, const uint8_t *data, size_t len,
         if (idx < 0) break;
         size_t size = 0;
         uint8_t *buf = AMediaCodec_getOutputBuffer(d->codec, (size_t)idx, &size);
-        if (buf && info.size > 0)
+        if (buf && info.offset >= 0 && info.size > 0 &&
+            (size_t)info.offset <= size &&
+            (size_t)info.size <= size - (size_t)info.offset)
             adec_append(d, buf + info.offset, (size_t)info.size, &pcm, &frames, &cap);
         AMediaCodec_releaseOutputBuffer(d->codec, (size_t)idx, false);
         wait = 0;
