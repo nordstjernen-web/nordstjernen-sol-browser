@@ -74442,7 +74442,7 @@ ns_js_eval_script_source(ns_js *js, ns_node *script, const char *source,
     ns_node *previous_script = js->current_script;
     ns_frame_url fu;
     js->current_doc = document ? document : previous_doc;
-    js->current_script = script;
+    js->current_script = is_module ? NULL : script;
     const char *document_url = ns_js_realm_url(js, realm);
     ns_frame_url_enter(js, &fu, document_url ? document_url : origin);
 
@@ -77161,85 +77161,6 @@ ns_js_run_iframe_scripts(ns_js *js, ns_node *content_root,
     ns_js_iframe_restore_event_targets(js->ctx);
     ns_js_iframe_restore_scheduling(js->ctx);
 
-    for (guint i = 0; i < tasks->len; i++) {
-        ns_node *n = g_array_index(tasks, ns_script_task, i).node;
-        if (!n || ns_element_get_attr(n, NS_SCRIPT_ALREADY_STARTED)) continue;
-        if (!ns_script_type_supported(n) || ns_script_skipped_by_nomodule(n)) {
-            ns_element_set_attr(n, NS_SCRIPT_ALREADY_STARTED, "1");
-            continue;
-        }
-        if (ns_script_type_is_module(n)) { g_ptr_array_add(modules, n); continue; }
-        ns_element_set_attr(n, NS_SCRIPT_ALREADY_STARTED, "1");
-        const char *src = ns_element_get_attr(n, "src");
-        const char *nonce = ns_element_get_attr(n, "nonce");
-        if (src && *src) {
-            char *abs_url = ns_url_resolve(origin, src);
-            if (abs_url && !ns_iframe_script_url_allowed(js, frame_csp, abs_url,
-                                                         origin, nonce))
-                g_clear_pointer(&abs_url, g_free);
-            if (abs_url) {
-                GError *err = NULL;
-                ns_perf_resource_info info = { 0 };
-                ns_js_element_perf_info(js, n, &info);
-                ns_response *r = ns_js_fetch_subresource(js, abs_url, origin,
-                                                         NULL, &err, "script",
-                                                         &info);
-                gboolean nosniff_blocked = r &&
-                    ns_net_header_is_nosniff(r->x_content_type_options) &&
-                    !content_type_is_javascript(r->content_type);
-                gboolean policy_blocked = r && r->final_url &&
-                    strcmp(r->final_url, abs_url) != 0 &&
-                    !ns_iframe_script_url_allowed(js, frame_csp, r->final_url,
-                                                  origin, nonce);
-                gboolean sri_blocked = r && r->body &&
-                    !ns_security_sri_check(ns_element_get_attr(n, "integrity"),
-                                           r->body->data, r->body->len);
-                if (sri_blocked && js->log_cb) {
-                    char *line = g_strdup_printf("SRI mismatch: script %s",
-                                                 abs_url);
-                    js->log_cb(line, js->log_user_data);
-                    g_free(line);
-                }
-                if (!nosniff_blocked && !policy_blocked && !sri_blocked &&
-                    r && r->body && r->body->len > 0 &&
-                    !r->error && (r->status == 200 || r->status == 0)) {
-                    if (r->body->len <= expose_scan_cap &&
-                        !ns_js_iframe_source_is_webpack_chunk((const char *)r->body->data,
-                            r->body->len))
-                        ns_js_iframe_collect_exposed_names(exposed_names, exposed_seen,
-                            (const char *)r->body->data, r->body->len);
-                    ns_iframe_classic_source_add(classic_sources,
-                        (const char *)r->body->data, r->body->len, abs_url, n);
-                    g_string_append_len(concat, (const char *)r->body->data,
-                                        (gssize)r->body->len);
-                    g_string_append(concat, "\n;\n");
-                }
-                if (r) ns_response_free(r);
-                g_clear_error(&err);
-                g_free(abs_url);
-            }
-        } else if (!ns_iframe_inline_script_allowed(js, frame_csp, n, origin,
-                                                    nonce)) {
-            continue;
-        } else {
-            GString *inline_source = g_string_new(NULL);
-            for (const ns_node *c = n->first_child; c; c = c->next_sibling)
-                if (c->kind == NS_NODE_TEXT && c->text) {
-                    gsize inline_len = strlen(c->text);
-                    if (!ns_js_iframe_source_is_webpack_chunk(c->text, inline_len))
-                        ns_js_iframe_collect_exposed_names(exposed_names, exposed_seen,
-                            c->text, inline_len);
-                    g_string_append_len(inline_source, c->text,
-                                        (gssize)inline_len);
-                    g_string_append(concat, c->text);
-                }
-            ns_iframe_classic_source_add(classic_sources,
-                inline_source->str, inline_source->len, origin, n);
-            g_string_free(inline_source, TRUE);
-            g_string_append(concat, "\n;\n");
-        }
-    }
-
     JSContext *fctx = NULL;
     JSValue fwin = JS_NULL, floc = JS_NULL, fhist = JS_NULL;
     gboolean has_inline_handlers =
@@ -77249,15 +77170,13 @@ ns_js_run_iframe_scripts(ns_js *js, ns_node *content_root,
     if (initial_blank) g_hash_table_remove(js->initial_blank_realms, iframe);
     gboolean reuse_blank = initial_blank && !(sandbox & NS_FRAME_CROSS_ORIGIN) &&
         g_hash_table_lookup(js->frame_contexts, iframe) == initial_blank;
-    if (reuse_blank || classic_sources->len > 0 || modules->len > 0 ||
-        has_inline_handlers)
+    if (reuse_blank || tasks->len > 0 || has_inline_handlers)
         fctx = ns_iframe_make_realm_context(js, iframe, iframe_doc, origin,
                                             ns_iframe_doc_url(iframe), sandbox,
                                             reuse_blank ? initial_blank : NULL,
                                             &fwin, &floc, &fhist);
 
-    if ((classic_sources->len > 0 || has_inline_handlers || reuse_blank) &&
-        fctx && JS_IsObject(fwin)) {
+    if (fctx && iframe && JS_IsObject(fwin)) {
         JSValue outward_window = JS_NULL;
         if ((sandbox & NS_FRAME_CROSS_ORIGIN) && iframe) {
             outward_window = ns_iframe_lookup_realm_window(js, iframe);
@@ -77283,129 +77202,171 @@ ns_js_run_iframe_scripts(ns_js *js, ns_node *content_root,
                                   preserve_outward ? outward_window : fwin));
         }
         JS_FreeValue(js->ctx, outward_window);
-        gint64 iframe_deadline_us =
-            g_get_monotonic_time() + ns_js_eval_budget_us();
-        ns_realm_scope frame_scope;
-        gboolean in_frame_scope = iframe != NULL;
-        if (in_frame_scope)
-            ns_js_frame_scope_enter(js, fctx, iframe, &frame_scope);
         js->frame_parser_depth++;
-        for (guint i = 0; i < classic_sources->len; i++) {
-            if (g_get_monotonic_time() >= iframe_deadline_us) break;
-            ns_iframe_classic_source *source =
-                g_ptr_array_index(classic_sources, i);
-            ns_node *previous_script = js->current_script;
-            js->current_script = source->script;
-            js->eval_deadline_us = iframe_deadline_us;
-            js->eval_depth++;
-            JSValue v = JS_Eval(fctx, source->text, source->len, source->url,
-                                JS_EVAL_TYPE_GLOBAL);
-            js->eval_depth--;
-            js->eval_deadline_us = 0;
-            if (js->eval_depth == 0) {
-                ns_js_flush_document_write(js);
-                ns_js_schedule_pending_script_drain(js);
-            }
-            if (JS_IsException(v)) {
-                JSValue ex = JS_GetException(fctx);
-                const char *m = JS_ToCString(fctx, ex);
-                if (m && js->log_cb) {
-                    JSValue stk = JS_GetPropertyStr(fctx, ex, "stack");
-                    const char *s = JS_ToCString(fctx, stk);
-                    char *line = g_strdup_printf("JS error in %s: %s%s%s",
-                                                 source->url, m,
-                                                 s ? "\n" : "", s ? s : "");
-                    js->log_cb(line, js->log_user_data);
-                    g_free(line);
-                    if (s) JS_FreeCString(fctx, s);
-                    JS_FreeValue(fctx, stk);
-                }
-                if (m) JS_FreeCString(fctx, m);
-                JS_FreeValue(fctx, ex);
-            }
-            JS_FreeValue(fctx, v);
-            ns_js_microtask_checkpoint(js);
-            js->current_script = previous_script;
-        }
+        ns_js_register_import_maps(js, content_root);
+        ns_js_run_parser_blocking_scripts(js, tasks, origin);
+        ns_js_set_doc_ready_state(js, js->current_doc, 1);
+        ns_js_run_script_schedule(js, tasks, NS_SCRIPT_DEFERRED, origin);
+        ns_js_run_script_schedule(js, tasks, NS_SCRIPT_ASYNC, origin);
         js->frame_parser_depth--;
-        if (in_frame_scope) ns_js_realm_scope_leave(js, &frame_scope);
-    } else if (concat->len > 0 && !(sandbox & NS_FRAME_CROSS_ORIGIN) &&
-               !ns_iframe_parent_realm_is_native(js, iframe)) {
-        GString *w = g_string_new(
-            "(function(window,self,globalThis,top,parent,document,location,history){\nwith(window){\n");
-        g_string_append_len(w, concat->str, (gssize)concat->len);
-        g_string_append(w, "\n}\n");
-        ns_js_iframe_append_exposed_globals(w, exposed_names);
-        g_string_append(w, "\n})");
-        JSValue fn = JS_Eval(js->ctx, w->str, w->len, origin ? origin : "inline",
-                             JS_EVAL_TYPE_GLOBAL);
-        g_string_free(w, TRUE);
-        if (!JS_IsException(fn) && JS_IsFunction(js->ctx, fn)) {
-            JSValue g = JS_GetGlobalObject(js->ctx);
-            JSValue scope = JS_IsObject(iframe_scope)
-                ? JS_DupValue(js->ctx, iframe_scope)
-                : ns_iframe_make_scope(js->ctx, iframe_doc, origin,
-                                       ns_iframe_doc_url(iframe), sandbox,
-                                       iframe);
-            JSValue swin = JS_NULL, sloc = JS_NULL, shist = JS_NULL;
-            if (JS_IsObject(scope)) {
-                swin  = JS_GetPropertyStr(js->ctx, scope, "window");
-                sloc  = JS_GetPropertyStr(js->ctx, scope, "location");
-                shist = JS_GetPropertyStr(js->ctx, scope, "history");
-            }
-            if (!JS_IsObject(swin))  { JS_FreeValue(js->ctx, swin);  swin  = JS_DupValue(js->ctx, g); }
-            if (!JS_IsObject(sloc))  { JS_FreeValue(js->ctx, sloc);  sloc  = JS_GetPropertyStr(js->ctx, g, "location"); }
-            if (!JS_IsObject(shist)) { JS_FreeValue(js->ctx, shist); shist = JS_GetPropertyStr(js->ctx, g, "history"); }
-            JSValueConst args[8] = { swin, swin, g, g, swin,
-                                     iframe_doc, sloc, shist };
-            js->eval_deadline_us = g_get_monotonic_time() + ns_js_eval_budget_us();
-            js->eval_depth++;
-            JSValue v = JS_Call(js->ctx, fn, swin, 8, args);
-            js->eval_depth--;
-            js->eval_deadline_us = 0;
-            if (js->eval_depth == 0) {
-                ns_js_flush_document_write(js);
-                ns_js_schedule_pending_script_drain(js);
-            }
-            if (JS_IsException(v)) {
-                JSValue ex = JS_GetException(js->ctx);
-                const char *m = JS_ToCString(js->ctx, ex);
-                if (m && js->log_cb) {
-                    JSValue stk = JS_GetPropertyStr(js->ctx, ex, "stack");
-                    const char *s = JS_ToCString(js->ctx, stk);
-                    char *line = g_strdup_printf("JS error in %s: %s%s%s",
-                                                 origin ? origin : "inline", m,
-                                                 s ? "\n" : "", s ? s : "");
-                    js->log_cb(line, js->log_user_data);
-                    g_free(line);
-                    if (s) JS_FreeCString(js->ctx, s);
-                    JS_FreeValue(js->ctx, stk);
-                }
-                if (m) JS_FreeCString(js->ctx, m);
-                JS_FreeValue(js->ctx, ex);
-            }
-            JS_FreeValue(js->ctx, v);
-            JS_FreeValue(js->ctx, swin);
-            JS_FreeValue(js->ctx, sloc);
-            JS_FreeValue(js->ctx, shist);
-            JS_FreeValue(js->ctx, scope);
-            JS_FreeValue(js->ctx, g);
-        } else if (JS_IsException(fn)) {
-            JS_FreeValue(js->ctx, JS_GetException(js->ctx));
-        }
-        JS_FreeValue(js->ctx, fn);
-    }
-
-    if (modules->len > 0 && JS_IsObject(fwin)) {
-        JSValue mscope = JS_NewObject(js->ctx);
-        JS_SetPropertyStr(js->ctx, mscope, "window", JS_DupValue(js->ctx, fwin));
-        JS_SetPropertyStr(js->ctx, mscope, "location", JS_DupValue(js->ctx, floc));
-        JS_SetPropertyStr(js->ctx, mscope, "history", JS_DupValue(js->ctx, fhist));
-        ns_js_run_iframe_modules(js, modules, origin, iframe_doc, mscope, sandbox);
-        JS_FreeValue(js->ctx, mscope);
     } else {
-        ns_js_run_iframe_modules(js, modules, origin, iframe_doc, iframe_scope,
-                                 sandbox);
+        for (guint i = 0; i < tasks->len; i++) {
+            ns_node *n = g_array_index(tasks, ns_script_task, i).node;
+            if (!n || ns_element_get_attr(n, NS_SCRIPT_ALREADY_STARTED)) continue;
+            if (!ns_script_type_supported(n) || ns_script_skipped_by_nomodule(n)) {
+                ns_element_set_attr(n, NS_SCRIPT_ALREADY_STARTED, "1");
+                continue;
+            }
+            if (ns_script_type_is_module(n)) { g_ptr_array_add(modules, n); continue; }
+            ns_element_set_attr(n, NS_SCRIPT_ALREADY_STARTED, "1");
+            const char *src = ns_element_get_attr(n, "src");
+            const char *nonce = ns_element_get_attr(n, "nonce");
+            if (src && *src) {
+                char *abs_url = ns_url_resolve(origin, src);
+                if (abs_url && !ns_iframe_script_url_allowed(js, frame_csp, abs_url,
+                                                             origin, nonce))
+                    g_clear_pointer(&abs_url, g_free);
+                if (abs_url) {
+                    GError *err = NULL;
+                    ns_perf_resource_info info = { 0 };
+                    ns_js_element_perf_info(js, n, &info);
+                    ns_response *r = ns_js_fetch_subresource(js, abs_url, origin,
+                                                             NULL, &err, "script",
+                                                             &info);
+                    gboolean nosniff_blocked = r &&
+                        ns_net_header_is_nosniff(r->x_content_type_options) &&
+                        !content_type_is_javascript(r->content_type);
+                    gboolean policy_blocked = r && r->final_url &&
+                        strcmp(r->final_url, abs_url) != 0 &&
+                        !ns_iframe_script_url_allowed(js, frame_csp, r->final_url,
+                                                      origin, nonce);
+                    gboolean sri_blocked = r && r->body &&
+                        !ns_security_sri_check(ns_element_get_attr(n, "integrity"),
+                                               r->body->data, r->body->len);
+                    if (sri_blocked && js->log_cb) {
+                        char *line = g_strdup_printf("SRI mismatch: script %s",
+                                                     abs_url);
+                        js->log_cb(line, js->log_user_data);
+                        g_free(line);
+                    }
+                    if (!nosniff_blocked && !policy_blocked && !sri_blocked &&
+                        r && r->body && r->body->len > 0 &&
+                        !r->error && (r->status == 200 || r->status == 0)) {
+                        if (r->body->len <= expose_scan_cap &&
+                            !ns_js_iframe_source_is_webpack_chunk((const char *)r->body->data,
+                                r->body->len))
+                            ns_js_iframe_collect_exposed_names(exposed_names, exposed_seen,
+                                (const char *)r->body->data, r->body->len);
+                        ns_iframe_classic_source_add(classic_sources,
+                            (const char *)r->body->data, r->body->len, abs_url, n);
+                        g_string_append_len(concat, (const char *)r->body->data,
+                                            (gssize)r->body->len);
+                        g_string_append(concat, "\n;\n");
+                    }
+                    if (r) ns_response_free(r);
+                    g_clear_error(&err);
+                    g_free(abs_url);
+                }
+            } else if (!ns_iframe_inline_script_allowed(js, frame_csp, n, origin,
+                                                        nonce)) {
+                continue;
+            } else {
+                GString *inline_source = g_string_new(NULL);
+                for (const ns_node *c = n->first_child; c; c = c->next_sibling)
+                    if (c->kind == NS_NODE_TEXT && c->text) {
+                        gsize inline_len = strlen(c->text);
+                        if (!ns_js_iframe_source_is_webpack_chunk(c->text, inline_len))
+                            ns_js_iframe_collect_exposed_names(exposed_names, exposed_seen,
+                                c->text, inline_len);
+                        g_string_append_len(inline_source, c->text,
+                                            (gssize)inline_len);
+                        g_string_append(concat, c->text);
+                    }
+                ns_iframe_classic_source_add(classic_sources,
+                    inline_source->str, inline_source->len, origin, n);
+                g_string_free(inline_source, TRUE);
+                g_string_append(concat, "\n;\n");
+            }
+        }
+
+        if (concat->len > 0 && !(sandbox & NS_FRAME_CROSS_ORIGIN) &&
+                  !ns_iframe_parent_realm_is_native(js, iframe)) {
+            GString *w = g_string_new(
+                "(function(window,self,globalThis,top,parent,document,location,history){\nwith(window){\n");
+            g_string_append_len(w, concat->str, (gssize)concat->len);
+            g_string_append(w, "\n}\n");
+            ns_js_iframe_append_exposed_globals(w, exposed_names);
+            g_string_append(w, "\n})");
+            JSValue fn = JS_Eval(js->ctx, w->str, w->len, origin ? origin : "inline",
+                                 JS_EVAL_TYPE_GLOBAL);
+            g_string_free(w, TRUE);
+            if (!JS_IsException(fn) && JS_IsFunction(js->ctx, fn)) {
+                JSValue g = JS_GetGlobalObject(js->ctx);
+                JSValue scope = JS_IsObject(iframe_scope)
+                    ? JS_DupValue(js->ctx, iframe_scope)
+                    : ns_iframe_make_scope(js->ctx, iframe_doc, origin,
+                                           ns_iframe_doc_url(iframe), sandbox,
+                                           iframe);
+                JSValue swin = JS_NULL, sloc = JS_NULL, shist = JS_NULL;
+                if (JS_IsObject(scope)) {
+                    swin  = JS_GetPropertyStr(js->ctx, scope, "window");
+                    sloc  = JS_GetPropertyStr(js->ctx, scope, "location");
+                    shist = JS_GetPropertyStr(js->ctx, scope, "history");
+                }
+                if (!JS_IsObject(swin))  { JS_FreeValue(js->ctx, swin);  swin  = JS_DupValue(js->ctx, g); }
+                if (!JS_IsObject(sloc))  { JS_FreeValue(js->ctx, sloc);  sloc  = JS_GetPropertyStr(js->ctx, g, "location"); }
+                if (!JS_IsObject(shist)) { JS_FreeValue(js->ctx, shist); shist = JS_GetPropertyStr(js->ctx, g, "history"); }
+                JSValueConst args[8] = { swin, swin, g, g, swin,
+                                         iframe_doc, sloc, shist };
+                js->eval_deadline_us = g_get_monotonic_time() + ns_js_eval_budget_us();
+                js->eval_depth++;
+                JSValue v = JS_Call(js->ctx, fn, swin, 8, args);
+                js->eval_depth--;
+                js->eval_deadline_us = 0;
+                if (js->eval_depth == 0) {
+                    ns_js_flush_document_write(js);
+                    ns_js_schedule_pending_script_drain(js);
+                }
+                if (JS_IsException(v)) {
+                    JSValue ex = JS_GetException(js->ctx);
+                    const char *m = JS_ToCString(js->ctx, ex);
+                    if (m && js->log_cb) {
+                        JSValue stk = JS_GetPropertyStr(js->ctx, ex, "stack");
+                        const char *s = JS_ToCString(js->ctx, stk);
+                        char *line = g_strdup_printf("JS error in %s: %s%s%s",
+                                                     origin ? origin : "inline", m,
+                                                     s ? "\n" : "", s ? s : "");
+                        js->log_cb(line, js->log_user_data);
+                        g_free(line);
+                        if (s) JS_FreeCString(js->ctx, s);
+                        JS_FreeValue(js->ctx, stk);
+                    }
+                    if (m) JS_FreeCString(js->ctx, m);
+                    JS_FreeValue(js->ctx, ex);
+                }
+                JS_FreeValue(js->ctx, v);
+                JS_FreeValue(js->ctx, swin);
+                JS_FreeValue(js->ctx, sloc);
+                JS_FreeValue(js->ctx, shist);
+                JS_FreeValue(js->ctx, scope);
+                JS_FreeValue(js->ctx, g);
+            } else if (JS_IsException(fn)) {
+                JS_FreeValue(js->ctx, JS_GetException(js->ctx));
+            }
+            JS_FreeValue(js->ctx, fn);
+        }
+
+        if (modules->len > 0 && JS_IsObject(fwin)) {
+            JSValue mscope = JS_NewObject(js->ctx);
+            JS_SetPropertyStr(js->ctx, mscope, "window", JS_DupValue(js->ctx, fwin));
+            JS_SetPropertyStr(js->ctx, mscope, "location", JS_DupValue(js->ctx, floc));
+            JS_SetPropertyStr(js->ctx, mscope, "history", JS_DupValue(js->ctx, fhist));
+            ns_js_run_iframe_modules(js, modules, origin, iframe_doc, mscope, sandbox);
+            JS_FreeValue(js->ctx, mscope);
+        } else {
+            ns_js_run_iframe_modules(js, modules, origin, iframe_doc, iframe_scope,
+                                     sandbox);
+        }
     }
     ns_js_iframe_proto_cleanup(js->ctx, proto_snapshot);
     ns_js_iframe_restore_custom_elements(js->ctx);
