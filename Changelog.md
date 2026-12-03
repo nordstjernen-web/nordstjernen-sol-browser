@@ -3,6 +3,13 @@ Changelog:
 
 1.0.54:
 ======
+* Editable text (`contenteditable`): the page's selection
+  (`window.getSelection()`) now follows the caret as you type, move and
+  click, with a `selectionchange` event, and when a page's own key
+  handler moves the selection the caret follows it. Editors that handle
+  Backspace and Delete themselves, such as the prompt box on
+  gemini.google.com, deleted nothing because they saw the caret at the
+  start of the text. An empty editable paragraph now shows the caret.
 * CSS animations: an inherited property that an animation changes on an
   element, such as `visibility`, now also reaches the `::before` and
   `::after` of the elements inside it. Icon buttons that an animation
