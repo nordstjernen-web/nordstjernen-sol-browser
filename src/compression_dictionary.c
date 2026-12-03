@@ -13,6 +13,7 @@
 
 struct ns_dictionary {
     gint     refcount;
+    char    *partition;
     char    *origin;
     char    *url;
     char    *pattern;
@@ -32,6 +33,7 @@ static guint64    g_dictionary_sequence;
 static void
 dictionary_free(ns_dictionary *d)
 {
+    g_free(d->partition);
     g_free(d->origin);
     g_free(d->url);
     g_free(d->pattern);
@@ -261,7 +263,8 @@ dictionary_evict_locked(gsize incoming)
 }
 
 void
-ns_dictionary_store(const char *url, const char *use_as_dictionary,
+ns_dictionary_store(const char *partition, const char *url,
+                    const char *use_as_dictionary,
                     const char *cache_control, const guint8 *body, gsize len)
 {
     if (!url || !use_as_dictionary || !body || len == 0 ||
@@ -271,6 +274,7 @@ ns_dictionary_store(const char *url, const char *use_as_dictionary,
     if (lifetime <= 0) return;
     g_autofree char *origin = ns_url_origin_from(url);
     if (!origin || !*origin || strcmp(origin, "null") == 0) return;
+    const char *part = partition ? partition : "";
 
     g_autofree char *match = NULL;
     g_autofree char *id = NULL;
@@ -285,6 +289,7 @@ ns_dictionary_store(const char *url, const char *use_as_dictionary,
 
     ns_dictionary *d = g_new0(ns_dictionary, 1);
     d->refcount = 1;
+    d->partition = g_strdup(part);
     d->origin = g_steal_pointer(&origin);
     d->url = g_strdup(url);
     d->pattern = g_steal_pointer(&pattern);
@@ -305,7 +310,8 @@ ns_dictionary_store(const char *url, const char *use_as_dictionary,
         g_dictionaries = g_ptr_array_new_with_free_func(dictionary_unref_pointer);
     for (guint i = g_dictionaries->len; i > 0; i--) {
         const ns_dictionary *old = g_ptr_array_index(g_dictionaries, i - 1);
-        if (strcmp(old->origin, d->origin) == 0 &&
+        if (strcmp(old->partition, d->partition) == 0 &&
+            strcmp(old->origin, d->origin) == 0 &&
             strcmp(old->pattern, d->pattern) == 0 &&
             g_strv_equal((const char *const *)(old->destinations
                              ? old->destinations : (char *[]){ NULL }),
@@ -331,17 +337,20 @@ dictionary_destination_matches(const ns_dictionary *d, const char *destination)
 }
 
 ns_dictionary *
-ns_dictionary_match(const char *url, const char *destination)
+ns_dictionary_match(const char *partition, const char *url,
+                    const char *destination)
 {
     if (!url) return NULL;
     g_autofree char *origin = ns_url_origin_from(url);
     if (!origin || !*origin) return NULL;
+    const char *part = partition ? partition : "";
     ns_dictionary *best = NULL;
     gint64 now = g_get_monotonic_time();
     g_mutex_lock(&g_dictionary_lock);
     for (guint i = 0; g_dictionaries && i < g_dictionaries->len; i++) {
         ns_dictionary *d = g_ptr_array_index(g_dictionaries, i);
-        if (d->expires_us <= now || strcmp(d->origin, origin) != 0 ||
+        if (d->expires_us <= now || strcmp(d->partition, part) != 0 ||
+            strcmp(d->origin, origin) != 0 ||
             !dictionary_destination_matches(d, destination) ||
             !dictionary_pattern_matches(d->pattern, url))
             continue;
