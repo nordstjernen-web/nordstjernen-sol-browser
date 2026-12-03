@@ -1255,7 +1255,9 @@ ns_browser_init(void)
         ns_security_harden_allocator();
     ns_net_init();
     ns_net_set_early_hints_handler(ns_engine_early_hints);
+#ifndef __ANDROID__
     ns_net_set_allow_file_urls(TRUE);
+#endif
     ns_cache_init();
     ns_bytecode_cache_init();
     ns_font_init();
