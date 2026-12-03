@@ -77170,12 +77170,7 @@ ns_js_load_iframe_in_embedder(ns_js *js, ns_node *iframe)
             ns_js_run_iframe_scripts(js, content_root, iorigin, realm_doc,
                                      sandbox, iframe);
         } else {
-            GArray *tasks = g_array_new(FALSE, FALSE, sizeof(ns_script_task));
-            ns_js_collect_script_tasks(content_root, tasks);
-            ns_js_run_parser_blocking_scripts(js, tasks, iorigin);
-            ns_js_run_script_schedule(js, tasks, NS_SCRIPT_DEFERRED, iorigin);
-            ns_js_run_script_schedule(js, tasks, NS_SCRIPT_ASYNC, iorigin);
-            g_array_free(tasks, TRUE);
+            ns_js_mark_scripts_already_started(content_root);
         }
         if (content_doc) {
             ns_js_set_doc_ready_state(js, content_doc, 1);
