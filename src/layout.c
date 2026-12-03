@@ -20957,12 +20957,22 @@ static const ns_node *find_abs_containing_block_dom(const ns_node *n,
 static gboolean style_creates_abs_cb(const ns_style *s, const ns_node *n);
 static gboolean style_creates_fixed_cb(const ns_style *s, const ns_node *n);
 
+static gboolean
+node_in_top_layer(const ns_node *n)
+{
+    return n && n->kind == NS_NODE_ELEMENT &&
+           (n == ns_dom_active_modal() ||
+            ns_element_get_attr(n, "data-nd-popover-open") != NULL);
+}
+
 static const ns_node *
 abs_entry_cb_dom(const ns_abs_entry *e, GHashTable *styles)
 {
     if (e->pseudo) {
         const ns_style *hs = g_hash_table_lookup(styles, e->dom);
         if (style_creates_abs_cb(hs, e->dom)) return e->dom;
+    } else if (node_in_top_layer(e->dom)) {
+        return NULL;
     }
     return find_abs_containing_block_dom(e->dom, styles);
 }
@@ -20973,6 +20983,7 @@ fixed_entry_cb_dom(const ns_abs_entry *e, GHashTable *styles)
     if (e->pseudo &&
         style_creates_fixed_cb(g_hash_table_lookup(styles, e->dom), e->dom))
         return e->dom;
+    if (!e->pseudo && node_in_top_layer(e->dom)) return NULL;
     for (const ns_node *p = layout_flat_parent(e->dom); p;
          p = layout_flat_parent(p)) {
         const ns_node *frame = frame_document_host(p);
