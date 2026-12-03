@@ -60,6 +60,18 @@
   </branding>
 
   <releases>
+    <release version="1.0.54" date="2026-12-03">
+      <description>
+        <p>Security, JavaScript and media release.</p>
+        <ul>
+          <li>Security fixes for shared WebAssembly memory, SVG animation, sandboxed iframes, cross-origin isolation, CORS preflights and cached cross-origin resources.</li>
+          <li>The macOS renderer sandbox is tighter, and the Android browser opens only http and https URLs from other apps.</li>
+          <li>WebGL 2 and operating-system video decoding check sizes before copying pixels and frames.</li>
+          <li>JavaScript: a newer QuickJS with a faster Map and Set, and Intl, Temporal and date parsing know more time zones and formats.</li>
+          <li>Faster painting of positioned boxes, small-caps text, and list markers in the list item's own font.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.53" date="2026-11-30">
       <description>
         <p>Performance, layout, forms and stability release.</p>

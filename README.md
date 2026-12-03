@@ -14,7 +14,7 @@ focused on modern HTML, CSS and JavaScript standards.
 
 ![Nordstjernen 1.0.53 showing the r/programming community on Reddit](docs/screenshot.png)
 
-**Current release:** **1.0.53** (November 2026) — see [Changelog.md](Changelog.md).
+**Current release:** **1.0.54** (December 2026) — see [Changelog.md](Changelog.md).
 
 ## Download
 
