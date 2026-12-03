@@ -1348,6 +1348,7 @@ ns_security_sandbox_init(const char *self_exe)
         if (cfg_root && *cfg_root) {
             char *cookies_dir =
                 g_build_filename(cfg_root, "nordstjernen", "cookies", NULL);
+            g_mkdir_with_parents(cookies_dir, 0700);
             sb_append_subpath(prof, cookies_dir);
             g_free(cookies_dir);
         }

@@ -127,10 +127,14 @@ Android keeps best-effort behaviour.
 
 The shell and every renderer apply a Seatbelt profile (`sandbox_init`)
 before parsing HTML: writes are denied except to the profile, cache and
-data directories, Downloads, the temp roots and `/dev`; renderers are
-also denied `exec` and AppleEvents. Reads and network stay open, and
-there is no syscall filter. If the profile is rejected the process logs a
-warning and continues unconfined. The App Sandbox is not used because it
+data directories, Downloads, the temp roots and `/dev`. A renderer gets
+less: of the profile directory only `cookies/` is writable, Downloads,
+the state directory and the runtime directory are not, and the state
+directory (which holds `remote-control.json`) cannot be read; renderers
+are also denied `exec` and AppleEvents. Other reads and network stay
+open, and there is no syscall filter. If the profile is rejected the
+process exits with status 78 rather than run unconfined, as on Linux
+when Landlock is missing. The App Sandbox is not used because it
 forbids spawning the renderer executables (`docs/macOS.md`).
 
 ### Windows process mitigations
