@@ -989,12 +989,17 @@ ns_os_adec_decode(ns_os_adec *d, const uint8_t *data, size_t len,
     *out_frames = 0;
     if (!d || !d->mft) return 0;
     HRESULT hr;
+    IMFSample *pending = NULL;
     if (data && len) {
         IMFSample *in = mf_sample_from(data, len, NULL, 0, 0);
         if (!in) return 0;
         hr = IMFTransform_ProcessInput(d->mft, 0, in, 0);
-        IMFSample_Release(in);
-        if (FAILED(hr)) return 0;
+        if (hr == MF_E_NOTACCEPTING) {
+            pending = in;
+        } else {
+            IMFSample_Release(in);
+            if (FAILED(hr)) return 0;
+        }
     } else {
         IMFTransform_ProcessMessage(d->mft, MFT_MESSAGE_COMMAND_DRAIN, 0);
     }
@@ -1023,6 +1028,14 @@ ns_os_adec_decode(ns_os_adec *d, const uint8_t *data, size_t len,
             out_channels_val = d->channels;
             continue;
         }
+        if (hr == MF_E_TRANSFORM_NEED_MORE_INPUT && pending) {
+            if (ob.pSample) IMFSample_Release(ob.pSample);
+            hr = IMFTransform_ProcessInput(d->mft, 0, pending, 0);
+            IMFSample_Release(pending);
+            pending = NULL;
+            if (FAILED(hr)) break;
+            continue;
+        }
         if (FAILED(hr)) {
             if (ob.pSample) IMFSample_Release(ob.pSample);
             break;
@@ -1034,6 +1047,7 @@ ns_os_adec_decode(ns_os_adec *d, const uint8_t *data, size_t len,
             IMFSample_Release(ob.pSample);
         }
     }
+    if (pending) IMFSample_Release(pending);
     *out_pcm = pcm;
     *out_frames = frames;
     *out_rate = out_rate_val;
