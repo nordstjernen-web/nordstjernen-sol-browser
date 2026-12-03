@@ -8853,7 +8853,12 @@ ns_response *
 ns_net_fetch_finish(GAsyncResult *result, GError **error)
 {
     g_return_val_if_fail(g_task_is_valid(result, NULL), NULL);
-    return g_task_propagate_pointer(G_TASK(result), error);
+    GTask *task = G_TASK(result);
+    if (g_task_get_source_tag(task) == ns_net_request_async) {
+        const ns_fetch_ctx *ctx = g_task_get_task_data(task);
+        if (ctx && ctx->stream) g_atomic_int_set(&ctx->stream->closed, 1);
+    }
+    return g_task_propagate_pointer(task, error);
 }
 
 char *

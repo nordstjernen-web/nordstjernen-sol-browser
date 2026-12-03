@@ -3,6 +3,15 @@ Changelog:
 
 1.0.54:
 ======
+* Popovers and modal dialogs: an open popover or modal dialog with
+  `position: fixed` or `absolute` is placed against the viewport, as an
+  element in the top layer should be, not against an ancestor that has a
+  transform. Menus built on the Popover API opened off screen when their
+  button sat inside a transformed element (the model picker on
+  gemini.google.com).
+* Networking: once a request has completed, chunks of its response that
+  are still queued are no longer delivered to the streaming callback,
+  which could run after the receiver had been freed.
 * Editable text (`contenteditable`): the page's selection
   (`window.getSelection()`) now follows the caret as you type, move and
   click, with a `selectionchange` event, and when a page's own key
