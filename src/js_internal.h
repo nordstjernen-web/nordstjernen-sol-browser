@@ -62,6 +62,16 @@ typedef struct ns_perf_observer {
     GPtrArray *records;
 } ns_perf_observer;
 
+typedef struct ns_doc_lifecycle {
+    guint64  id;
+    ns_node *doc;
+    ns_node *frame;
+    GArray  *tasks;
+    char    *origin;
+    int      phase;
+    gint64   start_us;
+} ns_doc_lifecycle;
+
 struct ns_js {
     JSRuntime    *rt;
     JSContext    *ctx;
@@ -300,11 +310,8 @@ struct ns_js {
     JSValue       navigator_brand;
     guint         message_task_source;
     guint         lifecycle_source;
-    GArray       *lifecycle_tasks;
-    ns_node      *lifecycle_doc;
-    char         *lifecycle_origin;
-    int           lifecycle_phase;
-    gint64        lifecycle_start_us;
+    GPtrArray    *lifecycles;
+    guint64       lifecycle_next_id;
     gint64        heap_usage_sampled_us;
     int64_t       heap_used_bytes;
     int64_t       heap_total_bytes;
