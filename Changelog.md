@@ -3,12 +3,6 @@ Changelog:
 
 1.0.55-dev:
 ======
-* Start page: the logo plays its animation once and then rests, instead
-  of looping about 17 times a second for as long as the page is open.
-  Each frame repainted a full-width strip of the page, so a browser
-  left on the start page kept both of its processes busy (several
-  percent of a core in software rendering, far more at high DPI).
-  Idle CPU on the start page is now zero.
 * Safe Browsing: the "Back to safety" button on a warning page works
   again. In 1.0.54 clicking it did nothing, because the start page is
   now closed to web pages and the warning is shown at the blocked
