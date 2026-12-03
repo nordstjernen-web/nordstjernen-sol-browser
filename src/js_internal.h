@@ -360,8 +360,6 @@ struct ns_js {
     gboolean      observer_ticking;
     guint         raf_tick_source;
     gboolean      raf_host_driven;
-    JSValue       iframe_doc;
-    int           iframe_doc_set;
     ns_csp *csp;
     char         *permissions_policy;
     GPtrArray    *csp_headers;

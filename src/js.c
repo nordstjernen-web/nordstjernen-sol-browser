@@ -6372,11 +6372,6 @@ ns_window_document_for(JSContext *ctx, JSValueConst window)
         JS_FreeValue(ctx, doc);
         if (target && target->kind == NS_NODE_DOCUMENT) return target;
     }
-    ns_js *js = js_from_ctx(ctx);
-    if (js && js->iframe_doc_set) {
-        target = ns_unwrap_element_mut(js->iframe_doc);
-        if (target && target->kind == NS_NODE_DOCUMENT) return target;
-    }
     return ns_js_context_document(ctx);
 }
 
@@ -32480,7 +32475,6 @@ ns_worker_js_new(ns_worker_host *host)
     js->time_origin_real_ms = floor((double)g_get_real_time() / 100.0) / 10.0;
     js->history_state = JS_NULL;
     js->sab_ctor = JS_UNDEFINED;
-    js->iframe_doc = JS_UNDEFINED;
     js->main_context = host->context;
     js->worker_host = host;
     for (char **h = host->csp_headers; h && *h; h++)
@@ -67493,7 +67487,6 @@ ns_js_new(ns_js_log_cb log_cb, gpointer log_user_data,
     js->history_state = JS_NULL;
     js->sab_ctor = JS_UNDEFINED;
     js->navigation = JS_UNDEFINED;
-    js->iframe_doc = JS_UNDEFINED;
     js->pending_fullscreen_resolve = JS_UNDEFINED;
     js->fullscreen_request_element = JS_UNDEFINED;
     js->fullscreen_request_resolve = JS_UNDEFINED;
@@ -72698,49 +72691,6 @@ ns_js_eval(ns_js *js, const char *src, gsize len, const char *origin)
         ? JS_EVAL_FLAG_HIDE_SOURCE : 0;
     ns_budget_guard bg = {0};
     ns_js_budget_push(js, &bg);
-    if (js->iframe_doc_set) {
-        GString *w = g_string_new("(function(document){\n");
-        g_string_append_len(w, src ? src : "", (gssize)len);
-        g_string_append(w, "\n})");
-        JSValue fn = JS_Eval(js->ctx, w->str, w->len, origin ? origin : "inline",
-                             JS_EVAL_TYPE_GLOBAL | source_flags);
-        g_string_free(w, TRUE);
-        if (!JS_IsException(fn) && JS_IsFunction(js->ctx, fn)) {
-            JSValue global = JS_GetGlobalObject(js->ctx);
-            JSValueConst args[1] = { js->iframe_doc };
-            js->eval_depth++;
-            JSValue v = JS_Call(js->ctx, fn, global, 1, args);
-            js->eval_depth--;
-            if (js->eval_depth == 0) {
-                ns_js_flush_document_write(js);
-                ns_js_schedule_pending_script_drain(js);
-            }
-            if (JS_IsException(v)) {
-                JSValue ex = JS_GetException(js->ctx);
-                const char *msg = JS_ToCString(js->ctx, ex);
-                if (msg && js->log_cb) {
-                    JSValue stk = JS_GetPropertyStr(js->ctx, ex, "stack");
-                    const char *stack = JS_ToCString(js->ctx, stk);
-                    char *line = g_strdup_printf("JS error in %s: %s%s%s",
-                                                 origin ? origin : "inline", msg,
-                                                 stack ? "\n" : "", stack ? stack : "");
-                    js->log_cb(line, js->log_user_data);
-                    g_free(line);
-                    if (stack) JS_FreeCString(js->ctx, stack);
-                    JS_FreeValue(js->ctx, stk);
-                }
-                if (msg) JS_FreeCString(js->ctx, msg);
-                JS_FreeValue(js->ctx, ex);
-            }
-            JS_FreeValue(js->ctx, v);
-            JS_FreeValue(js->ctx, global);
-            JS_FreeValue(js->ctx, fn);
-            ns_js_budget_pop(js, &bg);
-            return;
-        }
-        if (JS_IsException(fn)) JS_FreeValue(js->ctx, JS_GetException(js->ctx));
-        JS_FreeValue(js->ctx, fn);
-    }
     char *copy = g_strndup(src ? src : "", len);
     gboolean profile = ns_js_profile_enabled();
     gint64 t0 = profile ? g_get_monotonic_time() : 0;
@@ -77235,12 +77185,6 @@ ns_js_load_iframe_in_embedder(ns_js *js, ns_node *iframe)
         js->current_doc = content_doc;
         if (content_doc) ns_doc_id_index_build(content_doc);
         ns_node *prev_script = js->current_script;
-        JSValue prev_idoc = js->iframe_doc;
-        int prev_idoc_set = js->iframe_doc_set;
-        if (JS_IsObject(realm_doc)) {
-            js->iframe_doc = realm_doc;
-            js->iframe_doc_set = 1;
-        }
         ns_node *prev_frame_ctx = js->raf_frame_ctx;
         js->raf_frame_ctx = iframe;
         GHashTable *globals_before = ns_js_snapshot_globals(js);
@@ -77312,8 +77256,6 @@ ns_js_load_iframe_in_embedder(ns_js *js, ns_node *iframe)
         ns_js_record_iframe_globals(js, iframe, globals_before);
         g_hash_table_destroy(globals_before);
         js->raf_frame_ctx = prev_frame_ctx;
-        js->iframe_doc = prev_idoc;
-        js->iframe_doc_set = prev_idoc_set;
         js->current_script = prev_script;
         js->current_doc = prev_doc;
         ns_frame_url_leave(js, &fu);
