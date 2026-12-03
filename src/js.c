@@ -54313,6 +54313,13 @@ ns_js_caller_document_url(ns_js *js, JSContext *ctx)
 }
 
 gboolean
+ns_js_ctx_is_cross_origin_isolated(JSContext *ctx)
+{
+    ns_js *js = js_from_ctx(ctx);
+    return js && js->cross_origin_isolated;
+}
+
+gboolean
 ns_js_resource_origin_clean(ns_js *js, JSContext *ctx, const char *url,
                             const char *cors_allow_origin,
                             gboolean cors_allow_credentials,
