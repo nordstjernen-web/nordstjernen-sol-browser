@@ -1536,6 +1536,42 @@ smil_for_node(const ns_node *n)
 }
 
 void
+ns_smil_forget_node(const ns_node *node)
+{
+    if (!g_smils || !node) return;
+    for (guint i = 0; i < g_smils->len; i++) {
+        ns_smil *s = g_ptr_array_index(g_smils, i);
+        if (s->clocks)
+            g_hash_table_remove(s->clocks, node);
+        if (s->overrides && g_hash_table_remove(s->overrides, node))
+            g_smil_override_nodes--;
+        if (s->events) {
+            for (guint j = s->events->len; j > 0; j--) {
+                const smil_event *ev = &g_array_index(s->events, smil_event, j - 1);
+                if (ev->node == node)
+                    g_array_remove_index(s->events, j - 1);
+            }
+        }
+        gboolean removed = FALSE;
+        if (s->els) {
+            for (guint j = s->els->len; j > 0; j--) {
+                smil_el *el = g_ptr_array_index(s->els, j - 1);
+                if (el->node == node || el->target == node || el->svg == node) {
+                    if (s->by_node)
+                        g_hash_table_remove(s->by_node, el->node);
+                    g_ptr_array_remove_index(s->els, j - 1);
+                    removed = TRUE;
+                }
+            }
+        }
+        if (removed) {
+            s->scanned = FALSE;
+            s->dirty = TRUE;
+        }
+    }
+}
+
+void
 ns_smil_refresh(const ns_node *n)
 {
     ns_smil *s = smil_for_node(n);
@@ -1626,6 +1662,7 @@ ns_smil_dom_event(const ns_node *target, const char *type)
     if (!g_smil_event_docs || !target || !type) return;
     ns_smil *s = smil_for_node(target);
     if (!s || !s->has_event_specs) return;
+    if (!s->scanned) smil_scan(s);
     gint64 now = g_get_monotonic_time();
     for (guint i = 0; i < s->els->len; i++) {
         smil_el *el = g_ptr_array_index(s->els, i);
