@@ -3,6 +3,12 @@ Changelog:
 
 1.0.55-dev:
 ======
+* Canvas: an image loaded with `crossorigin` (or `crossorigin="anonymous"`)
+  from a server that answers `Access-Control-Allow-Origin: *` can be read
+  back again with `getImageData` and `toDataURL`, and used as a WebGL or
+  WebGPU texture. 1.0.54 treated every such image as if it had been
+  fetched with credentials and tainted the canvas, which broke textures
+  and map tiles served from CDNs.
 * JavaScript: a Map or Set that is cleared and filled again while it is
   being iterated over (`for...of`, `forEach` or an iterator) now yields
   the new entries. With 8 or more entries 1.0.54 ended the iteration

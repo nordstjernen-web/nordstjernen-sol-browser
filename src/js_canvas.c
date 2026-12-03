@@ -2507,7 +2507,10 @@ ns_ctx_drawimage_source(JSContext *ctx, JSValueConst src, int *out_w, int *out_h
     const char *source_url = NULL;
     const char *cors_allow_origin = NULL;
     gboolean cors_allow_credentials = FALSE;
-    gboolean cors_requested = ns_element_get_attr(n, "crossorigin") != NULL;
+    const char *crossorigin = ns_element_get_attr(n, "crossorigin");
+    gboolean cors_requested = crossorigin != NULL;
+    gboolean credentials_sent = crossorigin &&
+        g_ascii_strcasecmp(crossorigin, "use-credentials") == 0;
     if (js->layout_root) {
         const ns_box *b = ns_box_find_by_dom(js->layout_root, n);
         if (b && b->media) {
@@ -2553,7 +2556,7 @@ ns_ctx_drawimage_source(JSContext *ctx, JSValueConst src, int *out_w, int *out_h
         js, ctx, source_url,
         cors_requested ? cors_allow_origin : NULL,
         cors_requested ? cors_allow_credentials : FALSE,
-        TRUE);
+        credentials_sent);
     if (im_cache && im_cache->render_surface) {
         cairo_surface_t *cached = im_cache->render_surface;
         *out_w = cairo_image_surface_get_width(cached);
