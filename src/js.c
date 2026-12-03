@@ -57177,10 +57177,8 @@ static const char ns_iframe_global_bootstrap[] =
     "      if (own === G) return win;"
     "      return own || crossWindow(child, proxy); }"
     "    function ancestorGuard(){"
-    "      if (!(sandbox & 1) || (sandbox & 64)) return;"
-    "      var active = false;"
-    "      try { active = !!((sandbox & 128) && G.navigator.userActivation.isActive); } catch (e) {}"
-    "      if (!active) throw new DOMException("
+    "      if (!(sandbox & 1) || (sandbox & 64) || (sandbox & 128)) return;"
+    "      throw new DOMException("
     "        'Blocked top navigation: sandboxed iframe without allow-top-navigation', 'SecurityError'); }"
     "    var navGuard = up ? undefined : ancestorGuard;"
     "    loc = crossLocation(target, denied, navGuard, windowOp);"
@@ -59047,11 +59045,18 @@ ns_cross_window_op(JSContext *ctx, JSValueConst this_val, int argc,
     case NS_CROSS_WINDOW_NAVIGATE:
     case NS_CROSS_WINDOW_REPLACE:
         if (argc < 3 || !live) break;
-        if (is_main)
+        if (is_main) {
+            JSContext *caller = JS_GetCallerRealm(ctx);
+            if (!ns_js_realm_may_navigate_top(js, caller ? caller : ctx)) {
+                ret = ns_throw_dom_exception(
+                    ctx, "SecurityError", 18,
+                    "Blocked top navigation: sandboxed iframe without allow-top-navigation");
+                break;
+            }
             ret = op == NS_CROSS_WINDOW_NAVIGATE
                 ? ns_location_set_href(realm, JS_UNDEFINED, argv[2])
                 : ns_location_replace(realm, JS_UNDEFINED, 1, &argv[2]);
-        else
+        } else
             ret = ns_cross_window_navigate_frame(ctx, js, frame, argv[2]);
         break;
     default:
@@ -70306,14 +70311,16 @@ ns_location_nav_in_iframe(ns_js *js)
 }
 
 static void
-ns_location_navigate_with(ns_js *js, const char *s, gboolean replace)
+ns_location_navigate_with(ns_js *js, JSContext *caller_ctx, const char *s,
+                          gboolean replace)
 {
     if (!ns_location_target_allowed(s)) {
         ns_location_log_blocked(js, s);
         return;
     }
     if (ns_location_nav_in_iframe(js)) return;
-    if (!ns_js_realm_may_navigate_top(js, js->ctx)) return;
+    if (!ns_js_realm_may_navigate_top(js, caller_ctx ? caller_ctx : js->ctx))
+        return;
     g_autofree char *encoded = ns_js_url_encode_query_for_document(js, NULL, s);
     if (encoded) s = encoded;
     g_autofree char *abs_url = ns_url_resolve(ns_js_top_url(js), s);
@@ -70322,9 +70329,9 @@ ns_location_navigate_with(ns_js *js, const char *s, gboolean replace)
 }
 
 static void
-ns_location_navigate_to(ns_js *js, const char *s)
+ns_location_navigate_to(ns_js *js, JSContext *caller_ctx, const char *s)
 {
-    ns_location_navigate_with(js, s, FALSE);
+    ns_location_navigate_with(js, caller_ctx, s, FALSE);
 }
 
 static JSValue
@@ -70333,6 +70340,7 @@ ns_location_set_href(JSContext *ctx, JSValueConst this_val, JSValueConst val)
     (void)this_val;
     ns_js *js = js_from_ctx(ctx);
     if (!js || !js->nav_cb) return JS_UNDEFINED;
+    JSContext *caller = JS_GetCallerRealm(ctx);
     const char *s = JS_ToCString(ctx, val);
     if (!s) return JS_UNDEFINED;
     if (!ns_js_url_parses(js, s)) {
@@ -70340,7 +70348,7 @@ ns_location_set_href(JSContext *ctx, JSValueConst this_val, JSValueConst val)
         return ns_throw_dom_exception(ctx, "SyntaxError", 12,
                                       "location.href: invalid URL");
     }
-    ns_location_navigate_to(js, s);
+    ns_location_navigate_to(js, caller ? caller : ctx, s);
     JS_FreeCString(ctx, s);
     return JS_UNDEFINED;
 }
@@ -70351,9 +70359,10 @@ ns_location_assign(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst
     (void)this_val;
     ns_js *js = js_from_ctx(ctx);
     if (!js || !js->nav_cb || argc < 1) return JS_UNDEFINED;
+    JSContext *caller = JS_GetCallerRealm(ctx);
     const char *s = JS_ToCString(ctx, argv[0]);
     if (!s) return JS_UNDEFINED;
-    ns_location_navigate_to(js, s);
+    ns_location_navigate_to(js, caller ? caller : ctx, s);
     JS_FreeCString(ctx, s);
     return JS_UNDEFINED;
 }
@@ -70364,9 +70373,10 @@ ns_location_replace(JSContext *ctx, JSValueConst this_val, int argc, JSValueCons
     (void)this_val;
     ns_js *js = js_from_ctx(ctx);
     if (!js || !js->nav_cb || argc < 1) return JS_UNDEFINED;
+    JSContext *caller = JS_GetCallerRealm(ctx);
     const char *s = JS_ToCString(ctx, argv[0]);
     if (!s) return JS_UNDEFINED;
-    ns_location_navigate_with(js, s, TRUE);
+    ns_location_navigate_with(js, caller ? caller : ctx, s, TRUE);
     JS_FreeCString(ctx, s);
     return JS_UNDEFINED;
 }
@@ -70374,9 +70384,11 @@ ns_location_replace(JSContext *ctx, JSValueConst this_val, int argc, JSValueCons
 static JSValue
 ns_location_reload(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
-    (void)ctx; (void)this_val; (void)argc; (void)argv;
+    (void)this_val; (void)argc; (void)argv;
     ns_js *js = js_from_ctx(ctx);
-    if (js && js->nav_cb && !ns_location_nav_in_iframe(js))
+    JSContext *caller = JS_GetCallerRealm(ctx);
+    if (js && js->nav_cb && !ns_location_nav_in_iframe(js) &&
+        ns_js_realm_may_navigate_top(js, caller ? caller : ctx))
         js->nav_cb(ns_js_top_url(js), TRUE, js->nav_user_data);
     return JS_UNDEFINED;
 }
@@ -70438,8 +70450,9 @@ ns_location_set_component(JSContext *ctx, JSValueConst val, const char *comp)
     char *next = ns_url_set_component_len(ns_js_top_url(js), comp, v, vlen);
     JS_FreeCString(ctx, v);
     if (!next) return JS_UNDEFINED;
+    JSContext *caller = JS_GetCallerRealm(ctx);
     if (js->nav_cb && !ns_location_nav_in_iframe(js) &&
-        ns_js_realm_may_navigate_top(js, ctx) &&
+        ns_js_realm_may_navigate_top(js, caller ? caller : ctx) &&
         strcmp(next, ns_js_top_url(js)) != 0)
         js->nav_cb(next, FALSE, js->nav_user_data);
     g_free(next);
