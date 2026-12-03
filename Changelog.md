@@ -1,6 +1,9 @@
 Changelog:
 ==Significant changes in each release:
 
+1.0.55-dev:
+======
+
 1.0.54:
 ======
 * CSS: `::before` and `::after` with `content: url(...)` draw the image,
