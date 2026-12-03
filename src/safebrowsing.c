@@ -342,7 +342,7 @@ ns_safebrowsing_interstitial(const char *url, const char *host,
         "<p class=\"summary\">", interstitial_summary(verdict), "</p>"
         "<p class=\"host\">", esc_host, "</p>"
         "<div class=\"actions\">"
-        "<a class=\"btn primary\" href=\"about:start\">",
+        "<a class=\"btn primary\" href=\"" NS_SB_BACK_URL "\">",
         interstitial_back_label(verdict), "</a>"
         "</div>"
         "<details><summary>Details</summary>",

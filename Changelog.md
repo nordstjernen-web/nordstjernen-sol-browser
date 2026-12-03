@@ -3,6 +3,27 @@ Changelog:
 
 1.0.55-dev:
 ======
+* Safe Browsing: the "Back to safety" button on a warning page works
+  again. In 1.0.54 clicking it did nothing, because the start page is
+  now closed to web pages and the warning is shown at the blocked
+  site's address.
+* Networking: a request that its own origin redirects to another origin
+  keeps sending that origin, as the Fetch standard says; only a redirect
+  made by a third origin hides it behind `Origin: null`, and a server
+  that then answers `Access-Control-Allow-Origin: null` is accepted.
+  1.0.54 sent `Origin: null` after every cross-origin redirect, so a
+  `fetch('/file')` that the site redirects to a storage bucket or CDN
+  allowing the page's origin failed with "CORS request blocked".
+* Canvas: an image loaded with `crossorigin` (or `crossorigin="anonymous"`)
+  from a server that answers `Access-Control-Allow-Origin: *` can be read
+  back again with `getImageData` and `toDataURL`, and used as a WebGL or
+  WebGPU texture. 1.0.54 treated every such image as if it had been
+  fetched with credentials and tainted the canvas, which broke textures
+  and map tiles served from CDNs.
+* JavaScript: a Map or Set that is cleared and filled again while it is
+  being iterated over (`for...of`, `forEach` or an iterator) now yields
+  the new entries. With 8 or more entries 1.0.54 ended the iteration
+  early.
 
 1.0.54:
 ======

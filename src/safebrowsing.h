@@ -8,6 +8,7 @@
 G_BEGIN_DECLS
 
 #define NS_UNSAFE_CONTINUE_SCHEME "nordstjernen-unsafe-continue:"
+#define NS_SB_BACK_URL "about:start"
 
 typedef enum {
     NS_SB_SAFE,

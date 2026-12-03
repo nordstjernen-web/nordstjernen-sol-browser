@@ -7950,6 +7950,7 @@ ns_fetch_sync(const char *url, const char *top_url, const char *method,
         : navigation && top_url ? ns_url_origin_from(top_url) : NULL;
     g_autofree char *chain_initiator_header = NULL;
     gboolean chain_cross_site = FALSE;
+    gboolean cors_tainted = FALSE;
     int hops = 0;
     ns_response *resp = NULL;
 
@@ -8015,9 +8016,17 @@ ns_fetch_sync(const char *url, const char *top_url, const char *method,
             char *to_origin = ns_url_origin_from(next);
             if (g_strcmp0(from_origin, to_origin) != 0) {
                 ns_headers_strip_sensitive(hop_headers);
+                g_autofree char *request_origin =
+                    cur_top ? ns_url_origin_from(cur_top) : NULL;
+                gboolean redirected_by_request_origin =
+                    request_origin && from_origin &&
+                    g_strcmp0(request_origin, from_origin) == 0;
                 if (ns_fetch_wants_cors(extra_headers) &&
-                    !ns_fetch_origin_is_opaque(hop_headers))
+                    !ns_fetch_origin_is_opaque(hop_headers) &&
+                    !redirected_by_request_origin) {
                     g_ptr_array_add(hop_headers, (gpointer)"X-ND-Opaque-Origin: 1");
+                    cors_tainted = TRUE;
+                }
             }
             g_free(from_origin);
             g_free(to_origin);
@@ -8087,7 +8096,10 @@ ns_fetch_sync(const char *url, const char *top_url, const char *method,
             break;
         }
     }
-    if (resp) resp->redirect_count = hops;
+    if (resp) {
+        resp->redirect_count = hops;
+        resp->cors_tainted = cors_tainted;
+    }
     if (hop_headers) g_ptr_array_free(hop_headers, TRUE);
     g_free(cur_url);
     g_free(cur_top);
