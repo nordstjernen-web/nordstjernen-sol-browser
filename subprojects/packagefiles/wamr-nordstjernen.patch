@@ -1167,7 +1167,7 @@
                  }
  #endif
                  if (memories[i]->heap_handle) {
-@@ -298,6 +301,13 @@
+@@ -298,6 +301,23 @@
          shared_memory_inc_reference(memory);
          return memory;
      }
@@ -1178,10 +1178,20 @@
 +            return adopted;
 +        }
 +    }
++    if (is_shared_memory) {
++        WASMMemoryInstance *standalone =
++            ns_wamr_shared_memory_new_internal(init_page_count, max_page_count);
++        if (!standalone) {
++            set_error_buf(error_buf, error_buf_size,
++                          "allocate shared memory failed");
++            return NULL;
++        }
++        return standalone;
++    }
  #else
      (void)parent;
      (void)memory_idx;
-@@ -1634,6 +1644,8 @@
+@@ -1634,6 +1654,8 @@
      return func;
  }
  
@@ -1190,7 +1200,7 @@
  static bool
  execute_post_instantiate_functions(WASMModuleInstance *module_inst,
                                     bool is_sub_inst, WASMExecEnv *exec_env_main)
-@@ -1658,7 +1670,7 @@
+@@ -1658,7 +1680,7 @@
       * the environment at most once, and that none of their other exports
       * are accessed before that call.
       */
@@ -1199,7 +1209,7 @@
          initialize_func =
              lookup_post_instantiate_func(module_inst, "_initialize");
      }
-@@ -1666,7 +1678,7 @@
+@@ -1666,7 +1688,7 @@
  
      /* Execute possible "__post_instantiate" function if wasm app is
         compiled by emsdk's early version */
@@ -1208,7 +1218,7 @@
          post_inst_func =
              lookup_post_instantiate_func(module_inst, "__post_instantiate");
      }
-@@ -1674,7 +1686,7 @@
+@@ -1674,7 +1696,7 @@
  #if WASM_ENABLE_BULK_MEMORY != 0
      /* Only execute the memory init function for main instance since
         the data segments will be dropped once initialized */

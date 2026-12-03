@@ -1481,6 +1481,9 @@ static const JSClassDef ns_wasm_memory_class = {
 static JSValue
 ns_wasm_shared_buffer(JSContext *ctx, ns_wasm_memory *m)
 {
+    if (!ns_js_ctx_is_cross_origin_isolated(ctx))
+        return JS_ThrowTypeError(ctx, "shared wasm memory requires "
+                                      "cross-origin isolation");
     guint8 *base = wasm_memory_get_base_address(m->shared);
     size_t size = (size_t)wasm_memory_get_cur_page_count(m->shared) *
                   wasm_memory_get_bytes_per_page(m->shared);
@@ -3152,6 +3155,9 @@ ns_wasm_memory_ctor(JSContext *ctx, JSValueConst new_target, int argc,
     int shared = JS_ToBool(ctx, sv);
     JS_FreeValue(ctx, sv);
     if (shared) {
+        if (!ns_js_ctx_is_cross_origin_isolated(ctx))
+            return JS_ThrowTypeError(ctx, "shared wasm memory requires "
+                                          "cross-origin isolation");
         if (!maximum)
             return JS_ThrowTypeError(ctx, "shared wasm memory requires a "
                                           "maximum");
