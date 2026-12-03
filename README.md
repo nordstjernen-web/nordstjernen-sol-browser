@@ -69,8 +69,7 @@ The shared test suites, run locally:
 
 | Suite | Passing |
 |-------|---------|
-| WPT `css/` (6,991 test files, October 2026) | 110,540 of 151,048 subtests (73.2 %) |
-| WPT `html/`, `dom/`, `url/` and related (4,899 test files, October 2026) | 151,974 of 166,164 subtests (91.5 %) |
+| The whole of [WPT](docs/wpt-full-report-2026-11-29.md): all 40,472 testharness.js URLs (29 November 2026) | 1,653,664 of 2,170,980 subtests (76.2 %; 54.6 % without the `encoding/` tables); 14,596 files pass in full |
 | [test262](https://github.com/tc39/test262) on the QuickJS engine (the revision upstream QuickJS pins, November 2026) | 53,003 of 53,021 tests (18 known failures) |
 
 **Security.** Each tab's engine runs in its own renderer process behind an
@@ -81,13 +80,15 @@ directories; on Windows it runs with process mitigation policies (forced
 ASLR, strict handle checks, restricted image loads, no child processes), and
 the browser drops administrator rights at start-up. The FreeBSD and NetBSD
 builds have no renderer sandbox yet. Neither the JavaScript nor the
-WebAssembly engine has a JIT. about:nordstjernen shows which sandbox layers
+WebAssembly engine has a JIT, and each renderer's JavaScript heap is a
+4 GB cage with guard regions, holding 32-bit offsets and no host pointers
+([docs/heap-hardening.md](docs/heap-hardening.md)). about:nordstjernen shows which sandbox layers
 are active. See
 [docs/security-model.md](docs/security-model.md); to report a vulnerability,
 see [SECURITY.md](SECURITY.md).
 
-**Minimalism.** The browser is about 305,000 lines of project C and headers
-(about 284,000 for the engine without the GTK shell), excluding vendored
+**Minimalism.** The browser is about 308,000 lines of project C and headers
+(about 285,000 for the engine without the GTK shell), excluding vendored
 libraries and generated assets — small enough for one person to read and
 audit end to end.
 [docs/Software-Architecture.md](docs/Software-Architecture.md) maps the whole
@@ -129,18 +130,21 @@ system.
   WebCrypto over OpenSSL, the Navigation API, `window.open()` popups that
   message their opener, dedicated, module and shared Web Workers, Service
   Workers, Streams, IndexedDB over SQLite, WebSocket, `EventSource`, Web
-  Animations, Fullscreen and Pointer Lock. Much of the higher-level Web API
+  Animations, Fullscreen and Pointer Lock. Web Authentication (passkeys and
+  security keys) works on Windows through Windows Hello; on other systems
+  requests are rejected for now ([docs/webauthn.md](docs/webauthn.md)). Much of the higher-level Web API
   is a JavaScript prelude (`data/js/polyfills.js`) compiled into the binary.
 - **Networking** — HTTP/2 over libcurl with HSTS, HTTPS-First (on by
   default), a Content Security Policy Level 2 subset, subresource integrity
-  for scripts, CORS, mixed-content blocking, Fetch Metadata headers, cookies
+  for scripts, CORS, mixed-content blocking, Permissions Policy, Fetch
+  Metadata headers, compression dictionary transport (RFC 9842), cookies
   partitioned by top-level site (third-party cookies blocked by default),
   speculative subresource loading and a `Vary`-aware HTTP cache. HTTP, HTTPS
   and SOCKS proxies ([docs/Proxy.md](docs/Proxy.md)) and DNS-over-HTTPS are
   configurable.
 - **Images and fonts** — Wuffs decodes PNG/APNG, GIF, BMP, JPEG and simple
   WebP; libwebp handles extended (alpha and animated) WebP; ICO and SVG are
-  rendered in-engine; AVIF and JPEG XL are optional. PDFs open in a
+  rendered in-engine, SVG with SMIL animation; AVIF and JPEG XL are optional. PDFs open in a
   sandboxed PDF.js viewer.
   Web fonts load as TTF/OTF, WOFF and WOFF2.
 - **Media** — `<video>` plays inline: MPEG-1 decoded in-tree by
@@ -150,7 +154,7 @@ system.
   GStreamer), never a bundled one, using the GPU where available. MSE and
   `blob:` streaming, HLS and DASH through a built-in MSE player, and WebVTT
   `<track default>` subtitles work. `<audio>` plays MP3 and, with libav, WebM,
-  Ogg and Opus. All audio plays through a separate `nordstjernen-audio` helper
+  Ogg, Opus, FLAC and WAV. All audio plays through a separate `nordstjernen-audio` helper
   over SDL3. See [docs/media.md](docs/media.md).
 - **Web Audio and capture** — `AudioContext`/`OfflineAudioContext` graphs are
   mixed in-engine by a simplified stereo renderer (no `AudioWorklet`);
