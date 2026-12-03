@@ -3,6 +3,12 @@ Changelog:
 
 1.0.54:
 ======
+* CSS: `content: url(...)` on an element replaces the element with that
+  image, as it does in other browsers. Icon sprites placed this way, such
+  as the toolbar icons in Google Docs, were not drawn at all.
+* SVG images up to 16384 pixels on a side keep their own size; wider
+  ones (icon sprite sheets) were shrunk to 8192, which also moved every
+  icon in the sheet.
 * Popovers and modal dialogs: an open popover or modal dialog with
   `position: fixed` or `absolute` is placed against the viewport, as an
   element in the top layer should be, not against an ancestor that has a
