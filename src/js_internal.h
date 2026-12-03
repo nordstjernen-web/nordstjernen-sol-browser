@@ -331,7 +331,6 @@ struct ns_js {
     GPtrArray    *deferred_iframe_loads;
     GHashTable   *pending_rejections;
     GHashTable   *reported_rejections;
-    GHashTable   *iframe_globals;
     int           iframe_load_depth;
     int           frame_parser_depth;
     GArray       *pending_storage_events;

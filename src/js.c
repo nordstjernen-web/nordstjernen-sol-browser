@@ -38696,64 +38696,6 @@ ns_js_platform_functions(JSContext *ctx)
 }
 
 static void
-ns_js_record_iframe_globals(ns_js *js, ns_node *iframe, GHashTable *before)
-{
-    GPtrArray *added = g_ptr_array_new_with_free_func(g_free);
-    JSValue global = JS_GetGlobalObject(js->ctx);
-    JSPropertyEnum *tab = NULL;
-    uint32_t n = 0;
-    if (JS_GetOwnPropertyNames(js->ctx, &tab, &n, global,
-                               JS_GPN_STRING_MASK) == 0) {
-        for (uint32_t i = 0; i < n; i++) {
-            const char *s = JS_AtomToCString(js->ctx, tab[i].atom);
-            if (s && !g_hash_table_contains(before, s))
-                g_ptr_array_add(added, g_strdup(s));
-            if (s) JS_FreeCString(js->ctx, s);
-            JS_FreeAtom(js->ctx, tab[i].atom);
-        }
-        js_free(js->ctx, tab);
-    }
-    JS_FreeValue(js->ctx, global);
-    if (added->len == 0) {
-        g_ptr_array_free(added, TRUE);
-        return;
-    }
-    if (!js->iframe_globals)
-        js->iframe_globals =
-            g_hash_table_new_full(g_direct_hash, g_direct_equal, NULL,
-                                  (GDestroyNotify)g_ptr_array_unref);
-    GPtrArray *prev = g_hash_table_lookup(js->iframe_globals, iframe);
-    if (prev) {
-        for (guint i = 0; i < added->len; i++)
-            g_ptr_array_add(prev, g_strdup(g_ptr_array_index(added, i)));
-        g_ptr_array_free(added, TRUE);
-    } else {
-        g_hash_table_insert(js->iframe_globals, iframe, added);
-    }
-}
-
-static void
-ns_js_scrub_iframe_globals(ns_js *js, const ns_node *iframe)
-{
-    if (!js || !js->iframe_globals) return;
-    GPtrArray *names = g_hash_table_lookup(js->iframe_globals,
-                                           (gpointer)iframe);
-    if (!names) return;
-    JSValue global = JS_GetGlobalObject(js->ctx);
-    for (guint i = 0; i < names->len; i++) {
-        const char *name = g_ptr_array_index(names, i);
-        JSAtom a = JS_NewAtom(js->ctx, name);
-        int rc = JS_DeleteProperty(js->ctx, global, a, 0);
-        if (rc < 0) JS_FreeValue(js->ctx, JS_GetException(js->ctx));
-        if (rc == 0)
-            JS_SetProperty(js->ctx, global, a, JS_UNDEFINED);
-        JS_FreeAtom(js->ctx, a);
-    }
-    JS_FreeValue(js->ctx, global);
-    g_hash_table_remove(js->iframe_globals, (gpointer)iframe);
-}
-
-static void
 ns_js_purge_subtree_rafs(ns_js *js, ns_node *root)
 {
     if (!js) return;
@@ -38761,7 +38703,6 @@ ns_js_purge_subtree_rafs(ns_js *js, ns_node *root)
         if (!ns_node_is_tag(n, NS_TAG_IFRAME)) continue;
         ns_js_purge_frame_rafs(js, n);
         ns_js_purge_frame_timers(js, n);
-        ns_js_scrub_iframe_globals(js, n);
     }
 }
 
@@ -71731,10 +71672,6 @@ ns_js_free(ns_js *js)
             ns_node_free(g_ptr_array_index(roots, i));
         g_ptr_array_free(roots, TRUE);
     }
-    if (js->iframe_globals) {
-        g_hash_table_destroy(js->iframe_globals);
-        js->iframe_globals = NULL;
-    }
     ns_storage_free_deferred_events(js);
     JS_FreeValue(js->ctx, js->pending_fullscreen_resolve);
     ns_fullscreen_request_clear(js);
@@ -76479,7 +76416,6 @@ ns_js_iframe_stop_activity(ns_js *js, ns_node *iframe)
 {
     ns_js_purge_frame_rafs(js, iframe);
     ns_js_purge_frame_timers(js, iframe);
-    ns_js_scrub_iframe_globals(js, iframe);
 }
 
 static void
@@ -77187,7 +77123,6 @@ ns_js_load_iframe_in_embedder(ns_js *js, ns_node *iframe)
         ns_node *prev_script = js->current_script;
         ns_node *prev_frame_ctx = js->raf_frame_ctx;
         js->raf_frame_ctx = iframe;
-        GHashTable *globals_before = ns_js_snapshot_globals(js);
         js->iframe_load_depth++;
         ns_js_set_doc_ready_state(js, content_doc, 0);
         if (resp) {
@@ -77253,8 +77188,6 @@ ns_js_load_iframe_in_embedder(ns_js *js, ns_node *iframe)
             ns_js_fire_page_transition(js, "pageshow", FALSE);
         }
         js->iframe_load_depth--;
-        ns_js_record_iframe_globals(js, iframe, globals_before);
-        g_hash_table_destroy(globals_before);
         js->raf_frame_ctx = prev_frame_ctx;
         js->current_script = prev_script;
         js->current_doc = prev_doc;
