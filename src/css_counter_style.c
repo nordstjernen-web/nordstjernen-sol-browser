@@ -579,7 +579,8 @@ counter_value_in_range(const counter_style *cs, const counter_style *algo,
                        gint64 value)
 {
     const GArray *ranges = NULL;
-    for (const counter_style *c = cs; c; ) {
+    const counter_style *c = cs;
+    for (int depth = 0; c && depth < NS_COUNTER_STYLE_MAX_CHAIN; depth++) {
         if (c->ranges) { ranges = c->ranges; break; }
         if (c->system != COUNTER_SYSTEM_EXTENDS || c == algo) break;
         c = counter_style_lookup(c->extends);

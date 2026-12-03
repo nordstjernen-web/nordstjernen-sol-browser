@@ -7,6 +7,7 @@
 #include "dom.h"
 
 #include "css.h"
+#include "smil.h"
 #include "datetime.h"
 
 #include <errno.h>
@@ -1286,6 +1287,7 @@ ns_node_free(ns_node *node)
         if ((cur->flags & NS_NODE_JS_ARMED) && g_js_invalidator)
             g_js_invalidator(cur);
         ns_css_forget_node(cur);
+        ns_smil_forget_node(cur);
         if (cur->flags & NS_NODE_OWN_NAME) g_free(cur->name);
         if (cur->flags & NS_NODE_OWN_TEXT) g_free(cur->text);
         ns_class_set_clear(cur);

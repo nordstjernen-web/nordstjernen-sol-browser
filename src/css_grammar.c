@@ -117,7 +117,9 @@ static char *
 url_serialize(const ns_css_component *c, const char *src)
 {
     char *text = component_text(c, src);
-    char *inner = g_strndup(text + 4, strlen(text) - 5);
+    gsize len = strlen(text);
+    gsize inner_len = len > 4 ? len - 4 - (text[len - 1] == ')' ? 1 : 0) : 0;
+    char *inner = g_strndup(text + 4, inner_len);
     g_strstrip(inner);
     gsize n = strlen(inner);
     char *body;
