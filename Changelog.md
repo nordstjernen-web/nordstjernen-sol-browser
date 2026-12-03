@@ -3,6 +3,20 @@ Changelog:
 
 1.0.54:
 ======
+* Editable text (`contenteditable`): typing now changes the text inside
+  the paragraph the editor already has, instead of replacing everything in
+  the element with one text node, and the page's MutationObserver is told
+  about it. Rich text editors that keep their own model of the text, such
+  as the prompt box on gemini.google.com, saw none of what was typed: the
+  placeholder stayed on top of the text and Enter did not send.
+* XMLHttpRequest: a cross-origin response's exposed headers
+  (`Access-Control-Expose-Headers`) can be read with `getResponseHeader`
+  while the response is still streaming, not only once it has finished.
+  Streaming channels that read a session id from the first response sent
+  their next request without it and were refused.
+* Content Security Policy: a module imported by a script that is already
+  running is allowed under `'strict-dynamic'`, as the policy intends. It
+  was checked as if it were a parser-inserted script and blocked.
 * WebAssembly: a shared memory that a module defines itself now lives
   on its own, so a SharedArrayBuffer or a worker's Memory that outlives
   the instance no longer points into freed memory. Shared memory, from a

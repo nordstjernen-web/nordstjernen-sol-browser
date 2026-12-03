@@ -9,6 +9,7 @@
 #include "css.h"
 #include "smil.h"
 #include "datetime.h"
+#include "html.h"
 
 #include <errno.h>
 #include <math.h>
@@ -787,6 +788,65 @@ ns_input_is_checked(const ns_node *n)
     return ns_element_get_attr(n, "checked") != NULL;
 }
 
+#define NS_EDITABLE_MAX_DEPTH 64
+
+static gboolean
+editable_text_is_blank(const ns_node *text)
+{
+    for (const char *p = text->text; p && *p; p++)
+        if (!g_ascii_isspace(*p)) return FALSE;
+    return TRUE;
+}
+
+static gboolean
+editable_holds_children(const ns_node *n)
+{
+    return n->kind == NS_NODE_ELEMENT && n->name && !ns_html_is_void(n->name);
+}
+
+static ns_node *
+editable_last_text(const ns_node *n, int depth)
+{
+    if (depth >= NS_EDITABLE_MAX_DEPTH) return NULL;
+    for (ns_node *c = n->last_child; c; c = c->prev_sibling) {
+        if (c->kind == NS_NODE_TEXT && c->text && !editable_text_is_blank(c))
+            return c;
+        ns_node *inner = editable_holds_children(c)
+            ? editable_last_text(c, depth + 1) : NULL;
+        if (inner) return inner;
+    }
+    return NULL;
+}
+
+ns_node *
+ns_node_editable_text_node(const ns_node *host)
+{
+    if (!ns_node_is_contenteditable_host(host)) return NULL;
+    for (ns_node *c = host->first_child; c; c = c->next_sibling)
+        if (c->kind == NS_NODE_TEXT && c->text && !editable_text_is_blank(c))
+            return c;
+    ns_node *text = editable_last_text(host, 0);
+    if (text) return text;
+    const ns_node *container = ns_node_editable_text_container((ns_node *)host);
+    for (ns_node *c = container->last_child; c; c = c->prev_sibling)
+        if (c->kind == NS_NODE_TEXT && c->text) return c;
+    return NULL;
+}
+
+ns_node *
+ns_node_editable_text_container(ns_node *host)
+{
+    ns_node *at = host;
+    for (int depth = 0; depth < NS_EDITABLE_MAX_DEPTH; depth++) {
+        ns_node *inner = NULL;
+        for (ns_node *c = at->last_child; c && !inner; c = c->prev_sibling)
+            if (editable_holds_children(c)) inner = c;
+        if (!inner) break;
+        at = inner;
+    }
+    return at;
+}
+
 const char *
 ns_node_editable_value(const ns_node *n)
 {
@@ -794,10 +854,8 @@ ns_node_editable_value(const ns_node *n)
     if (ns_node_is_tag(n, NS_TAG_TEXTAREA))
         return ns_input_used_value(n);
     if (ns_node_is_contenteditable_host(n)) {
-        for (const ns_node *c = n->first_child; c; c = c->next_sibling)
-            if (c->kind == NS_NODE_TEXT && c->text)
-                return c->text;
-        return "";
+        const ns_node *text = ns_node_editable_text_node(n);
+        return text ? text->text : "";
     }
     const char *v = ns_input_used_value(n);
     return v ? v : "";
@@ -814,20 +872,25 @@ ns_node_set_editable_value(ns_node *n, const char *value)
         ns_element_set_attr(n, "data-nd-user-edited", "1");
         g_free(normalized);
     } else if (ns_node_is_contenteditable_host(n)) {
+        ns_node *text = ns_node_editable_text_node(n);
+        if (text) {
+            ns_node_replace_text_owned(text, g_strdup(value ? value : ""));
+            return;
+        }
         ns_node *doc = n;
         while (doc->parent) doc = doc->parent;
-        for (ns_node *c = n->first_child; c; ) {
+        ns_node *container = ns_node_editable_text_container(n);
+        for (ns_node *c = container->first_child; c; ) {
             ns_node *next = c->next_sibling;
-            ns_node_remove(c);
-            if (doc && doc != c) {
-                ns_doc_id_index_subtree_removed(doc, c);
-                ns_doc_class_index_subtree_removed(doc, c);
+            if (ns_node_is_tag(c, NS_TAG_BR)) {
+                ns_node_remove(c);
                 ns_doc_tag_index_subtree_removed(doc, c);
+                ns_node_free(c);
             }
-            ns_node_free(c);
             c = next;
         }
-        ns_node_append_child(n, ns_node_new_text(g_strdup(value ? value : "")));
+        ns_node_append_child(container,
+                             ns_node_new_text(g_strdup(value ? value : "")));
     } else if (ns_input_value_is_dirty_mode(n)) {
         ns_element_set_attr(n, "data-nd-value", value ? value : "");
         ns_element_set_attr(n, "data-nd-user-edited", "1");
@@ -2902,7 +2965,6 @@ ns_node_collect_all_text_len(const ns_node *root, size_t *out_len)
     return g_string_free(out, FALSE);
 }
 
-#include "html.h"
 #define is_void_tag ns_html_is_void
 
 static gboolean
