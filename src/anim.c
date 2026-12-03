@@ -1353,6 +1353,21 @@ style_set_value(ns_style *st, int prop, ns_css_value *v)
 }
 
 static void
+apply_propagate_pseudos(ns_style *st, int prop, const ns_css_value *base,
+                        ns_css_value *current)
+{
+    ns_style *const pseudos[] = {
+        st->before, st->after, st->first_letter, st->first_line,
+        st->placeholder, st->selection, st->marker, st->backdrop,
+        st->file_selector_button, st->progress_value,
+        st->hidden_before, st->hidden_after,
+    };
+    for (gsize i = 0; i < G_N_ELEMENTS(pseudos); i++)
+        if (pseudos[i] && pseudos[i]->values[prop] == base)
+            style_set_value(pseudos[i], prop, current);
+}
+
+static void
 apply_propagate(GHashTable *styles, const ns_node *node, int prop,
                 const ns_css_value *base, ns_css_value *current)
 {
@@ -1360,7 +1375,10 @@ apply_propagate(GHashTable *styles, const ns_node *node, int prop,
     while (c) {
         ns_style *st = g_hash_table_lookup(styles, c);
         gboolean inherits = st && st->values[prop] == base;
-        if (inherits) style_set_value(st, prop, current);
+        if (inherits) {
+            style_set_value(st, prop, current);
+            apply_propagate_pseudos(st, prop, base, current);
+        }
         c = ns_node_next_in_subtree(c, node, inherits);
     }
 }
@@ -1382,8 +1400,10 @@ apply_animated_value(GHashTable *styles, ns_anim_state *s, ns_style *st,
     ns_css_value *resolved = ns_css_value_dup(current);
     ns_css_value_absolutize(resolved, prop, st);
     st->values[prop] = resolved;
-    if (base && ns_css_prop_inherits(prop))
+    if (base && ns_css_prop_inherits(prop)) {
+        apply_propagate_pseudos(st, prop, base, resolved);
         apply_propagate(styles, s->node, prop, base, resolved);
+    }
     ns_css_value_free(base);
     return TRUE;
 }
