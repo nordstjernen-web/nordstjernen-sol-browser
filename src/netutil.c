@@ -17,10 +17,10 @@ gboolean
 ns_host_is_loopback(const char *host)
 {
     if (!host || !*host) return FALSE;
-    if (g_ascii_strcasecmp(host, "localhost") == 0 ||
-        g_str_has_suffix(host, ".localhost"))
-        return TRUE;
     size_t len = strlen(host);
+    if (g_ascii_strcasecmp(host, "localhost") == 0 ||
+        (len > 10 && g_ascii_strcasecmp(host + len - 10, ".localhost") == 0))
+        return TRUE;
     g_autofree char *literal = host[0] == '[' && host[len - 1] == ']'
         ? g_strndup(host + 1, len - 2) : g_strdup(host);
     GInetAddress *addr = g_inet_address_new_from_string(literal);

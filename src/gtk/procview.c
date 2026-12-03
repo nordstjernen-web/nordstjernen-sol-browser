@@ -928,18 +928,76 @@ pv_audio_url_path(const char *url)
     return g_strdup(p);
 }
 
+#ifdef _WIN32
+static char *
+pv_win_final_path(const char *path)
+{
+    gunichar2 *wpath = g_utf8_to_utf16(path, -1, NULL, NULL, NULL);
+    if (!wpath) return NULL;
+    HANDLE h = CreateFileW((LPCWSTR)wpath, 0,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    g_free(wpath);
+    if (h == INVALID_HANDLE_VALUE) return NULL;
+    DWORD need = GetFinalPathNameByHandleW(h, NULL, 0, FILE_NAME_NORMALIZED);
+    char *out = NULL;
+    if (need > 0) {
+        gunichar2 *wout = g_new0(gunichar2, need + 1);
+        DWORD got = GetFinalPathNameByHandleW(h, (LPWSTR)wout, need,
+                                              FILE_NAME_NORMALIZED);
+        if (got > 0 && got < need) {
+            char *utf8 = g_utf16_to_utf8(wout, -1, NULL, NULL, NULL);
+            if (utf8) {
+                const char *p = g_str_has_prefix(utf8, "\\\\?\\") ? utf8 + 4 : utf8;
+                out = g_strdup(p);
+                g_free(utf8);
+            }
+        }
+        g_free(wout);
+    }
+    CloseHandle(h);
+    return out;
+}
+#endif
+
 static gboolean
 pv_stream_url_allowed(const char *url, const char *subdir)
 {
-    if (!g_str_has_prefix(url, "file://")) return FALSE;
+    if (!url || !g_str_has_prefix(url, "file://")) return FALSE;
+    if (strpbrk(url, "?#%")) return FALSE;
     char *path = pv_audio_url_path(url);
+    if (!path || !*path) { g_free(path); return FALSE; }
     char *canon = g_canonicalize_filename(path, NULL);
-    char *streams = g_build_filename(g_get_user_cache_dir(), "nordstjernen",
-                                     subdir, "", NULL);
-    g_strdelimit(canon, "\\", '/');
-    g_strdelimit(streams, "\\", '/');
-    gboolean inside = g_str_has_prefix(canon, streams);
-    g_free(streams);
+    char *streams_dir = g_build_filename(g_get_user_cache_dir(), "nordstjernen",
+                                         subdir, NULL);
+    gboolean inside = FALSE;
+    if (!g_file_test(canon, G_FILE_TEST_IS_SYMLINK) &&
+        g_file_test(canon, G_FILE_TEST_IS_REGULAR)) {
+#ifndef _WIN32
+        char *real_file = realpath(canon, NULL);
+        char *real_dir = realpath(streams_dir, NULL);
+        if (real_file && real_dir) {
+            gsize dlen = strlen(real_dir);
+            inside = strncmp(real_file, real_dir, dlen) == 0 &&
+                     real_file[dlen] == '/';
+        }
+        free(real_file);
+        free(real_dir);
+#else
+        char *real_file = pv_win_final_path(canon);
+        char *real_dir = pv_win_final_path(streams_dir);
+        if (real_file && real_dir) {
+            g_strdelimit(real_file, "\\", '/');
+            g_strdelimit(real_dir, "\\", '/');
+            gsize dlen = strlen(real_dir);
+            inside = g_ascii_strncasecmp(real_file, real_dir, dlen) == 0 &&
+                     real_file[dlen] == '/';
+        }
+        g_free(real_file);
+        g_free(real_dir);
+#endif
+    }
+    g_free(streams_dir);
     g_free(canon);
     g_free(path);
     return inside;
@@ -3092,8 +3150,18 @@ pv_forget_top_site(NsProcView *v, const char *url, gboolean user_activated)
 static gboolean
 pv_url_is_settings(const char *url)
 {
-    return url && (g_str_has_prefix(url, "about:settings") ||
-                   g_str_has_prefix(url, "about:config"));
+    if (!url || g_ascii_strncasecmp(url, "about:", 6) != 0)
+        return FALSE;
+    const char *page = url + 6;
+    gsize len = 0;
+    if (g_ascii_strncasecmp(page, "settings", 8) == 0)
+        len = 8;
+    else if (g_ascii_strncasecmp(page, "config", 6) == 0)
+        len = 6;
+    else
+        return FALSE;
+    char c = page[len];
+    return c == '\0' || c == '?' || c == '#';
 }
 
 static gboolean
@@ -3856,9 +3924,6 @@ on_result(gpointer data)
     Res *res = data;
     NsProcView *v = res->view;
 
-    if (res->history_clear && !v->closed && pv_url_is_settings(v->current_url))
-        post_emit(v, NS_PROC_EVT_HISTORY_CLEAR, NULL);
-
     if (res->type == RES_EVAL && res->remote_cb) {
         res->remote_cb(v->closed ? NULL : res->href, res->remote_ud);
         if (!v->closed)
@@ -3979,8 +4044,12 @@ on_result(gpointer data)
             pv_capabilities_requested(v, res->capability);
         if (current && res->ok && res->download && *res->download)
             post_emit(v, NS_PROC_EVT_DOWNLOAD, res->download);
-        if (res->ok && res->config && *res->config)
+        if (current && res->ok && res->config && *res->config &&
+            pv_url_is_settings(v->current_url))
             post_emit(v, NS_PROC_EVT_CONFIG, res->config);
+        if (current && res->ok && res->history_clear &&
+            pv_url_is_settings(v->current_url))
+            post_emit(v, NS_PROC_EVT_HISTORY_CLEAR, NULL);
         if (current && res->ok && res->audio && *res->audio)
             pv_audio_pump(v, res->audio);
         if (current && res->ok && res->window_action && *res->window_action)
@@ -4058,25 +4127,29 @@ on_result(gpointer data)
             v->js_redirects++;
             do_load(v, res->nav, FALSE, FALSE, FALSE);
         }
-        if (res->ok && res->webgl && *res->webgl)
+        if (current && res->ok && res->webgl && *res->webgl)
             post_emit(v, NS_PROC_EVT_WEBGL, "1");
-        if (res->ok && res->capability && *res->capability)
+        if (current && res->ok && res->capability && *res->capability)
             pv_capabilities_requested(v, res->capability);
-        if (res->ok && res->download && *res->download)
+        if (current && res->ok && res->download && *res->download)
             post_emit(v, NS_PROC_EVT_DOWNLOAD, res->download);
-        if (res->ok && res->config && *res->config)
+        if (current && res->ok && res->config && *res->config &&
+            pv_url_is_settings(v->current_url))
             post_emit(v, NS_PROC_EVT_CONFIG, res->config);
-        if (res->ok && res->audio && *res->audio)
+        if (current && res->ok && res->history_clear &&
+            pv_url_is_settings(v->current_url))
+            post_emit(v, NS_PROC_EVT_HISTORY_CLEAR, NULL);
+        if (current && res->ok && res->audio && *res->audio)
             pv_audio_pump(v, res->audio);
-        if (res->ok && res->window_action && *res->window_action)
+        if (current && res->ok && res->window_action && *res->window_action)
             pv_apply_window_action(v, res->window_action);
-        if (res->ok)
+        if (current && res->ok)
             pv_sync_pointer_lock(v, res->pointer_lock);
         if (res->ok && res->popup)
             pv_popup_poll(v);
         if (res->ok && res->webauthn)
             pv_webauthn_poll(v);
-        if (res->ok && res->clipboard && v->area) {
+        if (current && res->ok && res->clipboard && v->area) {
             gdk_clipboard_set_text(gtk_widget_get_clipboard(v->area),
                                    res->clipboard);
             post_emit(v, NS_PROC_EVT_STATUS, ns_i18n("Copied to clipboard"));

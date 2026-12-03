@@ -1,0 +1,21 @@
+Description: Accept rustc 1.99
+ Upstream asks for rustc 1.100, the release it develops with. The HTML and
+ URL parsers build unchanged with the rustc 1.99 in unstable, so the check
+ is lowered to that version until unstable has 1.100.
+Author: Andreas Røsdal
+Forwarded: not-needed
+Last-Update: 2026-11-30
+---
+--- a/meson.build
++++ b/meson.build
+@@ -559,8 +559,8 @@
+   add_project_arguments('-DNS_MEDIA_OS_NONE=1', language: 'c')
+ endif
+ add_languages('rust', native: false)
+-if meson.get_compiler('rust').version().version_compare('<1.100')
+-  error('Nordstjernen needs rustc 1.100 or newer for its HTML and URL parsers (found @0@).'.format(
++if meson.get_compiler('rust').version().version_compare('<1.99')
++  error('Nordstjernen needs rustc 1.99 or newer for its HTML and URL parsers (found @0@).'.format(
+         meson.get_compiler('rust').version()))
+ endif
+ media_os_sources = files('src/media_os.c')

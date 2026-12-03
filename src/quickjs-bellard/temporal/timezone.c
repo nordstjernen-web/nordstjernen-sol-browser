@@ -133,6 +133,19 @@ int ti_tz_find_id(const char *name) {
     return -1;
 }
 
+/* Return the database spelling of a named time zone identifier matched
+   without regard to case, or NULL if the database does not list it. */
+const char *ti_tz_name_spelling(const char *name)
+{
+    int i;
+
+    for (i = 0; i < ti_tz_name_count; i++) {
+        if (strcasecmp(name, ti_tz_names[i]) == 0)
+            return ti_tz_names[i];
+    }
+    return NULL;
+}
+
 /* Return TRUE if the named time zone identifier is available, i.e. it is a
    primary or non-primary (alias) identifier known to the database. */
 BOOL ti_tz_can_be_named(const char *name)

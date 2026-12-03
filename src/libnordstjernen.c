@@ -1255,7 +1255,9 @@ ns_browser_init(void)
         ns_security_harden_allocator();
     ns_net_init();
     ns_net_set_early_hints_handler(ns_engine_early_hints);
+#ifndef __ANDROID__
     ns_net_set_allow_file_urls(TRUE);
+#endif
     ns_cache_init();
     ns_bytecode_cache_init();
     ns_font_init();
@@ -2484,6 +2486,125 @@ ns_browser_print_pages(ns_browser *browser, ns_print_setup *out_setup)
     return pages;
 }
 
+static gboolean
+box_style_moves_on_screen(const ns_style *st)
+{
+    if (!st) return FALSE;
+    const char *pos = ns_style_keyword(st, NS_CSS_POSITION);
+    if (pos && (g_ascii_strcasecmp(pos, "fixed") == 0 ||
+                g_ascii_strcasecmp(pos, "sticky") == 0))
+        return TRUE;
+    const ns_css_prop moving[] = { NS_CSS_TRANSFORM, NS_CSS_TRANSLATE,
+                                   NS_CSS_ROTATE, NS_CSS_SCALE };
+    for (size_t i = 0; i < G_N_ELEMENTS(moving); i++) {
+        const ns_css_value *v = st->values[moving[i]];
+        if (v && !ns_css_keyword_is(v, "none")) return TRUE;
+    }
+    return FALSE;
+}
+
+static gboolean
+box_page_position_uncertain(const ns_box *b)
+{
+    for (const ns_box *a = b; a; a = a->parent) {
+        if (a->parent && a->scrolls) return TRUE;
+        if (ns_box_is_fixed(a) || box_style_moves_on_screen(a->style))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+typedef struct {
+    GHashTable *advanced;
+    GHashTable *found;
+    ns_js      *js;
+    double      x0, y0, x1, y1;
+    gboolean    visible;
+} image_onscreen_scan;
+
+static void
+image_onscreen_note(image_onscreen_scan *scan, const ns_box *b,
+                    const void *img)
+{
+    if (!img || !g_hash_table_contains(scan->advanced, img)) return;
+    g_hash_table_add(scan->found, (gpointer)img);
+    if (box_page_position_uncertain(b)) {
+        scan->visible = TRUE;
+        return;
+    }
+    double x = b->x + b->margin.left, y = b->y + b->margin.top;
+    double w = b->content_width + b->padding.left + b->padding.right +
+               b->border.left + b->border.right;
+    double h = b->content_height + b->padding.top + b->padding.bottom +
+               b->border.top + b->border.bottom;
+    if (x <= scan->x1 && x + w >= scan->x0 && y <= scan->y1 && y + h >= scan->y0)
+        scan->visible = TRUE;
+}
+
+static void
+image_onscreen_note_list(image_onscreen_scan *scan, const ns_box *b,
+                         const GPtrArray *images)
+{
+    if (!images) return;
+    for (guint i = 0; i < images->len && !scan->visible; i++)
+        image_onscreen_note(scan, b, g_ptr_array_index(images, i));
+}
+
+static void
+image_onscreen_walk(image_onscreen_scan *scan, const ns_box *b, int depth)
+{
+    if (!b || scan->visible || depth > 4096) return;
+    if (b->dom && scan->js && ns_node_is_tag(b->dom, NS_TAG_IMG))
+        image_onscreen_note(scan, b, ns_js_image_for_node(scan->js, b->dom));
+    const ns_box_media *m = b->media;
+    if (m) {
+        image_onscreen_note(scan, b, m->image);
+        image_onscreen_note(scan, b, m->bg_image);
+        image_onscreen_note(scan, b, m->marker_image);
+        image_onscreen_note(scan, b, m->border_image);
+        image_onscreen_note(scan, b, m->mask_image);
+        image_onscreen_note_list(scan, b, m->bg_layer_images);
+        image_onscreen_note_list(scan, b, m->svg_images);
+    }
+    for (const ns_box *c = b->first_child; c; c = c->next_sibling)
+        image_onscreen_walk(scan, c, depth + 1);
+    if (b->inline_atomics)
+        for (guint i = 0; i < b->inline_atomics->len; i++)
+            image_onscreen_walk(scan,
+                g_array_index(b->inline_atomics, ns_inline_atomic, i).box,
+                depth + 1);
+}
+
+static gboolean
+browser_advanced_images_onscreen(ns_browser *b, GHashTable *advanced)
+{
+    if (g_hash_table_size(advanced) == 0) return FALSE;
+    if (!b->layout) return TRUE;
+    double view_h = b->cur_viewport_h > 0.0 ? b->cur_viewport_h : b->vh;
+    image_onscreen_scan scan = {
+        .advanced = advanced,
+        .found = g_hash_table_new(g_direct_hash, g_direct_equal),
+        .js = b->js,
+        .x0 = b->cur_scroll_x - b->vw, .x1 = b->cur_scroll_x + 2.0 * b->vw,
+        .y0 = b->cur_scroll_y - view_h, .y1 = b->cur_scroll_y + 2.0 * view_h,
+    };
+    image_onscreen_walk(&scan, b->layout, 0);
+    gboolean visible = scan.visible ||
+        g_hash_table_size(scan.found) < g_hash_table_size(advanced);
+    g_hash_table_destroy(scan.found);
+    return visible;
+}
+
+static gboolean
+browser_tick_images(ns_browser *b, gint64 now)
+{
+    GHashTable *advanced = g_hash_table_new(g_direct_hash, g_direct_equal);
+    gboolean changed = ns_image_cache_tick_frames(b->images, now, advanced) &&
+                       browser_advanced_images_onscreen(b, advanced);
+    g_hash_table_destroy(advanced);
+    return changed;
+}
+
 int
 ns_browser_tick(ns_browser *browser, int budget_ms)
 {
@@ -2526,7 +2647,7 @@ ns_browser_tick(ns_browser *browser, int budget_ms)
     changed |= browser_sync_scroll_timelines(browser);
     for (;;) {
         gint64 now = g_get_monotonic_time();
-        if (browser->images && ns_image_cache_tick(browser->images, now)) {
+        if (browser->images && browser_tick_images(browser, now)) {
             changed = TRUE;
             other_changed = TRUE;
         }
@@ -2645,7 +2766,7 @@ browser_needs_frame_tick(ns_browser *browser)
            (browser->refresh_url && !browser->refresh_due_us) ||
            browser_images_outstanding(browser) > 0 ||
            (browser->js && ns_js_needs_frame_tick(browser->js)) ||
-           (browser->anim && ns_anim_has_active(browser->anim)) ||
+           (browser->anim && ns_anim_needs_frames(browser->anim)) ||
            ns_smil_has_active(browser->smil) ||
            ns_paint_svg_images_animating(g_get_monotonic_time()) ||
            (browser->videos && ns_video_cache_animating(browser->videos)) ||
@@ -2687,6 +2808,8 @@ ns_browser_wake_ms(ns_browser *browser)
         due = browser_earliest(due,
                                ns_image_cache_next_frame_us(browser->images,
                                                             now));
+    if (browser->anim)
+        due = browser_earliest(due, ns_anim_next_due_us(browser->anim, now));
     int timeout = browser_main_context_timeout_ms();
     if (timeout >= 0)
         due = browser_earliest(due, now + (gint64)timeout * 1000);

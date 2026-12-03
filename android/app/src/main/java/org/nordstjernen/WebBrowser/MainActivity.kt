@@ -243,6 +243,11 @@ class MainActivity : AppCompatActivity() {
         runCatching { NativeBrowser.nativeSetDisplayPrefs(night, animScale == 0f) }
     }
 
+    private fun isAllowedExternalUrl(url: String): Boolean {
+        val lower = url.trim().lowercase()
+        return lower.startsWith("http://") || lower.startsWith("https://")
+    }
+
     /**
      * The URL this launch is about: an http(s) VIEW intent, a link or snippet
      * shared to the app, a system web search, or text sent through the
@@ -251,14 +256,17 @@ class MainActivity : AppCompatActivity() {
     private fun initialUrl(): String {
         val i = intent ?: return getString(R.string.home_url)
         val data = i.data?.toString()
-        if (!data.isNullOrEmpty()) return data
+        if (!data.isNullOrEmpty() && isAllowedExternalUrl(data)) return data
         val shared = when (i.action) {
             Intent.ACTION_SEND -> i.getStringExtra(Intent.EXTRA_TEXT)
             Intent.ACTION_WEB_SEARCH -> i.getStringExtra(android.app.SearchManager.QUERY)
             Intent.ACTION_PROCESS_TEXT -> i.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
             else -> null
         }
-        if (!shared.isNullOrBlank()) return normalizeUrl(shared.trim())
+        if (!shared.isNullOrBlank()) {
+            val normalized = normalizeUrl(shared.trim())
+            if (isAllowedExternalUrl(normalized)) return normalized
+        }
         return getString(R.string.home_url)
     }
 

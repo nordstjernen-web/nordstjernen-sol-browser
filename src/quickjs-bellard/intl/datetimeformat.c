@@ -148,8 +148,6 @@ static int is_valid_locale_type(const char *str)
 static int is_valid_time_zone(const char *str)
 {
     int len = (int)strlen(str);
-    int i;
-    int has_slash = 0;
     if (len == 0)
         return 0;
     if (str[0] == '+' || str[0] == '-') {
@@ -179,16 +177,7 @@ static int is_valid_time_zone(const char *str)
     /* allow UTC and GMT in any case */
     if (!strcasecmp(str, "UTC") || !strcasecmp(str, "GMT"))
         return 1;
-    /* IANA time zone names must contain a slash, except UTC/GMT/Etc zones */
-    for (i = 0; i < len; i++) {
-        char c = str[i];
-        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-              (c >= '0' && c <= '9') || c == '/' || c == '_' || c == '-' || c == '+'))
-            return 0;
-        if (c == '/')
-            has_slash = 1;
-    }
-    return has_slash;
+    return ti_tz_can_be_named(str);
 }
 
 static int is_supported_calendar(const char *str)
@@ -569,38 +558,7 @@ static void dtf_extract_fields(double ms, const char *timeZone, DTFDateFields *o
    This is a pragmatic mapping for common locales. */
 static int dtf_default_numbering_system(const char *locale)
 {
-    if (strstart(locale, "ar", NULL))
-        return NS_ARAB;
-    if (strstart(locale, "th", NULL))
-        return NS_THAI;
-    if (strstart(locale, "bn", NULL))
-        return NS_BENG;
-    if (strstart(locale, "hi", NULL) || strstart(locale, "mr", NULL) ||
-        strstart(locale, "ne", NULL) || strstart(locale, "sa", NULL))
-        return NS_DEVA;
-    if (strstart(locale, "pa", NULL))
-        return NS_GURU;
-    if (strstart(locale, "gu", NULL))
-        return NS_GUJR;
-    if (strstart(locale, "ta", NULL))
-        return NS_TAML;
-    if (strstart(locale, "te", NULL))
-        return NS_TELU;
-    if (strstart(locale, "kn", NULL))
-        return NS_KNDA;
-    if (strstart(locale, "ml", NULL))
-        return NS_MLYM;
-    if (strstart(locale, "or", NULL))
-        return NS_ORYA;
-    if (strstart(locale, "my", NULL))
-        return NS_MYMR;
-    if (strstart(locale, "km", NULL))
-        return NS_KHMR;
-    if (strstart(locale, "lo", NULL))
-        return NS_LAOO;
-    if (strstart(locale, "am", NULL))
-        return NS_ETHI;
-    return NS_LATN;
+    return js_intl_default_numbering_system(locale);
 }
 
 /* Return the separator used before dayPeriod for a given locale.
@@ -1069,13 +1027,7 @@ static void dtf_resolve_style_for_temporal(JSDateTimeFormatData *s, JSValueConst
         }
 
         if (!s->has_hourCycle && (s->hour != DTF_HOUR_UNSET || s->timeStyle != DTF_STYLE_UNSET)) {
-            const char *p;
-            if (strstart(s->locale, "ja", &p) && (*p == '-' || *p == '\0'))
-                s->hourCycle = 2; /* h23 */
-            else if (strstart(s->locale, "de", &p) && (*p == '-' || *p == '\0'))
-                s->hourCycle = 2; /* h23 */
-            else
-                s->hourCycle = 1; /* h12 */
+            s->hourCycle = js_intl_locale_hour_cycle(s->locale);
             s->has_hourCycle = 1;
         }
     }
@@ -1605,6 +1557,82 @@ static const char *dtf_format_offset_timezone(const char *tz, int is_long)
     return buf;
 }
 
+/* For a numeric year, month and day without weekday or era, build the
+   pattern from the locale's short date pattern, so the fields come in the
+   locale's order with its separators. A two-digit year in that pattern
+   becomes a full year unless the options ask for two digits, and two-digit
+   month or day options pad the field. Returns NULL for other options. */
+static const char *dtf_numeric_date_pattern(const JSDateTimeFormatData *s,
+                                            const LocaleData *ldata,
+                                            int weekday_opt, int year_opt,
+                                            int month_opt, int day_opt,
+                                            char *buf, size_t buf_size)
+{
+    const char *src;
+    size_t n = 0;
+
+    if (weekday_opt != DTF_WEEKDAY_UNSET || s->era != DTF_ERA_UNSET ||
+        s->dateStyle != DTF_STYLE_UNSET || s->calendar != CAL_GREGORY ||
+        year_opt == DTF_YEAR_UNSET || day_opt == DTF_DAY_UNSET ||
+        (month_opt != DTF_MONTH_NUMERIC && month_opt != DTF_MONTH_2DIGIT))
+        return NULL;
+    src = date_pattern_tab[ldata->datePatternShort_idx];
+    if (!src || !strchr(src, 'y') || !strchr(src, 'M') || !strchr(src, 'd') ||
+        strstr(src, "MMM") || strchr(src, 'E') || strchr(src, 'G'))
+        return NULL;
+    while (*src) {
+        char c = *src;
+        int run = 1, width;
+        if (c == '\'') {
+            const char *end = strchr(src + 1, '\'');
+            size_t len = end ? (size_t)(end - src) + 1 : strlen(src);
+            if (n + len >= buf_size)
+                return NULL;
+            memcpy(buf + n, src, len);
+            n += len;
+            src += len;
+            continue;
+        }
+        while (src[run] == c)
+            run++;
+        width = run;
+        if (c == 'y')
+            width = (year_opt == DTF_YEAR_2DIGIT) ? 2 : 1;
+        else if (c == 'M')
+            width = (month_opt == DTF_MONTH_2DIGIT) ? 2 : run;
+        else if (c == 'd')
+            width = (day_opt == DTF_DAY_2DIGIT) ? 2 : run;
+        if (n + width >= buf_size)
+            return NULL;
+        memset(buf + n, c, width);
+        n += width;
+        src += run;
+    }
+    buf[n] = '\0';
+    return buf;
+}
+
+/* Return the text the locale puts between a date and a time, from its
+   short date-time pattern "{1}...{0}", or ", " when it has another form. */
+static const char *dtf_date_time_connector(const LocaleData *ldata,
+                                           char *buf, size_t buf_size)
+{
+    const char *pat = combined_pattern_tab[ldata->combinedPatternShort_idx];
+    const char *date = pat ? strstr(pat, "{1}") : NULL;
+    const char *time = pat ? strstr(pat, "{0}") : NULL;
+    size_t len;
+
+    if (!date || !time || date != pat || time < date + 3 || time[3] != '\0' ||
+        strchr(date + 3, '\''))
+        return ", ";
+    len = (size_t)(time - (date + 3));
+    if (len >= buf_size)
+        return ", ";
+    memcpy(buf, date + 3, len);
+    buf[len] = '\0';
+    return buf;
+}
+
 static JSValue dtf_format_date(JSContext *ctx, JSDateTimeFormatData *s, double ms, int want_parts)
 {
     DTFDateFields fields;
@@ -1682,8 +1710,17 @@ static JSValue dtf_format_date(JSContext *ctx, JSDateTimeFormatData *s, double m
             dayperiod_str = LD_DAYPERIOD(ldata, dp_idx);
     }
 
+    char numeric_buf[32], connector_buf[16];
+    const char *numeric_pattern =
+        dtf_numeric_date_pattern(s, ldata, weekday_opt, year_opt, month_opt,
+                                 day_opt, numeric_buf, sizeof(numeric_buf));
+
     /* Date part */
-    if (has_date) {
+    if (has_date && numeric_pattern) {
+        if (dtf_format_from_pattern(ctx, &db, numeric_pattern, s, ldata, &fields,
+                                    want_parts, want_parts ? &parts : NULL, &n_parts, &max_parts) < 0)
+            goto fail;
+    } else if (has_date) {
         int relatedYear2 = fields.year;
         int lmonth2 = cal_month2;
         int lday2 = cal_day2;
@@ -1963,7 +2000,10 @@ static JSValue dtf_format_date(JSContext *ctx, JSDateTimeFormatData *s, double m
     /* Connector between date and time */
     if (has_date && has_time) {
         if (s->dateStyle == DTF_STYLE_UNSET || s->timeStyle == DTF_STYLE_UNSET) {
-            if (dtf_add_literal(ctx, &db, want_parts ? &parts : NULL, &n_parts, &max_parts, ", ") < 0)
+            const char *connector = numeric_pattern
+                ? dtf_date_time_connector(ldata, connector_buf, sizeof(connector_buf))
+                : ", ";
+            if (dtf_add_literal(ctx, &db, want_parts ? &parts : NULL, &n_parts, &max_parts, connector) < 0)
                 goto fail;
         }
     }
@@ -2353,7 +2393,8 @@ static JSValue js_datetimeformat_constructor(JSContext *ctx,
                 JS_FreeCString(ctx, raw);
             }
         }
-        s->hourCycle = hc_from_ext >= 0 ? hc_from_ext : 1;
+        s->hourCycle = hc_from_ext >= 0 ? hc_from_ext
+                                         : js_intl_locale_hour_cycle(s->locale);
         s->has_hourCycle = hc_from_ext >= 0;
     }
 
@@ -2507,7 +2548,8 @@ static JSValue js_datetimeformat_constructor(JSContext *ctx,
                     } else if (!strcasecmp(str, "UTC")) {
                         tz = js_strdup(ctx, "UTC");
                     } else {
-                        tz = js_strdup(ctx, str);
+                        const char *spelling = ti_tz_name_spelling(str);
+                        tz = js_strdup(ctx, spelling ? spelling : str);
                     }
                     js_free(ctx, s->timeZone);
                     s->timeZone = tz;
@@ -2636,7 +2678,6 @@ static JSValue js_datetimeformat_constructor(JSContext *ctx,
         /* Default hourCycle when hour-related formatting is used but
            neither hour12 nor hourCycle was explicitly set. */
         if (!s->has_hourCycle && (s->hour != DTF_HOUR_UNSET || s->timeStyle != DTF_STYLE_UNSET)) {
-            const char *p;
             /* Check for -u-hc- extension in the original locale string */
             const char *hc_ext = strstr(s->locale, "-u-hc-");
             if (hc_ext) {
@@ -2654,12 +2695,7 @@ static JSValue js_datetimeformat_constructor(JSContext *ctx,
                 s->has_hourCycle = 1;
             } else {
             default_hc:
-                if (strstart(s->locale, "ja", &p) && (*p == '-' || *p == '\0'))
-                    s->hourCycle = 2; /* h23 */
-                else if (strstart(s->locale, "de", &p) && (*p == '-' || *p == '\0'))
-                    s->hourCycle = 2; /* h23 */
-                else
-                    s->hourCycle = 1; /* h12 */
+                s->hourCycle = js_intl_locale_hour_cycle(s->locale);
                 s->has_hourCycle = 1;
             }
         }

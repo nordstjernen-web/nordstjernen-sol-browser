@@ -14,6 +14,7 @@ typedef struct ns_smil ns_smil;
 
 ns_smil *ns_smil_new(const ns_node *doc, gint64 now_us);
 void     ns_smil_free(ns_smil *s);
+void     ns_smil_forget_node(const ns_node *node);
 gboolean ns_smil_tick(ns_smil *s, guint64 dom_serial, gint64 now_us);
 gboolean ns_smil_has_active(const ns_smil *s);
 

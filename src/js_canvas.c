@@ -2506,6 +2506,7 @@ ns_ctx_drawimage_source(JSContext *ctx, JSValueConst src, int *out_w, int *out_h
     ns_texture *tex = NULL;
     const char *source_url = NULL;
     const char *cors_allow_origin = NULL;
+    gboolean cors_allow_credentials = FALSE;
     gboolean cors_requested = ns_element_get_attr(n, "crossorigin") != NULL;
     if (js->layout_root) {
         const ns_box *b = ns_box_find_by_dom(js->layout_root, n);
@@ -2516,6 +2517,7 @@ ns_ctx_drawimage_source(JSContext *ctx, JSValueConst src, int *out_w, int *out_h
                     tex = im->texture;
                     source_url = im->final_url ? im->final_url : im->url;
                     cors_allow_origin = im->cors_allow_origin;
+                    cors_allow_credentials = im->cors_allow_credentials;
                 }
             } else if (ns_node_is_tag(n, NS_TAG_VIDEO) && b->media->video) {
                 const ns_video *v = (const ns_video *)b->media->video;
@@ -2542,12 +2544,16 @@ ns_ctx_drawimage_source(JSContext *ctx, JSValueConst src, int *out_w, int *out_h
             tex = im->texture;
             source_url = im->final_url ? im->final_url : im->url;
             cors_allow_origin = im->cors_allow_origin;
+            cors_allow_credentials = im->cors_allow_credentials;
             if (!im->anim_frames) im_cache = (ns_image *)im;
         }
     }
     if (!tex) return NULL;
-    *origin_clean = ns_js_resource_origin_clean(js, ctx, source_url,
-        cors_requested ? cors_allow_origin : NULL);
+    *origin_clean = ns_js_resource_origin_clean(
+        js, ctx, source_url,
+        cors_requested ? cors_allow_origin : NULL,
+        cors_requested ? cors_allow_credentials : FALSE,
+        TRUE);
     if (im_cache && im_cache->render_surface) {
         cairo_surface_t *cached = im_cache->render_surface;
         *out_w = cairo_image_surface_get_width(cached);

@@ -272,6 +272,7 @@ struct ns_js {
     GPtrArray    *link_fetches;
     GHashTable   *link_results;
     GPtrArray    *pending_ws;
+    GPtrArray    *pending_es;
     GPtrArray    *pending_aborts;
     GPtrArray    *filereader_idles;
     GHashTable   *local_storage;
@@ -535,7 +536,9 @@ ns_canvas_state_for(ns_js *js, const ns_node *el);
 void ns_canvas_state_forget_node(ns_js *js, const ns_node *n);
 gboolean
 ns_js_resource_origin_clean(ns_js *js, JSContext *ctx, const char *url,
-                            const char *cors_allow_origin);
+                            const char *cors_allow_origin,
+                            gboolean cors_allow_credentials,
+                            gboolean credentials_sent);
 JSValue
 ns_ctx_fillRect(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 JSValue

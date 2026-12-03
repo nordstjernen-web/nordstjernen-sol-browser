@@ -672,6 +672,10 @@ on_image_fetched(GObject *src, GAsyncResult *result, gpointer user_data)
     pending->img->final_url = g_strdup(resp->final_url);
     g_free(pending->img->cors_allow_origin);
     pending->img->cors_allow_origin = g_strdup(resp->cors_allow_origin);
+    g_autofree char *acac =
+        ns_net_raw_header_values(resp->raw_headers, "Access-Control-Allow-Credentials");
+    pending->img->cors_allow_credentials =
+        acac && strcmp(g_strstrip(acac), "true") == 0;
     g_free(pending->img->next_hop_protocol);
     pending->img->next_hop_protocol = g_strdup(resp->next_hop_protocol);
     g_free(pending->img->timing_allow_origin);
@@ -888,6 +892,13 @@ ns_image_anim_finished(const ns_image *img, gint64 now_us)
 gboolean
 ns_image_cache_tick(ns_image_cache *cache, gint64 now_us)
 {
+    return ns_image_cache_tick_frames(cache, now_us, NULL);
+}
+
+gboolean
+ns_image_cache_tick_frames(ns_image_cache *cache, gint64 now_us,
+                           GHashTable *advanced)
+{
     if (!cache) return FALSE;
     gboolean any = FALSE;
     GHashTableIter it;
@@ -916,6 +927,7 @@ ns_image_cache_tick(ns_image_cache *cache, gint64 now_us)
             ns_image_anim_frame *f =
                 &g_array_index(img->anim_frames, ns_image_anim_frame, idx);
             img->texture = f->texture;
+            if (advanced) g_hash_table_add(advanced, img);
             any = TRUE;
         }
     }

@@ -183,6 +183,12 @@ ns_wamr_shared_memory_new(uint32_t init_pages, uint32_t max_pages)
     return (wasm_memory_inst_t)memory;
 }
 
+WASMMemoryInstance *
+ns_wamr_shared_memory_new_internal(uint32_t init_pages, uint32_t max_pages)
+{
+    return (WASMMemoryInstance *)ns_wamr_shared_memory_new(init_pages, max_pages);
+}
+
 bool
 ns_wamr_shared_memory_destroy_standalone(WASMMemoryInstance *memory)
 {

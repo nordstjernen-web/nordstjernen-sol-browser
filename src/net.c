@@ -68,7 +68,7 @@ typedef struct ns_write_ctx {
     guint64     budget;
     guint64     next_recheck;
     gboolean    exceeded;
-    const struct ns_net_stream *stream;
+    struct ns_net_stream *stream;
     const struct ns_header_ctx *stream_headers;
     const char *stream_url;
     ns_content_decoder *decoder;
@@ -1137,12 +1137,20 @@ ns_net_header_token_is(const char *value, const char *const *tokens)
     return FALSE;
 }
 
+static gboolean
+ns_net_url_is_trustworthy(const char *url)
+{
+    if (!url) return FALSE;
+    if (g_ascii_strncasecmp(url, "https://", 8) == 0) return TRUE;
+    if (g_ascii_strncasecmp(url, "http://", 7) != 0) return FALSE;
+    g_autofree char *host = ns_url_host_from(url);
+    return host && ns_host_is_loopback(host);
+}
+
 gboolean
 ns_net_document_cross_origin_isolated(const char *url, const char *raw_headers)
 {
-    if (!url || !(g_str_has_prefix(url, "https://") ||
-                  g_str_has_prefix(url, "http://localhost") ||
-                  g_str_has_prefix(url, "http://127.0.0.1")))
+    if (!ns_net_url_is_trustworthy(url))
         return FALSE;
     static const char *const coop_ok[] = { "same-origin", NULL };
     static const char *const coep_ok[] = { "require-corp", "credentialless",
@@ -2741,26 +2749,44 @@ ns_net_response_budget(void)
 }
 
 struct ns_net_stream {
+    grefcount       refs;
+    gint            closed;
     ns_net_chunk_fn fn;
     gpointer        user_data;
     GMainContext   *main_ctx;
     gboolean        discard_body;
 };
 
+static struct ns_net_stream *
+ns_net_stream_ref(struct ns_net_stream *s)
+{
+    if (s) g_ref_count_inc(&s->refs);
+    return s;
+}
+
+static void
+ns_net_stream_unref(struct ns_net_stream *s)
+{
+    if (!s || !g_ref_count_dec(&s->refs)) return;
+    g_main_context_unref(s->main_ctx);
+    g_free(s);
+}
+
 typedef struct {
-    const struct ns_net_stream *stream;
+    struct ns_net_stream *stream;
     char   *url;
     long    status;
     char   *raw_headers;
     GBytes *data;
 } ns_net_stream_chunk;
 
-static __thread const struct ns_net_stream *g_hop_stream;
+static __thread struct ns_net_stream *g_hop_stream;
 
 static gboolean
 ns_net_stream_chunk_dispatch(gpointer user_data)
 {
     ns_net_stream_chunk *c = user_data;
+    if (g_atomic_int_get(&c->stream->closed)) return G_SOURCE_REMOVE;
     gsize len = 0;
     const guint8 *data = g_bytes_get_data(c->data, &len);
     c->stream->fn(c->stream->user_data, c->url, c->status, c->raw_headers,
@@ -2772,6 +2798,7 @@ static void
 ns_net_stream_chunk_free(gpointer user_data)
 {
     ns_net_stream_chunk *c = user_data;
+    ns_net_stream_unref(c->stream);
     g_free(c->url);
     g_free(c->raw_headers);
     g_bytes_unref(c->data);
@@ -2784,8 +2811,9 @@ ns_net_stream_emit(const ns_write_ctx *ctx, const guint8 *data, gsize len)
     const struct ns_header_ctx *hc = ctx->stream_headers;
     long status = hc ? hc->status : 0;
     if (status < 200 || status >= 300) return;
+    if (g_atomic_int_get(&ctx->stream->closed)) return;
     ns_net_stream_chunk *c = g_new0(ns_net_stream_chunk, 1);
-    c->stream = ctx->stream;
+    c->stream = ns_net_stream_ref(ctx->stream);
     c->url = g_strdup(ctx->stream_url ? ctx->stream_url : "");
     c->status = status;
     c->raw_headers = g_strdup(hc->raw ? hc->raw->str : "");
@@ -5621,22 +5649,47 @@ ns_net_url_is_chrome_page(const char *url)
 static gboolean
 about_page_is_privileged(const char *page)
 {
-    static const char *const exact[] = { "history", "config", "nordstjernen",
-                                         "about" };
+    static const char *const exact[] = {
+        "history", "config", "nordstjernen", "about", "start", "home", "newtab"
+    };
     static const char *const prefixes[] = { "ai", "settings" };
     for (gsize i = 0; i < G_N_ELEMENTS(exact); i++)
-        if (g_str_equal(page, exact[i]))
+        if (g_ascii_strcasecmp(page, exact[i]) == 0)
             return TRUE;
     for (gsize i = 0; i < G_N_ELEMENTS(prefixes); i++)
-        if (g_str_has_prefix(page, prefixes[i]))
+        if (g_ascii_strncasecmp(page, prefixes[i], strlen(prefixes[i])) == 0)
             return TRUE;
     return FALSE;
+}
+
+static gboolean
+about_page_is_settings_page(const char *url)
+{
+    if (!url || g_ascii_strncasecmp(url, "about:", 6) != 0) return FALSE;
+    const char *page = url + 6;
+    gsize len = 0;
+    if (g_ascii_strncasecmp(page, "settings", 8) == 0)
+        len = 8;
+    else if (g_ascii_strncasecmp(page, "config", 6) == 0)
+        len = 6;
+    else
+        return FALSE;
+    char c = page[len];
+    return c == '\0' || c == '?' || c == '#';
+}
+
+static gboolean
+about_page_is_settings_api(const char *url)
+{
+    if (!url || g_ascii_strncasecmp(url, "about:", 6) != 0) return FALSE;
+    const char *page = url + 6;
+    return g_ascii_strncasecmp(page, "settings-", 9) == 0;
 }
 
 gboolean
 ns_net_url_is_privileged_page(const char *url)
 {
-    if (!url || !g_str_has_prefix(url, "about:")) return FALSE;
+    if (!url || g_ascii_strncasecmp(url, "about:", 6) != 0) return FALSE;
     g_autofree char *what = g_strndup(url + strlen("about:"),
                                       strcspn(url + strlen("about:"), "?#"));
     return about_page_is_privileged(what);
@@ -5646,6 +5699,8 @@ static gboolean
 about_request_refused(const char *url, const char *top_url,
                       gboolean is_navigation)
 {
+    if (about_page_is_settings_api(url))
+        return is_navigation || !about_page_is_settings_page(top_url);
     if (ns_net_url_is_chrome_page(top_url)) return FALSE;
     if (ns_net_url_is_privileged_page(url)) return TRUE;
     return !is_navigation && ns_net_url_is_chrome_page(url);
@@ -6866,18 +6921,12 @@ ns_net_hop_csp_kind(GPtrArray *extra_headers)
 }
 
 static gboolean
-ns_net_url_is_trustworthy(const char *url)
-{
-    if (g_str_has_prefix(url, "https://")) return TRUE;
-    g_autofree char *host = ns_url_host_from(url);
-    return host && ns_host_is_loopback(host);
-}
-
-static gboolean
 ns_net_dictionary_request_eligible(const char *url, const char *top_url,
                                    gboolean is_navigation,
                                    GPtrArray *extra_headers)
 {
+    const ns_config *cfg = ns_config_get();
+    if (cfg && (cfg->private_mode || !cfg->cache_enabled)) return FALSE;
     if (!ns_net_url_is_trustworthy(url)) return FALSE;
     if (is_navigation || !top_url || !*top_url) return TRUE;
     return ns_url_same_origin(top_url, url) ||
@@ -6885,7 +6934,8 @@ ns_net_dictionary_request_eligible(const char *url, const char *top_url,
 }
 
 static void
-ns_net_dictionary_offer(const char *url, const char *header_block,
+ns_net_dictionary_offer(const char *partition, const char *url,
+                        const char *header_block,
                         const guint8 *body, gsize len)
 {
     g_autofree char *offer =
@@ -6893,7 +6943,7 @@ ns_net_dictionary_offer(const char *url, const char *header_block,
     if (!offer || !*offer) return;
     g_autofree char *cache_control =
         ns_net_raw_header_values(header_block, "Cache-Control");
-    ns_dictionary_store(url, offer, cache_control, body, len);
+    ns_dictionary_store(partition, url, offer, cache_control, body, len);
 }
 
 static ns_response *
@@ -7091,13 +7141,31 @@ ns_fetch_sync_hop(const char *url, const char *top_url, const char *method,
                 ns_cache_entry_free(cached);
                 cached = NULL;
             } else {
+                const char *cache_dest = ns_net_fetch_destination(extra_headers);
+                gboolean cache_no_cors = !is_navigation &&
+                    !ns_fetch_wants_cors(extra_headers) &&
+                    strcmp(cache_dest, "font") != 0 &&
+                    !ns_net_dest_is_worker(cache_dest);
+                if (cache_no_cors &&
+                    ns_net_corp_blocks(cached->final_url ? cached->final_url : url,
+                                       top_url, cached->policy_headers)) {
+                    ns_cache_entry_free(cached);
+                    g_free(cache_partition);
+                    g_free(top_origin);
+                    g_free(top_site);
+                    g_free(hsts_upgraded);
+                    if (resp->body) g_byte_array_set_size(resp->body, 0);
+                    resp->error = g_strdup("blocked by Cross-Origin-Resource-Policy");
+                    return resp;
+                }
                 if (serve_stale)
                     ns_revalidate_in_background(url, top_url, extra_headers);
                 if (cached->body &&
                     ns_net_dictionary_request_eligible(url, top_url,
                                                        is_navigation,
                                                        extra_headers))
-                    ns_net_dictionary_offer(cached->final_url
+                    ns_net_dictionary_offer(cache_partition,
+                                            cached->final_url
                                                 ? cached->final_url : url,
                                             cached->policy_headers,
                                             cached->body->data,
@@ -7318,7 +7386,8 @@ ns_fetch_sync_hop(const char *url, const char *top_url, const char *method,
         ns_net_dictionary_request_eligible(url, top_url, is_navigation,
                                            extra_headers);
     ns_dictionary *dictionary = dictionary_eligible
-        ? ns_dictionary_match(url, ns_net_fetch_destination(extra_headers))
+        ? ns_dictionary_match(cache_partition, url,
+                              ns_net_fetch_destination(extra_headers))
         : NULL;
     g_autofree char *dictionary_accept = NULL;
     if (dictionary) {
@@ -7510,7 +7579,10 @@ ns_fetch_sync_hop(const char *url, const char *top_url, const char *method,
             resp->cors_allow_origin = g_strdup(cached->cors_allow_origin);
             response_restore_policy_headers(resp, cached->policy_headers);
         } else if (resp->status > 0 && resp->status < 300 &&
-                   resp->body && resp->body->len > 0) {
+                   resp->body && resp->body->len > 0 &&
+                   !(no_cors_request &&
+                     ns_net_corp_blocks(url, top_url,
+                                        raw_block ? raw_block : resp->raw_headers))) {
             g_autofree char *policy_headers =
                 response_cached_header_block(raw_block);
             if (!policy_headers) policy_headers = response_policy_headers(resp);
@@ -7531,7 +7603,8 @@ ns_fetch_sync_hop(const char *url, const char *top_url, const char *method,
     }
     if (transport_ok && dictionary_eligible && resp->status == 200 &&
         !resp->error && resp->body && header_ctx.raw)
-        ns_net_dictionary_offer(resp->final_url ? resp->final_url : url,
+        ns_net_dictionary_offer(cache_partition,
+                                resp->final_url ? resp->final_url : url,
                                 header_ctx.raw->str, resp->body->data,
                                 resp->body->len);
     ns_dictionary_unref(dictionary);
@@ -7759,6 +7832,29 @@ ns_cors_preflight_remember(const char *key, const char *max_age)
 }
 
 static gboolean
+ns_cors_redirect_allowed(const ns_response *resp, const char *base_url,
+                         const char *top_url, GPtrArray *headers)
+{
+    gboolean opaque = ns_fetch_origin_is_opaque(headers);
+    if (!opaque && top_url && *top_url && ns_url_same_origin(top_url, base_url))
+        return TRUE;
+    if (!resp || !resp->cors_allow_origin) return FALSE;
+    g_autofree char *acao = g_strstrip(g_strdup(resp->cors_allow_origin));
+    if (!*acao) return FALSE;
+    gboolean credentialed = !ns_fetch_omits_credentials(headers);
+    if (strcmp(acao, "*") == 0)
+        return !credentialed;
+    g_autofree char *origin = opaque ? g_strdup("null")
+                                     : (top_url ? ns_url_origin_from(top_url) : NULL);
+    if (!origin || g_strcmp0(acao, origin) != 0)
+        return FALSE;
+    if (!credentialed) return TRUE;
+    g_autofree char *acac =
+        ns_net_raw_header_values(resp->raw_headers, "Access-Control-Allow-Credentials");
+    return acac && strcmp(g_strstrip(acac), "true") == 0;
+}
+
+static gboolean
 ns_fetch_wants_cors(GPtrArray *extra_headers)
 {
     for (guint i = 0; extra_headers && i < extra_headers->len; i++) {
@@ -7782,9 +7878,12 @@ ns_fetch_cors_preflight(const char *url, const char *top_url,
     gboolean simple_method = ns_cors_method_is_simple(method);
     if (simple_method && !unsafe_headers) return NULL;
 
+    gboolean credentialed = !ns_fetch_omits_credentials(extra_headers);
     g_autofree char *origin = opaque_origin ? g_strdup("null")
                                             : ns_url_origin_from(top_url);
-    g_autofree char *key = g_strdup_printf("%s %s %s %s", origin ? origin : "",
+    g_autofree char *key = g_strdup_printf("%s %s %s %s %s",
+                                           credentialed ? "cred" : "anon",
+                                           origin ? origin : "",
                                            url, method,
                                            unsafe_headers ? unsafe_headers : "");
     if (ns_cors_preflight_cached(key)) return NULL;
@@ -7797,6 +7896,7 @@ ns_fetch_cors_preflight(const char *url, const char *top_url,
     GPtrArray *pre = g_ptr_array_new();
     g_ptr_array_add(pre, method_h);
     if (headers_h) g_ptr_array_add(pre, headers_h);
+    g_ptr_array_add(pre, (gpointer)"X-ND-Credentials: omit");
     if (opaque_origin) g_ptr_array_add(pre, (gpointer)"X-ND-Opaque-Origin: 1");
     ns_response *r = ns_fetch_sync_hop(url, top_url, "OPTIONS", NULL, 0, NULL,
                                        pre, cancellable, NULL, FALSE, NULL);
@@ -7806,6 +7906,8 @@ ns_fetch_cors_preflight(const char *url, const char *top_url,
     char *failure = NULL;
     g_autofree char *acao =
         ns_net_raw_header_values(r->raw_headers, "Access-Control-Allow-Origin");
+    g_autofree char *acac =
+        ns_net_raw_header_values(r->raw_headers, "Access-Control-Allow-Credentials");
     g_autofree char *acam =
         ns_net_raw_header_values(r->raw_headers, "Access-Control-Allow-Methods");
     g_autofree char *acah =
@@ -7813,18 +7915,25 @@ ns_fetch_cors_preflight(const char *url, const char *top_url,
     g_autofree char *max_age =
         ns_net_raw_header_values(r->raw_headers, "Access-Control-Max-Age");
     if (acao) g_strstrip(acao);
+    if (acac) g_strstrip(acac);
+    gboolean origin_ok = acao &&
+        ((!credentialed && strcmp(acao, "*") == 0) ||
+         g_strcmp0(acao, origin) == 0);
     if (r->error || r->status < 200 || r->status > 299) {
         failure = g_strdup("CORS preflight failed");
-    } else if (!acao || (strcmp(acao, "*") != 0 &&
-                         g_strcmp0(acao, origin) != 0)) {
+    } else if (!origin_ok) {
         failure = g_strdup("CORS preflight: origin not allowed");
-    } else if (!simple_method && !ns_cors_list_allows(acam, method, TRUE)) {
+    } else if (credentialed && (!acac || strcmp(acac, "true") != 0)) {
+        failure = g_strdup("CORS preflight: credentials not allowed");
+    } else if (!simple_method &&
+               !ns_cors_list_allows(acam, method, !credentialed)) {
         failure = g_strdup_printf("CORS preflight: method %s not allowed",
                                   method);
     } else if (unsafe_headers) {
         gchar **names = g_strsplit(unsafe_headers, ",", -1);
         for (int i = 0; names[i] && !failure; i++) {
-            gboolean star_ok = strcmp(names[i], "authorization") != 0;
+            gboolean star_ok = !credentialed &&
+                               strcmp(names[i], "authorization") != 0;
             if (!ns_cors_list_allows(acah, names[i], star_ok))
                 failure = g_strdup_printf("CORS preflight: header %s not allowed",
                                           names[i]);
@@ -7938,11 +8047,22 @@ ns_fetch_sync(const char *url, const char *top_url, const char *method,
             resp->final_url = next;
             break;
         }
+        if (ns_fetch_wants_cors(extra_headers) &&
+            !ns_cors_redirect_allowed(resp, base, cur_top, hop_headers)) {
+            g_free(resp->error);
+            resp->error = g_strdup("CORS redirect blocked");
+            g_free(next);
+            break;
+        }
         if (hop_headers) {
             char *from_origin = ns_url_origin_from(base);
             char *to_origin = ns_url_origin_from(next);
-            if (g_strcmp0(from_origin, to_origin) != 0)
+            if (g_strcmp0(from_origin, to_origin) != 0) {
                 ns_headers_strip_sensitive(hop_headers);
+                if (ns_fetch_wants_cors(extra_headers) &&
+                    !ns_fetch_origin_is_opaque(hop_headers))
+                    g_ptr_array_add(hop_headers, (gpointer)"X-ND-Opaque-Origin: 1");
+            }
             g_free(from_origin);
             g_free(to_origin);
         }
@@ -8043,8 +8163,8 @@ ns_fetch_ctx_free(gpointer data)
     if (ctx->extra_headers) g_ptr_array_free(ctx->extra_headers, TRUE);
     g_free(ctx->coalesce_key);
     if (ctx->stream) {
-        g_main_context_unref(ctx->stream->main_ctx);
-        g_free(ctx->stream);
+        g_atomic_int_set(&ctx->stream->closed, 1);
+        ns_net_stream_unref(ctx->stream);
     }
     g_free(ctx);
 }
@@ -8666,6 +8786,7 @@ ns_net_request_async_streaming_full(const char         *url,
 
     if (on_chunk) {
         ctx->stream = g_new0(struct ns_net_stream, 1);
+        g_ref_count_init(&ctx->stream->refs);
         ctx->stream->fn = on_chunk;
         ctx->stream->user_data = chunk_data;
         ctx->stream->main_ctx = g_main_context_ref_thread_default();

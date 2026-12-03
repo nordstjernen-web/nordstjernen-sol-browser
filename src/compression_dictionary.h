@@ -11,10 +11,12 @@ G_BEGIN_DECLS
 
 typedef struct ns_dictionary ns_dictionary;
 
-void           ns_dictionary_store(const char *url, const char *use_as_dictionary,
+void           ns_dictionary_store(const char *partition, const char *url,
+                                   const char *use_as_dictionary,
                                    const char *cache_control,
                                    const guint8 *body, gsize len);
-ns_dictionary *ns_dictionary_match(const char *url, const char *destination);
+ns_dictionary *ns_dictionary_match(const char *partition, const char *url,
+                                   const char *destination);
 void           ns_dictionary_unref(ns_dictionary *dictionary);
 const char    *ns_dictionary_available_value(const ns_dictionary *dictionary);
 const char    *ns_dictionary_id(const ns_dictionary *dictionary);

@@ -31,8 +31,8 @@ android {
         applicationId 'org.nordstjernen.WebBrowser'
         minSdk 34
         targetSdk 36
-        versionCode 35
-        versionName '1.0.52'
+        versionCode 36
+        versionName '1.0.53'
 
         ndk {
             abiFilters 'arm64-v8a', 'x86_64'

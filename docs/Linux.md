@@ -34,7 +34,8 @@ GStreamer is required on Linux (H.264/AAC, and VP9/AV1/HEVC in hardware):
 `gstreamer1-devel gstreamer1-plugins-base-devel` on Fedora,
 `gstreamer-devel gstreamer-plugins-base-devel` on openSUSE. At runtime install
 `gstreamer-plugins-bad` and the GPU's VA-API driver (`intel-media-driver` on
-Intel) for hardware decoding. Without SDL3 the build has no audio; meson warns.
+Intel) for hardware decoding. SDL3 3.2 or newer is required for audio (`libsdl3-dev`, `SDL3-devel`);
+`-Daudio=disabled` builds without sound.
 
 Rust is a required build toolchain (`rustc` 1.100 or newer): meson compiles
 the in-tree HTML and URL parsers (`src/html5_rs/`, `src/url_rs/`) with plain

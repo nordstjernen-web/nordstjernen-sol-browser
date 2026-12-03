@@ -5235,9 +5235,10 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
     double own_rise = inline_vertical_align_rise(n, s, ctx->styles);
     ctx->rise += own_rise;
     gsize rise_start = ctx->out->len;
-    gboolean small_caps = s && keyword_is(s->values[NS_CSS_FONT_VARIANT],
-                                          "small-caps");
-    gsize sc_start = ctx->out->len;
+    int font_variant_self = ns_paint_font_variant(s);
+    gboolean font_variant_active = s && font_variant_self !=
+        ns_paint_font_variant(inline_parent_box_style(n, ctx->styles));
+    gsize variant_start = ctx->out->len;
 
     double font_size_self = 0;
     if (s && s->values[NS_CSS_FONT_SIZE]) {
@@ -5347,8 +5348,13 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
         emit_attr_styled(ctx->attrs, NS_INLINE_STRIKETHROUGH, ctx->strike_start,
                          ctx->out->len, decor_style);
     emit_rise_attr(ctx, rise_start, own_rise);
-    if (small_caps && ctx->out->len > sc_start)
-        emit_attr(ctx->attrs, NS_INLINE_SMALL_CAPS, sc_start, ctx->out->len);
+    if (font_variant_active && ctx->out->len > variant_start) {
+        ns_inline_attr a = { .kind = NS_INLINE_FONT_VARIANT,
+                             .start = variant_start,
+                             .len = ctx->out->len - variant_start,
+                             .font_variant = font_variant_self };
+        g_array_append_val(ctx->attrs, a);
+    }
     if (is_q) {
         ctx->q_depth--;
         char *close_q = quotes_string_for(s, ctx->q_depth, TRUE);
@@ -6786,6 +6792,23 @@ layout_flat_parent(const ns_node *n)
     const char *name = ns_element_get_attr(n, "slot");
     const ns_node *slot = layout_find_slot(sr, name ? name : "", 0);
     return slot ? slot : p;
+}
+
+const ns_node *
+ns_layout_flat_parent(const ns_node *n)
+{
+    return layout_flat_parent(n);
+}
+
+gboolean
+ns_layout_node_unslotted(const ns_node *n)
+{
+    const ns_node *p = n ? n->parent : NULL;
+    if (!p || n->kind != NS_NODE_ELEMENT) return FALSE;
+    const ns_node *sr = layout_shadow_root(p);
+    if (!sr || sr == n) return FALSE;
+    const char *name = ns_element_get_attr(n, "slot");
+    return layout_find_slot(sr, name ? name : "", 0) == NULL;
 }
 
 static ns_box *build_block_impl(const ns_node *n, GHashTable *styles);
@@ -8653,7 +8676,7 @@ inline_attr_affects_measure(ns_inline_attr_kind k)
     case NS_INLINE_FONT_FEATURES:
     case NS_INLINE_FONT_VARIATIONS:
     case NS_INLINE_FONT_FAMILY:
-    case NS_INLINE_SMALL_CAPS:
+    case NS_INLINE_FONT_VARIANT:
     case NS_INLINE_LETTER_SPACING:
         return TRUE;
     default:
@@ -10394,7 +10417,7 @@ typedef struct {
 
 typedef struct {
     const ns_node *node;
-    int part;
+    ns_tree_part part;
 } tree_position;
 
 static gboolean node_is_ancestor_of(const ns_node *a, const ns_node *n);
@@ -10407,16 +10430,22 @@ box_pseudo_host_box(const ns_box *b)
     return h;
 }
 
+static ns_tree_part
+pseudo_part(gboolean after)
+{
+    return after ? NS_TREE_PART_AFTER : NS_TREE_PART_BEFORE;
+}
+
 static tree_position
 box_tree_position(const ns_box *b)
 {
-    if (b->dom) return (tree_position){ b->dom, 0 };
+    if (b->dom) return (tree_position){ b->dom, NS_TREE_PART_ELEMENT };
     if (b->pseudo_host)
-        return (tree_position){ b->pseudo_host, b->pseudo_after ? 2 : 1 };
+        return (tree_position){ b->pseudo_host, pseudo_part(b->pseudo_after) };
     const ns_box *h = box_pseudo_host_box(b);
-    if (!h) return (tree_position){ NULL, 0 };
+    if (!h) return (tree_position){ NULL, NS_TREE_PART_ELEMENT };
     gboolean after = h->style && h->style->after == b->style;
-    return (tree_position){ h->dom, after ? 2 : 1 };
+    return (tree_position){ h->dom, pseudo_part(after) };
 }
 
 static int
@@ -10424,17 +10453,35 @@ tree_position_cmp(tree_position a, tree_position b)
 {
     if (a.node == b.node) return (a.part > b.part) - (a.part < b.part);
     if (!a.node || !b.node) return a.node ? 1 : -1;
-    if (node_is_ancestor_of(a.node, b.node)) return a.part == 2 ? 1 : -1;
-    if (node_is_ancestor_of(b.node, a.node)) return b.part == 2 ? -1 : 1;
+    if (node_is_ancestor_of(a.node, b.node))
+        return a.part == NS_TREE_PART_AFTER ? 1 : -1;
+    if (node_is_ancestor_of(b.node, a.node))
+        return b.part == NS_TREE_PART_AFTER ? -1 : 1;
     return ns_node_document_order_cmp(a.node, b.node);
+}
+
+static tree_position
+tree_position_of(const ns_box *b, const ns_node *dom)
+{
+    return dom ? (tree_position){ dom, NS_TREE_PART_ELEMENT }
+               : box_tree_position(b);
+}
+
+const ns_node *
+ns_layout_tree_position(const ns_box *b, const ns_node *dom,
+                        ns_tree_part *part)
+{
+    tree_position p = tree_position_of(b, dom);
+    *part = p.part;
+    return p.node;
 }
 
 int
 ns_layout_tree_order_cmp(const ns_box *a, const ns_node *a_dom,
                          const ns_box *b, const ns_node *b_dom)
 {
-    tree_position pa = a_dom ? (tree_position){ a_dom, 0 } : box_tree_position(a);
-    tree_position pb = b_dom ? (tree_position){ b_dom, 0 } : box_tree_position(b);
+    tree_position pa = tree_position_of(a, a_dom);
+    tree_position pb = tree_position_of(b, b_dom);
     if (!pa.node && !pb.node) return 0;
     return tree_position_cmp(pa, pb);
 }
@@ -11827,8 +11874,7 @@ static double
 replaced_measured_width(const ns_box *box)
 {
     if (box->content_width > 0) return box->content_width;
-    double w = replaced_auto_width(box);
-    return w > 0 ? w : 200;
+    return replaced_auto_width(box);
 }
 
 static gboolean
@@ -13104,6 +13150,15 @@ table_collapse_borders(ns_box *box, guint max_cols)
 }
 
 static double
+table_fit_columns(double *col_widths, const gboolean *col_fixed,
+                  guint max_cols, double fit_cw, double min_cw)
+{
+    if (min_cw <= fit_cw) return fit_cw;
+    table_grow_columns(col_widths, col_fixed, max_cols, min_cw - fit_cw);
+    return min_cw;
+}
+
+static double
 table_initial_content_width(ns_box *box, gboolean explicit_width,
                             double cb_basis, double available,
                             double sizing_extras)
@@ -13134,6 +13189,8 @@ layout_table(ns_box *box, double parent_content_width, const ns_style *inherited
         ? box->padding.left + box->padding.right +
           box->border.left + box->border.right
         : 0;
+    gboolean fills = explicit_width || box->has_flex_main || box->inline_stretch;
+    box->inline_stretch = FALSE;
     double cw = table_initial_content_width(box, explicit_width, cb_basis,
                                             parent_content_width - horiz_total,
                                             sizing_extras);
@@ -13343,14 +13400,15 @@ layout_table(ns_box *box, double parent_content_width, const ns_style *inherited
                         (slack_sum > 0 ? slack * (avail_extra / slack_sum) : 0);
                 }
             }
-        } else if (natural_sum == 0) {
+        } else if (natural_sum == 0 && fills) {
             double evenly = col_avail / (double)max_cols;
             for (guint i = 0; i < max_cols; i++) col_widths[i] = evenly;
-        } else if (explicit_width) {
+        } else if (fills) {
             table_grow_columns(col_widths, col_fixed, max_cols,
                                col_avail - natural_sum);
         } else {
-            cw = natural_sum + total_hsp;
+            cw = table_fit_columns(col_widths, col_fixed, max_cols,
+                                   natural_sum + total_hsp, min_cw);
             box->content_width = cw;
         }
     }
@@ -15131,6 +15189,7 @@ flex_column_layout_item(ns_box *c, double cw, double line_w, gboolean fit,
     c->cb_width_set = TRUE;
     c->definite_height = 0;
     c->measured_content_height = -1;
+    c->inline_stretch = c->kind == NS_BOX_TABLE && !fit && !width_explicit;
     layout_box(c, parent_w, child_inherited);
     if (!fit && !width_explicit)
         flex_stretch_replaced_width(c, line_w);
@@ -18050,6 +18109,8 @@ layout_grid(ns_box *box, double cw,
                                    rows_tracks, rows_subgrid);
         c->block_size_indefinite = area_h <= 0 && c->style &&
             value_is_percent(c->style->values[NS_CSS_HEIGHT]);
+        c->inline_stretch = c->kind == NS_BOX_TABLE && j_stretch &&
+            !fits_for_auto_margins && !i_has_w && !size_keyword_is_intrinsic(iwv);
         layout_box(c, item_w + c->margin.left + c->margin.right, child_inherited);
         c->block_size_indefinite = FALSE;
         g_pending_subgrid_cols = NULL;

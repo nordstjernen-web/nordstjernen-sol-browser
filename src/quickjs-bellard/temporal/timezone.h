@@ -51,6 +51,7 @@ int ti_timezones_are_equal(const char *tz1, const char *tz2);
 /* Return TRUE if the named time zone identifier is available, i.e. it is a
    primary or non-primary (alias) identifier known to the database. */
 BOOL ti_tz_can_be_named(const char *name);
+const char *ti_tz_name_spelling(const char *name);
 
 /* Convert local wall-clock time to UTC epoch for a named timezone.
    dis_idx: 0=earlier, 1=later, 2=compatible, 3=reject.

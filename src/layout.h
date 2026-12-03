@@ -67,7 +67,7 @@ typedef enum ns_inline_attr_kind {
     NS_INLINE_FONT_FAMILY,
     NS_INLINE_BG_COLOR,
     NS_INLINE_RISE,
-    NS_INLINE_SMALL_CAPS,
+    NS_INLINE_FONT_VARIANT,
     NS_INLINE_CARET,
     NS_INLINE_SELECTION,
     NS_INLINE_ELEMENT,
@@ -96,6 +96,7 @@ typedef struct ns_inline_attr {
     const ns_node *rel_layer;
     int font_weight;
     int font_stretch;
+    int font_variant;
     int font_kerning;
     const char *font_ligatures;
     const char *font_numeric;
@@ -179,6 +180,7 @@ typedef struct ns_box {
     gboolean cb_width_set;
     double flex_main_size;
     gboolean has_flex_main;
+    gboolean inline_stretch;
     gboolean is_rendered_legend;
     gboolean inline_split_tail;
     double line_continuation_x;
@@ -300,6 +302,8 @@ ns_box *ns_layout_build(const ns_node *doc, GHashTable *styles,
                         const char *base_url);
 
 gboolean ns_layout_frame_viewport(const ns_node *frame, double *w, double *h);
+const ns_node *ns_layout_flat_parent(const ns_node *n);
+gboolean ns_layout_node_unslotted(const ns_node *n);
 
 void ns_layout_set_open_select(const ns_node *select);
 void ns_layout_set_datalist_open(gboolean open);
@@ -335,6 +339,14 @@ gboolean ns_style_is_stacking_context(const ns_style *s);
 gboolean ns_box_is_upper_layer(const ns_box *b);
 gboolean ns_box_is_flex_or_grid_item(const ns_box *b);
 int ns_box_layer_z(const ns_box *b);
+typedef enum ns_tree_part {
+    NS_TREE_PART_ELEMENT,
+    NS_TREE_PART_BEFORE,
+    NS_TREE_PART_AFTER,
+} ns_tree_part;
+
+const ns_node *ns_layout_tree_position(const ns_box *b, const ns_node *dom,
+                                       ns_tree_part *part);
 int ns_layout_tree_order_cmp(const ns_box *a, const ns_node *a_dom,
                              const ns_box *b, const ns_node *b_dom);
 int ns_box_stack_key(const ns_box *b);

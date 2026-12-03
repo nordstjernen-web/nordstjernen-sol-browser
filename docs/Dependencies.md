@@ -51,12 +51,12 @@ WAMR and PDF.js tarballs ahead of time with
 | FFmpeg libav\* | ≥ 6.0 (Linux, Windows; optional on macOS and the BSDs) | inline WebM/Ogg (VP9/VP8/Theora video, Opus/Vorbis audio) |
 | libseccomp | — (Linux only) | renderer syscall sandbox |
 | GStreamer | ≥ 1.20 (Linux; optional on the BSDs) | H.264/AAC, and VP9/AV1/HEVC in hardware through VA-API |
+| SDL3 | ≥ 3.2 (desktop; optional on Android and with `-Dprofile=claude`) | audio output and microphone capture; `-Daudio=disabled` builds a silent browser |
 
 **Optional libraries**, auto-detected or selected at build time:
 
 | Library | Build switch | Role |
 |---------|--------------|------|
-| SDL3 | `-Daudio` | audio output and microphone capture; without it the build is silent |
 | FFmpeg libav\* | `-Dlibav` (macOS and the BSDs) | inline WebM/Ogg where it is not required |
 | GStreamer | `-Dgstreamer` (the BSDs) | H.264/AAC where it is not required |
 | brotli | auto | `br` content encoding and WOFF2 fonts |

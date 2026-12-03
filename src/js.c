@@ -149,6 +149,9 @@ struct ns_worker_host {
     gboolean      cross_origin_isolated;
     gint          sw_active;
     gint          terminated;
+    gint          work_seq;
+    gint          quiet_seq;
+    gint          owner_inflight;
     char         *scope;
     ns_js_log_cb  log_cb;
     gpointer      log_user_data;
@@ -10686,6 +10689,7 @@ typedef struct ns_js_fetch_state {
     gboolean       streamed;
     gboolean       stream_done;
     gboolean       stream_refused;
+    gboolean       in_chunk;
     JSValue        stream_ctrl;
     gsize          stream_sent;
     GByteArray    *stream_pending;
@@ -11314,6 +11318,7 @@ ns_fetch_on_chunk(gpointer user_data, const char *hop_url, long status,
     if (ns_js_page_tasks_held(st->js)) return;
     ns_budget_guard bg = {0};
     ns_js_budget_push(st->js, &bg);
+    st->in_chunk = TRUE;
     if (!st->streamed &&
         !ns_fetch_stream_resolve(st, hop_url, status, raw_headers)) {
         st->stream_refused = TRUE;
@@ -11321,7 +11326,8 @@ ns_fetch_on_chunk(gpointer user_data, const char *hop_url, long status,
     } else {
         ns_fetch_stream_flush_pending(st);
     }
-    ns_drain_mutations(st->js);
+    st->in_chunk = FALSE;
+    if (st->js) ns_drain_mutations(st->js);
     ns_js_budget_pop(st->js, &bg);
 }
 
@@ -11447,8 +11453,11 @@ static gboolean
 ns_on_js_fetch_deliver_idle(gpointer user_data)
 {
     ns_js_fetch_delivery *d = user_data;
-    if (d->st && d->st->js && ns_js_page_tasks_held(d->st->js)) {
-        ns_js_attach_timeout(d->st->js, 4, ns_on_js_fetch_deliver_idle, d);
+    if (d->st && (d->st->in_chunk || (d->st->js && ns_js_page_tasks_held(d->st->js)))) {
+        if (d->st->js)
+            ns_js_attach_timeout(d->st->js, 4, ns_on_js_fetch_deliver_idle, d);
+        else
+            g_timeout_add(4, ns_on_js_fetch_deliver_idle, d);
         return G_SOURCE_REMOVE;
     }
     ns_on_js_fetch_deliver(d->st, d->resp, d->err);
@@ -11463,12 +11472,15 @@ ns_on_js_fetch_done(GObject *src, GAsyncResult *result, gpointer user_data)
     ns_js_fetch_state *st = user_data;
     GError *err = NULL;
     ns_response *resp = ns_net_fetch_finish(result, &err);
-    if (st->js && ns_js_page_tasks_held(st->js)) {
+    if (st->in_chunk || (st->js && ns_js_page_tasks_held(st->js))) {
         ns_js_fetch_delivery *d = g_new0(ns_js_fetch_delivery, 1);
         d->st = st;
         d->resp = resp;
         d->err = err;
-        ns_js_attach_idle(st->js, ns_on_js_fetch_deliver_idle, d);
+        if (st->js)
+            ns_js_attach_idle(st->js, ns_on_js_fetch_deliver_idle, d);
+        else
+            g_idle_add(ns_on_js_fetch_deliver_idle, d);
         return;
     }
     ns_on_js_fetch_deliver(st, resp, err);
@@ -13060,9 +13072,17 @@ ns_cam_request(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *ar
     ns_js *js = js_from_ctx(ctx);
     gboolean want_video = argc > 0 && JS_ToBool(ctx, argv[0]);
     gboolean want_audio = argc > 1 && JS_ToBool(ctx, argv[1]);
-    int d = ns_camera_permission(js);
+    if (!js) return JS_NewString(ctx, "denied");
+    if (want_video && !ns_js_feature_allowed(js, ctx, "camera"))
+        return JS_NewString(ctx, "denied");
+    if (want_audio && !ns_js_feature_allowed(js, ctx, "microphone"))
+        return JS_NewString(ctx, "denied");
+    const char *realm_url = ns_js_realm_url_or_current(js, ctx);
+    g_autofree char *realm_origin = ns_url_origin_from(realm_url);
+    if (!realm_origin || !*realm_origin || strcmp(realm_origin, "null") == 0)
+        return JS_NewString(ctx, "denied");
+    int d = ns_camera_permission(js, realm_url);
     if (d == 1) {
-        if (!js) return JS_NewString(ctx, "denied");
         if (want_video && ns_camera_acquire()) js->camera_holds++;
         if (want_audio && ns_mic_acquire()) js->mic_holds++;
         if (!js->media_grant_origins)
@@ -13168,6 +13188,10 @@ static JSValue
 ns_cam_label(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     (void)this_val; (void)argc; (void)argv;
+    ns_js *js = js_from_ctx(ctx);
+    if (!js || !ns_js_feature_allowed(js, ctx, "camera") ||
+        !ns_media_origin_granted(js, ctx))
+        return JS_NewString(ctx, "Camera");
     ns_camera *cam = ns_camera_active();
     GPtrArray *list = ns_camera_enumerate();
     const char *label = NULL;
@@ -13190,20 +13214,33 @@ ns_cam_label(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv
 }
 
 static JSValue
+ns_cam_device_info(JSContext *ctx, const char *id, const char *label)
+{
+    JSValue dev = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, dev, "deviceId", JS_NewString(ctx, id));
+    JS_SetPropertyStr(ctx, dev, "groupId", JS_NewString(ctx, id));
+    JS_SetPropertyStr(ctx, dev, "kind", JS_NewString(ctx, "videoinput"));
+    JS_SetPropertyStr(ctx, dev, "label", JS_NewString(ctx, label));
+    return dev;
+}
+
+static JSValue
 ns_cam_enumerate(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     (void)this_val; (void)argc; (void)argv;
+    ns_js *js = js_from_ctx(ctx);
+    gboolean granted = js && ns_js_feature_allowed(js, ctx, "camera") &&
+                       ns_media_origin_granted(js, ctx);
     GPtrArray *list = ns_camera_enumerate();
     JSValue arr = JS_NewArray(ctx);
+    if (!granted && list->len > 0)
+        JS_SetPropertyUint32(ctx, arr, 0, ns_cam_device_info(ctx, "", ""));
     uint32_t n = 0;
     for (guint i = 0; i < list->len; i++) {
         ns_camera_info *info = g_ptr_array_index(list, i);
-        JSValue dev = JS_NewObject(ctx);
-        JS_SetPropertyStr(ctx, dev, "deviceId", JS_NewString(ctx, info->device));
-        JS_SetPropertyStr(ctx, dev, "groupId", JS_NewString(ctx, info->device));
-        JS_SetPropertyStr(ctx, dev, "kind", JS_NewString(ctx, "videoinput"));
-        JS_SetPropertyStr(ctx, dev, "label", JS_NewString(ctx, info->label));
-        JS_SetPropertyUint32(ctx, arr, n++, dev);
+        if (granted)
+            JS_SetPropertyUint32(ctx, arr, n++,
+                                 ns_cam_device_info(ctx, info->device, info->label));
         ns_camera_info_free(info);
     }
     g_ptr_array_free(list, TRUE);
@@ -18679,7 +18716,7 @@ ns_window_nd_adopt_style_element(JSContext *ctx, JSValueConst this_val,
                                  int argc, JSValueConst *argv)
 {
     (void)this_val;
-    if (argc < 1 || !JS_IsHostAccess(ctx)) return JS_UNDEFINED;
+    if (argc < 1 || !JS_IsHostCaller(ctx)) return JS_UNDEFINED;
     ns_node *style = ns_unwrap_element_mut(argv[0]);
     if (style && ns_node_is_tag(style, NS_TAG_STYLE))
         style->flags |= NS_NODE_STYLE_ATTR_TRUSTED;
@@ -18691,7 +18728,7 @@ ns_window_nd_adopt_css(JSContext *ctx, JSValueConst this_val,
                        int argc, JSValueConst *argv)
 {
     (void)this_val;
-    if (argc < 2 || !JS_IsHostAccess(ctx)) return JS_UNDEFINED;
+    if (argc < 2 || !JS_IsHostCaller(ctx)) return JS_UNDEFINED;
     ns_node *root = ns_unwrap_element_mut(argv[0]);
     if (!root || root->kind != NS_NODE_ELEMENT ||
         !ns_element_has_shadow_marker(root))
@@ -20949,6 +20986,7 @@ ns_computed_lookup(JSContext *ctx, const ns_node *n, const char *name)
         const ns_css_value *sv = s ? s->values[pid] : NULL;
         if (sv && sv->kind == NS_CSS_V_KEYWORD && sv->u.keyword &&
             ns_css_text_has_anchor_fn(sv->u.keyword)) {
+            g_autofree char *anchor_kw = g_strdup(sv->u.keyword);
             ns_js_flush_layout(js);
             const struct ns_box *ab = js->layout_root
                 ? ns_box_find_by_dom(js->layout_root, n) : NULL;
@@ -20956,7 +20994,7 @@ ns_computed_lookup(JSContext *ctx, const ns_node *n, const char *name)
             if (rv && !(rv->kind == NS_CSS_V_KEYWORD && rv->u.keyword &&
                         ns_css_text_has_anchor_fn(rv->u.keyword)))
                 return ns_css_value_serialize(rv);
-            char *fallback = ns_css_anchor_fn_fallback(sv->u.keyword);
+            char *fallback = ns_css_anchor_fn_fallback(anchor_kw);
             if (fallback) return fallback;
             const char *initial = ns_computed_initial_value(canonical);
             return g_strdup(initial ? initial : "auto");
@@ -28093,6 +28131,7 @@ ns_es_class_finalizer(JSRuntime *rt, JSValue val)
     (void)rt;
     ns_js_es *s = JS_GetOpaque(val, ns_es_class_id);
     if (!s) return;
+    if (s->js && s->js->pending_es) g_ptr_array_remove_fast(s->js->pending_es, s);
     if (s->es) { ns_es_free(s->es); s->es = NULL; }
     g_free(s->origin);
     g_free(s);
@@ -28294,6 +28333,7 @@ ns_window_eventsource_ctor(JSContext *ctx, JSValueConst this_val,
 
     s->pinned = TRUE;
     JS_DupValue(ctx, obj);
+    if (js && js->pending_es) g_ptr_array_add(js->pending_es, s);
     return obj;
 }
 
@@ -28363,6 +28403,45 @@ ns_worker_host_unref(ns_worker_host *host)
     g_free(host);
 }
 
+static void
+ns_worker_invoke(ns_worker_host *host, GSourceFunc fn, gpointer data,
+                 GDestroyNotify notify)
+{
+    g_atomic_int_inc(&host->work_seq);
+    g_main_context_invoke_full(host->context, G_PRIORITY_DEFAULT, fn, data,
+                               notify);
+}
+
+static void
+ns_worker_invoke_owner(ns_worker_host *host, GSourceFunc fn, gpointer data)
+{
+    g_atomic_int_inc(&host->owner_inflight);
+    g_main_context_invoke_full(NULL, G_PRIORITY_DEFAULT, fn, data, NULL);
+}
+
+static void
+ns_worker_owner_received(ns_worker_host *host)
+{
+    if (host) g_atomic_int_dec_and_test(&host->owner_inflight);
+}
+
+static void
+ns_worker_note_quiet(ns_worker_host *host, ns_js *js)
+{
+    guint seen = (guint)g_atomic_int_get(&host->work_seq);
+    gboolean quiet = !g_main_context_pending(host->context) &&
+                     !ns_js_needs_tick(js);
+    g_atomic_int_set(&host->quiet_seq, quiet ? (gint)(seen + 1u) : 0);
+}
+
+static gboolean
+ns_worker_host_busy(ns_worker_host *host)
+{
+    if (g_atomic_int_get(&host->owner_inflight) > 0) return TRUE;
+    guint seen = (guint)g_atomic_int_get(&host->work_seq);
+    return (guint)g_atomic_int_get(&host->quiet_seq) != seen + 1u;
+}
+
 static gboolean
 ns_worker_quit_cb(gpointer data)
 {
@@ -28378,10 +28457,8 @@ static void
 ns_worker_host_request_quit(ns_worker_host *host)
 {
     if (!host || !host->context) return;
-    g_main_context_invoke_full(host->context, G_PRIORITY_DEFAULT,
-                               ns_worker_quit_cb,
-                               ns_worker_host_ref(host),
-                               (GDestroyNotify)ns_worker_host_unref);
+    ns_worker_invoke(host, ns_worker_quit_cb, ns_worker_host_ref(host),
+                     (GDestroyNotify)ns_worker_host_unref);
 }
 
 static void
@@ -30553,6 +30630,7 @@ ns_worker_deliver_owner(gpointer data)
 {
     ns_worker_message *msg = data;
     ns_worker_host *host = msg->host;
+    ns_worker_owner_received(host);
     if (!host || !g_atomic_int_get(&host->owner_alive) ||
         !host->owner_ctx || JS_IsUndefined(host->owner_obj) ||
         (g_atomic_int_get(&host->terminated) && !msg->is_sw_state)) {
@@ -30652,8 +30730,7 @@ ns_worker_post_owner_message(ns_worker_host *host, ns_worker_message *msg)
         ns_worker_message_free(msg);
         return;
     }
-    g_main_context_invoke_full(NULL, G_PRIORITY_DEFAULT,
-                               ns_worker_deliver_owner, msg, NULL);
+    ns_worker_invoke_owner(host, ns_worker_deliver_owner, msg);
 }
 
 static void
@@ -30686,6 +30763,7 @@ static gboolean
 ns_worker_log_deliver(gpointer data)
 {
     ns_worker_log_delivery *d = data;
+    ns_worker_owner_received(d->host);
     if (d->host && g_atomic_int_get(&d->host->owner_alive) &&
         d->host->log_cb && d->line)
         d->host->log_cb(d->line, d->host->log_user_data);
@@ -30703,8 +30781,7 @@ ns_worker_log_cb(const char *line, gpointer user_data)
     ns_worker_log_delivery *d = g_new0(ns_worker_log_delivery, 1);
     d->host = ns_worker_host_ref(host);
     d->line = g_strdup(line);
-    g_main_context_invoke_full(NULL, G_PRIORITY_DEFAULT,
-                               ns_worker_log_deliver, d, NULL);
+    ns_worker_invoke_owner(host, ns_worker_log_deliver, d);
 }
 
 static gboolean
@@ -31090,16 +31167,14 @@ ns_worker_msg_send(ns_worker_host *host, ns_worker_message *msg,
     if (to_owner)
         ns_worker_post_owner_message(host, msg);
     else
-        g_main_context_invoke_full(host->context, G_PRIORITY_DEFAULT,
-                                   ns_worker_deliver_worker, msg, NULL);
+        ns_worker_invoke(host, ns_worker_deliver_worker, msg, NULL);
     if (followups) {
         for (guint i = 0; i < followups->len; i++) {
             ns_worker_message *fm = g_ptr_array_index(followups, i);
             if (to_owner)
                 ns_worker_post_owner_message(host, fm);
             else
-                g_main_context_invoke_full(host->context, G_PRIORITY_DEFAULT,
-                                           ns_worker_deliver_worker, fm, NULL);
+                ns_worker_invoke(host, ns_worker_deliver_worker, fm, NULL);
         }
         g_ptr_array_free(followups, TRUE);
     }
@@ -31678,8 +31753,7 @@ ns_sw_post_fetch_request(ns_worker_host *host, guint id,
         memcpy(r->body, body, body_len);
         r->body_len = body_len;
     }
-    g_main_context_invoke_full(host->context, G_PRIORITY_DEFAULT,
-                               ns_sw_dispatch_fetch_on_worker, r, NULL);
+    ns_worker_invoke(host, ns_sw_dispatch_fetch_on_worker, r, NULL);
 }
 
 static JSValue ns_illegal_constructor(JSContext *ctx, JSValueConst this_val,
@@ -32729,12 +32803,15 @@ ns_worker_thread(gpointer data)
         ns_sw_fire_lifecycle(js);
 
     if (runs && !g_atomic_int_get(&host->closing)) {
-        GMainLoop *loop = g_main_loop_new(host->context, FALSE);
+        GMainLoop *loop = g_main_loop_new(host->context, TRUE);
         g_mutex_lock(&host->lock);
         host->loop = loop;
         g_mutex_unlock(&host->lock);
-        if (!g_atomic_int_get(&host->closing))
-            g_main_loop_run(loop);
+        while (g_main_loop_is_running(loop) &&
+               !g_atomic_int_get(&host->closing)) {
+            ns_worker_note_quiet(host, js);
+            g_main_context_iteration(host->context, TRUE);
+        }
         g_mutex_lock(&host->lock);
         host->loop = NULL;
         g_mutex_unlock(&host->lock);
@@ -38403,8 +38480,9 @@ ns_js_has_pending_tasks(const ns_js *js)
         return TRUE;
     if (js->workers) {
         for (guint i = 0; i < js->workers->len; i++) {
-            const ns_worker_host *h = g_ptr_array_index(js->workers, i);
-            if (h && !h->is_service_worker && !g_atomic_int_get(&h->closing))
+            ns_worker_host *h = g_ptr_array_index(js->workers, i);
+            if (h && !h->is_service_worker && !g_atomic_int_get(&h->closing) &&
+                ns_worker_host_busy(h))
                 return TRUE;
         }
     }
@@ -54235,8 +54313,17 @@ ns_js_caller_document_url(ns_js *js, JSContext *ctx)
 }
 
 gboolean
+ns_js_ctx_is_cross_origin_isolated(JSContext *ctx)
+{
+    ns_js *js = js_from_ctx(ctx);
+    return js && js->cross_origin_isolated;
+}
+
+gboolean
 ns_js_resource_origin_clean(ns_js *js, JSContext *ctx, const char *url,
-                            const char *cors_allow_origin)
+                            const char *cors_allow_origin,
+                            gboolean cors_allow_credentials,
+                            gboolean credentials_sent)
 {
     if (!js || !url) return FALSE;
     if (g_str_has_prefix(url, "data:")) return TRUE;
@@ -54245,8 +54332,15 @@ ns_js_resource_origin_clean(ns_js *js, JSContext *ctx, const char *url,
         return ns_net_blob_url_visible_to(url, doc_url);
     gboolean opaque = ns_js_realm_origin_is_opaque(js, ctx);
     if (!opaque && ns_js_urls_same_origin(url, doc_url)) return TRUE;
-    return cors_allow_origin &&
-           cors_allows(opaque, doc_url, url, cors_allow_origin);
+    if (!cors_allow_origin ||
+        !cors_allows(opaque, doc_url, url, cors_allow_origin))
+        return FALSE;
+    if (credentials_sent) {
+        g_autofree char *origin = g_strstrip(g_strdup(cors_allow_origin));
+        if (strcmp(origin, "*") == 0) return FALSE;
+        if (!cors_allow_credentials) return FALSE;
+    }
+    return TRUE;
 }
 
 double
@@ -57083,10 +57177,8 @@ static const char ns_iframe_global_bootstrap[] =
     "      if (own === G) return win;"
     "      return own || crossWindow(child, proxy); }"
     "    function ancestorGuard(){"
-    "      if (!(sandbox & 1) || (sandbox & 64)) return;"
-    "      var active = false;"
-    "      try { active = !!((sandbox & 128) && G.navigator.userActivation.isActive); } catch (e) {}"
-    "      if (!active) throw new DOMException("
+    "      if (!(sandbox & 1) || (sandbox & 64) || (sandbox & 128)) return;"
+    "      throw new DOMException("
     "        'Blocked top navigation: sandboxed iframe without allow-top-navigation', 'SecurityError'); }"
     "    var navGuard = up ? undefined : ancestorGuard;"
     "    loc = crossLocation(target, denied, navGuard, windowOp);"
@@ -58953,11 +59045,18 @@ ns_cross_window_op(JSContext *ctx, JSValueConst this_val, int argc,
     case NS_CROSS_WINDOW_NAVIGATE:
     case NS_CROSS_WINDOW_REPLACE:
         if (argc < 3 || !live) break;
-        if (is_main)
+        if (is_main) {
+            JSContext *caller = JS_GetCallerRealm(ctx);
+            if (!ns_js_realm_may_navigate_top(js, caller ? caller : ctx)) {
+                ret = ns_throw_dom_exception(
+                    ctx, "SecurityError", 18,
+                    "Blocked top navigation: sandboxed iframe without allow-top-navigation");
+                break;
+            }
             ret = op == NS_CROSS_WINDOW_NAVIGATE
                 ? ns_location_set_href(realm, JS_UNDEFINED, argv[2])
                 : ns_location_replace(realm, JS_UNDEFINED, 1, &argv[2]);
-        else
+        } else
             ret = ns_cross_window_navigate_frame(ctx, js, frame, argv[2]);
         break;
     default:
@@ -67332,6 +67431,7 @@ ns_js_new(ns_js_log_cb log_cb, gpointer log_user_data,
     js->next_fetch_id = 0;
     js->pending_xhrs    = g_ptr_array_new();
     js->pending_ws      = g_ptr_array_new();
+    js->pending_es      = g_ptr_array_new();
     js->pending_aborts  = g_ptr_array_new();
     js->local_storage   = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
     js->session_storage = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
@@ -70211,14 +70311,16 @@ ns_location_nav_in_iframe(ns_js *js)
 }
 
 static void
-ns_location_navigate_with(ns_js *js, const char *s, gboolean replace)
+ns_location_navigate_with(ns_js *js, JSContext *caller_ctx, const char *s,
+                          gboolean replace)
 {
     if (!ns_location_target_allowed(s)) {
         ns_location_log_blocked(js, s);
         return;
     }
     if (ns_location_nav_in_iframe(js)) return;
-    if (!ns_js_realm_may_navigate_top(js, js->ctx)) return;
+    if (!ns_js_realm_may_navigate_top(js, caller_ctx ? caller_ctx : js->ctx))
+        return;
     g_autofree char *encoded = ns_js_url_encode_query_for_document(js, NULL, s);
     if (encoded) s = encoded;
     g_autofree char *abs_url = ns_url_resolve(ns_js_top_url(js), s);
@@ -70227,9 +70329,9 @@ ns_location_navigate_with(ns_js *js, const char *s, gboolean replace)
 }
 
 static void
-ns_location_navigate_to(ns_js *js, const char *s)
+ns_location_navigate_to(ns_js *js, JSContext *caller_ctx, const char *s)
 {
-    ns_location_navigate_with(js, s, FALSE);
+    ns_location_navigate_with(js, caller_ctx, s, FALSE);
 }
 
 static JSValue
@@ -70238,6 +70340,7 @@ ns_location_set_href(JSContext *ctx, JSValueConst this_val, JSValueConst val)
     (void)this_val;
     ns_js *js = js_from_ctx(ctx);
     if (!js || !js->nav_cb) return JS_UNDEFINED;
+    JSContext *caller = JS_GetCallerRealm(ctx);
     const char *s = JS_ToCString(ctx, val);
     if (!s) return JS_UNDEFINED;
     if (!ns_js_url_parses(js, s)) {
@@ -70245,7 +70348,7 @@ ns_location_set_href(JSContext *ctx, JSValueConst this_val, JSValueConst val)
         return ns_throw_dom_exception(ctx, "SyntaxError", 12,
                                       "location.href: invalid URL");
     }
-    ns_location_navigate_to(js, s);
+    ns_location_navigate_to(js, caller ? caller : ctx, s);
     JS_FreeCString(ctx, s);
     return JS_UNDEFINED;
 }
@@ -70256,9 +70359,10 @@ ns_location_assign(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst
     (void)this_val;
     ns_js *js = js_from_ctx(ctx);
     if (!js || !js->nav_cb || argc < 1) return JS_UNDEFINED;
+    JSContext *caller = JS_GetCallerRealm(ctx);
     const char *s = JS_ToCString(ctx, argv[0]);
     if (!s) return JS_UNDEFINED;
-    ns_location_navigate_to(js, s);
+    ns_location_navigate_to(js, caller ? caller : ctx, s);
     JS_FreeCString(ctx, s);
     return JS_UNDEFINED;
 }
@@ -70269,9 +70373,10 @@ ns_location_replace(JSContext *ctx, JSValueConst this_val, int argc, JSValueCons
     (void)this_val;
     ns_js *js = js_from_ctx(ctx);
     if (!js || !js->nav_cb || argc < 1) return JS_UNDEFINED;
+    JSContext *caller = JS_GetCallerRealm(ctx);
     const char *s = JS_ToCString(ctx, argv[0]);
     if (!s) return JS_UNDEFINED;
-    ns_location_navigate_with(js, s, TRUE);
+    ns_location_navigate_with(js, caller ? caller : ctx, s, TRUE);
     JS_FreeCString(ctx, s);
     return JS_UNDEFINED;
 }
@@ -70279,9 +70384,11 @@ ns_location_replace(JSContext *ctx, JSValueConst this_val, int argc, JSValueCons
 static JSValue
 ns_location_reload(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
-    (void)ctx; (void)this_val; (void)argc; (void)argv;
+    (void)this_val; (void)argc; (void)argv;
     ns_js *js = js_from_ctx(ctx);
-    if (js && js->nav_cb && !ns_location_nav_in_iframe(js))
+    JSContext *caller = JS_GetCallerRealm(ctx);
+    if (js && js->nav_cb && !ns_location_nav_in_iframe(js) &&
+        ns_js_realm_may_navigate_top(js, caller ? caller : ctx))
         js->nav_cb(ns_js_top_url(js), TRUE, js->nav_user_data);
     return JS_UNDEFINED;
 }
@@ -70343,8 +70450,9 @@ ns_location_set_component(JSContext *ctx, JSValueConst val, const char *comp)
     char *next = ns_url_set_component_len(ns_js_top_url(js), comp, v, vlen);
     JS_FreeCString(ctx, v);
     if (!next) return JS_UNDEFINED;
+    JSContext *caller = JS_GetCallerRealm(ctx);
     if (js->nav_cb && !ns_location_nav_in_iframe(js) &&
-        ns_js_realm_may_navigate_top(js, ctx) &&
+        ns_js_realm_may_navigate_top(js, caller ? caller : ctx) &&
         strcmp(next, ns_js_top_url(js)) != 0)
         js->nav_cb(next, FALSE, js->nav_user_data);
     g_free(next);
@@ -71387,6 +71495,16 @@ ns_js_free(ns_js *js)
             ns_js_fetch_state *st = g_ptr_array_index(js->pending_fetches, i);
             JS_FreeValue(js->ctx, st->resolve);
             JS_FreeValue(js->ctx, st->reject);
+            JS_FreeValue(js->ctx, st->signal);
+            JS_FreeValue(js->ctx, st->abort_handler);
+            JS_FreeValue(js->ctx, st->promise);
+            JS_FreeValue(js->ctx, st->stream_ctrl);
+            st->resolve = JS_UNDEFINED;
+            st->reject = JS_UNDEFINED;
+            st->signal = JS_UNDEFINED;
+            st->abort_handler = JS_UNDEFINED;
+            st->promise = JS_UNDEFINED;
+            st->stream_ctrl = JS_UNDEFINED;
             st->ctx = NULL;
             st->js  = NULL;
         }
@@ -71434,6 +71552,25 @@ ns_js_free(ns_js *js)
         }
         g_ptr_array_free(js->pending_ws, TRUE);
         js->pending_ws = NULL;
+    }
+    if (js->pending_es) {
+        for (guint i = 0; i < js->pending_es->len; i++) {
+            ns_js_es *s = g_ptr_array_index(js->pending_es, i);
+            if (!s) continue;
+            if (s->es) { ns_es_free(s->es); s->es = NULL; }
+            JSValue wrapper = s->wrapper;
+            gboolean pinned = s->pinned;
+            s->pinned = FALSE;
+            s->ctx = NULL;
+            s->js  = NULL;
+            JS_SetOpaque(wrapper, NULL);
+            g_free(s->origin);
+            g_free(s);
+            if (pinned)
+                JS_FreeValue(js->ctx, wrapper);
+        }
+        g_ptr_array_free(js->pending_es, TRUE);
+        js->pending_es = NULL;
     }
     if (js->observer_tick_source) {
         g_source_remove(js->observer_tick_source);

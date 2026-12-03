@@ -716,9 +716,13 @@ vdec_emit_staged(ns_os_vdec *d, ns_os_frame *out)
                                           D3D11_MAP_READ, 0, &map))) {
         const uint8_t *base = map.pData;
         int pitch = (int)map.RowPitch;
-        ok = ns_os_frame_copy_nv12(out, base, pitch,
-                                   base + (size_t)pitch * st->height, pitch,
-                                   h.vis_width, h.vis_height);
+        if (pitch > 0 && h.vis_width > 0 && h.vis_height > 0 &&
+            h.vis_width <= (int)st->width && h.vis_height <= (int)st->height &&
+            h.vis_width <= pitch) {
+            ok = ns_os_frame_copy_nv12(out, base, pitch,
+                                       base + (size_t)pitch * st->height, pitch,
+                                       h.vis_width, h.vis_height);
+        }
         ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)st->tex, 0);
     }
     ID3D11DeviceContext_Release(ctx);
@@ -985,17 +989,24 @@ ns_os_adec_decode(ns_os_adec *d, const uint8_t *data, size_t len,
     *out_frames = 0;
     if (!d || !d->mft) return 0;
     HRESULT hr;
+    IMFSample *pending = NULL;
     if (data && len) {
         IMFSample *in = mf_sample_from(data, len, NULL, 0, 0);
         if (!in) return 0;
         hr = IMFTransform_ProcessInput(d->mft, 0, in, 0);
-        IMFSample_Release(in);
-        if (FAILED(hr)) return 0;
+        if (hr == MF_E_NOTACCEPTING) {
+            pending = in;
+        } else {
+            IMFSample_Release(in);
+            if (FAILED(hr)) return 0;
+        }
     } else {
         IMFTransform_ProcessMessage(d->mft, MFT_MESSAGE_COMMAND_DRAIN, 0);
     }
     float *pcm = NULL;
     size_t frames = 0, cap = 0;
+    int out_rate_val = d->rate;
+    int out_channels_val = d->channels;
     for (int guard = 0; guard < 64; guard++) {
         MFT_OUTPUT_DATA_BUFFER ob;
         memset(&ob, 0, sizeof ob);
@@ -1008,7 +1019,21 @@ ns_os_adec_decode(ns_os_adec *d, const uint8_t *data, size_t len,
         if (ob.pEvents) IMFCollection_Release(ob.pEvents);
         if (hr == MF_E_TRANSFORM_STREAM_CHANGE) {
             if (ob.pSample) IMFSample_Release(ob.pSample);
+            int prev_rate = d->rate;
+            int prev_channels = d->channels;
             if (!adec_pick_output(d)) break;
+            if (frames > 0 && (d->channels != prev_channels || d->rate != prev_rate))
+                break;
+            out_rate_val = d->rate;
+            out_channels_val = d->channels;
+            continue;
+        }
+        if (hr == MF_E_TRANSFORM_NEED_MORE_INPUT && pending) {
+            if (ob.pSample) IMFSample_Release(ob.pSample);
+            hr = IMFTransform_ProcessInput(d->mft, 0, pending, 0);
+            IMFSample_Release(pending);
+            pending = NULL;
+            if (FAILED(hr)) break;
             continue;
         }
         if (FAILED(hr)) {
@@ -1016,14 +1041,17 @@ ns_os_adec_decode(ns_os_adec *d, const uint8_t *data, size_t len,
             break;
         }
         if (ob.pSample) {
+            out_rate_val = d->rate;
+            out_channels_val = d->channels;
             adec_append(d, ob.pSample, &pcm, &frames, &cap);
             IMFSample_Release(ob.pSample);
         }
     }
+    if (pending) IMFSample_Release(pending);
     *out_pcm = pcm;
     *out_frames = frames;
-    *out_rate = d->rate;
-    *out_channels = d->channels;
+    *out_rate = out_rate_val;
+    *out_channels = out_channels_val;
     return frames > 0;
 }
 

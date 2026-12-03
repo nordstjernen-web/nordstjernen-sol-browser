@@ -18,6 +18,8 @@ void     ns_anim_load_from_stylesheets(ns_anim *a,
 void     ns_anim_observe_all(ns_anim *a, GHashTable *styles, gint64 now_us);
 gboolean ns_anim_tick(ns_anim *a, gint64 now_us);
 gboolean ns_anim_has_active(const ns_anim *a);
+gboolean ns_anim_needs_frames(const ns_anim *a);
+gint64   ns_anim_next_due_us(const ns_anim *a, gint64 now_us);
 gboolean ns_anim_needs_layout(const ns_anim *a);
 gboolean ns_anim_paint_only(const ns_anim *a);
 typedef void (*ns_anim_event_cb)(const ns_node *node, const char *type,

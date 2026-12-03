@@ -8,8 +8,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define NS_OS_MAX_DIM 16384
-
 typedef struct {
     int y_off;
     int y_mul;

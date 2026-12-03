@@ -1481,6 +1481,9 @@ static const JSClassDef ns_wasm_memory_class = {
 static JSValue
 ns_wasm_shared_buffer(JSContext *ctx, ns_wasm_memory *m)
 {
+    if (!ns_js_ctx_is_cross_origin_isolated(ctx))
+        return JS_ThrowTypeError(ctx, "shared wasm memory requires "
+                                      "cross-origin isolation");
     guint8 *base = wasm_memory_get_base_address(m->shared);
     size_t size = (size_t)wasm_memory_get_cur_page_count(m->shared) *
                   wasm_memory_get_bytes_per_page(m->shared);
@@ -2611,6 +2614,14 @@ ns_wasm_link_import_symbols(JSContext *ctx, ns_wasm_module *mod)
     g_hash_table_iter_init(&it, groups);
 
     g_mutex_lock(&ns_wasm_link_mutex);
+    if (mod->imports_linked) {
+        g_mutex_unlock(&ns_wasm_link_mutex);
+        g_ptr_array_free(reg_names, TRUE);
+        g_ptr_array_free(reg_blocks, TRUE);
+        g_hash_table_destroy(groups);
+        ns_wasm_linkage_clear(JS_GetRuntime(ctx), &symbols);
+        return TRUE;
+    }
     while (g_hash_table_iter_next(&it, &key, &value)) {
         GArray *group = value;
         NativeSymbol *syms =
@@ -2628,13 +2639,13 @@ ns_wasm_link_import_symbols(JSContext *ctx, ns_wasm_module *mod)
     for (guint i = 0; i < reg_names->len; i++)
         wasm_runtime_unregister_natives(g_ptr_array_index(reg_names, i),
                                         g_ptr_array_index(reg_blocks, i));
-    g_mutex_unlock(&ns_wasm_link_mutex);
 
     g_ptr_array_free(reg_names, TRUE);
     g_ptr_array_free(reg_blocks, TRUE);
     g_hash_table_destroy(groups);
 
     if (!ok) {
+        g_mutex_unlock(&ns_wasm_link_mutex);
         GString *msg = g_string_new("unresolved wasm imports:");
         for (int32_t i = 0; i < n; i++) {
             wasm_import_t imp;
@@ -2651,6 +2662,7 @@ ns_wasm_link_import_symbols(JSContext *ctx, ns_wasm_module *mod)
     ns_wasm_linkage_clear(JS_GetRuntime(ctx), &mod->linkage);
     mod->linkage = symbols;
     mod->imports_linked = TRUE;
+    g_mutex_unlock(&ns_wasm_link_mutex);
     return TRUE;
 }
 
@@ -3143,6 +3155,9 @@ ns_wasm_memory_ctor(JSContext *ctx, JSValueConst new_target, int argc,
     int shared = JS_ToBool(ctx, sv);
     JS_FreeValue(ctx, sv);
     if (shared) {
+        if (!ns_js_ctx_is_cross_origin_isolated(ctx))
+            return JS_ThrowTypeError(ctx, "shared wasm memory requires "
+                                          "cross-origin isolation");
         if (!maximum)
             return JS_ThrowTypeError(ctx, "shared wasm memory requires a "
                                           "maximum");

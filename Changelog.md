@@ -1,7 +1,206 @@
 Changelog:
 ==Significant changes in each release:
 
-1.0.53-dev:
+1.0.54-dev:
+======
+* WebAssembly: a shared memory that a module defines itself now lives
+  on its own, so a SharedArrayBuffer or a worker's Memory that outlives
+  the instance no longer points into freed memory. Shared memory, from a
+  module or from new WebAssembly.Memory({ shared: true }), now needs a
+  cross-origin isolated page.
+* SVG animation: a node that is freed is removed from the animation
+  timeline at once, which fixes a use after free. An unclosed url( at the
+  end of a style value and an @counter-style whose extends form a loop no
+  longer overflow or hang.
+* Sandboxed iframes: navigating the top page is checked in the engine
+  against the frame that made the call, so it cannot be reached through
+  event.source.location, a same-origin top.location, or a page that
+  replaces navigator.userActivation.
+* Networking: only a real loopback host counts as trustworthy for
+  cross-origin isolation (http://127.0.0.1.example no longer does). A
+  CORS preflight for a request with credentials is sent without them and
+  must name the origin and allow credentials, with no wildcards.
+  Cross-Origin-Resource-Policy is applied to responses served from the
+  cache. Compression dictionaries are kept per top-level site and are
+  not used in private mode or with the cache off.
+* macOS: a renderer's Seatbelt profile now lets it write only the cookies
+  folder of the profile directory, not the whole of it, so a compromised
+  renderer can no longer edit nordstjernen.conf to turn remote control on.
+  It also loses write access to Downloads and the runtime directory, and
+  may not read the state directory where remote-control.json lives. If
+  macOS rejects the profile, the process now exits instead of running
+  unconfined, as Linux does when Landlock is missing.
+* Android: the browser opens only http and https URLs handed to it by
+  another app; any other scheme opens the start page. File URLs are
+  switched off in the Android engine, so neither a page nor a typed
+  address can open one.
+* WebGL 2: texImage3D and texSubImage3D from an image, canvas or video
+  check that height × depth fits and the upload stays under the
+  allocation cap before converting pixels, and report OUT_OF_MEMORY
+  instead of overflowing. texImage2D and texImage3D with no data report
+  OUT_OF_MEMORY when the zeroed buffer cannot be allocated, rather than
+  defining the texture with undefined contents.
+* Video and audio decoding through the operating system: on Android, a
+  decoded frame whose offset, size or crop rectangle falls outside the
+  codec's output buffer is dropped instead of copied, and on Windows the
+  visible size of a hardware frame is checked against the texture it is
+  read from. A Windows AAC stream that changes channel count or sample
+  rate mid-packet no longer mixes the two layouts into one buffer, which
+  played uninitialized memory as noise.
+* Build: SDL3 (3.2 or newer) is now required on desktop. A machine without
+  it used to get only a warning and a browser that played every video and
+  page silently, which is easy to miss: a YouTube video then had no sound.
+  `meson setup` now stops and names the package. Android and
+  `-Dprofile=claude` still build without it, and `-Daudio=disabled` still
+  makes a silent build on purpose.
+* Painting: positioned and z-indexed boxes are put into paint order much
+  faster. Each one's z-index and tree position are worked out once, not on
+  every comparison, where each comparison had walked the DOM to the root.
+  Boxes found while painting a non-isolating positioned box are merged into
+  the sorted queue, not re-sorted with it. The paint order is unchanged:
+  checked against the old sort over the render tests and several large
+  sites, over 300 million comparisons on github.com alone. On github.com,
+  where one flush grows from 200 to 600 boxes, a tile render drops from
+  38 ms to 26 ms.
+* Camera: before a site is granted camera access,
+  navigator.mediaDevices.enumerateDevices() lists one camera with an empty
+  deviceId, groupId and label, as the Media Capture spec asks, instead of
+  every camera's name and ID. A site can still tell that a camera exists and
+  offer to use it, but can no longer read the device names to fingerprint
+  the machine.
+* Lists: an outside list marker is drawn with the list item's own font
+  (or its `::marker` font) through the text layout, so a marker glyph the
+  font lacks comes from a fallback font, as Chrome does. `::marker {
+  content: "✓ " }`, arrows and stars were drawn as empty boxes, and an
+  ordered marker used a generic sans font instead of the item's (Georgia
+  numbers came out in Arial). A string `list-style-type`, such as
+  `list-style: "→ "`, now draws that string; it drew "1." before.
+* WebDriver: the local WebDriver server refuses malformed or ambiguous
+  requests (duplicate or conflicting headers, a bad Content-Length or chunk
+  size, a Host that is not loopback) and accepts POST bodies only as JSON.
+* JavaScript: `WeakMap.prototype.has` and `get`, and `WeakSet.prototype.has`,
+  no longer crash the page when called with a number, a string or another
+  value that cannot be a weak key. The lookup tested whether the key it was
+  given was still alive by reading it as an object, so `weakMap.has(1)`
+  read memory at a script-chosen offset in the heap and usually hit a
+  guard page. Since the Map rewrite of 1.0.54-dev this crashed the renderer
+  on youtube.com, tiktok.com, discord.com, temu.com, espn.com,
+  microsoft.com and roblox.com. The lookup now tests the stored key, as the
+  delete path already did, and such calls return `false` and `undefined`
+  as in Chrome.
+* Workers: a dedicated Worker that is idle, with no messages queued to it,
+  no replies waiting for the page and no timers, fetches or sockets of its
+  own, no longer keeps the page ticking at 60 Hz. Before, any live worker
+  did, for as long as it existed. Replies still arrive at once: an echo
+  round trip takes 1-7 ms, and a reply sent from the worker's own timer
+  arrives on time. Idle reddit.com, which keeps one worker alive, now uses
+  about 0.8% of a core in the window process and 1.5% in the renderer,
+  instead of 2% each.
+* JavaScript: `Date.parse` and `new Date(string)` accept any whitespace
+  between the parts of a date, as Chrome does: the narrow no-break space
+  that `toLocaleString('en-US')` puts before "PM", a no-break space, tabs,
+  newlines, ideographic and other Unicode spaces. They gave an Invalid
+  Date, so `new Date(d.toLocaleString('en-US', { timeZone }))`, a common
+  way to shift a date to another zone, failed. foxnews.com loops over the
+  days of that date to find the start of daylight saving time, and the
+  loop never ended: every load spent 60 s of CPU until the script was
+  interrupted. A leading no-break space no longer parses to a wrong date.
+* Images: an animated GIF, APNG or WebP whose boxes are all more than a
+  viewport away from the visible area no longer repaints the page on each
+  frame. It keeps its place in the animation and repaints again once it is
+  scrolled near the viewport. An image in a fixed, sticky or transformed
+  box, inside an inner scroll container, or not found in the layout still
+  repaints as before. One offscreen 40-frame emoji on reddit.com had kept
+  the renderer at about half a core while the page sat idle; it now idles
+  at about 1%.
+* JavaScript: `Intl.DateTimeFormat`, `toLocaleString` and Temporal know the
+  rules of every time zone in the tz database, not only the 60 zones the
+  test262 suite names. The other zones, among them Europe/Madrid,
+  Asia/Shanghai, Australia/Sydney, Europe/Istanbul and Africa/Cairo,
+  formatted every date in UTC, so `new Date().toLocaleString()` showed the
+  wrong hour for anyone living there. Of the 598 zone names, 596 now give
+  Chrome's offset at five dates from 1985 to 2035 (96 before); Cuba differs
+  only because the two tz database versions do. A zone name without a
+  slash, such as `EST` or `Japan`, is accepted, an unknown one such as
+  `Mars/Olympus` throws a RangeError as in Chrome, and the resolved name
+  is spelled as the database spells it. The data adds 358 KB to the
+  renderer; zones with the same history share one table.
+* Animations: an animation on an element that is not rendered, because it
+  or a flat-tree ancestor is `display: none` or it is a shadow host's child
+  that no slot takes, no longer forces relayouts or repaints. CSS
+  animations there are cancelled. Web Animations made by script keep their
+  timing and still resolve `finished`, but the page only wakes when they are
+  due to end. Before, every frame of such an animation relaid out and
+  repainted the whole page. Reddit's hidden share-button and video-player
+  spinners kept the renderer at 98% of a core while the page sat idle; full
+  relayouts there drop from about 3 a second to almost none.
+* JavaScript: `toLocaleString`, `toLocaleDateString` and
+  `Intl.DateTimeFormat` with numeric fields put the day, month and year in
+  the locale's order with its separators, and use the locale's hour cycle.
+  Every locale but English got "12 2, 2026, 7:37:05 PM": the numeric date
+  was assembled in English order, and the hour cycle was 12-hour unless
+  the locale was German or Japanese. German now gives "02.12.2026,
+  19:37:05" and French "02/12/2026 19:37:05". Of 17 common locales, 10
+  format a default `toLocaleString()` exactly as Chrome (1 before) and 15
+  a two-digit time (4 before); the others differ only in zero padding,
+  which Chrome takes from CLDR data the engine does not carry.
+* Debian: the package builds in unstable. Its `rustc` build
+  dependency is 1.99 instead of 1.100, with a `debian/patches` patch that
+  lowers the version check in `meson.build` to match; unstable ships rustc
+  1.99.1, which builds the HTML and URL parsers unchanged. 1.0.53+ds-1 was
+  uploaded to mentors.debian.net this way.
+* IndexedDB: databases open when the profile path goes through a symbolic
+  link, such as a home directory or `XDG_DATA_HOME` that is a link, or a
+  profile under macOS's `/tmp` or `/var/folders`. Every `indexedDB.open()`
+  failed there with an UnknownError, because the database is opened with
+  SQLite's no-follow flag, which refuses a link anywhere in the path. The
+  profile directory is now resolved first; a link put in place of the
+  database file itself is still refused. discord.com and youtube.com
+  logged 1 and 3 failed opens on such a profile, now none.
+* Java package: the Maven build uses current plugins (compiler 3.16.0,
+  jar 3.5.1, source 3.4.0, javadoc 3.12.0, gpg 3.2.8 and the Central
+  publishing plugin 0.12.0). The javadoc jar no longer carries the
+  DejaVu web fonts newer JDKs add to generated documentation, and is
+  0.6 MB instead of 4.6 MB.
+* JavaScript: `Intl.NumberFormat` and `Intl.DateTimeFormat` pick the
+  digits a locale uses by default as Chrome does. Numbers in Arabic for
+  Egypt and Saudi Arabia, Persian, Bengali and Marathi used Latin digits
+  with the locale's separators ("1٬234٫5"), while dates in Hindi, Tamil,
+  Telugu, Thai and other Indian and Southeast Asian languages used native
+  digits where Chrome uses Latin ones. The numbering system resolved for
+  35 common locales now matches Chrome for all of them (9 before).
+* JavaScript: `Map` and `Set` use upstream QuickJS's new implementation
+  (the engine moves on to upstream `1febd3c`). A map keeps its records in
+  one array instead of one allocation per entry, and deleted entries are
+  compacted away while iterators keep their place. A script that fills a
+  million-entry `Map` and `Set` and then reads, deletes, re-inserts and
+  iterates them peaks at 123 MB instead of 166 MB and runs its loop in
+  0.43 s instead of 0.81 s. The heap hardening
+  carries over: the record array and hash table are compressed fields,
+  every record index is bounded before use, and a `WeakMap` value that
+  refers to its own key is still collected. Proxy invariant checks test
+  the target's extensibility through `IsExtensible`, so a target that is
+  itself a proxy is asked.
+* JavaScript: QuickJS moves to upstream `802848b`, seventeen commits newer.
+  `Object.isFrozen` and `Object.isSealed` no longer leak when a property
+  lookup throws and test extensibility first, in the standard's order;
+  `indexOf` and `includes` are correct when converting
+  the start index grows the array; `at`, `with`, `toReversed`, `toSorted`
+  and `toSpliced` read elements without a `[[HasProperty]]` check; a
+  function with a destructuring rest parameter reports the right `length`;
+  array destructuring at module top level exports its names; and a direct
+  `eval` is limited in how many closure variables it may capture. Long
+  loops in the array functions can be interrupted by upstream's own checks.
+* CSS: `font-variant-caps` (and `font-variant: small-caps`) is drawn for
+  block text, not only inside an inline element, and its other values work:
+  `all-small-caps`, `petite-caps`, `all-petite-caps`, `unicase` and
+  `titling-caps`. A font without small capitals gets them synthesized as
+  Chrome does: lowercase letters become capitals at 0.7 of the font size,
+  and spaces keep the full size. A small-caps heading in Arial is now
+  203.86 px wide where Chrome gives 203.88 px; before it was drawn in
+  ordinary lowercase.
+
+1.0.53:
 ======
 * Agent (work in progress, off by default): a panel beside the page
   where you ask about the page or give a task, and an agent reads,
@@ -226,6 +425,21 @@ Changelog:
   longer leak; `Iterator.from` wrappers return the inner result as-is.
   Three fixes NS carried (scope limit, `Math.sumPrecise` overflow, in-place
   concatenation of atoms) are now upstream's and were dropped from the fork.
+* Layout: an `<img>` without a source (no `src`, `srcset` or lazy-load
+  `data-src`) no longer widens a shrink-to-fit box around it.
+  It has no natural size and lays out 0px wide, but NS counted it as
+  200px when measuring the box's min- and max-content width, so a flex
+  item, float, inline-block or absolutely positioned box holding it grew
+  to 200px or to the image's `max-width`: a flex item with only
+  `<img style="display:block;max-width:60px">` in it was 60px wide where
+  Chrome makes it 0px. An image whose source failed to load measures
+  0px too, as in Chrome. A CSS table (`display: table`) with an auto width
+  whose cells have no content width also took the whole line instead of
+  shrinking to its spacing, borders and padding, like Chrome. An
+  auto-width table now also keeps the width its context gives it: its
+  `min-width`, its `flex: 1` size, or the width it stretches to in a grid
+  area or a column flex container. Before, `<table style="flex:1">` with
+  one short cell in a 600px flex row was only as wide as its text.
 * Layout: a positioned box with both `left` and `right` set now follows
   `right` when its containing block is right-to-left, like Chrome. When
   the two cannot both hold, CSS drops `right` in a left-to-right block and

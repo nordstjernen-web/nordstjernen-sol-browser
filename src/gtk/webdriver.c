@@ -396,6 +396,15 @@ wd_read_line(wd_reader *rd)
     }
 }
 
+static gboolean
+wd_digits_only(const char *s)
+{
+    if (!s || !*s) return FALSE;
+    for (; *s; s++)
+        if (*s < '0' || *s > '9') return FALSE;
+    return TRUE;
+}
+
 static GByteArray *
 wd_read_chunked(wd_reader *rd)
 {
@@ -403,9 +412,13 @@ wd_read_chunked(wd_reader *rd)
     for (;;) {
         char *line = wd_read_line(rd);
         if (!line) break;
+        gboolean bad = !g_ascii_isxdigit(line[0]);
+        const char *hex_end = line;
+        while (g_ascii_isxdigit(*hex_end)) hex_end++;
+        if (*hex_end != '\0' && *hex_end != ';') bad = TRUE;
         gchar *end = NULL;
-        guint64 size = g_ascii_strtoull(line, &end, 16);
-        gboolean bad = end == line;
+        guint64 size = bad ? 0 : g_ascii_strtoull(line, &end, 16);
+        if (end != hex_end) bad = TRUE;
         g_free(line);
         if (bad || size > WD_MAX_BODY || body->len + size > WD_MAX_BODY) break;
         if (size == 0) {
@@ -418,6 +431,7 @@ wd_read_chunked(wd_reader *rd)
             }
         }
         if (!wd_read_at_least(rd, (gsize)size + 2)) break;
+        if (rd->buf->data[size] != '\r' || rd->buf->data[size + 1] != '\n') break;
         g_byte_array_append(body, rd->buf->data, (guint)size);
         g_byte_array_remove_range(rd->buf, 0, (guint)size + 2);
     }
@@ -429,33 +443,37 @@ fail:
 static gboolean
 wd_host_allowed(const char *host)
 {
-    if (!host) return TRUE;
+    if (!host || !*host) return FALSE;
     g_autofree char *h = g_ascii_strdown(host, -1);
     char *name = g_strstrip(h);
     if (name[0] == '[') {
         char *close = strchr(name, ']');
         if (!close) return FALSE;
+        if (close[1] != '\0' && (close[1] != ':' || !wd_digits_only(close + 2)))
+            return FALSE;
         *close = '\0';
         name++;
     } else {
         char *colon = strrchr(name, ':');
-        if (colon && strchr(name, ':') == colon) *colon = '\0';
+        if (colon && strchr(name, ':') == colon) {
+            if (!wd_digits_only(colon + 1)) return FALSE;
+            *colon = '\0';
+        }
     }
     return strcmp(name, "localhost") == 0 || strcmp(name, "127.0.0.1") == 0 ||
            strcmp(name, "::1") == 0;
 }
 
 static gboolean
-wd_content_type_allowed(const char *ct)
+wd_content_type_allowed(const char *ct, gboolean has_body)
 {
-    if (!ct) return TRUE;
+    if (!ct || !*ct) return !has_body;
     g_autofree char *c = g_ascii_strdown(ct, -1);
     char *semi = strchr(c, ';');
     if (semi) *semi = '\0';
     g_strstrip(c);
-    return strcmp(c, "application/x-www-form-urlencoded") != 0 &&
-           strcmp(c, "multipart/form-data") != 0 &&
-           strcmp(c, "text/plain") != 0;
+    return strcmp(c, "application/json") == 0 ||
+           g_str_has_suffix(c, "+json");
 }
 
 static gpointer
@@ -474,10 +492,19 @@ wd_connection_thread(gpointer data)
         }
         char *head = g_strndup((const char *)rd.buf->data, (gsize)hend - 4);
         g_byte_array_remove_range(rd.buf, 0, (guint)hend);
+        if (memchr(head, '\0', (gsize)hend - 4)) {
+            g_free(head);
+            char *b = wd_error_body("unknown error", "Malformed HTTP headers");
+            wd_send_response(sock, 400, b, FALSE);
+            g_free(b);
+            goto done;
+        }
         char **lines = g_strsplit(head, "\r\n", -1);
         g_free(head);
-        char **req = lines[0] ? g_strsplit(lines[0], " ", 3) : NULL;
-        if (!req || g_strv_length(req) != 3) {
+        char **req = lines[0] && !strchr(lines[0], '\n')
+                         ? g_strsplit(lines[0], " ", -1) : NULL;
+        if (!req || g_strv_length(req) != 3 ||
+            (strcmp(req[2], "HTTP/1.1") != 0 && strcmp(req[2], "HTTP/1.0") != 0)) {
             g_strfreev(req);
             g_strfreev(lines);
             char *b = wd_error_body("unknown error", "Malformed HTTP request line");
@@ -489,61 +516,100 @@ wd_connection_thread(gpointer data)
         const char *host = NULL, *origin = NULL, *ctype = NULL, *te = NULL,
                    *expect = NULL;
         gint64 clen = -1;
+        gboolean bad_hdr = FALSE;
+        gboolean dup_header = FALSE;
+        gboolean bad_clen = FALSE;
         for (int i = 1; lines[i]; i++) {
+            if (strpbrk(lines[i], "\r\n") || lines[i][0] == ' ' || lines[i][0] == '\t') {
+                bad_hdr = TRUE;
+                break;
+            }
             char *colon = strchr(lines[i], ':');
-            if (!colon) continue;
+            if (!colon || colon == lines[i]) {
+                bad_hdr = TRUE;
+                break;
+            }
             *colon = '\0';
-            char *name = g_strstrip(lines[i]);
+            char *name = lines[i];
+            if (strpbrk(name, " \t")) {
+                bad_hdr = TRUE;
+                break;
+            }
             char *value = g_strstrip(colon + 1);
-            if (g_ascii_strcasecmp(name, "Host") == 0) host = value;
-            else if (g_ascii_strcasecmp(name, "Origin") == 0) origin = value;
-            else if (g_ascii_strcasecmp(name, "Content-Type") == 0) ctype = value;
-            else if (g_ascii_strcasecmp(name, "Transfer-Encoding") == 0) te = value;
-            else if (g_ascii_strcasecmp(name, "Expect") == 0) expect = value;
-            else if (g_ascii_strcasecmp(name, "Content-Length") == 0)
-                clen = g_ascii_strtoll(value, NULL, 10);
-            else if (g_ascii_strcasecmp(name, "Connection") == 0) {
+            if (g_ascii_strcasecmp(name, "Host") == 0) {
+                if (host) dup_header = TRUE;
+                host = value;
+            } else if (g_ascii_strcasecmp(name, "Origin") == 0) {
+                if (origin) dup_header = TRUE;
+                origin = value;
+            } else if (g_ascii_strcasecmp(name, "Content-Type") == 0) {
+                if (ctype) dup_header = TRUE;
+                ctype = value;
+            } else if (g_ascii_strcasecmp(name, "Transfer-Encoding") == 0) {
+                if (te) dup_header = TRUE;
+                te = value;
+            } else if (g_ascii_strcasecmp(name, "Expect") == 0) {
+                expect = value;
+            } else if (g_ascii_strcasecmp(name, "Content-Length") == 0) {
+                if (clen >= 0 || bad_clen) dup_header = TRUE;
+                char *end = NULL;
+                errno = 0;
+                clen = wd_digits_only(value)
+                           ? g_ascii_strtoll(value, &end, 10) : -1;
+                if (errno == ERANGE || !wd_digits_only(value) ||
+                    (end && *end) || clen < 0)
+                    bad_clen = TRUE;
+            } else if (g_ascii_strcasecmp(name, "Connection") == 0) {
                 if (g_ascii_strcasecmp(value, "close") == 0) keep_alive = FALSE;
                 else if (g_ascii_strcasecmp(value, "keep-alive") == 0)
                     keep_alive = TRUE;
             }
         }
-        if (expect && g_ascii_strcasecmp(expect, "100-continue") == 0)
-            wd_send_all(sock, "HTTP/1.1 100 Continue\r\n\r\n", 25);
         GByteArray *body = NULL;
         int early_status = 0;
         const char *early_msg = NULL;
-        if (te && g_ascii_strcasecmp(te, "chunked") == 0) {
-            body = wd_read_chunked(&rd);
-            if (!body) {
-                early_status = 400;
-                early_msg = "Malformed chunked request body";
-                keep_alive = FALSE;
-            }
+        if (bad_hdr || dup_header || bad_clen || (te && clen >= 0) ||
+            (te && g_ascii_strcasecmp(te, "chunked") != 0)) {
+            early_status = 400;
+            early_msg = "Invalid or conflicting HTTP headers";
+            keep_alive = FALSE;
+        } else if (!wd_host_allowed(host)) {
+            early_status = 403;
+            early_msg = "The Host header does not name a loopback address";
+            keep_alive = FALSE;
+        } else if (origin) {
+            early_status = 403;
+            early_msg = "Requests from web pages (with an Origin header) are refused";
+            keep_alive = FALSE;
         } else if (clen > WD_MAX_BODY) {
             early_status = 413;
             early_msg = "Request body is too large";
             keep_alive = FALSE;
-        } else if (clen > 0) {
-            if (!wd_read_at_least(&rd, (gsize)clen)) {
-                g_strfreev(req);
-                g_strfreev(lines);
-                goto done;
+        } else {
+            if (expect && g_ascii_strcasecmp(expect, "100-continue") == 0)
+                wd_send_all(sock, "HTTP/1.1 100 Continue\r\n\r\n", 25);
+            if (te) {
+                body = wd_read_chunked(&rd);
+                if (!body) {
+                    early_status = 400;
+                    early_msg = "Malformed chunked request body";
+                    keep_alive = FALSE;
+                }
+            } else if (clen > 0) {
+                if (!wd_read_at_least(&rd, (gsize)clen)) {
+                    g_strfreev(req);
+                    g_strfreev(lines);
+                    goto done;
+                }
+                body = g_byte_array_new();
+                g_byte_array_append(body, rd.buf->data, (guint)clen);
+                g_byte_array_remove_range(rd.buf, 0, (guint)clen);
             }
-            body = g_byte_array_new();
-            g_byte_array_append(body, rd.buf->data, (guint)clen);
-            g_byte_array_remove_range(rd.buf, 0, (guint)clen);
-        }
-        if (!early_status && !wd_host_allowed(host)) {
-            early_status = 403;
-            early_msg = "The Host header does not name a loopback address";
-        } else if (!early_status && origin) {
-            early_status = 403;
-            early_msg = "Requests from web pages (with an Origin header) are refused";
-        } else if (!early_status && strcmp(req[0], "POST") == 0 &&
-                   !wd_content_type_allowed(ctype)) {
-            early_status = 400;
-            early_msg = "POST bodies must be application/json";
+            if (!early_status && strcmp(req[0], "POST") == 0 &&
+                !wd_content_type_allowed(ctype, body && body->len > 0)) {
+                early_status = 400;
+                early_msg = "POST bodies must be application/json";
+            }
         }
         if (early_status) {
             char *b = wd_error_body(early_status == 403 ? "unknown error"

@@ -170,7 +170,7 @@ shape hash chain; fast-array values, closure variables and home object;
 the bytecode arrays and source text; weak-reference chains and records;
 string-slice parents; every member of the object's opaque union and the
 function's bytecode pointer; typed-array back pointers; regexp pattern
-and bytecode; Map hash buckets, record owners and iterator cursors;
+and bytecode; the Map record array and hash table;
 promise resolution state; async-generator back pointers; iterator-helper
 buffers; accessor getters and setters and variable references in
 property slots; and every pointer in module records (the requested

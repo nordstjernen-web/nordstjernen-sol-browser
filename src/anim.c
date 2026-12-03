@@ -4,6 +4,7 @@
  */
 
 #include "anim.h"
+#include "layout.h"
 
 #include <math.h>
 #include <string.h>
@@ -108,6 +109,7 @@ typedef struct ns_anim_state {
     gboolean       watch_size;
     gboolean       has_used_size;
     double         used_size[2];
+    gboolean       unrendered;
 } ns_anim_state;
 
 typedef struct {
@@ -1225,9 +1227,14 @@ static gboolean
 ancestor_hidden(GHashTable *styles, const ns_node *dom)
 {
     if (!styles) return FALSE;
-    for (const ns_node *p = dom->parent; p; p = p->parent) {
+    int hops = 0;
+    for (const ns_node *n = dom; n && hops++ < 4096;) {
+        if (ns_layout_node_unslotted(n)) return TRUE;
+        const ns_node *p = ns_layout_flat_parent(n);
+        if (!p) break;
         const ns_style *ps = g_hash_table_lookup(styles, p);
         if (ps && ns_display_is_none(ns_css_display_of(ps))) return TRUE;
+        n = p;
     }
     return FALSE;
 }
@@ -1256,7 +1263,9 @@ anim_observe_one(ns_anim *a, const ns_node *dom, const ns_style *style,
         }
         s = state_for(a, dom);
     }
-    if (ns_display_is_none(ns_css_display_of(style)) || ancestor_hidden(styles, dom)) {
+    s->unrendered = ns_display_is_none(ns_css_display_of(style)) ||
+                    ancestor_hidden(styles, dom);
+    if (s->unrendered) {
         ns_css_anim_list_clear(&tv);
         ns_css_anim_list_clear(&av);
         tv.n = 0;
@@ -1958,6 +1967,7 @@ ns_anim_tick(ns_anim *a, gint64 now_us)
     g_hash_table_iter_init(&it, a->active);
     while (g_hash_table_iter_next(&it, &key, &val)) {
         ns_anim_state *s = key;
+        gboolean visible = !s->unrendered;
         if (s->chans)
             for (guint i = 0; i < s->chans->len; i++) {
                 ns_anim_chan *ch = s->chans->pdata[i];
@@ -1966,7 +1976,7 @@ ns_anim_tick(ns_anim *a, gint64 now_us)
                     ch->pending = FALSE;
                     ch->start_us = now_us;
                 }
-                if (advance_chan(a, s, ch, now_us)) any = TRUE;
+                if (advance_chan(a, s, ch, now_us) && visible) any = TRUE;
             }
         for (int w = 0; w < 2; w++) {
             GPtrArray *runs = state_runs(s, w);
@@ -1978,7 +1988,7 @@ ns_anim_tick(ns_anim *a, gint64 now_us)
                     r->pending = FALSE;
                     r->start_us = now_us;
                 }
-                if (advance_run(a, r, now_us)) any = TRUE;
+                if (advance_run(a, r, now_us) && visible) any = TRUE;
                 run_emit_progress(a, s, r, now_us);
             }
         }
@@ -1993,10 +2003,70 @@ anim_has_time_runs(const ns_anim *a)
     return a && a->active && g_hash_table_size(a->active) > 0;
 }
 
+static gint64
+unrendered_run_due_us(const ns_anim_run *r, gint64 now_us)
+{
+    if (!r->active || r->paused || !r->name) return -1;
+    if (r->pending) return now_us;
+    double end_ms = r->delay_ms + run_active_ms(r);
+    if (!isfinite(end_ms)) return -1;
+    return (gint64)ceil(r->start_us + end_ms * 1000.0);
+}
+
+static gint64
+unrendered_state_due_us(const ns_anim_state *s, gint64 now_us)
+{
+    gint64 due = -1;
+    for (int w = 0; w < 2; w++) {
+        GPtrArray *runs = state_runs(s, w);
+        if (!runs) continue;
+        for (guint i = 0; i < runs->len; i++) {
+            gint64 d = unrendered_run_due_us(runs->pdata[i], now_us);
+            if (d >= 0 && (due < 0 || d < due)) due = d;
+        }
+    }
+    return due;
+}
+
+gboolean
+ns_anim_needs_frames(const ns_anim *a)
+{
+    if (!a) return FALSE;
+    if (a->scroll_sync) return TRUE;
+    if (!anim_has_time_runs(a)) return FALSE;
+    GHashTableIter it;
+    gpointer key, val;
+    g_hash_table_iter_init(&it, a->active);
+    while (g_hash_table_iter_next(&it, &key, &val)) {
+        const ns_anim_state *s = key;
+        if (!s->unrendered) return TRUE;
+    }
+    return FALSE;
+}
+
+gint64
+ns_anim_next_due_us(const ns_anim *a, gint64 now_us)
+{
+    if (!anim_has_time_runs(a)) return -1;
+    gint64 due = -1;
+    GHashTableIter it;
+    gpointer key, val;
+    g_hash_table_iter_init(&it, a->active);
+    while (g_hash_table_iter_next(&it, &key, &val)) {
+        const ns_anim_state *s = key;
+        if (!s->unrendered) return now_us;
+        gint64 d = unrendered_state_due_us(s, now_us);
+        if (d >= 0 && (due < 0 || d < due)) due = d;
+    }
+    return due;
+}
+
 gboolean
 ns_anim_has_active(const ns_anim *a)
 {
-    return anim_has_time_runs(a) || (a && a->scroll_sync);
+    if (!a) return FALSE;
+    return ns_anim_needs_frames(a) ||
+           ns_anim_next_due_us(a, g_get_monotonic_time()) >= 0;
 }
 
 static gboolean
@@ -2028,6 +2098,7 @@ anim_any_active_prop(const ns_anim *a, gboolean (*match)(int prop))
     g_hash_table_iter_init(&it, a->active);
     while (g_hash_table_iter_next(&it, &key, &val)) {
         const ns_anim_state *s = key;
+        if (s->unrendered) continue;
         if (s->chans)
             for (guint i = 0; i < s->chans->len; i++) {
                 const ns_anim_chan *ch = s->chans->pdata[i];

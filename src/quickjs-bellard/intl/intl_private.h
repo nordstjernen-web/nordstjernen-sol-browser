@@ -335,7 +335,9 @@ static inline const char *strpool_get(const char *pool, int n) {
 #define LD_DAYPERIOD(ld, i) strpool_get(dayperiod_tab[(ld)->dayperiod_idx], (i))
 #define LD_DAYPERIOD_NARROW(ld, i) strpool_get(dayperiod_narrow_tab[(ld)->dayperiod_narrow_idx], (i))
 
+int js_intl_default_numbering_system(const char *locale);
 const LocaleData *js_intl_find_locale_data(const char *locale);
+int js_intl_locale_hour_cycle(const char *locale);
 
 /* UTS 35 supplemental data (see gen-locale-data.js) */
 

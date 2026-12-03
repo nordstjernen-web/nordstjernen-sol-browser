@@ -230,8 +230,8 @@ ns_paint_inline_font_attr(const ns_inline_attr *r)
     }
     case NS_INLINE_RISE:
         return ns_pango_attr_rise_new(ns_paint_int_saturate(round(r->rise_px * NS_PANGO_SCALE)));
-    case NS_INLINE_SMALL_CAPS:
-        return ns_pango_attr_variant_new(NS_PANGO_VARIANT_SMALL_CAPS);
+    case NS_INLINE_FONT_VARIANT:
+        return ns_pango_attr_variant_new((NsPangoVariant)r->font_variant);
     case NS_INLINE_SPACER: {
         NsPangoRectangle rect = { 0, 0, ns_paint_int_saturate(r->box_w * NS_PANGO_SCALE), 0 };
         return ns_pango_attr_shape_new(&rect, &rect);
@@ -4286,6 +4286,23 @@ ns_paint_register_font_oracle(void)
     ns_css_set_font_metrics_cb(ns_paint_font_metrics);
 }
 
+int
+ns_paint_font_variant(const ns_style *s)
+{
+    static const struct { const char *keyword; NsPangoVariant variant; } map[] = {
+        { "small-caps",      NS_PANGO_VARIANT_SMALL_CAPS },
+        { "all-small-caps",  NS_PANGO_VARIANT_ALL_SMALL_CAPS },
+        { "petite-caps",     NS_PANGO_VARIANT_PETITE_CAPS },
+        { "all-petite-caps", NS_PANGO_VARIANT_ALL_PETITE_CAPS },
+        { "unicase",         NS_PANGO_VARIANT_UNICASE },
+        { "titling-caps",    NS_PANGO_VARIANT_TITLE_CAPS },
+    };
+    const char *kw = s ? ns_style_keyword(s, NS_CSS_FONT_VARIANT) : NULL;
+    for (gsize i = 0; kw && i < G_N_ELEMENTS(map); i++)
+        if (strcmp(kw, map[i].keyword) == 0) return map[i].variant;
+    return NS_PANGO_VARIANT_NORMAL;
+}
+
 void
 ns_paint_apply_inline_font(NsPangoLayout *layout, const ns_style *s)
 {
@@ -4310,6 +4327,9 @@ ns_paint_apply_inline_font(NsPangoLayout *layout, const ns_style *s)
         ns_pango_font_description_set_style(desc, NS_PANGO_STYLE_ITALIC);
     else if (keyword_is(s ? s->values[NS_CSS_FONT_STYLE] : NULL, "oblique"))
         ns_pango_font_description_set_style(desc, NS_PANGO_STYLE_OBLIQUE);
+    int variant = ns_paint_font_variant(s);
+    if (variant != NS_PANGO_VARIANT_NORMAL)
+        ns_pango_font_description_set_variant(desc, (NsPangoVariant)variant);
     char *variations = paint_font_variations_from_css(
         ns_style_keyword(s, NS_CSS_FONT_VARIATION_SETTINGS));
     if (variations) {
@@ -4552,8 +4572,9 @@ apply_first_line_attrs(NsPangoAttrList *attrs, const ns_style *fl,
         attr_insert_range(attrs, ns_pango_attr_family_new(pf), start, len);
         g_free(pf);
     }
-    if (keyword_is(fl->values[NS_CSS_FONT_VARIANT], "small-caps"))
-        attr_insert_range(attrs, ns_pango_attr_variant_new(NS_PANGO_VARIANT_SMALL_CAPS),
+    int variant = ns_paint_font_variant(fl);
+    if (variant != NS_PANGO_VARIANT_NORMAL)
+        attr_insert_range(attrs, ns_pango_attr_variant_new((NsPangoVariant)variant),
                           start, len);
     ns_paint_apply_font_features(attrs, fl, start, end);
     attr_insert_range(attrs,
@@ -9243,21 +9264,26 @@ static char *
 marker_counter_style_text(const ns_node *li, const char *style_kw)
 {
     if (!style_kw || !li) return NULL;
+    if (*style_kw == '"' || *style_kw == '\'')
+        return marker_resolve_content_text(style_kw, li, NULL);
     return ns_css_counter_style_marker(style_kw, list_item_ordinal(li));
 }
 
 static void
 paint_marker_label(cairo_t *cr, const char *label, double edge_x,
-                   gboolean rtl, double baseline_y, double font_size)
+                   gboolean rtl, double baseline_y, const ns_style *font_style)
 {
     if (!label || !*label) return;
-    cairo_set_font_size(cr, font_size);
-    cairo_text_extents_t ext;
-    cairo_text_extents(cr, label, &ext);
-    double x = rtl ? edge_x + font_size * 0.35 - ext.x_bearing
-                   : edge_x - font_size * 0.35 - ext.width - ext.x_bearing;
-    cairo_move_to(cr, x, baseline_y);
-    cairo_show_text(cr, label);
+    NsPangoLayout *layout = paint_create_layout();
+    ns_paint_apply_inline_font(layout, font_style);
+    ns_pango_layout_set_text(layout, label, -1);
+    NsPangoRectangle logical;
+    ns_pango_layout_get_extents(layout, NULL, &logical);
+    double width = logical.width / (double)NS_PANGO_SCALE;
+    double ascent = ns_pango_layout_get_baseline(layout) / (double)NS_PANGO_SCALE;
+    cairo_move_to(cr, rtl ? edge_x : edge_x - width, baseline_y - ascent);
+    ns_pango_cairo_show_layout(cr, layout);
+    g_object_unref(layout);
 }
 
 static void
@@ -9471,9 +9497,10 @@ paint_marker(cairo_t *cr, const ns_box *b)
     rgba color = rgba_of(cval, 0.1, 0.1, 0.1, 1);
     set_source_rgba(cr, color);
 
+    const ns_style *label_style = ms ? ms : s;
     if (!custom) custom = marker_counter_style_text(b->dom, style_kw);
     if (custom) {
-        paint_marker_label(cr, custom, edge_x, rtl, cy, font_size);
+        paint_marker_label(cr, custom, edge_x, rtl, cy, label_style);
         g_free(custom);
     } else if (marker_is_ordered(b->dom, style_kw)) {
         int n = list_item_ordinal(b->dom);
@@ -9481,8 +9508,8 @@ paint_marker(cairo_t *cr, const ns_box *b)
         char buf[32];
         format_ordered_label(kind, n, buf, sizeof buf);
         char with_dot[40];
-        g_snprintf(with_dot, sizeof with_dot, "%s.", buf);
-        paint_marker_label(cr, with_dot, edge_x, rtl, cy, font_size);
+        g_snprintf(with_dot, sizeof with_dot, "%s. ", buf);
+        paint_marker_label(cr, with_dot, edge_x, rtl, cy, label_style);
     } else if (disclosure_glyph(style_kw, rtl)) {
         gboolean open = strcmp(style_kw, "disclosure-open") == 0;
         double sz = font_size * 0.3;
@@ -9657,7 +9684,7 @@ dom_tree_order_cmp(const ns_node *a, const ns_node *b)
     return 1;
 }
 
-typedef struct deferred_capture {
+typedef struct deferred_capture_spec {
     const ns_box *box;
     double dev_x, dev_y;
     guint seq;
@@ -9666,9 +9693,24 @@ typedef struct deferred_capture {
     inline_layer_place at;
     gboolean no_cull;
     const ns_node *dom;
-    int z;
+    int inline_z;
     gboolean isolates;
     gboolean adopted;
+} deferred_capture_spec;
+
+typedef struct deferred_capture_order {
+    int z;
+    const ns_node *node;
+    const ns_node *root;
+    ns_tree_part part;
+    gboolean too_deep;
+    int path_len;
+    const guint *path;
+} deferred_capture_order;
+
+typedef struct deferred_capture {
+    const deferred_capture_spec spec;
+    const deferred_capture_order order;
 } deferred_capture;
 
 static const ns_box *g_paint_adopted_box;
@@ -9679,37 +9721,117 @@ static void
 deferred_capture_free(gpointer data)
 {
     deferred_capture *cap = data;
-    if (cap->layout) g_object_unref(cap->layout);
+    if (cap->spec.layout) g_object_unref(cap->spec.layout);
+    g_free((gpointer)cap->order.path);
     g_free(cap);
 }
 
-static int
-deferred_capture_z(const deferred_capture *cap)
+static guint
+node_sibling_index(const ns_node *n)
 {
-    return cap->layout ? cap->z : box_z_index(cap->box);
+    guint index = 0;
+    for (const ns_node *p = n->prev_sibling; p; p = p->prev_sibling)
+        index++;
+    return index;
+}
+
+static deferred_capture_order
+deferred_capture_order_of(const deferred_capture_spec *spec)
+{
+    deferred_capture_order order = { 0 };
+    if (!spec->box) return order;
+    order.z = spec->layout ? spec->inline_z : box_z_index(spec->box);
+    order.node = ns_layout_tree_position(
+        spec->box, spec->layout ? spec->dom : NULL, &order.part);
+    if (!order.node) return order;
+    int depth = 0;
+    const ns_node *n = order.node;
+    for (; n->parent && depth < NS_DOM_MAX_DEPTH; n = n->parent)
+        depth++;
+    if (n->parent) {
+        order.too_deep = TRUE;
+        return order;
+    }
+    guint *path = depth ? g_new(guint, depth) : NULL;
+    int level = depth;
+    for (const ns_node *c = order.node; c->parent; c = c->parent)
+        path[--level] = node_sibling_index(c);
+    order.root = n;
+    order.path_len = depth;
+    order.path = path;
+    return order;
+}
+
+static void
+paint_defer_capture(deferred_capture_spec spec)
+{
+    spec.seq = g_paint_capture_seq++;
+    const deferred_capture filled = {
+        .spec = spec,
+        .order = deferred_capture_order_of(&spec),
+    };
+    deferred_capture *cap = g_new(deferred_capture, 1);
+    memcpy(cap, &filled, sizeof *cap);
+    if (!g_paint_deferred_list)
+        g_paint_deferred_list =
+            g_ptr_array_new_with_free_func(deferred_capture_free);
+    g_ptr_array_add(g_paint_deferred_list, cap);
+}
+
+static int
+compare_values(gint64 a, gint64 b)
+{
+    return (a > b) - (a < b);
+}
+
+static int
+deferred_capture_path_cmp(const deferred_capture_order *a,
+                          const deferred_capture_order *b)
+{
+    if (a->root != b->root) return 0;
+    int n = MIN(a->path_len, b->path_len);
+    for (int i = 0; i < n; i++) {
+        int c = compare_values(a->path[i], b->path[i]);
+        if (c) return c;
+    }
+    if (a->path_len < b->path_len)
+        return a->part == NS_TREE_PART_AFTER ? 1 : -1;
+    return b->part == NS_TREE_PART_AFTER ? -1 : 1;
 }
 
 static int
 deferred_capture_tree_cmp(const deferred_capture *a, const deferred_capture *b)
 {
-    if (a->layout && b->layout && a->box == b->box)
-        return a->layer < b->layer ? -1 : (a->layer > b->layer ? 1 : 0);
-    return ns_layout_tree_order_cmp(a->box, a->layout ? a->dom : NULL,
-                                    b->box, b->layout ? b->dom : NULL);
+    const deferred_capture_spec *as = &a->spec, *bs = &b->spec;
+    const deferred_capture_order *ao = &a->order, *bo = &b->order;
+    if (as->layout && bs->layout && as->box == bs->box)
+        return compare_values(as->layer, bs->layer);
+    if (!ao->node && !bo->node) return 0;
+    if (ao->node == bo->node) return compare_values(ao->part, bo->part);
+    if (!ao->node || !bo->node) return ao->node ? 1 : -1;
+    if (ao->too_deep || bo->too_deep)
+        return ns_layout_tree_order_cmp(as->box, as->layout ? as->dom : NULL,
+                                        bs->box, bs->layout ? bs->dom : NULL);
+    return deferred_capture_path_cmp(ao, bo);
+}
+
+static int
+deferred_capture_order_cmp(const deferred_capture *a,
+                           const deferred_capture *b)
+{
+    const ns_box *ab = a->spec.box, *bb = b->spec.box;
+    if (!ab || !bb) return ab ? 1 : bb ? -1 : 0;
+    int c = compare_values(a->order.z, b->order.z);
+    if (!c) c = deferred_capture_tree_cmp(a, b);
+    if (!c) c = compare_values(a->spec.seq, b->spec.seq);
+    return c;
 }
 
 static int
 deferred_capture_cmp(const void *va, const void *vb)
 {
-    const deferred_capture *a = *(deferred_capture *const *)va;
-    const deferred_capture *b = *(deferred_capture *const *)vb;
-    const ns_box *ab = a->box, *bb = b->box;
-    if (!ab || !bb) return ab ? 1 : bb ? -1 : 0;
-    int za = deferred_capture_z(a), zb = deferred_capture_z(b);
-    if (za != zb) return za < zb ? -1 : 1;
-    int c = deferred_capture_tree_cmp(a, b);
-    if (c) return c;
-    return a->seq < b->seq ? -1 : a->seq > b->seq ? 1 : 0;
+    return deferred_capture_order_cmp(*(deferred_capture *const *)va,
+                                      *(deferred_capture *const *)vb);
 }
 
 static void
@@ -9717,20 +9839,19 @@ paint_defer_inline_layer(cairo_t *cr, const ns_box *b, NsPangoLayout *layout,
                          guint layer, const inline_layer_place *at,
                          const ns_inline_attr *owner)
 {
-    if (!g_paint_deferred_list)
-        g_paint_deferred_list =
-            g_ptr_array_new_with_free_func(deferred_capture_free);
-    deferred_capture *cap = g_new0(deferred_capture, 1);
-    cap->box = b;
-    cap->seq = g_paint_capture_seq++;
-    cap->layout = g_object_ref(layout);
-    cap->layer = layer;
-    cap->at = *at;
-    cap->dom = owner->dom;
-    cap->z = style_z_index(owner->style);
-    cap->isolates = ns_style_is_stacking_context(owner->style);
-    cairo_user_to_device(cr, &cap->dev_x, &cap->dev_y);
-    g_ptr_array_add(g_paint_deferred_list, cap);
+    double dev_x = 0, dev_y = 0;
+    cairo_user_to_device(cr, &dev_x, &dev_y);
+    paint_defer_capture((deferred_capture_spec){
+        .box = b,
+        .dev_x = dev_x,
+        .dev_y = dev_y,
+        .layout = g_object_ref(layout),
+        .layer = layer,
+        .at = *at,
+        .dom = owner->dom,
+        .inline_z = style_z_index(owner->style),
+        .isolates = ns_style_is_stacking_context(owner->style),
+    });
 }
 
 static void
@@ -9768,16 +9889,15 @@ static void
 paint_deferred_inline_layer(cairo_t *cr, const deferred_capture *cap,
                             const char *highlight)
 {
-    if (!cap->isolates) {
-        paint_inline_layer(cr, cap->box, cap->layout, cap->layer, &cap->at,
-                           highlight);
+    const deferred_capture_spec *s = &cap->spec;
+    if (!s->isolates) {
+        paint_inline_layer(cr, s->box, s->layout, s->layer, &s->at, highlight);
         return;
     }
     GPtrArray *saved_list = g_paint_deferred_list;
     g_paint_deferred_list = NULL;
     g_paint_defer_depth++;
-    paint_inline_layer(cr, cap->box, cap->layout, cap->layer, &cap->at,
-                       highlight);
+    paint_inline_layer(cr, s->box, s->layout, s->layer, &s->at, highlight);
     GPtrArray *mine = g_paint_deferred_list;
     g_paint_deferred_list = saved_list;
     g_paint_defer_depth--;
@@ -9790,21 +9910,22 @@ static void
 paint_deferred_capture(cairo_t *cr, const deferred_capture *cap,
                        const char *highlight)
 {
-    if (cap->layout) {
+    const deferred_capture_spec *s = &cap->spec;
+    if (s->layout) {
         paint_deferred_inline_layer(cr, cap, highlight);
         return;
     }
     const ns_box *saved = g_paint_adopted_box;
-    g_paint_adopted_box = cap->adopted ? cap->box : NULL;
-    paint_walk(cr, cap->box, highlight);
+    g_paint_adopted_box = s->adopted ? s->box : NULL;
+    paint_walk(cr, s->box, highlight);
     g_paint_adopted_box = saved;
 }
 
 static gboolean
 deferred_capture_isolates(const deferred_capture *cap)
 {
-    return cap->layout ? cap->isolates
-                       : ns_box_is_stacking_context(cap->box);
+    const deferred_capture_spec *s = &cap->spec;
+    return s->layout ? s->isolates : ns_box_is_stacking_context(s->box);
 }
 
 static void
@@ -9823,10 +9944,11 @@ layers_record(cairo_t *cr, const ns_box *box, int kind, double dx, double dy)
 static cairo_t *
 layers_target(cairo_t *cr, const deferred_capture *cap, double dx, double dy)
 {
-    int kind = GPOINTER_TO_INT(g_hash_table_lookup(g_layers.kinds, cap->box));
+    const ns_box *box = cap->spec.box;
+    int kind = GPOINTER_TO_INT(g_hash_table_lookup(g_layers.kinds, box));
     if (kind) {
         if (g_layers.mode == PAINT_LAYERS_PLAN)
-            layers_record(cr, cap->box, kind, dx, dy);
+            layers_record(cr, box, kind, dx, dy);
         g_layers.vp_seen++;
         return NULL;
     }
@@ -9841,6 +9963,33 @@ layers_target(cairo_t *cr, const deferred_capture *cap, double dx, double dy)
 }
 
 static void
+deferred_queue_sort(GPtrArray *list)
+{
+    qsort(list->pdata, list->len, sizeof(gpointer), deferred_capture_cmp);
+}
+
+static void
+deferred_queue_insert(GPtrArray *queue, guint from, GPtrArray *found)
+{
+    deferred_queue_sort(found);
+    guint tail_len = queue->len - from;
+    gpointer *tail = g_memdup2(queue->pdata + from,
+                               tail_len * sizeof(gpointer));
+    g_ptr_array_set_size(queue, queue->len + found->len);
+    gpointer *out = queue->pdata + from;
+    guint i = 0, j = 0;
+    while (i < tail_len && j < found->len) {
+        if (deferred_capture_order_cmp(found->pdata[j], tail[i]) < 0)
+            *out++ = found->pdata[j++];
+        else
+            *out++ = tail[i++];
+    }
+    while (i < tail_len) *out++ = tail[i++];
+    while (j < found->len) *out++ = found->pdata[j++];
+    g_free(tail);
+}
+
+static void
 paint_flush_deferred(cairo_t *cr, GPtrArray *list, const char *highlight)
 {
     gboolean layered = g_layers.mode != PAINT_LAYERS_OFF &&
@@ -9852,18 +10001,19 @@ paint_flush_deferred(cairo_t *cr, GPtrArray *list, const char *highlight)
         g_ptr_array_new_with_free_func((GDestroyNotify)g_ptr_array_unref);
     for (guint i = 0; i < list->len; i++)
         g_ptr_array_add(queue, g_ptr_array_index(list, i));
-    qsort(queue->pdata, queue->len, sizeof(gpointer), deferred_capture_cmp);
+    deferred_queue_sort(queue);
     const ns_box *saved_flush = g_paint_flush_box;
     for (guint i = 0; i < queue->len; i++) {
         const deferred_capture *cap = g_ptr_array_index(queue, i);
+        const deferred_capture_spec *s = &cap->spec;
         double cur_x = 0, cur_y = 0;
         cairo_user_to_device(cr, &cur_x, &cur_y);
-        double dx = cap->dev_x - cur_x;
-        double dy = cap->dev_y - cur_y;
+        double dx = s->dev_x - cur_x;
+        double dy = s->dev_y - cur_y;
         if (isnan(dx) || isnan(dy)) dx = dy = 0;
         cairo_t *target = layered ? layers_target(cr, cap, dx, dy) : cr;
         if (!target) continue;
-        if (layered) g_layers.owner = cap->box;
+        if (layered) g_layers.owner = s->box;
         cairo_save(target);
         if (target != cr) {
             cairo_matrix_t m;
@@ -9871,17 +10021,17 @@ paint_flush_deferred(cairo_t *cr, GPtrArray *list, const char *highlight)
             cairo_set_matrix(target, &m);
         }
         if (dx != 0 || dy != 0) cairo_translate(target, dx, dy);
-        g_paint_flush_box = cap->box;
-        if (g_dbg_paint_x >= 0 && cap->box->dom) {
+        g_paint_flush_box = s->box;
+        if (g_dbg_paint_x >= 0 && s->box->dom) {
             double gx0, gy0, gx1, gy1;
             cairo_clip_extents(cr, &gx0, &gy0, &gx1, &gy1);
             g_printerr("[flush-one] <%s#%s y=%.0f h=%.0f> d=%.0f,%.0f "
                        "clip=%.0f,%.0f..%.0f,%.0f\n",
-                       cap->box->dom->name ? cap->box->dom->name : "?",
-                       ns_element_get_attr(cap->box->dom, "id")
-                           ? ns_element_get_attr(cap->box->dom, "id")
+                       s->box->dom->name ? s->box->dom->name : "?",
+                       ns_element_get_attr(s->box->dom, "id")
+                           ? ns_element_get_attr(s->box->dom, "id")
                            : "",
-                       cap->box->y, cap->box->content_height,
+                       s->box->y, s->box->content_height,
                        dx, dy, gx0, gy0, gx1, gy1);
         }
         gboolean flat = !deferred_capture_isolates(cap);
@@ -9890,18 +10040,15 @@ paint_flush_deferred(cairo_t *cr, GPtrArray *list, const char *highlight)
             g_paint_deferred_list = NULL;
             g_paint_defer_depth++;
         }
-        if (cap->no_cull) g_paint_no_cull++;
+        if (s->no_cull) g_paint_no_cull++;
         paint_deferred_capture(target, cap, highlight);
-        if (cap->no_cull) g_paint_no_cull--;
+        if (s->no_cull) g_paint_no_cull--;
         if (flat) {
             GPtrArray *found = g_paint_deferred_list;
             g_paint_deferred_list = saved_list;
             g_paint_defer_depth--;
             if (found) {
-                for (guint k = 0; k < found->len; k++)
-                    g_ptr_array_add(queue, g_ptr_array_index(found, k));
-                qsort(queue->pdata + i + 1, queue->len - i - 1,
-                      sizeof(gpointer), deferred_capture_cmp);
+                deferred_queue_insert(queue, i + 1, found);
                 g_ptr_array_add(adopted, found);
             }
         }
@@ -11984,16 +12131,15 @@ paint_walk(cairo_t *cr, const ns_box *b, const char *highlight)
     }
     if (g_paint_defer_depth > 0 && b != g_paint_flush_box &&
         ns_box_is_upper_layer(b)) {
-        if (!g_paint_deferred_list)
-            g_paint_deferred_list =
-                g_ptr_array_new_with_free_func(deferred_capture_free);
-        deferred_capture *cap = g_new0(deferred_capture, 1);
-        cap->box = b;
-        cap->seq = g_paint_capture_seq++;
-        cap->adopted = b == g_paint_adopted_box;
-        cairo_user_to_device(cr, &cap->dev_x, &cap->dev_y);
-        cap->no_cull = g_paint_no_cull > 0;
-        g_ptr_array_add(g_paint_deferred_list, cap);
+        double dev_x = 0, dev_y = 0;
+        cairo_user_to_device(cr, &dev_x, &dev_y);
+        paint_defer_capture((deferred_capture_spec){
+            .box = b,
+            .dev_x = dev_x,
+            .dev_y = dev_y,
+            .adopted = b == g_paint_adopted_box,
+            .no_cull = g_paint_no_cull > 0,
+        });
         if (g_dbg_paint_x >= 0 && b->dom && b->dom->name)
             g_printerr("[paint-defer] <%s#%s> y=%.0f h=%.0f\n",
                        b->dom->name,
