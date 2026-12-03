@@ -672,6 +672,10 @@ on_image_fetched(GObject *src, GAsyncResult *result, gpointer user_data)
     pending->img->final_url = g_strdup(resp->final_url);
     g_free(pending->img->cors_allow_origin);
     pending->img->cors_allow_origin = g_strdup(resp->cors_allow_origin);
+    g_autofree char *acac =
+        ns_net_raw_header_values(resp->raw_headers, "Access-Control-Allow-Credentials");
+    pending->img->cors_allow_credentials =
+        acac && strcmp(g_strstrip(acac), "true") == 0;
     g_free(pending->img->next_hop_protocol);
     pending->img->next_hop_protocol = g_strdup(resp->next_hop_protocol);
     g_free(pending->img->timing_allow_origin);
