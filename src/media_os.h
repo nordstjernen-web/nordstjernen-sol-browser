@@ -9,6 +9,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define NS_OS_MAX_DIM 16384
+
 #ifdef __cplusplus
 extern "C" {
 #endif

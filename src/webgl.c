@@ -3494,6 +3494,11 @@ wgl_texImage2D(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *ar
         uint8_t *zero = NULL;
         if (!px) {
             zero = need ? g_try_malloc0(need) : NULL;
+            if (need && !zero) {
+                g->injected_error = GL_OUT_OF_MEMORY;
+                if (!JS_IsUndefined(hold)) JS_FreeValue(ctx, hold);
+                return JS_UNDEFINED;
+            }
             px = zero;
         } else if (wgl_flip_safe(g, w, h, format, type, need, len)) {
             flipped = wgl_flip_rows(px, w, h, ns_wgl_components(format));
@@ -4850,10 +4855,16 @@ wgl_texImage3D(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *ar
     }
     if (argc >= 10 && JS_IsObject(argv[9]))
         px = view_bytes(ctx, argv[9], &len, &hold);
-    if (!px && argc >= 10 && JS_IsObject(argv[9]) && d > 0) {
+    if (!px && argc >= 10 && JS_IsObject(argv[9]) && w > 0 && h > 0 && d > 0) {
+        int hd = 0;
+        if (__builtin_mul_overflow(h, d, &hd) ||
+            wgl_transfer_bytes(g, w, h, d, format, type, FALSE) > NS_WEBGL_MAX_ALLOC) {
+            g->injected_error = GL_OUT_OF_MEMORY;
+            return JS_UNDEFINED;
+        }
         gboolean threw = FALSE;
         uint8_t *rgba = wgl_tex_source_pixels(ctx, g, argv[9], format, type,
-                                              w, h * d, &threw);
+                                              w, hd, &threw);
         if (threw) return JS_EXCEPTION;
         if (rgba) {
             wgl_unpack_state saved;
@@ -4871,7 +4882,15 @@ wgl_texImage3D(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *ar
         return JS_UNDEFINED;
     }
     uint8_t *zero = NULL;
-    if (!px) { zero = need ? g_try_malloc0(need) : NULL; px = zero; }
+    if (!px) {
+        zero = need ? g_try_malloc0(need) : NULL;
+        if (need && !zero) {
+            g->injected_error = GL_OUT_OF_MEMORY;
+            if (!JS_IsUndefined(hold)) JS_FreeValue(ctx, hold);
+            return JS_UNDEFINED;
+        }
+        px = zero;
+    }
     glTexImage3D(target, level, internalformat, w, h, d, border, format, type, px);
     g_free(zero);
     if (!JS_IsUndefined(hold)) JS_FreeValue(ctx, hold);
@@ -4908,10 +4927,16 @@ wgl_texSubImage3D(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst 
     }
     if (argc >= 11 && JS_IsObject(argv[10]))
         px = view_bytes(ctx, argv[10], &len, &hold);
-    if (!px && argc >= 11 && JS_IsObject(argv[10]) && d > 0) {
+    if (!px && argc >= 11 && JS_IsObject(argv[10]) && w > 0 && h > 0 && d > 0) {
+        int hd = 0;
+        if (__builtin_mul_overflow(h, d, &hd) ||
+            wgl_transfer_bytes(g, w, h, d, format, type, FALSE) > NS_WEBGL_MAX_ALLOC) {
+            g->injected_error = GL_OUT_OF_MEMORY;
+            return JS_UNDEFINED;
+        }
         gboolean threw = FALSE;
         uint8_t *rgba = wgl_tex_source_pixels(ctx, g, argv[10], format, type,
-                                              w, h * d, &threw);
+                                              w, hd, &threw);
         if (threw) return JS_EXCEPTION;
         if (rgba) {
             wgl_unpack_state saved;

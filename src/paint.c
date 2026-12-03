@@ -9766,11 +9766,12 @@ static void
 paint_defer_capture(deferred_capture_spec spec)
 {
     spec.seq = g_paint_capture_seq++;
-    deferred_capture *cap = g_new(deferred_capture, 1);
-    memcpy(cap, &(deferred_capture){
+    const deferred_capture filled = {
         .spec = spec,
         .order = deferred_capture_order_of(&spec),
-    }, sizeof *cap);
+    };
+    deferred_capture *cap = g_new(deferred_capture, 1);
+    memcpy(cap, &filled, sizeof *cap);
     if (!g_paint_deferred_list)
         g_paint_deferred_list =
             g_ptr_array_new_with_free_func(deferred_capture_free);

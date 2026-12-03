@@ -3,6 +3,30 @@ Changelog:
 
 1.0.54-dev:
 ======
+* macOS: a renderer's Seatbelt profile now lets it write only the cookies
+  folder of the profile directory, not the whole of it, so a compromised
+  renderer can no longer edit nordstjernen.conf to turn remote control on.
+  It also loses write access to Downloads and the runtime directory, and
+  may not read the state directory where remote-control.json lives. If
+  macOS rejects the profile, the process now exits instead of running
+  unconfined, as Linux does when Landlock is missing.
+* Android: the browser opens only http and https URLs handed to it by
+  another app; any other scheme opens the start page. File URLs are
+  switched off in the Android engine, so neither a page nor a typed
+  address can open one.
+* WebGL 2: texImage3D and texSubImage3D from an image, canvas or video
+  check that height × depth fits and the upload stays under the
+  allocation cap before converting pixels, and report OUT_OF_MEMORY
+  instead of overflowing. texImage2D and texImage3D with no data report
+  OUT_OF_MEMORY when the zeroed buffer cannot be allocated, rather than
+  defining the texture with undefined contents.
+* Video and audio decoding through the operating system: on Android, a
+  decoded frame whose offset, size or crop rectangle falls outside the
+  codec's output buffer is dropped instead of copied, and on Windows the
+  visible size of a hardware frame is checked against the texture it is
+  read from. A Windows AAC stream that changes channel count or sample
+  rate mid-packet no longer mixes the two layouts into one buffer, which
+  played uninitialized memory as noise.
 * Build: SDL3 (3.2 or newer) is now required on desktop. A machine without
   it used to get only a warning and a browser that played every video and
   page silently, which is easy to miss: a YouTube video then had no sound.
