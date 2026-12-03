@@ -3,6 +3,9 @@ Changelog:
 
 1.0.54:
 ======
+* CSS: `::before` and `::after` with `content: url(...)` draw the image,
+  inline with the text around it. Before, nothing was drawn (the Google
+  Docs logo, and icons that sites put in front of links).
 * CSS: `content: url(...)` on an element replaces the element with that
   image, as it does in other browsers. Icon sprites placed this way, such
   as the toolbar icons in Google Docs, were not drawn at all.

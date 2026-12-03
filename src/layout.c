@@ -4212,6 +4212,24 @@ append_pseudo_inline_box(collector_ctx *ctx, const ns_style *ps,
     ctx->rise = outer_rise;
 }
 
+static char *style_content_image_url(const ns_style *s);
+static ns_box *build_image_box_for(const ns_node *img, char *url,
+                                   double density);
+
+static gboolean
+append_pseudo_image(collector_ctx *ctx, const ns_style *ps,
+                    const ns_node *host)
+{
+    char *url = ctx->atomics ? style_content_image_url(ps) : NULL;
+    if (!url) return FALSE;
+    ns_box *image = build_image_box_for(host, url, 1.0);
+    image->style = ps;
+    ns_atomic_raw rec = { .start = ctx->out->len, .box = image };
+    g_string_append(ctx->out, "\xef\xbf\xbc");
+    g_array_append_val(ctx->atomics, rec);
+    return TRUE;
+}
+
 static void
 append_pseudo_inline(collector_ctx *ctx, const ns_style *ps,
                      const ns_node *host)
@@ -4223,6 +4241,7 @@ append_pseudo_inline(collector_ctx *ctx, const ns_style *ps,
             append_abs_placeholder(ctx, ps);
         return;
     }
+    if (append_pseudo_image(ctx, ps, host)) return;
     if (ctx->atomics && ns_display_is_atomic_inline(ns_css_display_of(ps))) {
         char *txt = resolve_pseudo_content(
             ps->values[NS_CSS_CONTENT]->u.keyword, host, ps);
@@ -6544,9 +6563,6 @@ style_content_image_url(const ns_style *s)
     return NULL;
 }
 
-static ns_box *build_image_box_for(const ns_node *img, char *url,
-                                   double density);
-
 static ns_box *
 build_image_box(const ns_node *n)
 {
@@ -6732,6 +6748,19 @@ build_pseudo_inline_for(const ns_style *ps, const ns_node *host,
                         const ns_style *host_style)
 {
     if (!pseudo_generates_box(ps)) return NULL;
+    char *image_url = style_content_image_url(ps);
+    if (image_url) {
+        ns_box *image = build_image_box_for(host, image_url, 1.0);
+        image->style = ps;
+        ns_box *run = box_new_inline();
+        run->style = ps;
+        run->text = g_strdup("\xef\xbf\xbc");
+        run->inline_atomics = g_array_new(FALSE, FALSE, sizeof(ns_inline_atomic));
+        ns_inline_atomic ia = { .byte_off = 0, .box = image };
+        image->parent = run;
+        g_array_append_val(run->inline_atomics, ia);
+        return run;
+    }
     const ns_css_value *cv = ps->values[NS_CSS_CONTENT];
     gboolean inline_atomic = ns_display_is_atomic_inline(ns_css_display_of(ps));
     char *resolved = resolve_pseudo_content(cv->u.keyword, host, ps);
