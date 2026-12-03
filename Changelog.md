@@ -3,6 +3,26 @@ Changelog:
 
 1.0.54-dev:
 ======
+* WebAssembly: a shared memory that a module defines itself now lives
+  on its own, so a SharedArrayBuffer or a worker's Memory that outlives
+  the instance no longer points into freed memory. Shared memory, from a
+  module or from new WebAssembly.Memory({ shared: true }), now needs a
+  cross-origin isolated page.
+* SVG animation: a node that is freed is removed from the animation
+  timeline at once, which fixes a use after free. An unclosed url( at the
+  end of a style value and an @counter-style whose extends form a loop no
+  longer overflow or hang.
+* Sandboxed iframes: navigating the top page is checked in the engine
+  against the frame that made the call, so it cannot be reached through
+  event.source.location, a same-origin top.location, or a page that
+  replaces navigator.userActivation.
+* Networking: only a real loopback host counts as trustworthy for
+  cross-origin isolation (http://127.0.0.1.example no longer does). A
+  CORS preflight for a request with credentials is sent without them and
+  must name the origin and allow credentials, with no wildcards.
+  Cross-Origin-Resource-Policy is applied to responses served from the
+  cache. Compression dictionaries are kept per top-level site and are
+  not used in private mode or with the cache off.
 * macOS: a renderer's Seatbelt profile now lets it write only the cookies
   folder of the profile directory, not the whole of it, so a compromised
   renderer can no longer edit nordstjernen.conf to turn remote control on.
