@@ -68,7 +68,7 @@ typedef struct ns_write_ctx {
     guint64     budget;
     guint64     next_recheck;
     gboolean    exceeded;
-    const struct ns_net_stream *stream;
+    struct ns_net_stream *stream;
     const struct ns_header_ctx *stream_headers;
     const char *stream_url;
     ns_content_decoder *decoder;
@@ -2741,26 +2741,44 @@ ns_net_response_budget(void)
 }
 
 struct ns_net_stream {
+    grefcount       refs;
+    gint            closed;
     ns_net_chunk_fn fn;
     gpointer        user_data;
     GMainContext   *main_ctx;
     gboolean        discard_body;
 };
 
+static struct ns_net_stream *
+ns_net_stream_ref(struct ns_net_stream *s)
+{
+    if (s) g_ref_count_inc(&s->refs);
+    return s;
+}
+
+static void
+ns_net_stream_unref(struct ns_net_stream *s)
+{
+    if (!s || !g_ref_count_dec(&s->refs)) return;
+    g_main_context_unref(s->main_ctx);
+    g_free(s);
+}
+
 typedef struct {
-    const struct ns_net_stream *stream;
+    struct ns_net_stream *stream;
     char   *url;
     long    status;
     char   *raw_headers;
     GBytes *data;
 } ns_net_stream_chunk;
 
-static __thread const struct ns_net_stream *g_hop_stream;
+static __thread struct ns_net_stream *g_hop_stream;
 
 static gboolean
 ns_net_stream_chunk_dispatch(gpointer user_data)
 {
     ns_net_stream_chunk *c = user_data;
+    if (g_atomic_int_get(&c->stream->closed)) return G_SOURCE_REMOVE;
     gsize len = 0;
     const guint8 *data = g_bytes_get_data(c->data, &len);
     c->stream->fn(c->stream->user_data, c->url, c->status, c->raw_headers,
@@ -2772,6 +2790,7 @@ static void
 ns_net_stream_chunk_free(gpointer user_data)
 {
     ns_net_stream_chunk *c = user_data;
+    ns_net_stream_unref(c->stream);
     g_free(c->url);
     g_free(c->raw_headers);
     g_bytes_unref(c->data);
@@ -2784,8 +2803,9 @@ ns_net_stream_emit(const ns_write_ctx *ctx, const guint8 *data, gsize len)
     const struct ns_header_ctx *hc = ctx->stream_headers;
     long status = hc ? hc->status : 0;
     if (status < 200 || status >= 300) return;
+    if (g_atomic_int_get(&ctx->stream->closed)) return;
     ns_net_stream_chunk *c = g_new0(ns_net_stream_chunk, 1);
-    c->stream = ctx->stream;
+    c->stream = ns_net_stream_ref(ctx->stream);
     c->url = g_strdup(ctx->stream_url ? ctx->stream_url : "");
     c->status = status;
     c->raw_headers = g_strdup(hc->raw ? hc->raw->str : "");
@@ -7742,6 +7762,29 @@ ns_cors_preflight_remember(const char *key, const char *max_age)
 }
 
 static gboolean
+ns_cors_redirect_allowed(const ns_response *resp, const char *base_url,
+                         const char *top_url, GPtrArray *headers)
+{
+    gboolean opaque = ns_fetch_origin_is_opaque(headers);
+    if (!opaque && top_url && *top_url && ns_url_same_origin(top_url, base_url))
+        return TRUE;
+    if (!resp || !resp->cors_allow_origin) return FALSE;
+    g_autofree char *acao = g_strstrip(g_strdup(resp->cors_allow_origin));
+    if (!*acao) return FALSE;
+    gboolean credentialed = !ns_fetch_omits_credentials(headers);
+    if (strcmp(acao, "*") == 0)
+        return !credentialed;
+    g_autofree char *origin = opaque ? g_strdup("null")
+                                     : (top_url ? ns_url_origin_from(top_url) : NULL);
+    if (!origin || g_strcmp0(acao, origin) != 0)
+        return FALSE;
+    if (!credentialed) return TRUE;
+    g_autofree char *acac =
+        ns_net_raw_header_values(resp->raw_headers, "Access-Control-Allow-Credentials");
+    return acac && strcmp(g_strstrip(acac), "true") == 0;
+}
+
+static gboolean
 ns_fetch_wants_cors(GPtrArray *extra_headers)
 {
     for (guint i = 0; extra_headers && i < extra_headers->len; i++) {
@@ -7921,11 +7964,22 @@ ns_fetch_sync(const char *url, const char *top_url, const char *method,
             resp->final_url = next;
             break;
         }
+        if (ns_fetch_wants_cors(extra_headers) &&
+            !ns_cors_redirect_allowed(resp, base, cur_top, hop_headers)) {
+            g_free(resp->error);
+            resp->error = g_strdup("CORS redirect blocked");
+            g_free(next);
+            break;
+        }
         if (hop_headers) {
             char *from_origin = ns_url_origin_from(base);
             char *to_origin = ns_url_origin_from(next);
-            if (g_strcmp0(from_origin, to_origin) != 0)
+            if (g_strcmp0(from_origin, to_origin) != 0) {
                 ns_headers_strip_sensitive(hop_headers);
+                if (ns_fetch_wants_cors(extra_headers) &&
+                    !ns_fetch_origin_is_opaque(hop_headers))
+                    g_ptr_array_add(hop_headers, (gpointer)"X-ND-Opaque-Origin: 1");
+            }
             g_free(from_origin);
             g_free(to_origin);
         }
@@ -8026,8 +8080,8 @@ ns_fetch_ctx_free(gpointer data)
     if (ctx->extra_headers) g_ptr_array_free(ctx->extra_headers, TRUE);
     g_free(ctx->coalesce_key);
     if (ctx->stream) {
-        g_main_context_unref(ctx->stream->main_ctx);
-        g_free(ctx->stream);
+        g_atomic_int_set(&ctx->stream->closed, 1);
+        ns_net_stream_unref(ctx->stream);
     }
     g_free(ctx);
 }
@@ -8649,6 +8703,7 @@ ns_net_request_async_streaming_full(const char         *url,
 
     if (on_chunk) {
         ctx->stream = g_new0(struct ns_net_stream, 1);
+        g_ref_count_init(&ctx->stream->refs);
         ctx->stream->fn = on_chunk;
         ctx->stream->user_data = chunk_data;
         ctx->stream->main_ctx = g_main_context_ref_thread_default();

@@ -10689,6 +10689,7 @@ typedef struct ns_js_fetch_state {
     gboolean       streamed;
     gboolean       stream_done;
     gboolean       stream_refused;
+    gboolean       in_chunk;
     JSValue        stream_ctrl;
     gsize          stream_sent;
     GByteArray    *stream_pending;
@@ -11317,6 +11318,7 @@ ns_fetch_on_chunk(gpointer user_data, const char *hop_url, long status,
     if (ns_js_page_tasks_held(st->js)) return;
     ns_budget_guard bg = {0};
     ns_js_budget_push(st->js, &bg);
+    st->in_chunk = TRUE;
     if (!st->streamed &&
         !ns_fetch_stream_resolve(st, hop_url, status, raw_headers)) {
         st->stream_refused = TRUE;
@@ -11324,7 +11326,8 @@ ns_fetch_on_chunk(gpointer user_data, const char *hop_url, long status,
     } else {
         ns_fetch_stream_flush_pending(st);
     }
-    ns_drain_mutations(st->js);
+    st->in_chunk = FALSE;
+    if (st->js) ns_drain_mutations(st->js);
     ns_js_budget_pop(st->js, &bg);
 }
 
@@ -11450,8 +11453,11 @@ static gboolean
 ns_on_js_fetch_deliver_idle(gpointer user_data)
 {
     ns_js_fetch_delivery *d = user_data;
-    if (d->st && d->st->js && ns_js_page_tasks_held(d->st->js)) {
-        ns_js_attach_timeout(d->st->js, 4, ns_on_js_fetch_deliver_idle, d);
+    if (d->st && (d->st->in_chunk || (d->st->js && ns_js_page_tasks_held(d->st->js)))) {
+        if (d->st->js)
+            ns_js_attach_timeout(d->st->js, 4, ns_on_js_fetch_deliver_idle, d);
+        else
+            g_timeout_add(4, ns_on_js_fetch_deliver_idle, d);
         return G_SOURCE_REMOVE;
     }
     ns_on_js_fetch_deliver(d->st, d->resp, d->err);
@@ -11466,12 +11472,15 @@ ns_on_js_fetch_done(GObject *src, GAsyncResult *result, gpointer user_data)
     ns_js_fetch_state *st = user_data;
     GError *err = NULL;
     ns_response *resp = ns_net_fetch_finish(result, &err);
-    if (st->js && ns_js_page_tasks_held(st->js)) {
+    if (st->in_chunk || (st->js && ns_js_page_tasks_held(st->js))) {
         ns_js_fetch_delivery *d = g_new0(ns_js_fetch_delivery, 1);
         d->st = st;
         d->resp = resp;
         d->err = err;
-        ns_js_attach_idle(st->js, ns_on_js_fetch_deliver_idle, d);
+        if (st->js)
+            ns_js_attach_idle(st->js, ns_on_js_fetch_deliver_idle, d);
+        else
+            g_idle_add(ns_on_js_fetch_deliver_idle, d);
         return;
     }
     ns_on_js_fetch_deliver(st, resp, err);
@@ -54305,7 +54314,9 @@ ns_js_caller_document_url(ns_js *js, JSContext *ctx)
 
 gboolean
 ns_js_resource_origin_clean(ns_js *js, JSContext *ctx, const char *url,
-                            const char *cors_allow_origin)
+                            const char *cors_allow_origin,
+                            gboolean cors_allow_credentials,
+                            gboolean credentials_sent)
 {
     if (!js || !url) return FALSE;
     if (g_str_has_prefix(url, "data:")) return TRUE;
@@ -54314,8 +54325,15 @@ ns_js_resource_origin_clean(ns_js *js, JSContext *ctx, const char *url,
         return ns_net_blob_url_visible_to(url, doc_url);
     gboolean opaque = ns_js_realm_origin_is_opaque(js, ctx);
     if (!opaque && ns_js_urls_same_origin(url, doc_url)) return TRUE;
-    return cors_allow_origin &&
-           cors_allows(opaque, doc_url, url, cors_allow_origin);
+    if (!cors_allow_origin ||
+        !cors_allows(opaque, doc_url, url, cors_allow_origin))
+        return FALSE;
+    if (credentials_sent) {
+        g_autofree char *origin = g_strstrip(g_strdup(cors_allow_origin));
+        if (strcmp(origin, "*") == 0) return FALSE;
+        if (!cors_allow_credentials) return FALSE;
+    }
+    return TRUE;
 }
 
 double
@@ -71457,6 +71475,16 @@ ns_js_free(ns_js *js)
             ns_js_fetch_state *st = g_ptr_array_index(js->pending_fetches, i);
             JS_FreeValue(js->ctx, st->resolve);
             JS_FreeValue(js->ctx, st->reject);
+            JS_FreeValue(js->ctx, st->signal);
+            JS_FreeValue(js->ctx, st->abort_handler);
+            JS_FreeValue(js->ctx, st->promise);
+            JS_FreeValue(js->ctx, st->stream_ctrl);
+            st->resolve = JS_UNDEFINED;
+            st->reject = JS_UNDEFINED;
+            st->signal = JS_UNDEFINED;
+            st->abort_handler = JS_UNDEFINED;
+            st->promise = JS_UNDEFINED;
+            st->stream_ctrl = JS_UNDEFINED;
             st->ctx = NULL;
             st->js  = NULL;
         }
