@@ -70,6 +70,8 @@ typedef struct ns_doc_lifecycle {
     char    *origin;
     int      phase;
     gint64   start_us;
+    GPtrArray *frame_images;
+    gint64   images_deadline_us;
 } ns_doc_lifecycle;
 
 struct ns_js {

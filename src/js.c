@@ -376,6 +376,14 @@ static void ns_text_selection_set_state(JSContext *ctx,
                                         const char *direction);
 static void ns_js_process_pending_iframes(ns_js *js);
 static void ns_js_lifecycle_clear(ns_js *js);
+static void ns_js_lifecycle_cancel_frames_in(ns_js *js, const ns_node *root);
+struct ns_script_task;
+static const struct ns_script_task *
+ns_js_lifecycle_task_for(const ns_js *js, const ns_node *script);
+static gboolean ns_js_lifecycle_has_frame(const ns_js *js, const ns_node *frame);
+static void ns_js_lifecycle_start(ns_js *js, ns_node *doc, ns_node *frame,
+                                  GArray *tasks, const char *origin,
+                                  gint64 start_us);
 static void ns_js_schedule_iframe_src_change(ns_js *js, ns_node *iframe);
 static void ns_js_lazy_frame_loading_changed(ns_js *js, ns_node *iframe);
 static GBytes *ns_js_blob_url_lookup(ns_js *js, const char *url, char **out_type);
@@ -38700,6 +38708,7 @@ static void
 ns_js_purge_subtree_rafs(ns_js *js, ns_node *root)
 {
     if (!js) return;
+    ns_js_lifecycle_cancel_frames_in(js, root);
     for (ns_node *n = root; n; n = ns_node_next_in_subtree(n, root, TRUE)) {
         if (!ns_node_is_tag(n, NS_TAG_IFRAME)) continue;
         ns_js_purge_frame_rafs(js, n);
@@ -53001,7 +53010,7 @@ ns_node_owner_iframe(const ns_node *n)
 static gboolean
 ns_iframe_follow_href(JSContext *ctx, const ns_node *el, const char *href)
 {
-    const ns_node *iframe = ns_node_owner_iframe(el);
+    const ns_node *iframe = ns_js_node_frame(el);
     if (!iframe || !iframe->js_wrapper || !href || !*href) return FALSE;
     JSValue iw = JS_MKPTR(JS_TAG_OBJECT, iframe->js_wrapper);
     JSValue win = JS_GetPropertyStr(ctx, iw, "__ndRealmWindow");
@@ -69817,12 +69826,26 @@ ns_js_frame_in_list(GPtrArray *list, const ns_node *frame)
 }
 
 static void
+ns_js_erase_document_listeners(ns_js *js, const ns_node *doc)
+{
+    if (!js->listeners) return;
+    for (guint i = 0; i < js->listeners->len; i++) {
+        ns_listener *l = g_ptr_array_index(js->listeners, i);
+        if (!ns_listener_is_tombstoned(l) && l->target == doc)
+            ns_listener_tombstone(js->ctx, l);
+    }
+    ns_listeners_sweep(js);
+}
+
+static void
 ns_realmdoc_abort_frame_navigation(ns_js *js, ns_node *host)
 {
     gboolean pending = ns_element_get_attr(host, "data-nd-frame-nav-pending") ||
                        ns_js_frame_in_list(js->pending_iframe_loads, host) ||
-                       ns_js_frame_in_list(js->deferred_iframe_loads, host);
+                       ns_js_frame_in_list(js->deferred_iframe_loads, host) ||
+                       ns_js_lifecycle_has_frame(js, host);
     if (!pending) return;
+    ns_js_lifecycle_cancel_frames_in(js, host);
     if (js->deferred_iframe_loads)
         g_ptr_array_remove(js->deferred_iframe_loads, host);
     ns_element_set_attr(host, "data-nd-frame-nav-aborted", "1");
@@ -69852,6 +69875,7 @@ ns_realmdoc_open(JSContext *ctx, JSValueConst this_val,
              ns_node_is_tag(host, NS_TAG_FRAME))) {
             ns_element_set_attr(host, "data-nd-doc-written", "1");
             ns_realmdoc_abort_frame_navigation(js, host);
+            ns_js_erase_document_listeners(js, doc);
         }
         js->mutated = TRUE;
     }
@@ -73998,8 +74022,16 @@ typedef enum ns_script_schedule {
 
 typedef struct ns_script_task {
     ns_node *node;
+    ns_node *preparation_doc;
     ns_script_schedule schedule;
 } ns_script_task;
+
+static gboolean
+ns_script_task_moved_document(const ns_script_task *task)
+{
+    const ns_node *doc = ns_node_owner_doc(task->node);
+    return doc && doc != task->preparation_doc;
+}
 
 static gboolean
 javascript_mime_essence_match(const char *s, gsize len)
@@ -74148,6 +74180,7 @@ ns_js_collect_script_tasks_rec(ns_node *n, GArray *tasks, int depth)
         }
         ns_script_task task = {
             .node = n,
+            .preparation_doc = ns_node_owner_doc(n),
             .schedule = ns_script_schedule_for(n),
         };
         g_array_append_val(tasks, task);
@@ -74795,6 +74828,10 @@ ns_js_run_next_script_schedule(ns_js *js, GArray *tasks,
         if (task->schedule != schedule ||
             ns_element_get_attr(task->node, NS_SCRIPT_ALREADY_STARTED))
             continue;
+        if (ns_script_task_moved_document(task)) {
+            ns_element_set_attr(task->node, NS_SCRIPT_ALREADY_STARTED, "1");
+            continue;
+        }
         ns_js_run_script_element(js, task->node, origin);
         ns_ce_upgrade_subtree_all(js, js->current_doc);
         return TRUE;
@@ -75506,6 +75543,13 @@ ns_js_run_inserted_scripts(ns_js *js, ns_node *root)
     gboolean have_external = FALSE;
     for (guint i = 0; i < tasks->len; i++) {
         ns_script_task *t = &g_array_index(tasks, ns_script_task, i);
+        const ns_script_task *parser_task =
+            ns_js_lifecycle_task_for(js, t->node);
+        if (parser_task) {
+            if (ns_script_task_moved_document(parser_task))
+                ns_element_set_attr(t->node, NS_SCRIPT_ALREADY_STARTED, "1");
+            continue;
+        }
         gboolean parser_paused =
             (js->parser_hold || js->frame_parser_depth > 0) &&
             js->eval_depth == 0 && js->callback_depth == 0 &&
@@ -76409,6 +76453,7 @@ ns_js_unpin_subtree(ns_js *js, ns_node *root)
 static void
 ns_js_iframe_stop_activity(ns_js *js, ns_node *iframe)
 {
+    ns_js_lifecycle_cancel_frames_in(js, iframe);
     ns_js_purge_frame_rafs(js, iframe);
     ns_js_purge_frame_timers(js, iframe);
 }
@@ -76463,10 +76508,10 @@ ns_js_tree_has_inline_handlers(const ns_node *n, int depth)
     return FALSE;
 }
 
-static void
-ns_js_run_iframe_scripts(ns_js *js, ns_node *content_root,
-                         const char *origin, JSValue iframe_doc,
-                         unsigned sandbox, ns_node *iframe)
+static GArray *
+ns_js_start_iframe_scripts(ns_js *js, ns_node *content_root,
+                           const char *origin, JSValue iframe_doc,
+                           unsigned sandbox, ns_node *iframe)
 {
     GArray *tasks = g_array_new(FALSE, FALSE, sizeof(ns_script_task));
     ns_js_collect_script_tasks(content_root, tasks);
@@ -76515,10 +76560,9 @@ ns_js_run_iframe_scripts(ns_js *js, ns_node *content_root,
         js->frame_parser_depth++;
         ns_js_register_import_maps(js, content_root);
         ns_js_run_parser_blocking_scripts(js, tasks, origin);
-        ns_js_set_doc_ready_state(js, js->current_doc, 1);
-        ns_js_run_script_schedule(js, tasks, NS_SCRIPT_DEFERRED, origin);
-        ns_js_run_script_schedule(js, tasks, NS_SCRIPT_ASYNC, origin);
         js->frame_parser_depth--;
+    } else {
+        g_array_set_size(tasks, 0);
     }
 
     if (fctx) {
@@ -76526,7 +76570,7 @@ ns_js_run_iframe_scripts(ns_js *js, ns_node *content_root,
         JS_FreeValue(fctx, floc);
         JS_FreeValue(fctx, fhist);
     }
-    g_array_free(tasks, TRUE);
+    return tasks;
 }
 
 static GPtrArray *
@@ -76638,12 +76682,11 @@ ns_js_frame_images_settled(ns_js *js, GPtrArray *imgs)
     return TRUE;
 }
 
-static void
-ns_js_wait_for_frame_images(ns_js *js, ns_node *content_root)
+static GPtrArray *
+ns_js_start_frame_images(ns_js *js, ns_node *doc)
 {
-    if (!js || !content_root || js->halted) return;
-    g_autoptr(GPtrArray) imgs = g_ptr_array_new();
-    ns_js_collect_frame_images(content_root, imgs, 0);
+    GPtrArray *imgs = g_ptr_array_new();
+    ns_js_collect_frame_images(doc, imgs, 0);
     for (guint i = 0; i < imgs->len; i++) {
         ns_node *img = imgs->pdata[i];
         const char *src = ns_element_get_attr(img, "src");
@@ -76652,17 +76695,7 @@ ns_js_wait_for_frame_images(ns_js *js, ns_node *content_root)
             continue;
         ns_js_start_image_load(js, img, src);
     }
-    gint64 deadline = g_get_monotonic_time() + 2 * G_USEC_PER_SEC;
-    gboolean saved = js->in_pump;
-    js->in_pump = TRUE;
-    gint64 pump_start_us = g_get_monotonic_time();
-    while (!js->halted && !ns_js_frame_images_settled(js, imgs) &&
-           g_get_monotonic_time() < deadline) {
-        if (!g_main_context_iteration(NULL, FALSE))
-            g_usleep(1000);
-    }
-    ns_js_credit_pumped_time(js, pump_start_us);
-    js->in_pump = saved;
+    return imgs;
 }
 
 static ns_csp *
@@ -76710,12 +76743,22 @@ ns_js_tree_has_unstarted_script(ns_node *root)
     return found;
 }
 
+static const char *
+ns_js_frame_written_origin(const ns_js *js, const ns_node *iframe)
+{
+    const char *url = js->frame_urls
+        ? g_hash_table_lookup(js->frame_urls, iframe) : NULL;
+    if (url && *url) return url;
+    return js->current_url && *js->current_url ? js->current_url : "inline";
+}
+
 static void
 ns_js_load_iframe_in_embedder(ns_js *js, ns_node *iframe)
 {
     if (iframe) ns_element_remove_attr(iframe, "data-nd-frame-nav-pending");
     if (!js || !iframe || js->halted || !js->current_doc) return;
     if (!ns_js_node_in_page(js, iframe)) return;
+    ns_js_lifecycle_cancel_frames_in(js, iframe);
 
     gboolean adopt_written = FALSE;
     gboolean nav_aborted =
@@ -76732,7 +76775,13 @@ ns_js_load_iframe_in_embedder(ns_js *js, ns_node *iframe)
             if (!ns_js_tree_has_unstarted_script(written)) {
                 ns_element_set_attr(iframe, "data-nd-frame-loaded", "1");
                 ns_css_mark_attr_dirty(iframe, "data-nd-frame-loaded", NULL);
-                ns_js_dispatch_resource_event(js, iframe, "load");
+                if (written)
+                    ns_js_lifecycle_start(js, written, iframe,
+                        g_array_new(FALSE, FALSE, sizeof(ns_script_task)),
+                        ns_js_frame_written_origin(js, iframe),
+                        g_get_monotonic_time());
+                else
+                    ns_js_dispatch_resource_event(js, iframe, "load");
                 return;
             }
             adopt_written = TRUE;
@@ -77042,6 +77091,8 @@ ns_js_load_iframe_in_embedder(ns_js *js, ns_node *iframe)
     }
 
     gboolean blank_frame = FALSE;
+    gboolean lifecycle_started = FALSE;
+    GArray *frame_tasks = NULL;
     if (!content_doc && !decoded &&
         ns_node_is_navigable_frame(iframe)) {
         content_root = ns_iframe_ensure_content_root(iframe);
@@ -77162,20 +77213,27 @@ ns_js_load_iframe_in_embedder(ns_js *js, ns_node *iframe)
                 g_free(line);
             }
         } else if (JS_IsObject(realm_doc)) {
-            ns_js_run_iframe_scripts(js, content_root, iorigin, realm_doc,
-                                     sandbox, iframe);
+            frame_tasks = ns_js_start_iframe_scripts(js, content_root, iorigin,
+                                                     realm_doc, sandbox, iframe);
         } else {
             ns_js_mark_scripts_already_started(content_root);
         }
-        if (content_doc) {
+        if (!frame_tasks)
+            frame_tasks = g_array_new(FALSE, FALSE, sizeof(ns_script_task));
+        ns_js_schedule_static_iframes(js, content_root);
+        if (blank_frame && !adopt_written) {
             ns_js_set_doc_ready_state(js, content_doc, 1);
             ns_js_dispatch_event(js, content_doc, "readystatechange", NULL);
             ns_js_dispatch_event(js, content_doc, "DOMContentLoaded", NULL);
-            ns_js_wait_for_frame_images(js, content_root);
             ns_js_set_doc_ready_state(js, content_doc, 2);
             ns_js_dispatch_event(js, content_doc, "readystatechange", NULL);
             ns_js_dispatch_event(js, content_doc, "load", NULL);
             ns_js_fire_page_transition(js, "pageshow", FALSE);
+            g_array_free(frame_tasks, TRUE);
+        } else {
+            ns_js_lifecycle_start(js, content_doc, iframe, frame_tasks,
+                                  iorigin, g_get_monotonic_time());
+            lifecycle_started = TRUE;
         }
         js->iframe_load_depth--;
         js->raf_frame_ctx = prev_frame_ctx;
@@ -77192,7 +77250,8 @@ ns_js_load_iframe_in_embedder(ns_js *js, ns_node *iframe)
     if (content_root)
         ns_js_schedule_static_iframes(js, content_root);
     ns_js_schedule_pending_script_drain(js);
-    if (!ns_element_get_attr(iframe, "data-nd-frame-nav-pending"))
+    if (!lifecycle_started &&
+        !ns_element_get_attr(iframe, "data-nd-frame-nav-pending"))
         ns_js_dispatch_resource_event(js, iframe, "load");
 
     if (resp) ns_response_free(resp);
@@ -77262,7 +77321,8 @@ ns_doc_lifecycle_free(gpointer data)
 {
     ns_doc_lifecycle *lc = data;
     if (!lc) return;
-    if (lc->tasks) g_array_free(lc->tasks, TRUE);
+    if (lc->tasks) g_array_unref(lc->tasks);
+    if (lc->frame_images) g_ptr_array_free(lc->frame_images, TRUE);
     g_free(lc->origin);
     g_free(lc);
 }
@@ -77293,6 +77353,64 @@ ns_js_lifecycle_finish(ns_js *js, guint64 id)
 {
     ns_doc_lifecycle *lc = ns_js_lifecycle_by_id(js, id);
     if (lc) g_ptr_array_remove(js->lifecycles, lc);
+}
+
+static void
+ns_js_lifecycle_cancel_frames_in(ns_js *js, const ns_node *root)
+{
+    if (!js || !js->lifecycles || !root) return;
+    guint i = 0;
+    while (i < js->lifecycles->len) {
+        ns_doc_lifecycle *lc = g_ptr_array_index(js->lifecycles, i);
+        if (lc->frame && (lc->frame == root ||
+                          ns_js_node_in_tree(lc->frame, root)))
+            g_ptr_array_remove_index(js->lifecycles, i);
+        else
+            i++;
+    }
+}
+
+static const ns_script_task *
+ns_js_lifecycle_task_for(const ns_js *js, const ns_node *script)
+{
+    for (guint i = 0; js->lifecycles && i < js->lifecycles->len; i++) {
+        const ns_doc_lifecycle *lc = g_ptr_array_index(js->lifecycles, i);
+        for (guint j = 0; lc->tasks && j < lc->tasks->len; j++) {
+            const ns_script_task *t =
+                &g_array_index(lc->tasks, ns_script_task, j);
+            if (t->node == script) return t;
+        }
+    }
+    return NULL;
+}
+
+static gboolean
+ns_js_lifecycle_has_frame(const ns_js *js, const ns_node *frame)
+{
+    for (guint i = 0; js->lifecycles && i < js->lifecycles->len; i++)
+        if (((ns_doc_lifecycle *)g_ptr_array_index(js->lifecycles, i))->frame ==
+            frame)
+            return TRUE;
+    return FALSE;
+}
+
+static gboolean
+ns_js_lifecycle_has_frames(const ns_js *js)
+{
+    for (guint i = 0; js->lifecycles && i < js->lifecycles->len; i++)
+        if (((ns_doc_lifecycle *)g_ptr_array_index(js->lifecycles, i))->frame)
+            return TRUE;
+    return FALSE;
+}
+
+static gboolean
+ns_js_lifecycle_frames_may_start(const ns_js *js)
+{
+    for (guint i = 0; js->lifecycles && i < js->lifecycles->len; i++) {
+        ns_doc_lifecycle *lc = g_ptr_array_index(js->lifecycles, i);
+        if (!lc->frame && lc->phase < 3) return FALSE;
+    }
+    return TRUE;
 }
 
 static gboolean ns_js_lifecycle_tick(gpointer data);
@@ -77329,6 +77447,7 @@ ns_js_lifecycle_has_blockers(ns_js *js)
     return js->eval_depth > 0 || js->iframe_load_depth > 0 || js->in_pump ||
         ns_js_subresource_loads_pending(js) ||
         (js->pending_iframe_loads && js->pending_iframe_loads->len > 0) ||
+        ns_js_lifecycle_has_frames(js) ||
         (js->deferred_script_roots && js->deferred_script_roots->len > 0) ||
         (js->async_script_roots && js->async_script_roots->len > 0) ||
         (js->load_delay_cb && js->load_delay_cb(js->load_delay_user_data));
@@ -77438,6 +77557,101 @@ ns_js_lifecycle_step_document(ns_js *js, guint64 id)
 }
 
 static gboolean
+ns_js_frame_lifecycle_blocked(ns_js *js, const ns_doc_lifecycle *lc)
+{
+    for (guint i = 0; js->lifecycles && i < js->lifecycles->len; i++) {
+        const ns_doc_lifecycle *other = g_ptr_array_index(js->lifecycles, i);
+        if (other != lc && other->frame &&
+            ns_js_node_in_tree(other->frame, lc->doc))
+            return TRUE;
+    }
+    for (guint i = 0; js->pending_iframe_loads &&
+                      i < js->pending_iframe_loads->len; i++)
+        if (ns_js_node_in_tree(g_ptr_array_index(js->pending_iframe_loads, i),
+                               lc->doc))
+            return TRUE;
+    return lc->frame_images &&
+           g_get_monotonic_time() < lc->images_deadline_us &&
+           !ns_js_frame_images_settled(js, lc->frame_images);
+}
+
+static gboolean
+ns_js_lifecycle_step_frame(ns_js *js, guint64 id)
+{
+    ns_doc_lifecycle *lc = ns_js_lifecycle_by_id(js, id);
+    if (!lc) return FALSE;
+    ns_node *doc = lc->doc;
+    g_autofree char *origin = g_strdup(lc->origin);
+    if (lc->phase == 0) {
+        lc->phase = 1;
+        ns_js_set_doc_ready_state(js, doc, 1);
+        ns_js_dispatch_event(js, doc, "readystatechange", NULL);
+        return FALSE;
+    }
+    if (lc->phase == 1) {
+        if (ns_js_run_next_script_schedule(js, lc->tasks,
+                                           NS_SCRIPT_DEFERRED, origin))
+            return FALSE;
+        lc->phase = 2;
+        ns_js_dispatch_event(js, doc, "DOMContentLoaded", NULL);
+        if (ns_js_lifecycle_by_id(js, id)) ns_ce_upgrade_subtree_all(js, doc);
+        return FALSE;
+    }
+    if (lc->phase == 2) {
+        if (ns_js_run_next_script_schedule(js, lc->tasks,
+                                           NS_SCRIPT_ASYNC, origin))
+            return FALSE;
+        lc->phase = 3;
+        lc->frame_images = ns_js_start_frame_images(js, doc);
+        lc->images_deadline_us = g_get_monotonic_time() + 2 * G_USEC_PER_SEC;
+        return FALSE;
+    }
+    if (ns_js_frame_lifecycle_blocked(js, lc)) return FALSE;
+    ns_js_lifecycle_finish(js, id);
+    ns_js_set_doc_ready_state(js, doc, 2);
+    ns_js_dispatch_event(js, doc, "readystatechange", NULL);
+    ns_js_dispatch_event(js, doc, "load", NULL);
+    ns_js_fire_page_transition(js, "pageshow", FALSE);
+    return TRUE;
+}
+
+static void
+ns_js_lifecycle_step(ns_js *js, guint64 id)
+{
+    ns_doc_lifecycle *lc = ns_js_lifecycle_by_id(js, id);
+    if (!lc) return;
+    g_autoptr(GArray) held_tasks = lc->tasks ? g_array_ref(lc->tasks) : NULL;
+    if (!lc->frame) {
+        ns_js_lifecycle_step_document(js, id);
+        return;
+    }
+    ns_node *iframe = lc->frame;
+    if (!ns_js_node_in_page(js, iframe)) {
+        ns_js_lifecycle_finish(js, id);
+        return;
+    }
+    ns_frame_url fu;
+    ns_frame_url_enter(js, &fu, lc->origin);
+    ns_node *prev_doc = js->current_doc;
+    ns_node *prev_script = js->current_script;
+    ns_node *prev_frame_ctx = js->raf_frame_ctx;
+    js->current_doc = lc->doc;
+    js->raf_frame_ctx = iframe;
+    js->iframe_load_depth++;
+    gboolean done = ns_js_lifecycle_step_frame(js, id);
+    js->iframe_load_depth--;
+    js->raf_frame_ctx = prev_frame_ctx;
+    js->current_script = prev_script;
+    js->current_doc = prev_doc;
+    ns_frame_url_leave(js, &fu);
+    if (!done || js->halted || !ns_js_node_in_page(js, iframe)) return;
+    js->mutated = TRUE;
+    ns_js_schedule_pending_script_drain(js);
+    if (!ns_element_get_attr(iframe, "data-nd-frame-nav-pending"))
+        ns_js_dispatch_resource_event(js, iframe, "load");
+}
+
+static gboolean
 ns_js_lifecycle_tick(gpointer data)
 {
     ns_js *js = data;
@@ -77459,7 +77673,9 @@ ns_js_lifecycle_tick(gpointer data)
         g_array_append_val(ids, lc->id);
     }
     for (guint i = 0; i < ids->len && !js->halted; i++)
-        ns_js_lifecycle_step_document(js, g_array_index(ids, guint64, i));
+        ns_js_lifecycle_step(js, g_array_index(ids, guint64, i));
+    if (!js->halted && ns_js_lifecycle_frames_may_start(js))
+        ns_js_process_pending_iframes(js);
     if (!js->halted && js->lifecycles && js->lifecycles->len > 0)
         ns_js_lifecycle_schedule(js);
     return G_SOURCE_REMOVE;
