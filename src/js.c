@@ -10978,6 +10978,15 @@ cors_allows_credentialed(gboolean opaque, const char *doc_url,
            strcmp(g_strstrip(allow_credentials), "true") == 0;
 }
 
+static gboolean
+cors_response_origin_opaque(gboolean opaque, const char *doc_url,
+                            const ns_response *resp)
+{
+    return opaque ||
+           (resp->cors_tainted &&
+            !ns_origin_matches(FALSE, doc_url, resp->final_url));
+}
+
 typedef struct ns_js_fetch_delivery {
     ns_js_fetch_state *st;
     ns_response       *resp;
@@ -11407,7 +11416,11 @@ ns_on_js_fetch_deliver(ns_js_fetch_state *st, ns_response *resp, GError *err)
     } else {
         const char *origin_url = st->origin_url ? st->origin_url :
                                  (st->js ? st->js->current_url : NULL);
-        gboolean allow = cors_allows_credentialed(st->opaque_origin, origin_url,
+        gboolean allow = cors_allows_credentialed(
+                                                  cors_response_origin_opaque(
+                                                      st->opaque_origin,
+                                                      origin_url, resp),
+                                                  origin_url,
                                                   resp->final_url,
                                                   resp->cors_allow_origin,
                                                   resp->raw_headers,
@@ -23737,7 +23750,10 @@ ns_xhr_deliver(ns_xhr_state *st, ns_response *resp, GError *err)
     JSContext *ctx = st->ctx;
     gboolean response_allowed = FALSE;
     if (resp && !err) {
-        gboolean allow = cors_allows_credentialed(st->opaque_origin,
+        gboolean allow = cors_allows_credentialed(
+                                                  cors_response_origin_opaque(
+                                                      st->opaque_origin,
+                                                      st->origin_url, resp),
                                                   st->origin_url,
                                                   resp->final_url,
                                                   resp->cors_allow_origin,
