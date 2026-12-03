@@ -521,6 +521,8 @@ static void *js_cage_run_alloc(JSCageHeap *heap, size_t size)
 
 static void *js_cage_huge_alloc(JSCageHeap *heap, size_t size)
 {
+    if (!g_cage.ready || size > g_cage.size)
+        return NULL;
     uint32_t n = (uint32_t)((size + JS_CAGE_CHUNK_SIZE - 1) >> JS_CAGE_CHUNK_SHIFT);
     JSCageChunk *c = js_cage_acquire_chunks(heap, n);
     if (!c)

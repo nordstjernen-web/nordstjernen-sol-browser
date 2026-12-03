@@ -2550,7 +2550,7 @@ static const JSMallocFunctions def_malloc_funcs = {
 static void *js_cage_mf_malloc(JSMallocState *s, size_t size)
 {
     void *ptr;
-    if (unlikely(s->malloc_size + size > s->malloc_limit))
+    if (unlikely(size > s->malloc_limit || s->malloc_size > s->malloc_limit - size))
         return NULL;
     ptr = js_cage_heap_alloc(s->opaque, size);
     if (!ptr)
@@ -2582,8 +2582,11 @@ static void *js_cage_mf_realloc(JSMallocState *s, void *ptr, size_t size)
         js_cage_mf_free(s, ptr);
         return NULL;
     }
-    if (s->malloc_size + size - old_size > s->malloc_limit)
-        return NULL;
+    if (size > old_size) {
+        size_t grow = size - old_size;
+        if (unlikely(grow > s->malloc_limit || s->malloc_size > s->malloc_limit - grow))
+            return NULL;
+    }
     ptr = js_cage_heap_realloc(s->opaque, ptr, size);
     if (!ptr)
         return NULL;
@@ -67719,6 +67722,8 @@ int JS_AddEnginePrivateName(JSContext *ctx, const char *name)
                                             sizeof(*bits) * words);
         if (!bits)
             goto fail;
+        memset(bits + rt->engine_private_words, 0,
+               sizeof(*bits) * (words - rt->engine_private_words));
         rt->engine_private_bits = bits;
         rt->engine_private_words = words;
     }

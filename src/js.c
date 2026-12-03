@@ -18707,7 +18707,7 @@ ns_window_nd_adopt_style_element(JSContext *ctx, JSValueConst this_val,
                                  int argc, JSValueConst *argv)
 {
     (void)this_val;
-    if (argc < 1 || !JS_IsHostAccess(ctx)) return JS_UNDEFINED;
+    if (argc < 1 || !JS_IsHostCaller(ctx)) return JS_UNDEFINED;
     ns_node *style = ns_unwrap_element_mut(argv[0]);
     if (style && ns_node_is_tag(style, NS_TAG_STYLE))
         style->flags |= NS_NODE_STYLE_ATTR_TRUSTED;
@@ -18719,7 +18719,7 @@ ns_window_nd_adopt_css(JSContext *ctx, JSValueConst this_val,
                        int argc, JSValueConst *argv)
 {
     (void)this_val;
-    if (argc < 2 || !JS_IsHostAccess(ctx)) return JS_UNDEFINED;
+    if (argc < 2 || !JS_IsHostCaller(ctx)) return JS_UNDEFINED;
     ns_node *root = ns_unwrap_element_mut(argv[0]);
     if (!root || root->kind != NS_NODE_ELEMENT ||
         !ns_element_has_shadow_marker(root))
