@@ -3,6 +3,11 @@ Changelog:
 
 1.0.54:
 ======
+* CSS animations: an inherited property that an animation changes on an
+  element, such as `visibility`, now also reaches the `::before` and
+  `::after` of the elements inside it. Icon buttons that an animation
+  reveals (the close-sidebar and search buttons on gemini.google.com)
+  kept their icon glyphs hidden.
 * Editable text (`contenteditable`): typing now changes the text inside
   the paragraph the editor already has, instead of replacing everything in
   the element with one text node, and the page's MutationObserver is told
