@@ -3,6 +3,10 @@ Changelog:
 
 1.0.55-dev:
 ======
+* Safe Browsing: the "Back to safety" button on a warning page works
+  again. In 1.0.54 clicking it did nothing, because the start page is
+  now closed to web pages and the warning is shown at the blocked
+  site's address.
 * Networking: a request that its own origin redirects to another origin
   keeps sending that origin, as the Fetch standard says; only a redirect
   made by a third origin hides it behind `Origin: null`, and a server

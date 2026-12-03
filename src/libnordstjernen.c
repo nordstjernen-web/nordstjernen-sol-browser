@@ -1008,7 +1008,9 @@ browser_allows_navigation_from(const char *from, const char *url,
     if (g_ascii_strncasecmp(url, "file:", 5) == 0)
         return from && g_ascii_strncasecmp(from, "file:", 5) == 0;
     if (browser_url_is_privileged_page(url))
-        return ns_net_url_is_chrome_page(from);
+        return ns_net_url_is_chrome_page(from) ||
+               (from_interstitial &&
+                g_ascii_strcasecmp(url, NS_SB_BACK_URL) == 0);
     if (g_str_has_prefix(url, NS_UNSAFE_CONTINUE_SCHEME))
         return from_interstitial &&
                browser_url_continues_interstitial(url, from);
