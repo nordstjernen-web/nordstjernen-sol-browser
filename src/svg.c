@@ -23,7 +23,7 @@ enum {
     NS_SVG_MAX_NESTING      = 256,
     NS_SVG_MAX_NODES        = 60000,
     NS_SVG_MAX_INPUT_BYTES  = 8 * 1024 * 1024,
-    NS_SVG_MAX_DIM_PX       = 8192,
+    NS_SVG_MAX_DIM_PX       = 16384,
     NS_SVG_MAX_PIXELS       = 4096 * 4096,
     NS_SVG_DEFAULT_DIM_PX   = 512,
     NS_SVG_DEFAULT_OBJECT_W = 300,

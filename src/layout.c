@@ -6519,12 +6519,46 @@ ns_img_chosen_density(const ns_node *n)
     return density > 0 ? density : 1.0;
 }
 
+static char *
+style_content_image_url(const ns_style *s)
+{
+    const ns_css_value *cv = s ? s->values[NS_CSS_CONTENT] : NULL;
+    if (!cv) return NULL;
+    if (cv->kind == NS_CSS_V_URL)
+        return cv->u.url && *cv->u.url ? g_strdup(cv->u.url) : NULL;
+    if (cv->kind != NS_CSS_V_KEYWORD || !cv->u.keyword) return NULL;
+    const char *text = cv->u.keyword;
+    gsize len = strlen(text);
+    if (len < 6 || g_ascii_strncasecmp(text, "url(", 4) != 0 ||
+        text[len - 1] != ')' || memchr(text + 4, ')', len - 5))
+        return NULL;
+    char *url = g_strstrip(g_strndup(text + 4, len - 5));
+    gsize ulen = strlen(url);
+    if (ulen >= 2 && (url[0] == '"' || url[0] == '\'') &&
+        url[ulen - 1] == url[0]) {
+        memmove(url, url + 1, ulen - 2);
+        url[ulen - 2] = '\0';
+    }
+    if (*url) return url;
+    g_free(url);
+    return NULL;
+}
+
+static ns_box *build_image_box_for(const ns_node *img, char *url,
+                                   double density);
+
 static ns_box *
 build_image_box(const ns_node *n)
 {
     const ns_node *img = n;
     double density = 1.0;
     char *url = choose_img_url(n, &img, &density);
+    return build_image_box_for(img, url, density);
+}
+
+static ns_box *
+build_image_box_for(const ns_node *img, char *url, double density)
+{
     ns_box *box = box_new(NS_BOX_IMAGE);
     box->dom = img;
     ns_box_media *m = ns_box_media_ensure(box);
@@ -7386,6 +7420,14 @@ build_block_impl(const ns_node *n, GHashTable *styles)
     if (ns_node_is_tag(n, NS_TAG_IMG)) {
         ns_box *ib = build_image_box(n);
         if (ib) ib->style = s;
+        return ib;
+    }
+
+    char *content_image = n->kind == NS_NODE_ELEMENT
+        ? style_content_image_url(s) : NULL;
+    if (content_image) {
+        ns_box *ib = build_image_box_for(n, content_image, 1.0);
+        ib->style = s;
         return ib;
     }
 
