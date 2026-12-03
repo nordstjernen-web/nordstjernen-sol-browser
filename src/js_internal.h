@@ -204,7 +204,6 @@ struct ns_js {
     gboolean      raf_held;
     const ns_node *hover_node;
     ns_node      *raf_frame_ctx;
-    JSValue       pristine_promise;
     JSValue       fonts_set;
     GHashTable   *style_table;
     const struct ns_box *layout_root;

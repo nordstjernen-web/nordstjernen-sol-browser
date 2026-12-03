@@ -32481,7 +32481,6 @@ ns_worker_js_new(ns_worker_host *host)
     js->history_state = JS_NULL;
     js->sab_ctor = JS_UNDEFINED;
     js->iframe_doc = JS_UNDEFINED;
-    js->pristine_promise = JS_UNDEFINED;
     js->main_context = host->context;
     js->worker_host = host;
     for (char **h = host->csp_headers; h && *h; h++)
@@ -67542,9 +67541,6 @@ ns_js_new(ns_js_log_cb log_cb, gpointer log_user_data,
     }
 
     ns_js_setup_window_globals(js, ctx);
-    JSValue global = JS_GetGlobalObject(ctx);
-    js->pristine_promise = JS_GetPropertyStr(ctx, global, "Promise");
-    JS_FreeValue(ctx, global);
     ns_set_active_js(js);
     return js;
 }
@@ -71749,7 +71745,6 @@ ns_js_free(ns_js *js)
     ns_storage_free_deferred_events(js);
     JS_FreeValue(js->ctx, js->pending_fullscreen_resolve);
     ns_fullscreen_request_clear(js);
-    JS_FreeValue(js->ctx, js->pristine_promise);
     JS_FreeValue(js->ctx, js->fonts_set);
     if (js->dom_protos_set) {
         JS_FreeValue(js->ctx, js->proto_node);
@@ -76573,180 +76568,6 @@ ns_js_iframe_clear_content(ns_js *js, ns_node *iframe)
     }
 }
 
-static JSValue
-ns_js_iframe_proto_snapshot(JSContext *ctx)
-{
-    static const char src[] =
-        "(function(){"
-        "var p=[Object.prototype,Array.prototype,Function.prototype,"
-        "String.prototype,Number.prototype,Boolean.prototype,RegExp.prototype,"
-        "Date.prototype,typeof Promise==='function'?Promise.prototype:null,"
-        "typeof Map==='function'?Map.prototype:null,"
-        "typeof Set==='function'?Set.prototype:null,"
-        "typeof WeakMap==='function'?WeakMap.prototype:null,"
-        "typeof WeakSet==='function'?WeakSet.prototype:null];"
-        "return p.map(function(o){var m=Object.create(null);if(!o)return m;"
-        "Object.getOwnPropertyNames(o).forEach(function(k){try{"
-        "if(Object.prototype.propertyIsEnumerable.call(o,k))m[k]=1;"
-        "}catch(e){}});return m;});})()";
-    JSValue v = JS_Eval(ctx, src, strlen(src), "<iframe-proto-snapshot>",
-                        JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_HIDE_SOURCE);
-    if (JS_IsException(v)) {
-        JS_FreeValue(ctx, JS_GetException(ctx));
-        return JS_NULL;
-    }
-    return v;
-}
-
-static void
-ns_js_iframe_proto_cleanup(JSContext *ctx, JSValueConst before)
-{
-    if (!JS_IsObject(before)) return;
-    static const char src[] =
-        "(function(b){"
-        "var p=[Object.prototype,Array.prototype,Function.prototype,"
-        "String.prototype,Number.prototype,Boolean.prototype,RegExp.prototype,"
-        "Date.prototype,typeof Promise==='function'?Promise.prototype:null,"
-        "typeof Map==='function'?Map.prototype:null,"
-        "typeof Set==='function'?Set.prototype:null,"
-        "typeof WeakMap==='function'?WeakMap.prototype:null,"
-        "typeof WeakSet==='function'?WeakSet.prototype:null];"
-        "for(var i=0;i<p.length;i++){var o=p[i],m=b&&b[i];if(!o)continue;"
-        "Object.getOwnPropertyNames(o).forEach(function(k){try{"
-        "if(m&&m[k])return;"
-        "if(!Object.prototype.propertyIsEnumerable.call(o,k))return;"
-        "var d=Object.getOwnPropertyDescriptor(o,k);"
-        "if(!d||d.configurable===false)return;"
-        "d.enumerable=false;Object.defineProperty(o,k,d);"
-        "}catch(e){}});}})";
-    JSValue fn = JS_Eval(ctx, src, strlen(src), "<iframe-proto-cleanup>",
-                         JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_HIDE_SOURCE);
-    if (JS_IsException(fn)) {
-        JS_FreeValue(ctx, JS_GetException(ctx));
-        return;
-    }
-    if (JS_IsFunction(ctx, fn)) {
-        JSValueConst args[1] = { before };
-        JSValue v = JS_Call(ctx, fn, JS_UNDEFINED, 1, args);
-        if (JS_IsException(v)) JS_FreeValue(ctx, JS_GetException(ctx));
-        JS_FreeValue(ctx, v);
-    }
-    JS_FreeValue(ctx, fn);
-}
-
-static void
-ns_js_iframe_clear_global_zone(JSContext *ctx)
-{
-    JSValue g = JS_GetGlobalObject(ctx);
-    JSAtom a = JS_NewAtom(ctx, "Zone");
-    int rc = JS_DeleteProperty(ctx, g, a, 0);
-    if (rc < 0) JS_FreeValue(ctx, JS_GetException(ctx));
-    if (rc <= 0)
-        JS_SetPropertyStr(ctx, g, "Zone", JS_UNDEFINED);
-    JS_FreeAtom(ctx, a);
-    JS_FreeValue(ctx, g);
-}
-
-static void
-ns_js_iframe_restore_custom_elements(JSContext *ctx)
-{
-    JSValue g = JS_GetGlobalObject(ctx);
-    JSValue ce = JS_GetPropertyStr(ctx, g, "customElements");
-    if (JS_IsObject(ce)) {
-        ns_bind_fn(ctx, ce, "define",      ns_ce_define,      3);
-        ns_bind_fn(ctx, ce, "get",         ns_ce_get,         1);
-        ns_bind_fn(ctx, ce, "upgrade",     ns_ce_upgrade,     1);
-        ns_bind_fn(ctx, ce, "whenDefined", ns_ce_whenDefined, 1);
-        ns_bind_fn(ctx, ce, "getName",     ns_ce_getName,     1);
-    }
-    JS_FreeValue(ctx, ce);
-    JS_FreeValue(ctx, g);
-}
-
-static void
-ns_js_iframe_restore_event_targets(JSContext *ctx)
-{
-    JSValue g = JS_GetGlobalObject(ctx);
-    ns_bind_fn(ctx, g, "addEventListener",    ns_window_addEventListener,    2);
-    ns_bind_fn(ctx, g, "removeEventListener", ns_window_removeEventListener, 2);
-    ns_bind_fn(ctx, g, "dispatchEvent",       ns_window_dispatchEvent,         1);
-    {
-        JSValue adopt = JS_GetPropertyStr(ctx, g, "__ndAdoptWindowEventOps");
-        if (JS_IsFunction(ctx, adopt)) {
-            JSValue r = JS_Call(ctx, adopt, JS_UNDEFINED, 1, (JSValueConst *)&g);
-            if (JS_IsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
-            JS_FreeValue(ctx, r);
-        }
-        JS_FreeValue(ctx, adopt);
-    }
-    static const char *const carriers[] = {
-        "Node", "Element", "HTMLElement", "SVGElement", "SVGAElement",
-        "SVGSVGElement",
-        "Document", "HTMLDocument", "DocumentFragment", NULL
-    };
-    for (guint i = 0; carriers[i]; i++) {
-        JSValue ctor = JS_GetPropertyStr(ctx, g, carriers[i]);
-        if (!JS_IsObject(ctor)) {
-            if (JS_IsException(ctor)) JS_FreeValue(ctx, JS_GetException(ctx));
-            JS_FreeValue(ctx, ctor);
-            continue;
-        }
-        JSValue proto = JS_GetPropertyStr(ctx, ctor, "prototype");
-        if (JS_IsObject(proto)) {
-            ns_bind_fn(ctx, proto, "addEventListener",    ns_element_addEventListener,    2);
-            ns_bind_fn(ctx, proto, "removeEventListener", ns_element_removeEventListener, 2);
-            ns_bind_fn(ctx, proto, "dispatchEvent",       ns_element_dispatchEvent,       1);
-        } else if (JS_IsException(proto)) {
-            JS_FreeValue(ctx, JS_GetException(ctx));
-        }
-        JS_FreeValue(ctx, proto);
-        JS_FreeValue(ctx, ctor);
-    }
-    static const char src[] =
-        "(function(){"
-        "var ET=typeof EventTarget!=='undefined'&&EventTarget.prototype;"
-        "var m=globalThis.__ndEventTargetMethods;"
-        "if(!ET||!m)return;"
-        "[['addEventListener',m.add],['removeEventListener',m.remove],['dispatchEvent',m.dispatch]].forEach(function(e){"
-        "Object.defineProperty(ET,e[0],{value:e[1],writable:true,enumerable:true,configurable:true});});"
-        "})()";
-    JSValue v = JS_Eval(ctx, src, strlen(src), "<iframe-events>",
-                        JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_HIDE_SOURCE);
-    if (JS_IsException(v)) JS_FreeValue(ctx, JS_GetException(ctx));
-    JS_FreeValue(ctx, v);
-    JS_FreeValue(ctx, g);
-}
-
-static void
-ns_js_iframe_delete_global(JSContext *ctx, JSValueConst g, const char *name)
-{
-    JSAtom a = JS_NewAtom(ctx, name);
-    int rc = JS_DeleteProperty(ctx, g, a, 0);
-    if (rc < 0) JS_FreeValue(ctx, JS_GetException(ctx));
-    JS_FreeAtom(ctx, a);
-}
-
-static void
-ns_js_iframe_restore_scheduling(JSContext *ctx)
-{
-    JSValue g = JS_GetGlobalObject(ctx);
-    ns_js *js = js_from_ctx(ctx);
-    if (js && JS_IsObject(js->pristine_promise))
-        JS_SetPropertyStr(ctx, g, "Promise",
-                          JS_DupValue(ctx, js->pristine_promise));
-    ns_bind_fn(ctx, g, "setTimeout",    ns_js_setTimeout_wrap,          2);
-    ns_bind_fn(ctx, g, "setInterval",   ns_js_setInterval_wrap,         2);
-    ns_bind_fn(ctx, g, "clearTimeout",  ns_js_clearTimer,               1);
-    ns_bind_fn(ctx, g, "clearInterval", ns_js_clearTimer,               1);
-    ns_bind_fn(ctx, g, "requestAnimationFrame", ns_window_requestAnimationFrame, 1);
-    ns_bind_fn(ctx, g, "cancelAnimationFrame",  ns_window_cancelAnimationFrame,  1);
-    ns_bind_fn(ctx, g, "queueMicrotask", ns_window_queue_microtask,      1);
-    ns_window_bind_post_message(ctx, g);
-    ns_js_iframe_delete_global(ctx, g, "setImmediate");
-    ns_js_iframe_delete_global(ctx, g, "clearImmediate");
-    JS_FreeValue(ctx, g);
-}
-
 static gboolean
 ns_js_tree_has_inline_handlers(const ns_node *n, int depth)
 {
@@ -76768,11 +76589,6 @@ ns_js_run_iframe_scripts(ns_js *js, ns_node *content_root,
 {
     GArray *tasks = g_array_new(FALSE, FALSE, sizeof(ns_script_task));
     ns_js_collect_script_tasks(content_root, tasks);
-    JSValue proto_snapshot = ns_js_iframe_proto_snapshot(js->ctx);
-    ns_js_iframe_clear_global_zone(js->ctx);
-    ns_js_iframe_restore_custom_elements(js->ctx);
-    ns_js_iframe_restore_event_targets(js->ctx);
-    ns_js_iframe_restore_scheduling(js->ctx);
 
     JSContext *fctx = NULL;
     JSValue fwin = JS_NULL, floc = JS_NULL, fhist = JS_NULL;
@@ -76823,11 +76639,6 @@ ns_js_run_iframe_scripts(ns_js *js, ns_node *content_root,
         ns_js_run_script_schedule(js, tasks, NS_SCRIPT_ASYNC, origin);
         js->frame_parser_depth--;
     }
-    ns_js_iframe_proto_cleanup(js->ctx, proto_snapshot);
-    ns_js_iframe_restore_custom_elements(js->ctx);
-    ns_js_iframe_restore_event_targets(js->ctx);
-    ns_js_iframe_restore_scheduling(js->ctx);
-    JS_FreeValue(js->ctx, proto_snapshot);
 
     if (fctx) {
         JS_FreeValue(fctx, fwin);
