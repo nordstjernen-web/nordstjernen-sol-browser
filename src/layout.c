@@ -1827,6 +1827,7 @@ is_atomic_inline(const ns_node *n, GHashTable *styles)
 static const ns_node *g_focused_input_for_layout;
 static const ns_node *g_open_select_for_layout;
 static gboolean       g_focused_is_contenteditable_for_layout;
+static const ns_node *g_focused_editable_text_for_layout;
 static gsize          g_focused_caret_byte_for_layout;
 static gsize          g_focused_sel_anchor_byte_for_layout;
 static gboolean       g_datalist_open_for_layout;
@@ -4497,9 +4498,12 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
     if (n->kind == NS_NODE_TEXT) {
         if (!n->text) return;
         gsize start = ctx->out->len;
-        if (n->parent && ns_node_is_contenteditable_host(n->parent)) {
-            gboolean focused = g_focused_is_contenteditable_for_layout &&
-                               n->parent == g_focused_input_for_layout;
+        const ns_node *editable_host =
+            n == g_focused_editable_text_for_layout ? g_focused_input_for_layout
+            : n->parent && ns_node_is_contenteditable_host(n->parent) ? n->parent
+            : NULL;
+        if (editable_host) {
+            gboolean focused = n == g_focused_editable_text_for_layout;
             const char *val = n->text;
             gsize vlen = strlen(val);
             gsize cb = g_focused_caret_byte_for_layout;
@@ -4524,9 +4528,10 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
                 };
                 g_array_append_val(ctx->links, r);
             }
-            if (n->parent->first_child == n && !n->next_sibling)
-                emit_field_text(ctx->attrs, n->parent, start, ctx->out->len,
-                                NS_FIELD_TEXT_LINES, 0);
+            if (focused ||
+                (n->parent->first_child == n && !n->next_sibling))
+                emit_field_text(ctx->attrs, editable_host, start,
+                                ctx->out->len, NS_FIELD_TEXT_LINES, 0);
             if (focused) {
                 g_string_append(ctx->out, "\xc2\xa0");
                 if (anchor_pos != caret_pos) {
@@ -20243,6 +20248,9 @@ ns_layout_build(const ns_node *doc, GHashTable *styles, double viewport_width,
         !ns_node_is_tag(focused_input, NS_TAG_TEXTAREA) &&
         ns_ce_attr_enables(ns_element_get_attr(focused_input,
                                                "contenteditable"));
+    g_focused_editable_text_for_layout =
+        g_focused_is_contenteditable_for_layout
+            ? ns_node_editable_text_node(focused_input) : NULL;
     g_focused_caret_byte_for_layout = focused_caret_byte;
     g_focused_sel_anchor_byte_for_layout = focused_sel_anchor_byte;
     g_image_cache_for_layout = image_cache;
@@ -20265,6 +20273,7 @@ ns_layout_build(const ns_node *doc, GHashTable *styles, double viewport_width,
     ns_image_cache_collect(image_cache);
     g_focused_input_for_layout = NULL;
     g_focused_is_contenteditable_for_layout = FALSE;
+    g_focused_editable_text_for_layout = NULL;
     g_focused_caret_byte_for_layout = 0;
     g_focused_sel_anchor_byte_for_layout = 0;
     g_image_cache_for_layout = NULL;

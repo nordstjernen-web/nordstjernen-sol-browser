@@ -340,6 +340,8 @@ const ns_node *ns_node_spellcheck_host(const ns_node *n);
 void        ns_node_arm_spellcheck(ns_node *n);
 gboolean    ns_node_spellcheck_armed(const ns_node *n);
 const char *ns_node_editable_value(const ns_node *n);
+ns_node    *ns_node_editable_text_node(const ns_node *host);
+ns_node    *ns_node_editable_text_container(ns_node *host);
 const char *ns_input_used_value(const ns_node *n);
 const char *ns_media_select_source(const ns_node *media);
 char       *ns_textarea_default_value_dup(const ns_node *n);

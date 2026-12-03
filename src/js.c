@@ -23968,9 +23968,15 @@ ns_xhr_on_chunk(gpointer user_data, const char *hop_url, long status,
                           JS_NewString(ctx, ns_http_status_text(code)));
         JS_SetPropertyStr(ctx, st->obj, "responseURL",
                           JS_NewString(ctx, hop_url));
-        if (ns_origin_matches(st->opaque_origin, st->origin_url, hop_url))
+        if (ns_origin_matches(st->opaque_origin, st->origin_url, hop_url)) {
             JS_SetPropertyStr(ctx, st->obj, "_responseHeaders",
                               JS_NewString(ctx, raw_headers));
+        } else {
+            char *exposed = ns_cors_exposed_raw_headers(raw_headers);
+            JS_SetPropertyStr(ctx, st->obj, "_responseHeaders",
+                              JS_NewString(ctx, exposed ? exposed : ""));
+            g_free(exposed);
+        }
         JS_SetPropertyStr(ctx, st->obj, "_readyState", JS_NewInt32(ctx, 2));
         ns_target_fire_event(ctx, st->obj, "readystatechange");
         if (ns_xhr_gen(ctx, st->obj) != st->gen || !st->ctx) {
@@ -71857,10 +71863,32 @@ ns_js_set_editable_value(ns_js *js, ns_node *n, const char *value)
         return;
     }
     ns_set_active_js(js);
-    ns_js_orphan_children(js, n);
-    ns_node *text = ns_node_new_text(g_strdup(value ? value : ""));
-    ns_node_append_child(n, text);
-    ns_js_index_child_change(js, n, text, NULL);
+    ns_node *text = ns_node_editable_text_node(n);
+    if (text) {
+        char *old = g_strdup(text->text);
+        ns_node_replace_text_owned(text, g_strdup(value ? value : ""));
+        ns_js_note_mutation(js, text);
+        ns_js_record_character_data(js, text, old);
+        g_free(old);
+        js->mutated = TRUE;
+        return;
+    }
+    ns_node *container = ns_node_editable_text_container(n);
+    for (ns_node *c = container->first_child; c; ) {
+        ns_node *next = c->next_sibling, *prev = c->prev_sibling;
+        if (ns_node_is_tag(c, NS_TAG_BR)) {
+            ns_js_orphan_prune_rec(js, c, 0);
+            ns_node_remove(c);
+            ns_js_record_child_change(js, container, NULL, c, prev, next);
+            ns_js_orphan_node(js, c);
+        }
+        c = next;
+    }
+    text = ns_node_new_text(g_strdup(value ? value : ""));
+    ns_node_append_child(container, text);
+    ns_js_note_mutation(js, container);
+    ns_js_record_child_change(js, container, text, NULL, text->prev_sibling,
+                              NULL);
     js->mutated = TRUE;
 }
 
@@ -73836,7 +73864,8 @@ ns_js_module_loader(JSContext *ctx, const char *module_name, void *opaque,
     gboolean opaque_origin = js && ns_js_realm_origin_is_opaque(js, ctx);
     gboolean cross_origin = !ns_origin_matches(opaque_origin, top_url, module_name);
     const ns_csp *csp = js && !js->worker_host ? ns_js_realm_csp(js, ctx) : NULL;
-    if ((csp && !ns_csp_allows(csp, NS_CSP_SCRIPT, module_name, top_url)) ||
+    if ((csp && !ns_csp_allows_with_nonce(csp, NS_CSP_SCRIPT, module_name,
+                                          top_url, NULL, FALSE)) ||
         (top_url && g_str_has_prefix(top_url, "https://") &&
          g_str_has_prefix(module_name, "http://"))) {
         JS_ThrowTypeError(ctx, "module blocked by the document's policy: %s",
