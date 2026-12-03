@@ -3,6 +3,10 @@ Changelog:
 
 1.0.55-dev:
 ======
+* JavaScript: a Map or Set that is cleared and filled again while it is
+  being iterated over (`for...of`, `forEach` or an iterator) now yields
+  the new entries. With 8 or more entries 1.0.54 ended the iteration
+  early.
 
 1.0.54:
 ======

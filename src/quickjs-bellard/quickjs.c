@@ -56352,8 +56352,6 @@ static void map_compact(JSContext *ctx, JSMapState *s)
     JSMapIteratorData **iterators;
     size_t iterator_count, idx;
     struct list_head *el;
-    
-    memset(map_hash_table(s), 0, sizeof(uint32_t) * s->hash_size);
 
     /* sort the iterators by increasing JSMapIteratorData.idx in 'iterators' */
     iterator_count = 0;
@@ -56376,6 +56374,8 @@ static void map_compact(JSContext *ctx, JSMapState *s)
         iterators = NULL;
     }
 
+    memset(map_hash_table(s), 0, sizeof(uint32_t) * s->hash_size);
+
     idx = 0;
     j = 0;
     for(i = 0; i < s->record_total; i++) {
@@ -56391,7 +56391,8 @@ static void map_compact(JSContext *ctx, JSMapState *s)
         mr1->hash_next = map_hash_table(s)[h];
         map_hash_table(s)[h] = j; /* index + 1 */
     }
-    
+    map_update_iterators(iterators, &idx, iterator_count, s->record_total, j);
+
     js_free(ctx, iterators);
     
     s->record_total = j;
