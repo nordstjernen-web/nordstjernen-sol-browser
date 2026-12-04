@@ -553,6 +553,8 @@ static void ns_js_setup_document_interfaces(ns_js *js, JSContext *ctx,
                                             JSValueConst global);
 static void ns_js_setup_realm_scripts(ns_js *js, JSContext *ctx);
 static void ns_document_protos_install_api(JSContext *ctx, JSValueConst global);
+static JSContext *ns_js_realm_context_new(ns_js *js);
+static void ns_js_realm_build_globals(ns_js *js, JSContext *ctx);
 
 typedef struct {
     GMutex        lock;
@@ -58111,11 +58113,7 @@ ns_iframe_build_native_globals(ns_js *js, JSContext *fctx)
     ns_realm_state frame;
     ns_realm_state_init(&frame);
     ns_realm_state_swap(js, &frame);
-    ns_js_setup_window_globals(js, fctx);
-    JSValue global = JS_GetGlobalObject(fctx);
-    ns_document_protos_install_api(fctx, global);
-    ns_js_setup_document_interfaces(js, fctx, global);
-    JS_FreeValue(fctx, global);
+    ns_js_realm_build_globals(js, fctx);
     ns_realm_state_swap(js, &frame);
     ns_realm_cloner *rc = ns_realm_cloner_native(js, fctx, &frame);
     ns_realm_state_clear(fctx, &frame);
@@ -58182,12 +58180,8 @@ ns_iframe_make_realm_context(ns_js *js, ns_node *iframe,
     doc_url = doc_url_copy;
     JSContext *fctx = reuse;
     if (!fctx) {
-        fctx = JS_NewContext(js->rt);
+        fctx = ns_js_realm_context_new(js);
         if (!fctx) return NULL;
-        JS_SetContextOpaque(fctx, js);
-        JSValue fglobal = JS_GetGlobalObject(fctx);
-        ns_hide_shared_array_buffer(fctx, fglobal);
-        JS_FreeValue(fctx, fglobal);
         g_ptr_array_add(js->frame_ctxs, fctx);
         if (iframe) {
             JSContext *replaced = g_hash_table_lookup(js->frame_contexts, iframe);
@@ -66925,13 +66919,9 @@ ns_js_new(ns_js_log_cb log_cb, gpointer log_user_data,
         JS_SetMaxStackSize(js->rt, (size_t)5 * 1024 * 1024);
     }
     if (!js->rt) { g_free(js); return NULL; }
-    js->ctx = JS_NewContext(js->rt);
-    if (js->ctx) ns_js_add_engine_private_names(js->ctx);
+    js->ctx = ns_js_realm_context_new(js);
     if (!js->ctx) { ns_js_runtime_free(js->rt); g_free(js); return NULL; }
-    JS_AddEnginePrivateName(js->ctx, "__ndRealmDoc");
-    JS_AddEnginePrivateName(js->ctx, "__ndRealmWindow");
     js->main_realm_ctx = js->ctx;
-    JS_SetContextOpaque(js->ctx, js);
     JS_SetRuntimeOpaque(js->rt, js);
     JS_SetModuleLoaderFunc2(js->rt, ns_js_module_normalize,
                             ns_js_module_loader, NULL, js);
@@ -66999,7 +66989,7 @@ ns_js_new(ns_js_log_cb log_cb, gpointer log_user_data,
         js->local_storage_disabled = c ? !c->local_storage_enabled : FALSE;
     }
 
-    ns_js_setup_window_globals(js, ctx);
+    ns_js_realm_build_globals(js, ctx);
     ns_set_active_js(js);
     return js;
 }
@@ -70844,7 +70834,6 @@ ns_js_install_document(ns_js *js, ns_node *doc, const char *base_url)
         }
         JS_FreeValue(ctx, doc_ctor);
     }
-    ns_document_protos_install_api(ctx, global);
     ns_document_expose_legacy_named(js, js->current_doc, document);
     JS_SetPropertyStr(ctx, global, "document", document);
 
@@ -70880,11 +70869,31 @@ ns_js_install_document(ns_js *js, ns_node *doc, const char *base_url)
         JS_FreeValue(ctx, r);
     }
 
-    ns_js_setup_document_interfaces(js, ctx, global);
-
     JS_FreeValue(ctx, global);
 
     ns_js_setup_realm_scripts(js, ctx);
+}
+
+static JSContext *
+ns_js_realm_context_new(ns_js *js)
+{
+    JSContext *ctx = JS_NewContext(js->rt);
+    if (!ctx) return NULL;
+    ns_js_add_engine_private_names(ctx);
+    JS_AddEnginePrivateName(ctx, "__ndRealmDoc");
+    JS_AddEnginePrivateName(ctx, "__ndRealmWindow");
+    JS_SetContextOpaque(ctx, js);
+    return ctx;
+}
+
+static void
+ns_js_realm_build_globals(ns_js *js, JSContext *ctx)
+{
+    ns_js_setup_window_globals(js, ctx);
+    JSValue global = JS_GetGlobalObject(ctx);
+    ns_document_protos_install_api(ctx, global);
+    ns_js_setup_document_interfaces(js, ctx, global);
+    JS_FreeValue(ctx, global);
 }
 
 void
