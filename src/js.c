@@ -57128,7 +57128,7 @@ ns_iframe_make_scope(JSContext *ctx, JSValue iframe_doc, const char *initial_url
 }
 
 static const char ns_iframe_global_bootstrap[] =
-    "(function(G, realWin, iframeDoc, initialURL, sandbox, frameEl, frameName, childFrameOf, framePostMessage, docURL, windowEvents, nativeFetch, frameStorage, frameNavigate, sameOriginWindow, windowOp, postFrom){"
+    "(function(G, realWin, iframeDoc, initialURL, sandbox, frameEl, frameName, childFrameOf, framePostMessage, docURL, windowEvents, frameStorage, frameNavigate, sameOriginWindow, windowOp, postFrom){"
     "  var url = initialURL || 'about:blank';"
     "  var shown = docURL || '';"
     "  function vis(){ return shown || url; }"
@@ -57137,9 +57137,6 @@ static const char ns_iframe_global_bootstrap[] =
     "  var win = G, ownWin = G, Proxy = G.Proxy;"
     NS_IFRAME_LOCATION_HISTORY_JS
     "  function def(name, d){ d.configurable = true; try { Object.defineProperty(G, name, d); } catch(e){} }"
-    "  def('window',     { value: win, writable: true });"
-    "  def('self',       { value: win, writable: true });"
-    "  def('event',      { value: undefined, writable: true });"
     NS_CROSS_ORIGIN_LOCATION_JS
     "  var crossWindows = new WeakMap(), weakGet = WeakMap.prototype.get,"
     "      weakSet = WeakMap.prototype.set, weakHas = WeakMap.prototype.has,"
@@ -57193,12 +57190,10 @@ static const char ns_iframe_global_bootstrap[] =
     "  def('__ndParentWindowProxy', { value: parentWin });"
     "  def('top',        { value: topWin, writable: true });"
     "  def('parent',     { value: parentWin, writable: true });"
-    "  def('frames',     { value: win, writable: true });"
     "  def('document',   { value: iframeDoc, writable: true, enumerable: true });"
     "  def('history',    { value: hist, writable: true, enumerable: true });"
     "  def('location',   { enumerable: true, get: function(){ return loc; },"
     "                      set: function(v){ loc.href = v; } });"
-    "  def('fetch', { writable: true, value: nativeFetch });"
     "  def('onhashchange', { get: function(){ return onhash; }, set: function(v){ onhash=v; } });"
     "  def('onpopstate',   { get: function(){ return onpop; }, set: function(v){ onpop=v; } });"
     "  def('onmessage',    { get: function(){ return onmsg; }, set: function(v){ onmsg=v; } });"
@@ -57258,8 +57253,6 @@ static const char ns_iframe_global_bootstrap[] =
     "    try { Object.defineProperty(obj, Symbol.toStringTag,"
     "      { value: iface, writable: false, enumerable: false, configurable: true }); } catch (e) {}"
     "  }"
-    "  try { Object.defineProperty(G, Symbol.toStringTag,"
-    "    { value: 'Window', writable: false, enumerable: false, configurable: true }); } catch (e) {}"
     "  try {"
     "    ['timeline', 'pictureInPictureEnabled'].forEach(function(k){"
     "      if (iframeDoc && !(k in iframeDoc) && realWin.document && k in realWin.document &&"
@@ -57295,7 +57288,6 @@ static const char ns_iframe_global_bootstrap[] =
     "    try { Object.setPrototypeOf(FrameRange, OrigRange); } catch (e) {}"
     "    def('Range', { value: FrameRange, writable: true });"
     "  }"
-    "  try { Object.setPrototypeOf(G, G.Window.prototype); } catch (e) {}"
     "  tagAs(loc, 'Location');"
     "  tagAs(hist, 'History');"
     "  if (iframeDoc) {"
@@ -58188,7 +58180,6 @@ ns_iframe_make_realm_context(ns_js *js, ns_node *iframe,
             ns_window_post_message_data, 2, 0, 1, post_data);
         JSValue docv = doc_url && *doc_url ? JS_NewString(fctx, doc_url)
                                            : JS_UNDEFINED;
-        JSValue native_fetch = JS_NewCFunction(fctx, ns_js_fetch, "fetch", 1);
         JSValue window_events = JS_NewObjectProto(fctx, JS_NULL);
         JS_SetPropertyStr(fctx, window_events, "add",
             JS_NewCFunction(fctx, ns_window_addEventListener,
@@ -58210,19 +58201,18 @@ ns_iframe_make_realm_context(ns_js *js, ns_node *iframe,
                                             "__nsCrossWindowOp", 3);
         JSValue post_from = JS_NewCFunction(fctx, ns_window_post_message_from,
                                             "__nsPostMessageFrom", 5);
-        JSValueConst args[17] = { fg, parent_global, iframe_doc, urlv, sbv,
+        JSValueConst args[16] = { fg, parent_global, iframe_doc, urlv, sbv,
                                   frame_el, frame_name_v,
                                   child_frame_of, post_message, docv,
-                                  window_events, native_fetch, frame_storage,
+                                  window_events, frame_storage,
                                   frame_navigate, same_origin_window,
                                   window_op, post_from };
-        JSValue res = JS_Call(fctx, maker, JS_UNDEFINED, 17, args);
+        JSValue res = JS_Call(fctx, maker, JS_UNDEFINED, 16, args);
         JS_FreeValue(fctx, post_from);
         JS_FreeValue(fctx, window_op);
         JS_FreeValue(fctx, same_origin_window);
         JS_FreeValue(fctx, frame_navigate);
         JS_FreeValue(fctx, frame_storage);
-        JS_FreeValue(fctx, native_fetch);
         JS_FreeValue(fctx, window_events);
         JS_FreeValue(fctx, docv);
         JS_FreeValue(fctx, frame_name_v);
