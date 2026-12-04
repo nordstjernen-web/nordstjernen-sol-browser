@@ -23,6 +23,7 @@
 #   --no-serve        assume a WPT server is already running at --base
 #   --timeout-ms=N    per-test timeout in ms (default 15000)
 #   --results=FILE    append one JSON line per test to FILE
+#   --jobs=N          tests run at once (default: number of CPUs)
 #   --list            print the enumerated test URLs and exit
 #
 # Environment overrides:
@@ -39,6 +40,7 @@ SERVE=1
 TIMEOUT_MS=15000
 RESULTS=""
 LIST=0
+JOBS=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)
 PATHS=()
 
 for arg in "$@"; do
@@ -49,6 +51,7 @@ for arg in "$@"; do
         --timeout-ms=*) TIMEOUT_MS=${arg#*=} ;;
         --results=*)    RESULTS=${arg#*=} ;;
         --list)         LIST=1 ;;
+        --jobs=*)       JOBS=${arg#*=} ;;
         --*)            echo "error: unknown option $arg" >&2; exit 2 ;;
         *)              PATHS+=("$arg") ;;
     esac
@@ -59,6 +62,9 @@ if [ -z "$WPT_ROOT" ] || [ ! -d "$WPT_ROOT" ]; then
     exit 2
 fi
 WPT_ROOT=$(cd "$WPT_ROOT" && pwd)
+case "$JOBS" in
+    ''|*[!0-9]*|0) echo "error: --jobs=N needs a positive number" >&2; exit 2 ;;
+esac
 if [ "${#PATHS[@]}" -eq 0 ]; then
     echo "error: no test paths given (e.g. scripts/wpt-run.sh --wpt-root=~/wpt dom/events)" >&2
     exit 2
@@ -187,13 +193,8 @@ if ! curl -sf --max-time 3 -o /dev/null "$BASE/"; then
     fi
 fi
 
-total_files=0; ok_files=0; fail_files=0; timeout_files=0
-total_sub=0; pass_sub=0; fail_sub=0; timeout_sub=0; notrun_sub=0; pf_sub=0
-
-for rel in "${TESTS[@]}"; do
-  while IFS= read -r url; do
-    [ -n "$url" ] || continue
-    total_files=$((total_files + 1))
+run_one() {
+    local idx="$1" url="$2" out rc summary status
     set +e
     out=$(timeout -k 5 "$(( TIMEOUT_MS / 1000 + 10 ))" \
           "$BIN" --wpt --wpt-timeout-ms="$TIMEOUT_MS" "$BASE$url" 2>/dev/null)
@@ -201,17 +202,51 @@ for rel in "${TESTS[@]}"; do
     set -e
     if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then rc=2; fi
     summary=$(printf '%s\n' "$out" | sed -n 's/^WPT SUMMARY //p' | head -1)
-    json=$(printf '%s\n' "$out" | sed -n 's/^WPT JSON //p' | head -1)
+    printf '%s\n' "$out" | sed -n 's/^WPT JSON //p' | head -1 > "$WORK/$idx.json"
+    printf '%d\n%s\n' "$rc" "$summary" > "$WORK/$idx.rc"
     case "$rc" in
-        0) ok_files=$((ok_files + 1));           status="ok     " ;;
-        2) timeout_files=$((timeout_files + 1)); status="TIMEOUT" ;;
-        *) fail_files=$((fail_files + 1));       status="FAIL   " ;;
+        0) status="ok     " ;;
+        2) status="TIMEOUT" ;;
+        *) status="FAIL   " ;;
     esac
-    echo "$status $url  ${summary:-no result}"
+    report="$status $url  ${summary:-no result}"
     if [ "$rc" -ne 0 ] && [ -n "$out" ]; then
-        printf '%s\n' "$out" | grep -E '^WPT (FAIL|TIMEOUT|NOTRUN|HARNESS (ERROR|TIMEOUT|PRECONDITION_FAILED))' \
-            | sed 's/^/    /' || true
+        detail=$(printf '%s\n' "$out" | grep -E '^WPT (FAIL|TIMEOUT|NOTRUN|HARNESS (ERROR|TIMEOUT|PRECONDITION_FAILED))' \
+                 | sed 's/^/    /' || true)
+        [ -n "$detail" ] && report="$report"$'\n'"$detail"
     fi
+    printf '%s\n' "$report"
+}
+
+WORK=$(mktemp -d)
+trap 'cleanup; rm -rf "$WORK"' EXIT
+URLS=()
+for rel in "${TESTS[@]}"; do
+    while IFS= read -r url; do
+        [ -n "$url" ] && URLS+=("$url")
+    done < <(urls_for "$rel")
+done
+
+export BIN BASE TIMEOUT_MS WORK
+export -f run_one
+for i in "${!URLS[@]}"; do
+    printf '%d %s\n' "$i" "${URLS[$i]}"
+done | xargs -P "$JOBS" -L 1 bash -c 'run_one "$0" "$1"'
+
+total_files=0; ok_files=0; fail_files=0; timeout_files=0
+total_sub=0; pass_sub=0; fail_sub=0; timeout_sub=0; notrun_sub=0; pf_sub=0
+
+for i in "${!URLS[@]}"; do
+    url=${URLS[$i]}
+    rc=$(sed -n 1p "$WORK/$i.rc" 2>/dev/null || echo 1)
+    summary=$(sed -n 2p "$WORK/$i.rc" 2>/dev/null || true)
+    json=$(cat "$WORK/$i.json" 2>/dev/null || true)
+    total_files=$((total_files + 1))
+    case "$rc" in
+        0) ok_files=$((ok_files + 1)) ;;
+        2) timeout_files=$((timeout_files + 1)) ;;
+        *) fail_files=$((fail_files + 1)) ;;
+    esac
     for kv in $summary; do
         n=${kv#*=}
         case "$kv" in
@@ -227,7 +262,6 @@ for rel in "${TESTS[@]}"; do
         printf '{"test":"%s","exit":%d,"result":%s}\n' \
                "$url" "$rc" "${json:-null}" >> "$RESULTS"
     fi
-  done < <(urls_for "$rel")
 done
 
 echo

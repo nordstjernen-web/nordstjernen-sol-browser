@@ -12,7 +12,7 @@
 #   PATH is a tracked area or a sub-path of one (e.g. "dom/nodes" or
 #   "url/url-tojson.any.js"). No PATHs means a full run.
 # Options are passed through to wpt-run.sh (--base, --no-serve,
-# --timeout-ms). Build the browser first (scripts/dev.sh build).
+# --timeout-ms, --jobs). Build the browser first (scripts/dev.sh build).
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -82,10 +82,7 @@ for p in "${PATHS[@]}"; do
     [ -d "$WPT_ROOT/$p" ] && prefixes="$prefixes,/$p/"
 done
 
-for p in "${PATHS[@]}"; do
-    "$ROOT/scripts/wpt-run.sh" --results="$jsonl" "${OPTS[@]}" "$p" >&2 || true
-    echo "done: $p" >&2
-done
+"$ROOT/scripts/wpt-run.sh" --results="$jsonl" "${OPTS[@]}" "${PATHS[@]}" >&2 || true
 
 mkdir -p "$ROOT/docs/wpt-runs"
 python3 - "$ROOT/docs/wpt-subtests.tsv" "$jsonl" \
