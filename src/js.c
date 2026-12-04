@@ -37860,7 +37860,9 @@ ns_js_dispatch_window_only_event(ns_js *js, const ns_node *target_doc,
 static JSContext *
 ns_js_event_realm(ns_js *js, const ns_node *target)
 {
-    JSContext *realm = ns_js_node_realm_context(js, target);
+    const ns_node *home = target && ns_js_node_frame(target) == target
+        ? target->parent : target;
+    JSContext *realm = home ? ns_js_node_realm_context(js, home) : NULL;
     if (realm) return realm;
     const ns_node *root = target;
     while (root && root->parent) root = root->parent;
