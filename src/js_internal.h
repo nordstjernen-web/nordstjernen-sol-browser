@@ -74,6 +74,32 @@ typedef struct ns_doc_lifecycle {
     gint64   images_deadline_us;
 } ns_doc_lifecycle;
 
+typedef struct ns_realm_record {
+    JSValue       proto_node;
+    JSValue       proto_element;
+    JSValue       proto_htmlelement;
+    JSValue       proto_htmlunknownelement;
+    JSValue       proto_svgelement;
+    JSValue       proto_svgaelement;
+    JSValue       proto_mathmlelement;
+    JSValue       proto_chardata;
+    JSValue       proto_text;
+    JSValue       proto_comment;
+    JSValue       proto_cdata;
+    JSValue       proto_pi;
+    JSValue       proto_doctype;
+    JSValue       proto_docfrag;
+    JSValue       proto_document;
+    JSValue       live_html_proto;
+    JSValue       live_node_proto;
+    JSValue       live_radionode_proto;
+    JSValue       navigator_brand;
+    JSValue       navigation;
+    GHashTable   *per_tag_protos;
+    int           dom_protos_set;
+    int           live_protos_set;
+} ns_realm_record;
+
 struct ns_js {
     JSRuntime    *rt;
     JSContext    *ctx;
@@ -180,7 +206,6 @@ struct ns_js {
     GPtrArray    *history_entries;
     int           history_pos;
     guint64       nav_key_seq;
-    JSValue       navigation;
     char         *current_url;
     char         *document_origin;
     ns_node       *current_doc;
@@ -309,8 +334,9 @@ struct ns_js {
     GHashTable   *window_outwards;
     GQueue       *message_tasks;
     GHashTable   *realm_cloners;
+    ns_realm_record protos;
+    GHashTable   *realm_protos;
     GHashTable   *realm_origins;
-    JSValue       navigator_brand;
     guint         message_task_source;
     guint         lifecycle_source;
     GPtrArray    *lifecycles;
@@ -407,10 +433,6 @@ struct ns_js {
     int           cssom_style_write;
     JSValue       nodelist_decorator;
     int           nodelist_decorator_set;
-    JSValue       live_html_proto;
-    JSValue       live_node_proto;
-    JSValue       live_radionode_proto;
-    int           live_protos_set;
     JSValue       computed_style_proxy;
     int           computed_style_proxy_set;
     JSValue       url_helper;
@@ -431,23 +453,6 @@ struct ns_js {
     JSAtom        atom_propagation_stopped;
     int           listener_atoms_set;
     guint64       dom_gen;
-    JSValue       proto_node;
-    JSValue       proto_element;
-    JSValue       proto_htmlelement;
-    JSValue       proto_htmlunknownelement;
-    JSValue       proto_svgelement;
-    JSValue       proto_svgaelement;
-    JSValue       proto_mathmlelement;
-    JSValue       proto_chardata;
-    JSValue       proto_text;
-    JSValue       proto_comment;
-    JSValue       proto_cdata;
-    JSValue       proto_pi;
-    JSValue       proto_doctype;
-    JSValue       proto_docfrag;
-    JSValue       proto_document;
-    GHashTable   *per_tag_protos;
-    int           dom_protos_set;
     struct {
         const void *root;
         char        kind;
