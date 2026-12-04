@@ -544,8 +544,6 @@ static JSContext *ns_js_node_realm_context(ns_js *js, const ns_node *node);
 static ns_realm_record *ns_js_protos(ns_js *js, JSContext *ctx);
 static const ns_realm_record *ns_js_protos_find(ns_js *js, JSContext *ctx);
 static void ns_realm_record_init(ns_realm_record *rp);
-static void ns_realm_adopt_engine_event(ns_js *js, JSContext *realm,
-                                        JSValueConst event);
 static gboolean ns_iframe_is_cross_origin(ns_js *js, const ns_node *iframe);
 static void ns_js_name_engine_members(JSContext *ctx);
 static void ns_js_link_interfaces(JSContext *ctx);
@@ -18863,6 +18861,7 @@ typedef struct {
 
 static void ns_history_save_scroll(ns_js *js);
 
+static JSContext *ns_js_event_realm(ns_js *js, const ns_node *target);
 static gboolean ns_js_dispatch_built_event(ns_js *js, const ns_node *target,
                                            const char *type, JSValue event,
                                            gboolean *default_prevented);
@@ -37858,6 +37857,18 @@ ns_js_dispatch_window_only_event(ns_js *js, const ns_node *target_doc,
     ns_event_dispatch_finish(js, event, default_prevented, &bg);
 }
 
+static JSContext *
+ns_js_event_realm(ns_js *js, const ns_node *target)
+{
+    JSContext *realm = ns_js_node_realm_context(js, target);
+    if (realm) return realm;
+    const ns_node *root = target;
+    while (root && root->parent) root = root->parent;
+    gboolean detached = !root || root->kind != NS_NODE_DOCUMENT ||
+                        (root->flags & NS_NODE_FRAGMENT);
+    return detached || !js->main_realm_ctx ? js->ctx : js->main_realm_ctx;
+}
+
 static gboolean
 ns_js_dispatch_built_event(ns_js *js, const ns_node *target, const char *type,
                            JSValue event, gboolean *default_prevented)
@@ -37866,14 +37877,7 @@ ns_js_dispatch_built_event(ns_js *js, const ns_node *target, const char *type,
     ns_node *saved_doc = js->current_doc;
     ns_node *saved_frame = js->raf_frame_ctx;
     ns_frame_url fu;
-    JSContext *target_ctx = ns_js_node_realm_context(js, target);
-    const ns_node *target_root = target;
-    while (target_root && target_root->parent) target_root = target_root->parent;
-    gboolean detached = !target_root || target_root->kind != NS_NODE_DOCUMENT ||
-                        (target_root->flags & NS_NODE_FRAGMENT);
-    js->ctx = target_ctx ? target_ctx
-            : detached ? saved_ctx : js->main_realm_ctx;
-    if (target_ctx) ns_realm_adopt_engine_event(js, target_ctx, event);
+    js->ctx = ns_js_event_realm(js, target);
     const ns_node *target_doc = target;
     while (target_doc && target_doc->kind != NS_NODE_DOCUMENT)
         target_doc = target_doc->parent;
@@ -38021,7 +38025,7 @@ static gboolean
 ns_js_dispatch_wheel_type(ns_js *js, const ns_node *target, const char *type,
                           double x, double y, double dx, double dy)
 {
-    JSContext *ctx = js->ctx;
+    JSContext *ctx = ns_js_event_realm(js, target);
     JSValue event = ns_make_event(ctx, type, target);
     gboolean cancelable = ns_path_has_active_listener(js, target, type);
     JS_SetPropertyStr(ctx, event, "bubbles",    JS_TRUE);
@@ -38079,7 +38083,7 @@ static gboolean
 ns_js_dispatch_touch_type(ns_js *js, const ns_node *target, const char *type,
                           double x, double y)
 {
-    JSContext *ctx = js->ctx;
+    JSContext *ctx = ns_js_event_realm(js, target);
     if (strcmp(type, "touchstart") == 0 || strcmp(type, "touchend") == 0)
         ns_js_note_user_activation(js);
     JSValue event = ns_make_event(ctx, type, target);
@@ -38265,9 +38269,10 @@ ns_js_flush_scrollend(ns_js *js)
         for (guint i = 0; i < targets->len; i++) {
             const ns_node *el = targets->pdata[i];
             if (!ns_js_node_in_page(js, el)) continue;
-            JSValue ev = ns_make_event(ctx, "scrollend", el);
-            JS_SetPropertyStr(ctx, ev, "bubbles", JS_FALSE);
-            JS_SetPropertyStr(ctx, ev, "cancelable", JS_FALSE);
+            JSContext *el_ctx = ns_js_event_realm(js, el);
+            JSValue ev = ns_make_event(el_ctx, "scrollend", el);
+            JS_SetPropertyStr(el_ctx, ev, "bubbles", JS_FALSE);
+            JS_SetPropertyStr(el_ctx, ev, "cancelable", JS_FALSE);
             ns_js_dispatch_built_event(js, el, "scrollend", ev, NULL);
         }
         g_ptr_array_free(targets, TRUE);
@@ -38281,8 +38286,9 @@ ns_js_flush_scrollend(ns_js *js)
         ns_js_dispatch_window_only_event(js, js->current_doc, "scrollend",
                                          ev, NULL);
         if (js->current_doc) {
-            JSValue dev = ns_make_event(ctx, "scrollend", js->current_doc);
-            JS_SetPropertyStr(ctx, dev, "cancelable", JS_FALSE);
+            JSContext *doc_ctx = ns_js_event_realm(js, js->current_doc);
+            JSValue dev = ns_make_event(doc_ctx, "scrollend", js->current_doc);
+            JS_SetPropertyStr(doc_ctx, dev, "cancelable", JS_FALSE);
             ns_js_dispatch_built_event(js, js->current_doc, "scrollend", dev,
                                        NULL);
         }
@@ -38725,7 +38731,7 @@ ns_js_dispatch_event(ns_js *js, const ns_node *target, const char *type,
     if (default_prevented) *default_prevented = FALSE;
     if (!js || !target || !type) return FALSE;
     if (js->halted || js->in_pump) return FALSE;
-    JSValue event = ns_make_event(js->ctx, type, target);
+    JSValue event = ns_make_event(ns_js_event_realm(js, target), type, target);
     gboolean bubbles = TRUE, cancelable = TRUE;
     ns_event_type_init_flags(type, target->kind == NS_NODE_DOCUMENT,
                              &bubbles, &cancelable);
@@ -38742,7 +38748,7 @@ ns_js_anim_event_cb(const ns_node *node, const char *type,
     ns_js *js = user;
     if (!js || !js->ctx || !node || js->halted) return;
     if (node->flags & NS_NODE_UA_OVERLAY) return;
-    JSContext *ctx = js->ctx;
+    JSContext *ctx = ns_js_event_realm(js, node);
     if (g_str_has_prefix(type, "__ns")) {
         JSValue global = JS_GetGlobalObject(ctx);
         JSValue hook = JS_GetPropertyStr(ctx, global, "__ns_anim_script_event");
@@ -38817,7 +38823,7 @@ ns_js_smil_event_cb(const ns_node *node, ns_smil_event_kind kind,
         ns_smil_dom_event(node, type);
         return FALSE;
     }
-    JSContext *ctx = js->ctx;
+    JSContext *ctx = ns_js_event_realm(js, node);
     JSValue el = ns_make_element(ctx, node);
     JSValue event = ns_make_event(ctx, type, node);
     JS_SetPropertyStr(ctx, event, "bubbles",    JS_FALSE);
@@ -38857,7 +38863,7 @@ ns_js_dispatch_submit_event(ns_js *js, const ns_node *form,
     if (default_prevented) *default_prevented = FALSE;
     if (!js || !form) return FALSE;
     if (js->halted || js->in_pump) return FALSE;
-    JSValue event = ns_make_event(js->ctx, "submit", form);
+    JSValue event = ns_make_event(ns_js_event_realm(js, form), "submit", form);
     JS_SetPropertyStr(js->ctx, event, "submitter",
                       submitter ? ns_make_element(js->ctx, submitter) : JS_NULL);
     return ns_js_dispatch_built_event(js, form, "submit", event,
@@ -39017,7 +39023,7 @@ ns_js_fire_toggle_event(ns_js *js, const ns_node *target, const char *type,
     if (default_prevented) *default_prevented = FALSE;
     if (!js || !target || !type) return FALSE;
     if (js->halted || js->in_pump) return FALSE;
-    JSContext *ctx = js->ctx;
+    JSContext *ctx = ns_js_event_realm(js, target);
     JSValue event = ns_make_event(ctx, type, target);
     JS_SetPropertyStr(ctx, event, "bubbles", JS_FALSE);
     JS_SetPropertyStr(ctx, event, "cancelable",
@@ -39047,7 +39053,7 @@ ns_js_dispatch_resource_event(ns_js *js, const ns_node *target, const char *type
 {
     if (!js || !target || !type) return FALSE;
     if (js->halted || js->in_pump) return FALSE;
-    JSValue event = ns_make_event(js->ctx, type, target);
+    JSValue event = ns_make_event(ns_js_event_realm(js, target), type, target);
     JS_SetPropertyStr(js->ctx, event, "bubbles", JS_FALSE);
     JS_SetPropertyStr(js->ctx, event, "cancelable", JS_FALSE);
     return ns_js_dispatch_built_event(js, target, type, event, NULL);
@@ -39153,7 +39159,7 @@ ns_js_dispatch_key_event_full(ns_js *js, const ns_node *target, const char *type
     if (strcmp(type, "keydown") == 0 &&
         (!key || strcmp(key, "Escape") != 0))
         ns_js_note_user_activation(js);
-    JSValue event = ns_make_event(js->ctx, type, target);
+    JSValue event = ns_make_event(ns_js_event_realm(js, target), type, target);
     JS_SetPropertyStr(js->ctx, event, "key",     JS_NewString(js->ctx, key  ? key  : ""));
     JS_SetPropertyStr(js->ctx, event, "code",    JS_NewString(js->ctx, code ? code : ""));
     JS_SetPropertyStr(js->ctx, event, "keyCode", JS_NewInt32 (js->ctx, key_code));
@@ -39186,7 +39192,7 @@ ns_js_dispatch_input_event(ns_js *js, const ns_node *target, const char *type,
     if (default_prevented) *default_prevented = FALSE;
     if (!js || !target || !type) return FALSE;
     if (js->halted || js->in_pump) return FALSE;
-    JSContext *ctx = js->ctx;
+    JSContext *ctx = ns_js_event_realm(js, target);
     JSValue event = ns_make_event(ctx, type, target);
     ns_event_adopt_interface(ctx, event, "InputEvent");
     JS_SetPropertyStr(ctx, event, "bubbles", JS_TRUE);
@@ -39237,8 +39243,7 @@ ns_js_build_mouse_event(ns_js *js, const ns_node *target, const char *type,
                         gboolean meta, const ns_node *related,
                         JSContext **out_ctx)
 {
-    JSContext *ctx = ns_js_node_realm_context(js, target);
-    if (!ctx) ctx = js->main_realm_ctx ? js->main_realm_ctx : js->ctx;
+    JSContext *ctx = ns_js_event_realm(js, target);
     *out_ctx = ctx;
     related = ns_js_related_target_for(target, related);
     double frame_x = 0, frame_y = 0;
@@ -39563,9 +39568,8 @@ ns_js_dispatch_clipboard_event(ns_js *js, const ns_node *target,
     if (default_prevented) *default_prevented = FALSE;
     if (!js || !target || !type) return FALSE;
     if (js->halted || js->in_pump) return FALSE;
-    JSContext *ctx = js->ctx;
-    JSContext *target_ctx = ns_js_node_realm_context(js, target);
-    if (!target_ctx) target_ctx = ctx;
+    JSContext *ctx = ns_js_event_realm(js, target);
+    JSContext *target_ctx = ctx;
     JSValue data = ns_js_new_data_transfer(target_ctx);
     if (text && JS_IsObject(data))
         ns_js_data_transfer_set(target_ctx, data, "text/plain", text);
@@ -39717,7 +39721,7 @@ ns_js_dispatch_drag_event(ns_js *js, ns_js_drag_session *session,
     if (!js || !target || !type) return FALSE;
     if (js->halted || js->in_pump) return FALSE;
     if (session && session->js != js) return FALSE;
-    JSContext *ctx = js->ctx;
+    JSContext *ctx = ns_js_event_realm(js, target);
     JSValue event = ns_make_event(ctx, type, target);
     gboolean cancelable =
         strcmp(type, "dragstart") == 0 ||
@@ -46898,7 +46902,7 @@ static void
 ns_slot_fire_change(ns_js *js, ns_node *slot)
 {
     if (js->halted || js->in_pump) return;
-    JSValue event = ns_make_event(js->ctx, "slotchange", slot);
+    JSValue event = ns_make_event(ns_js_event_realm(js, slot), "slotchange", slot);
     JS_SetPropertyStr(js->ctx, event, "bubbles", JS_TRUE);
     JS_SetPropertyStr(js->ctx, event, "cancelable", JS_FALSE);
     ns_js_dispatch_built_event(js, slot, "slotchange", event, NULL);
@@ -50286,7 +50290,7 @@ ns_js_dispatch_focus_event(ns_js *js, const ns_node *target, const char *type,
                            const ns_node *related)
 {
     if (js->halted || js->in_pump) return;
-    JSContext *ctx = js->ctx;
+    JSContext *ctx = ns_js_event_realm(js, target);
     JSValue event = ns_make_event(ctx, type, target);
     gboolean bubbles = FALSE, cancelable = FALSE;
     ns_event_type_init_flags(type, FALSE, &bubbles, &cancelable);
@@ -52206,7 +52210,7 @@ ns_js_fire_simple_event(ns_js *js, ns_node *el, const char *type,
                         gboolean cancelable)
 {
     if (js->halted || js->in_pump) return FALSE;
-    JSValue event = ns_make_event(js->ctx, type, el);
+    JSValue event = ns_make_event(ns_js_event_realm(js, el), type, el);
     JS_SetPropertyStr(js->ctx, event, "bubbles", JS_FALSE);
     JS_SetPropertyStr(js->ctx, event, "cancelable",
                       cancelable ? JS_TRUE : JS_FALSE);
@@ -52625,7 +52629,7 @@ ns_js_fire_command_event(ns_js *js, ns_node *target, const char *command,
                          const ns_node *source)
 {
     if (js->halted || js->in_pump) return TRUE;
-    JSContext *ctx = js->ctx;
+    JSContext *ctx = ns_js_event_realm(js, target);
     JSValue event = ns_make_event(ctx, "command", target);
     JS_SetPropertyStr(ctx, event, "bubbles", JS_FALSE);
     JS_SetPropertyStr(ctx, event, "cancelable", JS_TRUE);
@@ -53253,7 +53257,7 @@ ns_js_click_with_activation(ns_js *js, const ns_node *el)
     if (kind)
         ns_checkable_pre_click(js, (ns_node *)act, kind, &click_state);
     gboolean prevented = FALSE;
-    JSValue event = ns_make_event(js->ctx, "click", el);
+    JSValue event = ns_make_event(ns_js_event_realm(js, el), "click", el);
     JS_SetPropertyStr(js->ctx, event, "composed", JS_TRUE);
     if (js->synthetic_click_depth > 0)
         JS_SetPropertyStr(js->ctx, event, "_is_trusted", JS_FALSE);
@@ -58040,18 +58044,6 @@ ns_realm_cloner_fill_class_protos(ns_realm_cloner *rc)
     }
     JS_FreeValue(rc->dst, object_proto);
     JS_FreeValue(rc->dst, dst_global);
-}
-
-static void
-ns_realm_adopt_engine_event(ns_js *js, JSContext *realm, JSValueConst event)
-{
-    ns_realm_cloner *rc = ns_realm_cloner_lookup(js, realm);
-    if (!rc || !JS_IsObject(event)) return;
-    JSValue proto = JS_GetPrototype(realm, event);
-    gboolean foreign = JS_IsObject(proto) &&
-        g_hash_table_contains(rc->memo, JS_VALUE_GET_PTR(proto));
-    JS_FreeValue(realm, proto);
-    if (foreign) ns_realm_adopt_in_place(rc, event, FALSE);
 }
 
 static ns_realm_cloner *
