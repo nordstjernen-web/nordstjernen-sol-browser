@@ -2,7 +2,7 @@
 
 Tracks Nordstjernen's results on the
 [web-platform-tests](https://github.com/web-platform-tests/wpt)
-suite over time: a fixed 15-area slice measured exactly (see
+suite over time: a fixed 19-area slice measured exactly (see
 "Tracked slice" below), and a sampled estimate of the whole-suite
 score browsers are compared by. See `docs/wpt.md` for how the
 harness integration works. Scores update via `scripts/wpt-score.sh`
@@ -95,6 +95,12 @@ subtest passed; "subtests passing" counts individual testharness.js
 results. The Notes column records whether a row came from a full or
 partial run — a partial row mixes revisions for the areas it did not
 touch.
+
+From 2026-12-05 the slice has 19 areas (see "Tracked slice"), so these
+rows are not comparable with the table above.
+
+| Date | Nordstjernen | WPT | Files ok | Subtests passing | Notes |
+|------|--------------|-----|----------|------------------|-------|
 
 ## Per-area results — 2026-12-05
 
@@ -317,7 +323,14 @@ The loop, drivable end-to-end by a Claude session:
 `dom/lists`, `dom/collections`, `url`, `console`, `hr-time`,
 `html/webappapis/atob`, `html/webappapis/timers`,
 `html/dom/elements`, `WebCryptoAPI/digest`, `xhr/formdata`,
-`html/semantics/forms/the-form-element`
+`html/semantics/forms/the-form-element`,
+`html/semantics/scripting-1/the-script-element`,
+`html/semantics/embedded-content/the-iframe-element`,
+`html/browsers/the-window-object`,
+`html/webappapis/dynamic-markup-insertion`
+
+The last four areas joined on 2026-12-05 to cover script execution and
+iframes; history from then on is in the second table.
 
 The slice is fixed so results stay comparable between runs; WPT
 itself moves, so small drifts in totals between WPT revisions are

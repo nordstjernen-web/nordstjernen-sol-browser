@@ -33,6 +33,10 @@ SLICES=(
     WebCryptoAPI/digest
     xhr/formdata
     html/semantics/forms/the-form-element
+    html/semantics/scripting-1/the-script-element
+    html/semantics/embedded-content/the-iframe-element
+    html/browsers/the-window-object
+    html/webappapis/dynamic-markup-insertion
 )
 
 WPT_ROOT=${NS_WPT_ROOT:-}
