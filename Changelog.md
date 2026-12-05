@@ -3,6 +3,14 @@ Changelog:
 
 1.0.55-dev:
 ======
+* Frames: iterating a node list from a frame no longer throws
+  `TypeError: Illegal invocation` on a page that has given
+  `HTMLFormElement.prototype` or `HTMLSelectElement.prototype` the array
+  iterator, as core-js does. A new frame's prototypes are copied from its
+  parent, the copy of that one function was shared with the frame's
+  `NodeList.prototype`, and the brand check for element methods was then
+  put on it. A function that a non-node interface also holds is now left
+  unbranded. Seen as a script error on sudoku.com and tetris.com.
 * Input: typed text goes only to an element that takes text. With a
   focused `<div tabindex>`, `<canvas tabindex>`, button or link, every
   key press set a `value` attribute on that element and fired
