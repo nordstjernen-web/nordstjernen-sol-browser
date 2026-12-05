@@ -3,6 +3,9 @@ Changelog:
 
 1.0.55-dev:
 ======
+* docs: `docs/ublock-origin-lite.md` shows how to install uBlock Origin
+  Lite and check that it blocks, with a screenshot; the README has a short
+  section pointing to it.
 * Extensions: uBlock Origin Lite's network blocking works. Its `.xpi`
   dropped into `~/.local/share/nordstjernen-extensions/` loads its default
   rulesets (about 19,000 rules) and blocks, redirects and rewrites

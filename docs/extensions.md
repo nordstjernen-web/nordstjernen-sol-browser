@@ -155,6 +155,8 @@ is the Manifest V3 edition of uBlock Origin, built around static
 from addons.mozilla.org (the add-on is `ublock-origin-lite`), put the
 file into `~/.local/share/nordstjernen-extensions/` and open a new tab;
 `about:nordstjernen` lists it with its rule count.
+[ublock-origin-lite.md](ublock-origin-lite.md) has the steps for each
+system and a screenshot.
 
 What works: the rulesets uBOL's manifest enables by default (uBlock
 filters, EasyList, EasyPrivacy, Peter Lowe's list, uBlock badware and
