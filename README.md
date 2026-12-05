@@ -220,8 +220,7 @@ Nordstjernen runs the network blocking of
 [uBlock Origin Lite](https://github.com/uBlockOrigin/uBOL-home). Download its
 `.xpi` from addons.mozilla.org, put the file into
 `~/.local/share/nordstjernen-extensions/` (on Windows
-`%LOCALAPPDATA%
-ordstjernen-extensions\`) and restart the browser;
+`%LOCALAPPDATA%\nordstjernen-extensions\`) and restart the browser;
 `about:nordstjernen` then lists it with about 19,000 blocking rules. Its
 cosmetic filtering, popup and dashboard do not work yet. Steps and a
 screenshot are in [docs/ublock-origin-lite.md](docs/ublock-origin-lite.md).
