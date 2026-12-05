@@ -3,6 +3,11 @@ Changelog:
 
 1.0.55-dev:
 ======
+* Security: a frame nested inside a cross-origin frame could run script
+  as the top-level page. A loaded frame's window was a "scope" object
+  that fell back to the top page's globals, so `frame.contentWindow.Image`
+  was the top page's own constructor, and its `constructor` ran code in
+  the top page's origin. A frame's window is now always its own.
 * Frames: same-origin iframes now run on the same code as the page
   instead of a parallel implementation in `src/js.c`. A frame's realm is
   built by the page's realm constructor rather than cloned from the

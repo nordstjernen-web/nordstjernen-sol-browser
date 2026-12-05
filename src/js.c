@@ -546,6 +546,9 @@ static const ns_realm_record *ns_js_protos_find(ns_js *js, JSContext *ctx);
 static void ns_realm_record_init(ns_realm_record *rp);
 static ns_realm_record *ns_location_frame(JSContext *ctx);
 static JSValue ns_location_new(JSContext *ctx);
+static const char *ns_frame_src_attr(const ns_node *frame);
+static JSValue ns_iframe_realm_window(JSContext *ctx, JSValueConst this_val,
+                                      ns_node *n);
 static gboolean ns_iframe_is_cross_origin(ns_js *js, const ns_node *iframe);
 static void ns_js_name_engine_members(JSContext *ctx);
 static void ns_js_link_interfaces(JSContext *ctx);
@@ -17079,23 +17082,7 @@ ns_window_post_message_deliver_job(JSContext *ctx, int argc, JSValueConst *argv)
     if (argc > 2)
         JS_SetPropertyStr(ctx, ev, "source",
             ns_message_event_source(ctx, js, actual_target, argv[2]));
-    JSValue deliver = JS_GetPropertyStr(ctx, actual_target, "__nsDeliverMessage");
-    if (JS_IsFunction(ctx, deliver)) {
-        ns_budget_guard bg = {0};
-        ns_js_budget_push(js, &bg);
-        g_autofree char *realm_url =
-            g_strdup(ns_js_realm_url(js, JS_GetFunctionRealm(ctx, deliver)));
-        ns_frame_url fu;
-        gboolean swap_url = js && realm_url && *realm_url;
-        if (swap_url) ns_frame_url_enter(js, &fu, realm_url);
-        ns_message_event_adopt_data(ctx, JS_GetFunctionRealm(ctx, deliver), ev);
-        JSValueConst args[1] = { ev };
-        JSValue r = JS_Call(ctx, deliver, actual_target, 1, args);
-        if (JS_IsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
-        JS_FreeValue(ctx, r);
-        if (swap_url) ns_frame_url_leave(js, &fu);
-        ns_js_budget_pop(js, &bg);
-    } else if (js && js->ctx) {
+    if (js && js->ctx) {
         ns_node *window_doc = NULL;
         JSContext *window_realm =
             ns_window_target_realm(js, actual_target, &window_doc);
@@ -17123,7 +17110,6 @@ ns_window_post_message_deliver_job(JSContext *ctx, int argc, JSValueConst *argv)
             ns_js_budget_pop(js, &bg);
         }
     }
-    JS_FreeValue(ctx, deliver);
     JS_FreeValue(ctx, actual_target);
     JS_FreeValue(ctx, forwarded);
     return JS_UNDEFINED;
@@ -17136,17 +17122,9 @@ ns_window_message_realm(JSContext *ctx, JSValueConst target)
     JSValue forwarded = ns_window_forward_of(js, target);
     JSValueConst actual = JS_IsObject(forwarded) ? (JSValueConst)forwarded
                                                  : target;
-    JSValue deliver = JS_GetPropertyStr(ctx, actual, "__nsDeliverMessage");
     JSContext *realm = ctx;
-    if (JS_IsException(deliver)) {
-        JS_FreeValue(ctx, JS_GetException(ctx));
-    } else if (JS_IsFunction(ctx, deliver)) {
-        realm = ns_function_realm(ctx, deliver);
-    } else {
-        JSContext *window_realm = ns_window_target_realm(js, actual, NULL);
-        if (window_realm) realm = window_realm;
-    }
-    JS_FreeValue(ctx, deliver);
+    JSContext *window_realm = ns_window_target_realm(js, actual, NULL);
+    if (window_realm) realm = window_realm;
     JS_FreeValue(ctx, forwarded);
     return realm;
 }
@@ -32310,7 +32288,6 @@ ns_js_add_engine_private_names(JSContext *ctx)
                                          "__nsPostMessageTo",
                                          "__nsPostMessageThis",
                                          "__nsPostMessageFrom",
-                                         "__nsDeliverMessage",
                                          "_realm",
                                          "_pair",
                                          "_queue",
@@ -37857,11 +37834,6 @@ ns_fire_window_property_handlers(ns_js *js, const ns_node *target,
     ns_window_named_resolving--;
     if (JS_IsException(handler)) {
         JS_FreeValue(ctx, JS_GetException(ctx));
-        handler = JS_UNDEFINED;
-    }
-    if (JS_IsFunction(ctx, handler) && frame_realm &&
-        ns_function_realm(ctx, handler) != frame_realm) {
-        JS_FreeValue(ctx, handler);
         handler = JS_UNDEFINED;
     }
     if (JS_IsFunction(ctx, handler)) {
@@ -46582,8 +46554,10 @@ ns_element_get_ownerDocument(JSContext *ctx, JSValueConst this_val)
     gboolean no_owner = JS_ToBool(ctx, noown) > 0;
     JS_FreeValue(ctx, noown);
     if (no_owner) return JS_NULL;
-    if (!js->current_doc) return JS_NULL;
-    return ns_make_element(ctx, js->current_doc);
+    ns_node *home = ns_js_context_document(ctx);
+    if (!home) home = js->current_doc;
+    if (!home) return JS_NULL;
+    return ns_make_element(ctx, home);
 }
 
 static JSValue ns_element_get_shadowRoot(JSContext *ctx, JSValueConst this_val);
@@ -57031,49 +57005,6 @@ ns_iframe_ensure_content_root(ns_node *iframe)
     return root;
 }
 
-#define NS_IFRAME_LOCATION_HISTORY_JS \
-    "  function mk(u, b){ try { return new ownWin.URL(u, b || url); } catch(e){ return null; } }" \
-    "  function report(e){"     "    try {"     "      var E = ownWin.ErrorEvent;"     "      if (typeof E !== 'function') return;"     "      selfDispatch(new E('error', { error: e, cancelable: true,"     "        message: e && e.message !== undefined ? String(e.message) : String(e) }));"     "    } catch(x){} }" \
-    "  function evt(type, props){" \
-    "    var e = null;" \
-    "    try { if (ownWin.Event) { e = new ownWin.Event(type); } } catch(x){}" \
-    "    if (!e) e = { type: type };" \
-    "    if (props) for (var k in props) { try { e[k] = props[k]; } catch(x){} }" \
-    "    return e;" \
-    "  }" \
-    "  function sameDoc(a, b){ var ua=mk(a), ub=mk(b);" \
-    "    return !!ua && !!ub && ua.origin===ub.origin && ua.pathname===ub.pathname && ua.search===ub.search; }" \
-    "  var loc = {};" \
-    "  ['protocol','host','hostname','port','pathname','search','origin'].forEach(function(p){" \
-    "    Object.defineProperty(loc, p, { configurable:true, enumerable:true," \
-    "      get: function(){ var u=mk(vis()); return u ? u[p] : ''; } }); });" \
-    "  Object.defineProperty(loc, 'href', { configurable:true, enumerable:true," \
-    "    get: function(){ return vis(); }," \
-    "    set: function(v){ var u=mk(v);" \
-    "      if(!u) throw new DOMException('location: invalid URL','SyntaxError');" \
-    "      var o=vis(); url=u.href; shown='';" \
-    "      if (o!==url && sameDoc(o,url)) fireHash(o,url);" \
-    "      else if (o!==url && typeof frameNavigate==='function') frameNavigate(url); } });" \
-    "  Object.defineProperty(loc, 'hash', { configurable:true, enumerable:true," \
-    "    get: function(){ var u=mk(vis()); return u ? u.hash : ''; }," \
-    "    set: function(v){ var u=mk(vis()); if(!u) return; u.hash=v; var o=vis();" \
-    "      if (shown) shown=u.href; else url=u.href;" \
-    "      if (o!==vis()) fireHash(o,vis()); } });" \
-    "  loc.assign = function(v){ this.href = v; };" \
-    "  loc.replace = function(v){ this.href = v; };" \
-    "  loc.reload = function(){};" \
-    "  loc.toString = function(){ return vis(); };" \
-    "  var topHist = realWin.history;" \
-    "  var topPush = topHist && topHist.pushState, topReplace = topHist && topHist.replaceState;" \
-    "  var hist = {" \
-    "    get state(){ return state; }, get length(){ return 1; }, scrollRestoration:'auto'," \
-    "    pushState: function(s,t,u){ if (this === topHist && topPush) return topPush.apply(topHist, arguments);" \
-    "      state=s; if(u!=null){ var n=mk(u); if(n){ url=n.href; shown=''; } } }," \
-    "    replaceState: function(s,t,u){ if (this === topHist && topReplace) return topReplace.apply(topHist, arguments);" \
-    "      state=s; if(u!=null){ var n=mk(u); if(n){ url=n.href; shown=''; } } }," \
-    "    back: function(){ firePop(); }, forward: function(){ firePop(); }, go: function(){ firePop(); }" \
-    "  };"
-
 #define NS_CROSS_ORIGIN_LOCATION_JS \
     "  function crossFallback(p){ return p === 'then' || p === Symbol.toStringTag ||" \
     "    p === Symbol.hasInstance || p === Symbol.isConcatSpreadable; }" \
@@ -57123,136 +57054,7 @@ ns_iframe_ensure_content_root(ns_node *iframe)
     "    });" \
     "  }"
 
-static const char ns_iframe_scope_bootstrap[] =
-    "(function(realWin, iframeDoc, initialURL, sandbox, docURL, frameStorage, frameNavigate){"
-    "  var url = initialURL || 'about:blank';"
-    "  var shown = docURL || '';"
-    "  function vis(){ return shown || url; }"
-    "  var hashL = [], popL = [], onhash = null, onpop = null, state = null;"
-    "  var msgL = [], onmsg = null;"
-    "  var win, ownWin = realWin;"
-    "  function selfDispatch(ev){ return realWin.dispatchEvent(ev); }"
-    NS_IFRAME_LOCATION_HISTORY_JS
-    "  function listen(list, fn, o){"
-    "    if (fn === null || (typeof fn !== 'function' && typeof fn !== 'object')) return;"
-    "    for (var i=0;i<list.length;i++) if (list[i].fn === fn) return;"
-    "    list.push({ fn: fn, once: !!(o && typeof o === 'object' && o.once) }); }"
-    "  function unlisten(list, fn){"
-    "    for (var i=0;i<list.length;i++) if (list[i].fn === fn) { list.splice(i,1); return; } }"
-    "  function fire(list, on, ev){"
-    "    var c = list.slice();"
-    "    for (var i=0;i<c.length;i++){"
-    "      var l = c[i], at = list.indexOf(l);"
-    "      if (at < 0) continue;"
-    "      if (l.once) list.splice(at, 1);"
-    "      try {"
-    "        if (typeof l.fn === 'function') l.fn.call(win, ev);"
-    "        else if (typeof l.fn.handleEvent === 'function') l.fn.handleEvent(ev);"
-    "      } catch(e){ report(e); }"
-    "    }"
-    "    if (typeof on === 'function') { try { on.call(win, ev); } catch(e){ report(e); } }"
-    "  }"
-    "  function fireHash(o, n){ fire(hashL, onhash, evt('hashchange', {oldURL:o, newURL:n})); }"
-    "  function firePop(){ fire(popL, onpop, evt('popstate', {state:state})); }"
-    "  var ov = {"
-    "    location: loc, history: hist, document: iframeDoc,"
-    "    fetch: function(input, init){"
-    "      var req = input;"
-    "      try { if (typeof input === 'string') { var u = mk(input); if (u) req = u.href; } } catch(e){}"
-    "      return realWin.fetch.call(win, req, init); },"
-    "    get onhashchange(){ return onhash; }, set onhashchange(v){ onhash=v; },"
-    "    get onpopstate(){ return onpop; }, set onpopstate(v){ onpop=v; },"
-    "    get onmessage(){ return onmsg; }, set onmessage(v){ onmsg=v; },"
-    "    __nsDeliverMessage: function(ev){ fire(msgL, onmsg, ev); },"
-    "    postMessage: realWin.__nsPostMessageThis,"
-    "    addEventListener: function(type, fn, o){"
-    "      if (type==='hashchange'){ listen(hashL, fn, o); return; }"
-    "      if (type==='popstate'){ listen(popL, fn, o); return; }"
-    "      if (type==='message'){ listen(msgL, fn, o); return; }"
-    "      return realWin.addEventListener(type, fn, o); },"
-    "    removeEventListener: function(type, fn, o){"
-    "      if (type==='hashchange'){ unlisten(hashL, fn); return; }"
-    "      if (type==='popstate'){ unlisten(popL, fn); return; }"
-    "      if (type==='message'){ unlisten(msgL, fn); return; }"
-    "      return realWin.removeEventListener(type, fn, o); },"
-    "    dispatchEvent: function(ev){"
-    "      if (ev && ev.type==='hashchange'){ fire(hashL, onhash, ev); return true; }"
-    "      if (ev && ev.type==='popstate'){ fire(popL, onpop, ev); return true; }"
-    "      if (ev && ev.type==='message'){ fire(msgL, onmsg, ev); return true; }"
-    "      return realWin.dispatchEvent(ev); }"
-    "  };"
-    "  if (sandbox & 1) {"
-    "    if (!(sandbox & 32)) {"
-    "      ov.alert = function(){};"
-    "      ov.confirm = function(){ return false; };"
-    "      ov.prompt = function(){ return null; };"
-    "      ov.print = function(){};"
-    "    }"
-    "    if (!(sandbox & 16)) { ov.open = function(){ return null; }; }"
-    "  }"
-    "  if ((sandbox & 8192) || ((sandbox & 1) && !(sandbox & 8))) {"
-    "    var denyStore = function(){"
-    "      try { return new realWin.DOMException('The operation is insecure.', 'SecurityError'); }"
-    "      catch(e){ return new Error('SecurityError'); } };"
-    "    var opaqueOrigin = (sandbox & 1) && !(sandbox & 8);"
-    "    var ownStore = function(){ var area = null;"
-    "      return function(){ if (opaqueOrigin || typeof frameStorage !== 'function') throw denyStore();"
-    "        return area || (area = frameStorage()); }; };"
-    "    Object.defineProperty(ov, 'localStorage', { configurable:true, get: ownStore() });"
-    "    Object.defineProperty(ov, 'sessionStorage', { configurable:true, get: ownStore() });"
-    "    Object.defineProperty(ov, 'indexedDB', { configurable:true, get: function(){ throw denyStore(); } });"
-    "  }"
-    "  function ovGet(p){"
-    "    var d = Object.getOwnPropertyDescriptor(ov, p);"
-    "    return d && d.get ? d.get.call(ov) : ov[p];"
-    "  }"
-    "  function ovSet(p, v){"
-    "    var d = Object.getOwnPropertyDescriptor(ov, p);"
-    "    if (d && d.set){ d.set.call(ov, v); return true; }"
-    "    if (d && d.writable===false) return false;"
-    "    ov[p] = v; return true;"
-    "  }"
-    "  win = new Proxy(realWin, {"
-    "    get: function(t, p){"
-    "      if (p==='window'||p==='self'||p==='globalThis'||p==='frames') return win;"
-    "      if (p==='parent') return realWin;"
-    "      if (p==='top') return realWin.top && typeof realWin.top === 'object' ? realWin.top : realWin;"
-    "      if (Object.prototype.hasOwnProperty.call(ov, p)) return ovGet(p);"
-    "      return Reflect.get(t, p, t); },"
-    "    set: function(t, p, v){"
-    "      if (p==='location'){ loc.href = v; return true; }"
-    "      return ovSet(p, v); },"
-    "    defineProperty: function(t, p, d){ try { Object.defineProperty(ov, p, d); return true; } catch(e){ return false; } },"
-    "    getOwnPropertyDescriptor: function(t, p){"
-    "      if (Object.prototype.hasOwnProperty.call(ov, p)) return Object.getOwnPropertyDescriptor(ov, p);"
-    "      return Reflect.getOwnPropertyDescriptor(t, p); },"
-    "    deleteProperty: function(t, p){ if (Object.prototype.hasOwnProperty.call(ov, p)) return delete ov[p]; return true; },"
-    "    ownKeys: function(t){"
-    "      var seen = Object.create(null), out = [];"
-    "      Reflect.ownKeys(t).forEach(function(k){ seen[k]=1; out.push(k); });"
-    "      Reflect.ownKeys(ov).forEach(function(k){ if(!seen[k]) out.push(k); });"
-    "      return out; },"
-    "    has: function(t, p){ return Object.prototype.hasOwnProperty.call(ov, p) || (p in t); }"
-    "  });"
-    "  return { window: win, location: loc, history: hist };"
-    "})";
-
 static gboolean ns_location_target_allowed(const char *s);
-
-static JSValue
-ns_frame_scope_navigate(JSContext *ctx, JSValueConst this_val, int argc,
-                        JSValueConst *argv, int magic, JSValueConst *func_data)
-{
-    (void)this_val; (void)magic;
-    ns_js *js = js_from_ctx(ctx);
-    ns_node *frame = (ns_node *)ns_unwrap_element(func_data[0]);
-    if (!js || !frame || argc < 1) return JS_UNDEFINED;
-    const char *url = JS_ToCString(ctx, argv[0]);
-    if (!url) return JS_EXCEPTION;
-    ns_frame_navigate_to(js, frame, url);
-    JS_FreeCString(ctx, url);
-    return JS_UNDEFINED;
-}
 
 static void
 ns_frame_navigate_to(ns_js *js, ns_node *frame, const char *url)
@@ -57264,43 +57066,6 @@ ns_frame_navigate_to(ns_js *js, ns_node *frame, const char *url)
                           ns_node_is_pdf_embed(frame));
     ns_js_set_attr_recorded(js, frame, is_object ? "data" : "src", url);
     ns_js_schedule_iframe_load_full(js, frame, TRUE);
-}
-
-static JSValue
-ns_iframe_make_scope(JSContext *ctx, JSValue iframe_doc, const char *initial_url,
-                     const char *doc_url, unsigned sandbox, ns_node *frame)
-{
-    JSValue global = JS_GetGlobalObject(ctx);
-    JSValue maker = JS_Eval(ctx, ns_iframe_scope_bootstrap,
-                            strlen(ns_iframe_scope_bootstrap),
-                            "<iframe-scope>", JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_HIDE_SOURCE);
-    JSValue scope = JS_NULL;
-    if (!JS_IsException(maker) && JS_IsFunction(ctx, maker)) {
-        JSValue urlv = JS_NewString(ctx, initial_url ? initial_url : "about:blank");
-        JSValue sbv = JS_NewInt32(ctx, (int32_t)sandbox);
-        JSValue docv = doc_url && *doc_url ? JS_NewString(ctx, doc_url)
-                                           : JS_UNDEFINED;
-        JSValue frame_storage = JS_NewCFunction(ctx, ns_frame_storage_new,
-                                                "frameStorage", 0);
-        JSValue frame_el = frame ? ns_make_element(ctx, frame) : JS_UNDEFINED;
-        JSValue navigate = frame
-            ? JS_NewCFunctionData(ctx, ns_frame_scope_navigate, 1, 0, 1, &frame_el)
-            : JS_UNDEFINED;
-        JSValueConst args[7] = { global, iframe_doc, urlv, sbv, docv,
-                                 frame_storage, navigate };
-        scope = JS_Call(ctx, maker, JS_UNDEFINED, 7, args);
-        JS_FreeValue(ctx, navigate);
-        JS_FreeValue(ctx, frame_el);
-        JS_FreeValue(ctx, frame_storage);
-        if (JS_IsException(scope)) { JS_FreeValue(ctx, JS_GetException(ctx)); scope = JS_NULL; }
-        JS_FreeValue(ctx, urlv);
-        JS_FreeValue(ctx, docv);
-    } else if (JS_IsException(maker)) {
-        JS_FreeValue(ctx, JS_GetException(ctx));
-    }
-    JS_FreeValue(ctx, maker);
-    JS_FreeValue(ctx, global);
-    return scope;
 }
 
 static const char ns_iframe_global_bootstrap[] =
@@ -57832,6 +57597,16 @@ ns_iframe_store_realm_window(ns_js *js, ns_node *iframe, JSValueConst window)
     g_hash_table_insert(js->frame_windows, iframe, JS_VALUE_GET_PTR(held));
 }
 
+static void
+ns_iframe_forget_realm_window(ns_js *js, ns_node *iframe)
+{
+    gpointer old = js && js->frame_windows && iframe
+        ? g_hash_table_lookup(js->frame_windows, iframe) : NULL;
+    if (!old) return;
+    g_hash_table_remove(js->frame_windows, iframe);
+    JS_FreeValue(js->ctx, JS_MKPTR(JS_TAG_OBJECT, old));
+}
+
 static JSValue
 ns_iframe_lookup_realm_window(ns_js *js, ns_node *iframe)
 {
@@ -58011,7 +57786,11 @@ ns_element_get_contentDocument(JSContext *ctx, JSValueConst this_val)
         !(ns_node_is_tag(n, NS_TAG_OBJECT) || ns_node_is_pdf_embed(n))) return JS_NULL;
     if (!ns_frame_owner_has_browsing_context(js_from_ctx(ctx), n))
         return JS_NULL;
-    if (ns_iframe_is_cross_origin(js_from_ctx(ctx), n)) return JS_NULL;
+    ns_js *js = js_from_ctx(ctx);
+    if (ns_iframe_is_cross_origin(js, n)) return JS_NULL;
+    if (js && ns_node_is_navigable_frame(n) && !ns_js_node_realm_context(js, n) &&
+        ns_iframe_ensure_content_root(n))
+        JS_FreeValue(ctx, ns_iframe_realm_window(ctx, this_val, n));
     return ns_iframe_content_document(ctx, this_val, n);
 }
 
@@ -58263,9 +58042,15 @@ ns_iframe_build_lite_window(JSContext *ctx, JSValueConst iframe_el,
     JS_SetPropertyStr(ctx, iframe_el, "__ndRealmWindow",
                       JS_DupValue(ctx, fwin));
     JS_SetPropertyStr(ctx, iframe_el, "__ndRealmDoc", doc);
-    if (!js->initial_blank_realms)
-        js->initial_blank_realms = g_hash_table_new(g_direct_hash, g_direct_equal);
-    g_hash_table_insert(js->initial_blank_realms, iframe, fctx);
+    const char *src_attr = ns_frame_src_attr(iframe);
+    gboolean navigated = src_attr && ns_element_get_attr(iframe, src_attr) &&
+                         ns_element_get_attr(iframe, "data-nd-frame-loaded");
+    if (!navigated) {
+        if (!js->initial_blank_realms)
+            js->initial_blank_realms = g_hash_table_new(g_direct_hash,
+                                                        g_direct_equal);
+        g_hash_table_insert(js->initial_blank_realms, iframe, fctx);
+    }
     return fwin;
 }
 
@@ -76156,35 +75941,13 @@ ns_js_load_iframe_in_embedder(ns_js *js, ns_node *iframe)
                                    ns_iframe_doc_url(iframe));
         if (ns_iframe_sandbox_denies_cookies(iframe))
             ns_realmdoc_deny_cookie(js->ctx, realm_doc);
-        JSValue realm_scope = JS_NULL;
-        if (JS_IsObject(realm_doc))
-            realm_scope = ns_iframe_make_scope(js->ctx, realm_doc, iorigin,
-                                               ns_iframe_doc_url(iframe),
-                                               sandbox, iframe);
-        if (JS_IsObject(realm_doc) && JS_IsObject(realm_scope)) {
-            JSValue win = JS_GetPropertyStr(js->ctx, realm_scope, "window");
-            if (JS_IsObject(win))
-                JS_SetPropertyStr(js->ctx, realm_doc, "defaultView",
-                                  JS_DupValue(js->ctx, win));
-            JSValue rloc = JS_GetPropertyStr(js->ctx, realm_scope, "location");
-            if (JS_IsObject(rloc))
-                JS_SetPropertyStr(js->ctx, realm_doc, "location", rloc);
-            else
-                JS_FreeValue(js->ctx, rloc);
-            JS_FreeValue(js->ctx, win);
-        }
         if (JS_IsObject(realm_doc)) {
             JSValue iw = ns_make_node_wrapper(js->ctx, iframe);
             JS_SetPropertyStr(js->ctx, iw, "__ndRealmDoc",
                               JS_DupValue(js->ctx, realm_doc));
-            if (JS_IsObject(realm_scope)) {
-                JSValue win = JS_GetPropertyStr(js->ctx, realm_scope, "window");
-                if (JS_IsObject(win))
-                    JS_SetPropertyStr(js->ctx, iw, "__ndRealmWindow",
-                                      JS_DupValue(js->ctx, win));
-                JS_FreeValue(js->ctx, win);
-            }
+            JS_SetPropertyStr(js->ctx, iw, "__ndRealmWindow", JS_UNDEFINED);
             JS_FreeValue(js->ctx, iw);
+            ns_iframe_forget_realm_window(js, iframe);
         }
 
         ns_frame_url fu;
@@ -76266,7 +76029,6 @@ ns_js_load_iframe_in_embedder(ns_js *js, ns_node *iframe)
         js->current_script = prev_script;
         js->current_doc = prev_doc;
         ns_frame_url_leave(js, &fu);
-        JS_FreeValue(js->ctx, realm_scope);
         JS_FreeValue(js->ctx, realm_doc);
     } else if (!adopt_written) {
         ns_js_retire_frame_realm(js, iframe, FALSE);
