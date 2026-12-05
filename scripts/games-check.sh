@@ -33,6 +33,9 @@ if [ ! -x "$browser" ]; then
 fi
 
 mkdir -p "$out"
+out="$(cd "$out" && pwd)"
+shots="$out"
+command -v cygpath >/dev/null 2>&1 && shots="$(cygpath -m "$out")"
 profile="$(mktemp -d)"
 trap 'rm -rf "$profile"' EXIT
 
@@ -49,7 +52,7 @@ while IFS='|' read -r name url actions; do
     rm -f "$out/$name.png" "$out/$name.log"
     XDG_DATA_HOME="$profile" timeout 180 "$browser" --headless \
         --viewport=1100x760 --settle-ms=9000 "--act=$actions" \
-        "--dump=png:$out/$name.png" "$url" >"$out/$name.log" 2>&1 </dev/null
+        "--dump=png:$shots/$name.png" "$url" >"$out/$name.log" 2>&1 </dev/null
     shot=missing
     [ -s "$out/$name.png" ] && shot=written
     errors="$(grep -c -E 'JS error|unhandled rejection' "$out/$name.log")"
