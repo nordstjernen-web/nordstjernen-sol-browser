@@ -76278,7 +76278,8 @@ ns_js_search_tree_realm(ns_js *js, const ns_node *root)
         const ns_node *n = g_ptr_array_steal_index(stack, stack->len - 1);
         owner = ns_js_wrapped_node_realm(js, n);
         for (const ns_node *c = n->first_child; c; c = c->next_sibling)
-            g_ptr_array_add(stack, (gpointer)c);
+            if (!ns_js_is_frame_document_edge(c, n))
+                g_ptr_array_add(stack, (gpointer)c);
     }
     g_ptr_array_free(stack, TRUE);
     return owner;
