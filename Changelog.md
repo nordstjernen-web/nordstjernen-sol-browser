@@ -3,6 +3,12 @@ Changelog:
 
 1.0.55-dev:
 ======
+* Security: a node in a document a frame made itself, with `DOMParser` or
+  `document.implementation.createHTMLDocument()`, or left in a frame's
+  old document after navigation, was wrapped with the embedding page's
+  prototypes, so its `constructor.constructor` ran code as the page. A
+  node outside the page's own document now takes its prototypes from the
+  realm that wraps it.
 * Security: a frame nested inside a cross-origin frame could run script
   as the top-level page. A loaded frame's window was a "scope" object
   that fell back to the top page's globals, so `frame.contentWindow.Image`

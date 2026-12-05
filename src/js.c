@@ -1946,6 +1946,13 @@ ns_js_top_document(ns_node *doc)
     return doc;
 }
 
+static const ns_node *
+ns_js_page_document_node(ns_js *js)
+{
+    return js->ce_main_doc ? js->ce_main_doc
+                           : ns_js_top_document(js->current_doc);
+}
+
 static gboolean
 ns_js_node_in_page(ns_js *js, const ns_node *node)
 {
@@ -6001,9 +6008,7 @@ ns_js_node_owning_frame(ns_js *js, const ns_node *node, gboolean *owned)
             *owned = TRUE;
             return p;
         }
-    const ns_node *page = js->ce_main_doc ? js->ce_main_doc
-                                          : ns_js_top_document(js->current_doc);
-    *owned = child == page;
+    *owned = child == ns_js_page_document_node(js);
     return NULL;
 }
 
@@ -6158,7 +6163,7 @@ ns_make_node_wrapper(JSContext *ctx, const ns_node *cnode)
         if (!node_realm) {
             const ns_node *root = node;
             while (root->parent) root = root->parent;
-            if (root->kind != NS_NODE_DOCUMENT || (root->flags & NS_NODE_FRAGMENT))
+            if (root != ns_js_page_document_node(js))
                 node_realm = ctx;
         }
     }
