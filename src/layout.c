@@ -10439,6 +10439,12 @@ ns_box_is_upper_layer(const ns_box *b)
     return b && (box_layer_flags(b) & BOX_LAYER_UPPER);
 }
 
+gboolean
+ns_box_has_scroll_range(const ns_box *b)
+{
+    return b && b->scrolls && (b->scroll_max_x > 0 || b->scroll_max_y > 0);
+}
+
 static gboolean
 box_is_negative_layer(const ns_box *b)
 {
@@ -24170,9 +24176,9 @@ hit_self_test(const ns_box *root, double x, double y)
 }
 
 static gboolean
-hit_owns_layer_scope(const ns_box *b, gboolean clipped)
+hit_owns_layer_scope(const ns_box *b)
 {
-    return (b == g_hit_flush_box && g_hit_defer_depth == 0) || clipped ||
+    return (b == g_hit_flush_box && g_hit_defer_depth == 0) ||
            ns_box_is_stacking_context(b);
 }
 
@@ -24257,7 +24263,7 @@ box_hit_test_tree(const ns_box *root, double x, double y)
     if (ns_paint_3d_registered(root)) return hit_3d_root(root, x, y);
     double cx = x + root->scroll_x;
     double cy = y + root->scroll_y;
-    gboolean own_scope = hit_owns_layer_scope(root, clipped);
+    gboolean own_scope = hit_owns_layer_scope(root);
     GArray *saved_deferred = NULL;
     if (own_scope) {
         saved_deferred = g_hit_deferred;
@@ -24537,7 +24543,11 @@ ns_box_hit_element(const ns_box *root, double x, double y,
     const ns_node *shape = hit ? box_svg_hit_node(hit, *local_x, *local_y) : NULL;
     if (shape) target = shape;
     const ns_node *inline_target = ns_box_hit_inline_dom(root, x, y);
-    if (inline_target) target = inline_target;
+    if (inline_target &&
+        (!target || target == inline_target ||
+         node_is_ancestor_of(target, inline_target) ||
+         node_is_ancestor_of(inline_target, target)))
+        target = inline_target;
     const ns_node *form_target = ns_box_hit_form_dom(root, x, y);
     if (form_target &&
         (!target || target == form_target ||
