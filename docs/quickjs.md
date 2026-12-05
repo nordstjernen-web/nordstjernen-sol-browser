@@ -198,8 +198,15 @@ What a page may notice:
 - **`error.stack`** has no leading `Name: message` line: it lists frames
   only, as Firefox and Safari do, not as V8 does. The
   engine's own tests and printers rely on upstream's format, so it is kept.
-- **`Error.prepareStackTrace` and `Error.stackTraceLimit`** are absent, and
-  `Error.captureStackTrace` ignores its second argument.
+- **`Error.stackTraceLimit`** is 10, as in V8, so a stack lists at most ten
+  frames until a page raises it; a value that is not a number captures no
+  frames. **`Error.prepareStackTrace`** is called the first time `stack` is
+  read, with the error and an array of CallSite objects. A CallSite answers
+  `getFunctionName`, `getFileName`, `getScriptNameOrSourceURL`,
+  `getLineNumber`, `getColumnNumber`, `isNative` and `toString`; `getThis`
+  and `getFunction` always return `undefined`, and the remaining V8 queries
+  return `null` or `false`. Both are accessors on `Error`, not data
+  properties.
 - **`ShadowRealm`** is absent. No shipping browser has it.
 - **`Intl` and `Temporal`** are upstream's implementations, which upstream
   still calls experimental; their locale data is narrow.

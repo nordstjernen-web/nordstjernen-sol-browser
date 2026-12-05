@@ -12959,6 +12959,10 @@ ns_fontface_fonts_idle(JSContext *ctx, JSValueConst this_val, int argc,
     return JS_UNDEFINED;
 }
 
+static void ns_worker_fontface_load(JSContext *ctx, ns_js *js,
+                                    JSValueConst face, const char *family,
+                                    const char *url);
+
 static JSValue
 ns_fontface_load(JSContext *ctx, JSValueConst this_val,
                  int argc, JSValueConst *argv)
@@ -12981,6 +12985,10 @@ ns_fontface_load(JSContext *ctx, JSValueConst this_val,
     g_autofree char *family = ns_fontface_family(ctx, this_val);
     if (!url || !*family || !ns_font_available()) {
         ns_fontface_settle(ctx, this_val, FALSE);
+        return loaded;
+    }
+    if (js && js->worker_host) {
+        ns_worker_fontface_load(ctx, js, this_val, family, url);
         return loaded;
     }
     g_autofree char *base = ns_js_doc_base_url(js);
@@ -28506,6 +28514,117 @@ ns_worker_owner_received(ns_worker_host *host)
     if (host) g_atomic_int_dec_and_test(&host->owner_inflight);
 }
 
+#define NS_WORKER_FONT_FACES "__nsLoadingFontFaces"
+
+typedef struct {
+    ns_worker_host     *host;
+    guint               id;
+    char               *family;
+    char               *url;
+    ns_font_descriptors descriptors;
+    gboolean            loaded;
+} ns_worker_font_req;
+
+static gboolean
+ns_worker_font_settle(gpointer data)
+{
+    ns_worker_font_req *r = data;
+    ns_worker_host *host = r->host;
+    ns_js *js = host->worker_js;
+    if (!g_atomic_int_get(&host->closing) && js && js->ctx) {
+        JSContext *ctx = js->ctx;
+        JSValue global = JS_GetGlobalObject(ctx);
+        JSValue faces = JS_GetPropertyStr(ctx, global, NS_WORKER_FONT_FACES);
+        JSValue face = JS_GetPropertyUint32(ctx, faces, r->id);
+        if (JS_IsObject(face)) {
+            JSAtom key = JS_NewAtomUInt32(ctx, r->id);
+            JS_DeleteProperty(ctx, faces, key, 0);
+            JS_FreeAtom(ctx, key);
+            ns_fontface_settle(ctx, face, r->loaded);
+            ns_drain_microtasks(js);
+        }
+        JS_FreeValue(ctx, face);
+        JS_FreeValue(ctx, faces);
+        JS_FreeValue(ctx, global);
+    }
+    ns_worker_host_unref(host);
+    g_free(r->family);
+    g_free(r->url);
+    g_free(r);
+    return G_SOURCE_REMOVE;
+}
+
+static void
+ns_worker_font_idle(gpointer data)
+{
+    ns_worker_font_req *r = data;
+    r->loaded = ns_font_family_loaded(r->family);
+    ns_worker_invoke(r->host, ns_worker_font_settle, r, NULL);
+}
+
+static gboolean
+ns_worker_font_request_on_owner(gpointer data)
+{
+    ns_worker_font_req *r = data;
+    ns_worker_owner_received(r->host);
+    ns_font_request(r->family, r->url, r->host->url, r->host->url,
+                    r->descriptors);
+    if (ns_font_pending_count() > 0)
+        ns_font_add_idle_cb(ns_worker_font_idle, r);
+    else
+        ns_worker_font_idle(r);
+    return G_SOURCE_REMOVE;
+}
+
+static void
+ns_worker_fontface_load(JSContext *ctx, ns_js *js, JSValueConst face,
+                        const char *family, const char *url)
+{
+    ns_worker_host *host = js->worker_host;
+    JSValue global = JS_GetGlobalObject(ctx);
+    JSValue faces = JS_GetPropertyStr(ctx, global, NS_WORKER_FONT_FACES);
+    if (!JS_IsObject(faces)) {
+        JS_FreeValue(ctx, faces);
+        faces = JS_NewObject(ctx);
+        JS_DefinePropertyValueStr(ctx, global, NS_WORKER_FONT_FACES,
+                                  JS_DupValue(ctx, faces), JS_PROP_WRITABLE);
+    }
+    ns_worker_font_req *r = g_new0(ns_worker_font_req, 1);
+    r->host = ns_worker_host_ref(host);
+    r->id = ++js->worker_font_seq;
+    r->family = g_strdup(family);
+    r->url = g_strdup(url);
+    r->descriptors = ns_fontface_descriptors(ctx, face);
+    JS_SetPropertyUint32(ctx, faces, r->id, JS_DupValue(ctx, face));
+    JS_FreeValue(ctx, faces);
+    JS_FreeValue(ctx, global);
+    ns_worker_invoke_owner(host, ns_worker_font_request_on_owner, r);
+}
+
+static JSValue
+ns_worker_fonts_get_ready(JSContext *ctx, JSValueConst this_val,
+                          int argc, JSValueConst *argv)
+{
+    (void)argc; (void)argv;
+    return ns_promise_resolve_take(ctx, JS_DupValue(ctx, this_val));
+}
+
+static JSValue
+ns_worker_fonts_get_status(JSContext *ctx, JSValueConst this_val,
+                           int argc, JSValueConst *argv)
+{
+    (void)this_val; (void)argc; (void)argv;
+    return JS_NewString(ctx, "loaded");
+}
+
+static JSValue
+ns_worker_fonts_load(JSContext *ctx, JSValueConst this_val,
+                     int argc, JSValueConst *argv)
+{
+    (void)this_val; (void)argc; (void)argv;
+    return ns_promise_resolve_take(ctx, JS_NewArray(ctx));
+}
+
 static void
 ns_worker_note_quiet(ns_worker_host *host, ns_js *js)
 {
@@ -31550,6 +31669,24 @@ ns_worker_install_console(JSContext *ctx, JSValueConst global)
     ns_install_namespace_object(ctx, global, "console", console, "console");
 }
 
+static void ns_fontfaceset_install_setlike(JSContext *ctx, JSValueConst set);
+static void ns_fontfaceset_define_getter(JSContext *ctx, JSValueConst set,
+                                         const char *name, JSCFunction *fn);
+
+static void
+ns_worker_install_fonts(JSContext *ctx, JSValueConst global)
+{
+    ns_bind_ctor(ctx, global, "FontFace", ns_window_fontface_ctor, 3);
+    JSValue fonts = JS_NewObject(ctx);
+    ns_bind_fn(ctx, fonts, "check", ns_event_true, 1);
+    ns_bind_fn(ctx, fonts, "load", ns_worker_fonts_load, 2);
+    ns_fontfaceset_install_setlike(ctx, fonts);
+    ns_fontfaceset_define_getter(ctx, fonts, "ready", ns_worker_fonts_get_ready);
+    ns_fontfaceset_define_getter(ctx, fonts, "status",
+                                 ns_worker_fonts_get_status);
+    JS_SetPropertyStr(ctx, global, "fonts", fonts);
+}
+
 static void
 ns_worker_install_location(JSContext *ctx, JSValueConst global, const char *url)
 {
@@ -32709,6 +32846,7 @@ ns_worker_js_new(ns_worker_host *host)
     ns_webgl_install(ctx, global);
     ns_canvas_register_classes(js->rt);
     ns_canvas_install(ctx, global, FALSE);
+    ns_worker_install_fonts(ctx, global);
 
     JS_SetPropertyStr(ctx, global, "self", JS_DupValue(ctx, global));
     JS_SetPropertyStr(ctx, global, "globalThis", JS_DupValue(ctx, global));

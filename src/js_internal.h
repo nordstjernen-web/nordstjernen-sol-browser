@@ -89,6 +89,7 @@ struct ns_js {
     GArray       *font_ready_resolvers;
     gboolean      fonts_loadingdone_armed;
     gboolean      fonts_idle_watched;
+    guint         worker_font_seq;
     ns_js_log_cb  log_cb;
     gpointer      log_user_data;
     ns_js_mutated_cb mut_cb;

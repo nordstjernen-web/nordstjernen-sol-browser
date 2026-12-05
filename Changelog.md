@@ -3,6 +3,14 @@ Changelog:
 
 1.0.55-dev:
 ======
+* JavaScript: V8's stack trace API is complete. `Error.prepareStackTrace`
+  is called with the error and an array of CallSite objects
+  (`getFunctionName`, `getFileName`, `getLineNumber`, `getColumnNumber`,
+  `isNative`, `toString` and the rest of V8's names) the first time
+  `stack` is read; `Error.stackTraceLimit` bounds the frames captured and
+  starts at 10, where a stack used to list every frame; and
+  `Error.captureStackTrace(obj, fn)` now honours its second argument,
+  omitting the frames above and including `fn`.
 * docs: fourth full WPT run (`docs/wpt-full-report-2026-12-05.md`):
   14,721 of 40,472 files pass in full (+125 in six days, 126 of them in
   `IndexedDB`), 1,654,006 of 2,170,906 subtests (76.2 %). It compares file
