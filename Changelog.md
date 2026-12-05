@@ -3,6 +3,12 @@ Changelog:
 
 1.0.55-dev:
 ======
+* WPT tooling: `scripts/wpt-run.sh` runs tests in parallel, one per CPU by
+  default (`--jobs=N` to choose), and `scripts/wpt-score.sh` hands it
+  every tracked area at once, so a full scoreboard run no longer waits
+  out each test's timeout in turn. Each test still runs in its own
+  private browser process with the same deadline, and the results file
+  keeps the enumeration order.
 * Safe Browsing: the "Back to safety" button on a warning page works
   again. In 1.0.54 clicking it did nothing, because the start page is
   now closed to web pages and the warning is shown at the blocked

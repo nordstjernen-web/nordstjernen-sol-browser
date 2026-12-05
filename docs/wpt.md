@@ -58,8 +58,11 @@ server. Other options: `--base=URL` (default
 `http://web-platform.test:8000`; with a `localhost`/`127.0.0.1` base the
 auto-started server is configured for `localhost`, which suits
 origin-insensitive tests without hosts entries), `--timeout-ms=N` per
-test (default 15000), and `--results=FILE` to append one JSON line per
-test:
+test (default 15000), `--jobs=N` for how many tests run at once (default:
+the number of CPUs; each test still gets a fresh private browser
+process, so results do not depend on it), and `--results=FILE` to append
+one JSON line per test, in enumeration order whatever order the tests
+finish in:
 
 ```json
 {"test":"/url/url-tojson.any.html","exit":0,"result":{"harness":"OK","message":null,"subtests":[...]}}
