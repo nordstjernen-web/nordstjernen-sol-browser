@@ -30,6 +30,69 @@ ns_host_is_loopback(const char *host)
     return loopback;
 }
 
+static gboolean
+url_has_scheme(const char *url, const char *scheme)
+{
+    return g_ascii_strncasecmp(url, scheme, strlen(scheme)) == 0;
+}
+
+static char *
+process_site_of_about(const char *url)
+{
+    gsize page = strcspn(url, "?#");
+    if (page == strlen("about:") ||
+        (page == strlen("about:blank") && url_has_scheme(url, "about:blank")) ||
+        (page == strlen("about:srcdoc") && url_has_scheme(url, "about:srcdoc")))
+        return NULL;
+    return g_ascii_strdown(url, (gssize)page);
+}
+
+static char *
+process_site_host(const char *host)
+{
+    g_autofree char *lower = g_ascii_strdown(host, -1);
+    gsize len = strlen(lower);
+    if (len > 1 && lower[len - 1] == '.') lower[len - 1] = '\0';
+    if (lower[0] == '[' || g_hostname_is_ip_address(lower))
+        return g_steal_pointer(&lower);
+    const psl_ctx_t *psl = psl_builtin();
+    const char *reg = psl ? psl_registrable_domain(psl, lower) : NULL;
+    return reg && *reg ? g_strdup(reg) : g_steal_pointer(&lower);
+}
+
+char *
+ns_url_process_site(const char *url)
+{
+    if (!url || !*url) return NULL;
+    if (url_has_scheme(url, "view-source:"))
+        return ns_url_process_site(url + strlen("view-source:"));
+    if (url_has_scheme(url, "blob:"))
+        return ns_url_process_site(url + strlen("blob:"));
+    if (url_has_scheme(url, "data:") || url_has_scheme(url, "javascript:"))
+        return NULL;
+    if (url_has_scheme(url, "about:"))
+        return process_site_of_about(url);
+    if (url_has_scheme(url, "file:"))
+        return g_strdup("file:");
+    GUri *uri = g_uri_parse(url, G_URI_FLAGS_ENCODED, NULL);
+    if (!uri) return NULL;
+    const char *scheme = g_uri_get_scheme(uri);
+    const char *host = g_uri_get_host(uri);
+    char *site = NULL;
+    if (scheme && host && *host) {
+        g_autofree char *lscheme = g_ascii_strdown(scheme, -1);
+        g_autofree char *lhost = process_site_host(host);
+        gboolean v6 = strchr(lhost, ':') != NULL && lhost[0] != '[';
+        site = g_strdup_printf("%s://%s%s%s", lscheme, v6 ? "[" : "", lhost,
+                               v6 ? "]" : "");
+    } else if (scheme) {
+        g_autofree char *lscheme = g_ascii_strdown(scheme, -1);
+        site = g_strconcat(lscheme, ":", NULL);
+    }
+    g_uri_unref(uri);
+    return site;
+}
+
 static char *
 build_accept_language_from_locales(void)
 {

@@ -940,10 +940,11 @@ ns_renderer_session_handle(ns_renderer_session *s, const http_head *head,
             ns_browser_set_device_pixel_ratio(NULL, dpr);
         ns_browser *restored = (history && !reload && url && !html)
             ? session_bfcache_take(s, url) : NULL;
-        char *referrer = (!history && !reload && s->cur)
-            ? ns_browser_url(s->cur) : NULL;
-        if (!referrer && !history && !reload && !s->cur && s->carried_referrer)
+        char *referrer = NULL;
+        if (!history && !reload && s->carried_referrer)
             referrer = g_strdup(s->carried_referrer);
+        else if (!history && !reload && s->cur)
+            referrer = ns_browser_url(s->cur);
         g_clear_pointer(&s->carried_referrer, free);
         if (s->cur && reload)
             ns_browser_close(s->cur);

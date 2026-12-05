@@ -26,7 +26,10 @@ tab instead.
 
 The one tab is served exactly like any tab in the default mode: the
 shell spawns a sandboxed `nordstjernen-renderer` for it, shares the
-framebuffer with it, and talks to it over the same IPC protocol. The
+framebuffer with it, and talks to it over the same IPC protocol. A
+navigation to another site still replaces the renderer, but the old one
+is closed instead of being kept for the Back button, so there is never
+more than one. The
 shell never runs the engine itself, so the renderer sandbox, crash
 containment (a renderer crash restarts the tab, not the browser) and
 the watchdog's ordinary 60-second hang timeout all apply unchanged.
