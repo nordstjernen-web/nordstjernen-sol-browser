@@ -2307,6 +2307,13 @@ wgl_shaderSource(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *
                 p = rewritten;
                 plen = (GLint)strlen(rewritten);
             }
+            if (!rewritten) {
+                rewritten = g_malloc(slen + 1);
+                memcpy(rewritten, src, slen);
+                rewritten[slen] = 0;
+                p = rewritten;
+            }
+            ns_glsl_empty_unused_suffixed_macros(rewritten, (size_t)plen);
             char *rejection = ns_glsl_validate(p, (size_t)plen, g->version,
                                                wgl_shader_is_fragment(name));
             wgl_shader_remember(g, name, src, slen, rejection);

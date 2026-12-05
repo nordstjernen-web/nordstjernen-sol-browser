@@ -328,6 +328,91 @@ ns_glsl_unshadow(const char *src, size_t len)
     return g_string_free(out, FALSE);
 }
 
+static gboolean
+ns_glsl_has_suffixed_float(const char *p, const char *end)
+{
+    while (p < end) {
+        if (g_ascii_isdigit(*p) ||
+            (*p == '.' && p + 1 < end && g_ascii_isdigit(p[1]))) {
+            const char *start = p++;
+            while (p < end &&
+                   (ns_glsl_ident_char(*p) || *p == '.' ||
+                    ((*p == '+' || *p == '-') &&
+                     (p[-1] == 'e' || p[-1] == 'E'))))
+                p++;
+            gboolean hex = p - start > 1 && start[0] == '0' &&
+                           (start[1] == 'x' || start[1] == 'X');
+            if (!hex && (p[-1] == 'f' || p[-1] == 'F')) return TRUE;
+        } else if (ns_glsl_ident_char(*p)) {
+            while (p < end && ns_glsl_ident_char(*p)) p++;
+        } else {
+            p++;
+        }
+    }
+    return FALSE;
+}
+
+static gboolean
+ns_glsl_names_identifier(const char *code, size_t len, const char *name,
+                         size_t n, const char *skip_from, const char *skip_to)
+{
+    const char *p = code, *end = code + len;
+    while (p < end) {
+        if (p == skip_from) { p = skip_to; continue; }
+        if (!ns_glsl_ident_char(*p)) { p++; continue; }
+        const char *start = p;
+        while (p < end && p != skip_from && ns_glsl_ident_char(*p)) p++;
+        if ((size_t)(p - start) == n && !g_ascii_isdigit(*start) &&
+            memcmp(start, name, n) == 0)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static gboolean
+ns_glsl_blank(char c)
+{
+    return c == ' ' || c == '\t';
+}
+
+void
+ns_glsl_empty_unused_suffixed_macros(char *code, size_t len)
+{
+    ns_glsl_scan declared = {
+        .src = code, .len = len, .webgl_version = 2, .es_version = 100,
+    };
+    ns_glsl_find_declared_version(&declared);
+    if (declared.es_version >= 300) return;
+    char *end = code + len, *line = code;
+    while (line < end) {
+        char *eol = memchr(line, '\n', (size_t)(end - line));
+        if (!eol) eol = end;
+        char *p = line;
+        while (p < eol && ns_glsl_blank(*p)) p++;
+        gboolean directive = p < eol && *p == '#';
+        if (directive) p++;
+        while (p < eol && ns_glsl_blank(*p)) p++;
+        gboolean define = directive && eol - p > 6 &&
+                          strncmp(p, "define", 6) == 0 && ns_glsl_blank(p[6]);
+        if (define) {
+            p += 6;
+            while (p < eol && ns_glsl_blank(*p)) p++;
+            char *name = p;
+            while (p < eol && ns_glsl_ident_char(*p)) p++;
+            size_t n = (size_t)(p - name);
+            char *last = eol;
+            while (last > p && (last[-1] == '\r' || ns_glsl_blank(last[-1])))
+                last--;
+            gboolean continued = last > p && last[-1] == '\\';
+            if (n > 0 && (p == eol || *p != '(') && !continued &&
+                ns_glsl_has_suffixed_float(p, eol) &&
+                !ns_glsl_names_identifier(code, len, name, n, line, eol))
+                memset(p, ' ', (size_t)(last - p));
+        }
+        line = eol < end ? eol + 1 : end;
+    }
+}
+
 static void
 ns_glsl_run_glslang(ns_glsl_scan *s, gboolean fragment)
 {

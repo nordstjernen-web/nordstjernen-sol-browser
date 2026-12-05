@@ -9,6 +9,23 @@ Changelog:
   `getTimezoneOffset`, `new Date(y, m, d)`), and a date before 1970 was
   treated as UTC. `Intl.DateTimeFormat` still formats in a fixed-offset
   zone there.
+* Frames: a `<script>` added to the document of a frame that had run no
+  script of its own (a blank `<iframe>`, or one whose page was plain
+  markup) ran in the parent page's realm, so its `var` declarations and
+  `window` writes landed on the parent. Cloudflare's bot-check snippet does
+  exactly this, and its `var l = location` replaced Cookie Clicker's global
+  `l()` helper. The script now runs in the frame's own realm.
+* Workers: `FontFace` and `self.fonts` exist in workers. A face loaded
+  there is fetched on the main thread and settles back in the worker.
+  play2048.co loads its font in a worker and hung without them.
+* WebGL: a GLSL ES 1.00 macro that nothing uses and whose body has a float
+  literal with an `f` suffix no longer fails the shader. The validator and
+  some OpenGL drivers reject the suffix where the macro is defined;
+  browsers only where it is expanded. Cocos Creator's built-in shaders
+  carry such a macro.
+* docs: `docs/games.md` tracks which well-known browser games play, which
+  do not and the engine bugs behind them; `scripts/games-check.sh` reloads
+  them headless from `scripts/games.list` and writes a screenshot of each.
 * JavaScript: V8's stack trace API is complete. `Error.prepareStackTrace`
   is called with the error and an array of CallSite objects
   (`getFunctionName`, `getFileName`, `getLineNumber`, `getColumnNumber`,
