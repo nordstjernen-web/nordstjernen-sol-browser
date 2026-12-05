@@ -1,0 +1,17 @@
+# name|url|headless actions (viewport 1100x760), read by scripts/games-check.sh
+hexgl|https://hexgl.bkcore.com/play/|wait 8000;click 550,478;wait 6000;click 550,400;wait 16000;key Up;wait 3000
+lichess|https://lichess.org/|wait 6000;click 147,240;wait 3500;click 569,644;wait 9000
+chesscom|https://www.chess.com/play/computer|wait 10000;click 755,161;wait 2500;click 924,695;wait 7000
+slither|http://slither.io/|wait 7000;click 550,449;wait 10000
+pacman|https://www.google.com/logos/2010/pacman10-i.html|wait 6000;key Left;wait 2500;key Up;wait 2500;key Right;wait 2000
+darkroom|https://adarkroom.doublespeakgames.com/|wait 5000;click 564,226;wait 1500;click 371,73;wait 4000
+wordle|https://www.nytimes.com/games/wordle/index.html|wait 7000;click 970,630;wait 3000;click 709,460;wait 7000;click 777,82;wait 2500;click 377,743;wait 400;click 476,743;wait 400;click 671,743;wait 400;click 525,743;wait 400;click 427,743;wait 2500
+solitr|https://www.solitr.com/|wait 8000;click 659,585;wait 4000;click 57,150;wait 1500;click 57,150;wait 2500
+cardgames|https://cardgames.io/solitaire/|wait 8000;click 784,442;wait 4000;click 156,208;wait 1500;click 156,208;wait 2500
+2048|https://play2048.co/|wait 8000;click 322,531;wait 2500;click 709,24;wait 1000;key Left;wait 1200;key Up;wait 1200;key Right;wait 1200;key Down;wait 2000
+sudoku|https://sudoku.com/|wait 7000;click 419,575;wait 3000;click 45,156;wait 1000;type 4;wait 2000
+minesweeper|https://minesweeper.online/start/1|wait 8000;click 659,619;wait 5000;click 442,322;wait 3000
+dino|https://chromedino.com/|wait 6000;click 659,585;wait 3000;click 550,233;wait 800;key Space;wait 3000;key Space;wait 1500
+cookieclicker|https://orteil.dashnet.org/cookieclicker/|wait 12000;click 659,607;wait 9000
+tetris|https://tetris.com/play-tetris|wait 8000;click 659,584;wait 18000
+quake|https://qwasm.m-h.org.uk/|wait 9000
