@@ -3,6 +3,14 @@ Changelog:
 
 1.0.55-dev:
 ======
+* JavaScript: V8's stack trace API is complete. `Error.prepareStackTrace`
+  is called with the error and an array of CallSite objects
+  (`getFunctionName`, `getFileName`, `getLineNumber`, `getColumnNumber`,
+  `isNative`, `toString` and the rest of V8's names) the first time
+  `stack` is read; `Error.stackTraceLimit` bounds the frames captured and
+  starts at 10, where a stack used to list every frame; and
+  `Error.captureStackTrace(obj, fn)` now honours its second argument,
+  omitting the frames above and including `fn`.
 * JavaScript: `Array.fromAsync` (native C in the engine) no longer calls
   the iterator's `return()` when the iterator itself fails: a throwing or
   rejecting `next()`, a result that is not an object, a throwing `done` or

@@ -167,6 +167,7 @@ enum {
     JS_CLASS_ITERATOR_WRAP,     /* u.iterator_wrap_data */
     JS_CLASS_ITERATOR_ZIP,      /* u.iterator_zip_data */
     JS_CLASS_ARRAY_FROM_ASYNC,  /* u.array_from_async_data */
+    JS_CLASS_CALL_SITE,         /* u.object_data */
     JS_CLASS_MAP_ITERATOR,      /* u.map_iterator_data */
     JS_CLASS_SET_ITERATOR,      /* u.map_iterator_data */
     JS_CLASS_ARRAY_ITERATOR,    /* u.array_iterator_data */
@@ -569,6 +570,8 @@ struct JSContext {
     int32_t regexp_legacy_pos[20]; /* start, end per group; -1 unmatched */
     int32_t regexp_legacy_last_paren[2]; /* start, end of the last group */
     JSValue promise_ctor;
+    JSValue error_prepare_stack; /* Error.prepareStackTrace */
+    JSValue error_stack_trace_limit; /* Error.stackTraceLimit */
     JSValue native_error_proto[JS_NATIVE_ERROR_COUNT];
     JSValue iterator_ctor;
     JSValue async_iterator_proto;
@@ -2345,6 +2348,7 @@ static JSClassShortDef const js_std_class_def[] = {
     { JS_ATOM_IteratorWrap, js_iterator_wrap_finalizer, js_iterator_wrap_mark }, /* JS_CLASS_ITERATOR_WRAP */
     { JS_ATOM_IteratorZip, js_iterator_zip_finalizer, js_iterator_zip_mark }, /* JS_CLASS_ITERATOR_ZIP */
     { JS_ATOM_ArrayFromAsync, js_array_from_async_finalizer, js_array_from_async_mark }, /* JS_CLASS_ARRAY_FROM_ASYNC */
+    { JS_ATOM_CallSite, js_object_data_finalizer, js_object_data_mark }, /* JS_CLASS_CALL_SITE */
     { JS_ATOM_Map_Iterator, js_map_iterator_finalizer, js_map_iterator_mark }, /* JS_CLASS_MAP_ITERATOR */
     { JS_ATOM_Set_Iterator, js_map_iterator_finalizer, js_map_iterator_mark }, /* JS_CLASS_SET_ITERATOR */
     { JS_ATOM_Array_Iterator, js_array_iterator_finalizer, js_array_iterator_mark }, /* JS_CLASS_ARRAY_ITERATOR */
@@ -3077,6 +3081,8 @@ JSContext *JS_NewContextRaw(JSRuntime *rt)
     ctx->regexp_legacy_input = JS_NULL;
     ctx->regexp_legacy_subject = JS_NULL;
     ctx->promise_ctor = JS_NULL;
+    ctx->error_prepare_stack = JS_UNDEFINED;
+    ctx->error_stack_trace_limit = JS_NewInt32(ctx, 10);
     for(i = 0; i < JS_CONTEXT_VALUE_COUNT; i++)
         ctx->user_values[i] = JS_NULL;
     init_list_head(&ctx->loaded_modules);
@@ -3224,6 +3230,8 @@ static void JS_MarkContext(JSRuntime *rt, JSContext *ctx,
     JS_MarkValue(rt, ctx->iterator_ctor, mark_func);
     JS_MarkValue(rt, ctx->async_iterator_proto, mark_func);
     JS_MarkValue(rt, ctx->promise_ctor, mark_func);
+    JS_MarkValue(rt, ctx->error_prepare_stack, mark_func);
+    JS_MarkValue(rt, ctx->error_stack_trace_limit, mark_func);
     JS_MarkValue(rt, ctx->array_ctor, mark_func);
     JS_MarkValue(rt, ctx->regexp_ctor, mark_func);
     JS_MarkValue(rt, ctx->regexp_legacy_input, mark_func);
@@ -3305,6 +3313,8 @@ void JS_FreeContext(JSContext *ctx)
     JS_FreeValue(ctx, ctx->iterator_ctor);
     JS_FreeValue(ctx, ctx->async_iterator_proto);
     JS_FreeValue(ctx, ctx->promise_ctor);
+    JS_FreeValue(ctx, ctx->error_prepare_stack);
+    JS_FreeValue(ctx, ctx->error_stack_trace_limit);
     JS_FreeValue(ctx, ctx->array_ctor);
     JS_FreeValue(ctx, ctx->regexp_ctor);
     JS_FreeValue(ctx, ctx->regexp_legacy_input);
@@ -6257,6 +6267,7 @@ static JSValue JS_NewObjectFromShape(JSContext *ctx, JSShape *sh, JSClassID clas
         p->u.array.count = 0;
         break;
     case JS_CLASS_ERROR:
+    case JS_CLASS_CALL_SITE:
     case JS_CLASS_NUMBER:
     case JS_CLASS_STRING:
     case JS_CLASS_BOOLEAN:
@@ -7706,6 +7717,7 @@ void JS_ComputeMemoryUsage(JSRuntime *rt, JSMemoryUsage *s)
             }
             break;
         case JS_CLASS_ERROR:             /* u.object_data */
+        case JS_CLASS_CALL_SITE:         /* u.object_data */
         case JS_CLASS_NUMBER:            /* u.object_data */
         case JS_CLASS_STRING:            /* u.object_data */
         case JS_CLASS_BOOLEAN:           /* u.object_data */
@@ -8185,18 +8197,95 @@ static const char *get_prop_string(JSContext *ctx, JSValueConst obj, JSAtom prop
 
 #define JS_BACKTRACE_FLAG_SKIP_FIRST_LEVEL (1 << 0)
 
+/* the fields of a CallSite, kept in an array in u.object_data */
+enum {
+    JS_CALL_SITE_FUNCTION_NAME,
+    JS_CALL_SITE_FILE_NAME,
+    JS_CALL_SITE_LINE_NUMBER,
+    JS_CALL_SITE_COLUMN_NUMBER,
+    JS_CALL_SITE_NATIVE,
+};
+
+static JSValue js_call_site_string(JSContext *ctx, const char *str)
+{
+    if (!str)
+        return JS_NULL;
+    return JS_NewString(ctx, str);
+}
+
+/* append a CallSite to 'sites' for Error.prepareStackTrace */
+static int js_call_site_add(JSContext *ctx, JSValueConst sites, uint32_t idx,
+                            const char *func_name, const char *filename,
+                            int line_num, int col_num, BOOL is_native)
+{
+    JSValue obj, data;
+
+    data = JS_NewArray(ctx);
+    if (JS_IsException(data))
+        return -1;
+    obj = JS_NewObjectClass(ctx, JS_CLASS_CALL_SITE);
+    if (JS_IsException(obj)) {
+        JS_FreeValue(ctx, data);
+        return -1;
+    }
+    JS_VALUE_GET_OBJ(obj)->u.object_data = data;
+    if (JS_DefinePropertyValueUint32(ctx, data, JS_CALL_SITE_FUNCTION_NAME,
+                                     js_call_site_string(ctx, func_name),
+                                     JS_PROP_C_W_E) < 0 ||
+        JS_DefinePropertyValueUint32(ctx, data, JS_CALL_SITE_FILE_NAME,
+                                     js_call_site_string(ctx, filename),
+                                     JS_PROP_C_W_E) < 0 ||
+        JS_DefinePropertyValueUint32(ctx, data, JS_CALL_SITE_LINE_NUMBER,
+                                     line_num > 0 ? JS_NewInt32(ctx, line_num) : JS_NULL,
+                                     JS_PROP_C_W_E) < 0 ||
+        JS_DefinePropertyValueUint32(ctx, data, JS_CALL_SITE_COLUMN_NUMBER,
+                                     line_num > 0 ? JS_NewInt32(ctx, col_num) : JS_NULL,
+                                     JS_PROP_C_W_E) < 0 ||
+        JS_DefinePropertyValueUint32(ctx, data, JS_CALL_SITE_NATIVE,
+                                     JS_NewBool(ctx, is_native),
+                                     JS_PROP_C_W_E) < 0) {
+        JS_FreeValue(ctx, obj);
+        return -1;
+    }
+    return JS_DefinePropertyValueUint32(ctx, sites, idx, obj, JS_PROP_C_W_E);
+}
+
+/* Error.stackTraceLimit as a frame count: no frame unless it is a number */
+static int js_stack_trace_limit(JSContext *ctx)
+{
+    double d;
+
+    if (!JS_IsNumber(ctx->error_stack_trace_limit) ||
+        JS_ToFloat64(ctx, &d, ctx->error_stack_trace_limit) < 0)
+        return 0;
+    if (!(d >= 1))
+        return 0;
+    if (d > INT32_MAX)
+        return INT32_MAX;
+    return (int)d;
+}
+
 /* if filename != NULL, an additional level is added with the filename
-   and line number information (used for parse error). */
-static void build_backtrace(JSContext *ctx, JSValueConst error_val,
-                            const char *filename, int line_num, int col_num,
-                            int backtrace_flags)
+   and line number information (used for parse error). If
+   'ctor_opt' is a function, the frames above and including its
+   topmost call are omitted (Error.captureStackTrace). When
+   Error.prepareStackTrace is a function the CallSite objects are
+   collected as well: an Error object keeps them with the default
+   string until its 'stack' is first read, another object hands them
+   back in '*psites'. */
+static void build_backtrace2(JSContext *ctx, JSValueConst error_val,
+                             const char *filename, int line_num, int col_num,
+                             int backtrace_flags, JSValueConst ctor_opt,
+                             JSValue *psites)
 {
     JSStackFrame *sf;
-    JSValue str, error_obj;
+    JSValue str, error_obj, sites, pending;
     DynBuf dbuf;
-    const char *func_name_str;
+    const char *func_name_str, *file_str;
     const char *str1;
-    JSObject *p;
+    JSObject *p, *skip_until;
+    int limit, level_count, line_num1, col_num1;
+    BOOL is_native;
 
     if (!JS_IsObject(error_val))
         return; /* protection in the out of memory case */
@@ -8205,7 +8294,19 @@ static void build_backtrace(JSContext *ctx, JSValueConst error_val,
        which frees the current exception, aliased by error_obj in the call
        sites passing rt->current_exception */
     error_obj = JS_DupValue(ctx, error_val);
-    
+
+    limit = js_stack_trace_limit(ctx);
+    level_count = 0;
+    skip_until = NULL;
+    if (JS_IsFunction(ctx, ctor_opt))
+        skip_until = JS_VALUE_GET_OBJ(ctor_opt);
+    sites = JS_UNDEFINED;
+    if (JS_IsFunction(ctx, ctx->error_prepare_stack)) {
+        sites = JS_NewArray(ctx);
+        if (JS_IsException(sites))
+            sites = JS_UNDEFINED;
+    }
+
     js_dbuf_init(ctx, &dbuf);
     if (filename) {
         dbuf_printf(&dbuf, "    at %s", filename);
@@ -8232,6 +8333,12 @@ static void build_backtrace(JSContext *ctx, JSValueConst error_val,
             backtrace_flags &= ~JS_BACKTRACE_FLAG_SKIP_FIRST_LEVEL;
             continue;
         }
+        if (skip_until) {
+            if (JS_VALUE_GET_TAG(sf->cur_func) == JS_TAG_OBJECT &&
+                JS_VALUE_GET_OBJ(sf->cur_func) == skip_until)
+                skip_until = NULL;
+            continue;
+        }
         /* the embedder's hidden-source code is not a frame of the page */
         if (JS_VALUE_GET_TAG(sf->cur_func) == JS_TAG_OBJECT) {
             JSObject *fp = JS_VALUE_GET_OBJ(sf->cur_func);
@@ -8239,28 +8346,32 @@ static void build_backtrace(JSContext *ctx, JSValueConst error_val,
                 js_cload(struct JSFunctionBytecode *, fp->u.func.function_bytecode)->is_engine_code)
                 continue;
         }
+        if (level_count >= limit)
+            break;
+        level_count++;
         func_name_str = get_prop_string(ctx, sf->cur_func, JS_ATOM_name);
         if (!func_name_str || func_name_str[0] == '\0')
             str1 = "<anonymous>";
         else
             str1 = func_name_str;
         dbuf_printf(&dbuf, "    at %s", str1);
-        JS_FreeCString(ctx, func_name_str);
 
+        file_str = NULL;
+        line_num1 = 0;
+        col_num1 = 0;
+        is_native = TRUE;
         p = JS_VALUE_GET_OBJ(sf->cur_func);
         if (js_class_has_bytecode(p->class_id)) {
             JSFunctionBytecode *b;
-            const char *atom_str;
-            int line_num1, col_num1;
 
+            is_native = FALSE;
             b = js_cload(struct JSFunctionBytecode *, p->u.func.function_bytecode);
             if (b->has_debug) {
                 line_num1 = find_line_num(ctx, b,
                                           sf->cur_pc - js_cload(uint8_t *, b->byte_code_buf) - 1, &col_num1);
-                atom_str = JS_AtomToCString(ctx, b->debug.filename);
+                file_str = JS_AtomToCString(ctx, b->debug.filename);
                 dbuf_printf(&dbuf, " (%s",
-                            atom_str ? atom_str : "<null>");
-                JS_FreeCString(ctx, atom_str);
+                            file_str ? file_str : "<null>");
                 if (line_num1 != 0)
                     dbuf_printf(&dbuf, ":%d:%d", line_num1, col_num1);
                 dbuf_putc(&dbuf, ')');
@@ -8269,6 +8380,15 @@ static void build_backtrace(JSContext *ctx, JSValueConst error_val,
             dbuf_printf(&dbuf, " (native)");
         }
         dbuf_putc(&dbuf, '\n');
+        if (!JS_IsUndefined(sites) &&
+            js_call_site_add(ctx, sites, level_count - 1,
+                             str1 == func_name_str ? func_name_str : NULL,
+                             file_str, line_num1, col_num1, is_native) < 0) {
+            JS_FreeValue(ctx, sites);
+            sites = JS_UNDEFINED;
+        }
+        JS_FreeCString(ctx, file_str);
+        JS_FreeCString(ctx, func_name_str);
     }
     dbuf_putc(&dbuf, '\0');
     if (dbuf_error(&dbuf))
@@ -8277,15 +8397,45 @@ static void build_backtrace(JSContext *ctx, JSValueConst error_val,
         str = JS_NewString(ctx, (char *)dbuf.buf);
     dbuf_free(&dbuf);
     if (JS_IsError(ctx, error_obj)) {
+        if (!JS_IsUndefined(sites) && JS_IsString(str)) {
+            /* [ default string, CallSite array ]: js_error_get_stack()
+               calls Error.prepareStackTrace on the first read */
+            pending = JS_NewArray(ctx);
+            if (!JS_IsException(pending)) {
+                if (JS_DefinePropertyValueUint32(ctx, pending, 0, str,
+                                                 JS_PROP_C_W_E) < 0 ||
+                    JS_DefinePropertyValueUint32(ctx, pending, 1, sites,
+                                                 JS_PROP_C_W_E) < 0) {
+                    JS_FreeValue(ctx, pending);
+                    str = JS_NULL;
+                } else {
+                    str = pending;
+                }
+                sites = JS_UNDEFINED;
+            }
+        }
         p = JS_VALUE_GET_OBJ(error_obj);
         JS_FreeValue(ctx, p->u.object_data);
         p->u.object_data = str;
     } else {
         JS_DefinePropertyValue(ctx, error_obj, JS_ATOM_stack, str,
                                JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
+        if (psites) {
+            *psites = sites;
+            sites = JS_UNDEFINED;
+        }
     }
  done:
+    JS_FreeValue(ctx, sites);
     JS_FreeValue(ctx, error_obj);
+}
+
+static void build_backtrace(JSContext *ctx, JSValueConst error_val,
+                            const char *filename, int line_num, int col_num,
+                            int backtrace_flags)
+{
+    build_backtrace2(ctx, error_val, filename, line_num, col_num,
+                     backtrace_flags, JS_UNDEFINED, NULL);
 }
 
 /* Note: it is important that no exception is returned by this function */
@@ -43925,6 +44075,46 @@ static JSValue js_error_toString(JSContext *ctx, JSValueConst this_val,
     return JS_ConcatString(ctx, name, msg);
 }
 
+/* First read of the stack of an error captured while
+   Error.prepareStackTrace was a function: call it with the CallSite
+   objects. The error holds the default string during the call, so
+   that reading 'stack' from the function does not recurse. */
+static JSValue js_error_prepare_stack(JSContext *ctx, JSValueConst error,
+                                      JSObject *p)
+{
+    JSValue pending, str, sites, func, ret;
+    JSValueConst args[2];
+
+    pending = p->u.object_data;
+    str = JS_GetPropertyUint32(ctx, pending, 0);
+    sites = JS_GetPropertyUint32(ctx, pending, 1);
+    p->u.object_data = JS_DupValue(ctx, str);
+    JS_FreeValue(ctx, pending);
+    if (!JS_IsFunction(ctx, ctx->error_prepare_stack)) {
+        JS_FreeValue(ctx, sites);
+        return str;
+    }
+    JS_FreeValue(ctx, str);
+    func = JS_DupValue(ctx, ctx->error_prepare_stack);
+    args[0] = error;
+    args[1] = sites;
+    ret = JS_Call(ctx, func, JS_UNDEFINED, 2, args);
+    JS_FreeValue(ctx, func);
+    JS_FreeValue(ctx, sites);
+    if (JS_IsException(ret))
+        return ret;
+    if (JS_IsString(ret)) {
+        JS_FreeValue(ctx, p->u.object_data);
+        p->u.object_data = JS_DupValue(ctx, ret);
+    } else if (JS_DefinePropertyValue(ctx, error, JS_ATOM_stack,
+                                      JS_DupValue(ctx, ret),
+                                      JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0) {
+        /* a frozen error keeps the default string */
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    }
+    return ret;
+}
+
 static JSValue js_error_get_stack(JSContext *ctx, JSValueConst this_val)
 {
     JSObject *p;
@@ -43934,6 +44124,8 @@ static JSValue js_error_get_stack(JSContext *ctx, JSValueConst this_val)
     p = JS_VALUE_GET_OBJ(this_val);
     if (p->class_id != JS_CLASS_ERROR)
         return JS_UNDEFINED;
+    if (JS_IsObject(p->u.object_data))
+        return js_error_prepare_stack(ctx, this_val, p);
     return JS_DupValue(ctx, p->u.object_data);
 }
 
@@ -44000,15 +44192,173 @@ static JSValue js_error_isError(JSContext *ctx, JSValueConst this_val,
 static JSValue js_error_capture_stack_trace(JSContext *ctx, JSValueConst this_val,
                                             int argc, JSValueConst *argv)
 {
+    JSValue sites, func, ret;
+    JSValueConst args[2];
+
     if (JS_VALUE_GET_TAG(argv[0]) != JS_TAG_OBJECT)
         return JS_ThrowTypeErrorNotAnObject(ctx);
-    build_backtrace(ctx, argv[0], NULL, 0, 0, JS_BACKTRACE_FLAG_SKIP_FIRST_LEVEL);
+    sites = JS_UNDEFINED;
+    build_backtrace2(ctx, argv[0], NULL, 0, 0,
+                     JS_BACKTRACE_FLAG_SKIP_FIRST_LEVEL, argv[1], &sites);
+    if (!JS_IsUndefined(sites)) {
+        /* not an Error object: its 'stack' is a data property, so
+           Error.prepareStackTrace is called now */
+        func = JS_DupValue(ctx, ctx->error_prepare_stack);
+        args[0] = argv[0];
+        args[1] = sites;
+        ret = JS_Call(ctx, func, JS_UNDEFINED, 2, args);
+        JS_FreeValue(ctx, func);
+        JS_FreeValue(ctx, sites);
+        if (JS_IsException(ret))
+            return JS_EXCEPTION;
+        if (JS_DefinePropertyValue(ctx, argv[0], JS_ATOM_stack, ret,
+                                   JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE |
+                                   JS_PROP_THROW) < 0)
+            return JS_EXCEPTION;
+    }
+    return JS_UNDEFINED;
+}
+
+static JSValue js_error_get_prepareStackTrace(JSContext *ctx,
+                                              JSValueConst this_val)
+{
+    return JS_DupValue(ctx, ctx->error_prepare_stack);
+}
+
+static JSValue js_error_set_prepareStackTrace(JSContext *ctx,
+                                              JSValueConst this_val,
+                                              JSValueConst value)
+{
+    JS_FreeValue(ctx, ctx->error_prepare_stack);
+    ctx->error_prepare_stack = JS_DupValue(ctx, value);
+    return JS_UNDEFINED;
+}
+
+static JSValue js_error_get_stackTraceLimit(JSContext *ctx,
+                                            JSValueConst this_val)
+{
+    return JS_DupValue(ctx, ctx->error_stack_trace_limit);
+}
+
+static JSValue js_error_set_stackTraceLimit(JSContext *ctx,
+                                            JSValueConst this_val,
+                                            JSValueConst value)
+{
+    JS_FreeValue(ctx, ctx->error_stack_trace_limit);
+    ctx->error_stack_trace_limit = JS_DupValue(ctx, value);
     return JS_UNDEFINED;
 }
 
 static const JSCFunctionListEntry js_error_funcs[] = {
     JS_CFUNC_DEF("isError", 1, js_error_isError),
     JS_CFUNC_DEF("captureStackTrace", 2, js_error_capture_stack_trace),
+    JS_CGETSET_DEF("prepareStackTrace", js_error_get_prepareStackTrace,
+                   js_error_set_prepareStackTrace),
+    JS_CGETSET_DEF("stackTraceLimit", js_error_get_stackTraceLimit,
+                   js_error_set_stackTraceLimit),
+};
+
+/* CallSite: the frames handed to Error.prepareStackTrace */
+
+static JSValue js_call_site_get(JSContext *ctx, JSValueConst this_val,
+                                int argc, JSValueConst *argv, int magic)
+{
+    JSObject *p;
+
+    if (JS_VALUE_GET_TAG(this_val) != JS_TAG_OBJECT)
+        return JS_ThrowTypeErrorNotAnObject(ctx);
+    p = JS_VALUE_GET_OBJ(this_val);
+    if (p->class_id != JS_CLASS_CALL_SITE)
+        return JS_ThrowTypeError(ctx, "not a CallSite");
+    return JS_GetPropertyUint32(ctx, p->u.object_data, magic);
+}
+
+/* The receiver and the function of a frame are never exposed, as V8
+   does for strict mode frames; the other queries have no information
+   to give. */
+static JSValue js_call_site_const(JSContext *ctx, JSValueConst this_val,
+                                  int argc, JSValueConst *argv, int magic)
+{
+    switch(magic) {
+    case 0:
+        return JS_UNDEFINED;
+    case 1:
+        return JS_NULL;
+    default:
+        return JS_FALSE;
+    }
+}
+
+static JSValue js_call_site_toString(JSContext *ctx, JSValueConst this_val,
+                                     int argc, JSValueConst *argv)
+{
+    JSValue val[JS_CALL_SITE_NATIVE + 1], ret;
+    const char *name, *file;
+    int32_t line_num, col_num;
+    DynBuf dbuf;
+    int i;
+
+    for(i = 0; i <= JS_CALL_SITE_NATIVE; i++) {
+        val[i] = js_call_site_get(ctx, this_val, 0, NULL, i);
+        if (JS_IsException(val[i])) {
+            while (--i >= 0)
+                JS_FreeValue(ctx, val[i]);
+            return JS_EXCEPTION;
+        }
+    }
+    name = NULL;
+    file = NULL;
+    if (JS_IsString(val[JS_CALL_SITE_FUNCTION_NAME]))
+        name = JS_ToCString(ctx, val[JS_CALL_SITE_FUNCTION_NAME]);
+    if (JS_IsString(val[JS_CALL_SITE_FILE_NAME]))
+        file = JS_ToCString(ctx, val[JS_CALL_SITE_FILE_NAME]);
+    js_dbuf_init(ctx, &dbuf);
+    if (name)
+        dbuf_printf(&dbuf, "%s (", name);
+    if (JS_VALUE_GET_TAG(val[JS_CALL_SITE_NATIVE]) == JS_TAG_BOOL &&
+        JS_VALUE_GET_BOOL(val[JS_CALL_SITE_NATIVE])) {
+        dbuf_putstr(&dbuf, "native");
+    } else {
+        dbuf_putstr(&dbuf, file ? file : "<anonymous>");
+        if (JS_VALUE_GET_TAG(val[JS_CALL_SITE_LINE_NUMBER]) == JS_TAG_INT) {
+            line_num = JS_VALUE_GET_INT(val[JS_CALL_SITE_LINE_NUMBER]);
+            col_num = JS_VALUE_GET_INT(val[JS_CALL_SITE_COLUMN_NUMBER]);
+            dbuf_printf(&dbuf, ":%d:%d", line_num, col_num);
+        }
+    }
+    if (name)
+        dbuf_putc(&dbuf, ')');
+    JS_FreeCString(ctx, name);
+    JS_FreeCString(ctx, file);
+    for(i = 0; i <= JS_CALL_SITE_NATIVE; i++)
+        JS_FreeValue(ctx, val[i]);
+    if (dbuf_error(&dbuf))
+        ret = JS_ThrowOutOfMemory(ctx);
+    else
+        ret = JS_NewStringLen(ctx, (char *)dbuf.buf, dbuf.size);
+    dbuf_free(&dbuf);
+    return ret;
+}
+
+static const JSCFunctionListEntry js_call_site_proto_funcs[] = {
+    JS_CFUNC_MAGIC_DEF("getFunctionName", 0, js_call_site_get, JS_CALL_SITE_FUNCTION_NAME ),
+    JS_CFUNC_MAGIC_DEF("getFileName", 0, js_call_site_get, JS_CALL_SITE_FILE_NAME ),
+    JS_CFUNC_MAGIC_DEF("getScriptNameOrSourceURL", 0, js_call_site_get, JS_CALL_SITE_FILE_NAME ),
+    JS_CFUNC_MAGIC_DEF("getLineNumber", 0, js_call_site_get, JS_CALL_SITE_LINE_NUMBER ),
+    JS_CFUNC_MAGIC_DEF("getColumnNumber", 0, js_call_site_get, JS_CALL_SITE_COLUMN_NUMBER ),
+    JS_CFUNC_MAGIC_DEF("isNative", 0, js_call_site_get, JS_CALL_SITE_NATIVE ),
+    JS_CFUNC_MAGIC_DEF("getThis", 0, js_call_site_const, 0 ),
+    JS_CFUNC_MAGIC_DEF("getFunction", 0, js_call_site_const, 0 ),
+    JS_CFUNC_MAGIC_DEF("getEvalOrigin", 0, js_call_site_const, 0 ),
+    JS_CFUNC_MAGIC_DEF("getTypeName", 0, js_call_site_const, 1 ),
+    JS_CFUNC_MAGIC_DEF("getMethodName", 0, js_call_site_const, 1 ),
+    JS_CFUNC_MAGIC_DEF("getPromiseIndex", 0, js_call_site_const, 1 ),
+    JS_CFUNC_MAGIC_DEF("isToplevel", 0, js_call_site_const, 2 ),
+    JS_CFUNC_MAGIC_DEF("isEval", 0, js_call_site_const, 2 ),
+    JS_CFUNC_MAGIC_DEF("isConstructor", 0, js_call_site_const, 2 ),
+    JS_CFUNC_MAGIC_DEF("isAsync", 0, js_call_site_const, 2 ),
+    JS_CFUNC_MAGIC_DEF("isPromiseAll", 0, js_call_site_const, 2 ),
+    JS_CFUNC_DEF("toString", 0, js_call_site_toString ),
 };
 
 /* AggregateError */
@@ -61958,6 +62308,13 @@ static int JS_AddIntrinsicBasicObjects(JSContext *ctx)
     if (JS_IsException(obj))
         return -1;
 
+    ctx->class_proto[JS_CLASS_CALL_SITE] =
+        JS_NewObjectProtoList(ctx, ctx->class_proto[JS_CLASS_OBJECT],
+                              js_call_site_proto_funcs,
+                              countof(js_call_site_proto_funcs));
+    if (JS_IsException(ctx->class_proto[JS_CLASS_CALL_SITE]))
+        return -1;
+
     for(i = 0; i < JS_NATIVE_ERROR_COUNT; i++) {
         JSValue func_obj;
         const JSCFunctionListEntry *funcs;
@@ -67817,8 +68174,12 @@ JSValue JS_GetErrorFrames(JSContext *ctx, JSValueConst val)
     if (JS_VALUE_GET_TAG(val) != JS_TAG_OBJECT)
         return JS_UNDEFINED;
     p = JS_VALUE_GET_OBJ(val);
-    if (p->class_id != JS_CLASS_ERROR ||
-        JS_VALUE_GET_TAG(p->u.object_data) != JS_TAG_STRING)
+    if (p->class_id != JS_CLASS_ERROR)
+        return JS_UNDEFINED;
+    /* still waiting for Error.prepareStackTrace: the default string */
+    if (JS_IsObject(p->u.object_data))
+        return JS_GetPropertyUint32(ctx, p->u.object_data, 0);
+    if (JS_VALUE_GET_TAG(p->u.object_data) != JS_TAG_STRING)
         return JS_UNDEFINED;
     return JS_DupValue(ctx, p->u.object_data);
 }
