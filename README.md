@@ -69,7 +69,7 @@ The shared test suites, run locally:
 
 | Suite | Passing |
 |-------|---------|
-| The whole of [WPT](docs/wpt-full-report-2026-11-29.md): all 40,472 testharness.js URLs (29 November 2026) | 1,653,664 of 2,170,980 subtests (76.2 %; 54.6 % without the `encoding/` tables); 14,596 files pass in full |
+| The whole of [WPT](docs/wpt-full-report-2026-12-05.md): all 40,472 testharness.js URLs (5 December 2026) | 1,654,006 of 2,170,906 subtests (76.2 %; 54.6 % without the `encoding/` tables); 14,721 files pass in full |
 | [test262](https://github.com/tc39/test262) on the QuickJS engine (the revision upstream QuickJS pins, November 2026) | 53,003 of 53,021 tests (18 known failures) |
 
 **Security.** Each tab's engine runs in its own renderer process behind an
