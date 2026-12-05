@@ -17082,6 +17082,27 @@ ns_window_current_document_for(JSContext *ctx, JSValueConst window)
 
 static JSContext *ns_window_message_realm(JSContext *ctx, JSValueConst target);
 
+static JSContext *
+ns_window_target_realm(ns_js *js, JSValueConst target, ns_node **out_doc)
+{
+    if (out_doc) *out_doc = NULL;
+    if (!js || !js->ctx || !JS_IsObject(target)) return NULL;
+    JSContext *main_ctx = js->main_realm_ctx ? js->main_realm_ctx : js->ctx;
+    guint frames = js->frame_ctxs ? js->frame_ctxs->len : 0;
+    for (guint i = 0; i <= frames; i++) {
+        JSContext *realm = i == 0 ? main_ctx
+                                  : g_ptr_array_index(js->frame_ctxs, i - 1);
+        if (ns_js_realm_is_retired(js, realm)) continue;
+        JSValue global = JS_GetGlobalObject(realm);
+        gboolean match = JS_VALUE_GET_PTR(global) == JS_VALUE_GET_PTR(target);
+        JS_FreeValue(realm, global);
+        if (!match) continue;
+        if (out_doc) *out_doc = ns_js_context_document(realm);
+        return realm;
+    }
+    return NULL;
+}
+
 static JSValue
 ns_window_post_message_deliver_job(JSContext *ctx, int argc, JSValueConst *argv)
 {
@@ -17120,27 +17141,26 @@ ns_window_post_message_deliver_job(JSContext *ctx, int argc, JSValueConst *argv)
         if (swap_url) ns_frame_url_leave(js, &fu);
         ns_js_budget_pop(js, &bg);
     } else if (js && js->ctx) {
-        JSContext *main_ctx = js->main_realm_ctx ? js->main_realm_ctx : js->ctx;
-        JSValue main_global = JS_GetGlobalObject(main_ctx);
-        gboolean is_main =
-            JS_VALUE_GET_PTR(main_global) == JS_VALUE_GET_PTR(actual_target);
-        JS_FreeValue(main_ctx, main_global);
-        if (is_main) {
-            ns_node *main_doc = js->current_doc;
-            while (main_doc && main_doc->parent) {
-                main_doc = main_doc->parent;
-                while (main_doc && main_doc->kind != NS_NODE_DOCUMENT)
-                    main_doc = main_doc->parent;
-            }
+        ns_node *window_doc = NULL;
+        JSContext *window_realm =
+            ns_window_target_realm(js, actual_target, &window_doc);
+        if (window_realm && window_doc) {
             JSContext *saved_ctx = js->ctx;
             ns_node *saved_doc = js->current_doc;
-            ns_message_event_adopt_data(ctx, main_ctx, ev);
-            js->ctx = main_ctx;
-            js->current_doc = main_doc;
-            ns_js_dispatch_window_only_event(js, main_doc, "message",
+            g_autofree char *realm_url =
+                ns_js_realm_is_main(js, window_realm)
+                    ? NULL : g_strdup(ns_js_realm_url(js, window_realm));
+            ns_frame_url fu;
+            gboolean swap_url = realm_url && *realm_url;
+            if (swap_url) ns_frame_url_enter(js, &fu, realm_url);
+            ns_message_event_adopt_data(ctx, window_realm, ev);
+            js->ctx = window_realm;
+            js->current_doc = window_doc;
+            ns_js_dispatch_window_only_event(js, window_doc, "message",
                                              JS_DupValue(ctx, ev), NULL);
             js->ctx = saved_ctx;
             js->current_doc = saved_doc;
+            if (swap_url) ns_frame_url_leave(js, &fu);
         } else {
             ns_budget_guard bg = {0};
             ns_js_budget_push(js, &bg);
@@ -17167,12 +17187,9 @@ ns_window_message_realm(JSContext *ctx, JSValueConst target)
         JS_FreeValue(ctx, JS_GetException(ctx));
     } else if (JS_IsFunction(ctx, deliver)) {
         realm = ns_function_realm(ctx, deliver);
-    } else if (js && js->ctx) {
-        JSContext *main_ctx = js->main_realm_ctx ? js->main_realm_ctx : js->ctx;
-        JSValue main_global = JS_GetGlobalObject(main_ctx);
-        if (JS_VALUE_GET_PTR(main_global) == JS_VALUE_GET_PTR(actual))
-            realm = main_ctx;
-        JS_FreeValue(main_ctx, main_global);
+    } else {
+        JSContext *window_realm = ns_window_target_realm(js, actual, NULL);
+        if (window_realm) realm = window_realm;
     }
     JS_FreeValue(ctx, deliver);
     JS_FreeValue(ctx, forwarded);
@@ -37672,13 +37689,16 @@ static gboolean
 ns_fire_window_property_handlers(ns_js *js, const ns_node *target,
                                  const char *type, JSValue event)
 {
-    gboolean reflected = ns_event_type_is_window_reflected(type);
-    if (reflected && target != js->current_doc) return FALSE;
-    gboolean fired = FALSE;
-    JSContext *ctx = js->ctx;
     const ns_node *target_doc = target;
     while (target_doc && target_doc->kind != NS_NODE_DOCUMENT)
         target_doc = target_doc->parent;
+    gboolean frame_window = target == target_doc && target_doc &&
+                            target_doc->parent;
+    gboolean reflected = ns_event_type_is_window_reflected(type);
+    if (reflected && target != js->current_doc && !frame_window)
+        return FALSE;
+    gboolean fired = FALSE;
+    JSContext *ctx = js->ctx;
     JSContext *frame_realm = NULL;
     if (target_doc && target_doc->parent) {
         frame_realm = ns_js_node_realm_context(js, target_doc);
@@ -37715,8 +37735,9 @@ ns_fire_window_property_handlers(ns_js *js, const ns_node *target,
     }
     JS_FreeValue(ctx, handler);
     JS_FreeValue(ctx, global);
-    if (reflected && js->current_doc) {
-        ns_node *body = ns_node_find_first_element(js->current_doc, "body");
+    if (reflected && target_doc) {
+        ns_node *body = ns_node_find_first_element((ns_node *)target_doc,
+                                                   "body");
         if (body && ns_fire_inline_on_handler(js, body, type, event))
             fired = TRUE;
     }
@@ -56869,25 +56890,6 @@ ns_iframe_ensure_content_root(ns_node *iframe)
 #define NS_IFRAME_LOCATION_HISTORY_JS \
     "  function mk(u, b){ try { return new ownWin.URL(u, b || url); } catch(e){ return null; } }" \
     "  function report(e){"     "    try {"     "      var E = ownWin.ErrorEvent;"     "      if (typeof E !== 'function') return;"     "      selfDispatch(new E('error', { error: e, cancelable: true,"     "        message: e && e.message !== undefined ? String(e.message) : String(e) }));"     "    } catch(x){} }" \
-    "  function listen(list, fn, o){" \
-    "    if (fn === null || (typeof fn !== 'function' && typeof fn !== 'object')) return;" \
-    "    for (var i=0;i<list.length;i++) if (list[i].fn === fn) return;" \
-    "    list.push({ fn: fn, once: !!(o && typeof o === 'object' && o.once) }); }" \
-    "  function unlisten(list, fn){" \
-    "    for (var i=0;i<list.length;i++) if (list[i].fn === fn) { list.splice(i,1); return; } }" \
-    "  function fire(list, on, ev){" \
-    "    var c = list.slice();" \
-    "    for (var i=0;i<c.length;i++){" \
-    "      var l = c[i], at = list.indexOf(l);" \
-    "      if (at < 0) continue;" \
-    "      if (l.once) list.splice(at, 1);" \
-    "      try {" \
-    "        if (typeof l.fn === 'function') l.fn.call(win, ev);" \
-    "        else if (typeof l.fn.handleEvent === 'function') l.fn.handleEvent(ev);" \
-    "      } catch(e){ report(e); }" \
-    "    }" \
-    "    if (typeof on === 'function') { try { on.call(win, ev); } catch(e){ report(e); } }" \
-    "  }" \
     "  function evt(type, props){" \
     "    var e = null;" \
     "    try { if (ownWin.Event) { e = new ownWin.Event(type); } } catch(x){}" \
@@ -56895,8 +56897,6 @@ ns_iframe_ensure_content_root(ns_node *iframe)
     "    if (props) for (var k in props) { try { e[k] = props[k]; } catch(x){} }" \
     "    return e;" \
     "  }" \
-    "  function fireHash(o, n){ fire(hashL, onhash, evt('hashchange', {oldURL:o, newURL:n})); }" \
-    "  function firePop(){ fire(popL, onpop, evt('popstate', {state:state})); }" \
     "  function sameDoc(a, b){ var ua=mk(a), ub=mk(b);" \
     "    return !!ua && !!ub && ua.origin===ub.origin && ua.pathname===ub.pathname && ua.search===ub.search; }" \
     "  var loc = {};" \
@@ -56989,6 +56989,27 @@ static const char ns_iframe_scope_bootstrap[] =
     "  var win, ownWin = realWin;"
     "  function selfDispatch(ev){ return realWin.dispatchEvent(ev); }"
     NS_IFRAME_LOCATION_HISTORY_JS
+    "  function listen(list, fn, o){"
+    "    if (fn === null || (typeof fn !== 'function' && typeof fn !== 'object')) return;"
+    "    for (var i=0;i<list.length;i++) if (list[i].fn === fn) return;"
+    "    list.push({ fn: fn, once: !!(o && typeof o === 'object' && o.once) }); }"
+    "  function unlisten(list, fn){"
+    "    for (var i=0;i<list.length;i++) if (list[i].fn === fn) { list.splice(i,1); return; } }"
+    "  function fire(list, on, ev){"
+    "    var c = list.slice();"
+    "    for (var i=0;i<c.length;i++){"
+    "      var l = c[i], at = list.indexOf(l);"
+    "      if (at < 0) continue;"
+    "      if (l.once) list.splice(at, 1);"
+    "      try {"
+    "        if (typeof l.fn === 'function') l.fn.call(win, ev);"
+    "        else if (typeof l.fn.handleEvent === 'function') l.fn.handleEvent(ev);"
+    "      } catch(e){ report(e); }"
+    "    }"
+    "    if (typeof on === 'function') { try { on.call(win, ev); } catch(e){ report(e); } }"
+    "  }"
+    "  function fireHash(o, n){ fire(hashL, onhash, evt('hashchange', {oldURL:o, newURL:n})); }"
+    "  function firePop(){ fire(popL, onpop, evt('popstate', {state:state})); }"
     "  var ov = {"
     "    location: loc, history: hist, document: iframeDoc,"
     "    fetch: function(input, init){"
@@ -57138,10 +57159,14 @@ static const char ns_iframe_global_bootstrap[] =
     "  var url = initialURL || 'about:blank';"
     "  var shown = docURL || '';"
     "  function vis(){ return shown || url; }"
-    "  var hashL = [], popL = [], onhash = null, onpop = null, state = null;"
-    "  var msgL = [], onmsg = null;"
+    "  var state = null;"
     "  var win = G, ownWin = G, Proxy = G.Proxy;"
     NS_IFRAME_LOCATION_HISTORY_JS
+    "  function initEvt(C, type, init){"
+    "    try { if (typeof C === 'function') return new C(type, init); } catch(x){}"
+    "    return evt(type, init); }"
+    "  function fireHash(o, n){ selfDispatch(initEvt(ownWin.HashChangeEvent, 'hashchange', {oldURL:o, newURL:n})); }"
+    "  function firePop(){ selfDispatch(initEvt(ownWin.PopStateEvent, 'popstate', {state:state})); }"
     "  function def(name, d){ d.configurable = true; try { Object.defineProperty(G, name, d); } catch(e){} }"
     NS_CROSS_ORIGIN_LOCATION_JS
     "  var crossWindows = new WeakMap(), weakGet = WeakMap.prototype.get,"
@@ -57200,27 +57225,8 @@ static const char ns_iframe_global_bootstrap[] =
     "  def('history',    { value: hist, writable: true, enumerable: true });"
     "  def('location',   { enumerable: true, get: function(){ return loc; },"
     "                      set: function(v){ loc.href = v; } });"
-    "  def('onhashchange', { get: function(){ return onhash; }, set: function(v){ onhash=v; } });"
-    "  def('onpopstate',   { get: function(){ return onpop; }, set: function(v){ onpop=v; } });"
-    "  def('onmessage',    { get: function(){ return onmsg; }, set: function(v){ onmsg=v; } });"
-    "  def('__nsDeliverMessage', { value: function(ev){ fire(msgL, onmsg, ev); } });"
     "  def('postMessage',  { writable: true, value: framePostMessage });"
-    "  def('addEventListener', { writable: true, value: function(type, fn, o){"
-    "      if (type==='hashchange'){ listen(hashL, fn, o); return; }"
-    "      if (type==='popstate'){ listen(popL, fn, o); return; }"
-    "      if (type==='message'){ listen(msgL, fn, o); return; }"
-    "      return windowEvents.add.call(win, type, fn, o); } });"
-    "  def('removeEventListener', { writable: true, value: function(type, fn, o){"
-    "      if (type==='hashchange'){ unlisten(hashL, fn); return; }"
-    "      if (type==='popstate'){ unlisten(popL, fn); return; }"
-    "      if (type==='message'){ unlisten(msgL, fn); return; }"
-    "      return windowEvents.remove.call(win, type, fn, o); } });"
     "  function selfDispatch(ev){ return windowEvents.dispatch.call(win, ev); }"
-    "  def('dispatchEvent', { writable: true, value: function(ev){"
-    "      if (ev && ev.type==='hashchange'){ fire(hashL, onhash, ev); return true; }"
-    "      if (ev && ev.type==='popstate'){ fire(popL, onpop, ev); return true; }"
-    "      if (ev && ev.type==='message'){ fire(msgL, onmsg, ev); return true; }"
-    "      return windowEvents.dispatch.call(win, ev); } });"
     "  if (sandbox & 1) {"
     "    if (!(sandbox & 32)) {"
     "      def('alert',   { writable: true, value: function(){} });"
