@@ -3,6 +3,29 @@ Changelog:
 
 1.0.55-dev:
 ======
+* Security: a cross-origin frame could run script as the page that
+  embeds it. Nodes of a document the frame made itself, with `DOMParser`
+  or `document.implementation.createHTMLDocument()`, were wrapped with
+  the embedding page's prototypes, so their `constructor.constructor`
+  was the page's `Function`. A node outside the page's own document now
+  takes its prototypes from the realm that wraps it, and a frame realm
+  falls back to the page's prototypes only when it is same-origin with
+  the page.
+* Security: frames and the page could run script in each other's realm
+  through nodes that belong to no browsing context. Events on an
+  `<iframe>` element were delivered in the framed document's realm, so
+  the embedding page received that frame's objects. Inline event
+  handlers and `javascript:` URLs on nodes outside any document (from
+  `createElement`, `new Image()`, template content) ran in the top-level
+  page's realm, whichever frame created them. Events on nodes of a
+  `DOMParser` document had the page's window in their path. Each of these
+  now uses the realm that owns the node: the document's realm for a
+  connected node, and for a detached one the realm whose wrappers the
+  tree carries. Documents without a browsing context run no inline
+  handlers or `javascript:` URLs and have no window in the event path,
+  and `form.submit()` does nothing for a form that is not connected.
+  Detached handlers in a same-origin child frame now run in that frame
+  rather than in its parent.
 * Flexbox: an item in a column flex container keeps the space its
   `margin-top: auto` / `margin-bottom: auto` took when it is laid out again
   at its final width or height. An item with a `max-width` narrower than
