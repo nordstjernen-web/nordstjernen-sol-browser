@@ -3,6 +3,12 @@ Changelog:
 
 1.0.55-dev:
 ======
+* Sticky positioning: a `position: sticky` box sticks within its nearest
+  scroll container, which includes an `overflow: hidden` ancestor and an
+  `overflow: auto` one with nothing to scroll. Before, only an ancestor
+  that actually scrolled counted, so a sticky footer in an
+  `overflow: hidden` dialog taller than the window was pulled up to the
+  window's bottom edge and drawn over the dialog's text.
 * Stacking: a positioned element with a `z-index` inside an
   `overflow: hidden` / `auto` / `scroll` box that is not itself a stacking
   context now takes its place in the enclosing stacking context, still
