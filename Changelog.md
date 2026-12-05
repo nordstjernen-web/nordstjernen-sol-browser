@@ -3,6 +3,24 @@ Changelog:
 
 1.0.55-dev:
 ======
+* Frames: same-origin iframes now run on the same code as the page
+  instead of a parallel implementation in `src/js.c`. A frame's realm is
+  built by the page's realm constructor rather than cloned from the
+  page's, its scripts go through the page's script pipeline and document
+  lifecycle, and its `document.open`/`write`, events, window listeners,
+  `location` and `history` share the page's code. The realm cloner and
+  the frame-only copies are gone, about 1,600 lines net. Visible effects:
+  - each frame has its own `Range`, `DOMException` and other interfaces,
+    and markup written into a frame or a `createHTMLDocument()` document
+    is parsed as it is written rather than at `close()`;
+  - setting `location.search`, `pathname` and the other URL parts in a
+    frame navigates it, and a frame's `hashchange`, `popstate` and
+    `message` listeners fire as on the page;
+  - events fired at a frame element (such as the iframe's `load`) belong
+    to the page's realm, and `new HashChangeEvent(type, {newURL})` and
+    the other generic event constructors keep their init members;
+  - writing markup to a document a few characters at a time no longer
+    slows down as the document grows.
 * Sticky positioning: a `position: sticky` box sticks within its nearest
   scroll container, which includes an `overflow: hidden` ancestor and an
   `overflow: auto` one with nothing to scroll. Before, only an ancestor
