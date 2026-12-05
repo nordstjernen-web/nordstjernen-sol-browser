@@ -12555,6 +12555,59 @@ ratio_transferred_width(const ns_box *box)
 }
 
 static double
+ratio_height_limit_to_width(const ns_box *box, const ns_css_value *v,
+                            double ratio, gboolean ratio_on_content)
+{
+    if (!v || !(v->kind == NS_CSS_V_LENGTH || v->kind == NS_CSS_V_CALC))
+        return -1;
+    double h;
+    if (value_is_percent(v)) {
+        double basis = ratio_percent_height_basis(box);
+        if (basis < 0) return -1;
+        h = resolve_height_with_basis(v, 0, basis, -1);
+    } else {
+        h = length_resolve(v, 0, -1);
+    }
+    if (h < 0) return -1;
+    ns_edges m = {0}, pd = {0}, bd = {0};
+    edges_from_style(box->style, 0, &m, &pd, &bd);
+    double horiz = pd.left + pd.right + bd.left + bd.right;
+    double vert = pd.top + pd.bottom + bd.top + bd.bottom;
+    gboolean border_box = flex_box_is_border_box(box);
+    double content_h = border_box ? MAX(h - vert, 0) : h;
+    if (ratio_on_content || !border_box)
+        return ns_css_length_saturate(content_h * ratio);
+    return ns_css_length_saturate(MAX((content_h + vert) * ratio - horiz, 0));
+}
+
+static void
+ratio_transferred_width_limits(const ns_box *box, double *min_w, double *max_w)
+{
+    *min_w = *max_w = -1;
+    if (!box->style || box->kind != NS_BOX_BLOCK) return;
+    const ns_css_value *wv = box->style->values[NS_CSS_WIDTH];
+    if (wv && !length_is_auto(wv) && !size_keyword_is_intrinsic(wv)) return;
+    gboolean with_auto = FALSE;
+    double ratio = aspect_ratio_number(box->style->values[NS_CSS_ASPECT_RATIO],
+                                       &with_auto);
+    if (ratio <= 0 || ratio_transferred_width(box) >= 0) return;
+    *max_w = ratio_height_limit_to_width(
+        box, box->style->values[NS_CSS_MAX_HEIGHT], ratio, with_auto);
+    *min_w = ratio_height_limit_to_width(
+        box, box->style->values[NS_CSS_MIN_HEIGHT], ratio, with_auto);
+}
+
+static double
+ratio_transferred_width_clamp(const ns_box *box, double w)
+{
+    double mn, mx;
+    ratio_transferred_width_limits(box, &mn, &mx);
+    if (mx >= 0 && w > mx) w = mx;
+    if (mn >= 0 && w < mn) w = mn;
+    return w;
+}
+
+static double
 definite_width_limit(const ns_box *box, const ns_css_value *v)
 {
     if (!v || !(v->kind == NS_CSS_V_LENGTH || v->kind == NS_CSS_V_CALC) ||
@@ -12579,6 +12632,7 @@ width_contribution_keyword_limits(ns_box *box, double w,
     if (!box->style || (box->kind != NS_BOX_BLOCK && box->kind != NS_BOX_TABLE))
         return w;
     double content = w;
+    w = ratio_transferred_width_clamp(box, w);
     const ns_css_value *mxw = box->style->values[NS_CSS_MAX_WIDTH];
     const ns_css_value *mnw = box->style->values[NS_CSS_MIN_WIDTH];
     double max_limit = definite_width_limit(box, mxw);
@@ -14089,7 +14143,7 @@ flex_content_basis_from_natural(ns_box *b, double cw, const ns_style *inherited)
 }
 
 static double
-flex_item_max_main(ns_box *c, double cw, const ns_style *inherited)
+flex_item_specified_max_main(ns_box *c, double cw, const ns_style *inherited)
 {
     const ns_css_value *mxw = c->style ? c->style->values[NS_CSS_MAX_WIDTH] : NULL;
     if (mxw && mxw->kind == NS_CSS_V_KEYWORD)
@@ -14098,6 +14152,27 @@ flex_item_max_main(ns_box *c, double cw, const ns_style *inherited)
         return -1;
     double mx = length_resolve(mxw, cw, -1);
     return mx < 0 ? -1 : flex_border_box_to_content(c, mx);
+}
+
+static double
+flex_item_specified_min_length(const ns_box *c, double cw)
+{
+    const ns_css_value *mnw = c->style ? c->style->values[NS_CSS_MIN_WIDTH] : NULL;
+    if (!mnw || !(mnw->kind == NS_CSS_V_LENGTH || mnw->kind == NS_CSS_V_CALC))
+        return -1;
+    return flex_border_box_to_content(c, length_resolve(mnw, cw, -1));
+}
+
+static double
+flex_item_max_main(ns_box *c, double cw, const ns_style *inherited)
+{
+    double mx = flex_item_specified_max_main(c, cw, inherited);
+    double ratio_min, ratio_max;
+    ratio_transferred_width_limits(c, &ratio_min, &ratio_max);
+    if (ratio_max < 0) return mx;
+    double floor = flex_item_specified_min_length(c, cw);
+    if (floor > ratio_max) ratio_max = floor;
+    return mx >= 0 && mx < ratio_max ? mx : ratio_max;
 }
 
 static gboolean
@@ -14119,7 +14194,7 @@ flex_item_is_replaced_like(const ns_box *c)
 }
 
 static double
-flex_item_min_main(ns_box *c, double cw, const ns_style *inherited)
+flex_item_own_min_main(ns_box *c, double cw, const ns_style *inherited)
 {
     const ns_css_value *mnw = c->style ? c->style->values[NS_CSS_MIN_WIDTH] : NULL;
     if (mnw && (mnw->kind == NS_CSS_V_LENGTH || mnw->kind == NS_CSS_V_CALC)) {
@@ -14146,6 +14221,18 @@ flex_item_min_main(ns_box *c, double cw, const ns_style *inherited)
     double mx = flex_item_max_main(c, cw, inherited);
     if (mx >= 0 && mn > mx) mn = mx;
     return mn;
+}
+
+static double
+flex_item_min_main(ns_box *c, double cw, const ns_style *inherited)
+{
+    double mn = flex_item_own_min_main(c, cw, inherited);
+    double ratio_min, ratio_max;
+    ratio_transferred_width_limits(c, &ratio_min, &ratio_max);
+    if (ratio_min <= mn) return mn;
+    double mx = flex_item_specified_max_main(c, cw, inherited);
+    if (mx >= 0 && ratio_min > mx) return MAX(mn, mx);
+    return ratio_min;
 }
 
 typedef struct {
@@ -19455,6 +19542,10 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
     if (border_box && explicit_width && !intrinsic_width && !flex_grow_filled) {
         cw -= horiz_extras;
         if (cw < 0) cw = 0;
+    }
+    if (!table_cell) {
+        double ratio_cw = ratio_transferred_width_clamp(box, cw);
+        if (ratio_cw != cw) { cw = ratio_cw; explicit_width = TRUE; }
     }
     double max_cw = table_cell ? -1 : length_resolve(mxw, pct_width_base, -1);
     if (!table_cell && max_cw < 0 && mxw && mxw->kind == NS_CSS_V_KEYWORD) {

@@ -23,6 +23,14 @@ Changelog:
   Backspace takes back a digit or clears the date. Before, keys typed
   into a date field were dropped, so a birth date on a sign-up form
   (Bluesky's) could only be reached month by month in the picker.
+* Aspect ratio: a box with `aspect-ratio` and an automatic width takes its
+  `min-height` and `max-height` over to its width through the ratio, in
+  normal flow, floats, inline-blocks, absolute positioning, flex and grid
+  items alike; an explicit `min-width` or `max-width` still wins. Before,
+  only a definite `height` was carried over, so an `aspect-ratio: 1`
+  button with `min-height: 32px` and only an icon inside was 20px wide:
+  Mastodon's share, bookmark and menu buttons sat 12px closer together
+  than in other browsers.
 * Inline layout: an `inline-flex` or `inline-grid` box with `overflow`
   other than `visible` lines up on its items' baseline. Only block
   containers fall back to their bottom margin edge, as CSS Align says;
