@@ -44621,6 +44621,7 @@ enum {
 typedef struct JSArrayFromAsyncData {
     JSValue promise;
     JSValue resolving_funcs[2];
+    JSValue handlers[2]; /* reaction functions shared by every Await */
     JSValue items;
     JSValue ctor;
     JSValue mapper, this_arg;
@@ -44642,8 +44643,10 @@ static void js_array_from_async_finalizer(JSRuntime *rt, JSValue val)
     if (!s)
         return;
     JS_FreeValueRT(rt, s->promise);
-    for (i = 0; i < 2; i++)
+    for (i = 0; i < 2; i++) {
         JS_FreeValueRT(rt, s->resolving_funcs[i]);
+        JS_FreeValueRT(rt, s->handlers[i]);
+    }
     JS_FreeValueRT(rt, s->items);
     JS_FreeValueRT(rt, s->ctor);
     JS_FreeValueRT(rt, s->mapper);
@@ -44666,8 +44669,10 @@ static void js_array_from_async_mark(JSRuntime *rt, JSValueConst val,
     if (!s)
         return;
     JS_MarkValue(rt, s->promise, mark_func);
-    for (i = 0; i < 2; i++)
+    for (i = 0; i < 2; i++) {
         JS_MarkValue(rt, s->resolving_funcs[i], mark_func);
+        JS_MarkValue(rt, s->handlers[i], mark_func);
+    }
     JS_MarkValue(rt, s->items, mark_func);
     JS_MarkValue(rt, s->ctor, mark_func);
     JS_MarkValue(rt, s->mapper, mark_func);
@@ -44680,6 +44685,19 @@ static void js_array_from_async_mark(JSRuntime *rt, JSValueConst val,
     JS_MarkValue(rt, s->error, mark_func);
 }
 
+/* the promise is settled: no Await follows, so the reaction functions
+   are released, which breaks their reference cycle with the state */
+static void array_from_async_free_handlers(JSContext *ctx,
+                                           JSArrayFromAsyncData *s)
+{
+    int i;
+
+    for (i = 0; i < 2; i++) {
+        JS_FreeValue(ctx, s->handlers[i]);
+        s->handlers[i] = JS_UNDEFINED;
+    }
+}
+
 static void array_from_async_resolve(JSContext *ctx, JSArrayFromAsyncData *s,
                                      JSValueConst value)
 {
@@ -44687,6 +44705,7 @@ static void array_from_async_resolve(JSContext *ctx, JSArrayFromAsyncData *s,
 
     ret = JS_Call(ctx, s->resolving_funcs[0], JS_UNDEFINED, 1, &value);
     JS_FreeValue(ctx, ret);
+    array_from_async_free_handlers(ctx, s);
 }
 
 static void array_from_async_reject(JSContext *ctx, JSArrayFromAsyncData *s,
@@ -44696,6 +44715,7 @@ static void array_from_async_reject(JSContext *ctx, JSArrayFromAsyncData *s,
 
     ret = JS_Call(ctx, s->resolving_funcs[1], JS_UNDEFINED, 1, &error);
     JS_FreeValue(ctx, ret);
+    array_from_async_free_handlers(ctx, s);
 }
 
 static void js_array_from_async_resume(JSContext *ctx, JSValueConst obj,
@@ -44712,35 +44732,36 @@ static int array_from_async_await(JSContext *ctx, JSValueConst obj,
 {
     JSArrayFromAsyncData *s =
         JS_GetOpaque2(ctx, obj, JS_CLASS_ARRAY_FROM_ASYNC);
-    JSValue promise, funcs[2], undef[2];
+    JSValue promise, func, undef[2];
     int i, res;
 
     promise = js_promise_resolve(ctx, ctx->promise_ctor, 1, &value, 0);
     if (JS_IsException(promise))
         return -1;
-    s->state = next_state;
     for (i = 0; i < 2; i++) {
-        funcs[i] = JS_NewCFunctionData(ctx, array_from_async_handler, 1,
+        if (JS_IsUndefined(s->handlers[i])) {
+            func = JS_NewCFunctionData(ctx, array_from_async_handler, 1,
                                        i, 1, (JSValueConst *)&obj);
-        if (JS_IsException(funcs[i])) {
-            JS_FreeValue(ctx, promise);
-            while (--i >= 0)
-                JS_FreeValue(ctx, funcs[i]);
-            return -1;
+            if (JS_IsException(func)) {
+                JS_FreeValue(ctx, promise);
+                return -1;
+            }
+            s->handlers[i] = func;
         }
         undef[i] = JS_UNDEFINED;
     }
-    res = perform_promise_then(ctx, promise, (JSValueConst *)funcs,
+    s->state = next_state;
+    res = perform_promise_then(ctx, promise, (JSValueConst *)s->handlers,
                                (JSValueConst *)undef);
     JS_FreeValue(ctx, promise);
-    for (i = 0; i < 2; i++)
-        JS_FreeValue(ctx, funcs[i]);
     return res;
 }
 
-/* An abrupt completion occurred: close the iterator if there is one
-   (AsyncIteratorClose) and reject the promise. The original error is
-   not replaced by the errors of the closing. */
+/* An abrupt completion occurred while mapping or storing a value:
+   close the iterator if there is one (AsyncIteratorClose) and reject
+   the promise. The original error is not replaced by the errors of
+   the closing. Errors of the iterator itself (next(), the iterator
+   result) reject without closing it. */
 static void array_from_async_fail(JSContext *ctx, JSValueConst obj,
                                   JSValueConst error)
 {
@@ -44756,8 +44777,10 @@ static void array_from_async_fail(JSContext *ctx, JSValueConst obj,
     JS_FreeValue(ctx, s->error);
     s->error = JS_DupValue(ctx, error);
     method = JS_GetProperty(ctx, s->iterator, JS_ATOM_return);
-    if (JS_IsException(method))
+    if (JS_IsException(method)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
         method = JS_UNDEFINED;
+    }
     if (JS_IsUndefined(method) || JS_IsNull(method)) {
         JS_FreeValue(ctx, method);
         array_from_async_reject(ctx, s, error);
@@ -44765,16 +44788,18 @@ static void array_from_async_fail(JSContext *ctx, JSValueConst obj,
     }
     ret = JS_Call(ctx, method, s->iterator, 0, NULL);
     JS_FreeValue(ctx, method);
-    if (JS_IsException(ret) || !JS_IsObject(ret)) {
-        JS_FreeValue(ctx, ret);
+    if (JS_IsException(ret)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
         array_from_async_reject(ctx, s, error);
         return;
     }
     /* Await(returnResult), then reject with the original error */
     res = array_from_async_await(ctx, obj, ret, AFS_STATE_CLOSE);
     JS_FreeValue(ctx, ret);
-    if (res < 0)
+    if (res < 0) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
         array_from_async_reject(ctx, s, error);
+    }
 }
 
 /* an exception is pending: close the iterator if needed and reject */
@@ -44850,7 +44875,7 @@ static void js_array_from_async_resume(JSContext *ctx, JSValueConst obj,
                                                 JS_ATOM_next);
                 if (JS_IsException(s->next_method)) {
                     s->next_method = JS_UNDEFINED;
-                    goto throw_close;
+                    goto throw_plain;
                 }
                 if (JS_IsConstructor(ctx, s->ctor)) {
                     val = JS_CallConstructor(ctx, s->ctor, 0, NULL);
@@ -44858,7 +44883,7 @@ static void js_array_from_async_resume(JSContext *ctx, JSValueConst obj,
                     val = JS_NewArray(ctx);
                 }
                 if (JS_IsException(val))
-                    goto throw_close;
+                    goto throw_plain;
                 s->array = val;
                 s->state = AFS_STATE_CALL_NEXT;
                 continue;
@@ -44880,7 +44905,7 @@ static void js_array_from_async_resume(JSContext *ctx, JSValueConst obj,
             }
             JS_FreeValue(ctx, args[0]);
             if (JS_IsException(val))
-                goto throw_close;
+                goto throw_plain;
             s->array = val;
             s->k = 0;
             s->state = AFS_STATE_KVALUE_CALL;
@@ -44889,12 +44914,12 @@ static void js_array_from_async_resume(JSContext *ctx, JSValueConst obj,
         case AFS_STATE_CALL_NEXT:
             ret = JS_Call(ctx, s->next_method, s->iterator, 0, NULL);
             if (JS_IsException(ret))
-                goto throw_close;
+                goto throw_plain;
             done = array_from_async_await(ctx, obj, ret,
                                           AFS_STATE_NEXT_RESULT);
             JS_FreeValue(ctx, ret);
             if (done < 0)
-                goto throw_close;
+                goto throw_plain;
             return;
 
         case AFS_STATE_NEXT_RESULT:
@@ -44903,26 +44928,26 @@ static void js_array_from_async_resume(JSContext *ctx, JSValueConst obj,
             if (!JS_IsObject(val)) {
                 JS_FreeValue(ctx, val);
                 JS_ThrowTypeError(ctx, "iterator result is not an object");
-                goto throw_close;
+                goto throw_plain;
             }
             ret = JS_GetProperty(ctx, val, JS_ATOM_done);
             if (JS_IsException(ret)) {
                 JS_FreeValue(ctx, val);
-                goto throw_close;
+                goto throw_plain;
             }
             done = JS_ToBoolFree(ctx, ret);
             if (done) {
                 JS_FreeValue(ctx, val);
                 if (JS_SetProperty(ctx, s->array, JS_ATOM_length,
                                    JS_NewInt64(ctx, s->k)) < 0)
-                    goto throw_close;
+                    goto throw_plain;
                 array_from_async_resolve(ctx, s, s->array);
                 return;
             }
             ret = JS_GetProperty(ctx, val, JS_ATOM_value);
             JS_FreeValue(ctx, val);
             if (JS_IsException(ret))
-                goto throw_close;
+                goto throw_plain;
             if (s->mapping) {
                 args[0] = ret;
                 args[1] = JS_NewInt64(ctx, s->k);
@@ -44961,7 +44986,7 @@ static void js_array_from_async_resume(JSContext *ctx, JSValueConst obj,
             if (s->k >= s->length) {
                 if (JS_SetProperty(ctx, s->array, JS_ATOM_length,
                                    JS_NewInt64(ctx, s->length)) < 0)
-                    goto throw_close;
+                    goto throw_plain;
                 array_from_async_resolve(ctx, s, s->array);
                 return;
             }
@@ -45043,11 +45068,13 @@ static JSValue array_from_async_handler(JSContext *ctx,
         return JS_UNDEFINED;
     if (magic & 1) {
         /* the Await was rejected */
+        JSValueConst error = argc > 0 ? argv[0] : JS_UNDEFINED;
         if (s->state == AFS_STATE_CLOSE) {
             array_from_async_reject(ctx, s, s->error);
+        } else if (s->state == AFS_STATE_MAPPED) {
+            array_from_async_fail(ctx, func_data[0], error);
         } else {
-            array_from_async_fail(ctx, func_data[0],
-                                  argc > 0 ? argv[0] : JS_UNDEFINED);
+            array_from_async_reject(ctx, s, error);
         }
     } else {
         JS_FreeValue(ctx, s->value);
@@ -45077,6 +45104,8 @@ static JSValue js_array_from_async(JSContext *ctx, JSValueConst this_val,
     s->promise = JS_DupValue(ctx, promise);
     s->resolving_funcs[0] = resolving_funcs[0];
     s->resolving_funcs[1] = resolving_funcs[1];
+    s->handlers[0] = JS_UNDEFINED;
+    s->handlers[1] = JS_UNDEFINED;
     s->items = JS_DupValue(ctx, argc > 0 ? argv[0] : JS_UNDEFINED);
     s->ctor = JS_DupValue(ctx, this_val);
     s->mapper = JS_UNDEFINED;
