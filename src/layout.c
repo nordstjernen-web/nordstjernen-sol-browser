@@ -6694,9 +6694,18 @@ pseudo_text_collapses(const ns_style *ps)
 }
 
 static char *
+pseudo_transformed_text(const ns_style *ps, const char *txt)
+{
+    const char *tt = ns_style_keyword(ps, NS_CSS_TEXT_TRANSFORM);
+    char *out = tt && strcmp(tt, "none") != 0
+        ? apply_text_transform(txt, tt) : NULL;
+    return out ? out : g_strdup(txt);
+}
+
+static char *
 pseudo_block_text(const ns_style *ps, const char *txt)
 {
-    if (!pseudo_text_collapses(ps)) return g_strdup(txt);
+    if (!pseudo_text_collapses(ps)) return pseudo_transformed_text(ps, txt);
     GString *out = g_string_new(NULL);
     gboolean pending_space = FALSE;
     for (const char *p = txt; *p; p++) {
@@ -6708,7 +6717,10 @@ pseudo_block_text(const ns_style *ps, const char *txt)
         pending_space = FALSE;
         g_string_append_c(out, *p);
     }
-    return g_string_free(out, FALSE);
+    char *collapsed = g_string_free(out, FALSE);
+    char *transformed = pseudo_transformed_text(ps, collapsed);
+    g_free(collapsed);
+    return transformed;
 }
 
 static ns_box *
@@ -6812,7 +6824,7 @@ build_pseudo_inline_for(const ns_style *ps, const ns_node *host,
     }
 
     ns_box *box = box_new_inline();
-    box->text = g_strdup(txt);
+    box->text = pseudo_transformed_text(ps, txt);
     g_free(quote);
     g_free(resolved);
     box->style = ps;

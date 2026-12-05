@@ -23,6 +23,9 @@ Changelog:
   Backspace takes back a digit or clears the date. Before, keys typed
   into a date field were dropped, so a birth date on a sign-up form
   (Bluesky's) could only be reached month by month in the picker.
+* Generated content: `text-transform` applies to the text of `::before` and
+  `::after`, inline or block-level. Before, it was ignored there, so
+  `content: "new"` with `text-transform: uppercase` showed in lower case.
 * Aspect ratio: a box with `aspect-ratio` and an automatic width takes its
   `min-height` and `max-height` over to its width through the ratio, in
   normal flow, floats, inline-blocks, absolute positioning, flex and grid
