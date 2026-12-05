@@ -90,9 +90,12 @@ Working:
 - The dashboard, from the popup's cog or from **Options** beside the
   plug-in on the Plug-ins page: default mode, the optional rulesets,
   custom filters.
-- Strict blocking, which shows uBOL's own warning page for a blocked site.
 
 Limits:
+
+- Not yet tried: uBOL's strict-blocking warning page, switching the
+  optional rulesets on and off in the dashboard, and the element picker
+  beyond its start. The calls they rest on are implemented.
 
 - A change made in one tab (a mode, a ruleset) reaches other open tabs
   when they next load a page, not at once.

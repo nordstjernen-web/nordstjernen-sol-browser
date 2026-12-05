@@ -223,9 +223,8 @@ file into `~/.local/share/nordstjernen-extensions/` and open a new tab;
 [ublock-origin-lite.md](ublock-origin-lite.md) has the steps for each
 system and a screenshot.
 
-It works in full apart from a few limits: its static, regional and regex
-rulesets, cosmetic filtering and scriptlets, per-site filtering modes,
-strict blocking, the popup and the dashboard.
+Its static, regional and regex rulesets, cosmetic filtering and
+scriptlets, per-site filtering modes, the popup and the dashboard work.
 [ublock-origin-lite.md](ublock-origin-lite.md) lists what works and the
 limits.
 

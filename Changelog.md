@@ -17,8 +17,7 @@ Changelog:
   `alarms` and `i18n` (`data/js/ext-api.js`, `src/ext_store.c`). Extension
   files are served from a private per-extension origin that web pages
   cannot read. With it uBlock Origin Lite's cosmetic filtering, scriptlets,
-  regional and regex rulesets, per-site modes, strict blocking and
-  dashboard work.
+  regional and regex rulesets, per-site modes and dashboard work.
 * Plug-ins: a puzzle-piece toolbar button opens the extension's popup over
   the page (uBlock Origin Lite's mode slider, zapper and picker), and the
   Plug-ins settings section has an **Options** button for an extension's
