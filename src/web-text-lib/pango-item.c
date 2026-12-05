@@ -321,7 +321,7 @@ ns_pango_analysis_collect_features (const NsPangoAnalysis *analysis,
             HB_TAG('h','l','i','g'),
           };
           int i;
-          for (i = 0; i < G_N_ELEMENTS (tags); i++)
+          for (i = 0; i < G_N_ELEMENTS (tags) && *num_features < length; i++)
             {
               features[*num_features].tag = tags[i];
               features[*num_features].value = 0;
