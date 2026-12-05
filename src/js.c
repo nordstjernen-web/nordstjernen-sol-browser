@@ -68452,6 +68452,8 @@ ns_document_written_frame(const ns_js *js, const ns_node *doc)
     return doc != js->current_doc ? ns_document_frame_host(doc) : NULL;
 }
 
+static void ns_doc_writer_reset_scan(ns_doc_writer *writer);
+
 static ns_doc_writer *
 ns_doc_writer_of(ns_node *doc)
 {
@@ -68678,6 +68680,7 @@ ns_document_flush_writes(ns_js *js, ns_node *doc)
     gboolean from_script = writer->script != NULL;
     char *html = g_strdup(writer->buffer->str);
     g_string_truncate(writer->buffer, 0);
+    ns_doc_writer_reset_scan(writer);
     if (!from_script && !ns_node_document_element(doc)) {
         writer->script = NULL;
         ns_document_write_whole(js, doc, html);
@@ -68794,6 +68797,7 @@ ns_document_open_impl(ns_js *js, ns_node *doc)
     ns_doc_class_index_build(doc);
     ns_doc_writer *writer = ns_doc_writer_of(doc);
     if (writer->buffer) g_string_truncate(writer->buffer, 0);
+    ns_doc_writer_reset_scan(writer);
     writer->script = NULL;
     writer->body_count = 0;
     writer->parser_open = TRUE;
@@ -68857,8 +68861,16 @@ ns_document_close(JSContext *ctx, JSValueConst this_val,
     return JS_UNDEFINED;
 }
 
+static void
+ns_doc_writer_reset_scan(ns_doc_writer *writer)
+{
+    writer->scanned = 0;
+    writer->scan_blocked = FALSE;
+    if (writer->open_tags) g_ptr_array_set_size(writer->open_tags, 0);
+}
+
 static gboolean
-ns_written_markup_is_complete(const char *s)
+ns_written_markup_is_complete(ns_doc_writer *writer)
 {
     static const char *const void_tags[] = {
         "area", "base", "br", "col", "embed", "hr", "img", "input", "link",
@@ -68868,25 +68880,29 @@ ns_written_markup_is_complete(const char *s)
         "script", "style", "textarea", "title", "xmp", "iframe", "noembed",
         "noframes",
     };
-    GPtrArray *open = g_ptr_array_new_with_free_func(g_free);
-    gboolean ok = TRUE;
-    const char *p = s;
-    while (ok && (p = strchr(p, '<'))) {
+    if (writer->scan_blocked) return FALSE;
+    if (!writer->open_tags)
+        writer->open_tags = g_ptr_array_new_with_free_func(g_free);
+    GPtrArray *open = writer->open_tags;
+    const char *s = writer->buffer->str;
+    const char *p = s + MIN(writer->scanned, writer->buffer->len);
+    const char *start;
+    while ((start = p = strchr(p, '<'))) {
+        writer->scanned = (gsize)(start - s);
         if (g_str_has_prefix(p, "<!--")) {
             const char *end = strstr(p + 4, "-->");
-            if (!end) ok = FALSE; else p = end + 3;
+            if (!end) return FALSE;
+            p = end + 3;
             continue;
         }
         gboolean closing = p[1] == '/';
         const char *name = p + (closing ? 2 : 1);
-        if (!*name) {
-            ok = FALSE;
-            break;
-        }
+        if (!*name) return FALSE;
         if (!g_ascii_isalpha(*name)) {
             if (*name == '!' || *name == '?') {
                 const char *end = strchr(name, '>');
-                if (!end) ok = FALSE; else p = end + 1;
+                if (!end) return FALSE;
+                p = end + 1;
             } else {
                 p++;
             }
@@ -68906,7 +68922,7 @@ ns_written_markup_is_complete(const char *s)
                      g_ascii_isspace(q[-1]))
                 has_src = TRUE;
         }
-        if (!*q) { g_free(tag); ok = FALSE; break; }
+        if (!*q) { g_free(tag); return FALSE; }
         p = q + 1;
         if (closing) {
             for (guint i = open->len; i > 0; i--)
@@ -68922,25 +68938,28 @@ ns_written_markup_is_complete(const char *s)
             if (strcmp(tag, void_tags[i]) == 0) is_void = TRUE;
         for (gsize i = 0; i < G_N_ELEMENTS(raw_tags); i++)
             if (strcmp(tag, raw_tags[i]) == 0) is_raw = TRUE;
-        if (strcmp(tag, "script") == 0 && has_src) ok = FALSE;
-        if (ok && is_raw && !is_void) {
+        if (strcmp(tag, "script") == 0 && has_src) {
+            g_free(tag);
+            writer->scan_blocked = TRUE;
+            return FALSE;
+        }
+        if (is_raw && !is_void) {
             char *end_tag = g_strconcat("</", tag, NULL);
             const char *e = p;
             while ((e = strchr(e, '<')) &&
                    g_ascii_strncasecmp(e, end_tag, strlen(end_tag)) != 0)
                 e++;
             g_free(end_tag);
-            if (!e || !(e = strchr(e, '>'))) ok = FALSE;
-            else p = e + 1;
             g_free(tag);
+            if (!e || !(e = strchr(e, '>'))) return FALSE;
+            p = e + 1;
             continue;
         }
         if (is_void) g_free(tag);
         else g_ptr_array_add(open, tag);
     }
-    ok = ok && open->len == 0;
-    g_ptr_array_free(open, TRUE);
-    return ok;
+    writer->scanned = writer->buffer->len;
+    return open->len == 0;
 }
 
 static JSValue
@@ -68976,7 +68995,7 @@ ns_document_write_to(JSContext *ctx, JSValueConst this_val, int argc,
     }
     if (newline) g_string_append_c(writer->buffer, '\n');
     gboolean holds_partial = script || doc != js->current_doc;
-    if (!holds_partial || ns_written_markup_is_complete(writer->buffer->str))
+    if (!holds_partial || ns_written_markup_is_complete(writer))
         ns_document_flush_writes(js, doc);
     ns_node *host = script ? NULL : ns_document_written_frame(js, doc);
     if (host) ns_document_queue_written_load(js, host);

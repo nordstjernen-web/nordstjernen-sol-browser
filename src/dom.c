@@ -1368,6 +1368,8 @@ ns_node_free(ns_node *node)
             if (extra->writer) {
                 if (extra->writer->buffer)
                     g_string_free(extra->writer->buffer, TRUE);
+                if (extra->writer->open_tags)
+                    g_ptr_array_unref(extra->writer->open_tags);
                 g_free(extra->writer);
             }
             g_free(extra);

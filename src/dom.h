@@ -87,6 +87,9 @@ typedef struct ns_doc_writer {
     struct ns_node *script;
     guint body_count;
     gboolean parser_open;
+    gsize scanned;
+    GPtrArray *open_tags;
+    gboolean scan_blocked;
 } ns_doc_writer;
 
 typedef struct ns_node_extra {
