@@ -23,6 +23,12 @@ Changelog:
   Backspace takes back a digit or clears the date. Before, keys typed
   into a date field were dropped, so a birth date on a sign-up form
   (Bluesky's) could only be reached month by month in the picker.
+* Text decoration: an underline, overline or line-through drawn with the
+  default skip-ink (or with a custom thickness, offset or dash) leaves
+  out images, SVGs and inline-blocks inside the decorated text, as the
+  plain Pango path already did. A logo or figure image inside a link was
+  underlined across its full width, on Mastodon's sign-up page and on
+  Wikipedia image links.
 * Generated content: an absolutely positioned `::before` or `::after` with
   `display: flex` or `inline-flex` shows its content. Its text was given
   the pseudo-element's own style, positioning included, so the flex
