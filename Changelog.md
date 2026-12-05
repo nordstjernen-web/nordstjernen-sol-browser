@@ -3,6 +3,9 @@ Changelog:
 
 1.0.55-dev:
 ======
+* Extensions: an extension named in `NS_EXTENSIONS_DIR` was never loaded
+  by a sandboxed renderer, because the sandbox gave no read access to the
+  paths in that variable. It does now.
 * Security: a cross-origin frame could run script as the page that
   embeds it. Nodes of a document the frame made itself, with `DOMParser`
   or `document.implementation.createHTMLDocument()`, were wrapped with
