@@ -7,6 +7,7 @@
 #include "config.h"
 #include "security.h"
 #include "net.h"
+#include "ext.h"
 #include "renderer_serve.h"
 #include "headless_main.h"
 #include "i18n.h"
@@ -266,6 +267,7 @@ main(int argc, char **argv)
     ns_browser_set_reduced_motion(ns_security_env_flag("NS_REDUCED_MOTION"));
     ns_i18n_init(argv[0]);
     ns_browser_sandbox(argv[0]);
+    ns_ext_preload();
     ns_thread_dump_install_signal("nordstjernen-renderer");
 
     size_t bufsz = fb_size + 65536;

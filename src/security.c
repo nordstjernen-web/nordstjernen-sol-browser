@@ -501,6 +501,22 @@ add_user_dirs(int rfd, guint64 fs_read)
 }
 
 static void
+add_extension_roots(int rfd, guint64 fs_read)
+{
+    const char *env = g_getenv("NS_EXTENSIONS_DIR");
+    if (!env || !*env) return;
+    gchar **roots = g_strsplit(env, G_SEARCHPATH_SEPARATOR_S, -1);
+    for (gchar **r = roots; *r; r++) {
+        if (!**r) continue;
+        if (g_file_test(*r, G_FILE_TEST_IS_DIR))
+            add_path_rw(rfd, fs_read, *r);
+        else
+            add_regular_file_read(rfd, *r);
+    }
+    g_strfreev(roots);
+}
+
+static void
 ns_seccomp_filter_missing(const char *what)
 {
 #ifdef __ANDROID__
@@ -657,6 +673,7 @@ ns_security_sandbox_init(const char *self_exe)
     const char *home = g_get_home_dir();
 
     add_user_dirs(rfd, fs_read);
+    add_extension_roots(rfd, fs_read);
     add_path_rw(rfd, ns_runtime_dir_writable ? fs_rw : fs_read,
                 g_get_user_runtime_dir());
 

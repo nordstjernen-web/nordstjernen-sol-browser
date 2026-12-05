@@ -4,6 +4,7 @@
  */
 
 #include "ext.h"
+#include "ext_archive.h"
 #include "js_cage.h"
 
 #include <stdlib.h>
@@ -25,39 +26,40 @@ typedef struct {
 } ns_ext_cs;
 
 typedef struct {
-    int        priority;
-    int        action;
-    int        third_party;
-    char      *url_filter;
-    GRegex    *regex;
-    gboolean   case_sensitive;
-    GPtrArray *request_domains;
-    GPtrArray *excluded_request_domains;
-    GPtrArray *initiator_domains;
-    GPtrArray *excluded_initiator_domains;
-    GPtrArray *resource_types;
-    GPtrArray *excluded_resource_types;
-} ns_dnr_rule;
-
-typedef struct {
     GPtrArray *domains;
     GPtrArray *excluded_domains;
     char      *selector;
+    gboolean   exception;
 } ns_cosmetic_rule;
 
+enum {
+    NS_COSMETIC_OFF_GENERIC  = 1 << 0,
+    NS_COSMETIC_OFF_SPECIFIC = 1 << 1,
+    NS_COSMETIC_OFF_ALL      = 1 << 2,
+};
+
 typedef struct {
-    char      *id;
-    char      *name;
-    char      *version;
-    char      *base_dir;
-    char      *manifest_json;
-    GPtrArray *content_scripts;
-    GPtrArray *dnr_rules;
-    GPtrArray *cosmetic_rules;
+    char *domain;
+    guint flags;
+} ns_cosmetic_control;
+
+typedef struct {
+    char           *id;
+    char           *name;
+    char           *version;
+    char           *base_dir;
+    ns_ext_archive *archive;
+    char           *manifest_json;
+    GPtrArray      *content_scripts;
+    ns_dnr_ruleset *rules;
+    GPtrArray      *cosmetic_rules;
+    GPtrArray      *cosmetic_controls;
+    GHashTable     *resources;
 } ns_ext;
 
-static GPtrArray  *g_exts;
-static GHashTable *g_blocked_hosts;
+static GMutex g_ext_resource_lock;
+
+static GPtrArray *g_exts;
 
 static gboolean
 ns_ext_area_ok(const char *area)
@@ -610,8 +612,53 @@ ns_ext_safe_path(const char *base_dir, const char *rel)
     return g_steal_pointer(&real);
 }
 
+static GBytes *
+ns_ext_read(const ns_ext *e, const char *rel)
+{
+    if (!e || !rel) return NULL;
+    while (*rel == '/') rel++;
+    if (!*rel) return NULL;
+    if (e->archive) return ns_ext_archive_read(e->archive, rel);
+    g_autofree char *path = ns_ext_safe_path(e->base_dir, rel);
+    char *data = NULL;
+    gsize len = 0;
+    if (!path || !g_file_get_contents(path, &data, &len, NULL)) return NULL;
+    return g_bytes_new_take(data, len);
+}
+
+static GBytes *
+ns_ext_resource(const ns_ext *e, const char *rel)
+{
+    g_mutex_lock(&g_ext_resource_lock);
+    GBytes *b = g_hash_table_lookup(e->resources, rel);
+    if (b) g_bytes_ref(b);
+    g_mutex_unlock(&g_ext_resource_lock);
+    if (b) return b;
+    b = ns_ext_read(e, rel);
+    if (!b) return NULL;
+    g_mutex_lock(&g_ext_resource_lock);
+    g_hash_table_replace(e->resources, g_strdup(rel), g_bytes_ref(b));
+    g_mutex_unlock(&g_ext_resource_lock);
+    return b;
+}
+
 static char *
-ns_ext_read_files(const char *base_dir, JSContext *ctx, JSValueConst entry,
+ns_ext_read_text(const ns_ext *e, const char *rel, gsize *len_out)
+{
+    GBytes *b = ns_ext_read(e, rel);
+    if (!b) return NULL;
+    gsize len = 0;
+    const char *data = g_bytes_get_data(b, &len);
+    char *out = g_malloc(len + 1);
+    if (len) memcpy(out, data, len);
+    out[len] = '\0';
+    g_bytes_unref(b);
+    if (len_out) *len_out = len;
+    return out;
+}
+
+static char *
+ns_ext_read_files(const ns_ext *e, JSContext *ctx, JSValueConst entry,
                   const char *key)
 {
     JSValue jsv = JS_GetPropertyStr(ctx, entry, key);
@@ -620,13 +667,11 @@ ns_ext_read_files(const char *base_dir, JSContext *ctx, JSValueConst entry,
     JS_FreeValue(ctx, jsv);
     GString *src = g_string_new(NULL);
     for (guint i = 0; i < files->len; i++) {
-        const char *rel = g_ptr_array_index(files, i);
-        g_autofree char *path = ns_ext_safe_path(base_dir, rel);
-        char *data = NULL;
-        if (path && g_file_get_contents(path, &data, NULL, NULL)) {
+        g_autofree char *data =
+            ns_ext_read_text(e, g_ptr_array_index(files, i), NULL);
+        if (data) {
             g_string_append(src, data);
             g_string_append_c(src, '\n');
-            g_free(data);
         }
     }
     g_ptr_array_free(files, TRUE);
@@ -664,8 +709,8 @@ ns_ext_parse_content_scripts(ns_ext *e, JSContext *ctx, JSValueConst manifest)
                 g_autofree char *run_at =
                     ns_ext_js_string(ctx, entry, "run_at");
                 cs->at_start = run_at && strcmp(run_at, "document_start") == 0;
-                cs->all_js = ns_ext_read_files(e->base_dir, ctx, entry, "js");
-                cs->all_css = ns_ext_read_files(e->base_dir, ctx, entry, "css");
+                cs->all_js = ns_ext_read_files(e, ctx, entry, "js");
+                cs->all_css = ns_ext_read_files(e, ctx, entry, "css");
                 if (cs->matches->len > 0 && (cs->all_js || cs->all_css))
                     g_ptr_array_add(e->content_scripts, cs);
                 else
@@ -678,117 +723,18 @@ ns_ext_parse_content_scripts(ns_ext *e, JSContext *ctx, JSValueConst manifest)
 }
 
 static void
-ns_dnr_rule_free(gpointer p)
-{
-    ns_dnr_rule *r = p;
-    g_free(r->url_filter);
-    if (r->regex) g_regex_unref(r->regex);
-    if (r->request_domains) g_ptr_array_free(r->request_domains, TRUE);
-    if (r->excluded_request_domains)
-        g_ptr_array_free(r->excluded_request_domains, TRUE);
-    if (r->initiator_domains) g_ptr_array_free(r->initiator_domains, TRUE);
-    if (r->excluded_initiator_domains)
-        g_ptr_array_free(r->excluded_initiator_domains, TRUE);
-    if (r->resource_types) g_ptr_array_free(r->resource_types, TRUE);
-    if (r->excluded_resource_types)
-        g_ptr_array_free(r->excluded_resource_types, TRUE);
-    g_free(r);
-}
-
-static GPtrArray *
-ns_dnr_domains(JSContext *ctx, JSValueConst cond, const char *key)
-{
-    JSValue v = JS_GetPropertyStr(ctx, cond, key);
-    GPtrArray *out = NULL;
-    if (JS_IsObject(v)) {
-        out = g_ptr_array_new_with_free_func(g_free);
-        ns_ext_collect_strings(ctx, v, out);
-        for (guint i = 0; i < out->len; i++) {
-            char *low = g_ascii_strdown(g_ptr_array_index(out, i), -1);
-            g_free(g_ptr_array_index(out, i));
-            out->pdata[i] = low;
-        }
-        if (out->len == 0) { g_ptr_array_free(out, TRUE); out = NULL; }
-    }
-    JS_FreeValue(ctx, v);
-    return out;
-}
-
-static ns_dnr_rule *
-ns_dnr_parse_rule(JSContext *ctx, JSValueConst r)
-{
-    if (!JS_IsObject(r)) return NULL;
-    JSValue act = JS_GetPropertyStr(ctx, r, "action");
-    g_autofree char *atype =
-        JS_IsObject(act) ? ns_ext_js_string(ctx, act, "type") : NULL;
-    JS_FreeValue(ctx, act);
-    int action;
-    if (atype && strcmp(atype, "block") == 0)
-        action = 0;
-    else if (atype && (strcmp(atype, "allow") == 0 ||
-                       strcmp(atype, "allowAllRequests") == 0))
-        action = 1;
-    else
-        return NULL;
-
-    ns_dnr_rule *rule = g_new0(ns_dnr_rule, 1);
-    rule->action = action;
-    rule->priority = 1;
-    JSValue pv = JS_GetPropertyStr(ctx, r, "priority");
-    if (JS_IsNumber(pv)) { int32_t pr = 1; JS_ToInt32(ctx, &pr, pv); rule->priority = pr; }
-    JS_FreeValue(ctx, pv);
-
-    JSValue cond = JS_GetPropertyStr(ctx, r, "condition");
-    if (JS_IsObject(cond)) {
-        rule->url_filter = ns_ext_js_string(ctx, cond, "urlFilter");
-        JSValue csv = JS_GetPropertyStr(ctx, cond, "isUrlFilterCaseSensitive");
-        rule->case_sensitive = JS_ToBool(ctx, csv) > 0;
-        JS_FreeValue(ctx, csv);
-        g_autofree char *rx = ns_ext_js_string(ctx, cond, "regexFilter");
-        if (rx)
-            rule->regex = g_regex_new(rx,
-                rule->case_sensitive ? 0 : G_REGEX_CASELESS, 0, NULL);
-        rule->request_domains = ns_dnr_domains(ctx, cond, "requestDomains");
-        rule->excluded_request_domains =
-            ns_dnr_domains(ctx, cond, "excludedRequestDomains");
-        rule->initiator_domains = ns_dnr_domains(ctx, cond, "initiatorDomains");
-        rule->excluded_initiator_domains =
-            ns_dnr_domains(ctx, cond, "excludedInitiatorDomains");
-        rule->resource_types = ns_dnr_domains(ctx, cond, "resourceTypes");
-        rule->excluded_resource_types =
-            ns_dnr_domains(ctx, cond, "excludedResourceTypes");
-    }
-    JS_FreeValue(ctx, cond);
-    return rule;
-}
-
-static void
 ns_ext_load_rule_file(ns_ext *e, JSContext *ctx, const char *path)
 {
-    g_autofree char *full = ns_ext_safe_path(e->base_dir, path);
-    char *raw = NULL;
     gsize len = 0;
-    if (!full || !g_file_get_contents(full, &raw, &len, NULL)) return;
-    JSValue arr = JS_ParseJSON(ctx, raw, len, full);
+    g_autofree char *raw = ns_ext_read_text(e, path, &len);
+    if (!raw) return;
+    JSValue arr = JS_ParseJSON(ctx, raw, len, path);
     if (JS_IsException(arr)) {
         JS_FreeValue(ctx, JS_GetException(ctx));
-        g_free(raw);
         return;
     }
-    if (JS_IsObject(arr)) {
-        JSValue lenv = JS_GetPropertyStr(ctx, arr, "length");
-        uint32_t n = 0;
-        JS_ToUint32(ctx, &n, lenv);
-        JS_FreeValue(ctx, lenv);
-        for (uint32_t i = 0; i < n; i++) {
-            JSValue rv = JS_GetPropertyUint32(ctx, arr, i);
-            ns_dnr_rule *rule = ns_dnr_parse_rule(ctx, rv);
-            if (rule) g_ptr_array_add(e->dnr_rules, rule);
-            JS_FreeValue(ctx, rv);
-        }
-    }
+    ns_dnr_ruleset_add_json(e->rules, ctx, arr);
     JS_FreeValue(ctx, arr);
-    g_free(raw);
 }
 
 static void
@@ -832,11 +778,18 @@ ns_cosmetic_rule_free(gpointer p)
 }
 
 static void
-ns_abp_split_domains(const char *spec, char sep,
-                     GPtrArray **inc, GPtrArray **exc)
+ns_cosmetic_control_free(gpointer p)
+{
+    ns_cosmetic_control *c = p;
+    g_free(c->domain);
+    g_free(c);
+}
+
+static void
+ns_abp_split_domains(const char *spec, GPtrArray **inc, GPtrArray **exc)
 {
     if (!spec || !*spec) return;
-    gchar **parts = g_strsplit(spec, sep == ',' ? "," : "|", -1);
+    gchar **parts = g_strsplit(spec, ",", -1);
     for (gchar **p = parts; *p; p++) {
         char *d = g_strstrip(*p);
         if (!*d) continue;
@@ -853,160 +806,103 @@ ns_abp_split_domains(const char *spec, char sep,
     g_strfreev(parts);
 }
 
-static const char *
-ns_abp_type_token(const char *t)
-{
-    if (strcmp(t, "script") == 0)     return "script";
-    if (strcmp(t, "stylesheet") == 0) return "stylesheet";
-    if (strcmp(t, "image") == 0)      return "image";
-    if (strcmp(t, "font") == 0)       return "font";
-    if (strcmp(t, "media") == 0)      return "media";
-    return NULL;
-}
-
 static gboolean
-ns_abp_option_unsupported(const char *o)
+ns_abp_selector_usable(const char *selector)
 {
-    static const char *skip[] = {
-        "redirect", "redirect-rule", "removeparam", "csp", "replace",
-        "rewrite", "removeheader", "cookie", "header", "empty", "mp4",
-        "popup", "popunder", "webrtc", "inline-script", "inline-font",
-        "genericblock", "generichide", "specifichide", "elemhide",
-        "ehide", "document", "doc",
+    static const char *const procedural[] = {
+        ":style(", ":remove(", ":has-text(", ":xpath(", ":matches-css",
+        ":upward(", ":min-text-length(", ":watch-attr(", ":matches-path(",
+        ":matches-attr(", ":matches-prop(", ":matches-media(", ":others(",
+        ":-abp-", ":remove-attr(", ":remove-class(", ":shadow(", ":contains(",
+        ":nth-ancestor(", ":if(", ":if-not(",
     };
-    for (gsize i = 0; i < G_N_ELEMENTS(skip); i++)
-        if (strcmp(o, skip[i]) == 0) return TRUE;
-    return FALSE;
-}
-
-static gboolean
-ns_abp_is_simple_host(const char *pat)
-{
-    if (!g_str_has_prefix(pat, "||") || !g_str_has_suffix(pat, "^")) return FALSE;
-    for (const char *p = pat + 2; *p && *(p + 1); p++)
-        if (!(g_ascii_isalnum((guchar)*p) || *p == '.' || *p == '-'))
-            return FALSE;
-    return strlen(pat) > 3;
-}
-
-static void
-ns_abp_parse_network(ns_ext *e, const char *line)
-{
-    gboolean exception = FALSE;
-    const char *pat = line;
-    if (g_str_has_prefix(pat, "@@")) { exception = TRUE; pat += 2; }
-
-    g_autofree char *pattern = NULL;
-    g_autofree char *options = NULL;
-    if (*pat == '/') {
-        const char *close = strrchr(pat, '/');
-        if (close && close != pat) {
-            pattern = g_strndup(pat, close - pat + 1);
-            if (*(close + 1) == '$') options = g_strdup(close + 2);
-        } else {
-            pattern = g_strdup(pat);
-        }
-    } else {
-        const char *dollar = strchr(pat, '$');
-        if (dollar) {
-            pattern = g_strndup(pat, dollar - pat);
-            options = g_strdup(dollar + 1);
-        } else {
-            pattern = g_strdup(pat);
-        }
-    }
-    if (!pattern || !*pattern) return;
-
-    if (!exception && !options && ns_abp_is_simple_host(pattern)) {
-        char *host = g_ascii_strdown(pattern + 2, strlen(pattern) - 3);
-        g_hash_table_add(g_blocked_hosts, host);
-        return;
-    }
-
-    ns_dnr_rule *rule = g_new0(ns_dnr_rule, 1);
-    rule->action = exception ? 1 : 0;
-    rule->priority = 1;
-
-    gboolean is_regex = (*pattern == '/' && g_str_has_suffix(pattern, "/") &&
-                         strlen(pattern) > 1);
-    if (is_regex) {
-        g_autofree char *rx = g_strndup(pattern + 1, strlen(pattern) - 2);
-        rule->regex = g_regex_new(rx, G_REGEX_CASELESS, 0, NULL);
-        if (!rule->regex) { ns_dnr_rule_free(rule); return; }
-    } else {
-        rule->url_filter = g_strdup(pattern);
-    }
-
-    if (options) {
-        gchar **opts = g_strsplit(options, ",", -1);
-        for (gchar **o = opts; *o; o++) {
-            char *opt = g_strstrip(*o);
-            gboolean neg = (*opt == '~');
-            if (neg) opt++;
-            if (g_str_has_prefix(opt, "domain=")) {
-                ns_abp_split_domains(opt + 7, '|',
-                                     &rule->initiator_domains,
-                                     &rule->excluded_initiator_domains);
-            } else if (strcmp(opt, "third-party") == 0) {
-                rule->third_party = neg ? -1 : 1;
-            } else if (strcmp(opt, "match-case") == 0) {
-                rule->case_sensitive = TRUE;
-            } else if (ns_abp_type_token(opt)) {
-                GPtrArray **dst = neg ? &rule->excluded_resource_types
-                                      : &rule->resource_types;
-                if (!*dst) *dst = g_ptr_array_new_with_free_func(g_free);
-                g_ptr_array_add(*dst, g_strdup(ns_abp_type_token(opt)));
-            } else if (ns_abp_option_unsupported(opt)) {
-                g_strfreev(opts);
-                ns_dnr_rule_free(rule);
-                return;
-            }
-        }
-        g_strfreev(opts);
-    }
-    g_ptr_array_add(e->dnr_rules, rule);
-}
-
-static void
-ns_abp_parse_cosmetic(ns_ext *e, const char *line, const char *sep)
-{
-    const char *at = strstr(line, sep);
-    if (!at) return;
-    g_autofree char *dom_spec = g_strndup(line, at - line);
-    const char *selector = at + strlen(sep);
-    while (*selector == ' ') selector++;
-    if (!*selector || strpbrk(selector, "{}") || strstr(selector, "/*") ||
+    if (!*selector || *selector == '^' || *selector == '+' ||
+        g_str_has_prefix(selector, "script:") ||
+        strpbrk(selector, "{}") || strstr(selector, "/*") ||
         g_str_has_suffix(selector, "\\"))
-        return;
-    if (g_str_has_prefix(selector, "+js") || g_str_has_prefix(selector, "script:"))
-        return;
+        return FALSE;
+    for (gsize i = 0; i < G_N_ELEMENTS(procedural); i++)
+        if (strstr(selector, procedural[i])) return FALSE;
+    return TRUE;
+}
+
+static void
+ns_abp_parse_cosmetic(ns_ext *e, const char *line, const char *at,
+                      gsize sep_len, gboolean exception)
+{
+    g_autofree char *dom_spec = g_strndup(line, at - line);
+    const char *selector = at + sep_len;
+    while (*selector == ' ') selector++;
+    if (!ns_abp_selector_usable(selector)) return;
+    for (const char *d = dom_spec; *d; d++)
+        if (*d == '*' || *d == '/') return;
 
     ns_cosmetic_rule *c = g_new0(ns_cosmetic_rule, 1);
-    ns_abp_split_domains(dom_spec, ',', &c->domains, &c->excluded_domains);
+    ns_abp_split_domains(dom_spec, &c->domains, &c->excluded_domains);
     c->selector = g_strstrip(g_strdup(selector));
+    c->exception = exception;
     g_ptr_array_add(e->cosmetic_rules, c);
+}
+
+static void
+ns_abp_parse_cosmetic_control(ns_ext *e, const char *line)
+{
+    const char *dollar = strrchr(line, '$');
+    if (!dollar || !g_str_has_prefix(line, "@@||")) return;
+    g_autofree char *host = g_strndup(line + 4, dollar - line - 4);
+    gsize hl = strlen(host);
+    while (hl > 0 && (host[hl - 1] == '^' || host[hl - 1] == '|'))
+        host[--hl] = '\0';
+    for (gsize i = 0; i < hl; i++)
+        if (!(g_ascii_isalnum((guchar)host[i]) || host[i] == '.' ||
+              host[i] == '-' || host[i] == '_'))
+            return;
+    if (hl == 0) return;
+    guint flags = 0;
+    gchar **opts = g_strsplit(dollar + 1, ",", -1);
+    for (gchar **o = opts; *o; o++) {
+        const char *opt = g_strstrip(*o);
+        if (strcmp(opt, "elemhide") == 0 || strcmp(opt, "ehide") == 0 ||
+            strcmp(opt, "document") == 0 || strcmp(opt, "doc") == 0)
+            flags |= NS_COSMETIC_OFF_ALL;
+        else if (strcmp(opt, "generichide") == 0 || strcmp(opt, "ghide") == 0)
+            flags |= NS_COSMETIC_OFF_GENERIC;
+        else if (strcmp(opt, "specifichide") == 0 || strcmp(opt, "shide") == 0)
+            flags |= NS_COSMETIC_OFF_SPECIFIC;
+    }
+    g_strfreev(opts);
+    if (!flags) return;
+    ns_cosmetic_control *c = g_new0(ns_cosmetic_control, 1);
+    c->domain = g_ascii_strdown(host, -1);
+    c->flags = flags;
+    g_ptr_array_add(e->cosmetic_controls, c);
+}
+
+static void
+ns_ext_parse_cosmetics(ns_ext *e, const char *text)
+{
+    gchar **lines = g_strsplit(text, "\n", -1);
+    for (gchar **lp = lines; *lp; lp++) {
+        char *line = g_strstrip(*lp);
+        if (!*line || *line == '!' || *line == '[') continue;
+        const char *at;
+        if (g_str_has_prefix(line, "@@"))
+            ns_abp_parse_cosmetic_control(e, line);
+        else if ((at = strstr(line, "#@#")))
+            ns_abp_parse_cosmetic(e, line, at, 3, TRUE);
+        else if ((at = strstr(line, "##")))
+            ns_abp_parse_cosmetic(e, line, at, 2, FALSE);
+    }
+    g_strfreev(lines);
 }
 
 static void
 ns_ext_load_filter_list(ns_ext *e, const char *path)
 {
-    g_autofree char *full = ns_ext_safe_path(e->base_dir, path);
-    char *raw = NULL;
-    if (!full || !g_file_get_contents(full, &raw, NULL, NULL)) return;
-    gchar **lines = g_strsplit(raw, "\n", -1);
-    for (gchar **lp = lines; *lp; lp++) {
-        char *line = g_strstrip(*lp);
-        if (!*line || *line == '!' || *line == '[') continue;
-        if (strstr(line, "#@#") || strstr(line, "#?#") ||
-            strstr(line, "#$#") || strstr(line, "#%#"))
-            continue;
-        if (strstr(line, "##"))
-            ns_abp_parse_cosmetic(e, line, "##");
-        else
-            ns_abp_parse_network(e, line);
-    }
-    g_strfreev(lines);
-    g_free(raw);
+    g_autofree char *text = ns_ext_read_text(e, path, NULL);
+    if (!text) return;
+    ns_dnr_ruleset_add_filter_list(e->rules, text);
+    ns_ext_parse_cosmetics(e, text);
 }
 
 static void
@@ -1041,36 +937,109 @@ ns_ext_parse_id(JSContext *ctx, JSValueConst manifest, const char *dir)
             JS_FreeValue(ctx, bss);
         }
     }
-    return g_path_get_basename(dir);
+    char *base = g_path_get_basename(dir);
+    if (ns_ext_archive_is_package(base)) {
+        char *dot = strrchr(base, '.');
+        if (dot && dot != base) *dot = '\0';
+    }
+    return base;
+}
+
+static char *
+ns_ext_localized(ns_ext *e, JSContext *ctx, JSValueConst manifest,
+                 const char *key)
+{
+    char *value = ns_ext_js_string(ctx, manifest, key);
+    if (!value || !g_str_has_prefix(value, "__MSG_") ||
+        !g_str_has_suffix(value, "__") || strlen(value) <= 8)
+        return value;
+    g_autofree char *locale = ns_ext_js_string(ctx, manifest, "default_locale");
+    if (!locale || strpbrk(locale, "/\\.")) return value;
+    g_autofree char *rel = g_strdup_printf("_locales/%s/messages.json", locale);
+    gsize len = 0;
+    g_autofree char *raw = ns_ext_read_text(e, rel, &len);
+    if (!raw) return value;
+    JSValue msgs = JS_ParseJSON(ctx, raw, len, rel);
+    if (JS_IsException(msgs)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return value;
+    }
+    g_autofree char *name = g_strndup(value + 6, strlen(value) - 8);
+    char *found = NULL;
+    JSPropertyEnum *tab = NULL;
+    uint32_t n = 0;
+    if (JS_IsObject(msgs) &&
+        JS_GetOwnPropertyNames(ctx, &tab, &n, msgs,
+                               JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) == 0) {
+        for (uint32_t i = 0; i < n && !found; i++) {
+            const char *k = JS_AtomToCString(ctx, tab[i].atom);
+            if (k && g_ascii_strcasecmp(k, name) == 0) {
+                JSValue entry = JS_GetProperty(ctx, msgs, tab[i].atom);
+                if (JS_IsObject(entry))
+                    found = ns_ext_js_string(ctx, entry, "message");
+                JS_FreeValue(ctx, entry);
+            }
+            JS_FreeCString(ctx, k);
+        }
+        JS_FreePropertyEnum(ctx, tab, n);
+    }
+    JS_FreeValue(ctx, msgs);
+    if (!found) return value;
+    g_free(value);
+    return found;
 }
 
 static void
-ns_ext_load_one(const char *dir, JSContext *ctx)
+ns_ext_load_one(const char *path, JSContext *ctx)
 {
-    g_autofree char *mpath = g_build_filename(dir, "manifest.json", NULL);
-    char *raw = NULL;
+    ns_ext *e = g_new0(ns_ext, 1);
+    if (ns_ext_archive_is_package(path) &&
+        g_file_test(path, G_FILE_TEST_IS_REGULAR))
+        e->archive = ns_ext_archive_open(path);
+    else
+        e->base_dir = g_strdup(path);
     gsize len = 0;
-    if (!g_file_get_contents(mpath, &raw, &len, NULL)) return;
-    JSValue obj = JS_ParseJSON(ctx, raw, len, mpath);
-    if (JS_IsException(obj)) {
-        JS_FreeValue(ctx, JS_GetException(ctx));
+    char *raw = e->archive || e->base_dir
+        ? ns_ext_read_text(e, "manifest.json", &len) : NULL;
+    JSValue obj = JS_UNDEFINED;
+    if (raw) {
+        obj = JS_ParseJSON(ctx, raw, len, "manifest.json");
+        if (JS_IsException(obj)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            obj = JS_UNDEFINED;
+        }
+    }
+    if (!JS_IsObject(obj)) {
+        JS_FreeValue(ctx, obj);
         g_free(raw);
+        ns_ext_archive_free(e->archive);
+        g_free(e->base_dir);
+        g_free(e);
         return;
     }
-    ns_ext *e = g_new0(ns_ext, 1);
-    e->base_dir = g_strdup(dir);
     e->manifest_json = raw;
-    e->name = ns_ext_js_string(ctx, obj, "name");
+    e->name = ns_ext_localized(e, ctx, obj, "name");
     e->version = ns_ext_js_string(ctx, obj, "version");
-    e->id = ns_ext_parse_id(ctx, obj, dir);
+    e->id = ns_ext_parse_id(ctx, obj, path);
     e->content_scripts = g_ptr_array_new_with_free_func(ns_ext_cs_free);
-    e->dnr_rules = g_ptr_array_new_with_free_func(ns_dnr_rule_free);
+    e->rules = ns_dnr_ruleset_new();
     e->cosmetic_rules = g_ptr_array_new_with_free_func(ns_cosmetic_rule_free);
+    e->cosmetic_controls =
+        g_ptr_array_new_with_free_func(ns_cosmetic_control_free);
+    e->resources = g_hash_table_new_full(g_str_hash, g_str_equal, g_free,
+                                         (GDestroyNotify)g_bytes_unref);
     ns_ext_parse_content_scripts(e, ctx, obj);
     ns_ext_parse_dnr(e, ctx, obj);
     ns_ext_parse_filter_lists(e, ctx, obj);
+    ns_dnr_ruleset_finish(e->rules);
     JS_FreeValue(ctx, obj);
     g_ptr_array_add(g_exts, e);
+}
+
+static int
+ns_ext_path_cmp(const char *const *a, const char *const *b)
+{
+    return g_strcmp0(*a, *b);
 }
 
 static void
@@ -1078,27 +1047,37 @@ ns_ext_scan_root(const char *root, JSContext *ctx)
 {
     if (!root || !*root) return;
     g_autofree char *self = g_build_filename(root, "manifest.json", NULL);
-    if (g_file_test(self, G_FILE_TEST_EXISTS)) {
+    if (g_file_test(self, G_FILE_TEST_EXISTS) ||
+        (ns_ext_archive_is_package(root) &&
+         g_file_test(root, G_FILE_TEST_IS_REGULAR))) {
         ns_ext_load_one(root, ctx);
         return;
     }
     GDir *d = g_dir_open(root, 0, NULL);
     if (!d) return;
+    GPtrArray *children = g_ptr_array_new_with_free_func(g_free);
     const char *name;
     while ((name = g_dir_read_name(d))) {
-        g_autofree char *child = g_build_filename(root, name, NULL);
-        if (g_file_test(child, G_FILE_TEST_IS_DIR))
-            ns_ext_load_one(child, ctx);
+        if (name[0] == '.') continue;
+        char *child = g_build_filename(root, name, NULL);
+        if (g_file_test(child, G_FILE_TEST_IS_DIR) ||
+            (ns_ext_archive_is_package(name) &&
+             g_file_test(child, G_FILE_TEST_IS_REGULAR)))
+            g_ptr_array_add(children, child);
+        else
+            g_free(child);
     }
     g_dir_close(d);
+    g_ptr_array_sort(children, (GCompareFunc)ns_ext_path_cmp);
+    for (guint i = 0; i < children->len; i++)
+        ns_ext_load_one(g_ptr_array_index(children, i), ctx);
+    g_ptr_array_free(children, TRUE);
 }
 
 static void
 ns_ext_do_init(void)
 {
     g_exts = g_ptr_array_new();
-    g_blocked_hosts = g_hash_table_new_full(g_str_hash, g_str_equal,
-                                            g_free, NULL);
 
     JSRuntime *rt = ns_js_runtime_new();
     if (!rt) return;
@@ -1129,6 +1108,22 @@ ns_ext_init(void)
     }
 }
 
+static gpointer
+ns_ext_preload_thread(gpointer data)
+{
+    (void)data;
+    ns_ext_init();
+    return NULL;
+}
+
+void
+ns_ext_preload(void)
+{
+    GThread *t = g_thread_try_new("nd-ext-load", ns_ext_preload_thread, NULL,
+                                  NULL);
+    if (t) g_thread_unref(t);
+}
+
 guint
 ns_ext_count(void)
 {
@@ -1146,7 +1141,7 @@ ns_ext_get_info(guint index, ns_ext_info *out)
     out->name = e->name;
     out->version = e->version;
     out->content_scripts = e->content_scripts ? e->content_scripts->len : 0;
-    out->blocking_rules = (e->dnr_rules ? e->dnr_rules->len : 0) +
+    out->blocking_rules = ns_dnr_ruleset_size(e->rules) +
                           (e->cosmetic_rules ? e->cosmetic_rules->len : 0);
     return TRUE;
 }
@@ -1169,7 +1164,6 @@ ns_ext_append_js_string(GString *out, const char *s)
 }
 
 static char *ns_ext_cosmetic_css_for_host(const char *host);
-static char *ns_ext_strip_port(const char *host);
 
 static JSValue
 ns_ext_bridge_new(JSContext *ctx, const ns_ext *e)
@@ -1205,8 +1199,9 @@ ns_ext_content_scripts_for_url(JSContext *ctx, const char *url,
     if (at_start) {
         g_autofree char *s = NULL, *h = NULL, *pth = NULL;
         ns_ext_url_split(url, &s, &h, &pth);
-        g_autofree char *h_np = ns_ext_strip_port(h);
-        g_autofree char *cosmetic = ns_ext_cosmetic_css_for_host(h_np);
+        char *colon = h ? strrchr(h, ':') : NULL;
+        if (colon && !strchr(colon, ']')) *colon = '\0';
+        g_autofree char *cosmetic = ns_ext_cosmetic_css_for_host(h);
         if (cosmetic) {
             g_string_append(body,
                 ";(function(){try{var __ndch=document.createElement('style');"
@@ -1275,74 +1270,7 @@ ns_ext_content_scripts_for_url(JSContext *ctx, const char *url,
 }
 
 static gboolean
-ns_dnr_sep(char c)
-{
-    return !(g_ascii_isalnum((guchar)c) ||
-             c == '_' || c == '-' || c == '.' || c == '%');
-}
-
-static gboolean
-ns_dnr_match_here(const char *p, const char *s, gboolean end_anchor)
-{
-    const char *star_p = NULL, *star_s = NULL;
-    for (;;) {
-        if (*p == '*') {
-            while (*p == '*') p++;
-            if (!*p) return TRUE;
-            star_p = p;
-            star_s = s;
-            continue;
-        }
-        if (!*p) {
-            if (!end_anchor || !*s) return TRUE;
-        } else if (*p == '^') {
-            if (*s == '\0') { p++; continue; }
-            if (ns_dnr_sep(*s)) { p++; s++; continue; }
-        } else if (*s && *s == *p) {
-            p++;
-            s++;
-            continue;
-        }
-        if (!star_p || !*star_s) return FALSE;
-        p = star_p;
-        s = ++star_s;
-    }
-}
-
-static gboolean
-ns_dnr_urlfilter_match(const char *filter, const char *url, gboolean cs)
-{
-    if (!filter || !*filter) return TRUE;
-    g_autofree char *u = cs ? g_strdup(url) : g_ascii_strdown(url, -1);
-    g_autofree char *f = cs ? g_strdup(filter) : g_ascii_strdown(filter, -1);
-    const char *p = f;
-    gboolean domain_anchor = FALSE, start_anchor = FALSE, end_anchor = FALSE;
-    if (p[0] == '|' && p[1] == '|') { domain_anchor = TRUE; p += 2; }
-    else if (p[0] == '|')           { start_anchor = TRUE; p += 1; }
-    g_autofree char *body = g_strdup(p);
-    gsize bl = strlen(body);
-    if (bl > 0 && body[bl - 1] == '|') { end_anchor = TRUE; body[bl - 1] = '\0'; }
-
-    if (domain_anchor) {
-        const char *h = strstr(u, "://");
-        const char *hs = h ? h + 3 : u;
-        const char *he = hs;
-        while (*he && *he != '/' && *he != '?' && *he != '#') he++;
-        for (const char *pos = hs; pos <= he; pos++)
-            if (pos == hs || pos[-1] == '.')
-                if (ns_dnr_match_here(body, pos, end_anchor)) return TRUE;
-        return FALSE;
-    }
-    if (start_anchor)
-        return ns_dnr_match_here(body, u, end_anchor);
-    for (const char *pos = u; ; pos++) {
-        if (ns_dnr_match_here(body, pos, end_anchor)) return TRUE;
-        if (!*pos) return FALSE;
-    }
-}
-
-static gboolean
-ns_dnr_domain_match(const char *domain, const char *host)
+ns_ext_domain_match(const char *domain, const char *host)
 {
     if (!domain || !host) return FALSE;
     if (strcmp(domain, host) == 0) return TRUE;
@@ -1352,12 +1280,50 @@ ns_dnr_domain_match(const char *domain, const char *host)
 }
 
 static gboolean
-ns_dnr_domain_list_match(GPtrArray *list, const char *host)
+ns_ext_domain_list_match(GPtrArray *list, const char *host)
 {
-    if (!host) return FALSE;
+    if (!list || !host) return FALSE;
     for (guint i = 0; i < list->len; i++)
-        if (ns_dnr_domain_match(g_ptr_array_index(list, i), host)) return TRUE;
+        if (ns_ext_domain_match(g_ptr_array_index(list, i), host)) return TRUE;
     return FALSE;
+}
+
+static gboolean
+ns_cosmetic_applies(const ns_cosmetic_rule *c, const char *host)
+{
+    if (c->excluded_domains && ns_ext_domain_list_match(c->excluded_domains, host))
+        return FALSE;
+    return !c->domains || ns_ext_domain_list_match(c->domains, host);
+}
+
+static void
+ns_ext_cosmetic_css_append(const ns_ext *e, const char *host, GString *css)
+{
+    guint off = 0;
+    for (guint i = 0; i < e->cosmetic_controls->len; i++) {
+        const ns_cosmetic_control *c = g_ptr_array_index(e->cosmetic_controls, i);
+        if (ns_ext_domain_match(c->domain, host)) off |= c->flags;
+    }
+    if (off & NS_COSMETIC_OFF_ALL) return;
+    GHashTable *excepted = NULL;
+    for (guint i = 0; i < e->cosmetic_rules->len; i++) {
+        const ns_cosmetic_rule *c = g_ptr_array_index(e->cosmetic_rules, i);
+        if (!c->exception || !ns_cosmetic_applies(c, host)) continue;
+        if (!excepted) excepted = g_hash_table_new(g_str_hash, g_str_equal);
+        g_hash_table_add(excepted, c->selector);
+    }
+    for (guint i = 0; i < e->cosmetic_rules->len; i++) {
+        const ns_cosmetic_rule *c = g_ptr_array_index(e->cosmetic_rules, i);
+        if (c->exception) continue;
+        gboolean generic = c->domains == NULL;
+        if (generic && (off & NS_COSMETIC_OFF_GENERIC)) continue;
+        if (!generic && (off & NS_COSMETIC_OFF_SPECIFIC)) continue;
+        if (!ns_cosmetic_applies(c, host)) continue;
+        if (excepted && g_hash_table_contains(excepted, c->selector)) continue;
+        g_string_append(css, c->selector);
+        g_string_append(css, "{display:none !important}\n");
+    }
+    if (excepted) g_hash_table_destroy(excepted);
 }
 
 static char *
@@ -1365,169 +1331,165 @@ ns_ext_cosmetic_css_for_host(const char *host)
 {
     if (!host || !*host || !g_exts) return NULL;
     GString *css = g_string_new(NULL);
-    for (guint i = 0; i < g_exts->len; i++) {
-        ns_ext *e = g_ptr_array_index(g_exts, i);
-        if (!e->cosmetic_rules) continue;
-        for (guint j = 0; j < e->cosmetic_rules->len; j++) {
-            ns_cosmetic_rule *c = g_ptr_array_index(e->cosmetic_rules, j);
-            if (c->excluded_domains &&
-                ns_dnr_domain_list_match(c->excluded_domains, host))
-                continue;
-            if (c->domains && !ns_dnr_domain_list_match(c->domains, host))
-                continue;
-            g_string_append(css, c->selector);
-            g_string_append(css, "{display:none !important}\n");
-        }
-    }
+    for (guint i = 0; i < g_exts->len; i++)
+        ns_ext_cosmetic_css_append(g_ptr_array_index(g_exts, i), host, css);
     if (css->len == 0) { g_string_free(css, TRUE); return NULL; }
     return g_string_free(css, FALSE);
 }
 
 static const char *
-ns_dnr_infer_type(const char *url)
+ns_ext_suffix(const char *path)
 {
-    const char *end = strpbrk(url, "?#");
-    const char *path_end = end ? end : url + strlen(url);
+    const char *end = strpbrk(path, "?#");
+    const char *stop = end ? end : path + strlen(path);
     const char *dot = NULL;
-    for (const char *p = url; p < path_end; p++) {
+    for (const char *p = path; p < stop; p++) {
         if (*p == '.') dot = p;
         else if (*p == '/') dot = NULL;
     }
-    if (!dot) return NULL;
-    g_autofree char *ext = g_ascii_strdown(dot + 1, path_end - dot - 1);
-    static const struct { const char *ext; const char *type; } map[] = {
-        { "js", "script" }, { "mjs", "script" },
-        { "css", "stylesheet" },
-        { "png", "image" }, { "jpg", "image" }, { "jpeg", "image" },
-        { "gif", "image" }, { "webp", "image" }, { "svg", "image" },
-        { "ico", "image" }, { "bmp", "image" }, { "avif", "image" }, { "jxl", "image" },
-        { "apng", "image" },
-        { "woff", "font" }, { "woff2", "font" }, { "ttf", "font" },
-        { "otf", "font" }, { "eot", "font" },
-        { "mp4", "media" }, { "webm", "media" }, { "mp3", "media" },
-        { "ogg", "media" }, { "oga", "media" }, { "ogv", "media" },
-        { "wav", "media" }, { "m4a", "media" }, { "m4v", "media" },
-        { "mpg", "media" }, { "mpeg", "media" }, { "mov", "media" },
+    return dot ? dot + 1 : NULL;
+}
+
+static ns_dnr_type
+ns_ext_infer_type(const char *url)
+{
+    const char *sfx = ns_ext_suffix(url);
+    if (!sfx) return NS_DNR_OTHER;
+    static const struct { const char *ext; ns_dnr_type type; } map[] = {
+        { "js", NS_DNR_SCRIPT }, { "mjs", NS_DNR_SCRIPT },
+        { "css", NS_DNR_STYLESHEET },
+        { "png", NS_DNR_IMAGE }, { "jpg", NS_DNR_IMAGE }, { "jpeg", NS_DNR_IMAGE },
+        { "gif", NS_DNR_IMAGE }, { "webp", NS_DNR_IMAGE }, { "svg", NS_DNR_IMAGE },
+        { "ico", NS_DNR_IMAGE }, { "bmp", NS_DNR_IMAGE }, { "avif", NS_DNR_IMAGE },
+        { "jxl", NS_DNR_IMAGE }, { "apng", NS_DNR_IMAGE },
+        { "woff", NS_DNR_FONT }, { "woff2", NS_DNR_FONT }, { "ttf", NS_DNR_FONT },
+        { "otf", NS_DNR_FONT }, { "eot", NS_DNR_FONT },
+        { "mp4", NS_DNR_MEDIA }, { "webm", NS_DNR_MEDIA }, { "mp3", NS_DNR_MEDIA },
+        { "ogg", NS_DNR_MEDIA }, { "oga", NS_DNR_MEDIA }, { "ogv", NS_DNR_MEDIA },
+        { "wav", NS_DNR_MEDIA }, { "m4a", NS_DNR_MEDIA }, { "m4v", NS_DNR_MEDIA },
+        { "mpg", NS_DNR_MEDIA }, { "mpeg", NS_DNR_MEDIA }, { "mov", NS_DNR_MEDIA },
+        { "opus", NS_DNR_MEDIA }, { "m3u8", NS_DNR_MEDIA }, { "mpd", NS_DNR_MEDIA },
     };
+    gsize len = strcspn(sfx, "?#");
     for (gsize i = 0; i < G_N_ELEMENTS(map); i++)
-        if (strcmp(ext, map[i].ext) == 0) return map[i].type;
-    return NULL;
+        if (strlen(map[i].ext) == len &&
+            g_ascii_strncasecmp(sfx, map[i].ext, len) == 0)
+            return map[i].type;
+    return NS_DNR_OTHER;
 }
 
-static gboolean
-ns_dnr_type_in_list(GPtrArray *list, const char *type)
+static const char *
+ns_ext_mime_type(const char *path)
 {
-    if (!type) return FALSE;
-    for (guint i = 0; i < list->len; i++)
-        if (strcmp(g_ptr_array_index(list, i), type) == 0) return TRUE;
-    return FALSE;
+    const char *sfx = ns_ext_suffix(path);
+    static const struct { const char *ext; const char *mime; } map[] = {
+        { "js", "text/javascript" },   { "mjs", "text/javascript" },
+        { "css", "text/css" },         { "html", "text/html" },
+        { "htm", "text/html" },        { "json", "application/json" },
+        { "xml", "text/xml" },         { "txt", "text/plain" },
+        { "gif", "image/gif" },        { "png", "image/png" },
+        { "jpg", "image/jpeg" },       { "jpeg", "image/jpeg" },
+        { "svg", "image/svg+xml" },    { "webp", "image/webp" },
+        { "mp3", "audio/mpeg" },       { "mp4", "video/mp4" },
+        { "webm", "video/webm" },      { "wasm", "application/wasm" },
+    };
+    for (gsize i = 0; sfx && i < G_N_ELEMENTS(map); i++)
+        if (g_ascii_strcasecmp(sfx, map[i].ext) == 0) return map[i].mime;
+    return "text/plain";
 }
 
-static char *
-ns_ext_strip_port(const char *host)
+static void
+ns_ext_collect_headers(GPtrArray *rules, ns_ext_verdict *out)
 {
-    if (!host) return NULL;
-    const char *c = strchr(host, ':');
-    return c ? g_strndup(host, c - host) : g_strdup(host);
-}
-
-static int
-ns_ext_third_party(const char *req_host, const char *init_host)
-{
-    if (!req_host || !init_host) return -1;
-    g_autofree char *rh = ns_ext_strip_port(req_host);
-    g_autofree char *ih = ns_ext_strip_port(init_host);
-    if (!*rh || !*ih) return -1;
-    if (strcmp(rh, ih) == 0) return 0;
-    const psl_ctx_t *psl = psl_builtin();
-    if (!psl) return strcmp(rh, ih) == 0 ? 0 : 1;
-    const char *rr = psl_registrable_domain(psl, rh);
-    const char *ir = psl_registrable_domain(psl, ih);
-    if (!rr || !ir) return strcmp(rh, ih) == 0 ? 0 : 1;
-    return strcmp(rr, ir) == 0 ? 0 : 1;
-}
-
-static gboolean
-ns_ext_host_indexed(const char *host)
-{
-    if (!host || g_hash_table_size(g_blocked_hosts) == 0) return FALSE;
-    g_autofree char *h = ns_ext_strip_port(host);
-    for (const char *p = h; p && *p; ) {
-        if (g_hash_table_contains(g_blocked_hosts, p)) return TRUE;
-        const char *dot = strchr(p, '.');
-        p = dot ? dot + 1 : NULL;
+    for (guint i = 0; i < rules->len; i++) {
+        const ns_dnr_rule *r = g_ptr_array_index(rules, i);
+        for (int response = 0; response < 2; response++) {
+            const GPtrArray *ops = ns_dnr_rule_headers(r, response);
+            if (!ops || ops->len == 0) continue;
+            GPtrArray **dst = response ? &out->response_headers
+                                       : &out->request_headers;
+            if (!*dst) *dst = g_ptr_array_new();
+            for (guint k = 0; k < ops->len; k++)
+                g_ptr_array_add(*dst, g_ptr_array_index(ops, k));
+        }
     }
-    return FALSE;
 }
 
-static gboolean
-ns_dnr_rule_matches(const ns_dnr_rule *r, const char *url,
-                    const char *host, const char *init_host, int tp)
+void
+ns_ext_evaluate(const char *url, const char *initiator, const char *method,
+                const char *type, ns_ext_verdict *out)
 {
-    if (r->third_party == 1 && tp != 1) return FALSE;
-    if (r->third_party == -1 && tp != 0) return FALSE;
-    if (r->request_domains && !ns_dnr_domain_list_match(r->request_domains, host))
-        return FALSE;
-    if (r->excluded_request_domains &&
-        ns_dnr_domain_list_match(r->excluded_request_domains, host))
-        return FALSE;
-    if (r->initiator_domains &&
-        !ns_dnr_domain_list_match(r->initiator_domains, init_host))
-        return FALSE;
-    if (r->excluded_initiator_domains && init_host &&
-        ns_dnr_domain_list_match(r->excluded_initiator_domains, init_host))
-        return FALSE;
-    if (r->url_filter &&
-        !ns_dnr_urlfilter_match(r->url_filter, url, r->case_sensitive))
-        return FALSE;
-    if (r->regex && !g_regex_match(r->regex, url, 0, NULL))
-        return FALSE;
-    if (r->resource_types || r->excluded_resource_types) {
-        const char *t = ns_dnr_infer_type(url);
-        if (r->resource_types && !ns_dnr_type_in_list(r->resource_types, t))
-            return FALSE;
-        if (r->excluded_resource_types &&
-            ns_dnr_type_in_list(r->excluded_resource_types, t))
-            return FALSE;
+    memset(out, 0, sizeof *out);
+    ns_ext_init();
+    if (!url || !g_exts || g_exts->len == 0) return;
+    ns_dnr_type t = type ? ns_dnr_type_from_name(type) : ns_ext_infer_type(url);
+    ns_dnr_request *q = ns_dnr_request_new(url, initiator, method, t);
+    if (!ns_dnr_request_applies(q)) {
+        ns_dnr_request_free(q);
+        return;
     }
-    return TRUE;
+    GPtrArray *header_rules = g_ptr_array_new();
+    const ns_ext *redirect_ext = NULL;
+    const ns_dnr_rule *redirect_rule = NULL;
+    gboolean blocked = FALSE;
+    for (guint i = 0; i < g_exts->len && !blocked; i++) {
+        const ns_ext *e = g_ptr_array_index(g_exts, i);
+        if (!e->rules || ns_dnr_ruleset_size(e->rules) == 0) continue;
+        ns_dnr_match m;
+        ns_dnr_ruleset_match(e->rules, q, &m, header_rules);
+        if (m.action == NS_DNR_BLOCK) {
+            blocked = TRUE;
+        } else if (m.action == NS_DNR_REDIRECT || m.action == NS_DNR_UPGRADE) {
+            redirect_ext = e;
+            redirect_rule = m.rule;
+        }
+    }
+    if (blocked) {
+        out->outcome = NS_EXT_BLOCK;
+    } else if (redirect_rule) {
+        gboolean extension_path = FALSE;
+        char *target = ns_dnr_rule_redirect(redirect_rule, q, &extension_path);
+        if (target && extension_path && t != NS_DNR_MAIN_FRAME) {
+            GBytes *resource = ns_ext_resource(redirect_ext, target);
+            if (resource) {
+                out->outcome = NS_EXT_RESOURCE;
+                out->resource = resource;
+                out->resource_type = g_strdup(ns_ext_mime_type(target));
+            } else {
+                out->outcome = NS_EXT_BLOCK;
+            }
+            g_free(target);
+        } else if (target && !extension_path) {
+            out->outcome = NS_EXT_REDIRECT;
+            out->redirect_url = target;
+        } else {
+            g_free(target);
+        }
+    }
+    if (out->outcome == NS_EXT_PASS)
+        ns_ext_collect_headers(header_rules, out);
+    g_ptr_array_free(header_rules, TRUE);
+    ns_dnr_request_free(q);
+}
+
+void
+ns_ext_verdict_clear(ns_ext_verdict *v)
+{
+    if (!v) return;
+    g_free(v->redirect_url);
+    if (v->resource) g_bytes_unref(v->resource);
+    g_free(v->resource_type);
+    if (v->request_headers) g_ptr_array_free(v->request_headers, TRUE);
+    if (v->response_headers) g_ptr_array_free(v->response_headers, TRUE);
+    memset(v, 0, sizeof *v);
 }
 
 gboolean
-ns_ext_should_block(const char *url, const char *initiator)
+ns_ext_blocks(const char *url, const char *initiator, const char *type)
 {
-    ns_ext_init();
-    if (!url || !g_exts || g_exts->len == 0) return FALSE;
-    if (!g_str_has_prefix(url, "http://") && !g_str_has_prefix(url, "https://"))
-        return FALSE;
-
-    g_autofree char *us = NULL, *uh = NULL, *up = NULL;
-    ns_ext_url_split(url, &us, &uh, &up);
-    g_autofree char *is = NULL, *ih = NULL, *ip = NULL;
-    if (initiator) ns_ext_url_split(initiator, &is, &ih, &ip);
-    int tp = ns_ext_third_party(uh, ih);
-    g_autofree char *uh_np = ns_ext_strip_port(uh);
-    g_autofree char *ih_np = ih ? ns_ext_strip_port(ih) : NULL;
-
-    int best_pri = -1;
-    gboolean best_allow = FALSE, best_block = FALSE;
-    if (ns_ext_host_indexed(uh)) { best_pri = 1; best_block = TRUE; }
-
-    for (guint i = 0; i < g_exts->len; i++) {
-        ns_ext *e = g_ptr_array_index(g_exts, i);
-        if (!e->dnr_rules) continue;
-        for (guint j = 0; j < e->dnr_rules->len; j++) {
-            const ns_dnr_rule *r = g_ptr_array_index(e->dnr_rules, j);
-            if (!ns_dnr_rule_matches(r, url, uh_np, ih_np, tp)) continue;
-            if (r->priority > best_pri) {
-                best_pri = r->priority;
-                best_allow = (r->action == 1);
-                best_block = (r->action == 0);
-            } else if (r->priority == best_pri) {
-                if (r->action == 1) best_allow = TRUE;
-                else best_block = TRUE;
-            }
-        }
-    }
-    return best_pri >= 0 && best_block && !best_allow;
+    ns_ext_verdict v;
+    ns_ext_evaluate(url, initiator, NULL, type, &v);
+    gboolean blocked = v.outcome == NS_EXT_BLOCK;
+    ns_ext_verdict_clear(&v);
+    return blocked;
 }

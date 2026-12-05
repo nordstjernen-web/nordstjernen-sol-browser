@@ -665,8 +665,8 @@ ns_video_audio_start(ns_video_cache *cache, ns_video *v)
         pa->video = v;
         pa->cache = cache;
         g_ptr_array_add(cache->pending, pa);
-        ns_net_fetch_async(v->url, cache->base_url, NULL, on_msaudio_fetched,
-                           pa);
+        ns_net_fetch_media_async(v->url, cache->base_url, NULL,
+                                 on_msaudio_fetched, pa);
         return;
     }
     const char *src = v->audio_file;
@@ -1349,7 +1349,8 @@ ns_video_check_audio_attr(ns_video_cache *cache, ns_video *v,
     pa->video = v;
     pa->cache = cache;
     g_ptr_array_add(cache->pending, pa);
-    ns_net_fetch_async(asrc, cache->base_url, NULL, on_msaudio_fetched, pa);
+    ns_net_fetch_media_async(asrc, cache->base_url, NULL, on_msaudio_fetched,
+                             pa);
 }
 
 static void
@@ -1365,7 +1366,8 @@ ns_video_refresh_growing_stream(ns_video_cache *cache, ns_video *v,
     pe->video = v;
     pe->cache = cache;
     g_ptr_array_add(cache->pending, pe);
-    ns_net_fetch_async(base, cache->base_url, NULL, on_extend_fetched, pe);
+    ns_net_fetch_media_async(base, cache->base_url, NULL, on_extend_fetched,
+                             pe);
     g_free(base);
     ns_video_check_audio_attr(cache, v, v->dom_node);
 }
@@ -1384,8 +1386,8 @@ ns_video_note_stream_version(ns_video_cache *cache, ns_video *v,
     pe->video = v;
     pe->cache = cache;
     g_ptr_array_add(cache->pending, pe);
-    ns_net_fetch_async(abs_url, cache->base_url, NULL,
-                       on_extend_fetched, pe);
+    ns_net_fetch_media_async(abs_url, cache->base_url, NULL,
+                             on_extend_fetched, pe);
     ns_video_check_audio_attr(cache, v, dom);
 }
 
@@ -2189,7 +2191,8 @@ ns_video_discover_track(ns_video_cache *cache, ns_video *v, const ns_node *dom)
     pt->video = v;
     pt->cache = cache;
     g_ptr_array_add(cache->pending, pt);
-    ns_net_fetch_async(abs, cache->base_url, NULL, on_track_fetched, pt);
+    ns_net_fetch_media_async(abs, cache->base_url, NULL, on_track_fetched,
+                             pt);
     g_free(abs);
 }
 
@@ -2284,8 +2287,8 @@ ns_video_cache_start(ns_video_cache *cache, const ns_node *dom, ns_box *box,
     pv->video = v;
     pv->cache = cache;
     g_ptr_array_add(cache->pending, pv);
-    ns_net_fetch_async(abs_url, cache->base_url, NULL,
-                       on_video_fetched, pv);
+    ns_net_fetch_media_async(abs_url, cache->base_url, NULL,
+                             on_video_fetched, pv);
 
     const char *asrc = ns_element_get_attr(dom, "data-audio-src");
     if (asrc && *asrc &&
@@ -2298,8 +2301,8 @@ ns_video_cache_start(ns_video_cache *cache, const ns_node *dom, ns_box *box,
         pa->video = v;
         pa->cache = cache;
         g_ptr_array_add(cache->pending, pa);
-        ns_net_fetch_async(asrc, cache->base_url, NULL,
-                           on_msaudio_fetched, pa);
+        ns_net_fetch_media_async(asrc, cache->base_url, NULL,
+                                 on_msaudio_fetched, pa);
     }
 
     if (poster_abs && *poster_abs) {
@@ -2307,7 +2310,9 @@ ns_video_cache_start(ns_video_cache *cache, const ns_node *dom, ns_box *box,
         pp->video = v;
         pp->cache = cache;
         g_ptr_array_add(cache->pending, pp);
-        ns_net_fetch_async(poster_abs, cache->base_url, NULL, on_poster_fetched, pp);
+        ns_net_request_async(poster_abs, cache->base_url, "GET", NULL, 0, NULL,
+                             ns_net_accept_headers_for(NS_FETCH_DEST_IMAGE),
+                             NULL, on_poster_fetched, pp);
     }
 }
 
