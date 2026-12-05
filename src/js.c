@@ -1928,6 +1928,13 @@ ns_js_top_document(ns_node *doc)
     return doc;
 }
 
+static const ns_node *
+ns_js_page_document_node(ns_js *js)
+{
+    return js->ce_main_doc ? js->ce_main_doc
+                           : ns_js_top_document(js->current_doc);
+}
+
 static gboolean
 ns_js_node_in_page(ns_js *js, const ns_node *node)
 {
@@ -6036,9 +6043,7 @@ ns_js_node_owning_frame(ns_js *js, const ns_node *node, gboolean *owned)
             *owned = TRUE;
             return p;
         }
-    const ns_node *page = js->ce_main_doc ? js->ce_main_doc
-                                          : ns_js_top_document(js->current_doc);
-    *owned = child == page;
+    *owned = child == ns_js_page_document_node(js);
     return NULL;
 }
 
@@ -6193,7 +6198,7 @@ ns_make_node_wrapper(JSContext *ctx, const ns_node *cnode)
         if (!node_realm) {
             const ns_node *root = node;
             while (root->parent) root = root->parent;
-            if (root->kind != NS_NODE_DOCUMENT || (root->flags & NS_NODE_FRAGMENT))
+            if (root != ns_js_page_document_node(js))
                 node_realm = ctx;
         }
     }
@@ -16901,6 +16906,15 @@ ns_realms_same_origin(ns_js *js, JSContext *a, JSContext *b)
     const char *oa = ns_realm_recorded_origin(js, a);
     const char *ob = ns_realm_recorded_origin(js, b);
     return oa && ob && strcmp(oa, "null") != 0 && strcmp(oa, ob) == 0;
+}
+
+static gboolean
+ns_realm_may_borrow_page_protos(ns_js *js, JSContext *realm)
+{
+    JSContext *page = ns_js_main_realm(js);
+    if (!realm || realm == page) return TRUE;
+    if (realm == js->remote_ctx || realm == js->webdriver_ctx) return TRUE;
+    return ns_realms_same_origin(js, realm, page);
 }
 
 static char *
@@ -58095,21 +58109,26 @@ ns_js_ctx_proto(ns_js *js, JSContext *ctx, JSValueConst proto)
 {
     if (!js->main_realm_ctx || ctx == js->main_realm_ctx) return proto;
     JSValue mine = ns_realm_proto_for(js, ctx, proto);
-    return JS_IsObject(mine) ? mine : proto;
+    if (JS_IsObject(mine) || !ns_realm_may_borrow_page_protos(js, ctx))
+        return mine;
+    return proto;
 }
 
 static JSValue
 ns_realm_proto_for(ns_js *js, JSContext *realm, JSValueConst proto)
 {
+    if (!JS_IsObject(proto)) return proto;
+    JSValue page_proto = ns_realm_may_borrow_page_protos(js, realm)
+        ? proto : JS_NULL;
     ns_realm_cloner *rc = ns_realm_cloner_lookup(js, realm);
-    if (!rc || !JS_IsObject(proto)) return proto;
+    if (!rc) return page_proto;
     gpointer hit = g_hash_table_lookup(rc->memo, JS_VALUE_GET_PTR(proto));
     if (hit) return JS_MKPTR(JS_TAG_OBJECT, hit);
     if (rc->native) return ns_realm_native_proto_for(rc, proto);
     JSValue cloned = ns_realm_clone(rc, proto, 0);
     JS_FreeValue(rc->dst, cloned);
     hit = g_hash_table_lookup(rc->memo, JS_VALUE_GET_PTR(proto));
-    return hit ? JS_MKPTR(JS_TAG_OBJECT, hit) : proto;
+    return hit ? JS_MKPTR(JS_TAG_OBJECT, hit) : page_proto;
 }
 
 

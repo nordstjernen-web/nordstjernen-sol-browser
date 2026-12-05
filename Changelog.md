@@ -3,6 +3,14 @@ Changelog:
 
 1.0.55-dev:
 ======
+* Security: a cross-origin frame could run script as the page that
+  embeds it. Nodes of a document the frame made itself, with `DOMParser`
+  or `document.implementation.createHTMLDocument()`, were wrapped with
+  the embedding page's prototypes, so their `constructor.constructor`
+  was the page's `Function`. A node outside the page's own document now
+  takes its prototypes from the realm that wraps it, and a frame realm
+  falls back to the page's prototypes only when it is same-origin with
+  the page.
 * Sticky positioning: a `position: sticky` box sticks within its nearest
   scroll container, which includes an `overflow: hidden` ancestor and an
   `overflow: auto` one with nothing to scroll. Before, only an ancestor
