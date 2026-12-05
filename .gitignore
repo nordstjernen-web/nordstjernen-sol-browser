@@ -46,7 +46,7 @@ compile_commands.json
 
 # Meson auto-downloaded subprojects (wrap files only are committed).
 /subprojects/packagecache/
-/src/quickjs-bellard/test262/
+/src/quickjs-bellard/test262
 /subprojects/wgpu-native-*/
 /subprojects/simde-*/
 /subprojects/pdfjs-dist-*/

@@ -3,6 +3,11 @@ Changelog:
 
 1.0.55-dev:
 ======
+* Build: test262 runs on Windows. `run-test262-bellard` is now a target of
+  a Windows build too (not built by default), so `scripts/test262-run.sh`
+  works under MSYS2. A link to a local test262 checkout that had been
+  committed as `src/quickjs-bellard/test262` is removed and the path is
+  ignored whether it is a directory or a link.
 * JavaScript, Windows: `Date` applies daylight saving time. The engine
   took the standard-time offset for every date, so in a zone with summer
   time each summer date was an hour off (`getHours`, `toString`,

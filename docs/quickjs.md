@@ -32,7 +32,8 @@ the engine tests. `src/quickjs-bellard/meson.build` is loaded with
 `CONFIG_VERSION`, `-fwrapv`, `CONFIG_TEMPORAL_INTL`) into a static library
 with hidden symbols and exposes it as `libquickjs`. Native builds also get
 `qjs-bellard`, `qjsc-bellard` and (not built by default)
-`run-test262-bellard` in the build directory.
+`run-test262-bellard` in the build directory; a Windows build has only
+`run-test262-bellard`, again not built by default.
 
 Local changes, by kind:
 
@@ -327,7 +328,8 @@ ninja -C builddir src/quickjs-bellard/run-test262-bellard
 
 Clone tc39/test262 at the commit upstream's `Makefile` names
 (`TEST262_COMMIT`), apply `tests/test262.patch`, link it as `test262` next
-to `test262.conf` and run `run-test262-bellard -t -m -c test262.conf -a`.
+to `test262.conf` (git ignores that path, as a directory or as a link)
+and run `run-test262-bellard -t -m -c test262.conf -a`.
 The expected result is the content of `test262_errors.txt`.
 `scripts/test262-run.sh` does the same against test262's current `main`,
 fetched into `src/quickjs-bellard/test262`; `-u` rewrites
