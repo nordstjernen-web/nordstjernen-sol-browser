@@ -3,6 +3,11 @@ Changelog:
 
 1.0.55-dev:
 ======
+* Input: typed text goes only to an element that takes text. With a
+  focused `<div tabindex>`, `<canvas tabindex>`, button or link, every
+  key press set a `value` attribute on that element and fired
+  `beforeinput` and `input` at it, and Backspace and the arrow keys were
+  consumed as if it were a text field.
 * Frames: an element made with `new Image()`, `new Audio()` or
   `new Option()` in a frame belongs to that frame's document. It was
   left without one, so when an image's load finished outside the frame's

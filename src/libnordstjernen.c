@@ -3686,6 +3686,25 @@ browser_field_select_all(ns_browser *b, const ns_node *field)
     b->dirty = FALSE;
 }
 
+static gboolean
+browser_takes_typed_text(const ns_node *n)
+{
+    if (!n || n->kind != NS_NODE_ELEMENT) return FALSE;
+    if (ns_node_is_tag(n, NS_TAG_TEXTAREA) ||
+        ns_node_is_contenteditable_host(n))
+        return TRUE;
+    if (!ns_node_is_tag(n, NS_TAG_INPUT)) return FALSE;
+    static const char *const untyped[] = {
+        "button", "submit", "reset", "image", "checkbox", "radio", "file",
+        "hidden", "range", "color",
+    };
+    const char *type = ns_element_get_attr(n, "type");
+    if (type)
+        for (guint i = 0; i < G_N_ELEMENTS(untyped); i++)
+            if (g_ascii_strcasecmp(type, untyped[i]) == 0) return FALSE;
+    return TRUE;
+}
+
 static const ns_node *
 browser_editable_at(ns_browser *b, int x, int y)
 {
@@ -5775,7 +5794,7 @@ ns_browser_key_full(ns_browser *browser, int kind, const char *key,
             *key) {
             browser_date_entry_type(browser, (ns_node *)f, key);
             field_edited = TRUE;
-        } else if (!suppressed && f && ns_node_editable_value(f) && key &&
+        } else if (!suppressed && browser_takes_typed_text(f) && key &&
                    *key && g_utf8_validate(key, -1, NULL)) {
             const char *cur = ns_node_editable_value(f);
             gsize cur_len = cur ? strlen(cur) : 0;
@@ -5896,7 +5915,7 @@ ns_browser_key_full(ns_browser *browser, int kind, const char *key,
                        ns_js_keyboard_activate(browser->js, f, key, FALSE)) {
                 browser->dirty = TRUE;
                 if (out_prevented) *out_prevented = 1;
-            } else if (f && ns_node_editable_value(f) &&
+            } else if (browser_takes_typed_text(f) &&
                        (mods & NS_KEY_MOD_TEXT_SEPARATE) &&
                        !(mods & (2 | 4 | 8)) &&
                        browser_key_char_code(key) > 0) {
@@ -5907,7 +5926,7 @@ ns_browser_key_full(ns_browser *browser, int kind, const char *key,
                 browser->dirty = TRUE;
                 field_edited = TRUE;
                 if (out_prevented) *out_prevented = 1;
-            } else if (f && ns_node_editable_value(f) &&
+            } else if (browser_takes_typed_text(f) &&
                 browser_edit_key(browser, (ns_node *)f, key, mods)) {
                 browser->dirty = TRUE;
                 field_edited = TRUE;
