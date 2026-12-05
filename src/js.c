@@ -3892,6 +3892,8 @@ static ns_node *ns_unwrap_element_mut(JSValueConst val);
 static void ns_tag_owner_document(JSContext *ctx, JSValueConst doc_val,
                                   JSValueConst node_val);
 static void ns_tag_caller_document(JSContext *ctx, JSValueConst node_val);
+static void ns_tag_realm_document(JSContext *ctx, JSContext *rctx,
+                                  JSValueConst node_val);
 static char *ns_ce_key_name(const char *key);
 
 typedef struct {
@@ -22828,7 +22830,9 @@ ns_window_image_ctor(JSContext *ctx, JSValueConst this_val,
         }
     }
     ns_js_park_orphan(js_from_ctx(ctx), el);
-    return ns_make_element(ctx, el);
+    JSValue wrapper = ns_make_element(ctx, el);
+    ns_tag_realm_document(ctx, ctx, wrapper);
+    return wrapper;
 }
 
 static JSValue
@@ -22843,7 +22847,9 @@ ns_window_audio_ctor(JSContext *ctx, JSValueConst this_val,
         if (s) { ns_element_set_attr(el, "src", s); JS_FreeCString(ctx, s); }
     }
     ns_js_park_orphan(js_from_ctx(ctx), el);
-    return ns_make_element(ctx, el);
+    JSValue wrapper = ns_make_element(ctx, el);
+    ns_tag_realm_document(ctx, ctx, wrapper);
+    return wrapper;
 }
 
 static JSValue
@@ -22869,7 +22875,9 @@ ns_window_option_ctor(JSContext *ctx, JSValueConst this_val,
     if (argc >= 4 && JS_ToBool(ctx, argv[3]))
         ns_element_set_attr(el, "selected", "");
     ns_js_park_orphan(js_from_ctx(ctx), el);
-    return ns_make_element(ctx, el);
+    JSValue wrapper = ns_make_element(ctx, el);
+    ns_tag_realm_document(ctx, ctx, wrapper);
+    return wrapper;
 }
 
 static JSValue
@@ -68066,11 +68074,10 @@ ns_tag_owner_document(JSContext *ctx, JSValueConst doc_val,
 }
 
 static void
-ns_tag_caller_document(JSContext *ctx, JSValueConst node_val)
+ns_tag_realm_document(JSContext *ctx, JSContext *rctx, JSValueConst node_val)
 {
     ns_js *js = js_from_ctx(ctx);
     if (!js || !JS_IsObject(node_val)) return;
-    JSContext *rctx = JS_GetCallerRealm(ctx);
     JSContext *main_ctx = js->main_realm_ctx ? js->main_realm_ctx : js->ctx;
     JSValue global = JS_GetGlobalObject(rctx);
     JSValue doc = JS_GetPropertyStr(rctx, global, "document");
@@ -68081,6 +68088,12 @@ ns_tag_caller_document(JSContext *ctx, JSValueConst node_val)
         ns_tag_owner_document(ctx, doc, node_val);
     JS_FreeValue(rctx, doc);
     JS_FreeValue(rctx, global);
+}
+
+static void
+ns_tag_caller_document(JSContext *ctx, JSValueConst node_val)
+{
+    ns_tag_realm_document(ctx, JS_GetCallerRealm(ctx), node_val);
 }
 
 static JSValue

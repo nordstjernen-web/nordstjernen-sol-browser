@@ -3,6 +3,16 @@ Changelog:
 
 1.0.55-dev:
 ======
+* Frames: an element made with `new Image()`, `new Audio()` or
+  `new Option()` in a frame belongs to that frame's document. It was
+  left without one, so when an image's load finished outside the frame's
+  own script its relative `src` was resolved again against the top page
+  and fetched a second time from the wrong directory, and `onerror` fired.
+  tetris.com loads all its art this way and showed a black canvas.
+* Headless: `--act` `key NAME` sends what a key press sends: `keydown`,
+  then for a printable key `keypress` and the text, then `keyup`, with
+  `code` and `keyCode` filled in. `key Space` and one-character keys such
+  as `key 4` or `key a` are understood.
 * JavaScript, Windows: `Date` applies daylight saving time. The engine
   took the standard-time offset for every date, so in a zone with summer
   time each summer date was an hour off (`getHours`, `toString`,
