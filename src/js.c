@@ -536,7 +536,6 @@ static void    ns_realm_protos_capture(JSContext *ctx);
 static void    ns_realm_protos_record_names(JSContext *ctx,
                                             const char *const *names,
                                             gsize count);
-static void    ns_realm_protos_seed(ns_js *js, JSContext *ctx, JSContext *from);
 static JSValue ns_call_on_handler(ns_js *js, JSValue handler,
                                   JSValueConst this_obj, const char *type,
                                   JSValue event, gboolean window_like,
@@ -18740,6 +18739,43 @@ ns_window_nd_adopt_style_element(JSContext *ctx, JSValueConst this_val,
     return JS_UNDEFINED;
 }
 
+typedef struct {
+    JSRuntime *rt;
+    JSValue    list;
+} ns_range_registry;
+
+static void
+ns_range_registry_free(gpointer p)
+{
+    ns_range_registry *reg = p;
+    JS_FreeValueRT(reg->rt, reg->list);
+    g_free(reg);
+}
+
+static JSValue
+ns_js_range_registry(JSContext *ctx, JSValueConst this_val, int argc,
+                     JSValueConst *argv)
+{
+    (void)this_val;
+    ns_js *js = js_from_ctx(ctx);
+    if (!js || argc < 1 || !JS_IsObject(argv[0])) return JS_UNDEFINED;
+    const char *origin = ns_realm_recorded_origin(js, ctx);
+    if (!origin || !*origin || strcmp(origin, "null") == 0)
+        return JS_DupValue(ctx, argv[0]);
+    if (!js->range_registries)
+        js->range_registries = g_hash_table_new_full(g_str_hash, g_str_equal,
+                                                     g_free,
+                                                     ns_range_registry_free);
+    ns_range_registry *reg = g_hash_table_lookup(js->range_registries, origin);
+    if (!reg) {
+        reg = g_new0(ns_range_registry, 1);
+        reg->rt = JS_GetRuntime(ctx);
+        reg->list = JS_DupValue(ctx, argv[0]);
+        g_hash_table_insert(js->range_registries, g_strdup(origin), reg);
+    }
+    return JS_DupValue(ctx, reg->list);
+}
+
 static JSValue
 ns_window_nd_adopt_css(JSContext *ctx, JSValueConst this_val,
                        int argc, JSValueConst *argv)
@@ -32146,6 +32182,7 @@ ns_js_add_engine_private_names(JSContext *ctx)
                                          "__ndRealmProtos",
                                          "__ndPlatformFns",
                                          "__ndAdoptCss",
+                                         "__ndRangeRegistry",
                                          "__ndAdoptStyleElement",
                                          "__ndCrossWindowMaker",
                                          "__nsPostMessageTo",
@@ -32244,48 +32281,6 @@ ns_js_shape_window_global(JSContext *ctx)
                         JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_HIDE_SOURCE);
     if (JS_IsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
     JS_FreeValue(ctx, r);
-}
-
-static const char ns_frame_window_chain_src[] =
-    "(function(G){"
-    "  var gp = Object.getPrototypeOf, sp = Object.setPrototypeOf;"
-    "  var W = G.Window && G.Window.prototype, ET = G.EventTarget && G.EventTarget.prototype;"
-    "  if (!W || !ET) return;"
-    "  var named = gp(W);"
-    "  if (named && named !== ET && named !== Object.prototype && gp(named) !== ET)"
-    "    try { sp(named, ET); } catch (e) {}"
-    "  if (gp(G) !== W) try { sp(G, W); } catch (e) {}"
-    "})(globalThis)";
-
-static void
-ns_js_adopt_frame_window_events(ns_js *js, JSContext *fctx, JSValueConst fg)
-{
-    JSValue chain = JS_Eval(fctx, ns_frame_window_chain_src,
-                            sizeof(ns_frame_window_chain_src) - 1,
-                            "<frame-window-chain>",
-                            JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_HIDE_SOURCE);
-    if (JS_IsException(chain)) JS_FreeValue(fctx, JS_GetException(fctx));
-    JS_FreeValue(fctx, chain);
-    JSContext *main_ctx = js->main_realm_ctx ? js->main_realm_ctx : js->ctx;
-    JSValue main_global = JS_GetGlobalObject(main_ctx);
-    JSValue adopt = JS_GetPropertyStr(main_ctx, main_global,
-                                      "__ndAdoptWindowEventOps");
-    if (JS_IsFunction(main_ctx, adopt)) {
-        JSValue r = JS_Call(main_ctx, adopt, JS_UNDEFINED, 1, &fg);
-        if (JS_IsException(r)) JS_FreeValue(main_ctx, JS_GetException(main_ctx));
-        JS_FreeValue(main_ctx, r);
-    }
-    JS_FreeValue(main_ctx, adopt);
-    JS_FreeValue(main_ctx, main_global);
-    JSValue sym_ctor = JS_GetPropertyStr(fctx, fg, "Symbol");
-    JSValue tag_sym = JS_GetPropertyStr(fctx, sym_ctor, "toStringTag");
-    JSAtom tag_atom = JS_ValueToAtom(fctx, tag_sym);
-    if (tag_atom != JS_ATOM_NULL) {
-        JS_DeleteProperty(fctx, fg, tag_atom, 0);
-        JS_FreeAtom(fctx, tag_atom);
-    }
-    JS_FreeValue(fctx, tag_sym);
-    JS_FreeValue(fctx, sym_ctor);
 }
 
 static JSValue
@@ -38630,28 +38625,6 @@ ns_js_purge_frame_timers(ns_js *js, const ns_node *frame)
     }
 }
 
-static GHashTable *
-ns_js_snapshot_globals(ns_js *js)
-{
-    GHashTable *names = g_hash_table_new_full(g_str_hash, g_str_equal,
-                                              g_free, NULL);
-    JSValue global = JS_GetGlobalObject(js->ctx);
-    JSPropertyEnum *tab = NULL;
-    uint32_t n = 0;
-    if (JS_GetOwnPropertyNames(js->ctx, &tab, &n, global,
-                               JS_GPN_STRING_MASK) == 0) {
-        for (uint32_t i = 0; i < n; i++) {
-            const char *s = JS_AtomToCString(js->ctx, tab[i].atom);
-            if (s) g_hash_table_add(names, g_strdup(s));
-            if (s) JS_FreeCString(js->ctx, s);
-            JS_FreeAtom(js->ctx, tab[i].atom);
-        }
-        js_free(js->ctx, tab);
-    }
-    JS_FreeValue(js->ctx, global);
-    return names;
-}
-
 static void
 ns_js_capture_platform_functions(JSContext *ctx)
 {
@@ -38686,22 +38659,6 @@ ns_js_capture_platform_functions(JSContext *ctx)
         JS_FreeValue(ctx, JS_GetException(ctx));
     JS_FreeValue(ctx, global);
     JS_FreeAtom(ctx, key);
-}
-
-static JSValue
-ns_js_platform_functions(JSContext *ctx)
-{
-    JSAtom key = JS_GetEnginePrivateAtom(ctx, "__ndPlatformFns");
-    if (key == JS_ATOM_NULL) return JS_UNDEFINED;
-    JSValue global = JS_GetGlobalObject(ctx);
-    JSValue reg = JS_GetProperty(ctx, global, key);
-    if (JS_IsException(reg)) {
-        JS_FreeValue(ctx, JS_GetException(ctx));
-        reg = JS_UNDEFINED;
-    }
-    JS_FreeValue(ctx, global);
-    JS_FreeAtom(ctx, key);
-    return reg;
 }
 
 static void
@@ -39012,31 +38969,6 @@ ns_realm_protos_record_names(JSContext *ctx, const char *const *names,
         ns_realm_proto_record(ctx, reg, global, names[i]);
     JS_FreeValue(ctx, reg);
     JS_FreeValue(ctx, global);
-}
-
-static void
-ns_realm_protos_seed(ns_js *js, JSContext *ctx, JSContext *from)
-{
-    JSValue src = ns_realm_protos(from);
-    JSValue dst = ns_realm_protos(ctx);
-    JSPropertyEnum *props = NULL;
-    uint32_t len = 0;
-    if (JS_GetOwnPropertyNames(from, &props, &len, src,
-                               JS_GPN_STRING_MASK) < 0) {
-        JS_FreeValue(from, JS_GetException(from));
-        len = 0;
-    }
-    for (uint32_t i = 0; i < len; i++) {
-        JSValue proto = JS_GetProperty(from, src, props[i].atom);
-        if (JS_IsException(proto)) JS_FreeValue(from, JS_GetException(from));
-        else if (!ns_realm_proto_recorded(ctx, dst, props[i].atom))
-            ns_realm_proto_store(ctx, dst, props[i].atom,
-                                 ns_realm_proto_for(js, ctx, proto));
-        JS_FreeValue(from, proto);
-    }
-    if (props) JS_FreePropertyEnum(from, props, len);
-    JS_FreeValue(ctx, dst);
-    JS_FreeValue(from, src);
 }
 
 static JSValue
@@ -57190,13 +57122,13 @@ ns_iframe_make_scope(JSContext *ctx, JSValue iframe_doc, const char *initial_url
 }
 
 static const char ns_iframe_global_bootstrap[] =
-    "(function(G, realWin, iframeDoc, initialURL, sandbox, platformNames, frameEl, frameName, childFrameOf, framePostMessage, docURL, realmClone, windowEvents, nativeFetch, frameStorage, nativeRealm, frameNavigate, sameOriginWindow, windowOp, postFrom){"
+    "(function(G, realWin, iframeDoc, initialURL, sandbox, frameEl, frameName, childFrameOf, framePostMessage, docURL, windowEvents, nativeFetch, frameStorage, frameNavigate, sameOriginWindow, windowOp, postFrom){"
     "  var url = initialURL || 'about:blank';"
     "  var shown = docURL || '';"
     "  function vis(){ return shown || url; }"
     "  var hashL = [], popL = [], onhash = null, onpop = null, state = null;"
     "  var msgL = [], onmsg = null;"
-    "  var win = G, ownWin = nativeRealm ? G : realWin, Proxy = G.Proxy;"
+    "  var win = G, ownWin = G, Proxy = G.Proxy;"
     NS_IFRAME_LOCATION_HISTORY_JS
     "  function def(name, d){ d.configurable = true; try { Object.defineProperty(G, name, d); } catch(e){} }"
     "  def('window',     { value: win, writable: true });"
@@ -57291,7 +57223,7 @@ static const char ns_iframe_global_bootstrap[] =
     "    }"
     "    if (!(sandbox & 16)) { def('open', { writable: true, value: function(){ return null; } }); }"
     "  }"
-    "  if ((sandbox & 8192) || ((sandbox & 1) && !(sandbox & 8)) || nativeRealm) {"
+    "  {"
     "    var denyStore = function(){"
     "      try { return new G.DOMException('The operation is insecure.', 'SecurityError'); }"
     "      catch(e){ return new Error('SecurityError'); } };"
@@ -57311,12 +57243,10 @@ static const char ns_iframe_global_bootstrap[] =
     "    } catch (e) {}"
     "  }"
     "  var crossOrigin = (sandbox & 8192) !== 0;"
-    "  var parentOnly = { cookieStore:1, caches:1, getSelection:1, opener:1, frameElement:1, origin:1, name:1, navigation:1, external:1 };"
     "  def('origin', { get: function(){ if ((sandbox & 1) && !(sandbox & 8)) return 'null'; var u=mk(url); return u ? u.origin : 'null'; } });"
     "  def('name', { value: frameName, writable: true });"
     "  function tagAs(obj, iface){"
-    "    try { var C = Object.prototype.hasOwnProperty.call(G, iface) ? G[iface]"
-    "                : (crossOrigin || nativeRealm ? null : realWin[iface]);"
+    "    try { var C = Object.prototype.hasOwnProperty.call(G, iface) ? G[iface] : null;"
     "      var proto = C && C.prototype;"
     "      if (proto) Object.setPrototypeOf(obj, proto); } catch (e) {}"
     "    try { Object.defineProperty(obj, Symbol.toStringTag,"
@@ -57346,27 +57276,6 @@ static const char ns_iframe_global_bootstrap[] =
     "    def('opener', { value: null, writable: true });"
     "    def('getSelection', { writable: true, value: function(){ return iframeDoc.getSelection ? iframeDoc.getSelection() : null; } });"
     "  }"
-    "  if (!nativeRealm) try {"
-    "    var pnames = Object.getOwnPropertyNames(realWin);"
-    "    for (var pi = 0; pi < pnames.length; pi++) {"
-    "      var pk = pnames[pi];"
-    "      if (Object.prototype.hasOwnProperty.call(G, pk)) continue;"
-    "      if (platformNames ? !Object.prototype.hasOwnProperty.call(platformNames, pk)"
-    "                        : crossOrigin) continue;"
-    "      if (crossOrigin && parentOnly[pk]) continue;"
-    "      if (pk.charCodeAt(0) === 0xfffd) continue;"
-    "      try {"
-    "        var pd = Object.getOwnPropertyDescriptor(realWin, pk);"
-    "        if (pd && platformNames && Object.prototype.hasOwnProperty.call(platformNames, pk)) {"
-    "          if ('value' in pd && typeof platformNames[pk] === 'function') pd.value = platformNames[pk];"
-    "          if ('value' in pd) pd.value = realmClone(pd.value);"
-    "          if (pd.get) pd.get = realmClone(pd.get);"
-    "          if (pd.set) pd.set = realmClone(pd.set);"
-    "        }"
-    "        if (pd) Object.defineProperty(G, pk, pd);"
-    "      } catch (e) {}"
-    "    }"
-    "  } catch (e) {}"
     "  if (typeof realWin.Range === 'function') {"
     "    var OrigRange = typeof G.Range === 'function' ? G.Range : realWin.Range;"
     "    var FrameRange = function Range(){"
@@ -57375,62 +57284,28 @@ static const char ns_iframe_global_bootstrap[] =
     "      return r;"
     "    };"
     "    FrameRange.prototype = OrigRange.prototype;"
-    "    if (nativeRealm) try { Object.defineProperty(OrigRange.prototype, 'constructor',"
+    "    try { Object.defineProperty(OrigRange.prototype, 'constructor',"
     "      { value: FrameRange, writable: true, configurable: true }); } catch (e) {}"
     "    try { Object.setPrototypeOf(FrameRange, OrigRange); } catch (e) {}"
     "    def('Range', { value: FrameRange, writable: true });"
     "  }"
-    "  try { Object.setPrototypeOf(G, nativeRealm ? G.Window.prototype"
-    "    : realmClone(Object.getPrototypeOf(realWin))); } catch (e) {}"
+    "  try { Object.setPrototypeOf(G, G.Window.prototype); } catch (e) {}"
     "  tagAs(loc, 'Location');"
     "  tagAs(hist, 'History');"
-    "  if ((crossOrigin || nativeRealm) && iframeDoc) {"
+    "  if (iframeDoc) {"
     "    try { Object.defineProperty(iframeDoc, 'location', { configurable: true, enumerable: true,"
     "      get: function(){ return loc; }, set: function(v){ loc.href = v; } }); } catch (e) {}"
     "    try { Object.defineProperty(iframeDoc, 'defaultView', { configurable: true, enumerable: true,"
     "      writable: true, value: G }); } catch (e) {}"
-    "    if (!nativeRealm) try { Object.defineProperty(iframeDoc, 'adoptedStyleSheets', { configurable: true, enumerable: true,"
-    "      writable: true, value: realmClone(iframeDoc.adoptedStyleSheets || []) }); } catch (e) {}"
     "  }"
     "  return { location: loc, history: hist };"
     "})";
-
-static JSValue
-ns_iframe_platform_names(JSContext *fctx, ns_js *js)
-{
-    JSContext *main_ctx = js->main_realm_ctx ? js->main_realm_ctx : js->ctx;
-    if (!js->platform_globals) {
-        JSContext *saved = js->ctx;
-        js->ctx = main_ctx;
-        js->platform_globals = ns_js_snapshot_globals(js);
-        js->ctx = saved;
-    }
-    JSValue originals = ns_js_platform_functions(main_ctx);
-    JSValue names = JS_NewObjectProto(fctx, JS_NULL);
-    GHashTableIter it;
-    gpointer k;
-    g_hash_table_iter_init(&it, js->platform_globals);
-    while (g_hash_table_iter_next(&it, &k, NULL)) {
-        JSValue fn = JS_IsObject(originals)
-            ? JS_GetPropertyStr(main_ctx, originals, (const char *)k)
-            : JS_UNDEFINED;
-        if (JS_IsFunction(main_ctx, fn)) {
-            JS_SetPropertyStr(fctx, names, (const char *)k, fn);
-        } else {
-            JS_FreeValue(main_ctx, fn);
-            JS_SetPropertyStr(fctx, names, (const char *)k, JS_TRUE);
-        }
-    }
-    JS_FreeValue(main_ctx, originals);
-    return names;
-}
 
 typedef struct {
     JSContext *src;
     JSContext *dst;
     GHashTable *memo;
     GHashTable *owned;
-    gboolean native;
 } ns_realm_cloner;
 
 static const char *const ns_realm_intrinsic_names[] = {
@@ -57531,30 +57406,6 @@ ns_realm_cloner_seed(ns_realm_cloner *rc, JSContext *src)
     JS_FreeValue(dst, dst_global);
 }
 
-static ns_realm_cloner *
-ns_realm_cloner_new(JSContext *src, JSContext *main_ctx, JSContext *dst)
-{
-    ns_realm_cloner *rc = g_new0(ns_realm_cloner, 1);
-    rc->src = src;
-    rc->dst = dst;
-    rc->memo = g_hash_table_new(g_direct_hash, g_direct_equal);
-    ns_realm_cloner_seed(rc, src);
-    if (main_ctx && main_ctx != src) ns_realm_cloner_seed(rc, main_ctx);
-    if (getenv("NS_DBG_REALM")) {
-        JSValue g = JS_GetGlobalObject(src);
-        JSValue o = JS_GetPropertyStr(src, g, "Object");
-        JSValue op = JS_GetPropertyStr(src, o, "prototype");
-        JSValue e = JS_GetPropertyStr(src, g, "Error");
-        JSValue ep = JS_GetPropertyStr(src, e, "prototype");
-        fprintf(stderr, "NSREALM memo=%u objproto=%d errproto=%d src==main:%d\n",
-                g_hash_table_size(rc->memo),
-                g_hash_table_contains(rc->memo, JS_VALUE_GET_PTR(op)),
-                g_hash_table_contains(rc->memo, JS_VALUE_GET_PTR(ep)), src == main_ctx);
-        JS_FreeValue(src, ep); JS_FreeValue(src, e); JS_FreeValue(src, op); JS_FreeValue(src, o); JS_FreeValue(src, g);
-    }
-    return rc;
-}
-
 static void
 ns_realm_cloner_free(ns_realm_cloner *rc)
 {
@@ -57592,19 +57443,6 @@ ns_realm_cloner_lookup(ns_js *js, JSContext *dst)
 {
     return js && js->realm_cloners && dst
         ? g_hash_table_lookup(js->realm_cloners, dst) : NULL;
-}
-
-static ns_realm_cloner *
-ns_realm_cloner_for(ns_js *js, JSContext *dst)
-{
-    ns_realm_cloner *rc = ns_realm_cloner_lookup(js, dst);
-    if (rc) return rc;
-    if (!js->realm_cloners)
-        js->realm_cloners = g_hash_table_new(g_direct_hash, g_direct_equal);
-    JSContext *main_ctx = js->main_realm_ctx ? js->main_realm_ctx : js->ctx;
-    rc = ns_realm_cloner_new(main_ctx, main_ctx, dst);
-    g_hash_table_insert(js->realm_cloners, dst, rc);
-    return rc;
 }
 
 static JSValue ns_realm_clone(ns_realm_cloner *rc, JSValueConst v, int depth);
@@ -57755,7 +57593,7 @@ ns_realm_adopt_property(ns_realm_cloner *rc, JSValueConst obj, JSAtom atom,
             flags |= JS_PROP_HAS_VALUE | JS_PROP_HAS_WRITABLE |
                      (desc.flags & JS_PROP_WRITABLE);
         }
-        gboolean lost = rc->native &&
+        gboolean lost =
             ((is_function && JS_IsUndefined(value)) ||
              (JS_IsObject(desc.getter) && JS_IsUndefined(getter)) ||
              (JS_IsObject(desc.setter) && JS_IsUndefined(setter)));
@@ -57765,7 +57603,7 @@ ns_realm_adopt_property(ns_realm_cloner *rc, JSValueConst obj, JSAtom atom,
         } else {
             ns_realm_define_cloned(rc, obj, atom, value, getter, setter, flags);
         }
-    } else if (objects && rc->native && !is_accessor && JS_IsObject(desc.value) &&
+    } else if (objects && !is_accessor && JS_IsObject(desc.value) &&
                (desc.flags & JS_PROP_CONFIGURABLE)) {
         int flags = JS_PROP_HAS_CONFIGURABLE | JS_PROP_HAS_ENUMERABLE |
                     JS_PROP_HAS_VALUE | JS_PROP_HAS_WRITABLE |
@@ -57795,124 +57633,6 @@ ns_realm_adopt_in_place(ns_realm_cloner *rc, JSValueConst obj, gboolean objects)
     for (uint32_t i = 0; i < len; i++)
         ns_realm_adopt_property(rc, obj, tab[i].atom, objects);
     JS_FreePropertyEnum(rc->src, tab, len);
-}
-
-static gboolean
-ns_realm_fn_is_interface(ns_realm_cloner *rc, JSValueConst fn)
-{
-    if (!JS_IsConstructor(rc->src, fn)) return FALSE;
-    gboolean iface = FALSE;
-    JSValue name = JS_GetPropertyStr(rc->src, fn, "name");
-    if (JS_IsString(name)) {
-        const char *n = JS_ToCString(rc->src, name);
-        iface = n && g_ascii_isupper((guchar)n[0]);
-        if (n) JS_FreeCString(rc->src, n);
-    }
-    JS_FreeValue(rc->src, name);
-    if (iface) return TRUE;
-    JSValue proto = JS_GetPropertyStr(rc->src, fn, "prototype");
-    if (JS_IsObject(proto)) {
-        JSPropertyEnum *tab = NULL;
-        uint32_t len = 0;
-        if (JS_GetOwnPropertyNames(rc->src, &tab, &len, proto,
-                                   JS_GPN_STRING_MASK | JS_GPN_SYMBOL_MASK) == 0) {
-            iface = len > 1;
-            JS_FreePropertyEnum(rc->src, tab, len);
-        } else {
-            JS_FreeValue(rc->src, JS_GetException(rc->src));
-        }
-    }
-    JS_FreeValue(rc->src, proto);
-    return iface;
-}
-
-static JSValue
-ns_realm_forwarder_for(ns_realm_cloner *rc, JSValueConst v, gboolean ctor)
-{
-    JSValue nv = JS_GetPropertyStr(rc->src, v, "name");
-    const char *name = JS_IsString(nv) ? JS_ToCString(rc->src, nv) : NULL;
-    JSValue lv = JS_GetPropertyStr(rc->src, v, "length");
-    int32_t len = 0;
-    if (JS_IsNumber(lv)) JS_ToInt32(rc->src, &len, lv);
-    JS_FreeValue(rc->src, lv);
-    JSValue out = JS_NewForwarder(rc->dst, v, name ? name : "", len, ctor);
-    if (name) JS_FreeCString(rc->src, name);
-    JS_FreeValue(rc->src, nv);
-    return out;
-}
-
-static gboolean
-ns_realm_ctor_owns_proto(ns_realm_cloner *rc, JSValueConst ctor)
-{
-    JSValue marker = JS_GetPropertyStr(rc->src, ctor, "__ndRealmProto");
-    gboolean owns = JS_ToBool(rc->src, marker) > 0;
-    JS_FreeValue(rc->src, marker);
-    return owns;
-}
-
-static void
-ns_realm_forwarder_property(ns_realm_cloner *rc, JSValueConst v, JSValueConst out,
-                            JSAtom atom, gboolean is_proto, int depth)
-{
-    JSPropertyDescriptor desc;
-    int has = JS_GetOwnProperty(rc->src, &desc, v, atom);
-    if (has <= 0) {
-        if (has < 0) JS_FreeValue(rc->src, JS_GetException(rc->src));
-        return;
-    }
-    int flags = JS_PROP_HAS_CONFIGURABLE | JS_PROP_HAS_ENUMERABLE |
-                (desc.flags & (JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE));
-    JSValue value = JS_UNDEFINED, getter = JS_UNDEFINED, setter = JS_UNDEFINED;
-    if (desc.flags & JS_PROP_GETSET) {
-        getter = ns_realm_clone(rc, desc.getter, depth + 1);
-        setter = ns_realm_clone(rc, desc.setter, depth + 1);
-        flags |= JS_PROP_HAS_GET | JS_PROP_HAS_SET;
-    } else if (is_proto && JS_IsObject(desc.value) &&
-               !ns_realm_ctor_owns_proto(rc, v)) {
-        ns_realm_cloner_put(rc, desc.value, desc.value);
-        value = JS_DupValue(rc->dst, desc.value);
-        flags |= JS_PROP_HAS_VALUE | JS_PROP_HAS_WRITABLE |
-                 (desc.flags & JS_PROP_WRITABLE);
-    } else {
-        value = ns_realm_clone(rc, desc.value, depth + 1);
-        flags |= JS_PROP_HAS_VALUE | JS_PROP_HAS_WRITABLE |
-                 (desc.flags & JS_PROP_WRITABLE);
-    }
-    ns_realm_define_cloned(rc, out, atom, value, getter, setter, flags);
-    ns_realm_free_descriptor(rc, &desc);
-}
-
-static JSValue
-ns_realm_clone_js_function(ns_realm_cloner *rc, JSValueConst v, int depth)
-{
-    gboolean ctor = ns_realm_fn_is_interface(rc, v);
-    JSValue out = ns_realm_forwarder_for(rc, v, ctor);
-    if (JS_IsException(out)) {
-        JS_FreeValue(rc->dst, JS_GetException(rc->dst));
-        return JS_DupValue(rc->dst, v);
-    }
-    ns_realm_cloner_put(rc, v, out);
-    JSPropertyEnum *tab = NULL;
-    uint32_t n = 0;
-    if (JS_GetOwnPropertyNames(rc->src, &tab, &n, v,
-                               JS_GPN_STRING_MASK | JS_GPN_SYMBOL_MASK) < 0) {
-        JS_FreeValue(rc->src, JS_GetException(rc->src));
-        return out;
-    }
-    JSAtom a_name = JS_NewAtom(rc->src, "name");
-    JSAtom a_length = JS_NewAtom(rc->src, "length");
-    JSAtom a_proto = JS_NewAtom(rc->src, "prototype");
-    for (uint32_t i = 0; i < n; i++) {
-        JSAtom atom = tab[i].atom;
-        if (atom == a_name || atom == a_length) continue;
-        if (atom == a_proto && !ctor) continue;
-        ns_realm_forwarder_property(rc, v, out, atom, atom == a_proto, depth);
-    }
-    JS_FreeAtom(rc->src, a_name);
-    JS_FreeAtom(rc->src, a_length);
-    JS_FreeAtom(rc->src, a_proto);
-    JS_FreePropertyEnum(rc->src, tab, n);
-    return out;
 }
 
 static void
@@ -57953,7 +57673,7 @@ ns_realm_is_node_wrapper(JSValueConst v)
 static JSValue
 ns_realm_unmapped(ns_realm_cloner *rc, JSValueConst v)
 {
-    if (!rc->native || ns_realm_is_node_wrapper(v) ||
+    if (ns_realm_is_node_wrapper(v) ||
         g_hash_table_contains(rc->owned, JS_VALUE_GET_PTR(v)))
         return JS_DupValue(rc->dst, v);
     return JS_UNDEFINED;
@@ -57965,7 +57685,7 @@ ns_realm_clone(ns_realm_cloner *rc, JSValueConst v, int depth)
     if (!JS_IsObject(v)) return JS_DupValue(rc->dst, v);
     gpointer hit = g_hash_table_lookup(rc->memo, JS_VALUE_GET_PTR(v));
     if (hit) return JS_DupValue(rc->dst, JS_MKPTR(JS_TAG_OBJECT, hit));
-    if (rc->native && g_hash_table_contains(rc->owned, JS_VALUE_GET_PTR(v)))
+    if (g_hash_table_contains(rc->owned, JS_VALUE_GET_PTR(v)))
         return JS_DupValue(rc->dst, v);
     if (depth > 32) return ns_realm_unmapped(rc, v);
     JSValue out = JS_CloneCFunction(rc->dst, v);
@@ -57974,9 +57694,7 @@ ns_realm_clone(ns_realm_cloner *rc, JSValueConst v, int depth)
         return ns_realm_unmapped(rc, v);
     }
     if (JS_IsUndefined(out)) {
-        if (JS_IsFunction(rc->src, v))
-            return rc->native ? JS_UNDEFINED
-                              : ns_realm_clone_js_function(rc, v, depth);
+        if (JS_IsFunction(rc->src, v)) return JS_UNDEFINED;
         out = ns_realm_new_shell(rc, v);
         if (JS_IsUndefined(out)) return ns_realm_unmapped(rc, v);
     }
@@ -57984,34 +57702,6 @@ ns_realm_clone(ns_realm_cloner *rc, JSValueConst v, int depth)
     ns_realm_clone_prototype(rc, v, out, depth);
     ns_realm_clone_own_properties(rc, v, out, depth);
     return out;
-}
-
-static void
-ns_realm_clone_class_protos(ns_realm_cloner *rc)
-{
-    int count = JS_GetClassCount(JS_GetRuntime(rc->dst));
-    for (int id = 1; id < count; id++) {
-        JSValue dst_proto = JS_GetClassProto(rc->dst, (JSClassID)id);
-        gboolean dst_has = JS_IsObject(dst_proto);
-        JS_FreeValue(rc->dst, dst_proto);
-        if (dst_has) continue;
-        JSValue src_proto = JS_GetClassProto(rc->src, (JSClassID)id);
-        if (JS_IsObject(src_proto))
-            JS_SetClassProto(rc->dst, (JSClassID)id,
-                             ns_realm_clone(rc, src_proto, 0));
-        JS_FreeValue(rc->src, src_proto);
-    }
-}
-
-static JSValue
-ns_realm_clone_fn(JSContext *ctx, JSValueConst this_val, int argc,
-                  JSValueConst *argv)
-{
-    (void)this_val;
-    ns_realm_cloner *rc = ns_realm_cloner_lookup(js_from_ctx(ctx), ctx);
-    if (argc < 1) return JS_UNDEFINED;
-    if (!rc) return JS_DupValue(ctx, argv[0]);
-    return ns_realm_clone(rc, argv[0], 0);
 }
 
 static JSValue
@@ -58049,11 +57739,7 @@ ns_realm_proto_for(ns_js *js, JSContext *realm, JSValueConst proto)
     if (!rc || !JS_IsObject(proto)) return proto;
     gpointer hit = g_hash_table_lookup(rc->memo, JS_VALUE_GET_PTR(proto));
     if (hit) return JS_MKPTR(JS_TAG_OBJECT, hit);
-    if (rc->native) return ns_realm_native_proto_for(rc, proto);
-    JSValue cloned = ns_realm_clone(rc, proto, 0);
-    JS_FreeValue(rc->dst, cloned);
-    hit = g_hash_table_lookup(rc->memo, JS_VALUE_GET_PTR(proto));
-    return hit ? JS_MKPTR(JS_TAG_OBJECT, hit) : proto;
+    return ns_realm_native_proto_for(rc, proto);
 }
 
 
@@ -58156,144 +57842,7 @@ ns_realm_clone_instance(ns_realm_cloner *rc, JSValueConst v, int depth)
     return ns_realm_clone_plain_instance(rc, v, depth);
 }
 
-static const char *const ns_realm_singleton_names[] = {
-    "navigator", "screen", "crypto", "localStorage", "sessionStorage",
-    "caches", "indexedDB", "cookieStore", "trustedTypes", "visualViewport",
-    "scheduler", "navigation", "external", "locationbar", "menubar",
-    "personalbar", "scrollbars", "statusbar", "toolbar", "console",
-    "speechSynthesis", "styleMedia", "customElements",
-};
-
 static void ns_install_pdf_plugins(JSContext *ctx);
-
-static void
-ns_realm_adopt_navigator_value(ns_realm_cloner *rc, JSValueConst mine, JSAtom atom,
-                               JSValueConst values)
-{
-    JSValue v = JS_GetProperty(rc->src, mine, atom);
-    if (JS_IsObject(v)) {
-        JSValue own = ns_realm_clone_instance(rc, v, 0);
-        const char *name = JS_AtomToCString(rc->src, atom);
-        if (name && JS_IsObject(own))
-            JS_SetPropertyStr(rc->dst, values, name, own);
-        else
-            JS_FreeValue(rc->dst, own);
-        if (name) JS_FreeCString(rc->src, name);
-    }
-    JS_FreeValue(rc->src, v);
-}
-
-static void
-ns_realm_adopt_navigator_objects(ns_realm_cloner *rc, JSValueConst brand,
-                                 JSValueConst frame_nav)
-{
-    JSValue get = JS_GetPropertyStr(rc->src, brand, "navigatorObjects");
-    JSValue adopt = JS_GetPropertyStr(rc->src, brand, "adoptNavigatorObjects");
-    JSValue mine = JS_IsFunction(rc->src, get)
-        ? JS_Call(rc->src, get, brand, 0, NULL) : JS_UNDEFINED;
-    JSPropertyEnum *props = NULL;
-    uint32_t n = 0;
-    if (JS_IsObject(mine) && JS_IsFunction(rc->src, adopt) &&
-        JS_GetOwnPropertyNames(rc->src, &props, &n, mine,
-                               JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) == 0) {
-        JSValue values = JS_NewObjectProto(rc->dst, JS_NULL);
-        for (uint32_t i = 0; i < n; i++)
-            ns_realm_adopt_navigator_value(rc, mine, props[i].atom, values);
-        JSValueConst args[2] = { frame_nav, values };
-        JSValue r = JS_Call(rc->src, adopt, brand, 2, args);
-        if (JS_IsException(r)) JS_FreeValue(rc->src, JS_GetException(rc->src));
-        JS_FreeValue(rc->src, r);
-        JS_FreeValue(rc->dst, values);
-        JS_FreePropertyEnum(rc->src, props, n);
-    } else if (JS_IsException(mine)) {
-        JS_FreeValue(rc->src, JS_GetException(rc->src));
-    }
-    JS_FreeValue(rc->src, mine);
-    JS_FreeValue(rc->src, adopt);
-    JS_FreeValue(rc->src, get);
-}
-
-static void
-ns_realm_replace_singleton(ns_realm_cloner *rc, JSValueConst frame_global,
-                           JSAtom atom, const JSPropertyDescriptor *desc)
-{
-    JSValue own = ns_realm_clone_instance(rc, desc->value, 0);
-    int flags = JS_PROP_HAS_VALUE | JS_PROP_HAS_WRITABLE |
-        JS_PROP_HAS_CONFIGURABLE | JS_PROP_HAS_ENUMERABLE |
-        (desc->flags & (JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE |
-                        JS_PROP_ENUMERABLE));
-    if (JS_DefineProperty(rc->dst, frame_global, atom, own,
-                          JS_UNDEFINED, JS_UNDEFINED, flags) < 0)
-        JS_FreeValue(rc->dst, JS_GetException(rc->dst));
-    JS_FreeValue(rc->dst, own);
-}
-
-static void
-ns_realm_install_singleton(ns_realm_cloner *rc, JSValueConst parent_global,
-                           JSValueConst frame_global, const char *name)
-{
-    JSAtom atom = JS_NewAtom(rc->dst, name);
-    JSPropertyDescriptor desc;
-    int has = JS_GetOwnProperty(rc->dst, &desc, frame_global, atom);
-    if (has > 0 && !(desc.flags & JS_PROP_GETSET) &&
-        JS_IsObject(desc.value)) {
-        JSValue parent_v = JS_GetPropertyStr(rc->src, parent_global, name);
-        if (JS_IsObject(parent_v) &&
-            JS_VALUE_GET_PTR(parent_v) == JS_VALUE_GET_PTR(desc.value))
-            ns_realm_replace_singleton(rc, frame_global, atom, &desc);
-        JS_FreeValue(rc->src, parent_v);
-    } else if (has < 0) {
-        JS_FreeValue(rc->dst, JS_GetException(rc->dst));
-    }
-    if (has > 0) {
-        JS_FreeValue(rc->dst, desc.value);
-        JS_FreeValue(rc->dst, desc.getter);
-        JS_FreeValue(rc->dst, desc.setter);
-    }
-    JS_FreeAtom(rc->dst, atom);
-}
-
-static void
-ns_realm_register_navigator(ns_realm_cloner *rc, JSValueConst nav)
-{
-    ns_js *js = js_from_ctx(rc->dst);
-    if (!js || !JS_IsObject(js->navigator_brand) || !JS_IsObject(nav)) return;
-    JSValue add = JS_GetPropertyStr(rc->src, js->navigator_brand, "add");
-    JSValueConst args[1] = { nav };
-    JSValue r = JS_IsFunction(rc->src, add)
-        ? JS_Call(rc->src, add, js->navigator_brand, 1, args) : JS_UNDEFINED;
-    if (JS_IsException(r)) JS_FreeValue(rc->src, JS_GetException(rc->src));
-    JS_FreeValue(rc->src, r);
-    JS_FreeValue(rc->src, add);
-    ns_realm_adopt_navigator_objects(rc, js->navigator_brand, nav);
-}
-
-static void
-ns_realm_client_information(ns_realm_cloner *rc, JSValueConst frame_global,
-                            JSValueConst nav)
-{
-    JSAtom ci = JS_NewAtom(rc->dst, "clientInformation");
-    int has_ci = JS_GetOwnProperty(rc->dst, NULL, frame_global, ci);
-    if (has_ci > 0 && JS_IsObject(nav))
-        JS_DefinePropertyValue(rc->dst, frame_global, ci, JS_DupValue(rc->dst, nav),
-                               JS_PROP_C_W_E);
-    else if (has_ci < 0)
-        JS_FreeValue(rc->dst, JS_GetException(rc->dst));
-    JS_FreeAtom(rc->dst, ci);
-}
-
-static void
-ns_realm_install_singletons(ns_realm_cloner *rc, JSValueConst parent_global,
-                            JSValueConst frame_global)
-{
-    for (gsize i = 0; i < G_N_ELEMENTS(ns_realm_singleton_names); i++)
-        ns_realm_install_singleton(rc, parent_global, frame_global,
-                                   ns_realm_singleton_names[i]);
-    JSValue nav = JS_GetPropertyStr(rc->dst, frame_global, "navigator");
-    ns_realm_register_navigator(rc, nav);
-    ns_realm_client_information(rc, frame_global, nav);
-    JS_FreeValue(rc->dst, nav);
-}
 
 static gboolean
 ns_obj_has_defined_own_prop(JSContext *ctx, JSValueConst obj, const char *name)
@@ -58522,7 +58071,6 @@ ns_realm_cloner_native(ns_js *js, JSContext *dst, ns_realm_state *frame)
     ns_realm_cloner *rc = g_new0(ns_realm_cloner, 1);
     rc->src = main_ctx;
     rc->dst = dst;
-    rc->native = TRUE;
     rc->memo = g_hash_table_new(g_direct_hash, g_direct_equal);
     rc->owned = g_hash_table_new(g_direct_hash, g_direct_equal);
     ns_realm_cloner_seed(rc, main_ctx);
@@ -58617,15 +58165,6 @@ ns_iframe_parent_is_top_window(ns_js *js, const ns_node *iframe)
     return ns_js_node_realm_context(js, iframe->parent) == NULL;
 }
 
-static gboolean
-ns_iframe_parent_realm_is_native(ns_js *js, const ns_node *iframe)
-{
-    JSContext *parent = iframe && iframe->parent
-        ? ns_js_node_realm_context(js, iframe->parent) : NULL;
-    ns_realm_cloner *rc = ns_realm_cloner_lookup(js, parent);
-    return rc && rc->native;
-}
-
 static JSContext *
 ns_iframe_make_realm_context(ns_js *js, ns_node *iframe,
                              JSValueConst iframe_doc,
@@ -58641,9 +58180,7 @@ ns_iframe_make_realm_context(ns_js *js, ns_node *iframe,
     g_autofree char *doc_url_copy = g_strdup(doc_url);
     initial_url = initial_url_copy;
     doc_url = doc_url_copy;
-    gboolean native = (sandbox & NS_FRAME_CROSS_ORIGIN) != 0 ||
-                      ns_iframe_parent_realm_is_native(js, iframe);
-    JSContext *fctx = native ? NULL : reuse;
+    JSContext *fctx = reuse;
     if (!fctx) {
         fctx = JS_NewContext(js->rt);
         if (!fctx) return NULL;
@@ -58669,22 +58206,17 @@ ns_iframe_make_realm_context(ns_js *js, ns_node *iframe,
     ns_realm_record_origin(js, fctx, iframe);
     ns_js_record_realm_identity(js, fctx, iframe, initial_url, sandbox);
     ns_js_adopt_frame_clock(js, iframe, fctx);
+    JSHostScope host_scope = JS_EnterHostScope(fctx);
     ns_realm_scope native_scope;
     native_scope.active = FALSE;
-    if (native && iframe)
+    if (iframe)
         ns_js_frame_scope_enter(js, fctx, iframe, &native_scope);
-    ns_realm_cloner *cloner;
-    if (native) {
-        cloner = ns_iframe_build_native_globals(js, fctx);
-        ns_realm_adopt_in_place(cloner, iframe_doc, TRUE);
-        ns_node *frame_doc = JS_IsObject(iframe_doc)
-            ? (ns_node *)ns_unwrap_element(iframe_doc) : NULL;
-        if (frame_doc) ns_realm_reproto_wrappers(js, fctx, frame_doc);
-    } else {
-        cloner = ns_realm_cloner_for(js, fctx);
-        ns_realm_clone_class_protos(cloner);
-        ns_realm_adopt_in_place(cloner, iframe_doc, TRUE);
-    }
+    ns_realm_cloner *cloner = reuse ? ns_realm_cloner_lookup(js, fctx) : NULL;
+    if (!cloner) cloner = ns_iframe_build_native_globals(js, fctx);
+    ns_realm_adopt_in_place(cloner, iframe_doc, TRUE);
+    ns_node *frame_doc = JS_IsObject(iframe_doc)
+        ? (ns_node *)ns_unwrap_element(iframe_doc) : NULL;
+    if (frame_doc) ns_realm_reproto_wrappers(js, fctx, frame_doc);
 
     JSValue fg = JS_GetGlobalObject(fctx);
     JSContext *parent_ctx = iframe && iframe->parent
@@ -58700,7 +58232,6 @@ ns_iframe_make_realm_context(ns_js *js, ns_node *iframe,
     if (!JS_IsException(maker) && JS_IsFunction(fctx, maker)) {
         JSValue urlv = JS_NewString(fctx, initial_url ? initial_url : "about:blank");
         JSValue sbv = JS_NewInt32(fctx, (int32_t)sandbox);
-        JSValue platform = native ? JS_NULL : ns_iframe_platform_names(fctx, js);
         JSValue frame_el = iframe ? ns_make_node_wrapper(js->ctx, iframe) : JS_NULL;
         const char *frame_name = iframe ? ns_element_get_attr(iframe, "name") : NULL;
         JSValue frame_name_v = JS_NewString(fctx, frame_name ? frame_name : "");
@@ -58711,8 +58242,6 @@ ns_iframe_make_realm_context(ns_js *js, ns_node *iframe,
             ns_window_post_message_data, 2, 0, 1, post_data);
         JSValue docv = doc_url && *doc_url ? JS_NewString(fctx, doc_url)
                                            : JS_UNDEFINED;
-        JSValue realm_clone = JS_NewCFunction(fctx, ns_realm_clone_fn,
-                                              "realmClone", 1);
         JSValue native_fetch = JS_NewCFunction(fctx, ns_js_fetch, "fetch", 1);
         JSValue window_events = JS_NewObjectProto(fctx, JS_NULL);
         JS_SetPropertyStr(fctx, window_events, "add",
@@ -58735,14 +58264,13 @@ ns_iframe_make_realm_context(ns_js *js, ns_node *iframe,
                                             "__nsCrossWindowOp", 3);
         JSValue post_from = JS_NewCFunction(fctx, ns_window_post_message_from,
                                             "__nsPostMessageFrom", 5);
-        JSValueConst args[20] = { fg, parent_global, iframe_doc, urlv, sbv,
-                                  platform, frame_el, frame_name_v,
+        JSValueConst args[17] = { fg, parent_global, iframe_doc, urlv, sbv,
+                                  frame_el, frame_name_v,
                                   child_frame_of, post_message, docv,
-                                  realm_clone, window_events, native_fetch,
-                                  frame_storage, JS_NewBool(fctx, native),
+                                  window_events, native_fetch, frame_storage,
                                   frame_navigate, same_origin_window,
                                   window_op, post_from };
-        JSValue res = JS_Call(fctx, maker, JS_UNDEFINED, 20, args);
+        JSValue res = JS_Call(fctx, maker, JS_UNDEFINED, 17, args);
         JS_FreeValue(fctx, post_from);
         JS_FreeValue(fctx, window_op);
         JS_FreeValue(fctx, same_origin_window);
@@ -58750,13 +58278,11 @@ ns_iframe_make_realm_context(ns_js *js, ns_node *iframe,
         JS_FreeValue(fctx, frame_storage);
         JS_FreeValue(fctx, native_fetch);
         JS_FreeValue(fctx, window_events);
-        JS_FreeValue(fctx, realm_clone);
         JS_FreeValue(fctx, docv);
         JS_FreeValue(fctx, frame_name_v);
         JS_FreeValue(fctx, post_message);
         JS_FreeValue(fctx, child_frame_of);
         JS_FreeValue(js->ctx, frame_el);
-        JS_FreeValue(fctx, platform);
         if (!JS_IsException(res) && JS_IsObject(res)) {
             *out_location = JS_GetPropertyStr(fctx, res, "location");
             *out_history  = JS_GetPropertyStr(fctx, res, "history");
@@ -58771,21 +58297,8 @@ ns_iframe_make_realm_context(ns_js *js, ns_node *iframe,
     }
     JS_FreeValue(fctx, maker);
 
-    if (ok && native) {
-        ns_iframe_run_native_scripts(js, fctx);
-    } else if (ok) {
-        ns_realm_install_singletons(cloner, parent_global, fg);
-        ns_install_pdf_plugins(fctx);
-        ns_js_adopt_frame_window_events(js, fctx, fg);
-        ns_js_link_interface_ctors(fctx);
-        ns_js_lock_global_prototypes(fctx);
-        ns_js_brand_node_interfaces(fctx, ns_element_class_id, ns_attr_class_id);
-        ns_realm_protos_seed(js, fctx, cloner->src);
-        ns_realm_protos_capture(fctx);
-        ns_usp_install_interface(fctx);
-        ns_url_install_interface(fctx);
-    }
     if (ok) {
+        ns_iframe_run_native_scripts(js, fctx);
         JSValue parent_performance =
             JS_GetPropertyStr(fctx, parent_global, "performance");
         gboolean include_memory = JS_IsObject(parent_performance) &&
@@ -58797,6 +58310,7 @@ ns_iframe_make_realm_context(ns_js *js, ns_node *iframe,
     }
     JS_FreeValue(fctx, parent_global);
     if (native_scope.active) ns_js_realm_scope_leave(js, &native_scope);
+    JS_LeaveHostScope(fctx, host_scope);
 
     if (!ok) {
         JS_FreeValue(fctx, fg);
@@ -66504,6 +66018,7 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
     ns_bind_fn(ctx, global, "matchMedia",            ns_window_matchMedia,             1);
     ns_bind_fn(ctx, global, "__ndMediaListSerialize", ns_window_nd_media_serialize,    1);
     ns_bind_fn(ctx, global, "__ndAdoptCss",          ns_window_nd_adopt_css,           2);
+    ns_bind_fn(ctx, global, "__ndRangeRegistry",     ns_js_range_registry,             1);
     ns_bind_fn(ctx, global, "__ndAdoptStyleElement", ns_window_nd_adopt_style_element, 1);
     ns_bind_fn(ctx, global, "getComputedStyle",      ns_window_getComputedStyle,       1);
     ns_bind_fn(ctx, global, "__ndComputedValue",     ns_window_computed_value,         2);
@@ -69300,18 +68815,23 @@ ns_js_set_doc_ready_state(ns_js *js, const ns_node *doc, int state)
                         GINT_TO_POINTER(state));
 }
 
+static int
+ns_js_doc_ready_state(const ns_js *js, const ns_node *doc)
+{
+    gpointer state = NULL;
+    if (doc && js->doc_ready_states &&
+        g_hash_table_lookup_extended(js->doc_ready_states, doc, NULL, &state))
+        return GPOINTER_TO_INT(state);
+    return js->ready_state;
+}
+
 static JSValue
 ns_document_get_readyState(JSContext *ctx, JSValueConst this_val)
 {
     ns_js *js = js_from_ctx(ctx);
     if (!js) return JS_NewString(ctx, "loading");
     static const char *names[] = { "loading", "interactive", "complete" };
-    int idx = js->ready_state;
-    const ns_node *doc = ns_unwrap_element(this_val);
-    gpointer state = NULL;
-    if (doc && js->doc_ready_states &&
-        g_hash_table_lookup_extended(js->doc_ready_states, doc, NULL, &state))
-        idx = GPOINTER_TO_INT(state);
+    int idx = ns_js_doc_ready_state(js, ns_unwrap_element(this_val));
     if (idx < 0 || idx > 2) idx = 0;
     return JS_NewString(ctx, names[idx]);
 }
@@ -69645,7 +69165,8 @@ ns_document_open(JSContext *ctx, JSValueConst this_val,
                                       "element construction");
     if (argc >= 3)
         return ns_window_open_method(ctx, this_val, argc, argv);
-    if (js && js->current_script && js->ready_state < 2)
+    if (js && js->current_script &&
+        ns_js_doc_ready_state(js, js->current_doc) < 2)
         return JS_DupValue(ctx, this_val);
     if (js) ns_document_open_impl(js);
     return JS_DupValue(ctx, this_val);
@@ -69773,7 +69294,7 @@ ns_document_write_common(JSContext *ctx, int argc, JSValueConst *argv,
     ns_node *script = ns_document_write_script(js);
     if (!script && js->ignore_destructive_writes > 0)
         return JS_UNDEFINED;
-    if (!script && js->ready_state >= 2 &&
+    if (!script && ns_js_doc_ready_state(js, js->current_doc) >= 1 &&
         !js->document_write_parser_open)
         ns_document_open_impl(js);
     if (js->document_write_buffer &&
@@ -71721,6 +71242,7 @@ ns_js_free(ns_js *js)
         }
         js->dom_protos_set = 0;
     }
+    g_clear_pointer(&js->range_registries, g_hash_table_destroy);
     if (js->mutation_observers) {
         for (guint i = 0; i < js->mutation_observers->len; i++) {
             ns_mut_observer *o = g_ptr_array_index(js->mutation_observers, i);
@@ -71757,7 +71279,6 @@ ns_js_free(ns_js *js)
         g_hash_table_destroy(js->ce_registry);
         js->ce_registry = NULL;
     }
-    g_clear_pointer(&js->platform_globals, g_hash_table_destroy);
     if (js->ce_pending) {
         g_hash_table_destroy(js->ce_pending);
         js->ce_pending = NULL;
@@ -76009,8 +75530,6 @@ ns_js_realm_may_retire(ns_js *js, JSContext *realm)
         return FALSE;
     if (js->pinned_realms && g_hash_table_contains(js->pinned_realms, realm))
         return FALSE;
-    ns_realm_cloner *rc = ns_realm_cloner_lookup(js, realm);
-    if (rc && rc->native) return FALSE;
     gboolean owned = FALSE;
     for (guint i = 0; !owned && i < js->frame_ctxs->len; i++)
         owned = g_ptr_array_index(js->frame_ctxs, i) == realm;
@@ -77718,8 +77237,6 @@ ns_js_run_scripts_in_doc(ns_js *js, ns_node *doc, const char *base_url_borrowed)
         &js->navigation_timing.dom_loading_ms, "domLoading");
     gint64 t0 = g_get_monotonic_time();
     ns_js_install_document(js, doc, base_url);
-    if (js->platform_globals) g_hash_table_destroy(js->platform_globals);
-    js->platform_globals = ns_js_snapshot_globals(js);
     ns_js_capture_platform_functions(js->ctx);
     if (js->early_inject_src && *js->early_inject_src) {
         char *r = ns_js_eval_source(js, js->early_inject_src, "early-inject");

@@ -217,6 +217,7 @@ struct ns_js {
     const ns_node *hover_node;
     ns_node      *raf_frame_ctx;
     JSValue       fonts_set;
+    GHashTable   *range_registries;
     GHashTable   *style_table;
     const struct ns_box *layout_root;
     GHashTable   *box_lookup_cache;
@@ -394,7 +395,6 @@ struct ns_js {
     GHashTable   *ce_registry;
     const ns_node *ce_main_doc;
     GHashTable   *ce_pending;
-    GHashTable   *platform_globals;
     GHashTable   *ce_under_construction;
     ns_node      *ce_upgrading;
     void         *ce_upgrading_wrapper;

@@ -369,6 +369,8 @@ struct JSRuntime {
     BOOL in_out_of_memory : 8;
 
     struct JSStackFrame *current_stack_frame;
+    struct JSStackFrame *host_scope_frame;
+    BOOL host_scope;
 
     JSInterruptHandler *interrupt_handler;
     void *interrupt_opaque;
@@ -67612,10 +67614,12 @@ int JS_RepointArrayBuffer(JSContext *ctx, JSValueConst obj, uint8_t *data,
    outside any script, by one of the embedder's C functions, or by engine
    code compiled from hidden source. Page scripts and the built-ins they
    call are not. */
-static BOOL js_frames_are_host(JSStackFrame *sf)
+static BOOL js_frames_are_host(JSRuntime *rt, JSStackFrame *sf)
 {
     for (; sf; sf = sf->prev_frame) {
         JSObject *f;
+        if (rt->host_scope && sf == rt->host_scope_frame)
+            return TRUE;
         if (JS_VALUE_GET_TAG(sf->cur_func) != JS_TAG_OBJECT)
             continue;
         f = JS_VALUE_GET_OBJ(sf->cur_func);
@@ -67627,9 +67631,30 @@ static BOOL js_frames_are_host(JSStackFrame *sf)
     return TRUE;
 }
 
+/* Makes every frame now on the stack count as the embedder's for
+   JS_IsHostAccess until JS_LeaveHostScope, so code the embedder runs under
+   a page script (building a realm, say) reaches engine-private names.
+   Frames pushed inside the scope are judged as usual. */
+JSHostScope JS_EnterHostScope(JSContext *ctx)
+{
+    JSRuntime *rt = ctx->rt;
+    JSHostScope saved = { rt->host_scope_frame, rt->host_scope };
+    if (rt->current_stack_frame) {
+        rt->host_scope_frame = rt->current_stack_frame;
+        rt->host_scope = TRUE;
+    }
+    return saved;
+}
+
+void JS_LeaveHostScope(JSContext *ctx, JSHostScope saved)
+{
+    ctx->rt->host_scope_frame = saved.frame;
+    ctx->rt->host_scope = saved.active;
+}
+
 bool JS_IsHostAccess(JSContext *ctx)
 {
-    return js_frames_are_host(ctx->rt->current_stack_frame);
+    return js_frames_are_host(ctx->rt, ctx->rt->current_stack_frame);
 }
 
 /* Whether the C function now running was called by the embedder rather
@@ -67637,7 +67662,7 @@ bool JS_IsHostAccess(JSContext *ctx)
 bool JS_IsHostCaller(JSContext *ctx)
 {
     JSStackFrame *sf = ctx->rt->current_stack_frame;
-    return js_frames_are_host(sf ? sf->prev_frame : NULL);
+    return js_frames_are_host(ctx->rt, sf ? sf->prev_frame : NULL);
 }
 
 /* Whether a page script runs anywhere on the stack, however deep under the

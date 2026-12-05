@@ -11877,11 +11877,18 @@
             return offset;
         }
 
-        var liveRanges = [];
         var canTrack = typeof WeakRef === 'function';
+        var OwnWeakRef = canTrack ? WeakRef : null;
+        var weakDeref = canTrack ? WeakRef.prototype.deref : null;
+        var arrayPush = Array.prototype.push;
+        var reflectApply = Reflect.apply, reflectConstruct = Reflect.construct;
+        var liveRanges = canTrack && typeof global.__ndRangeRegistry === 'function'
+            ? global.__ndRangeRegistry([]) : null;
+        if (!Array.isArray(liveRanges)) liveRanges = [];
 
         function trackRange(r) {
-            if (canTrack) liveRanges.push(new WeakRef(r));
+            if (canTrack)
+                reflectApply(arrayPush, liveRanges, [reflectConstruct(OwnWeakRef, [r])]);
             return r;
         }
 
@@ -11889,7 +11896,7 @@
             if (!canTrack) return;
             var kept = 0;
             for (var i = 0; i < liveRanges.length; i++) {
-                var r = liveRanges[i].deref();
+                var r = reflectApply(weakDeref, liveRanges[i], []);
                 if (r === undefined) continue;
                 liveRanges[kept++] = liveRanges[i];
                 cb(r);

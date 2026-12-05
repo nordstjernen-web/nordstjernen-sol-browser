@@ -1310,6 +1310,12 @@ void JS_SetCFunctionBrand(JSContext *ctx, JSValueConst func, int brand,
 JSValue JS_GetErrorFrames(JSContext *ctx, JSValueConst val);
 int JS_SetDefaultLocale(JSRuntime *rt, const char *tag);
 const char *JS_GetDefaultLocale(JSRuntime *rt);
+typedef struct JSHostScope {
+    struct JSStackFrame *frame;
+    int active;
+} JSHostScope;
+JSHostScope JS_EnterHostScope(JSContext *ctx);
+void JS_LeaveHostScope(JSContext *ctx, JSHostScope saved);
 bool JS_IsHostAccess(JSContext *ctx);
 bool JS_IsHostCaller(JSContext *ctx);
 bool JS_IsPageCodeOnStack(JSContext *ctx);
