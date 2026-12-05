@@ -216,6 +216,7 @@ void     ns_js_clear_transform_patched(ns_js *js);
 guint64 ns_js_mutation_serial(const ns_js *js);
 
 char  *ns_js_eval_source(ns_js *js, const char *src, const char *origin);
+void   ns_js_extension_action(ns_js *js, const char *ext_id);
 char  *ns_js_remote_call(ns_js *js, const char *request);
 char  *ns_js_webdriver_call(ns_js *js, const char *request);
 

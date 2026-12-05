@@ -205,6 +205,7 @@ struct ns_js {
     const ns_node *hover_node;
     ns_node      *raf_frame_ctx;
     JSValue       pristine_promise;
+    JSValue       ext_state;
     JSValue       fonts_set;
     GHashTable   *style_table;
     const struct ns_box *layout_root;

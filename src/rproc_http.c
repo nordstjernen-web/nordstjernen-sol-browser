@@ -1880,6 +1880,12 @@ ns_rproc_http_eval(ns_rproc_http *r, const char *src)
 }
 
 char *
+ns_rproc_http_extension_action(ns_rproc_http *r, const char *ext_id)
+{
+    return text_request(r, "/ext-action", "id", ext_id);
+}
+
+char *
 ns_rproc_http_remote_call(ns_rproc_http *r, const char *call)
 {
     return text_request(r, "/remote-call", "request", call);

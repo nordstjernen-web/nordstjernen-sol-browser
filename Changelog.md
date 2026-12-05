@@ -8,6 +8,23 @@ Changelog:
   `IndexedDB`), 1,654,006 of 2,170,906 subtests (76.2 %). It compares file
   by file with the last run and lists 39 regressions confirmed by a rerun,
   among them one new crash and one new hang.
+* Extensions: a background host. `background.service_worker` /
+  `background.scripts` run in a worker beside each page, with
+  `runtime.sendMessage`, `storage` (`local`, `sync`, `session`,
+  `onChanged`), `declarativeNetRequest` dynamic, session and
+  enable/disable-ruleset calls, `scripting` (registered content scripts in
+  the isolated or main world, `executeScript`, `insertCSS`), `tabs`,
+  `alarms` and `i18n` (`data/js/ext-api.js`, `src/ext_store.c`). Extension
+  files are served from a private per-extension origin that web pages
+  cannot read. With it uBlock Origin Lite's cosmetic filtering, scriptlets,
+  regional and regex rulesets, per-site modes and dashboard work.
+* Plug-ins: a puzzle-piece toolbar button opens the extension's popup over
+  the page (uBlock Origin Lite's mode slider, zapper and picker), and the
+  Plug-ins settings section has an **Options** button for an extension's
+  options page.
+* Frames: a stylesheet requested by a frame's document now names that
+  document, not the top page, as its initiator for content blocking, and
+  extension content scripts run in frames that contain only module scripts.
 * Plug-ins: the toolbar menu has a **Plug-ins** item that opens a new
   section of the settings page. It lists the installed extensions, turns
   one off or on, removes it, installs a `.xpi`, `.crx` or `.zip` package

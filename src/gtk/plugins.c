@@ -11,6 +11,7 @@
 
 #define PLUGIN_DISABLED_SUFFIX ".disabled"
 #define PLUGIN_NAME_MAX 120
+#define PLUGIN_SESSION_ENV "NS_EXT_SESSION"
 
 typedef struct {
     char *op;
@@ -31,11 +32,43 @@ plugins_staging_dir(void)
                             "plugin-staging", NULL);
 }
 
+static void plugin_remove_tree(const char *path);
+
+static void
+plugins_begin_session(void)
+{
+    static gsize once;
+    if (!g_once_init_enter(&once)) return;
+    g_autofree char *sessions = g_build_filename(
+        g_get_user_cache_dir(), NS_APP_DIR_NAME, "ext-session", NULL);
+    plugin_remove_tree(sessions);
+    g_autofree char *id = g_strdup_printf(
+        "%08x%08x", g_random_int(), g_random_int());
+    g_setenv(PLUGIN_SESSION_ENV, id, TRUE);
+    g_once_init_leave(&once, 1);
+}
+
 void
 ns_plugins_ensure_root(void)
 {
     g_autofree char *root = plugins_root();
     g_mkdir_with_parents(root, 0700);
+    plugins_begin_session();
+}
+
+gboolean
+ns_plugins_any_enabled(void)
+{
+    g_autofree char *root = plugins_root();
+    GDir *d = g_dir_open(root, 0, NULL);
+    if (!d) return FALSE;
+    gboolean found = FALSE;
+    const char *name;
+    while (!found && (name = g_dir_read_name(d)))
+        found = name[0] != '.' &&
+                !g_str_has_suffix(name, PLUGIN_DISABLED_SUFFIX);
+    g_dir_close(d);
+    return found;
 }
 
 static gboolean

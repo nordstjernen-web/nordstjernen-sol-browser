@@ -5,7 +5,9 @@
 
 #include "ext.h"
 #include "ext_archive.h"
+#include "ext_store.h"
 #include "js_cage.h"
+#include "net.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -13,17 +15,45 @@
 #include <glib/gstdio.h>
 #ifdef G_OS_WIN32
 #include <windows.h>
+#else
+#include <unistd.h>
 #endif
 #include <libpsl.h>
 
 #include "config.h"
+#include "ext_api_js.h"
+
+#define NS_EXT_HOST_SUFFIX ".nordstjernen-extension.invalid"
+#define NS_EXT_RETIRE_GRACE_US (60 * G_USEC_PER_SEC)
 
 typedef struct {
     GPtrArray *matches;
     char      *all_js;
     char      *all_css;
     gboolean   at_start;
+    gboolean   all_frames;
 } ns_ext_cs;
+
+typedef struct {
+    char    *id;
+    char    *path;
+    gboolean enabled;
+} ns_ext_static_ruleset;
+
+typedef struct {
+    GPtrArray *matches;
+    GPtrArray *exclude_matches;
+    GPtrArray *js;
+    GPtrArray *css;
+    gboolean   at_start;
+    gboolean   main_world;
+    gboolean   all_frames;
+} ns_ext_registered;
+
+typedef struct {
+    ns_dnr_ruleset *rules;
+    gint64          retired_us;
+} ns_ext_retired;
 
 typedef struct {
     GPtrArray *domains;
@@ -55,19 +85,31 @@ typedef struct {
     GPtrArray      *cosmetic_rules;
     GPtrArray      *cosmetic_controls;
     GHashTable     *resources;
+    char           *host;
+    char           *origin;
+    GPtrArray      *web_accessible;
+    GPtrArray      *background_scripts;
+    gboolean        background_module;
+    GPtrArray      *static_rulesets;
+    GPtrArray      *filter_lists;
+    char           *rules_stamp;
+    char           *rules_digest;
+    GPtrArray      *registered;
+    char           *registered_stamp;
+    char           *popup_page;
+    char           *options_page;
 } ns_ext;
 
-static GMutex g_ext_resource_lock;
+static GMutex     g_ext_resource_lock;
+static GRWLock    g_ext_rules_lock;
+static GMutex     g_ext_rebuild_lock;
+static GMutex     g_ext_retired_lock;
+static GMutex     g_ext_grant_lock;
+
+#define NS_EXT_GRANT_AREA "_session_grant"
+static GPtrArray *g_ext_retired;
 
 static GPtrArray *g_exts;
-
-static gboolean
-ns_ext_area_ok(const char *area)
-{
-    return area && (strcmp(area, "local") == 0 ||
-                    strcmp(area, "sync") == 0 ||
-                    strcmp(area, "managed") == 0);
-}
 
 static gboolean
 ns_ext_wildcard(const char *pat, const char *str)
@@ -182,23 +224,6 @@ ns_ext_lookup(const char *id)
     return NULL;
 }
 
-static char *
-ns_ext_storage_path(const char *id, const char *area)
-{
-    const ns_config *c = ns_config_get();
-    if (c && c->private_mode) return NULL;
-    if (!id || !ns_ext_area_ok(area)) return NULL;
-    g_autofree char *hash =
-        g_compute_checksum_for_string(G_CHECKSUM_SHA256, id, -1);
-    g_autofree char *dir = g_build_filename(g_get_user_data_dir(),
-                                            NS_APP_DIR_NAME,
-                                            "ext-storage", hash, NULL);
-    g_mkdir_with_parents(dir, 0700);
-    g_chmod(dir, 0700);
-    g_autofree char *file = g_strdup_printf("%s.json", area);
-    return g_build_filename(dir, file, NULL);
-}
-
 static JSValue
 ns_ext_js_manifest(JSContext *ctx, JSValueConst this_val,
                    int argc, JSValueConst *argv, int magic,
@@ -210,247 +235,6 @@ ns_ext_js_manifest(JSContext *ctx, JSValueConst this_val,
     JSValue r = JS_NewString(ctx, e && e->manifest_json ? e->manifest_json : "{}");
     JS_FreeCString(ctx, id);
     return r;
-}
-
-static JSValue
-ns_ext_js_base(JSContext *ctx, JSValueConst this_val,
-               int argc, JSValueConst *argv, int magic,
-               JSValueConst *func_data)
-{
-    (void)this_val; (void)argc; (void)argv; (void)magic;
-    const char *id = JS_ToCString(ctx, func_data[0]);
-    ns_ext *e = ns_ext_lookup(id);
-    JSValue r = JS_NewString(ctx, e && e->base_dir ? e->base_dir : "");
-    JS_FreeCString(ctx, id);
-    return r;
-}
-
-static JSValue
-ns_ext_resolved(JSContext *ctx, JSValue value)
-{
-    JSValue funcs[2];
-    JSValue promise = JS_NewPromiseCapability(ctx, funcs);
-    if (JS_IsException(promise)) {
-        JS_FreeValue(ctx, value);
-        return promise;
-    }
-    JSValue r = JS_Call(ctx, funcs[0], JS_UNDEFINED, 1, (JSValueConst *)&value);
-    JS_FreeValue(ctx, r);
-    JS_FreeValue(ctx, value);
-    JS_FreeValue(ctx, funcs[0]);
-    JS_FreeValue(ctx, funcs[1]);
-    return promise;
-}
-
-static JSValue
-ns_ext_storage_load(JSContext *ctx, const char *id, const char *area)
-{
-    g_autofree char *path = ns_ext_storage_path(id, area);
-    char *data = NULL;
-    gsize len = 0;
-    JSValue v = JS_UNDEFINED;
-    if (path && g_file_get_contents(path, &data, &len, NULL)) {
-        v = JS_ParseJSON(ctx, data, len, "<extension-storage>");
-        if (JS_IsException(v)) {
-            JS_FreeValue(ctx, JS_GetException(ctx));
-            v = JS_UNDEFINED;
-        }
-        g_free(data);
-    }
-    if (!JS_IsObject(v) || JS_IsArray(v)) {
-        JS_FreeValue(ctx, v);
-        v = JS_NewObject(ctx);
-    }
-    return v;
-}
-
-static gboolean
-ns_ext_storage_save(JSContext *ctx, const char *id, const char *area,
-                    JSValueConst obj)
-{
-    g_autofree char *path = ns_ext_storage_path(id, area);
-    if (!path) return FALSE;
-    JSValue json_v = JS_JSONStringify(ctx, obj, JS_UNDEFINED, JS_UNDEFINED);
-    if (JS_IsException(json_v)) {
-        JS_FreeValue(ctx, JS_GetException(ctx));
-        return FALSE;
-    }
-    const char *json = JS_IsString(json_v) ? JS_ToCString(ctx, json_v) : NULL;
-    gboolean ok = json && g_file_set_contents_full(path, json, -1,
-                                                   G_FILE_SET_CONTENTS_CONSISTENT |
-                                                   G_FILE_SET_CONTENTS_ONLY_EXISTING,
-                                                   0600, NULL);
-    if (json) JS_FreeCString(ctx, json);
-    JS_FreeValue(ctx, json_v);
-    return ok;
-}
-
-static void
-ns_ext_copy_own(JSContext *ctx, JSValueConst dst, JSValueConst src,
-                JSAtom atom, JSValueConst fallback, gboolean use_fallback)
-{
-    JSPropertyDescriptor desc;
-    int has = JS_GetOwnProperty(ctx, &desc, src, atom);
-    if (has < 0) {
-        JS_FreeValue(ctx, JS_GetException(ctx));
-        return;
-    }
-    if (has > 0) {
-        JS_DefinePropertyValue(ctx, dst, atom, JS_DupValue(ctx, desc.value),
-                               JS_PROP_C_W_E);
-        JS_FreeValue(ctx, desc.value);
-        JS_FreeValue(ctx, desc.getter);
-        JS_FreeValue(ctx, desc.setter);
-    } else if (use_fallback) {
-        JS_DefinePropertyValue(ctx, dst, atom, JS_DupValue(ctx, fallback),
-                               JS_PROP_C_W_E);
-    }
-}
-
-static JSValue
-ns_ext_js_storage_op(JSContext *ctx, JSValueConst this_val,
-                     int argc, JSValueConst *argv, int magic,
-                     JSValueConst *func_data)
-{
-    (void)this_val;
-    const char *id = JS_ToCString(ctx, func_data[0]);
-    const char *area = argc > 0 ? JS_ToCString(ctx, argv[0]) : NULL;
-    JSValueConst arg = argc > 1 ? argv[1] : JS_UNDEFINED;
-    JSValue stored = ns_ext_storage_load(ctx, id, area);
-    JSValue result = JS_UNDEFINED;
-    if (magic == 0) {
-        if (JS_IsUndefined(arg) || JS_IsNull(arg)) {
-            result = JS_DupValue(ctx, stored);
-        } else {
-            result = JS_NewObject(ctx);
-            if (JS_IsString(arg)) {
-                JSAtom atom = JS_ValueToAtom(ctx, arg);
-                ns_ext_copy_own(ctx, result, stored, atom, JS_UNDEFINED, FALSE);
-                JS_FreeAtom(ctx, atom);
-            } else if (JS_IsObject(arg)) {
-                gboolean is_array = JS_IsArray(arg);
-                JSPropertyEnum *tab = NULL;
-                uint32_t n = 0;
-                if (JS_GetOwnPropertyNames(ctx, &tab, &n, arg,
-                                           JS_GPN_STRING_MASK |
-                                           JS_GPN_ENUM_ONLY) == 0) {
-                    for (uint32_t i = 0; i < n; i++) {
-                        JSValue key_or_default =
-                            JS_GetProperty(ctx, arg, tab[i].atom);
-                        if (is_array) {
-                            JSAtom k = JS_ValueToAtom(ctx, key_or_default);
-                            ns_ext_copy_own(ctx, result, stored, k,
-                                            JS_UNDEFINED, FALSE);
-                            JS_FreeAtom(ctx, k);
-                        } else {
-                            ns_ext_copy_own(ctx, result, stored, tab[i].atom,
-                                            key_or_default, TRUE);
-                        }
-                        JS_FreeValue(ctx, key_or_default);
-                    }
-                    JS_FreePropertyEnum(ctx, tab, n);
-                }
-            }
-        }
-    } else {
-        if (magic == 1 && JS_IsObject(arg)) {
-            JSPropertyEnum *tab = NULL;
-            uint32_t n = 0;
-            if (JS_GetOwnPropertyNames(ctx, &tab, &n, arg,
-                                       JS_GPN_STRING_MASK |
-                                       JS_GPN_ENUM_ONLY) == 0) {
-                for (uint32_t i = 0; i < n; i++)
-                    JS_DefinePropertyValue(ctx, stored, tab[i].atom,
-                        JS_GetProperty(ctx, arg, tab[i].atom), JS_PROP_C_W_E);
-                JS_FreePropertyEnum(ctx, tab, n);
-            }
-        } else if (magic == 2) {
-            JSValue list = JS_IsArray(arg) ? JS_DupValue(ctx, arg)
-                                           : JS_NewArray(ctx);
-            if (!JS_IsArray(arg))
-                JS_DefinePropertyValueUint32(ctx, list, 0, JS_DupValue(ctx, arg),
-                                             JS_PROP_C_W_E);
-            uint32_t n = 0;
-            JSValue len_v = JS_GetPropertyStr(ctx, list, "length");
-            JS_ToUint32(ctx, &n, len_v);
-            JS_FreeValue(ctx, len_v);
-            for (uint32_t i = 0; i < n && i < 100000; i++) {
-                JSValue k = JS_GetPropertyUint32(ctx, list, i);
-                JSAtom atom = JS_ValueToAtom(ctx, k);
-                JS_DeleteProperty(ctx, stored, atom, 0);
-                JS_FreeAtom(ctx, atom);
-                JS_FreeValue(ctx, k);
-            }
-            JS_FreeValue(ctx, list);
-        } else if (magic == 3) {
-            JS_FreeValue(ctx, stored);
-            stored = JS_NewObject(ctx);
-        }
-        ns_ext_storage_save(ctx, id, area, stored);
-    }
-    if (JS_HasException(ctx)) JS_FreeValue(ctx, JS_GetException(ctx));
-    JS_FreeValue(ctx, stored);
-    if (id) JS_FreeCString(ctx, id);
-    if (area) JS_FreeCString(ctx, area);
-    return ns_ext_resolved(ctx, result);
-}
-
-static JSValue
-ns_ext_js_sread(JSContext *ctx, JSValueConst this_val,
-                int argc, JSValueConst *argv, int magic,
-                JSValueConst *func_data)
-{
-    (void)this_val; (void)magic;
-    if (argc < 1) return JS_NewObject(ctx);
-    const char *id = JS_ToCString(ctx, func_data[0]);
-    const char *area = JS_ToCString(ctx, argv[0]);
-    char *out = NULL;
-    gsize out_len = 0;
-    g_autofree char *path = ns_ext_storage_path(id, area);
-    if (path) {
-        char *data = NULL;
-        if (g_file_get_contents(path, &data, &out_len, NULL)) out = data;
-    }
-    JSValue r = out ? JS_ParseJSON(ctx, out, out_len, "<extension-storage>")
-                    : JS_NewObject(ctx);
-    if (JS_IsException(r)) {
-        JS_FreeValue(ctx, JS_GetException(ctx));
-        r = JS_NewObject(ctx);
-    }
-    g_free(out);
-    JS_FreeCString(ctx, id);
-    JS_FreeCString(ctx, area);
-    return r;
-}
-
-static JSValue
-ns_ext_js_swrite(JSContext *ctx, JSValueConst this_val,
-                 int argc, JSValueConst *argv, int magic,
-                 JSValueConst *func_data)
-{
-    (void)this_val; (void)magic;
-    if (argc < 2) return JS_FALSE;
-    const char *id = JS_ToCString(ctx, func_data[0]);
-    const char *area = JS_ToCString(ctx, argv[0]);
-    JSValue json_v = JS_JSONStringify(ctx, argv[1], JS_UNDEFINED, JS_UNDEFINED);
-    if (JS_IsException(json_v)) {
-        JS_FreeValue(ctx, JS_GetException(ctx));
-        json_v = JS_UNDEFINED;
-    }
-    const char *json = JS_IsString(json_v) ? JS_ToCString(ctx, json_v) : NULL;
-    JS_FreeValue(ctx, json_v);
-    gboolean ok = FALSE;
-    g_autofree char *path = ns_ext_storage_path(id, area);
-    if (path && json && g_file_set_contents_full(path, json, -1,
-                                                 G_FILE_SET_CONTENTS_CONSISTENT |
-                                                 G_FILE_SET_CONTENTS_ONLY_EXISTING, 0600, NULL)) {
-        g_chmod(path, 0600);
-        ok = TRUE;
-    }
-    JS_FreeCString(ctx, id);
-    JS_FreeCString(ctx, area);
-    JS_FreeCString(ctx, json);
-    return JS_NewBool(ctx, ok);
 }
 
 static JSValue
@@ -482,41 +266,6 @@ ns_ext_js_uilang(JSContext *ctx, JSValueConst this_val,
     g_string_free(out, TRUE);
     return r;
 }
-
-static const char ns_ext_shim_prelude[] =
-";(function(N){"
-"var PL=N.p,UL=N.l,OK=Object.keys,AI=Array.isArray,P=Promise;"
-"function each(l,f){for(var i=0;i<l.length;i++)f(l[i]);}"
-"function area(X,name){"
-"var g=X.sg,s=X.ss,d=X.sd,c=X.sc;"
-"return {get:function(keys){return g(name,keys);},"
-"set:function(items){return s(name,items);},"
-"remove:function(keys){return d(name,keys);},"
-"clear:function(){return c(name);}};}"
-"function make_api(X){"
-"var id=X.id,man=null;"
-"function getManifest(){if(man===null){try{man=JSON.parse(X.m());}catch(e){man={};}}return man;}"
-"function getURL(p){var b=X.b();p=String(p==null?'':p);"
-"if(p.charAt(0)==='/')p=p.slice(1);return b?('file://'+b+'/'+p):p;}"
-"var listeners=[];"
-"var runtime={id:id,lastError:null,getManifest:getManifest,getURL:getURL,"
-"getPlatformInfo:function(){return Promise.resolve({os:PL(),arch:'x86-64'});},"
-"sendMessage:function(){var msg=arguments.length>1?arguments[1]:arguments[0];"
-"return new Promise(function(res){var s={id:id},rep;"
-"for(var i=0;i<listeners.length;i++){try{var r=listeners[i](msg,s,function(x){rep=x;});"
-"if(r&&typeof r.then==='function'){r.then(res);return;}}catch(e){}}"
-"res(rep);});},"
-"onMessage:{addListener:function(f){if(typeof f==='function')listeners.push(f);},"
-"removeListener:function(f){var i=listeners.indexOf(f);if(i>=0)listeners.splice(i,1);},"
-"hasListener:function(f){return listeners.indexOf(f)>=0;}}};"
-"var i18n={getMessage:function(k){return k==null?'':String(k);},"
-"getUILanguage:function(){return UL();},"
-"getAcceptLanguages:function(){return Promise.resolve([UL()]);}};"
-"return {runtime:runtime,i18n:i18n,extension:{getURL:getURL},"
-"storage:{local:area(X,'local'),sync:area(X,'sync'),managed:area(X,'managed')}};"
-"}\n";
-
-static const char ns_ext_shim_epilogue[] = "})\n";
 
 static char *
 ns_ext_js_string(JSContext *ctx, JSValueConst obj, const char *key)
@@ -709,6 +458,9 @@ ns_ext_parse_content_scripts(ns_ext *e, JSContext *ctx, JSValueConst manifest)
                 g_autofree char *run_at =
                     ns_ext_js_string(ctx, entry, "run_at");
                 cs->at_start = run_at && strcmp(run_at, "document_start") == 0;
+                JSValue frames = JS_GetPropertyStr(ctx, entry, "all_frames");
+                cs->all_frames = JS_ToBool(ctx, frames) > 0;
+                JS_FreeValue(ctx, frames);
                 cs->all_js = ns_ext_read_files(e, ctx, entry, "js");
                 cs->all_css = ns_ext_read_files(e, ctx, entry, "css");
                 if (cs->matches->len > 0 && (cs->all_js || cs->all_css))
@@ -723,18 +475,164 @@ ns_ext_parse_content_scripts(ns_ext *e, JSContext *ctx, JSValueConst manifest)
 }
 
 static void
-ns_ext_load_rule_file(ns_ext *e, JSContext *ctx, const char *path)
+ns_ext_add_rules_json(ns_dnr_ruleset *rules, JSContext *ctx, const char *json,
+                      gsize len, const char *name)
 {
-    gsize len = 0;
-    g_autofree char *raw = ns_ext_read_text(e, path, &len);
-    if (!raw) return;
-    JSValue arr = JS_ParseJSON(ctx, raw, len, path);
+    if (!json) return;
+    JSValue arr = JS_ParseJSON(ctx, json, len, name);
     if (JS_IsException(arr)) {
         JS_FreeValue(ctx, JS_GetException(ctx));
         return;
     }
-    ns_dnr_ruleset_add_json(e->rules, ctx, arr);
+    ns_dnr_ruleset_add_json(rules, ctx, arr);
     JS_FreeValue(ctx, arr);
+}
+
+static void
+ns_ext_static_ruleset_free(gpointer p)
+{
+    ns_ext_static_ruleset *rs = p;
+    g_free(rs->id);
+    g_free(rs->path);
+    g_free(rs);
+}
+
+static gboolean
+ns_ext_static_ruleset_on(JSContext *ctx, JSValueConst overrides,
+                         const ns_ext_static_ruleset *rs)
+{
+    gboolean enabled = rs->enabled;
+    if (JS_IsObject(overrides)) {
+        JSValue v = JS_GetPropertyStr(ctx, overrides, rs->id);
+        if (JS_IsBool(v)) enabled = JS_ToBool(ctx, v) > 0;
+        JS_FreeValue(ctx, v);
+    }
+    return enabled;
+}
+
+static JSValue
+ns_ext_parse_state(JSContext *ctx, const char *json)
+{
+    if (!json) return JS_UNDEFINED;
+    JSValue v = JS_ParseJSON(ctx, json, strlen(json), "<extension-state>");
+    if (JS_IsException(v)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return JS_UNDEFINED;
+    }
+    return v;
+}
+
+static char *
+ns_ext_rules_stamp_now(const ns_ext *e)
+{
+    g_autofree char *persistent = ns_ext_store_stamp(e->id, "_dnr");
+    g_autofree char *session = ns_ext_store_stamp(e->id, "_session_dnr");
+    return g_strconcat(persistent, "|", session, NULL);
+}
+
+static void
+ns_ext_retire_rules(ns_dnr_ruleset *old)
+{
+    if (!old) return;
+    gint64 now = g_get_monotonic_time();
+    g_mutex_lock(&g_ext_retired_lock);
+    if (!g_ext_retired) g_ext_retired = g_ptr_array_new();
+    for (guint i = g_ext_retired->len; i > 0; i--) {
+        ns_ext_retired *r = g_ptr_array_index(g_ext_retired, i - 1);
+        if (now - r->retired_us < NS_EXT_RETIRE_GRACE_US) continue;
+        ns_dnr_ruleset_free(r->rules);
+        g_free(r);
+        g_ptr_array_remove_index_fast(g_ext_retired, i - 1);
+    }
+    ns_ext_retired *r = g_new0(ns_ext_retired, 1);
+    r->rules = old;
+    r->retired_us = now;
+    g_ptr_array_add(g_ext_retired, r);
+    g_mutex_unlock(&g_ext_retired_lock);
+}
+
+static void
+ns_ext_rules_rebuild(ns_ext *e, JSContext *ctx)
+{
+    g_mutex_lock(&g_ext_rebuild_lock);
+    char *stamp = ns_ext_rules_stamp_now(e);
+    g_autofree char *enabled = ns_ext_store_get(e->id, "_dnr", "enabled");
+    g_autofree char *dynamic = ns_ext_store_get(e->id, "_dnr", "rules");
+    g_autofree char *session = ns_ext_store_get(e->id, "_session_dnr", "rules");
+    GChecksum *sum = g_checksum_new(G_CHECKSUM_SHA256);
+    const char *parts[] = { enabled, dynamic, session };
+    for (guint i = 0; i < G_N_ELEMENTS(parts); i++) {
+        if (parts[i])
+            g_checksum_update(sum, (const guchar *)parts[i], -1);
+        g_checksum_update(sum, (const guchar *)"\x1f", 1);
+    }
+    char *digest = g_strdup(g_checksum_get_string(sum));
+    g_checksum_free(sum);
+    g_free(e->rules_stamp);
+    e->rules_stamp = stamp;
+    if (e->rules && g_strcmp0(digest, e->rules_digest) == 0) {
+        g_free(digest);
+        g_mutex_unlock(&g_ext_rebuild_lock);
+        return;
+    }
+    g_free(e->rules_digest);
+    e->rules_digest = digest;
+
+    ns_dnr_ruleset *rules = ns_dnr_ruleset_new();
+    JSValue overrides = ns_ext_parse_state(ctx, enabled);
+    for (guint i = 0; i < e->static_rulesets->len; i++) {
+        const ns_ext_static_ruleset *rs =
+            g_ptr_array_index(e->static_rulesets, i);
+        if (!ns_ext_static_ruleset_on(ctx, overrides, rs)) continue;
+        gsize len = 0;
+        g_autofree char *raw = ns_ext_read_text(e, rs->path, &len);
+        ns_ext_add_rules_json(rules, ctx, raw, len, rs->path);
+    }
+    JS_FreeValue(ctx, overrides);
+    if (dynamic)
+        ns_ext_add_rules_json(rules, ctx, dynamic, strlen(dynamic), "dynamic");
+    if (session)
+        ns_ext_add_rules_json(rules, ctx, session, strlen(session), "session");
+    for (guint i = 0; i < e->filter_lists->len; i++) {
+        g_autofree char *text =
+            ns_ext_read_text(e, g_ptr_array_index(e->filter_lists, i), NULL);
+        if (text) ns_dnr_ruleset_add_filter_list(rules, text);
+    }
+    ns_dnr_ruleset_finish(rules);
+
+    g_rw_lock_writer_lock(&g_ext_rules_lock);
+    ns_dnr_ruleset *old = e->rules;
+    e->rules = rules;
+    g_rw_lock_writer_unlock(&g_ext_rules_lock);
+    ns_ext_retire_rules(old);
+    g_mutex_unlock(&g_ext_rebuild_lock);
+}
+
+static gboolean
+ns_ext_rules_stale(ns_ext *e)
+{
+    g_autofree char *stamp = ns_ext_rules_stamp_now(e);
+    g_mutex_lock(&g_ext_rebuild_lock);
+    gboolean stale = g_strcmp0(stamp, e->rules_stamp) != 0;
+    g_mutex_unlock(&g_ext_rebuild_lock);
+    return stale;
+}
+
+static void
+ns_ext_rules_refresh(void)
+{
+    JSRuntime *rt = NULL;
+    JSContext *ctx = NULL;
+    for (guint i = 0; i < g_exts->len; i++) {
+        ns_ext *e = g_ptr_array_index(g_exts, i);
+        if (!ns_ext_rules_stale(e)) continue;
+        if (!rt) rt = ns_js_runtime_new();
+        if (rt && !ctx) ctx = JS_NewContext(rt);
+        if (!ctx) break;
+        ns_ext_rules_rebuild(e, ctx);
+    }
+    if (ctx) JS_FreeContext(ctx);
+    if (rt) ns_js_runtime_free(rt);
 }
 
 static void
@@ -755,9 +653,18 @@ ns_ext_parse_dnr(ns_ext *e, JSContext *ctx, JSValueConst manifest)
                     JSValue ev = JS_GetPropertyStr(ctx, item, "enabled");
                     if (JS_IsBool(ev)) enabled = JS_ToBool(ctx, ev) > 0;
                     JS_FreeValue(ctx, ev);
-                    g_autofree char *path = ns_ext_js_string(ctx, item, "path");
-                    if (enabled && path)
-                        ns_ext_load_rule_file(e, ctx, path);
+                    char *path = ns_ext_js_string(ctx, item, "path");
+                    char *id = ns_ext_js_string(ctx, item, "id");
+                    if (path) {
+                        ns_ext_static_ruleset *rs =
+                            g_new0(ns_ext_static_ruleset, 1);
+                        rs->id = id ? id : g_strdup(path);
+                        rs->path = path;
+                        rs->enabled = enabled;
+                        g_ptr_array_add(e->static_rulesets, rs);
+                    } else {
+                        g_free(id);
+                    }
                 }
                 JS_FreeValue(ctx, item);
             }
@@ -901,7 +808,7 @@ ns_ext_load_filter_list(ns_ext *e, const char *path)
 {
     g_autofree char *text = ns_ext_read_text(e, path, NULL);
     if (!text) return;
-    ns_dnr_ruleset_add_filter_list(e->rules, text);
+    g_ptr_array_add(e->filter_lists, g_strdup(path));
     ns_ext_parse_cosmetics(e, text);
 }
 
@@ -917,6 +824,85 @@ ns_ext_parse_filter_lists(ns_ext *e, JSContext *ctx, JSValueConst manifest)
         g_ptr_array_free(paths, TRUE);
     }
     JS_FreeValue(ctx, arr);
+}
+
+static void
+ns_ext_parse_background(ns_ext *e, JSContext *ctx, JSValueConst manifest)
+{
+    JSValue bg = JS_GetPropertyStr(ctx, manifest, "background");
+    if (JS_IsObject(bg)) {
+        char *worker = ns_ext_js_string(ctx, bg, "service_worker");
+        if (worker) {
+            g_ptr_array_add(e->background_scripts, worker);
+        } else {
+            JSValue scripts = JS_GetPropertyStr(ctx, bg, "scripts");
+            ns_ext_collect_strings(ctx, scripts, e->background_scripts);
+            JS_FreeValue(ctx, scripts);
+        }
+        g_autofree char *type = ns_ext_js_string(ctx, bg, "type");
+        e->background_module = type && strcmp(type, "module") == 0;
+    }
+    JS_FreeValue(ctx, bg);
+}
+
+static char *
+ns_ext_nested_string(JSContext *ctx, JSValueConst manifest, const char *outer,
+                     const char *inner)
+{
+    JSValue obj = JS_GetPropertyStr(ctx, manifest, outer);
+    char *value = JS_IsObject(obj) ? ns_ext_js_string(ctx, obj, inner) : NULL;
+    JS_FreeValue(ctx, obj);
+    return value;
+}
+
+static void
+ns_ext_parse_pages(ns_ext *e, JSContext *ctx, JSValueConst manifest)
+{
+    e->popup_page = ns_ext_nested_string(ctx, manifest, "action",
+                                         "default_popup");
+    if (!e->popup_page)
+        e->popup_page = ns_ext_nested_string(ctx, manifest, "browser_action",
+                                             "default_popup");
+    e->options_page = ns_ext_nested_string(ctx, manifest, "options_ui", "page");
+    if (!e->options_page)
+        e->options_page = ns_ext_js_string(ctx, manifest, "options_page");
+}
+
+static void
+ns_ext_parse_web_accessible(ns_ext *e, JSContext *ctx, JSValueConst manifest)
+{
+    JSValue arr = JS_GetPropertyStr(ctx, manifest, "web_accessible_resources");
+    if (JS_IsObject(arr)) {
+        JSValue lenv = JS_GetPropertyStr(ctx, arr, "length");
+        uint32_t n = 0;
+        JS_ToUint32(ctx, &n, lenv);
+        JS_FreeValue(ctx, lenv);
+        for (uint32_t i = 0; i < n; i++) {
+            JSValue item = JS_GetPropertyUint32(ctx, arr, i);
+            if (JS_IsString(item)) {
+                const char *s = JS_ToCString(ctx, item);
+                if (s) g_ptr_array_add(e->web_accessible, g_strdup(s));
+                JS_FreeCString(ctx, s);
+            } else if (JS_IsObject(item)) {
+                JSValue res = JS_GetPropertyStr(ctx, item, "resources");
+                ns_ext_collect_strings(ctx, res, e->web_accessible);
+                JS_FreeValue(ctx, res);
+            }
+            JS_FreeValue(ctx, item);
+        }
+    }
+    JS_FreeValue(ctx, arr);
+}
+
+static gboolean
+ns_ext_web_accessible(const ns_ext *e, const char *path)
+{
+    for (guint i = 0; i < e->web_accessible->len; i++) {
+        const char *pattern = g_ptr_array_index(e->web_accessible, i);
+        while (*pattern == '/') pattern++;
+        if (ns_ext_wildcard(pattern, path)) return TRUE;
+    }
+    return FALSE;
 }
 
 static char *
@@ -1021,17 +1007,29 @@ ns_ext_load_one(const char *path, JSContext *ctx)
     e->name = ns_ext_localized(e, ctx, obj, "name");
     e->version = ns_ext_js_string(ctx, obj, "version");
     e->id = ns_ext_parse_id(ctx, obj, path);
+    g_autofree char *id_hash =
+        g_compute_checksum_for_string(G_CHECKSUM_SHA256, e->id, -1);
+    id_hash[32] = '\0';
+    e->host = g_strconcat(id_hash, NS_EXT_HOST_SUFFIX, NULL);
+    e->origin = g_strconcat("https://", e->host, NULL);
     e->content_scripts = g_ptr_array_new_with_free_func(ns_ext_cs_free);
-    e->rules = ns_dnr_ruleset_new();
+    e->web_accessible = g_ptr_array_new_with_free_func(g_free);
+    e->background_scripts = g_ptr_array_new_with_free_func(g_free);
+    e->static_rulesets =
+        g_ptr_array_new_with_free_func(ns_ext_static_ruleset_free);
+    e->filter_lists = g_ptr_array_new_with_free_func(g_free);
     e->cosmetic_rules = g_ptr_array_new_with_free_func(ns_cosmetic_rule_free);
     e->cosmetic_controls =
         g_ptr_array_new_with_free_func(ns_cosmetic_control_free);
     e->resources = g_hash_table_new_full(g_str_hash, g_str_equal, g_free,
                                          (GDestroyNotify)g_bytes_unref);
     ns_ext_parse_content_scripts(e, ctx, obj);
+    ns_ext_parse_background(e, ctx, obj);
+    ns_ext_parse_pages(e, ctx, obj);
+    ns_ext_parse_web_accessible(e, ctx, obj);
     ns_ext_parse_dnr(e, ctx, obj);
     ns_ext_parse_filter_lists(e, ctx, obj);
-    ns_dnr_ruleset_finish(e->rules);
+    ns_ext_rules_rebuild(e, ctx);
     JS_FreeValue(ctx, obj);
     g_ptr_array_add(g_exts, e);
 }
@@ -1142,8 +1140,10 @@ ns_ext_get_info(guint index, ns_ext_info *out)
     out->name = e->name;
     out->version = e->version;
     out->content_scripts = e->content_scripts ? e->content_scripts->len : 0;
+    g_rw_lock_reader_lock(&g_ext_rules_lock);
     out->blocking_rules = ns_dnr_ruleset_size(e->rules) +
                           (e->cosmetic_rules ? e->cosmetic_rules->len : 0);
+    g_rw_lock_reader_unlock(&g_ext_rules_lock);
     return TRUE;
 }
 
@@ -1169,110 +1169,6 @@ ns_ext_append_js_string(GString *out, const char *s)
 }
 
 static char *ns_ext_cosmetic_css_for_host(const char *host);
-
-static JSValue
-ns_ext_bridge_new(JSContext *ctx, const ns_ext *e)
-{
-    JSValue id = JS_NewString(ctx, e->id);
-    JSValue bridge = JS_NewObjectProto(ctx, JS_NULL);
-    JS_DefinePropertyValueStr(ctx, bridge, "id", JS_DupValue(ctx, id), 0);
-    JS_DefinePropertyValueStr(ctx, bridge, "m",
-        JS_NewCFunctionData(ctx, ns_ext_js_manifest, 0, 0, 1, &id), 0);
-    JS_DefinePropertyValueStr(ctx, bridge, "b",
-        JS_NewCFunctionData(ctx, ns_ext_js_base, 0, 0, 1, &id), 0);
-    JS_DefinePropertyValueStr(ctx, bridge, "r",
-        JS_NewCFunctionData(ctx, ns_ext_js_sread, 1, 0, 1, &id), 0);
-    JS_DefinePropertyValueStr(ctx, bridge, "w",
-        JS_NewCFunctionData(ctx, ns_ext_js_swrite, 2, 0, 1, &id), 0);
-    static const char *const op_names[] = { "sg", "ss", "sd", "sc" };
-    for (int op = 0; op < 4; op++)
-        JS_DefinePropertyValueStr(ctx, bridge, op_names[op],
-            JS_NewCFunctionData(ctx, ns_ext_js_storage_op, 2, op, 1, &id), 0);
-    JS_FreeValue(ctx, id);
-    return bridge;
-}
-
-char *
-ns_ext_content_scripts_for_url(JSContext *ctx, const char *url,
-                               gboolean at_start, JSValue *bridges)
-{
-    *bridges = JS_UNDEFINED;
-    ns_ext_init();
-    if (!url || !*url || g_exts->len == 0) return NULL;
-    GString *body = g_string_new(NULL);
-    g_autofree gboolean *bridged = g_new0(gboolean, g_exts->len);
-    if (at_start) {
-        g_autofree char *s = NULL, *h = NULL, *pth = NULL;
-        ns_ext_url_split(url, &s, &h, &pth);
-        char *colon = h ? strrchr(h, ':') : NULL;
-        if (colon && !strchr(colon, ']')) *colon = '\0';
-        g_autofree char *cosmetic = ns_ext_cosmetic_css_for_host(h);
-        if (cosmetic) {
-            g_string_append(body,
-                ";(function(){try{var __ndch=document.createElement('style');"
-                "__ndch.textContent=");
-            ns_ext_append_js_string(body, cosmetic);
-            g_string_append(body,
-                ";(document.head||document.documentElement||document)"
-                ".appendChild(__ndch);}catch(e){}})();\n");
-        }
-    }
-    for (guint i = 0; i < g_exts->len; i++) {
-        ns_ext *e = g_ptr_array_index(g_exts, i);
-        for (guint j = 0; j < e->content_scripts->len; j++) {
-            ns_ext_cs *cs = g_ptr_array_index(e->content_scripts, j);
-            if (cs->at_start != at_start) continue;
-            gboolean hit = FALSE;
-            for (guint k = 0; k < cs->matches->len && !hit; k++)
-                hit = ns_ext_pattern_match(g_ptr_array_index(cs->matches, k),
-                                           url);
-            if (!hit) continue;
-            g_string_append(body,
-                ";(function(browser){var chrome=browser,"
-                "make_api,area,N,PL,UL;try{\n");
-            if (cs->all_css) {
-                g_string_append(body,
-                    "var __ndcss=document.createElement('style');"
-                    "__ndcss.textContent=");
-                ns_ext_append_js_string(body, cs->all_css);
-                g_string_append(body,
-                    ";(document.head||document.documentElement||document)"
-                    ".appendChild(__ndcss);\n");
-            }
-            if (cs->all_js) {
-                g_string_append(body, cs->all_js);
-                g_string_append(body, "\n");
-            }
-            g_string_append(body,
-                "}catch(e){try{console.error(\"[nordstjernen ext]\",e);}"
-                "catch(_){}}})(");
-            if (cs->all_js) {
-                g_string_append_printf(body, "make_api(N[%u])", i);
-                bridged[i] = TRUE;
-            } else {
-                g_string_append(body, "null");
-            }
-            g_string_append(body, ");\n");
-        }
-    }
-    if (body->len == 0) { g_string_free(body, TRUE); return NULL; }
-
-    *bridges = JS_NewObjectProto(ctx, JS_NULL);
-    JS_DefinePropertyValueStr(ctx, *bridges, "p",
-        JS_NewCFunction(ctx, ns_ext_js_platform, "p", 0), 0);
-    JS_DefinePropertyValueStr(ctx, *bridges, "l",
-        JS_NewCFunction(ctx, ns_ext_js_uilang, "l", 0), 0);
-    for (guint i = 0; i < g_exts->len; i++)
-        if (bridged[i])
-            JS_DefinePropertyValueUint32(ctx, *bridges, i,
-                ns_ext_bridge_new(ctx, g_ptr_array_index(g_exts, i)), 0);
-
-    GString *out = g_string_new(ns_ext_shim_prelude);
-    g_string_append(out, body->str);
-    g_string_append(out, ns_ext_shim_epilogue);
-    g_string_free(body, TRUE);
-    return g_string_free(out, FALSE);
-}
 
 static gboolean
 ns_ext_domain_match(const char *domain, const char *host)
@@ -1397,10 +1293,66 @@ ns_ext_mime_type(const char *path)
         { "svg", "image/svg+xml" },    { "webp", "image/webp" },
         { "mp3", "audio/mpeg" },       { "mp4", "video/mp4" },
         { "webm", "video/webm" },      { "wasm", "application/wasm" },
+        { "woff2", "font/woff2" },     { "woff", "font/woff" },
+        { "ttf", "font/ttf" },         { "ico", "image/x-icon" },
     };
     for (gsize i = 0; sfx && i < G_N_ELEMENTS(map); i++)
         if (g_ascii_strcasecmp(sfx, map[i].ext) == 0) return map[i].mime;
     return "text/plain";
+}
+
+static const ns_ext *
+ns_ext_for_url(const char *url, char **path_out)
+{
+    if (path_out) *path_out = NULL;
+    if (!url || !g_exts || g_ascii_strncasecmp(url, "https://", 8) != 0)
+        return NULL;
+    const char *host = url + 8;
+    gsize host_len = strcspn(host, "/?#");
+    for (guint i = 0; i < g_exts->len; i++) {
+        const ns_ext *e = g_ptr_array_index(g_exts, i);
+        if (strlen(e->host) != host_len ||
+            g_ascii_strncasecmp(host, e->host, host_len) != 0)
+            continue;
+        if (path_out) {
+            const char *path = host + host_len;
+            while (*path == '/') path++;
+            *path_out = g_strndup(path, strcspn(path, "?#"));
+        }
+        return e;
+    }
+    return NULL;
+}
+
+static gboolean
+ns_ext_take_grant(const ns_ext *e, const char *path)
+{
+    g_mutex_lock(&g_ext_grant_lock);
+    g_autofree char *until = ns_ext_store_get(e->id, NS_EXT_GRANT_AREA, path);
+    if (until) ns_ext_store_remove(e->id, NS_EXT_GRANT_AREA, path);
+    g_mutex_unlock(&g_ext_grant_lock);
+    return until && g_get_real_time() < g_ascii_strtoll(until, NULL, 10);
+}
+
+static void
+ns_ext_serve(const ns_ext *e, const char *path, const char *initiator,
+             const char *type, ns_ext_verdict *out)
+{
+    gboolean own = ns_ext_for_url(initiator, NULL) == e ||
+                   ns_ext_take_grant(e, path);
+    gboolean typed = type && strcmp(type, "main_frame") == 0 &&
+        (!initiator || !*initiator ||
+         g_str_has_prefix(initiator, "about:settings") ||
+         g_str_has_prefix(initiator, "about:nordstjernen"));
+    GBytes *body = (own || typed || ns_ext_web_accessible(e, path))
+        ? ns_ext_read(e, path) : NULL;
+    if (!body) {
+        out->outcome = NS_EXT_BLOCK;
+        return;
+    }
+    out->outcome = NS_EXT_RESOURCE;
+    out->resource = body;
+    out->resource_type = g_strdup(ns_ext_mime_type(path));
 }
 
 static void
@@ -1420,6 +1372,545 @@ ns_ext_collect_headers(GPtrArray *rules, ns_ext_verdict *out)
     }
 }
 
+static JSValue
+ns_ext_js_store_get(JSContext *ctx, JSValueConst this_val,
+                    int argc, JSValueConst *argv, int magic,
+                    JSValueConst *func_data)
+{
+    (void)this_val; (void)magic;
+    if (argc < 2) return JS_UNDEFINED;
+    const char *id = JS_ToCString(ctx, func_data[0]);
+    const char *area = JS_ToCString(ctx, argv[0]);
+    const char *key = JS_ToCString(ctx, argv[1]);
+    g_autofree char *json = ns_ext_store_get(id, area, key);
+    JSValue v = ns_ext_parse_state(ctx, json);
+    JS_FreeCString(ctx, id);
+    JS_FreeCString(ctx, area);
+    JS_FreeCString(ctx, key);
+    return v;
+}
+
+static JSValue
+ns_ext_js_store_set(JSContext *ctx, JSValueConst this_val,
+                    int argc, JSValueConst *argv, int magic,
+                    JSValueConst *func_data)
+{
+    (void)this_val; (void)magic;
+    if (argc < 3) return JS_FALSE;
+    JSValue json_v = JS_JSONStringify(ctx, argv[2], JS_UNDEFINED, JS_UNDEFINED);
+    if (JS_IsException(json_v)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return JS_FALSE;
+    }
+    const char *json = JS_IsString(json_v) ? JS_ToCString(ctx, json_v) : NULL;
+    const char *id = JS_ToCString(ctx, func_data[0]);
+    const char *area = JS_ToCString(ctx, argv[0]);
+    const char *key = JS_ToCString(ctx, argv[1]);
+    gboolean ok = json && ns_ext_store_set(id, area, key, json);
+    JS_FreeCString(ctx, id);
+    JS_FreeCString(ctx, area);
+    JS_FreeCString(ctx, key);
+    JS_FreeCString(ctx, json);
+    JS_FreeValue(ctx, json_v);
+    return JS_NewBool(ctx, ok);
+}
+
+static JSValue
+ns_ext_js_store_edit(JSContext *ctx, JSValueConst this_val,
+                     int argc, JSValueConst *argv, int magic,
+                     JSValueConst *func_data)
+{
+    (void)this_val;
+    if (argc < 1) return JS_UNDEFINED;
+    const char *id = JS_ToCString(ctx, func_data[0]);
+    const char *area = JS_ToCString(ctx, argv[0]);
+    const char *key = argc > 1 ? JS_ToCString(ctx, argv[1]) : NULL;
+    JSValue result = JS_UNDEFINED;
+    if (magic == 0) {
+        ns_ext_store_remove(id, area, key);
+    } else if (magic == 1) {
+        ns_ext_store_clear(id, area);
+    } else {
+        GPtrArray *keys = ns_ext_store_keys(id, area);
+        result = JS_NewArray(ctx);
+        for (guint i = 0; i < keys->len; i++)
+            JS_DefinePropertyValueUint32(ctx, result, i,
+                JS_NewString(ctx, g_ptr_array_index(keys, i)), JS_PROP_C_W_E);
+        g_ptr_array_free(keys, TRUE);
+    }
+    JS_FreeCString(ctx, id);
+    JS_FreeCString(ctx, area);
+    JS_FreeCString(ctx, key);
+    return result;
+}
+
+static JSValue
+ns_ext_js_file(JSContext *ctx, JSValueConst this_val,
+               int argc, JSValueConst *argv, int magic,
+               JSValueConst *func_data)
+{
+    (void)this_val; (void)magic;
+    if (argc < 1) return JS_UNDEFINED;
+    const char *id = JS_ToCString(ctx, func_data[0]);
+    const char *path = JS_ToCString(ctx, argv[0]);
+    const ns_ext *e = ns_ext_lookup(id);
+    const char *rel = path;
+    while (rel && *rel == '/') rel++;
+    GBytes *body = e && rel && *rel ? ns_ext_resource(e, rel) : NULL;
+    JSValue text = JS_UNDEFINED;
+    if (body) {
+        gsize len = 0;
+        const char *data = g_bytes_get_data(body, &len);
+        text = JS_NewStringLen(ctx, data ? data : "", len);
+        g_bytes_unref(body);
+    }
+    JS_FreeCString(ctx, id);
+    JS_FreeCString(ctx, path);
+    return text;
+}
+
+static JSValue
+ns_ext_js_rules_changed(JSContext *ctx, JSValueConst this_val,
+                        int argc, JSValueConst *argv, int magic,
+                        JSValueConst *func_data)
+{
+    (void)this_val; (void)argc; (void)argv; (void)magic;
+    const char *id = JS_ToCString(ctx, func_data[0]);
+    ns_ext *e = ns_ext_lookup(id);
+    if (e) ns_ext_rules_rebuild(e, ctx);
+    JS_FreeCString(ctx, id);
+    return JS_UNDEFINED;
+}
+
+static JSValue
+ns_ext_js_enabled_rulesets(JSContext *ctx, JSValueConst this_val,
+                           int argc, JSValueConst *argv, int magic,
+                           JSValueConst *func_data)
+{
+    (void)this_val; (void)argc; (void)argv; (void)magic;
+    const char *id = JS_ToCString(ctx, func_data[0]);
+    const ns_ext *e = ns_ext_lookup(id);
+    JSValue list = JS_NewArray(ctx);
+    if (e) {
+        g_autofree char *json = ns_ext_store_get(e->id, "_dnr", "enabled");
+        JSValue overrides = ns_ext_parse_state(ctx, json);
+        uint32_t n = 0;
+        for (guint i = 0; i < e->static_rulesets->len; i++) {
+            const ns_ext_static_ruleset *rs =
+                g_ptr_array_index(e->static_rulesets, i);
+            if (ns_ext_static_ruleset_on(ctx, overrides, rs))
+                JS_DefinePropertyValueUint32(ctx, list, n++,
+                    JS_NewString(ctx, rs->id), JS_PROP_C_W_E);
+        }
+        JS_FreeValue(ctx, overrides);
+    }
+    JS_FreeCString(ctx, id);
+    return list;
+}
+
+static JSValue
+ns_ext_js_regex_ok(JSContext *ctx, JSValueConst this_val,
+                   int argc, JSValueConst *argv)
+{
+    (void)this_val;
+    if (argc < 1) return JS_FALSE;
+    const char *pattern = JS_ToCString(ctx, argv[0]);
+    gboolean caseless = argc > 1 && JS_IsBool(argv[1]) &&
+                        JS_ToBool(ctx, argv[1]) == 0;
+    GRegex *regex = pattern
+        ? g_regex_new(pattern, caseless ? G_REGEX_CASELESS : 0, 0, NULL) : NULL;
+    JS_FreeCString(ctx, pattern);
+    if (!regex) return JS_FALSE;
+    g_regex_unref(regex);
+    return JS_TRUE;
+}
+
+static JSValue
+ns_ext_js_spawn(JSContext *ctx, JSValueConst this_val,
+                int argc, JSValueConst *argv, int magic,
+                JSValueConst *func_data)
+{
+    (void)this_val; (void)argc; (void)argv; (void)magic;
+    const char *id = JS_ToCString(ctx, func_data[0]);
+    const ns_ext *e = ns_ext_lookup(id);
+    JSValue worker = JS_NULL;
+    if (e && e->background_scripts->len > 0) {
+        GString *script = g_string_new(NULL);
+        for (guint i = 0; i < e->background_scripts->len; i++) {
+            const char *rel = g_ptr_array_index(e->background_scripts, i);
+            while (*rel == '/') rel++;
+            g_autofree char *url = g_strconcat(e->origin, "/", rel, NULL);
+            g_string_append(script, e->background_module ? "import "
+                                                         : "importScripts(");
+            ns_ext_append_js_string(script, url);
+            g_string_append(script, e->background_module ? ";\n" : ");\n");
+        }
+        g_autofree char *url =
+            g_strconcat(e->origin, "/_generated_background_page.js", NULL);
+        worker = ns_js_ext_spawn_background(ctx, e->id, url, script->str,
+                                            e->background_module);
+        g_string_free(script, TRUE);
+    }
+    JS_FreeCString(ctx, id);
+    return worker;
+}
+
+static JSValue
+ns_ext_js_grant(JSContext *ctx, JSValueConst this_val,
+                int argc, JSValueConst *argv, int magic,
+                JSValueConst *func_data)
+{
+    (void)this_val; (void)magic;
+    if (argc < 1) return JS_UNDEFINED;
+    const char *id = JS_ToCString(ctx, func_data[0]);
+    const char *path = JS_ToCString(ctx, argv[0]);
+    ns_ext *e = ns_ext_lookup(id);
+    if (e && path) {
+        const char *rel = path;
+        while (*rel == '/') rel++;
+        g_autofree char *granted = g_strndup(rel, strcspn(rel, "?#"));
+        g_autofree char *until = g_strdup_printf(
+            "%" G_GINT64_FORMAT, g_get_real_time() + 10 * G_USEC_PER_SEC);
+        g_mutex_lock(&g_ext_grant_lock);
+        ns_ext_store_set(e->id, NS_EXT_GRANT_AREA, granted, until);
+        g_mutex_unlock(&g_ext_grant_lock);
+    }
+    JS_FreeCString(ctx, id);
+    JS_FreeCString(ctx, path);
+    return JS_UNDEFINED;
+}
+
+static JSValue
+ns_ext_js_gesture(JSContext *ctx, JSValueConst this_val,
+                  int argc, JSValueConst *argv, int magic,
+                  JSValueConst *func_data)
+{
+    (void)this_val; (void)argc; (void)argv; (void)magic; (void)func_data;
+    ns_js_ext_user_gesture(ctx);
+    return JS_UNDEFINED;
+}
+
+static JSValue
+ns_ext_js_tab_id(JSContext *ctx, JSValueConst this_val,
+                 int argc, JSValueConst *argv)
+{
+    (void)this_val; (void)argc; (void)argv;
+#ifdef G_OS_WIN32
+    guint32 pid = (guint32)GetCurrentProcessId();
+#else
+    guint32 pid = (guint32)getpid();
+#endif
+    return JS_NewInt32(ctx, (int32_t)(pid & 0x3fffffff) + 1);
+}
+
+static JSValue
+ns_ext_js_eval(JSContext *ctx, JSValueConst this_val,
+               int argc, JSValueConst *argv)
+{
+    (void)this_val;
+    if (argc < 1) return JS_UNDEFINED;
+    size_t len = 0;
+    const char *code = JS_ToCStringLen(ctx, &len, argv[0]);
+    const char *name = argc > 1 ? JS_ToCString(ctx, argv[1]) : NULL;
+    JSValue v = code
+        ? JS_Eval(ctx, code, len, name ? name : "extension-script",
+                  JS_EVAL_TYPE_GLOBAL)
+        : JS_EXCEPTION;
+    JS_FreeCString(ctx, code);
+    JS_FreeCString(ctx, name);
+    return v;
+}
+
+static JSValue
+ns_ext_bridge_new(JSContext *ctx, const ns_ext *e)
+{
+    JSValue id = JS_NewString(ctx, e->id);
+    JSValue bridge = JS_NewObjectProto(ctx, JS_NULL);
+    JS_DefinePropertyValueStr(ctx, bridge, "id", JS_DupValue(ctx, id), 0);
+    JS_DefinePropertyValueStr(ctx, bridge, "host",
+                              JS_NewString(ctx, e->host), 0);
+    JS_DefinePropertyValueStr(ctx, bridge, "origin",
+                              JS_NewString(ctx, e->origin), 0);
+    JS_DefinePropertyValueStr(ctx, bridge, "ver",
+        JS_NewString(ctx, e->version ? e->version : ""), 0);
+    JS_DefinePropertyValueStr(ctx, bridge, "hasBg",
+        JS_NewBool(ctx, e->background_scripts->len > 0), 0);
+    JS_DefinePropertyValueStr(ctx, bridge, "popup",
+        e->popup_page ? JS_NewString(ctx, e->popup_page) : JS_NULL, 0);
+    static const struct {
+        const char         *name;
+        JSCFunctionData    *fn;
+        int                 magic;
+    } fns[] = {
+        { "m",     ns_ext_js_manifest,         0 },
+        { "f",     ns_ext_js_file,             0 },
+        { "kg",    ns_ext_js_store_get,        0 },
+        { "ks",    ns_ext_js_store_set,        0 },
+        { "kd",    ns_ext_js_store_edit,       0 },
+        { "kc",    ns_ext_js_store_edit,       1 },
+        { "kk",    ns_ext_js_store_edit,       2 },
+        { "dr",    ns_ext_js_rules_changed,    0 },
+        { "de",    ns_ext_js_enabled_rulesets, 0 },
+        { "spawn", ns_ext_js_spawn,            0 },
+        { "grant", ns_ext_js_grant,            0 },
+        { "gesture", ns_ext_js_gesture,        0 },
+    };
+    for (guint i = 0; i < G_N_ELEMENTS(fns); i++)
+        JS_DefinePropertyValueStr(ctx, bridge, fns[i].name,
+            JS_NewCFunctionData(ctx, fns[i].fn, 0, fns[i].magic, 1, &id), 0);
+    JS_DefinePropertyValueStr(ctx, bridge, "rx",
+        JS_NewCFunction(ctx, ns_ext_js_regex_ok, "rx", 2), 0);
+    JS_FreeValue(ctx, id);
+    return bridge;
+}
+
+static JSValue
+ns_ext_host_object(JSContext *ctx)
+{
+    JSValue host = JS_NewObjectProto(ctx, JS_NULL);
+    JS_DefinePropertyValueStr(ctx, host, "p",
+        JS_NewCFunction(ctx, ns_ext_js_platform, "p", 0), 0);
+    JS_DefinePropertyValueStr(ctx, host, "l",
+        JS_NewCFunction(ctx, ns_ext_js_uilang, "l", 0), 0);
+    JS_DefinePropertyValueStr(ctx, host, "tid",
+        JS_NewCFunction(ctx, ns_ext_js_tab_id, "tid", 0), 0);
+    JS_DefinePropertyValueStr(ctx, host, "e",
+        JS_NewCFunction(ctx, ns_ext_js_eval, "e", 2), 0);
+    JS_DefinePropertyValueStr(ctx, host, "dbg",
+        JS_NewBool(ctx, g_getenv("NS_EXT_DEBUG") != NULL), 0);
+    return host;
+}
+
+static void
+ns_ext_registered_free(gpointer p)
+{
+    ns_ext_registered *r = p;
+    g_ptr_array_free(r->matches, TRUE);
+    g_ptr_array_free(r->exclude_matches, TRUE);
+    g_ptr_array_free(r->js, TRUE);
+    g_ptr_array_free(r->css, TRUE);
+    g_free(r);
+}
+
+static GPtrArray *
+ns_ext_string_list(JSContext *ctx, JSValueConst obj, const char *key)
+{
+    GPtrArray *out = g_ptr_array_new_with_free_func(g_free);
+    JSValue v = JS_GetPropertyStr(ctx, obj, key);
+    ns_ext_collect_strings(ctx, v, out);
+    JS_FreeValue(ctx, v);
+    return out;
+}
+
+static void
+ns_ext_registered_refresh(ns_ext *e, JSContext *ctx)
+{
+    g_autofree char *stamp = ns_ext_store_stamp(e->id, "_scripting");
+    if (e->registered && g_strcmp0(stamp, e->registered_stamp) == 0) return;
+    if (e->registered) g_ptr_array_free(e->registered, TRUE);
+    e->registered = g_ptr_array_new_with_free_func(ns_ext_registered_free);
+    g_free(e->registered_stamp);
+    e->registered_stamp = g_steal_pointer(&stamp);
+    g_autofree char *json = ns_ext_store_get(e->id, "_scripting", "scripts");
+    JSValue list = ns_ext_parse_state(ctx, json);
+    uint32_t n = 0;
+    if (JS_IsObject(list)) {
+        JSValue lenv = JS_GetPropertyStr(ctx, list, "length");
+        JS_ToUint32(ctx, &n, lenv);
+        JS_FreeValue(ctx, lenv);
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        JSValue item = JS_GetPropertyUint32(ctx, list, i);
+        if (JS_IsObject(item)) {
+            ns_ext_registered *r = g_new0(ns_ext_registered, 1);
+            r->matches = ns_ext_string_list(ctx, item, "matches");
+            r->exclude_matches = ns_ext_string_list(ctx, item, "excludeMatches");
+            r->js = ns_ext_string_list(ctx, item, "js");
+            r->css = ns_ext_string_list(ctx, item, "css");
+            g_autofree char *run_at = ns_ext_js_string(ctx, item, "runAt");
+            g_autofree char *world = ns_ext_js_string(ctx, item, "world");
+            r->at_start = run_at && strcmp(run_at, "document_start") == 0;
+            r->main_world = world && strcmp(world, "MAIN") == 0;
+            JSValue frames = JS_GetPropertyStr(ctx, item, "allFrames");
+            r->all_frames = JS_ToBool(ctx, frames) > 0;
+            JS_FreeValue(ctx, frames);
+            g_ptr_array_add(e->registered, r);
+        }
+        JS_FreeValue(ctx, item);
+    }
+    JS_FreeValue(ctx, list);
+}
+
+static gboolean
+ns_ext_patterns_match(const GPtrArray *patterns, const char *url)
+{
+    for (guint i = 0; i < patterns->len; i++)
+        if (ns_ext_pattern_match(g_ptr_array_index(patterns, i), url))
+            return TRUE;
+    return FALSE;
+}
+
+static JSValue
+ns_ext_job_new(JSContext *ctx, guint ext_index, int kind, gboolean main_world)
+{
+    JSValue job = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, job, "x", JS_NewUint32(ctx, ext_index));
+    JS_SetPropertyStr(ctx, job, "k", JS_NewInt32(ctx, kind));
+    JS_SetPropertyStr(ctx, job, "w", JS_NewString(ctx, main_world ? "M" : "I"));
+    JS_SetPropertyStr(ctx, job, "css", JS_NewArray(ctx));
+    JS_SetPropertyStr(ctx, job, "js", JS_NewArray(ctx));
+    return job;
+}
+
+static void
+ns_ext_job_push(JSContext *ctx, JSValueConst job, const char *list,
+                const char *name, const char *text, gsize len)
+{
+    JSValue arr = JS_GetPropertyStr(ctx, job, list);
+    JSValue lenv = JS_GetPropertyStr(ctx, arr, "length");
+    uint32_t n = 0;
+    JS_ToUint32(ctx, &n, lenv);
+    JS_FreeValue(ctx, lenv);
+    JSValue body = JS_NewStringLen(ctx, text, len);
+    if (name) {
+        JSValue pair = JS_NewArray(ctx);
+        JS_DefinePropertyValueUint32(ctx, pair, 0, JS_NewString(ctx, name),
+                                     JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, pair, 1, body, JS_PROP_C_W_E);
+        body = pair;
+    }
+    JS_DefinePropertyValueUint32(ctx, arr, n, body, JS_PROP_C_W_E);
+    JS_FreeValue(ctx, arr);
+}
+
+static void
+ns_ext_job_push_files(JSContext *ctx, JSValueConst job, const ns_ext *e,
+                      const GPtrArray *files, gboolean script)
+{
+    for (guint i = 0; i < files->len; i++) {
+        const char *rel = g_ptr_array_index(files, i);
+        const char *path = rel;
+        while (*path == '/') path++;
+        GBytes *body = *path ? ns_ext_resource(e, path) : NULL;
+        if (!body) continue;
+        gsize len = 0;
+        const char *data = g_bytes_get_data(body, &len);
+        ns_ext_job_push(ctx, job, script ? "js" : "css", script ? rel : NULL,
+                        data ? data : "", len);
+        g_bytes_unref(body);
+    }
+}
+
+static char *
+ns_ext_cosmetic_css_for_url(const char *url)
+{
+    g_autofree char *scheme = NULL, *host = NULL, *path = NULL;
+    ns_ext_url_split(url, &scheme, &host, &path);
+    char *colon = host ? strrchr(host, ':') : NULL;
+    if (colon && !strchr(colon, ']')) *colon = '\0';
+    return ns_ext_cosmetic_css_for_host(host);
+}
+
+const char *
+ns_ext_api_source(void)
+{
+    return ns_ext_api_js;
+}
+
+gboolean
+ns_ext_page_jobs(JSContext *ctx, const char *url, gboolean at_start,
+                 gboolean is_frame, JSValue *host_out)
+{
+    *host_out = JS_UNDEFINED;
+    ns_ext_init();
+    if (!url || !*url || g_exts->len == 0) return FALSE;
+    JSValue jobs = JS_NewArray(ctx);
+    uint32_t count = 0;
+    gboolean wake = FALSE;
+    g_autofree char *cosmetic =
+        at_start ? ns_ext_cosmetic_css_for_url(url) : NULL;
+    const ns_ext *page_owner = ns_ext_for_url(url, NULL);
+    gboolean scriptable = !page_owner && ns_url_is_http_or_https(url);
+    for (guint i = 0; i < g_exts->len; i++) {
+        ns_ext *e = g_ptr_array_index(g_exts, i);
+        if (at_start && page_owner == e)
+            JS_DefinePropertyValueUint32(ctx, jobs, count++,
+                ns_ext_job_new(ctx, i, 2, FALSE), JS_PROP_C_W_E);
+        for (guint j = 0; scriptable && j < e->content_scripts->len; j++) {
+            const ns_ext_cs *cs = g_ptr_array_index(e->content_scripts, j);
+            if (cs->at_start != at_start || (is_frame && !cs->all_frames) ||
+                !ns_ext_patterns_match(cs->matches, url))
+                continue;
+            JSValue job = ns_ext_job_new(ctx, i, 0, TRUE);
+            if (cs->all_css)
+                ns_ext_job_push(ctx, job, "css", NULL, cs->all_css,
+                                strlen(cs->all_css));
+            if (cs->all_js)
+                ns_ext_job_push(ctx, job, "js", "content-script", cs->all_js,
+                                strlen(cs->all_js));
+            JS_DefinePropertyValueUint32(ctx, jobs, count++, job,
+                                         JS_PROP_C_W_E);
+        }
+        ns_ext_registered_refresh(e, ctx);
+        for (guint j = 0; scriptable && j < e->registered->len; j++) {
+            const ns_ext_registered *r = g_ptr_array_index(e->registered, j);
+            if (r->at_start != at_start || (is_frame && !r->all_frames) ||
+                !ns_ext_patterns_match(r->matches, url) ||
+                ns_ext_patterns_match(r->exclude_matches, url))
+                continue;
+            JSValue job = ns_ext_job_new(ctx, i, 1, r->main_world);
+            ns_ext_job_push_files(ctx, job, e, r->css, FALSE);
+            ns_ext_job_push_files(ctx, job, e, r->js, TRUE);
+            JS_DefinePropertyValueUint32(ctx, jobs, count++, job,
+                                         JS_PROP_C_W_E);
+        }
+        if (!is_frame && !at_start && e->background_scripts->len > 0)
+            wake = TRUE;
+    }
+    if (count == 0 && !cosmetic && !wake) {
+        JS_FreeValue(ctx, jobs);
+        return FALSE;
+    }
+    JSValue host = ns_ext_host_object(ctx);
+    JS_SetPropertyStr(ctx, host, "jobs", jobs);
+    JS_SetPropertyStr(ctx, host, "start", JS_NewBool(ctx, at_start));
+    if (cosmetic)
+        JS_SetPropertyStr(ctx, host, "cos", JS_NewString(ctx, cosmetic));
+    for (guint i = 0; i < g_exts->len; i++)
+        JS_DefinePropertyValueUint32(ctx, host, i,
+            ns_ext_bridge_new(ctx, g_ptr_array_index(g_exts, i)),
+            JS_PROP_C_W_E);
+    *host_out = host;
+    return TRUE;
+}
+
+void
+ns_ext_background_install(JSContext *ctx, const char *ext_id)
+{
+    ns_ext_init();
+    const ns_ext *e = ns_ext_lookup(ext_id);
+    if (!e) return;
+    JSValue host = ns_ext_host_object(ctx);
+    JS_SetPropertyStr(ctx, host, "bg", JS_TRUE);
+    JS_DefinePropertyValueUint32(ctx, host, 0, ns_ext_bridge_new(ctx, e),
+                                 JS_PROP_C_W_E);
+    JSValue shim = JS_Eval(ctx, ns_ext_api_js, strlen(ns_ext_api_js),
+                           "extension-api", JS_EVAL_TYPE_GLOBAL);
+    JSValue r = JS_IsFunction(ctx, shim)
+        ? JS_Call(ctx, shim, JS_UNDEFINED, 1, &host)
+        : JS_DupValue(ctx, shim);
+    if (JS_IsException(r)) {
+        JSValue ex = JS_GetException(ctx);
+        const char *msg = JS_ToCString(ctx, ex);
+        g_printerr("extension background host: %s\n", msg ? msg : "error");
+        JS_FreeCString(ctx, msg);
+        JS_FreeValue(ctx, ex);
+    }
+    JS_FreeValue(ctx, r);
+    JS_FreeValue(ctx, shim);
+    JS_FreeValue(ctx, host);
+}
+
 void
 ns_ext_evaluate(const char *url, const char *initiator, const char *method,
                 const char *type, ns_ext_verdict *out)
@@ -1427,6 +1918,14 @@ ns_ext_evaluate(const char *url, const char *initiator, const char *method,
     memset(out, 0, sizeof *out);
     ns_ext_init();
     if (!url || !g_exts || g_exts->len == 0) return;
+    g_autofree char *own_path = NULL;
+    const ns_ext *owner = ns_ext_for_url(url, &own_path);
+    if (owner) {
+        ns_ext_serve(owner, own_path, initiator, type, out);
+        return;
+    }
+    if (ns_ext_for_url(initiator, NULL)) return;
+    if (type && strcmp(type, "main_frame") == 0) ns_ext_rules_refresh();
     ns_dnr_type t = type ? ns_dnr_type_from_name(type) : ns_ext_infer_type(url);
     ns_dnr_request *q = ns_dnr_request_new(url, initiator, method, t);
     if (!ns_dnr_request_applies(q)) {
@@ -1434,6 +1933,7 @@ ns_ext_evaluate(const char *url, const char *initiator, const char *method,
         return;
     }
     GPtrArray *header_rules = g_ptr_array_new();
+    g_rw_lock_reader_lock(&g_ext_rules_lock);
     const ns_ext *redirect_ext = NULL;
     const ns_dnr_rule *redirect_rule = NULL;
     gboolean blocked = FALSE;
@@ -1454,7 +1954,13 @@ ns_ext_evaluate(const char *url, const char *initiator, const char *method,
     } else if (redirect_rule) {
         gboolean extension_path = FALSE;
         char *target = ns_dnr_rule_redirect(redirect_rule, q, &extension_path);
-        if (target && extension_path && t != NS_DNR_MAIN_FRAME) {
+        if (target && extension_path && t == NS_DNR_MAIN_FRAME) {
+            const char *rel = target;
+            while (*rel == '/') rel++;
+            out->outcome = NS_EXT_REDIRECT;
+            out->redirect_url = g_strconcat(redirect_ext->origin, "/", rel, NULL);
+            g_free(target);
+        } else if (target && extension_path) {
             GBytes *resource = ns_ext_resource(redirect_ext, target);
             if (resource) {
                 out->outcome = NS_EXT_RESOURCE;
@@ -1473,6 +1979,7 @@ ns_ext_evaluate(const char *url, const char *initiator, const char *method,
     }
     if (out->outcome == NS_EXT_PASS)
         ns_ext_collect_headers(header_rules, out);
+    g_rw_lock_reader_unlock(&g_ext_rules_lock);
     g_ptr_array_free(header_rules, TRUE);
     ns_dnr_request_free(q);
 }
@@ -1529,12 +2036,20 @@ ns_ext_installed_entry(GString *out, const char *root, const char *file,
         g_autofree char *id = ns_ext_parse_id(ctx, obj, plain);
         guint rules = 0;
         gboolean loaded = FALSE;
+        g_autofree char *options = NULL;
         for (guint i = 0; enabled && g_exts && i < g_exts->len; i++) {
             const ns_ext *e = g_ptr_array_index(g_exts, i);
             if (g_strcmp0(e->id, id) != 0) continue;
             loaded = TRUE;
+            g_rw_lock_reader_lock(&g_ext_rules_lock);
             rules = ns_dnr_ruleset_size(e->rules) +
                     (e->cosmetic_rules ? e->cosmetic_rules->len : 0);
+            g_rw_lock_reader_unlock(&g_ext_rules_lock);
+            if (e->options_page) {
+                const char *rel = e->options_page;
+                while (*rel == '/') rel++;
+                options = g_strconcat(e->origin, "/", rel, NULL);
+            }
         }
         if (out->len > 1) g_string_append_c(out, ',');
         g_string_append(out, "{\"file\":");
@@ -1545,6 +2060,8 @@ ns_ext_installed_entry(GString *out, const char *root, const char *file,
         ns_ext_append_js_string(out, version ? version : "");
         g_string_append(out, ",\"id\":");
         ns_ext_append_js_string(out, id ? id : "");
+        g_string_append(out, ",\"options\":");
+        ns_ext_append_js_string(out, options ? options : "");
         g_string_append_printf(out,
                                ",\"enabled\":%s,\"loaded\":%s,\"rules\":%u}",
                                enabled ? "true" : "false",

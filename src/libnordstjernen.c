@@ -4448,6 +4448,15 @@ ns_browser_eval(ns_browser *browser, const char *src)
     return res;
 }
 
+void
+ns_browser_extension_action(ns_browser *browser, const char *ext_id)
+{
+    if (!browser || !browser->js) return;
+    browser_damp_reset(browser);
+    ns_js_extension_action(browser->js, ext_id);
+    browser_settle_eval(browser);
+}
+
 char *
 ns_browser_remote_call(ns_browser *browser, const char *request)
 {

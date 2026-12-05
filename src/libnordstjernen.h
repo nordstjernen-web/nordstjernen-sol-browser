@@ -150,6 +150,7 @@ char *ns_browser_take_pending_audio(ns_browser *browser);
 char *ns_browser_console_drain(ns_browser *browser);
 
 char *ns_browser_eval(ns_browser *browser, const char *src);
+void  ns_browser_extension_action(ns_browser *browser, const char *ext_id);
 
 char *ns_browser_remote_call(ns_browser *browser, const char *request);
 char *ns_browser_webdriver_call(ns_browser *browser, const char *request);

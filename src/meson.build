@@ -43,6 +43,7 @@ embedded_text = {
   'remote_page': ['../data/js/remote-page.js', 'ns_remote_page_src'],
   'webdriver_page': ['../data/js/webdriver-page.js', 'ns_webdriver_page_src'],
   'wpt_hook': ['../data/js/wpt-hook.js', 'ns_wpt_hook_src'],
+  'ext_api_js': ['../data/js/ext-api.js', 'ns_ext_api_js'],
 }
 if have_pdfjs
   subdir('pdfjs')
@@ -134,6 +135,7 @@ nordstjernen_engine_sources += files(
   'dnr.c',
   'ext.c',
   'ext_archive.c',
+  'ext_store.c',
   'idb.c',
   'js.c',
   'js_brand.c',
@@ -179,6 +181,7 @@ endif
 nordstjernen_engine_sources += media_os_sources
 nordstjernen_engine_sources += [sb_key_h]
 nordstjernen_engine_sources += pdf_viewer_headers
+nordstjernen_engine_sources += [embedded_headers['ext_api_js']]
 if have_os_mp4
   nordstjernen_engine_sources += files('mp4.c', 'video_mp4.c')
 endif

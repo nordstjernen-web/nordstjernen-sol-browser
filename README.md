@@ -216,14 +216,15 @@ system.
 
 ## Ad blocking with uBlock Origin Lite
 
-Nordstjernen runs the network blocking of
+Nordstjernen runs
 [uBlock Origin Lite](https://github.com/uBlockOrigin/uBOL-home). Choose
 **Plug-ins** in the toolbar menu and press **Install** next to it, or put its
 `.xpi` from addons.mozilla.org into `~/.local/share/nordstjernen-extensions/`
 (on Windows `%LOCALAPPDATA%\nordstjernen-extensions\`) yourself. New tabs
 then block with about 19,000 rules. The Plug-ins page also installs other
-extension packages, turns plug-ins off and removes them. uBlock Origin Lite's
-cosmetic filtering, popup and dashboard do not work yet. Steps and a
+extension packages, turns plug-ins off and removes them. The puzzle-piece
+button in the toolbar opens uBlock Origin Lite's popup, where the filtering
+mode is set per site, and its cog opens the dashboard. Steps and a
 screenshot are in [docs/ublock-origin-lite.md](docs/ublock-origin-lite.md).
 
 ## Google Safe Browsing
