@@ -267,8 +267,12 @@ int ti_parse_temporal_timezone_string(const char *str, int64_t *offset_ns)
     return -1;
 }
 
-/* Return the default time zone identifier from the TZ environment variable.
-   Returns a newly allocated string, or NULL if not set or empty. */
+#if defined(_WIN32)
+void ti_windows_time_zone(const char **pregional, const char **pprimary);
+#endif
+
+/* Write the default time zone identifier to 'buf': the TZ environment
+   variable, else the system time zone, else a fixed offset. */
 void ti_get_default_timezone(char *buf, size_t buf_size)
 {
     const char *tz = getenv("TZ");
@@ -276,6 +280,21 @@ void ti_get_default_timezone(char *buf, size_t buf_size)
         pstrcpy(buf, buf_size, tz);
         return;
     }
+#if defined(_WIN32)
+    {
+        const char *names[2];
+        int i;
+
+        ti_windows_time_zone(&names[0], &names[1]);
+        for (i = 0; i < 2; i++) {
+            if (names[i] &&
+                ti_named_tz_is_available(names[i], strlen(names[i]))) {
+                pstrcpy(buf, buf_size, names[i]);
+                return;
+            }
+        }
+    }
+#endif
 #if !defined(_WIN32)
     {
         char linkbuf[512];

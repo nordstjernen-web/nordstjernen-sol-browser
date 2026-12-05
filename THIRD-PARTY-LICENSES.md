@@ -139,7 +139,9 @@ licences, shipped in the package's `wasm/` directory: OpenJPEG
 
 > The `Intl` locale tables of the JavaScript engine
 > (`src/quickjs-bellard/intl/locale-data.c`, generated from CLDR by
-> QuickJS's `gen-locale-data.js`).
+> QuickJS's `gen-locale-data.js`), and its map from Windows time zone names
+> to IANA ones (`src/quickjs-bellard/temporal/tz_windows_generated.h`,
+> generated from CLDR's `windowsZones.xml` by `gen_tz_windows.py`).
 > <https://github.com/unicode-org/cldr>
 >
 > Copyright © 1991-2025 Unicode, Inc.
