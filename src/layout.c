@@ -13,6 +13,7 @@
 #include "css.h"
 #include "css_anchor.h"
 #include "css_counter_style.h"
+#include "datetime.h"
 #include "html.h"
 #include "image.h"
 #include "svg.h"
@@ -1855,6 +1856,17 @@ ns_layout_set_date_picker(const ns_node *input, int year, int month)
     g_date_picker_input_for_layout = input;
     g_date_picker_year_for_layout = year;
     g_date_picker_month_for_layout = month;
+}
+
+static const ns_node *g_date_entry_input_for_layout;
+static char g_date_entry_digits_for_layout[16];
+
+void
+ns_layout_set_date_entry(const ns_node *input, const char *digits)
+{
+    g_date_entry_input_for_layout = digits && *digits ? input : NULL;
+    g_strlcpy(g_date_entry_digits_for_layout, digits ? digits : "",
+              sizeof g_date_entry_digits_for_layout);
 }
 
 char *
@@ -4921,12 +4933,17 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
                             g_ascii_strcasecmp(type, "time") == 0 ||
                             g_ascii_strcasecmp(type, "month") == 0 ||
                             g_ascii_strcasecmp(type, "week") == 0)) {
-            const char *v = ns_input_used_value(n);
+            char **langs = ns_net_navigator_languages();
+            char *shown = n == g_date_entry_input_for_layout
+                ? ns_dt_date_entry_display(g_date_entry_digits_for_layout,
+                                           langs[0])
+                : ns_dt_input_display(type, ns_input_used_value(n), langs[0]);
+            g_strfreev(langs);
             gsize start = ctx->out->len;
             g_string_append(ctx->out, "\xc2\xa0");
-            if (v && *v) g_string_append(ctx->out, v);
-            else         g_string_append(ctx->out, "____-__-__");
+            g_string_append(ctx->out, shown);
             g_string_append(ctx->out, "\xc2\xa0");
+            g_free(shown);
             emit_form_attr_sized(ctx->attrs, NS_INLINE_INPUT_FIELD, start, ctx->out->len, n, ctx->styles);
             if (n == g_date_picker_input_for_layout)
                 emit_date_picker(ctx, n);
@@ -6677,9 +6694,18 @@ pseudo_text_collapses(const ns_style *ps)
 }
 
 static char *
+pseudo_transformed_text(const ns_style *ps, const char *txt)
+{
+    const char *tt = ns_style_keyword(ps, NS_CSS_TEXT_TRANSFORM);
+    char *out = tt && strcmp(tt, "none") != 0
+        ? apply_text_transform(txt, tt) : NULL;
+    return out ? out : g_strdup(txt);
+}
+
+static char *
 pseudo_block_text(const ns_style *ps, const char *txt)
 {
-    if (!pseudo_text_collapses(ps)) return g_strdup(txt);
+    if (!pseudo_text_collapses(ps)) return pseudo_transformed_text(ps, txt);
     GString *out = g_string_new(NULL);
     gboolean pending_space = FALSE;
     for (const char *p = txt; *p; p++) {
@@ -6691,7 +6717,10 @@ pseudo_block_text(const ns_style *ps, const char *txt)
         pending_space = FALSE;
         g_string_append_c(out, *p);
     }
-    return g_string_free(out, FALSE);
+    char *collapsed = g_string_free(out, FALSE);
+    char *transformed = pseudo_transformed_text(ps, collapsed);
+    g_free(collapsed);
+    return transformed;
 }
 
 static ns_box *
@@ -6795,7 +6824,7 @@ build_pseudo_inline_for(const ns_style *ps, const ns_node *host,
     }
 
     ns_box *box = box_new_inline();
-    box->text = g_strdup(txt);
+    box->text = pseudo_transformed_text(ps, txt);
     g_free(quote);
     g_free(resolved);
     box->style = ps;
@@ -7252,15 +7281,9 @@ pseudo_item_block(ns_box *run, const ns_style *ps)
 }
 
 static ns_box *
-build_pseudo_block_for(const ns_style *ps, const ns_node *host)
+pseudo_block_with_content(const ns_style *ps, const ns_node *host)
 {
-    if (!ps) return NULL;
-    if (style_is_absolute_or_fixed(ps) || !pseudo_generates_box(ps)) return NULL;
     const ns_css_value *cv = ps->values[NS_CSS_CONTENT];
-    ns_display d = ns_css_display_of(ps);
-    if (!ps->values[NS_CSS_DISPLAY] || ns_display_is_none(d) ||
-        d.outer == NS_DISPLAY_OUTER_INLINE)
-        return NULL;
     char *resolved = *cv->u.keyword
         ? resolve_pseudo_content(cv->u.keyword, host, ps) : g_strdup("");
     if (!resolved) return NULL;
@@ -7277,6 +7300,18 @@ build_pseudo_block_for(const ns_style *ps, const ns_node *host)
     g_free(quote);
     g_free(resolved);
     return pb;
+}
+
+static ns_box *
+build_pseudo_block_for(const ns_style *ps, const ns_node *host)
+{
+    if (!ps) return NULL;
+    if (style_is_absolute_or_fixed(ps) || !pseudo_generates_box(ps)) return NULL;
+    ns_display d = ns_css_display_of(ps);
+    if (!ps->values[NS_CSS_DISPLAY] || ns_display_is_none(d) ||
+        d.outer == NS_DISPLAY_OUTER_INLINE)
+        return NULL;
+    return pseudo_block_with_content(ps, host);
 }
 
 static void
@@ -9278,7 +9313,9 @@ first_childless_item_bottom_edge(const ns_box *container, double *out)
 static gboolean
 inline_atomic_baseline(const ns_box *ab, double *out)
 {
-    if (box_clips_children(ab)) return FALSE;
+    if (box_clips_children(ab) && !box_is_flex_container(ab) &&
+        !box_is_grid_container(ab))
+        return FALSE;
     ns_display d = ns_css_display_of(ab->style);
     gboolean block_flow = ab->kind == NS_BOX_BLOCK &&
         (d.inner == NS_DISPLAY_INNER_FLOW || d.inner == NS_DISPLAY_INNER_FLOW_ROOT) &&
@@ -10117,6 +10154,13 @@ box_padding_contains(const ns_box *b, double x, double y)
     double x1 = x0 + b->content_width + b->padding.left + b->padding.right;
     double y1 = y0 + b->content_height + b->padding.top + b->padding.bottom;
     return x >= x0 && x <= x1 && y >= y0 && y <= y1;
+}
+
+gboolean
+ns_box_overflow_is_viewports(const ns_box *b)
+{
+    return b && (box_overflow_is_viewports(b) ||
+                 box_overflow_goes_to_viewport(b));
 }
 
 gboolean
@@ -12529,6 +12573,59 @@ ratio_transferred_width(const ns_box *box)
 }
 
 static double
+ratio_height_limit_to_width(const ns_box *box, const ns_css_value *v,
+                            double ratio, gboolean ratio_on_content)
+{
+    if (!v || !(v->kind == NS_CSS_V_LENGTH || v->kind == NS_CSS_V_CALC))
+        return -1;
+    double h;
+    if (value_is_percent(v)) {
+        double basis = ratio_percent_height_basis(box);
+        if (basis < 0) return -1;
+        h = resolve_height_with_basis(v, 0, basis, -1);
+    } else {
+        h = length_resolve(v, 0, -1);
+    }
+    if (h < 0) return -1;
+    ns_edges m = {0}, pd = {0}, bd = {0};
+    edges_from_style(box->style, 0, &m, &pd, &bd);
+    double horiz = pd.left + pd.right + bd.left + bd.right;
+    double vert = pd.top + pd.bottom + bd.top + bd.bottom;
+    gboolean border_box = flex_box_is_border_box(box);
+    double content_h = border_box ? MAX(h - vert, 0) : h;
+    if (ratio_on_content || !border_box)
+        return ns_css_length_saturate(content_h * ratio);
+    return ns_css_length_saturate(MAX((content_h + vert) * ratio - horiz, 0));
+}
+
+static void
+ratio_transferred_width_limits(const ns_box *box, double *min_w, double *max_w)
+{
+    *min_w = *max_w = -1;
+    if (!box->style || box->kind != NS_BOX_BLOCK) return;
+    const ns_css_value *wv = box->style->values[NS_CSS_WIDTH];
+    if (wv && !length_is_auto(wv) && !size_keyword_is_intrinsic(wv)) return;
+    gboolean with_auto = FALSE;
+    double ratio = aspect_ratio_number(box->style->values[NS_CSS_ASPECT_RATIO],
+                                       &with_auto);
+    if (ratio <= 0 || ratio_transferred_width(box) >= 0) return;
+    *max_w = ratio_height_limit_to_width(
+        box, box->style->values[NS_CSS_MAX_HEIGHT], ratio, with_auto);
+    *min_w = ratio_height_limit_to_width(
+        box, box->style->values[NS_CSS_MIN_HEIGHT], ratio, with_auto);
+}
+
+static double
+ratio_transferred_width_clamp(const ns_box *box, double w)
+{
+    double mn, mx;
+    ratio_transferred_width_limits(box, &mn, &mx);
+    if (mx >= 0 && w > mx) w = mx;
+    if (mn >= 0 && w < mn) w = mn;
+    return w;
+}
+
+static double
 definite_width_limit(const ns_box *box, const ns_css_value *v)
 {
     if (!v || !(v->kind == NS_CSS_V_LENGTH || v->kind == NS_CSS_V_CALC) ||
@@ -12553,6 +12650,7 @@ width_contribution_keyword_limits(ns_box *box, double w,
     if (!box->style || (box->kind != NS_BOX_BLOCK && box->kind != NS_BOX_TABLE))
         return w;
     double content = w;
+    w = ratio_transferred_width_clamp(box, w);
     const ns_css_value *mxw = box->style->values[NS_CSS_MAX_WIDTH];
     const ns_css_value *mnw = box->style->values[NS_CSS_MIN_WIDTH];
     double max_limit = definite_width_limit(box, mxw);
@@ -14063,7 +14161,7 @@ flex_content_basis_from_natural(ns_box *b, double cw, const ns_style *inherited)
 }
 
 static double
-flex_item_max_main(ns_box *c, double cw, const ns_style *inherited)
+flex_item_specified_max_main(ns_box *c, double cw, const ns_style *inherited)
 {
     const ns_css_value *mxw = c->style ? c->style->values[NS_CSS_MAX_WIDTH] : NULL;
     if (mxw && mxw->kind == NS_CSS_V_KEYWORD)
@@ -14072,6 +14170,27 @@ flex_item_max_main(ns_box *c, double cw, const ns_style *inherited)
         return -1;
     double mx = length_resolve(mxw, cw, -1);
     return mx < 0 ? -1 : flex_border_box_to_content(c, mx);
+}
+
+static double
+flex_item_specified_min_length(const ns_box *c, double cw)
+{
+    const ns_css_value *mnw = c->style ? c->style->values[NS_CSS_MIN_WIDTH] : NULL;
+    if (!mnw || !(mnw->kind == NS_CSS_V_LENGTH || mnw->kind == NS_CSS_V_CALC))
+        return -1;
+    return flex_border_box_to_content(c, length_resolve(mnw, cw, -1));
+}
+
+static double
+flex_item_max_main(ns_box *c, double cw, const ns_style *inherited)
+{
+    double mx = flex_item_specified_max_main(c, cw, inherited);
+    double ratio_min, ratio_max;
+    ratio_transferred_width_limits(c, &ratio_min, &ratio_max);
+    if (ratio_max < 0) return mx;
+    double floor = flex_item_specified_min_length(c, cw);
+    if (floor > ratio_max) ratio_max = floor;
+    return mx >= 0 && mx < ratio_max ? mx : ratio_max;
 }
 
 static gboolean
@@ -14093,7 +14212,7 @@ flex_item_is_replaced_like(const ns_box *c)
 }
 
 static double
-flex_item_min_main(ns_box *c, double cw, const ns_style *inherited)
+flex_item_own_min_main(ns_box *c, double cw, const ns_style *inherited)
 {
     const ns_css_value *mnw = c->style ? c->style->values[NS_CSS_MIN_WIDTH] : NULL;
     if (mnw && (mnw->kind == NS_CSS_V_LENGTH || mnw->kind == NS_CSS_V_CALC)) {
@@ -14122,6 +14241,18 @@ flex_item_min_main(ns_box *c, double cw, const ns_style *inherited)
     return mn;
 }
 
+static double
+flex_item_min_main(ns_box *c, double cw, const ns_style *inherited)
+{
+    double mn = flex_item_own_min_main(c, cw, inherited);
+    double ratio_min, ratio_max;
+    ratio_transferred_width_limits(c, &ratio_min, &ratio_max);
+    if (ratio_min <= mn) return mn;
+    double mx = flex_item_specified_max_main(c, cw, inherited);
+    if (mx >= 0 && ratio_min > mx) return MAX(mn, mx);
+    return ratio_min;
+}
+
 typedef struct {
     double basis;
     double min;
@@ -14130,6 +14261,7 @@ typedef struct {
     double shrink;
     double target;
     double violation;
+    double auto_margin_share;
     gboolean frozen;
     gboolean deferred;
     gboolean remeasured;
@@ -15571,6 +15703,21 @@ flex_column_ratio_min_height(const ns_box *box, const GPtrArray *items,
 }
 
 static void
+flex_column_keep_auto_margins(ns_box *c, double share)
+{
+    if (!c->style || share <= 0) return;
+    if (keyword_is(c->style->values[NS_CSS_MARGIN_TOP], "auto") &&
+            c->margin.top != share) {
+        double dy = share - c->margin.top;
+        c->margin.top = share;
+        shift_box_tree(c, 0, dy);
+        c->y -= dy;
+    }
+    if (keyword_is(c->style->values[NS_CSS_MARGIN_BOTTOM], "auto"))
+        c->margin.bottom = share;
+}
+
+static void
 flex_column_relayout_remeasured(GPtrArray *items, const ns_flex_len *lens,
                                 const ns_style *child_inherited)
 {
@@ -15581,6 +15728,7 @@ flex_column_relayout_remeasured(GPtrArray *items, const ns_flex_len *lens,
                           c->padding.bottom - c->border.top - c->border.bottom;
         relayout_at_definite_height(c, flex_item_outer_width(c),
                                     MAX(target_h, 0), child_inherited);
+        flex_column_keep_auto_margins(c, lens[i].auto_margin_share);
     }
 }
 
@@ -15758,15 +15906,8 @@ layout_flex_column(ns_box *box, double cw,
         if (auto_margins > 0 && free_main > 0) {
             double share = free_main / auto_margins;
             for (guint k = 0; k < ln->count; k++) {
-                ns_box *c = items->pdata[ln->start + k];
-                if (!c->style) continue;
-                if (keyword_is(c->style->values[NS_CSS_MARGIN_TOP], "auto")) {
-                    c->margin.top += share;
-                    shift_box_tree(c, 0, share);
-                    c->y -= share;
-                }
-                if (keyword_is(c->style->values[NS_CSS_MARGIN_BOTTOM], "auto"))
-                    c->margin.bottom += share;
+                lens[ln->start + k].auto_margin_share = share;
+                flex_column_keep_auto_margins(items->pdata[ln->start + k], share);
             }
             free_main = 0;
         } else {
@@ -15815,6 +15956,7 @@ layout_flex_column(ns_box *box, double cw,
                 c->x = inner_x;
                 c->y = inner_y;
                 flex_column_layout_item(c, cw, ln->cross, FALSE, child_inherited);
+                flex_column_keep_auto_margins(c, lens[idx].auto_margin_share);
             }
             double item_outer_w = flex_item_outer_width(c);
             double cx = ln->x;
@@ -15857,6 +15999,8 @@ layout_flex_column(ns_box *box, double cw,
                     } else {
                         relayout_at_definite_height(c, relayout_w, target_h,
                                                     child_inherited);
+                        flex_column_keep_auto_margins(c,
+                                                      lens[idx].auto_margin_share);
                     }
                 }
             }
@@ -19417,6 +19561,10 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
         cw -= horiz_extras;
         if (cw < 0) cw = 0;
     }
+    if (!table_cell) {
+        double ratio_cw = ratio_transferred_width_clamp(box, cw);
+        if (ratio_cw != cw) { cw = ratio_cw; explicit_width = TRUE; }
+    }
     double max_cw = table_cell ? -1 : length_resolve(mxw, pct_width_base, -1);
     if (!table_cell && max_cw < 0 && mxw && mxw->kind == NS_CSS_V_KEYWORD) {
         max_cw = intrinsic_keyword_width(box, mxw->u.keyword,
@@ -22663,17 +22811,23 @@ process_absolute_boxes(ns_box *root, GHashTable *styles, double viewport_width)
 
         ns_box *abox;
         if (e.pseudo) {
-            abox = box_new(NS_BOX_BLOCK);
-            abox->style = e.pseudo;
-            box_mark_abs_pseudo(abox, styles, &e);
-            collect_box_bg_image(abox, e.pseudo);
-            ns_box *gen = build_pseudo_inline_for(e.pseudo, e.dom, NULL);
-            if (gen && gen->kind == NS_BOX_INLINE && gen->text && !*gen->text &&
-                !gen->inline_atomics) {
-                ns_box_free(gen);
-                gen = NULL;
+            char *image_url = style_content_image_url(e.pseudo);
+            abox = image_url ? NULL
+                             : pseudo_block_with_content(e.pseudo, e.dom);
+            g_free(image_url);
+            if (!abox) {
+                abox = box_new(NS_BOX_BLOCK);
+                abox->style = e.pseudo;
+                collect_box_bg_image(abox, e.pseudo);
+                ns_box *gen = build_pseudo_inline_for(e.pseudo, e.dom, NULL);
+                if (gen && gen->kind == NS_BOX_INLINE && gen->text &&
+                    !*gen->text && !gen->inline_atomics) {
+                    ns_box_free(gen);
+                    gen = NULL;
+                }
+                if (gen) box_append_child(abox, gen);
             }
-            if (gen) box_append_child(abox, gen);
+            box_mark_abs_pseudo(abox, styles, &e);
         } else {
             g_abs_force_build = TRUE;
             abox = build_block(e.dom, styles);

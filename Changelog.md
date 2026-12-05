@@ -3,6 +3,65 @@ Changelog:
 
 1.0.55-dev:
 ======
+* Flexbox: an item in a column flex container keeps the space its
+  `margin-top: auto` / `margin-bottom: auto` took when it is laid out again
+  at its final width or height. An item with a `max-width` narrower than
+  the container is always laid out again, so it lost that space and sat
+  at the top instead of being centred: Bluesky's sign-up form was pinned
+  to the top of the window rather than centred beside its heading.
+* Forms: `<input type=date>`, `time`, `datetime-local`, `month` and `week`
+  show their empty mask and their value in the language's own order and
+  form, as other browsers do: `mm/dd/yyyy` and `01/15/2000` in US English,
+  `dd.mm.yyyy` and `15.01.2000` in German, `--:-- --` and `01:30 PM` for a
+  12-hour clock, `March 2024` for a month. Before, every one of them showed
+  `____-__-__` when empty and the raw ISO string otherwise.
+* Forms: a date can be typed into a focused `<input type=date>`. Digits
+  fill the fields in the language's order (month, day, year in US
+  English), a separator or a leading digit too large for a month or day
+  moves on to the next field, the partial entry shows in the box, and the
+  complete date becomes the value with `input` and `change` events.
+  Backspace takes back a digit or clears the date. Before, keys typed
+  into a date field were dropped, so a birth date on a sign-up form
+  (Bluesky's) could only be reached month by month in the picker.
+* Text decoration: an underline, overline or line-through drawn with the
+  default skip-ink (or with a custom thickness, offset or dash) leaves
+  out images, SVGs and inline-blocks inside the decorated text, as the
+  plain Pango path already did. A logo or figure image inside a link was
+  underlined across its full width, on Mastodon's sign-up page and on
+  Wikipedia image links.
+* CSSOM: `getComputedStyle(el, '::before').content` keeps `counter()`,
+  `attr()`, `url()` and the quote keywords as they are rather than
+  wrapping them in quotes, and reports `none` for a `::before` or
+  `::after` whose content is `normal`.
+* Generated content: an absolutely positioned `::before` or `::after` with
+  `display: flex` or `inline-flex` shows its content. Its text was given
+  the pseudo-element's own style, positioning included, so the flex
+  container dropped it as out of flow and the box collapsed to nothing:
+  Mastodon's numbered server rules showed empty circles on its sign-up
+  page.
+* Generated content: `text-transform` applies to the text of `::before` and
+  `::after`, inline or block-level. Before, it was ignored there, so
+  `content: "new"` with `text-transform: uppercase` showed in lower case.
+* Aspect ratio: a box with `aspect-ratio` and an automatic width takes its
+  `min-height` and `max-height` over to its width through the ratio, in
+  normal flow, floats, inline-blocks, absolute positioning, flex and grid
+  items alike; an explicit `min-width` or `max-width` still wins. Before,
+  only a definite `height` was carried over, so an `aspect-ratio: 1`
+  button with `min-height: 32px` and only an icon inside was 20px wide:
+  Mastodon's share, bookmark and menu buttons sat 12px closer together
+  than in other browsers.
+* Inline layout: an `inline-flex` or `inline-grid` box with `overflow`
+  other than `visible` lines up on its items' baseline. Only block
+  containers fall back to their bottom margin edge, as CSS Align says;
+  before, every clipping inline box did, so Mastodon's post counters sat
+  in a line box 5px too tall and its action bar grew from 32px to 34px.
+* IntersectionObserver: a percentage `rootMargin` on the top or bottom
+  resolves against the root's height, as the specification says, not its
+  width. And `<body>` no longer clips a target when its `overflow` is the
+  viewport's (it is whenever `<html>` leaves `overflow` visible): an
+  infinite list's sentinel lower than the body's 100% height counted as
+  hidden. Bluesky's Discover feed never asked for its next page; it now
+  loads more posts as it is scrolled.
 * Sticky positioning: a `position: sticky` box sticks within its nearest
   scroll container, which includes an `overflow: hidden` ancestor and an
   `overflow: auto` one with nothing to scroll. Before, only an ancestor

@@ -481,6 +481,10 @@ int JS_AddIntrinsicWeakRef(JSContext *ctx);
 #ifdef CONFIG_TEMPORAL_INTL
 int JS_AddIntrinsicTemporal(JSContext *ctx);
 int JS_AddIntrinsicIntl(JSContext *ctx);
+const char *JS_IntlShortDatePattern(const char *locale);
+int JS_IntlPrefersHour12(const char *locale);
+const char *JS_IntlDayPeriodName(const char *locale, int pm);
+const char *JS_IntlMonthName(const char *locale, int month0);
 #endif
 
 JSValue js_string_codePointRange(JSContext *ctx, JSValueConst this_val,
