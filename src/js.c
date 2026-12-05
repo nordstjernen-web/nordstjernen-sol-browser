@@ -36229,6 +36229,39 @@ ns_make_event(JSContext *ctx, const char *type, const ns_node *target)
     return event;
 }
 
+static int
+ns_event_init_members(JSContext *ctx, JSValueConst ev, const char *iface,
+                      JSValueConst init)
+{
+    ns_event_data *d = ns_event_data_of(ev);
+    if (!d) return 0;
+    for (gsize i = 0; i < G_N_ELEMENTS(ns_event_attrs); i++) {
+        const ns_event_attr *a = &ns_event_attrs[i];
+        if (strcmp(a->iface, iface) != 0) continue;
+        JSValue v = JS_GetPropertyStr(ctx, init, a->name);
+        if (JS_IsException(v)) return -1;
+        if (JS_IsUndefined(v)) continue;
+        if (a->kind == NS_EV_STRING) {
+            JSValue str = JS_ToString(ctx, v);
+            JS_FreeValue(ctx, v);
+            if (JS_IsException(str)) return -1;
+            v = str;
+        } else if (a->kind == NS_EV_NUMBER) {
+            double n;
+            int rc = JS_ToFloat64(ctx, &n, v);
+            JS_FreeValue(ctx, v);
+            if (rc < 0) return -1;
+            v = JS_NewFloat64(ctx, n);
+        } else if (a->kind == NS_EV_BOOL) {
+            gboolean b = JS_ToBool(ctx, v);
+            JS_FreeValue(ctx, v);
+            v = JS_NewBool(ctx, b);
+        }
+        JS_SetPropertyStr(ctx, d->state, a->name, v);
+    }
+    return 0;
+}
+
 static JSValue
 ns_event_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
@@ -36295,6 +36328,14 @@ ns_event_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *arg
             JSValue errv = has_init
                 ? JS_GetPropertyStr(ctx, argv[1], "error") : JS_UNDEFINED;
             JS_SetPropertyStr(ctx, ev, "error", errv);
+        }
+        if (cname && strcmp(cname, "Event") != 0 &&
+            argc >= 2 && JS_IsObject(argv[1]) &&
+            ns_event_init_members(ctx, ev, cname, argv[1]) < 0) {
+            JS_FreeCString(ctx, cname);
+            JS_FreeValue(ctx, cnamev);
+            JS_FreeValue(ctx, ev);
+            return JS_EXCEPTION;
         }
         if (cname) JS_FreeCString(ctx, cname);
         JS_FreeValue(ctx, cnamev);
