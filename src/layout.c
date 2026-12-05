@@ -7281,15 +7281,9 @@ pseudo_item_block(ns_box *run, const ns_style *ps)
 }
 
 static ns_box *
-build_pseudo_block_for(const ns_style *ps, const ns_node *host)
+pseudo_block_with_content(const ns_style *ps, const ns_node *host)
 {
-    if (!ps) return NULL;
-    if (style_is_absolute_or_fixed(ps) || !pseudo_generates_box(ps)) return NULL;
     const ns_css_value *cv = ps->values[NS_CSS_CONTENT];
-    ns_display d = ns_css_display_of(ps);
-    if (!ps->values[NS_CSS_DISPLAY] || ns_display_is_none(d) ||
-        d.outer == NS_DISPLAY_OUTER_INLINE)
-        return NULL;
     char *resolved = *cv->u.keyword
         ? resolve_pseudo_content(cv->u.keyword, host, ps) : g_strdup("");
     if (!resolved) return NULL;
@@ -7306,6 +7300,18 @@ build_pseudo_block_for(const ns_style *ps, const ns_node *host)
     g_free(quote);
     g_free(resolved);
     return pb;
+}
+
+static ns_box *
+build_pseudo_block_for(const ns_style *ps, const ns_node *host)
+{
+    if (!ps) return NULL;
+    if (style_is_absolute_or_fixed(ps) || !pseudo_generates_box(ps)) return NULL;
+    ns_display d = ns_css_display_of(ps);
+    if (!ps->values[NS_CSS_DISPLAY] || ns_display_is_none(d) ||
+        d.outer == NS_DISPLAY_OUTER_INLINE)
+        return NULL;
+    return pseudo_block_with_content(ps, host);
 }
 
 static void
@@ -22805,17 +22811,23 @@ process_absolute_boxes(ns_box *root, GHashTable *styles, double viewport_width)
 
         ns_box *abox;
         if (e.pseudo) {
-            abox = box_new(NS_BOX_BLOCK);
-            abox->style = e.pseudo;
-            box_mark_abs_pseudo(abox, styles, &e);
-            collect_box_bg_image(abox, e.pseudo);
-            ns_box *gen = build_pseudo_inline_for(e.pseudo, e.dom, NULL);
-            if (gen && gen->kind == NS_BOX_INLINE && gen->text && !*gen->text &&
-                !gen->inline_atomics) {
-                ns_box_free(gen);
-                gen = NULL;
+            char *image_url = style_content_image_url(e.pseudo);
+            abox = image_url ? NULL
+                             : pseudo_block_with_content(e.pseudo, e.dom);
+            g_free(image_url);
+            if (!abox) {
+                abox = box_new(NS_BOX_BLOCK);
+                abox->style = e.pseudo;
+                collect_box_bg_image(abox, e.pseudo);
+                ns_box *gen = build_pseudo_inline_for(e.pseudo, e.dom, NULL);
+                if (gen && gen->kind == NS_BOX_INLINE && gen->text &&
+                    !*gen->text && !gen->inline_atomics) {
+                    ns_box_free(gen);
+                    gen = NULL;
+                }
+                if (gen) box_append_child(abox, gen);
             }
-            if (gen) box_append_child(abox, gen);
+            box_mark_abs_pseudo(abox, styles, &e);
         } else {
             g_abs_force_build = TRUE;
             abox = build_block(e.dom, styles);

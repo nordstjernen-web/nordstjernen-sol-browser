@@ -23,6 +23,12 @@ Changelog:
   Backspace takes back a digit or clears the date. Before, keys typed
   into a date field were dropped, so a birth date on a sign-up form
   (Bluesky's) could only be reached month by month in the picker.
+* Generated content: an absolutely positioned `::before` or `::after` with
+  `display: flex` or `inline-flex` shows its content. Its text was given
+  the pseudo-element's own style, positioning included, so the flex
+  container dropped it as out of flow and the box collapsed to nothing:
+  Mastodon's numbered server rules showed empty circles on its sign-up
+  page.
 * Generated content: `text-transform` applies to the text of `::before` and
   `::after`, inline or block-level. Before, it was ignored there, so
   `content: "new"` with `text-transform: uppercase` showed in lower case.
