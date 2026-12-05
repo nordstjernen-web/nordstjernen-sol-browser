@@ -10137,6 +10137,13 @@ box_padding_contains(const ns_box *b, double x, double y)
 }
 
 gboolean
+ns_box_overflow_is_viewports(const ns_box *b)
+{
+    return b && (box_overflow_is_viewports(b) ||
+                 box_overflow_goes_to_viewport(b));
+}
+
+gboolean
 ns_box_clips_out_point(const ns_box *b, double x, double y)
 {
     return box_clips_children(b) && !box_padding_contains(b, x, y);

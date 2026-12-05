@@ -34929,6 +34929,7 @@ ns_io_overflow_clips(const ns_box *box)
     if (box->kind != NS_BOX_BLOCK && box->kind != NS_BOX_TABLE_CAPTION &&
         box->kind != NS_BOX_TABLE_CELL)
         return FALSE;
+    if (ns_box_overflow_is_viewports(box)) return FALSE;
     const char *overflow = ns_style_keyword(box->style, NS_CSS_OVERFLOW);
     const char *overflow_x = ns_style_keyword(box->style, NS_CSS_OVERFLOW_X);
     const char *overflow_y = ns_style_keyword(box->style, NS_CSS_OVERFLOW_Y);
@@ -35018,11 +35019,11 @@ ns_io_compute_entry(JSContext *ctx, ns_io_observer *o,
     ns_js *js = js_from_ctx(ctx);
     if (js) layout_root = js->layout_root;
     double margin_top = o->margin_top.percentage
-        ? o->margin_top.value * *rw / 100.0 : o->margin_top.value;
+        ? o->margin_top.value * *rh / 100.0 : o->margin_top.value;
     double margin_right = o->margin_right.percentage
         ? o->margin_right.value * *rw / 100.0 : o->margin_right.value;
     double margin_bottom = o->margin_bottom.percentage
-        ? o->margin_bottom.value * *rw / 100.0 : o->margin_bottom.value;
+        ? o->margin_bottom.value * *rh / 100.0 : o->margin_bottom.value;
     double margin_left = o->margin_left.percentage
         ? o->margin_left.value * *rw / 100.0 : o->margin_left.value;
     double r_left = *rx - margin_left;

@@ -379,6 +379,7 @@ ns_box *ns_box_hit_scrollbar(ns_box *root, double x, double y,
                              double *lx, double *ly);
 
 gboolean ns_box_clips_out_point(const ns_box *b, double x, double y);
+gboolean ns_box_overflow_is_viewports(const ns_box *b);
 
 const ns_node *ns_box_hit_form_dom(const ns_box *root, double x, double y);
 gboolean ns_box_field_value_offset_at(const ns_box *root, const ns_node *field,

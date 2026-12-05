@@ -23,6 +23,13 @@ Changelog:
   Backspace takes back a digit or clears the date. Before, keys typed
   into a date field were dropped, so a birth date on a sign-up form
   (Bluesky's) could only be reached month by month in the picker.
+* IntersectionObserver: a percentage `rootMargin` on the top or bottom
+  resolves against the root's height, as the specification says, not its
+  width. And `<body>` no longer clips a target when its `overflow` is the
+  viewport's (it is whenever `<html>` leaves `overflow` visible): an
+  infinite list's sentinel lower than the body's 100% height counted as
+  hidden. Bluesky's Discover feed never asked for its next page; it now
+  loads more posts as it is scrolled.
 * Sticky positioning: a `position: sticky` box sticks within its nearest
   scroll container, which includes an `overflow: hidden` ancestor and an
   `overflow: auto` one with nothing to scroll. Before, only an ancestor
