@@ -88,6 +88,7 @@ they regenerate.
 | 2026-07-13 | dcd3e8d | 510951e15 | 495/742 (66%) | 70722/71907 (98%) | partial: dom/events |
 | 2026-07-13 | bc60318 | 510951e15 | 497/742 (66%) | 70732/71907 (98%) | partial: dom/traversal html/webappapis/timers |
 | 2026-07-13 | 14fcea1 | 510951e15 | 501/742 (67%) | 70743/71907 (98%) | partial: dom/events |
+| 2026-12-05 | d90380dd2 | 47fcb9dc6d | 637/875 (72%) | 70616/73155 (96%) | full |
 
 "Files ok" counts test files where the harness completed and every
 subtest passed; "subtests passing" counts individual testharness.js
@@ -95,30 +96,30 @@ results. The Notes column records whether a row came from a full or
 partial run — a partial row mixes revisions for the areas it did not
 touch.
 
-## Per-area results — 2026-07-13
+## Per-area results — 2026-12-05
 
-Per-file detail for this run: `docs/wpt-runs/2026-07-13-14fcea1.tsv`.
+Per-file detail for this run: `docs/wpt-runs/2026-12-05-d90380dd2.tsv`.
 
 | Area | Files ok | Subtests passing | Fail | Timeout | Notrun | Precondition failed |
 |------|----------|------------------|------|---------|--------|---------------------|
-| `dom/nodes` | 171/278 | 12734/12965 | 206 | 10 | 9 | 6 |
-| `dom/events` | 141/192 | 740/829 | 50 | 15 | 24 | 0 |
-| `dom/traversal` | 16/18 | 1602/1608 | 6 | 0 | 0 | 0 |
-| `dom/ranges` | 38/57 | 44385/44565 | 180 | 0 | 0 | 0 |
-| `dom/lists` | 5/5 | 189/189 | 0 | 0 | 0 | 0 |
-| `dom/collections` | 5/10 | 43/53 | 10 | 0 | 0 | 0 |
-| `url` | 18/35 | 8502/8679 | 177 | 0 | 0 | 0 |
+| `dom/nodes` | 276/372 | 13492/14135 | 635 | 2 | 0 | 6 |
+| `dom/events` | 142/206 | 744/881 | 113 | 9 | 15 | 0 |
+| `dom/traversal` | 16/18 | 1604/1610 | 6 | 0 | 0 | 0 |
+| `dom/ranges` | 41/69 | 43263/44710 | 1447 | 0 | 0 | 0 |
+| `dom/lists` | 4/5 | 188/189 | 1 | 0 | 0 | 0 |
+| `dom/collections` | 8/12 | 55/60 | 5 | 0 | 0 | 0 |
+| `url` | 28/36 | 8677/8907 | 230 | 0 | 0 | 0 |
 | `console` | 7/12 | 51/56 | 5 | 0 | 0 | 0 |
-| `hr-time` | 7/13 | 34/51 | 17 | 0 | 0 | 0 |
+| `hr-time` | 8/17 | 46/64 | 18 | 0 | 0 | 0 |
 | `html/webappapis/atob` | 1/1 | 380/380 | 0 | 0 | 0 | 0 |
-| `html/webappapis/timers` | 10/13 | 14/17 | 3 | 0 | 0 | 0 |
-| `html/dom/elements` | 58/67 | 1721/1776 | 54 | 1 | 0 | 0 |
-| `WebCryptoAPI/digest` | 2/5 | 164/535 | 371 | 0 | 0 | 0 |
-| `xhr/formdata` | 15/18 | 77/80 | 3 | 0 | 0 | 0 |
-| `html/semantics/forms/the-form-element` | 7/18 | 107/124 | 11 | 2 | 4 | 0 |
-| **Total** | **501/742** | **70743/71907** | **1093** | **28** | **37** | **6** |
+| `html/webappapis/timers` | 13/17 | 22/26 | 4 | 0 | 0 | 0 |
+| `html/dom/elements` | 64/70 | 1782/1810 | 28 | 0 | 0 | 0 |
+| `WebCryptoAPI/digest` | 1/1 | 116/116 | 0 | 0 | 0 | 0 |
+| `xhr/formdata` | 16/18 | 79/81 | 2 | 0 | 0 | 0 |
+| `html/semantics/forms/the-form-element` | 12/21 | 117/130 | 8 | 2 | 3 | 0 |
+| **Total** | **637/875** | **70616/73155** | **2502** | **13** | **18** | **6** |
 
-## ROI by area — 2026-07-13
+## ROI by area — 2026-12-05
 
 Where score is cheapest to win, from the same data. Available
 gain is the non-passing subtest count (sorted descending);
@@ -131,21 +132,21 @@ file.
 
 | Area | Available gain | Affected files | Gain/file | Harness-broken | Near-ok |
 |------|----------------|----------------|-----------|----------------|---------|
-| `WebCryptoAPI/digest` | 371 | 3 | 123.7 | 0 | 0 |
-| `dom/nodes` | 231 | 107 | 2.2 | 13 | 63 |
-| `dom/ranges` | 180 | 19 | 9.5 | 0 | 3 |
-| `url` | 177 | 17 | 10.4 | 0 | 6 |
-| `dom/events` | 89 | 51 | 1.7 | 23 | 25 |
-| `html/dom/elements` | 55 | 9 | 6.1 | 1 | 5 |
-| `hr-time` | 17 | 6 | 2.8 | 1 | 4 |
-| `html/semantics/forms/the-form-element` | 17 | 11 | 1.5 | 2 | 8 |
-| `dom/collections` | 10 | 5 | 2.0 | 0 | 4 |
+| `dom/ranges` | 1447 | 28 | 51.7 | 0 | 3 |
+| `dom/nodes` | 643 | 96 | 6.7 | 3 | 65 |
+| `url` | 230 | 8 | 28.8 | 0 | 3 |
+| `dom/events` | 137 | 64 | 2.1 | 16 | 40 |
+| `html/dom/elements` | 28 | 6 | 4.7 | 0 | 3 |
+| `hr-time` | 18 | 9 | 2.0 | 0 | 7 |
+| `html/semantics/forms/the-form-element` | 13 | 9 | 1.4 | 2 | 7 |
 | `dom/traversal` | 6 | 2 | 3.0 | 0 | 1 |
+| `dom/collections` | 5 | 4 | 1.2 | 0 | 4 |
 | `console` | 5 | 5 | 1.0 | 0 | 5 |
-| `html/webappapis/timers` | 3 | 3 | 1.0 | 0 | 3 |
-| `xhr/formdata` | 3 | 3 | 1.0 | 0 | 3 |
-| `dom/lists` | 0 | 0 | - | 0 | 0 |
+| `html/webappapis/timers` | 4 | 4 | 1.0 | 0 | 4 |
+| `xhr/formdata` | 2 | 2 | 1.0 | 0 | 2 |
+| `dom/lists` | 1 | 1 | 1.0 | 0 | 1 |
 | `html/webappapis/atob` | 0 | 0 | - | 0 | 0 |
+| `WebCryptoAPI/digest` | 0 | 0 | - | 0 | 0 |
 
 ## Top 10 improvements — 2026-07-13
 
