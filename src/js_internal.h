@@ -243,6 +243,7 @@ struct ns_js {
     ns_node      *raf_frame_ctx;
     JSValue       fonts_set;
     GHashTable   *range_registries;
+    GPtrArray    *script_writer_docs;
     GHashTable   *style_table;
     const struct ns_box *layout_root;
     GHashTable   *box_lookup_cache;
@@ -354,11 +355,6 @@ struct ns_js {
     GPtrArray    *pending_scrollend;
     gboolean      pending_scrollend_doc;
     int           eval_depth;
-    GString      *document_write_buffer;
-    ns_node      *document_write_script;
-    gboolean      document_write_parser_open;
-    const ns_node *document_write_body_doc;
-    guint         document_write_body_count;
     GPtrArray    *deferred_script_roots;
     GPtrArray    *async_script_roots;
     GPtrArray    *script_root_order;

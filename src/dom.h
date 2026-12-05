@@ -82,6 +82,13 @@ typedef void (*ns_node_invalidator)(ns_node *self);
 #define NS_SVG_NAMESPACE    "http://www.w3.org/2000/svg"
 #define NS_MATHML_NAMESPACE "http://www.w3.org/1998/Math/MathML"
 
+typedef struct ns_doc_writer {
+    GString *buffer;
+    struct ns_node *script;
+    guint body_count;
+    gboolean parser_open;
+} ns_doc_writer;
+
 typedef struct ns_node_extra {
     void  *backing;
     void (*backing_free)(void *);
@@ -89,6 +96,7 @@ typedef struct ns_node_extra {
     GHashTable *class_index;
     GHashTable *tag_index;
     struct ns_node *tpl_content;
+    ns_doc_writer *writer;
     int src_line;
     int src_col;
 } ns_node_extra;

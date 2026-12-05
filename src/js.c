@@ -68154,13 +68154,13 @@ ns_realmdoc_getElementById(JSContext *ctx, JSValueConst this_val,
     return found ? ns_make_element(ctx, found) : JS_NULL;
 }
 
-static JSValue ns_realmdoc_open(JSContext *ctx, JSValueConst this_val,
+static JSValue ns_document_open(JSContext *ctx, JSValueConst this_val,
                                 int argc, JSValueConst *argv);
-static JSValue ns_realmdoc_close(JSContext *ctx, JSValueConst this_val,
+static JSValue ns_document_close(JSContext *ctx, JSValueConst this_val,
                                  int argc, JSValueConst *argv);
-static JSValue ns_realmdoc_write(JSContext *ctx, JSValueConst this_val,
+static JSValue ns_document_write(JSContext *ctx, JSValueConst this_val,
                                  int argc, JSValueConst *argv);
-static JSValue ns_realmdoc_writeln(JSContext *ctx, JSValueConst this_val,
+static JSValue ns_document_writeln(JSContext *ctx, JSValueConst this_val,
                                    int argc, JSValueConst *argv);
 
 static JSValue
@@ -68262,16 +68262,16 @@ ns_make_realm_document(JSContext *ctx, ns_node *doc_node, const char *url,
     ns_bind_fn(ctx, w, "adoptNode",          ns_document_adopt_node, 1);
     ns_bind_fn(ctx, w, "getElementById",     ns_realmdoc_getElementById, 1);
     JS_DefinePropertyValueStr(ctx, w, "open",
-        JS_NewCFunction(ctx, ns_realmdoc_open, "open", 0),
+        JS_NewCFunction(ctx, ns_document_open, "open", 0),
         JS_PROP_C_W_E);
     JS_DefinePropertyValueStr(ctx, w, "close",
-        JS_NewCFunction(ctx, ns_realmdoc_close, "close", 0),
+        JS_NewCFunction(ctx, ns_document_close, "close", 0),
         JS_PROP_C_W_E);
     JS_DefinePropertyValueStr(ctx, w, "write",
-        JS_NewCFunction(ctx, ns_realmdoc_write, "write", 1),
+        JS_NewCFunction(ctx, ns_document_write, "write", 1),
         JS_PROP_C_W_E);
     JS_DefinePropertyValueStr(ctx, w, "writeln",
-        JS_NewCFunction(ctx, ns_realmdoc_writeln, "writeln", 1),
+        JS_NewCFunction(ctx, ns_document_writeln, "writeln", 1),
         JS_PROP_C_W_E);
     ns_bind_fn(ctx, w, "querySelector",      ns_element_querySelector, 1);
     ns_bind_fn(ctx, w, "querySelectorAll",   ns_element_querySelectorAll, 1);
@@ -68837,16 +68837,49 @@ ns_document_get_compatMode(JSContext *ctx, JSValueConst this_val)
 }
 
 static ns_node *
-ns_document_write_parent(ns_js *js, ns_node **out_ref)
+ns_document_frame_host(const ns_node *doc)
+{
+    ns_node *host = doc ? doc->parent : NULL;
+    if (host && host->kind == NS_NODE_ELEMENT &&
+        (ns_node_is_tag(host, NS_TAG_IFRAME) ||
+         ns_node_is_tag(host, NS_TAG_FRAME)))
+        return host;
+    return NULL;
+}
+
+static ns_node *
+ns_node_document_element(const ns_node *doc)
+{
+    for (ns_node *c = doc->first_child; c; c = c->next_sibling)
+        if (c->kind == NS_NODE_ELEMENT) return c;
+    return NULL;
+}
+
+static ns_node *
+ns_document_written_frame(const ns_js *js, const ns_node *doc)
+{
+    return doc != js->current_doc ? ns_document_frame_host(doc) : NULL;
+}
+
+static ns_doc_writer *
+ns_doc_writer_of(ns_node *doc)
+{
+    ns_node_extra *extra = ns_node_extra_get(doc);
+    if (!extra->writer) extra->writer = g_new0(ns_doc_writer, 1);
+    return extra->writer;
+}
+
+static ns_node *
+ns_document_write_parent(ns_node *doc, ns_node **out_ref)
 {
     if (out_ref) *out_ref = NULL;
-    if (!js || !js->current_doc) return NULL;
-    ns_node *script = js->document_write_script;
+    if (!doc) return NULL;
+    ns_node *script = ns_doc_writer_of(doc)->script;
     if (script && script->parent) {
         if (out_ref) *out_ref = script;
         return script->parent;
     }
-    ns_node *body = ns_node_find_first_element(js->current_doc, "body");
+    ns_node *body = ns_node_find_first_element(doc, "body");
     if (body && out_ref) *out_ref = body->last_child;
     return body;
 }
@@ -68937,8 +68970,8 @@ ns_document_write_move_children(ns_js *js, ns_node *from, ns_node *parent,
 }
 
 static gboolean
-ns_document_write_from_head(ns_js *js, ns_node *head, ns_node *ref,
-                            const char *html, gboolean scripting,
+ns_document_write_from_head(ns_js *js, ns_doc_writer *writer, ns_node *head,
+                            ns_node *ref, const char *html, gboolean scripting,
                             GPtrArray *inserted, ns_node **body_out)
 {
     ns_node *live_html = head->parent;
@@ -68953,17 +68986,13 @@ ns_document_write_from_head(ns_js *js, ns_node *head, ns_node *ref,
     ns_node *w_body = ns_node_child_element_named(w_html, "body");
     js->throw_on_dynamic_markup++;
     ns_document_write_merge_attrs(js, live_html, w_html);
-    if (js->document_write_body_doc != js->current_doc) {
-        js->document_write_body_doc = js->current_doc;
-        js->document_write_body_count = 0;
-    }
-    gboolean in_body = js->document_write_body_count > 0;
+    gboolean in_body = writer->body_count > 0;
     if (!in_body)
         ns_document_write_move_children(js, w_head, head, ref, FALSE, inserted);
     if (in_body || (w_body && w_body->first_child)) {
         ns_document_write_merge_attrs(js, live_body, w_body);
         ns_node *anchor = live_body->first_child;
-        for (guint i = 0; anchor && i < js->document_write_body_count; i++)
+        for (guint i = 0; anchor && i < writer->body_count; i++)
             anchor = anchor->next_sibling;
         guint before = inserted->len;
         if (in_body)
@@ -68971,7 +69000,7 @@ ns_document_write_from_head(ns_js *js, ns_node *head, ns_node *ref,
                                             TRUE, inserted);
         ns_document_write_move_children(js, w_body, live_body, anchor, TRUE,
                                         inserted);
-        js->document_write_body_count += inserted->len - before;
+        writer->body_count += inserted->len - before;
         *body_out = live_body;
     }
     js->throw_on_dynamic_markup--;
@@ -68979,19 +69008,34 @@ ns_document_write_from_head(ns_js *js, ns_node *head, ns_node *ref,
     return TRUE;
 }
 
+static JSValue
+ns_document_object_of(ns_js *js, ns_node *doc)
+{
+    if (doc != js->current_doc)
+        return doc->js_wrapper
+            ? JS_DupValue(js->ctx, JS_MKPTR(JS_TAG_OBJECT, doc->js_wrapper))
+            : JS_UNDEFINED;
+    JSValue global = JS_GetGlobalObject(js->ctx);
+    JSValue document = JS_GetPropertyStr(js->ctx, global, "document");
+    JS_FreeValue(js->ctx, global);
+    return document;
+}
+
 static void
-ns_document_write_finish(ns_js *js, ns_node *parent, ns_node *body_parent,
-                         GPtrArray *inserted)
+ns_document_write_finish(ns_js *js, ns_node *doc, ns_node *parent,
+                         ns_node *body_parent, GPtrArray *inserted)
 {
     if (inserted->len > 0) {
-        JSValue global = JS_GetGlobalObject(js->ctx);
-        JSValue document = JS_GetPropertyStr(js->ctx, global, "document");
+        JSValue document = ns_document_object_of(js, doc);
         for (guint i = 0; i < inserted->len; i++)
             ns_document_expose_legacy_named(js, g_ptr_array_index(inserted, i),
                                             document);
         JS_FreeValue(js->ctx, document);
-        JS_FreeValue(js->ctx, global);
         js->mutated = TRUE;
+    }
+    gboolean frame_awaits_realm = ns_document_written_frame(js, doc) &&
+                                  !ns_js_node_realm_context(js, doc);
+    if (inserted->len > 0 && !frame_awaits_realm) {
         js->throw_on_dynamic_markup++;
         ns_ce_upgrade_subtree_all(js, parent);
         if (body_parent) ns_ce_upgrade_subtree_all(js, body_parent);
@@ -69003,18 +69047,55 @@ ns_document_write_finish(ns_js *js, ns_node *parent, ns_node *body_parent,
 }
 
 static void
-ns_js_flush_document_write(ns_js *js)
+ns_document_write_whole(ns_js *js, ns_node *doc, const char *html)
 {
-    if (!js || !js->document_write_buffer) return;
-    if (js->document_write_buffer->len == 0) {
-        js->document_write_script = NULL;
+    gboolean scripting = !(doc->flags & NS_NODE_SCRIPTING_DISABLED);
+    ns_node *parsed = ns_html_parse_with_scripting(html, -1, scripting);
+    if (!parsed) return;
+    guint quirks = NS_NODE_QUIRKS | NS_NODE_LIMITED_QUIRKS;
+    doc->flags = (doc->flags & ~quirks) | (parsed->flags & quirks);
+    GPtrArray *inserted = g_ptr_array_new();
+    js->throw_on_dynamic_markup++;
+    ns_node *c = parsed->first_child;
+    while (c) {
+        ns_node *next = c->next_sibling;
+        ns_node_own_strings_deep(c);
+        ns_node_remove(c);
+        ns_node_append_child(doc, c);
+        ns_js_record_child_change(js, doc, c, NULL,
+                                  c->prev_sibling, c->next_sibling);
+        g_ptr_array_add(inserted, c);
+        c = next;
+    }
+    js->throw_on_dynamic_markup--;
+    ns_node_free(parsed);
+    ns_doc_tag_index_build(doc);
+    ns_doc_id_index_build(doc);
+    ns_doc_class_index_build(doc);
+    ns_document_write_finish(js, doc, doc, NULL, inserted);
+}
+
+static void
+ns_document_flush_writes(ns_js *js, ns_node *doc)
+{
+    ns_doc_writer *writer = doc && doc->extra ? doc->extra->writer : NULL;
+    if (!js || !writer || !writer->buffer) return;
+    if (writer->buffer->len == 0) {
+        writer->script = NULL;
+        return;
+    }
+    gboolean from_script = writer->script != NULL;
+    char *html = g_strdup(writer->buffer->str);
+    g_string_truncate(writer->buffer, 0);
+    if (!from_script && !ns_node_document_element(doc)) {
+        writer->script = NULL;
+        ns_document_write_whole(js, doc, html);
+        g_free(html);
         return;
     }
     ns_node *ref = NULL;
-    ns_node *parent = ns_document_write_parent(js, &ref);
-    char *html = g_strdup(js->document_write_buffer->str);
-    g_string_truncate(js->document_write_buffer, 0);
-    js->document_write_script = NULL;
+    ns_node *parent = ns_document_write_parent(doc, &ref);
+    writer->script = NULL;
     if (!parent) {
         g_free(html);
         return;
@@ -69026,10 +69107,10 @@ ns_js_flush_document_write(ns_js *js)
     ns_node *body_parent = NULL;
     GPtrArray *inserted = g_ptr_array_new();
     if (ref && ns_node_is_tag(parent, NS_TAG_HEAD) &&
-        ns_document_write_from_head(js, parent, ref, html, scripting,
+        ns_document_write_from_head(js, writer, parent, ref, html, scripting,
                                     inserted, &body_parent)) {
         g_free(html);
-        ns_document_write_finish(js, parent, body_parent, inserted);
+        ns_document_write_finish(js, doc, parent, body_parent, inserted);
         return;
     }
     ns_node *fragment = ns_html_parse_fragment_with_scripting(
@@ -69058,31 +69139,83 @@ ns_js_flush_document_write(ns_js *js)
     }
     ns_node_free(fragment);
     js->throw_on_dynamic_markup--;
-    ns_document_write_finish(js, parent, NULL, inserted);
+    ns_document_write_finish(js, doc, parent, NULL, inserted);
 }
 
 static void
-ns_document_open_impl(ns_js *js)
+ns_js_flush_document_write(ns_js *js)
 {
-    if (!js || !js->current_doc) return;
-    ns_js_orphan_children(js, js->current_doc);
-    ns_node *html = ns_node_new_element(g_strdup("html"));
-    ns_node *head = ns_node_new_element(g_strdup("head"));
-    ns_node *body = ns_node_new_element(g_strdup("body"));
-    ns_node_append_child(html, head);
-    ns_node_append_child(html, body);
-    ns_node_append_child(js->current_doc, html);
-    ns_doc_tag_index_build(js->current_doc);
-    ns_doc_id_index_build(js->current_doc);
-    ns_doc_class_index_build(js->current_doc);
-    if (js->document_write_buffer)
-        g_string_truncate(js->document_write_buffer, 0);
-    js->document_write_script = NULL;
-    js->document_write_body_doc = NULL;
-    js->document_write_body_count = 0;
-    js->document_write_parser_open = TRUE;
+    if (!js) return;
+    ns_document_flush_writes(js, js->current_doc);
+    while (js->script_writer_docs && js->script_writer_docs->len > 0) {
+        ns_node *doc = g_ptr_array_steal_index(js->script_writer_docs,
+                                                js->script_writer_docs->len - 1);
+        ns_document_flush_writes(js, doc);
+        if (doc->extra && doc->extra->writer)
+            doc->extra->writer->script = NULL;
+    }
+}
+
+static void
+ns_js_note_script_writer(ns_js *js, ns_node *doc)
+{
+    if (!js->script_writer_docs)
+        js->script_writer_docs = g_ptr_array_new();
+    if (!g_ptr_array_find(js->script_writer_docs, doc, NULL))
+        g_ptr_array_add(js->script_writer_docs, doc);
+}
+
+static void
+ns_js_forget_script_writers_in(ns_js *js, const ns_node *root)
+{
+    for (guint i = 0; js->script_writer_docs &&
+                      i < js->script_writer_docs->len; ) {
+        ns_node *doc = g_ptr_array_index(js->script_writer_docs, i);
+        ns_doc_writer *writer = doc->extra ? doc->extra->writer : NULL;
+        if (ns_js_node_in_tree(doc, root)) {
+            g_ptr_array_remove_index(js->script_writer_docs, i);
+            continue;
+        }
+        if (writer && writer->script && ns_js_node_in_tree(writer->script, root))
+            writer->script = NULL;
+        i++;
+    }
+}
+
+static void ns_document_abort_frame_navigation(ns_js *js, ns_node *host);
+static void ns_js_erase_document_listeners(ns_js *js, const ns_node *doc);
+static void ns_document_queue_written_load(ns_js *js, ns_node *host);
+
+static void
+ns_document_open_impl(ns_js *js, ns_node *doc)
+{
+    if (!js || !doc) return;
+    if (ns_document_frame_host(doc))
+        ns_js_erase_document_listeners(js, doc);
+    ns_node *host = ns_document_written_frame(js, doc);
+    if (host) {
+        ns_element_set_attr(host, "data-nd-doc-written", "1");
+        ns_document_abort_frame_navigation(js, host);
+    }
+    ns_js_orphan_children(js, doc);
+    ns_doc_tag_index_build(doc);
+    ns_doc_id_index_build(doc);
+    ns_doc_class_index_build(doc);
+    ns_doc_writer *writer = ns_doc_writer_of(doc);
+    if (writer->buffer) g_string_truncate(writer->buffer, 0);
+    writer->script = NULL;
+    writer->body_count = 0;
+    writer->parser_open = TRUE;
     js->mutated = TRUE;
-    ns_node_arm_js_invalidate(js->current_doc);
+    ns_node_arm_js_invalidate(doc);
+}
+
+static ns_node *
+ns_document_write_script(const ns_js *js, const ns_node *doc)
+{
+    const ns_node *owner = ns_node_owner_doc(js->current_script);
+    gboolean own = owner ? owner == doc : doc == js->current_doc;
+    return own ? js->current_script : NULL;
 }
 
 static JSValue
@@ -69090,19 +69223,23 @@ ns_document_open(JSContext *ctx, JSValueConst this_val,
                  int argc, JSValueConst *argv)
 {
     ns_js *js = js_from_ctx(ctx);
-    ns_node *target = ns_unwrap_element_mut(this_val);
-    if (js && target && target != js->current_doc)
-        return ns_realmdoc_open(ctx, this_val, argc, argv);
+    ns_node *doc = ns_unwrap_element_mut(this_val);
     if (js && js->throw_on_dynamic_markup > 0)
         return ns_throw_dom_exception(ctx, "InvalidStateError", 11,
                                       "document.open during parser-created "
                                       "element construction");
-    if (argc >= 3)
+    if (argc >= 3) {
+        if (js && doc && doc != js->current_doc)
+            return ns_throw_dom_exception(ctx, "InvalidAccessError", 15,
+                                          "document.open(url, name, features) "
+                                          "requires a window");
         return ns_window_open_method(ctx, this_val, argc, argv);
-    if (js && js->current_script &&
-        ns_js_doc_ready_state(js, js->current_doc) < 2)
+    }
+    if (!js || !doc) return JS_DupValue(ctx, this_val);
+    if (ns_document_write_script(js, doc) &&
+        ns_js_doc_ready_state(js, doc) < 2)
         return JS_DupValue(ctx, this_val);
-    if (js) ns_document_open_impl(js);
+    ns_document_open_impl(js, doc);
     return JS_DupValue(ctx, this_val);
 }
 
@@ -69110,19 +69247,22 @@ static JSValue
 ns_document_close(JSContext *ctx, JSValueConst this_val,
                   int argc, JSValueConst *argv)
 {
-    ns_js *js = js_from_ctx(ctx);
-    ns_node *target = ns_unwrap_element_mut(this_val);
-    if (js && target && target != js->current_doc)
-        return ns_realmdoc_close(ctx, this_val, argc, argv);
     (void)argc; (void)argv;
+    ns_js *js = js_from_ctx(ctx);
+    ns_node *doc = ns_unwrap_element_mut(this_val);
     if (js && js->throw_on_dynamic_markup > 0)
         return ns_throw_dom_exception(ctx, "InvalidStateError", 11,
                                       "document.close during parser-created "
                                       "element construction");
-    if (js) {
-        ns_js_flush_document_write(js);
-        js->document_write_parser_open = FALSE;
-    }
+    ns_doc_writer *writer = doc && doc->extra ? doc->extra->writer : NULL;
+    if (!js || !writer) return JS_UNDEFINED;
+    gboolean was_open = writer->parser_open;
+    ns_document_flush_writes(js, doc);
+    if (was_open && !ns_node_document_element(doc))
+        ns_document_write_whole(js, doc, "");
+    writer->parser_open = FALSE;
+    ns_node *host = ns_document_written_frame(js, doc);
+    if (host && was_open) ns_document_queue_written_load(js, host);
     return JS_UNDEFINED;
 }
 
@@ -69148,6 +69288,10 @@ ns_written_markup_is_complete(const char *s)
         }
         gboolean closing = p[1] == '/';
         const char *name = p + (closing ? 2 : 1);
+        if (!*name) {
+            ok = FALSE;
+            break;
+        }
         if (!g_ascii_isalpha(*name)) {
             if (*name == '!' || *name == '?') {
                 const char *end = strchr(name, '>');
@@ -69208,45 +69352,43 @@ ns_written_markup_is_complete(const char *s)
     return ok;
 }
 
-static ns_node *
-ns_document_write_script(const ns_js *js)
-{
-    const ns_node *owner = ns_node_owner_doc(js->current_script);
-    return owner && owner != js->current_doc ? NULL : js->current_script;
-}
-
 static JSValue
-ns_document_write_common(JSContext *ctx, int argc, JSValueConst *argv,
-                         gboolean newline)
+ns_document_write_to(JSContext *ctx, JSValueConst this_val, int argc,
+                     JSValueConst *argv, gboolean newline)
 {
     ns_js *js = js_from_ctx(ctx);
-    if (!js || !js->current_doc) return JS_UNDEFINED;
+    ns_node *doc = ns_unwrap_element_mut(this_val);
+    if (!js || !doc) return JS_UNDEFINED;
     if (js->throw_on_dynamic_markup > 0)
         return ns_throw_dom_exception(ctx, "InvalidStateError", 11,
                                       "document.write during parser-created "
                                       "element construction");
-    ns_node *script = ns_document_write_script(js);
+    ns_node *script = ns_document_write_script(js, doc);
     if (!script && js->ignore_destructive_writes > 0)
         return JS_UNDEFINED;
-    if (!script && ns_js_doc_ready_state(js, js->current_doc) >= 1 &&
-        !js->document_write_parser_open)
-        ns_document_open_impl(js);
-    if (js->document_write_buffer &&
-        js->document_write_script != script)
-        ns_js_flush_document_write(js);
-    if (!js->document_write_buffer)
-        js->document_write_buffer = g_string_new(NULL);
-    js->document_write_script = script;
+    ns_doc_writer *writer = ns_doc_writer_of(doc);
+    if (!script && !writer->parser_open &&
+        (doc != js->current_doc || ns_js_doc_ready_state(js, doc) >= 1))
+        ns_document_open_impl(js, doc);
+    if (writer->buffer && writer->script != script)
+        ns_document_flush_writes(js, doc);
+    if (!writer->buffer)
+        writer->buffer = g_string_new(NULL);
+    writer->script = script;
+    if (script) ns_js_note_script_writer(js, doc);
     for (int i = 0; i < argc; i++) {
-        const char *s = JS_ToCString(ctx, argv[i]);
-        if (!s) continue;
-        g_string_append(js->document_write_buffer, s);
-        JS_FreeCString(ctx, s);
+        size_t len = 0;
+        const char *text = JS_ToCStringLen(ctx, &len, argv[i]);
+        if (!text) continue;
+        g_string_append_len(writer->buffer, text, (gssize)len);
+        JS_FreeCString(ctx, text);
     }
-    if (newline) g_string_append_c(js->document_write_buffer, '\n');
-    if (!script ||
-        ns_written_markup_is_complete(js->document_write_buffer->str))
-        ns_js_flush_document_write(js);
+    if (newline) g_string_append_c(writer->buffer, '\n');
+    gboolean holds_partial = script || doc != js->current_doc;
+    if (!holds_partial || ns_written_markup_is_complete(writer->buffer->str))
+        ns_document_flush_writes(js, doc);
+    ns_node *host = script ? NULL : ns_document_written_frame(js, doc);
+    if (host) ns_document_queue_written_load(js, host);
     return JS_UNDEFINED;
 }
 
@@ -69254,22 +69396,14 @@ static JSValue
 ns_document_write(JSContext *ctx, JSValueConst this_val,
                   int argc, JSValueConst *argv)
 {
-    ns_js *js = js_from_ctx(ctx);
-    ns_node *target = ns_unwrap_element_mut(this_val);
-    if (js && target && target != js->current_doc)
-        return ns_realmdoc_write(ctx, this_val, argc, argv);
-    return ns_document_write_common(ctx, argc, argv, FALSE);
+    return ns_document_write_to(ctx, this_val, argc, argv, FALSE);
 }
 
 static JSValue
 ns_document_writeln(JSContext *ctx, JSValueConst this_val,
                     int argc, JSValueConst *argv)
 {
-    ns_js *js = js_from_ctx(ctx);
-    ns_node *target = ns_unwrap_element_mut(this_val);
-    if (js && target && target != js->current_doc)
-        return ns_realmdoc_writeln(ctx, this_val, argc, argv);
-    return ns_document_write_common(ctx, argc, argv, TRUE);
+    return ns_document_write_to(ctx, this_val, argc, argv, TRUE);
 }
 
 static gboolean
@@ -69293,7 +69427,7 @@ ns_js_erase_document_listeners(ns_js *js, const ns_node *doc)
 }
 
 static void
-ns_realmdoc_abort_frame_navigation(ns_js *js, ns_node *host)
+ns_document_abort_frame_navigation(ns_js *js, ns_node *host)
 {
     gboolean pending = ns_element_get_attr(host, "data-nd-frame-nav-pending") ||
                        ns_js_frame_in_list(js->pending_iframe_loads, host) ||
@@ -69306,83 +69440,8 @@ ns_realmdoc_abort_frame_navigation(ns_js *js, ns_node *host)
     ns_element_set_attr(host, "data-nd-frame-nav-aborted", "1");
 }
 
-static JSValue
-ns_realmdoc_open(JSContext *ctx, JSValueConst this_val,
-                 int argc, JSValueConst *argv)
-{
-    (void)argv;
-    if (argc >= 3)
-        return ns_throw_dom_exception(ctx, "InvalidAccessError", 15,
-                                      "document.open(url, name, features) "
-                                      "requires a window");
-    ns_js *js = js_from_ctx(ctx);
-    if (js && js->throw_on_dynamic_markup > 0)
-        return ns_throw_dom_exception(ctx, "InvalidStateError", 11,
-                                      "document.open during parser-created "
-                                      "element construction");
-    ns_node *doc = ns_unwrap_element_mut(this_val);
-    if (js && doc) {
-        ns_js_orphan_children(js, doc);
-        JS_SetPropertyStr(ctx, this_val, "\xff" "wbuf", JS_NewString(ctx, ""));
-        ns_node *host = doc->parent;
-        if (host && host->kind == NS_NODE_ELEMENT &&
-            (ns_node_is_tag(host, NS_TAG_IFRAME) ||
-             ns_node_is_tag(host, NS_TAG_FRAME))) {
-            ns_element_set_attr(host, "data-nd-doc-written", "1");
-            ns_realmdoc_abort_frame_navigation(js, host);
-            ns_js_erase_document_listeners(js, doc);
-        }
-        js->mutated = TRUE;
-    }
-    return JS_DupValue(ctx, this_val);
-}
-
-static gboolean
-ns_realmdoc_flush_written(ns_js *js, ns_node *doc)
-{
-    if (!js || !doc || !doc->js_wrapper) return FALSE;
-    JSContext *ctx = js->ctx;
-    JSValue wrapper = JS_MKPTR(JS_TAG_OBJECT, doc->js_wrapper);
-    JSValue cur = JS_GetPropertyStr(ctx, wrapper, "\xff" "wbuf");
-    if (!JS_IsString(cur)) { JS_FreeValue(ctx, cur); return FALSE; }
-    size_t buf_len = 0;
-    const char *buf = JS_ToCStringLen(ctx, &buf_len, cur);
-    JS_FreeValue(ctx, cur);
-    if (buf) {
-        ns_node *parsed = ns_html_parse(buf, (gssize)buf_len);
-        JS_FreeCString(ctx, buf);
-        if (parsed) {
-            ns_js_orphan_children(js, doc);
-            ns_node *c = parsed->first_child;
-            while (c) {
-                ns_node *next = c->next_sibling;
-                ns_node_own_strings_deep(c);
-                ns_node_remove(c);
-                ns_node_append_child(doc, c);
-                ns_js_index_child_change(js, doc, c, NULL);
-                c = next;
-            }
-            ns_node_free(parsed);
-            js->mutated = TRUE;
-        }
-    }
-    JS_SetPropertyStr(ctx, wrapper, "\xff" "wbuf", JS_UNDEFINED);
-    return TRUE;
-}
-
-static ns_node *
-ns_realmdoc_frame_host(const ns_node *doc)
-{
-    ns_node *host = doc ? doc->parent : NULL;
-    if (host && host->kind == NS_NODE_ELEMENT &&
-        (ns_node_is_tag(host, NS_TAG_IFRAME) ||
-         ns_node_is_tag(host, NS_TAG_FRAME)))
-        return host;
-    return NULL;
-}
-
 static void
-ns_realmdoc_queue_written_load(ns_js *js, ns_node *host)
+ns_document_queue_written_load(ns_js *js, ns_node *host)
 {
     ns_element_set_attr(host, "data-nd-doc-written", "1");
     if (!js->pending_iframe_loads)
@@ -69393,94 +69452,6 @@ ns_realmdoc_queue_written_load(ns_js *js, ns_node *host)
             present = TRUE;
     if (!present) g_ptr_array_add(js->pending_iframe_loads, host);
     js->mutated = TRUE;
-}
-
-static void
-ns_js_append_string(JSContext *ctx, GString *out, JSValueConst value)
-{
-    size_t len = 0;
-    const char *text = JS_ToCStringLen(ctx, &len, value);
-    if (!text) return;
-    g_string_append_len(out, text, (gssize)len);
-    JS_FreeCString(ctx, text);
-}
-
-static void
-ns_realmdoc_append_write(JSContext *ctx, JSValueConst this_val, int argc,
-                         JSValueConst *argv, gboolean newline)
-{
-    ns_js *js = js_from_ctx(ctx);
-    ns_node *doc = ns_unwrap_element_mut(this_val);
-    if (!js || !doc) return;
-    JSValue cur = JS_GetPropertyStr(ctx, this_val, "\xff" "wbuf");
-    if (!JS_IsString(cur) && js->ignore_destructive_writes > 0) {
-        JS_FreeValue(ctx, cur);
-        return;
-    }
-    GString *buf = g_string_new(NULL);
-    if (JS_IsString(cur)) {
-        ns_js_append_string(ctx, buf, cur);
-    } else {
-        ns_js_orphan_children(js, doc);
-    }
-    JS_FreeValue(ctx, cur);
-    for (int i = 0; i < argc; i++)
-        ns_js_append_string(ctx, buf, argv[i]);
-    if (newline) g_string_append_c(buf, '\n');
-    JS_SetPropertyStr(ctx, this_val, "\xff" "wbuf",
-                      JS_NewStringLen(ctx, buf->str, buf->len));
-    g_string_free(buf, TRUE);
-    ns_node *host = ns_realmdoc_frame_host(doc);
-    if (host) ns_realmdoc_queue_written_load(js, host);
-}
-
-static gboolean
-ns_realmdoc_parser_writing(JSContext *ctx, JSValueConst this_val)
-{
-    ns_js *js = js_from_ctx(ctx);
-    ns_node *doc = ns_unwrap_element_mut(this_val);
-    const ns_node *script = js ? js->current_script : NULL;
-    if (!doc || !script || js->frame_parser_depth == 0 ||
-        doc != js->current_doc ||
-        (script->flags & NS_NODE_NOT_PARSER_INSERTED))
-        return FALSE;
-    const ns_node *p = script;
-    while (p && p->kind != NS_NODE_DOCUMENT) p = p->parent;
-    return p == doc;
-}
-
-static JSValue
-ns_realmdoc_write(JSContext *ctx, JSValueConst this_val,
-                  int argc, JSValueConst *argv)
-{
-    if (ns_realmdoc_parser_writing(ctx, this_val))
-        return ns_document_write_common(ctx, argc, argv, FALSE);
-    ns_realmdoc_append_write(ctx, this_val, argc, argv, FALSE);
-    return JS_UNDEFINED;
-}
-
-static JSValue
-ns_realmdoc_writeln(JSContext *ctx, JSValueConst this_val,
-                    int argc, JSValueConst *argv)
-{
-    if (ns_realmdoc_parser_writing(ctx, this_val))
-        return ns_document_write_common(ctx, argc, argv, TRUE);
-    ns_realmdoc_append_write(ctx, this_val, argc, argv, TRUE);
-    return JS_UNDEFINED;
-}
-
-static JSValue
-ns_realmdoc_close(JSContext *ctx, JSValueConst this_val,
-                  int argc, JSValueConst *argv)
-{
-    (void)argc; (void)argv;
-    ns_js *js = js_from_ctx(ctx);
-    ns_node *doc = ns_unwrap_element_mut(this_val);
-    if (!js || !doc) return JS_UNDEFINED;
-    if (!ns_realmdoc_flush_written(js, doc)) return JS_UNDEFINED;
-    ns_node *host = ns_realmdoc_frame_host(doc);
-    if (host) ns_realmdoc_queue_written_load(js, host);
-    return JS_UNDEFINED;
 }
 
 static JSValue
@@ -70210,6 +70181,7 @@ ns_js_reset_runtime_state(ns_js *js)
         g_hash_table_remove_all(js->frame_contexts);
     if (js->realm_frames)
         g_hash_table_remove_all(js->realm_frames);
+    if (js->script_writer_docs) g_ptr_array_set_size(js->script_writer_docs, 0);
     if (js->realm_identities)
         g_hash_table_remove_all(js->realm_identities);
     g_clear_pointer(&js->url_origin_memo, g_hash_table_destroy);
@@ -70922,10 +70894,6 @@ ns_js_free(ns_js *js)
     g_free(js->change_baseline);
     g_free(js->document_origin);
     g_free(js->selection_text);
-    if (js->document_write_buffer) {
-        g_string_free(js->document_write_buffer, TRUE);
-        js->document_write_buffer = NULL;
-    }
     g_clear_pointer(&js->shared_workers, g_hash_table_destroy);
     g_clear_pointer(&js->popups, g_hash_table_destroy);
     g_clear_pointer(&js->popup_ports, g_hash_table_destroy);
@@ -71173,6 +71141,7 @@ ns_js_free(ns_js *js)
     JS_FreeValue(js->ctx, js->fonts_set);
     ns_realm_record_clear(js->ctx, &js->protos);
     g_clear_pointer(&js->range_registries, g_hash_table_destroy);
+    g_clear_pointer(&js->script_writer_docs, g_ptr_array_unref);
     if (js->mutation_observers) {
         for (guint i = 0; i < js->mutation_observers->len; i++) {
             ns_mut_observer *o = g_ptr_array_index(js->mutation_observers, i);
@@ -75319,6 +75288,7 @@ static void
 ns_js_purge_subtree_script_refs(ns_js *js, ns_node *root)
 {
     if (!js || !root) return;
+    ns_js_forget_script_writers_in(js, root);
     GPtrArray *queues[] = {
         js->deferred_script_roots,
         js->async_script_roots,
@@ -76217,7 +76187,7 @@ ns_js_load_iframe_in_embedder(ns_js *js, ns_node *iframe)
         const char *sd = ns_element_get_attr(iframe, "srcdoc");
         if (nav_aborted || ((!sv || !*sv) && (!sd || !*sd))) {
             ns_node *written = ns_iframe_document_node(iframe);
-            ns_realmdoc_flush_written(js, written);
+            ns_document_flush_writes(js, written);
             if (!ns_js_tree_has_unstarted_script(written)) {
                 ns_element_set_attr(iframe, "data-nd-frame-loaded", "1");
                 ns_css_mark_attr_dirty(iframe, "data-nd-frame-loaded", NULL);

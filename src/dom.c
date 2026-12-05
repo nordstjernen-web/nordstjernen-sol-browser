@@ -1365,6 +1365,11 @@ ns_node_free(ns_node *node)
             }
             if (extra->class_index) g_hash_table_destroy(extra->class_index);
             if (extra->tag_index) g_hash_table_destroy(extra->tag_index);
+            if (extra->writer) {
+                if (extra->writer->buffer)
+                    g_string_free(extra->writer->buffer, TRUE);
+                g_free(extra->writer);
+            }
             g_free(extra);
         }
         g_free(cur);
