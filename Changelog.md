@@ -3,6 +3,13 @@ Changelog:
 
 1.0.55-dev:
 ======
+* Frames: an `<iframe src="javascript:...">` has a document. The engine
+  tried to fetch the `javascript:` URL, failed, and left `contentDocument`
+  and `contentWindow.document` empty. The frame now gets the blank
+  same-origin document, the script runs in the frame's own realm, and a
+  string result becomes the frame's content. Advertising and embed scripts
+  create frames with `javascript:""` or `javascript:false` and then write
+  into them.
 * Workers: an `ImageBitmap` can be posted to a worker and back, and
   named in the transfer list, which closes the sender's copy.
   `postMessage` threw `DataCloneError` for a transferred bitmap and

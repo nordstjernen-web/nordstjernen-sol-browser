@@ -78114,6 +78114,46 @@ ns_js_tree_has_unstarted_script(ns_node *root)
 }
 
 static void
+ns_js_run_frame_javascript_url(ns_js *js, ns_node *iframe,
+                               const ns_node *content_root, const char *body)
+{
+    static const char writer_src[] =
+        "(function(html){ document.open(); document.write(html);"
+        " document.close(); })";
+    if (ns_node_sandbox_blocks_scripts(content_root)) return;
+    if (!ns_csp_inline_event_handler_allowed(ns_js_node_csp(js, iframe)))
+        return;
+    JSContext *realm = ns_js_script_realm(js, content_root);
+    if (!realm) return;
+    ns_realm_scope scope;
+    ns_js_realm_scope_enter(js, realm, &scope);
+    if (js->ctx == realm) {
+        g_autofree char *code = g_uri_unescape_string(body, NULL);
+        const char *source = code ? code : body;
+        JSValue result = JS_Eval(realm, source, strlen(source),
+                                 "javascript-url", JS_EVAL_TYPE_GLOBAL);
+        if (JS_IsString(result)) {
+            JSValue writer = JS_Eval(realm, writer_src, strlen(writer_src),
+                                     "<javascript-url>",
+                                     JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_HIDE_SOURCE);
+            JSValue written = JS_IsFunction(realm, writer)
+                ? JS_Call(realm, writer, JS_UNDEFINED, 1, (JSValueConst *)&result)
+                : JS_UNDEFINED;
+            if (JS_IsException(written) || JS_IsException(writer))
+                JS_FreeValue(realm, JS_GetException(realm));
+            JS_FreeValue(realm, written);
+            JS_FreeValue(realm, writer);
+        } else if (JS_IsException(result)) {
+            JSValue ex = JS_GetException(realm);
+            ns_js_report_exception_at(js, ex, "javascript-url", 1, 0);
+            JS_FreeValue(realm, ex);
+        }
+        JS_FreeValue(realm, result);
+    }
+    ns_js_realm_scope_leave(js, &scope);
+}
+
+static void
 ns_js_load_iframe_in_embedder(ns_js *js, ns_node *iframe)
 {
     if (iframe) ns_element_remove_attr(iframe, "data-nd-frame-nav-pending");
@@ -78129,7 +78169,8 @@ ns_js_load_iframe_in_embedder(ns_js *js, ns_node *iframe)
         const char *sa = ns_frame_src_attr(iframe);
         const char *sv = sa ? ns_element_get_attr(iframe, sa) : NULL;
         const char *sd = ns_element_get_attr(iframe, "srcdoc");
-        if (nav_aborted || ((!sv || !*sv) && (!sd || !*sd))) {
+        if (nav_aborted || ((!sv || !*sv || ns_href_javascript_body(sv)) &&
+                            (!sd || !*sd))) {
             ns_node *written = ns_iframe_document_node(iframe);
             ns_realmdoc_flush_written(js, written);
             if (!ns_js_tree_has_unstarted_script(written)) {
@@ -78156,12 +78197,15 @@ ns_js_load_iframe_in_embedder(ns_js *js, ns_node *iframe)
     char *decoded = NULL;
     gsize decoded_html_len = 0;
     ns_response *resp = NULL;
+    g_autofree char *javascript_body =
+        srcdoc && *srcdoc ? NULL : g_strdup(ns_href_javascript_body(src));
 
     ns_js_start_frame_clock(js, iframe);
     if (srcdoc && *srcdoc) {
         decoded = g_strdup(srcdoc);
         abs_url = g_strdup(origin);
-    } else if (src && *src && !g_str_has_prefix(src, "about:")) {
+    } else if (src && *src && !g_str_has_prefix(src, "about:") &&
+               !javascript_body) {
         abs_url = ns_url_resolve(origin, src);
         gboolean is_object = ns_node_is_tag(iframe, NS_TAG_OBJECT) ||
                              ns_node_is_pdf_embed(iframe);
@@ -78607,6 +78651,10 @@ ns_js_load_iframe_in_embedder(ns_js *js, ns_node *iframe)
     } else if (!adopt_written) {
         ns_js_retire_frame_realm(js, iframe, FALSE);
     }
+
+    if (javascript_body && blank_frame && content_root)
+        ns_js_run_frame_javascript_url(js, iframe, content_root,
+                                       javascript_body);
 
     js->mutated = TRUE;
     if (content_root)
