@@ -14130,6 +14130,7 @@ typedef struct {
     double shrink;
     double target;
     double violation;
+    double auto_margin_share;
     gboolean frozen;
     gboolean deferred;
     gboolean remeasured;
@@ -15571,6 +15572,21 @@ flex_column_ratio_min_height(const ns_box *box, const GPtrArray *items,
 }
 
 static void
+flex_column_keep_auto_margins(ns_box *c, double share)
+{
+    if (!c->style || share <= 0) return;
+    if (keyword_is(c->style->values[NS_CSS_MARGIN_TOP], "auto") &&
+            c->margin.top != share) {
+        double dy = share - c->margin.top;
+        c->margin.top = share;
+        shift_box_tree(c, 0, dy);
+        c->y -= dy;
+    }
+    if (keyword_is(c->style->values[NS_CSS_MARGIN_BOTTOM], "auto"))
+        c->margin.bottom = share;
+}
+
+static void
 flex_column_relayout_remeasured(GPtrArray *items, const ns_flex_len *lens,
                                 const ns_style *child_inherited)
 {
@@ -15581,6 +15597,7 @@ flex_column_relayout_remeasured(GPtrArray *items, const ns_flex_len *lens,
                           c->padding.bottom - c->border.top - c->border.bottom;
         relayout_at_definite_height(c, flex_item_outer_width(c),
                                     MAX(target_h, 0), child_inherited);
+        flex_column_keep_auto_margins(c, lens[i].auto_margin_share);
     }
 }
 
@@ -15758,15 +15775,8 @@ layout_flex_column(ns_box *box, double cw,
         if (auto_margins > 0 && free_main > 0) {
             double share = free_main / auto_margins;
             for (guint k = 0; k < ln->count; k++) {
-                ns_box *c = items->pdata[ln->start + k];
-                if (!c->style) continue;
-                if (keyword_is(c->style->values[NS_CSS_MARGIN_TOP], "auto")) {
-                    c->margin.top += share;
-                    shift_box_tree(c, 0, share);
-                    c->y -= share;
-                }
-                if (keyword_is(c->style->values[NS_CSS_MARGIN_BOTTOM], "auto"))
-                    c->margin.bottom += share;
+                lens[ln->start + k].auto_margin_share = share;
+                flex_column_keep_auto_margins(items->pdata[ln->start + k], share);
             }
             free_main = 0;
         } else {
@@ -15815,6 +15825,7 @@ layout_flex_column(ns_box *box, double cw,
                 c->x = inner_x;
                 c->y = inner_y;
                 flex_column_layout_item(c, cw, ln->cross, FALSE, child_inherited);
+                flex_column_keep_auto_margins(c, lens[idx].auto_margin_share);
             }
             double item_outer_w = flex_item_outer_width(c);
             double cx = ln->x;
@@ -15857,6 +15868,8 @@ layout_flex_column(ns_box *box, double cw,
                     } else {
                         relayout_at_definite_height(c, relayout_w, target_h,
                                                     child_inherited);
+                        flex_column_keep_auto_margins(c,
+                                                      lens[idx].auto_margin_share);
                     }
                 }
             }

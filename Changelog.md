@@ -3,6 +3,12 @@ Changelog:
 
 1.0.55-dev:
 ======
+* Flexbox: an item in a column flex container keeps the space its
+  `margin-top: auto` / `margin-bottom: auto` took when it is laid out again
+  at its final width or height. An item with a `max-width` narrower than
+  the container is always laid out again, so it lost that space and sat
+  at the top instead of being centred: Bluesky's sign-up form was pinned
+  to the top of the window rather than centred beside its heading.
 * Sticky positioning: a `position: sticky` box sticks within its nearest
   scroll container, which includes an `overflow: hidden` ancestor and an
   `overflow: auto` one with nothing to scroll. Before, only an ancestor
