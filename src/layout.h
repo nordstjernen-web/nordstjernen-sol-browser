@@ -337,6 +337,7 @@ void ns_box_hit_offset(const ns_box *b, double *dx, double *dy);
 gboolean ns_box_is_stacking_context(const ns_box *b);
 gboolean ns_style_is_stacking_context(const ns_style *s);
 gboolean ns_box_is_upper_layer(const ns_box *b);
+gboolean ns_box_has_scroll_range(const ns_box *b);
 gboolean ns_box_is_flex_or_grid_item(const ns_box *b);
 int ns_box_layer_z(const ns_box *b);
 typedef enum ns_tree_part {

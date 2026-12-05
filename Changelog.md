@@ -3,6 +3,19 @@ Changelog:
 
 1.0.55-dev:
 ======
+* Stacking: a positioned element with a `z-index` inside an
+  `overflow: hidden` / `auto` / `scroll` box that is not itself a stacking
+  context now takes its place in the enclosing stacking context, still
+  clipped by that box, in both painting and hit testing. Before, the box
+  kept such layers to itself, so a dialog wrapped in an `overflow: hidden`
+  holder was painted under, and lost its clicks to, a page overlay with
+  the same `z-index` that came earlier in the document. A scroll
+  container's scrollbars are painted above the layers that leave it.
+* Hit testing: text in an inline element no longer takes a click from an
+  unrelated element stacked above it, such as a full-page `<iframe>` or
+  overlay covering a headline. Together these make cookie-consent
+  dialogs of this shape (aftenposten.no and other Sourcepoint sites)
+  clickable again, notably on phone-sized windows.
 * WPT tooling: `scripts/wpt-run.sh` runs tests in parallel, one per CPU by
   default (`--jobs=N` to choose), and `scripts/wpt-score.sh` hands it
   every tracked area at once, so a full scoreboard run no longer waits

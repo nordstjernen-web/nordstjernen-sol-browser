@@ -9708,9 +9708,17 @@ typedef struct deferred_capture_order {
     const guint *path;
 } deferred_capture_order;
 
+typedef struct deferred_clip {
+    const ns_box *box;
+    double dev_x, dev_y;
+} deferred_clip;
+
 typedef struct deferred_capture {
     const deferred_capture_spec spec;
     const deferred_capture_order order;
+    GArray *clips;
+    double anchor_dx, anchor_dy;
+    gboolean scrollbars_only;
 } deferred_capture;
 
 static const ns_box *g_paint_adopted_box;
@@ -9722,6 +9730,7 @@ deferred_capture_free(gpointer data)
 {
     deferred_capture *cap = data;
     if (cap->spec.layout) g_object_unref(cap->spec.layout);
+    if (cap->clips) g_array_free(cap->clips, TRUE);
     g_free((gpointer)cap->order.path);
     g_free(cap);
 }
@@ -9776,6 +9785,55 @@ paint_defer_capture(deferred_capture_spec spec)
         g_paint_deferred_list =
             g_ptr_array_new_with_free_func(deferred_capture_free);
     g_ptr_array_add(g_paint_deferred_list, cap);
+}
+
+static int deferred_capture_order_cmp(const deferred_capture *a,
+                                      const deferred_capture *b);
+
+static void
+deferred_list_add_scrollbars(GPtrArray *found, const ns_box *scroller,
+                             double dev_x, double dev_y)
+{
+    const deferred_capture *top = g_ptr_array_index(found, 0);
+    for (guint i = 1; i < found->len; i++) {
+        const deferred_capture *c = g_ptr_array_index(found, i);
+        if (deferred_capture_order_cmp(c, top) > 0) top = c;
+    }
+    deferred_capture_order order = top->order;
+    if (order.path)
+        order.path = g_memdup2(order.path, sizeof(guint) * order.path_len);
+    const deferred_capture filled = {
+        .spec = { .box = scroller, .dev_x = dev_x, .dev_y = dev_y,
+                  .seq = g_paint_capture_seq++, .no_cull = TRUE },
+        .order = order,
+        .scrollbars_only = TRUE,
+    };
+    deferred_capture *cap = g_new(deferred_capture, 1);
+    memcpy(cap, &filled, sizeof *cap);
+    g_ptr_array_add(found, cap);
+}
+
+static void
+deferred_list_adopt_clipped(GPtrArray *found, const ns_box *clip_box,
+                            double dev_x, double dev_y,
+                            double anchor_dx, double anchor_dy)
+{
+    gsize n = 0;
+    gpointer *caps = g_ptr_array_steal(found, &n);
+    for (gsize i = 0; i < n; i++) {
+        deferred_capture *cap = caps[i];
+        deferred_clip clip = { clip_box, dev_x, dev_y };
+        if (!cap->clips)
+            cap->clips = g_array_new(FALSE, FALSE, sizeof(deferred_clip));
+        g_array_append_val(cap->clips, clip);
+        cap->anchor_dx += anchor_dx;
+        cap->anchor_dy += anchor_dy;
+        if (!g_paint_deferred_list)
+            g_paint_deferred_list =
+                g_ptr_array_new_with_free_func(deferred_capture_free);
+        g_ptr_array_add(g_paint_deferred_list, cap);
+    }
+    g_free(caps);
 }
 
 static int
@@ -9945,7 +10003,8 @@ static cairo_t *
 layers_target(cairo_t *cr, const deferred_capture *cap, double dx, double dy)
 {
     const ns_box *box = cap->spec.box;
-    int kind = GPOINTER_TO_INT(g_hash_table_lookup(g_layers.kinds, box));
+    int kind = cap->clips || cap->scrollbars_only
+        ? 0 : GPOINTER_TO_INT(g_hash_table_lookup(g_layers.kinds, box));
     if (kind) {
         if (g_layers.mode == PAINT_LAYERS_PLAN)
             layers_record(cr, box, kind, dx, dy);
@@ -9989,6 +10048,114 @@ deferred_queue_insert(GPtrArray *queue, guint from, GPtrArray *found)
     g_free(tail);
 }
 
+static double g_paint_anchor_dx, g_paint_anchor_dy;
+
+static gboolean box_overflow_clip_rect(const ns_box *b, double *px, double *py,
+                                       double *pw, double *ph);
+static void box_overflow_clip_path(cairo_t *cr, const ns_box *b, double px,
+                                   double py, double pw, double ph);
+
+static void
+paint_box_scrollbars(cairo_t *cr, const ns_box *b, gboolean scrolled)
+{
+    const char *sbw_kw = b->style && b->style->values[NS_CSS_SCROLLBAR_WIDTH] &&
+        b->style->values[NS_CSS_SCROLLBAR_WIDTH]->kind == NS_CSS_V_KEYWORD
+        ? b->style->values[NS_CSS_SCROLLBAR_WIDTH]->u.keyword : NULL;
+    gboolean sb_hidden = sbw_kw && strcmp(sbw_kw, "none") == 0;
+    double sb_size = (sbw_kw && strcmp(sbw_kw, "thin") == 0) ? 5.0 : 8.0;
+    double th_r = 0, th_g = 0, th_b = 0, th_a = 0.40;
+    double tk_r = 0, tk_g = 0, tk_b = 0, tk_a = 0.06;
+    const char *sbc_kw = b->style && b->style->values[NS_CSS_SCROLLBAR_COLOR] &&
+        b->style->values[NS_CSS_SCROLLBAR_COLOR]->kind == NS_CSS_V_KEYWORD
+        ? b->style->values[NS_CSS_SCROLLBAR_COLOR]->u.keyword : NULL;
+    if (sbc_kw && g_ascii_strcasecmp(sbc_kw, "auto") != 0) {
+        char **ct = g_strsplit_set(sbc_kw, " \t", -1);
+        int idx = 0;
+        for (int i = 0; ct[i] && idx < 2; i++) {
+            char *t = g_strstrip(ct[i]);
+            guint8 r, g, bb, a;
+            if (*t && ns_css_parse_color(t, &r, &g, &bb, &a)) {
+                if (idx == 0) { th_r = r/255.0; th_g = g/255.0; th_b = bb/255.0; th_a = a/255.0; }
+                else          { tk_r = r/255.0; tk_g = g/255.0; tk_b = bb/255.0; tk_a = a/255.0; }
+                idx++;
+            }
+        }
+        g_strfreev(ct);
+    }
+    if (b->scrolls && !sb_hidden &&
+        (b->scroll_max_x > 0 || b->scroll_max_y > 0)) {
+        double px = b->x + b->margin.left + b->border.left;
+        double py = b->y + b->margin.top  + b->border.top;
+        double pw = b->content_width + b->padding.left + b->padding.right;
+        double ph = b->content_height + b->padding.top + b->padding.bottom;
+        cairo_save(cr);
+        if (scrolled && (b->scroll_x != 0 || b->scroll_y != 0))
+            cairo_translate(cr, b->scroll_x, b->scroll_y);
+        if (b->scroll_max_y > 0 && ph > 16) {
+            double track_w = sb_size;
+            double track_x = px + pw - track_w - 1.0;
+            double track_y = py + 1.0;
+            double track_h = ph - 2.0;
+            double total_h = ph + b->scroll_max_y;
+            double thumb_h = track_h * (ph / total_h);
+            if (thumb_h < 16.0) thumb_h = 16.0;
+            if (thumb_h > track_h) thumb_h = track_h;
+            double thumb_y = track_y +
+                (track_h - thumb_h) * (b->scroll_y / b->scroll_max_y);
+            cairo_save(cr);
+            cairo_set_source_rgba(cr, tk_r, tk_g, tk_b, tk_a);
+            cairo_rectangle(cr, track_x, track_y, track_w, track_h);
+            cairo_fill(cr);
+            cairo_set_source_rgba(cr, th_r, th_g, th_b, th_a);
+            cairo_rectangle(cr, track_x + 1, thumb_y, track_w - 2, thumb_h);
+            cairo_fill(cr);
+            cairo_restore(cr);
+        }
+        if (b->scroll_max_x > 0 && pw > 16) {
+            double track_h = sb_size;
+            double track_x = px + 1.0;
+            double track_y = py + ph - track_h - 1.0;
+            double track_w = pw - 2.0 -
+                (b->scroll_max_y > 0 ? sb_size : 0.0);
+            double total_w = pw + b->scroll_max_x;
+            double thumb_w = track_w * (pw / total_w);
+            if (thumb_w < 16.0) thumb_w = 16.0;
+            if (thumb_w > track_w) thumb_w = track_w;
+            double thumb_x = track_x +
+                (track_w - thumb_w) * (b->scroll_x / b->scroll_max_x);
+            cairo_save(cr);
+            cairo_set_source_rgba(cr, tk_r, tk_g, tk_b, tk_a);
+            cairo_rectangle(cr, track_x, track_y, track_w, track_h);
+            cairo_fill(cr);
+            cairo_set_source_rgba(cr, th_r, th_g, th_b, th_a);
+            cairo_rectangle(cr, thumb_x, track_y + 1, thumb_w, track_h - 2);
+            cairo_fill(cr);
+            cairo_restore(cr);
+        }
+        cairo_restore(cr);
+    }
+}
+
+static void
+deferred_capture_apply_clips(cairo_t *cr, const deferred_capture *cap)
+{
+    for (guint i = 0; cap->clips && i < cap->clips->len; i++) {
+        const deferred_clip *clip =
+            &g_array_index(cap->clips, deferred_clip, i);
+        double px, py, pw, ph;
+        if (!box_overflow_clip_rect(clip->box, &px, &py, &pw, &ph)) continue;
+        double cur_x = 0, cur_y = 0;
+        cairo_user_to_device(cr, &cur_x, &cur_y);
+        double dx = clip->dev_x - cur_x, dy = clip->dev_y - cur_y;
+        if (isnan(dx) || isnan(dy)) continue;
+        cairo_device_to_user_distance(cr, &dx, &dy);
+        cairo_translate(cr, dx, dy);
+        box_overflow_clip_path(cr, clip->box, px, py, pw, ph);
+        cairo_translate(cr, -dx, -dy);
+        cairo_clip(cr);
+    }
+}
+
 static void
 paint_flush_deferred(cairo_t *cr, GPtrArray *list, const char *highlight)
 {
@@ -10020,6 +10187,7 @@ paint_flush_deferred(cairo_t *cr, GPtrArray *list, const char *highlight)
             cairo_get_matrix(cr, &m);
             cairo_set_matrix(target, &m);
         }
+        deferred_capture_apply_clips(target, cap);
         if (dx != 0 || dy != 0) cairo_translate(target, dx, dy);
         g_paint_flush_box = s->box;
         if (g_dbg_paint_x >= 0 && s->box->dom) {
@@ -10034,6 +10202,11 @@ paint_flush_deferred(cairo_t *cr, GPtrArray *list, const char *highlight)
                        s->box->y, s->box->content_height,
                        dx, dy, gx0, gy0, gx1, gy1);
         }
+        if (cap->scrollbars_only) {
+            paint_box_scrollbars(target, s->box, FALSE);
+            cairo_restore(target);
+            continue;
+        }
         gboolean flat = !deferred_capture_isolates(cap);
         GPtrArray *saved_list = g_paint_deferred_list;
         if (flat) {
@@ -10041,7 +10214,11 @@ paint_flush_deferred(cairo_t *cr, GPtrArray *list, const char *highlight)
             g_paint_defer_depth++;
         }
         if (s->no_cull) g_paint_no_cull++;
+        g_paint_anchor_dx += cap->anchor_dx;
+        g_paint_anchor_dy += cap->anchor_dy;
         paint_deferred_capture(target, cap, highlight);
+        g_paint_anchor_dx -= cap->anchor_dx;
+        g_paint_anchor_dy -= cap->anchor_dy;
         if (s->no_cull) g_paint_no_cull--;
         if (flat) {
             GPtrArray *found = g_paint_deferred_list;
@@ -10059,7 +10236,6 @@ paint_flush_deferred(cairo_t *cr, GPtrArray *list, const char *highlight)
     g_ptr_array_free(adopted, TRUE);
 }
 
-static double g_paint_anchor_dx, g_paint_anchor_dy;
 static const ns_box *g_paint_skip_box;
 
 static gboolean
@@ -11345,6 +11521,15 @@ paint_owns_layer_scope(const ns_box *b, gboolean grouped,
     return b == g_paint_tex_root || ns_box_is_stacking_context(b);
 }
 
+static gboolean
+paint_clip_passes_layers_up(const ns_box *b, gboolean grouped,
+                            gboolean has_transform, gboolean has_path_clip)
+{
+    return g_paint_defer_depth > 0 && !grouped && !has_transform &&
+           !has_path_clip && b != g_paint_tex_root &&
+           !ns_box_is_stacking_context(b);
+}
+
 typedef enum {
     BOX_TF_OK,
     BOX_TF_INVALID,
@@ -12451,6 +12636,9 @@ paint_walk(cairo_t *cr, const ns_box *b, const char *highlight)
     }
     gboolean own_layer_scope = paint_owns_layer_scope(
         b, grouped, has_transform, clip_overflow, has_path_clip);
+    gboolean layers_pass_up = clip_overflow && paint_clip_passes_layers_up(
+        b, grouped, has_transform, has_path_clip);
+    gboolean scrollbars_deferred = FALSE;
     GPtrArray *saved_layer_list = NULL;
     if (own_layer_scope) {
         saved_layer_list = g_paint_deferred_list;
@@ -12469,6 +12657,20 @@ paint_walk(cairo_t *cr, const ns_box *b, const char *highlight)
         deferred_mine = g_paint_deferred_list;
         g_paint_deferred_list = saved_layer_list;
         g_paint_defer_depth--;
+        if (deferred_mine && layers_pass_up) {
+            double dev_x = scroll_anchored ? b->scroll_x : 0;
+            double dev_y = scroll_anchored ? b->scroll_y : 0;
+            cairo_user_to_device(cr, &dev_x, &dev_y);
+            if (ns_box_has_scroll_range(b)) {
+                deferred_list_add_scrollbars(deferred_mine, b, dev_x, dev_y);
+                scrollbars_deferred = TRUE;
+            }
+            deferred_list_adopt_clipped(deferred_mine, b, dev_x, dev_y,
+                                        scroll_anchored ? -b->scroll_x : 0,
+                                        scroll_anchored ? -b->scroll_y : 0);
+            g_ptr_array_free(deferred_mine, TRUE);
+            deferred_mine = NULL;
+        }
         if (deferred_mine) {
             if (g_dbg_paint_x >= 0) {
                 double fx0, fy0, fx1, fy1;
@@ -12495,86 +12697,14 @@ paint_walk(cairo_t *cr, const ns_box *b, const char *highlight)
         g_paint_anchor_dx += b->scroll_x;
         g_paint_anchor_dy += b->scroll_y;
     }
-    const char *sbw_kw = b->style && b->style->values[NS_CSS_SCROLLBAR_WIDTH] &&
-        b->style->values[NS_CSS_SCROLLBAR_WIDTH]->kind == NS_CSS_V_KEYWORD
-        ? b->style->values[NS_CSS_SCROLLBAR_WIDTH]->u.keyword : NULL;
-    gboolean sb_hidden = sbw_kw && strcmp(sbw_kw, "none") == 0;
-    double sb_size = (sbw_kw && strcmp(sbw_kw, "thin") == 0) ? 5.0 : 8.0;
-    double th_r = 0, th_g = 0, th_b = 0, th_a = 0.40;
-    double tk_r = 0, tk_g = 0, tk_b = 0, tk_a = 0.06;
-    const char *sbc_kw = b->style && b->style->values[NS_CSS_SCROLLBAR_COLOR] &&
-        b->style->values[NS_CSS_SCROLLBAR_COLOR]->kind == NS_CSS_V_KEYWORD
-        ? b->style->values[NS_CSS_SCROLLBAR_COLOR]->u.keyword : NULL;
-    if (sbc_kw && g_ascii_strcasecmp(sbc_kw, "auto") != 0) {
-        char **ct = g_strsplit_set(sbc_kw, " \t", -1);
-        int idx = 0;
-        for (int i = 0; ct[i] && idx < 2; i++) {
-            char *t = g_strstrip(ct[i]);
-            guint8 r, g, bb, a;
-            if (*t && ns_css_parse_color(t, &r, &g, &bb, &a)) {
-                if (idx == 0) { th_r = r/255.0; th_g = g/255.0; th_b = bb/255.0; th_a = a/255.0; }
-                else          { tk_r = r/255.0; tk_g = g/255.0; tk_b = bb/255.0; tk_a = a/255.0; }
-                idx++;
-            }
-        }
-        g_strfreev(ct);
-    }
     if (style_shows_resize_grip(b->style, b->dom))
         paint_resize_grip(cr,
             b->x + b->margin.left + b->border.left + b->content_width +
                 b->padding.left + b->padding.right,
             b->y + b->margin.top + b->border.top + b->content_height +
                 b->padding.top + b->padding.bottom);
-    if (clip_overflow && b->scrolls && !sb_hidden &&
-        (b->scroll_max_x > 0 || b->scroll_max_y > 0)) {
-        double px = b->x + b->margin.left + b->border.left;
-        double py = b->y + b->margin.top  + b->border.top;
-        double pw = b->content_width + b->padding.left + b->padding.right;
-        double ph = b->content_height + b->padding.top + b->padding.bottom;
-        if (b->scroll_x != 0 || b->scroll_y != 0)
-            cairo_translate(cr, b->scroll_x, b->scroll_y);
-        if (b->scroll_max_y > 0 && ph > 16) {
-            double track_w = sb_size;
-            double track_x = px + pw - track_w - 1.0;
-            double track_y = py + 1.0;
-            double track_h = ph - 2.0;
-            double total_h = ph + b->scroll_max_y;
-            double thumb_h = track_h * (ph / total_h);
-            if (thumb_h < 16.0) thumb_h = 16.0;
-            if (thumb_h > track_h) thumb_h = track_h;
-            double thumb_y = track_y +
-                (track_h - thumb_h) * (b->scroll_y / b->scroll_max_y);
-            cairo_save(cr);
-            cairo_set_source_rgba(cr, tk_r, tk_g, tk_b, tk_a);
-            cairo_rectangle(cr, track_x, track_y, track_w, track_h);
-            cairo_fill(cr);
-            cairo_set_source_rgba(cr, th_r, th_g, th_b, th_a);
-            cairo_rectangle(cr, track_x + 1, thumb_y, track_w - 2, thumb_h);
-            cairo_fill(cr);
-            cairo_restore(cr);
-        }
-        if (b->scroll_max_x > 0 && pw > 16) {
-            double track_h = sb_size;
-            double track_x = px + 1.0;
-            double track_y = py + ph - track_h - 1.0;
-            double track_w = pw - 2.0 -
-                (b->scroll_max_y > 0 ? sb_size : 0.0);
-            double total_w = pw + b->scroll_max_x;
-            double thumb_w = track_w * (pw / total_w);
-            if (thumb_w < 16.0) thumb_w = 16.0;
-            if (thumb_w > track_w) thumb_w = track_w;
-            double thumb_x = track_x +
-                (track_w - thumb_w) * (b->scroll_x / b->scroll_max_x);
-            cairo_save(cr);
-            cairo_set_source_rgba(cr, tk_r, tk_g, tk_b, tk_a);
-            cairo_rectangle(cr, track_x, track_y, track_w, track_h);
-            cairo_fill(cr);
-            cairo_set_source_rgba(cr, th_r, th_g, th_b, th_a);
-            cairo_rectangle(cr, thumb_x, track_y + 1, thumb_w, track_h - 2);
-            cairo_fill(cr);
-            cairo_restore(cr);
-        }
-    }
+    if (clip_overflow && !scrollbars_deferred)
+        paint_box_scrollbars(cr, b, TRUE);
 
     if (b->kind == NS_BOX_BLOCK && b->style && b->columns >= 2) {
         double col_gap = 16;
