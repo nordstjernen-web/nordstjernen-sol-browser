@@ -323,6 +323,7 @@ void  ns_net_curl_apply_cookies(void *curl_handle, const char *url,
                                 const char *origin, const char *top_url);
 
 gboolean ns_net_history_clear_pending(void);
+char    *ns_net_take_plugin_request(void);
 
 void  ns_net_set_proxy_override(const char *proxy_url);
 void  ns_net_set_allow_file_urls(gboolean allow);

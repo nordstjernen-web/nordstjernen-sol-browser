@@ -3,6 +3,7 @@ nordstjernen_gtk_sources = files(
   'mcp.c',
   'pagelayers.c',
   'permissions.c',
+  'plugins.c',
   'pointerlock.c',
   'sessionstore.c',
   'procview.c',

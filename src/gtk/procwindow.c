@@ -6,6 +6,7 @@
 #include "procview.h"
 #include "uiscale.h"
 #include "permissions.h"
+#include "plugins.h"
 #include "sessionstore.h"
 #include "remotectl.h"
 #include "titlerow.h"
@@ -2039,6 +2040,9 @@ on_view_notify(NsProcView *v, NsProcEvent evt, const char *text,
     case NS_PROC_EVT_HISTORY_CLEAR:
         pw_confirm_history_clear(pw);
         break;
+    case NS_PROC_EVT_PLUGIN:
+        ns_plugins_handle_request(GTK_WINDOW(pw->window), text);
+        break;
     case NS_PROC_EVT_NEWTAB:
         if (text && *text)
             proc_window_add_tab_full(pw, text, FALSE,
@@ -3082,6 +3086,8 @@ static void act_about(GSimpleAction *action, GVariant *parameter,
                       gpointer user_data);
 static void act_settings(GSimpleAction *action, GVariant *parameter,
                          gpointer user_data);
+static void act_plugins(GSimpleAction *action, GVariant *parameter,
+                        gpointer user_data);
 static void act_history(GSimpleAction *action, GVariant *parameter,
                         gpointer user_data);
 static void act_print(GSimpleAction *action, GVariant *parameter,
@@ -3633,6 +3639,7 @@ install_shortcuts(ProcWindow *pw)
     install_action(pw, "fullscreen", G_CALLBACK(act_fullscreen), NULL);
     install_action(pw, "settings", G_CALLBACK(act_settings),
                    (const char *[]){ "<Ctrl>comma", NULL });
+    install_action(pw, "plugins", G_CALLBACK(act_plugins), NULL);
     install_action(pw, "quit", G_CALLBACK(act_quit),
                    (const char *[]){ "<Ctrl>q", NULL });
 
@@ -3721,6 +3728,7 @@ proc_window_new(GtkApplication *app)
     ProcWindow *pw = g_new0(ProcWindow, 1);
     pw->app = app;
     pw->bookmarks = ns_bookmarks_load();
+    ns_plugins_ensure_root();
     pw->window = gtk_application_window_new(app);
     g_object_set_data_full(G_OBJECT(pw->window), "ns-procwindow", pw,
                            (GDestroyNotify)procwindow_free);
@@ -3899,6 +3907,7 @@ proc_window_new(GtkApplication *app)
                       "<Ctrl><Shift>j");
     menu_append_accel(sec_tools, ns_i18n("Task Manager"), "win.task-manager",
                       NULL);
+    menu_append_accel(sec_tools, ns_i18n("Plug-ins"), "win.plugins", NULL);
     menu_append_accel(sec_tools, ns_i18n("Settings"), "win.settings", NULL);
     g_menu_append_section(appmenu, NULL, G_MENU_MODEL(sec_tools));
     g_object_unref(sec_tools);
@@ -4006,6 +4015,16 @@ act_about(GSimpleAction *action, GVariant *parameter, gpointer user_data)
     NsProcView *v = current_view(pw);
     if (v)
         ns_proc_view_load(v, "about:nordstjernen");
+}
+
+static void
+act_plugins(GSimpleAction *action, GVariant *parameter, gpointer user_data)
+{
+    (void)action; (void)parameter;
+    ProcWindow *pw = user_data;
+    NsProcView *v = current_view(pw);
+    if (v)
+        ns_proc_view_load(v, "about:settings#plugins");
 }
 
 static void

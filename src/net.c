@@ -5250,7 +5250,10 @@ static const char k_about_settings_html[] =
 ".sw input:focus-visible + span{box-shadow:0 0 0 3px var(--accent-soft)}\n"
 ".danger-row{display:flex;align-items:center;justify-content:space-between;"
 "gap:20px;padding:9px 0}\n"
-"#custom_wrap[hidden],#home_wrap[hidden],#cookie_sites[hidden]{display:none}\n"
+"#custom_wrap[hidden],#home_wrap[hidden],#cookie_sites[hidden],"
+"#plugin_list[hidden]{display:none}\n"
+".site-row .acts{display:flex;align-items:center;gap:14px;flex:0 0 auto}\n"
+".site-row.off .lbl{color:var(--muted)}\n"
 ".site-row{display:flex;align-items:center;justify-content:space-between;"
 "gap:20px;padding:12px 0}\n"
 ".site-row .lbl{word-break:break-all}\n"
@@ -5279,6 +5282,10 @@ static const char k_about_settings_html[] =
     "<rect x=\"2.25\" y=\"2.75\" width=\"11.5\" height=\"10.5\""
     " rx=\"2\"/><path d=\"M2.25 6h11.5\"/>")
     "Content</a>"
+"<a href=\"#plugins\">" SETTINGS_NAV_ICON(
+    "<path d=\"M6.25 2.75h3.5v2.5h3.5v3h-1.5a1.5 1.5 0 0 0 0 3h1.5v2H2.75v-2"
+    "h1.5a1.5 1.5 0 0 0 0-3h-1.5v-3h3.5z\"/>")
+    "Plug-ins</a>"
 "<a href=\"#cookies\">" SETTINGS_NAV_ICON(
     "<circle cx=\"8\" cy=\"8\" r=\"5.75\"/>"
     "<circle cx=\"6\" cy=\"6.5\" r=\".6\"/><circle cx=\"9.5\" cy=\"9.5\" r=\".6\"/>"
@@ -5358,6 +5365,18 @@ SETTINGS_SWITCH("local_storage_enabled",
 SETTINGS_SWITCH("cache_enabled",
     "Cache",
     "Keep copies of pages and files to load them faster.")
+"</div></section>\n"
+"<section id=\"plugins\"><h2 class=\"group-label\">Plug-ins</h2>"
+"<div class=\"card\">"
+"<div class=\"danger-row\"><span class=\"txt\"><span class=\"lbl\">"
+"Installed plug-ins</span><span class=\"desc\" id=\"plugin_desc\">"
+"Browser extensions, as .xpi, .crx or .zip packages.</span></span>"
+"<button id=\"plugin_add\" class=\"btn\">Install from file\xe2\x80\xa6"
+"</button></div><div id=\"plugin_list\"></div>"
+"<div class=\"danger-row\"><span class=\"txt\"><span class=\"lbl\">"
+"uBlock Origin Lite</span><span class=\"desc\" id=\"ubol_desc\">"
+"Blocks ads and trackers. Downloaded from addons.mozilla.org.</span>"
+"</span><button id=\"ubol_install\" class=\"btn\">Install</button></div>"
 "</div></section>\n"
 "<section id=\"cookies\"><h2 class=\"group-label\">Site data</h2>"
 "<div class=\"card\">"
@@ -5463,6 +5482,46 @@ SETTINGS_SWITCH("cache_enabled",
 "b.onclick=function(){b.disabled=true;removeCookies(s.site);};"
 "row.appendChild(txt);row.appendChild(b);box.appendChild(row);});});}\n"
 "$('cookies_clear').onclick=function(){removeCookies('');};\n"
+"var pluginSeen='',pluginPoll=0,pluginPolls=0;\n"
+"function pluginAct(o,done){return fetch('about:settings-plugins-action',"
+"{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},"
+"body:enc(o)}).then(function(r){return r.json();}).then(function(res){"
+"watchPlugins();if(done)done(res);return res;});}\n"
+"function watchPlugins(){pluginPolls=90;if(pluginPoll)return;"
+"pluginPoll=setInterval(function(){loadPlugins();"
+"if(--pluginPolls<=0){clearInterval(pluginPoll);pluginPoll=0;}},1000);}\n"
+"function loadPlugins(){fetch('about:settings-plugins').then(function(r){"
+"return r.json();}).then(function(d){var key=JSON.stringify(d.items);"
+"var changed=pluginSeen&&pluginSeen!==key;if(pluginSeen===key)return;"
+"pluginSeen=key;var box=$('plugin_list');box.textContent='';"
+"var list=d.items,ubol=false;box.hidden=!list.length;"
+"$('plugin_desc').textContent=list.length?'Browser extensions, as .xpi, "
+".crx or .zip packages.':'No plug-ins are installed.';"
+"list.forEach(function(p){if(/^uBOLite/i.test(p.id))ubol=true;"
+"var row=el('div','site-row'+(p.enabled?'':' off'));var txt=el('span','txt');"
+"txt.appendChild(el('span','lbl',p.name+(p.version?' '+p.version:'')));"
+"var note=p.enabled?(p.loaded?(p.rules?p.rules+' blocking rules':'Active')"
+":'Active in newly opened tabs'):'Turned off';"
+"txt.appendChild(el('span','desc',note+' \\u00b7 '+p.file));"
+"var acts=el('span','acts');var sw=el('label','sw');"
+"var cb=document.createElement('input');cb.type='checkbox';cb.checked=p.enabled;"
+"cb.setAttribute('aria-label','Turn '+p.name+' on or off');"
+"cb.onchange=function(){cb.disabled=true;"
+"pluginAct({op:cb.checked?'enable':'disable',file:p.file});};"
+"sw.appendChild(cb);sw.appendChild(el('span'));"
+"var b=el('button','btn small','Remove');b.type='button';"
+"b.onclick=function(){pluginAct({op:'remove',file:p.file});};"
+"acts.appendChild(sw);acts.appendChild(b);"
+"row.appendChild(txt);row.appendChild(acts);box.appendChild(row);});"
+"var ub=$('ubol_install');ub.disabled=ubol;"
+"ub.textContent=ubol?'Installed':'Install';"
+"if(changed)toast('Plug-ins changed. Applies to newly opened tabs.');});}\n"
+"$('plugin_add').onclick=function(){pluginAct({op:'choose'});};\n"
+"$('ubol_install').onclick=function(){var b=$('ubol_install');b.disabled=true;"
+"b.textContent='Downloading\\u2026';pluginAct({op:'ubol'},function(res){"
+"if(!res.ok){b.disabled=false;b.textContent='Install';"
+"toast('Could not download uBlock Origin Lite');}"
+"else b.textContent='Confirm in the dialog\\u2026';});};\n"
 "var navLinks=document.querySelectorAll('.side a');\n"
 "function markNav(){var cur=navLinks[0];for(var i=0;i<navLinks.length;i++){"
 "var sec=$(navLinks[i].getAttribute('href').slice(1));"
@@ -5473,7 +5532,7 @@ SETTINGS_SWITCH("cache_enabled",
 "for(var j=0;j<navLinks.length;j++)"
 "navLinks[j].className=navLinks[j]===cur?'on':'';}\n"
 "window.addEventListener('scroll',markNav);\n"
-"load();loadCookies();markNav();\n"
+"load();loadCookies();loadPlugins();markNav();\n"
 "</script></body></html>";
 
 static gboolean
@@ -5607,6 +5666,86 @@ about_settings_cookies_delete(const char *form)
     else
         ns_cookie_store_clear();
     if (q) g_hash_table_destroy(q);
+}
+
+static GMutex g_plugin_request_lock;
+static char *g_plugin_request;
+
+#define NS_UBOL_PACKAGE_NAME "ublock-origin-lite.xpi"
+#define NS_UBOL_PACKAGE_URL \
+    "https://addons.mozilla.org/firefox/downloads/latest/" \
+    "ublock-origin-lite/latest.xpi"
+
+char *
+ns_net_take_plugin_request(void)
+{
+    g_mutex_lock(&g_plugin_request_lock);
+    char *request = g_steal_pointer(&g_plugin_request);
+    g_mutex_unlock(&g_plugin_request_lock);
+    return request;
+}
+
+static void
+about_plugin_request(const char *op, const char *file)
+{
+    g_autofree char *escaped = file ? g_uri_escape_string(file, NULL, FALSE)
+                                    : NULL;
+    g_mutex_lock(&g_plugin_request_lock);
+    g_free(g_plugin_request);
+    g_plugin_request = escaped ? g_strconcat(op, " ", escaped, NULL)
+                               : g_strdup(op);
+    g_mutex_unlock(&g_plugin_request_lock);
+}
+
+static gboolean
+about_plugin_file_ok(const char *file)
+{
+    return file && *file && file[0] != '.' && strlen(file) < 120 &&
+           !strpbrk(file, "/\\:");
+}
+
+static char *
+about_plugin_download(const char *url, const char *name)
+{
+    ns_response *resp = ns_net_request_blocking(url, "about:settings", "GET",
+                                                NULL, 0, NULL, NULL, NULL,
+                                                NULL);
+    char *staged = NULL;
+    if (resp && resp->status == 200 && resp->body && resp->body->len &&
+        g_str_has_prefix(resp->final_url ? resp->final_url : url, "https://"))
+        staged = ns_ext_stage_package(resp->body->data, resp->body->len, name);
+    if (resp) ns_response_free(resp);
+    return staged;
+}
+
+static gboolean
+about_settings_plugin_action(const char *form)
+{
+    GHashTable *q = g_uri_parse_params(form, -1, "&", G_URI_PARAMS_WWW_FORM,
+                                       NULL);
+    if (!q) return FALSE;
+    const char *op = g_hash_table_lookup(q, "op");
+    const char *file = g_hash_table_lookup(q, "file");
+    gboolean ok = FALSE;
+    if (g_strcmp0(op, "choose") == 0) {
+        about_plugin_request("choose", NULL);
+        ok = TRUE;
+    } else if (g_strcmp0(op, "ubol") == 0) {
+        g_autofree char *staged = about_plugin_download(NS_UBOL_PACKAGE_URL,
+                                                       NS_UBOL_PACKAGE_NAME);
+        if (staged) {
+            about_plugin_request("staged", staged);
+            ok = TRUE;
+        }
+    } else if ((g_strcmp0(op, "remove") == 0 ||
+                g_strcmp0(op, "enable") == 0 ||
+                g_strcmp0(op, "disable") == 0) &&
+               about_plugin_file_ok(file)) {
+        about_plugin_request(op, file);
+        ok = TRUE;
+    }
+    g_hash_table_destroy(q);
+    return ok;
 }
 
 static gboolean g_history_clear_pending;
@@ -5817,6 +5956,15 @@ synthesize_about_response(const char *url, const char *top_url,
             about_settings_clear();
         about_emit_json(resp, g_strdup(post ? "{\"ok\":true}"
                                             : "{\"ok\":false}"));
+    } else if (g_str_has_prefix(what, "settings-plugins-action")) {
+        char *form = about_request_form(method, req_body, req_body_len);
+        gboolean ok = form && about_settings_plugin_action(form);
+        g_free(form);
+        about_emit_json(resp, g_strdup(ok ? "{\"ok\":true}"
+                                          : "{\"ok\":false}"));
+    } else if (g_str_has_prefix(what, "settings-plugins")) {
+        g_autofree char *items = ns_ext_installed_json();
+        about_emit_json(resp, g_strdup_printf("{\"items\":%s}", items));
     } else if (g_str_has_prefix(what, "settings-cookies-delete")) {
         char *form = about_request_form(method, req_body, req_body_len);
         gboolean ok = form != NULL;

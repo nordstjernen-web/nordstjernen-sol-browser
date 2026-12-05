@@ -217,11 +217,12 @@ system.
 ## Ad blocking with uBlock Origin Lite
 
 Nordstjernen runs the network blocking of
-[uBlock Origin Lite](https://github.com/uBlockOrigin/uBOL-home). Download its
-`.xpi` from addons.mozilla.org, put the file into
-`~/.local/share/nordstjernen-extensions/` (on Windows
-`%LOCALAPPDATA%\nordstjernen-extensions\`) and restart the browser;
-`about:nordstjernen` then lists it with about 19,000 blocking rules. Its
+[uBlock Origin Lite](https://github.com/uBlockOrigin/uBOL-home). Choose
+**Plug-ins** in the toolbar menu and press **Install** next to it, or put its
+`.xpi` from addons.mozilla.org into `~/.local/share/nordstjernen-extensions/`
+(on Windows `%LOCALAPPDATA%\nordstjernen-extensions\`) yourself. New tabs
+then block with about 19,000 rules. The Plug-ins page also installs other
+extension packages, turns plug-ins off and removes them. uBlock Origin Lite's
 cosmetic filtering, popup and dashboard do not work yet. Steps and a
 screenshot are in [docs/ublock-origin-lite.md](docs/ublock-origin-lite.md).
 

@@ -13,6 +13,15 @@ the extension scores 32.
 
 ## Install
 
+Open the menu in the toolbar, choose **Plug-ins**, and press **Install** next
+to *uBlock Origin Lite*. The browser downloads the package from
+addons.mozilla.org and asks before installing it. The same page turns a
+plug-in off or on, removes it, and installs any other package with
+**Install from file…**. Open a new tab afterwards: a plug-in change applies
+to tabs opened after it.
+
+To install by hand instead:
+
 1. Download the add-on package (`.xpi`) from addons.mozilla.org. This link
    always gives the newest version:
    `https://addons.mozilla.org/firefox/downloads/latest/ublock-origin-lite/latest.xpi`
@@ -75,8 +84,9 @@ There is no toolbar button; the add-on has no user interface in Nordstjernen.
 
 ## Update or remove
 
-To update, replace the `.xpi` with a newer download. To remove the add-on,
-delete the file. Either takes effect in tabs opened afterwards.
+To update, remove the plug-in on the Plug-ins page and install it again, or
+replace the `.xpi` with a newer download. To remove it, press **Remove**
+there or delete the file. Either takes effect in tabs opened afterwards.
 
 uBOL costs each renderer about 130 ms of background work at start and about
 25 MB of memory.

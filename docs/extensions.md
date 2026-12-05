@@ -30,6 +30,17 @@ are scanned at renderer start, in name order:
   directly contains a `manifest.json`. The renderer sandbox grants read
   access to these paths.
 
+**Plug-ins** in the toolbar menu opens the *Plug-ins* section of
+`about:settings`, which lists what is in the first directory and can
+install a package from a file, install uBlock Origin Lite from
+addons.mozilla.org, turn a plug-in off or on, and remove it. The page only
+asks: the browser shell does the copying, renaming and deleting, and it
+shows a confirmation dialog before an install that the page downloaded and
+before a removal, because a renderer cannot write the directory. A plug-in
+that is turned off keeps its file with `.disabled` appended to the name,
+and such entries are skipped when extensions are loaded. A change applies
+to renderers started after it, in practice to newly opened tabs.
+
 The renderer starts loading extensions on a background thread as soon
 as it has entered its sandbox, and the first request waits for that to
 finish. Names written as `__MSG_name__` in the manifest are resolved

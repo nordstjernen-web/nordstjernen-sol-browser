@@ -50,6 +50,7 @@ typedef struct {
     char                *config;
     char                *audio;
     char                *window_action;
+    char                *plugin;
     int                  clipboard;
     int                  popup;
     int                  webauthn;
@@ -74,6 +75,7 @@ typedef struct {
     char *config;
     char *audio;
     char *window_action;
+    char *plugin;
     char *title;
     char *url;
     int   url_pushed;
