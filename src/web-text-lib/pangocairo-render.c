@@ -1136,6 +1136,12 @@ _ns_pango_cairo_do_glyph_string (cairo_t          *cr,
       ns_pango_renderer_set_color (renderer, NS_PANGO_RENDER_PART_UNDERLINE, NULL);
       ns_pango_renderer_set_color (renderer, NS_PANGO_RENDER_PART_STRIKETHROUGH, NULL);
       ns_pango_renderer_set_color (renderer, NS_PANGO_RENDER_PART_OVERLINE, NULL);
+
+      ns_pango_renderer_set_alpha (renderer, NS_PANGO_RENDER_PART_FOREGROUND, 0);
+      ns_pango_renderer_set_alpha (renderer, NS_PANGO_RENDER_PART_BACKGROUND, 0);
+      ns_pango_renderer_set_alpha (renderer, NS_PANGO_RENDER_PART_UNDERLINE, 0);
+      ns_pango_renderer_set_alpha (renderer, NS_PANGO_RENDER_PART_STRIKETHROUGH, 0);
+      ns_pango_renderer_set_alpha (renderer, NS_PANGO_RENDER_PART_OVERLINE, 0);
     }
 
   ns_pango_renderer_draw_glyphs (renderer, font, glyphs, 0, 0);

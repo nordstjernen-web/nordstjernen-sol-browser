@@ -44,12 +44,38 @@ Changelog:
   then for a printable key `keypress` and the text, then `keyup`, with
   `code` and `keyCode` filled in. `key Space` and one-character keys such
   as `key 4` or `key a` are understood.
+* deps: web-text-lib takes the fixes of upstream Pango 1.58.3. Two are
+  memory-safety fixes: a word, sentence or hyphenation attribute lying
+  outside the text being analysed no longer writes outside the break
+  table, and a letter-spaced run with many font features can no longer
+  overflow the feature array. Wrapping a
+  long paragraph no longer sums the widths of the remaining text again
+  for every line and no longer shapes an item twice when it fits. The
+  rest of the dependency review found every wrap, GitHub Action, Gradle
+  and Maven pin already at its latest stable release.
+* docs: `docs/quickjs-vs-quickjs-ng.md` compares upstream QuickJS
+  2026-06-04 with quickjs-ng 0.18.0, both built unpatched with the same
+  compiler: QuickJS ran 23 benchmark kernels 1.59 times faster and used
+  30 % less memory and is the only one with `Intl` and `Temporal`;
+  quickjs-ng has V8's stack trace API, tagged releases, many more
+  contributors and wider platform CI. The scripts are in
+  `docs/quickjs-comparison/`.
+* Build: test262 runs on Windows. `run-test262-bellard` is now a target of
+  a Windows build too (not built by default), so `scripts/test262-run.sh`
+  works under MSYS2. A link to a local test262 checkout that had been
+  committed as `src/quickjs-bellard/test262` is removed and the path is
+  ignored whether it is a directory or a link.
 * JavaScript, Windows: `Date` applies daylight saving time. The engine
   took the standard-time offset for every date, so in a zone with summer
   time each summer date was an hour off (`getHours`, `toString`,
   `getTimezoneOffset`, `new Date(y, m, d)`), and a date before 1970 was
-  treated as UTC. `Intl.DateTimeFormat` still formats in a fixed-offset
-  zone there.
+  treated as UTC.
+* JavaScript, Windows: `Intl` and `Temporal` use the system time zone by
+  its IANA name (`Europe/Oslo`), found from the Windows zone name and the
+  user's region through CLDR's `windowsZones.xml` table. They used a
+  fixed-offset zone (`Etc/GMT-1`) taken from the standard-time offset, so
+  `toLocaleString()`, `toLocaleTimeString()` and `Intl.DateTimeFormat`
+  were an hour early all summer.
 * Frames: a `<script>` added to the document of a frame that had run no
   script of its own (a blank `<iframe>`, or one whose page was plain
   markup) ran in the parent page's realm, so its `var` declarations and

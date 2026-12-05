@@ -1,3 +1,12 @@
+Overview of changes in 1.58.3, 04-12-2026
+=========================================
+
+* Fix out-of-bounds access in break attribute handlers
+* Fix buffer overflow in pango_analysis_collect_features
+* layout: Avoid repeated work when wrapping large layouts
+* cairo: Reset alpha together with colors
+* Use each bit only once in the PangoRenderComponent enum
+
 Overview of changes in 1.58.2, 05-08-2026
 =========================================
 

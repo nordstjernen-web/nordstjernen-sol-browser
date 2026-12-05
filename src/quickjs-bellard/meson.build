@@ -51,6 +51,10 @@ bqjs_srcs = files(
   'temporal/tzdata_generated.c',
 )
 
+if host_machine.system() == 'windows'
+  bqjs_srcs += files('temporal/tz_windows.c')
+endif
+
 bqjs_lib = static_library('quickjs-bellard',
   bqjs_srcs,
   c_args: bqjs_c_args,
@@ -73,6 +77,23 @@ if not meson.is_cross_build()
     link_with: bqjs_lib,
     dependencies: bqjs_sys_deps,
     install: false,
+  )
+endif
+
+if not meson.is_cross_build() and host_machine.system() == 'windows'
+  bqjs_libc = static_library('quickjs-bellard-libc',
+    'quickjs-libc.c',
+    c_args: bqjs_c_args,
+    dependencies: bqjs_sys_deps,
+    build_by_default: false,
+  )
+  executable('run-test262-bellard',
+    'run-test262.c',
+    c_args: bqjs_c_args,
+    link_with: [bqjs_libc, bqjs_lib],
+    dependencies: bqjs_sys_deps,
+    install: false,
+    build_by_default: false,
   )
 endif
 
