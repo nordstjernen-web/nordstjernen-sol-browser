@@ -544,6 +544,8 @@ static JSContext *ns_js_node_realm_context(ns_js *js, const ns_node *node);
 static ns_realm_record *ns_js_protos(ns_js *js, JSContext *ctx);
 static const ns_realm_record *ns_js_protos_find(ns_js *js, JSContext *ctx);
 static void ns_realm_record_init(ns_realm_record *rp);
+static ns_realm_record *ns_location_frame(JSContext *ctx);
+static JSValue ns_location_new(JSContext *ctx);
 static gboolean ns_iframe_is_cross_origin(ns_js *js, const ns_node *iframe);
 static void ns_js_name_engine_members(JSContext *ctx);
 static void ns_js_link_interfaces(JSContext *ctx);
@@ -18813,6 +18815,8 @@ ns_history_get_state(JSContext *ctx, JSValueConst this_val,
     (void)this_val; (void)argc; (void)argv;
     ns_js *js = js_from_ctx(ctx);
     if (!js) return JS_NULL;
+    ns_realm_record *frame_rp = ns_location_frame(ctx);
+    if (frame_rp) return JS_DupValue(ctx, frame_rp->history_state);
     return JS_DupValue(ctx, js->history_state);
 }
 
@@ -18856,13 +18860,151 @@ ns_history_entry_pop_free(ns_js *js, ns_history_entry *e)
     g_free(e);
 }
 
+static JSValue ns_make_window_event(JSContext *ctx, const char *type);
+static void ns_frame_navigate_to(ns_js *js, ns_node *frame, const char *url);
+
+static ns_realm_record *
+ns_location_frame(JSContext *ctx)
+{
+    ns_js *js = js_from_ctx(ctx);
+    ns_realm_record *rp = ns_js_realm_record_peek(js, ctx);
+    return rp && rp != &js->protos && rp->loc_url ? rp : NULL;
+}
+
+static const char *
+ns_frame_loc_visible(const ns_realm_record *rp)
+{
+    return rp->loc_shown && *rp->loc_shown ? rp->loc_shown : rp->loc_url;
+}
+
+static gboolean
+ns_urls_same_document(const char *a, const char *b)
+{
+    gsize la = strcspn(a, "#"), lb = strcspn(b, "#");
+    return la == lb && strncmp(a, b, la) == 0;
+}
+
+static JSValue
+ns_frame_window_event_job(JSContext *ctx, int argc, JSValueConst *argv)
+{
+    ns_js *js = js_from_ctx(ctx);
+    if (!js || js->halted || js->in_pump || argc < 4) return JS_UNDEFINED;
+    ns_node *doc = NULL;
+    JSContext *realm = ns_window_target_realm(js, argv[0], &doc);
+    if (!realm || !doc) return JS_UNDEFINED;
+    const char *type = JS_ToCString(ctx, argv[1]);
+    if (!type) return JS_EXCEPTION;
+    gboolean hash = strcmp(type, "hashchange") == 0;
+    JSContext *saved_ctx = js->ctx;
+    ns_node *saved_doc = js->current_doc;
+    g_autofree char *realm_url = g_strdup(ns_js_realm_url(js, realm));
+    ns_frame_url fu;
+    gboolean swap_url = realm_url && *realm_url;
+    if (swap_url) ns_frame_url_enter(js, &fu, realm_url);
+    js->ctx = realm;
+    js->current_doc = doc;
+    JSValue ev = ns_make_window_event(realm, type);
+    if (hash) {
+        JS_SetPropertyStr(realm, ev, "oldURL", JS_DupValue(realm, argv[2]));
+        JS_SetPropertyStr(realm, ev, "newURL", JS_DupValue(realm, argv[3]));
+    } else {
+        JS_SetPropertyStr(realm, ev, "state", JS_DupValue(realm, argv[2]));
+    }
+    ns_js_dispatch_window_only_event(js, doc, type, ev, NULL);
+    js->ctx = saved_ctx;
+    js->current_doc = saved_doc;
+    if (swap_url) ns_frame_url_leave(js, &fu);
+    JS_FreeCString(ctx, type);
+    return JS_UNDEFINED;
+}
+
+static void
+ns_frame_queue_window_event(JSContext *ctx, const char *type,
+                            JSValueConst a, JSValueConst b)
+{
+    JSValue args[4] = {
+        JS_GetGlobalObject(ctx),
+        JS_NewString(ctx, type),
+        JS_DupValue(ctx, a),
+        JS_DupValue(ctx, b),
+    };
+    ns_js_queue_message_task(ctx, ns_frame_window_event_job, 4, args);
+    for (int i = 0; i < 4; i++) JS_FreeValue(ctx, args[i]);
+}
+
+static void
+ns_frame_location_commit(JSContext *ctx, ns_realm_record *rp, char *next,
+                         gboolean as_shown)
+{
+    g_autofree char *old = g_strdup(ns_frame_loc_visible(rp));
+    if (as_shown) {
+        g_free(rp->loc_shown);
+        rp->loc_shown = next;
+    } else {
+        g_free(rp->loc_url);
+        rp->loc_url = next;
+        g_clear_pointer(&rp->loc_shown, g_free);
+    }
+    const char *now = ns_frame_loc_visible(rp);
+    if (strcmp(old, now) == 0) return;
+    if (ns_urls_same_document(old, now)) {
+        JSValue o = JS_NewString(ctx, old), n = JS_NewString(ctx, now);
+        ns_frame_queue_window_event(ctx, "hashchange", o, n);
+        JS_FreeValue(ctx, o);
+        JS_FreeValue(ctx, n);
+    } else if (!as_shown) {
+        ns_frame_navigate_to(js_from_ctx(ctx), rp->frame, now);
+    }
+}
+
+static JSValue
+ns_frame_location_go(JSContext *ctx, ns_realm_record *rp, JSValueConst target)
+{
+    size_t len = 0;
+    const char *s = JS_ToCStringLen(ctx, &len, target);
+    if (!s) return JS_EXCEPTION;
+    char *next = ns_url_resolve_len(rp->loc_url, s, len);
+    JS_FreeCString(ctx, s);
+    if (!next)
+        return ns_throw_dom_exception(ctx, "SyntaxError", 12,
+                                      "location: invalid URL");
+    ns_frame_location_commit(ctx, rp, next, FALSE);
+    return JS_UNDEFINED;
+}
+
+static JSValue
+ns_frame_history_set_state(JSContext *ctx, ns_realm_record *rp, int argc,
+                           JSValueConst *argv)
+{
+    JSValue state = JS_NULL;
+    if (argc >= 1 && !JS_IsNull(argv[0]) && !JS_IsUndefined(argv[0])) {
+        state = ns_window_structured_clone(ctx, JS_UNDEFINED, 1, &argv[0]);
+        if (JS_IsException(state)) return JS_EXCEPTION;
+    }
+    JS_FreeValue(ctx, rp->history_state);
+    rp->history_state = state;
+    if (argc >= 3 && !JS_IsNull(argv[2]) && !JS_IsUndefined(argv[2])) {
+        size_t ulen = 0;
+        const char *u = JS_ToCStringLen(ctx, &ulen, argv[2]);
+        if (!u) return JS_EXCEPTION;
+        char *next = ns_url_resolve_len(rp->loc_url, u, ulen);
+        JS_FreeCString(ctx, u);
+        if (next) {
+            g_free(rp->loc_url);
+            rp->loc_url = next;
+            g_clear_pointer(&rp->loc_shown, g_free);
+        }
+    }
+    return JS_UNDEFINED;
+}
+
 static JSValue
 ns_history_get_length(JSContext *ctx, JSValueConst this_val,
                       int argc, JSValueConst *argv)
 {
     (void)this_val; (void)argc; (void)argv;
     ns_js *js = js_from_ctx(ctx);
-    if (!js) return JS_NewInt32(ctx, 1);
+    if (!js || ns_location_frame(ctx)) return JS_NewInt32(ctx, 1);
     if (js->history_entries && js->history_entries->len > 0)
         return JS_NewInt32(ctx, (int)js->history_entries->len);
     return JS_NewInt32(ctx, js->history_length);
@@ -18874,6 +19016,8 @@ ns_history_set_state_impl(JSContext *ctx, int argc, JSValueConst *argv,
 {
     ns_js *js = js_from_ctx(ctx);
     if (!js) return JS_UNDEFINED;
+    ns_realm_record *frame_rp = ns_location_frame(ctx);
+    if (frame_rp) return ns_frame_history_set_state(ctx, frame_rp, argc, argv);
 
     ns_history_ensure_stack(js);
 
@@ -19050,6 +19194,12 @@ ns_history_navigate(JSContext *ctx, int delta)
 {
     ns_js *js = js_from_ctx(ctx);
     if (!js) return JS_UNDEFINED;
+    ns_realm_record *frame_rp = ns_location_frame(ctx);
+    if (frame_rp) {
+        ns_frame_queue_window_event(ctx, "popstate", frame_rp->history_state,
+                                    JS_UNDEFINED);
+        return JS_UNDEFINED;
+    }
     ns_history_ensure_stack(js);
     gint64 n = js->history_entries->len;
     gint64 target = (gint64)js->history_pos + delta;
@@ -57095,16 +57245,21 @@ ns_frame_scope_navigate(JSContext *ctx, JSValueConst this_val, int argc,
     if (!js || !frame || argc < 1) return JS_UNDEFINED;
     const char *url = JS_ToCString(ctx, argv[0]);
     if (!url) return JS_EXCEPTION;
-    if (ns_location_target_allowed(url)) {
-        if (js->iframe_load_depth > 0 && js->raf_frame_ctx == frame)
-            ns_element_set_attr(frame, "data-nd-frame-nav-pending", "1");
-        gboolean is_object = (ns_node_is_tag(frame, NS_TAG_OBJECT) ||
-                              ns_node_is_pdf_embed(frame));
-        ns_js_set_attr_recorded(js, frame, is_object ? "data" : "src", url);
-        ns_js_schedule_iframe_load_full(js, frame, TRUE);
-    }
+    ns_frame_navigate_to(js, frame, url);
     JS_FreeCString(ctx, url);
     return JS_UNDEFINED;
+}
+
+static void
+ns_frame_navigate_to(ns_js *js, ns_node *frame, const char *url)
+{
+    if (!js || !frame || !ns_location_target_allowed(url)) return;
+    if (js->iframe_load_depth > 0 && js->raf_frame_ctx == frame)
+        ns_element_set_attr(frame, "data-nd-frame-nav-pending", "1");
+    gboolean is_object = (ns_node_is_tag(frame, NS_TAG_OBJECT) ||
+                          ns_node_is_pdf_embed(frame));
+    ns_js_set_attr_recorded(js, frame, is_object ? "data" : "src", url);
+    ns_js_schedule_iframe_load_full(js, frame, TRUE);
 }
 
 static JSValue
@@ -57145,18 +57300,11 @@ ns_iframe_make_scope(JSContext *ctx, JSValue iframe_doc, const char *initial_url
 }
 
 static const char ns_iframe_global_bootstrap[] =
-    "(function(G, realWin, iframeDoc, initialURL, sandbox, frameEl, frameName, childFrameOf, framePostMessage, docURL, windowEvents, frameStorage, frameNavigate, sameOriginWindow, windowOp, postFrom){"
+    "(function(G, realWin, iframeDoc, initialURL, sandbox, frameEl, frameName, childFrameOf, framePostMessage, frameStorage, sameOriginWindow, windowOp, postFrom){"
     "  var url = initialURL || 'about:blank';"
-    "  var shown = docURL || '';"
-    "  function vis(){ return shown || url; }"
-    "  var state = null;"
-    "  var win = G, ownWin = G, Proxy = G.Proxy;"
-    NS_IFRAME_LOCATION_HISTORY_JS
-    "  function initEvt(C, type, init){"
-    "    try { if (typeof C === 'function') return new C(type, init); } catch(x){}"
-    "    return evt(type, init); }"
-    "  function fireHash(o, n){ selfDispatch(initEvt(ownWin.HashChangeEvent, 'hashchange', {oldURL:o, newURL:n})); }"
-    "  function firePop(){ selfDispatch(initEvt(ownWin.PopStateEvent, 'popstate', {state:state})); }"
+    "  var win = G, Proxy = G.Proxy;"
+    "  var loc = G.location, hist = G.history;"
+    "  function mk(u){ try { return new G.URL(u); } catch(e){ return null; } }"
     "  function def(name, d){ d.configurable = true; try { Object.defineProperty(G, name, d); } catch(e){} }"
     NS_CROSS_ORIGIN_LOCATION_JS
     "  var crossWindows = new WeakMap(), weakGet = WeakMap.prototype.get,"
@@ -57216,7 +57364,6 @@ static const char ns_iframe_global_bootstrap[] =
     "  def('location',   { enumerable: true, get: function(){ return loc; },"
     "                      set: function(v){ loc.href = v; } });"
     "  def('postMessage',  { writable: true, value: framePostMessage });"
-    "  function selfDispatch(ev){ return windowEvents.dispatch.call(win, ev); }"
     "  if (sandbox & 1) {"
     "    if (!(sandbox & 32)) {"
     "      def('alert',   { writable: true, value: function(){} });"
@@ -57864,6 +58011,9 @@ ns_realm_record_init(ns_realm_record *rp)
     rp->frame = NULL;
     rp->identity = NULL;
     rp->doc_origin = NULL;
+    rp->loc_url = NULL;
+    rp->loc_shown = NULL;
+    rp->history_state = JS_NULL;
     rp->pinned = 0;
     rp->per_tag_protos = NULL;
     rp->dom_protos_set = 0;
@@ -57901,6 +58051,8 @@ ns_realm_record_release(JSContext *ctx, ns_realm_record *rp)
         rp->helper[i] = JS_UNDEFINED;
         rp->helper_set[i] = 0;
     }
+    JS_FreeValue(ctx, rp->history_state);
+    rp->history_state = JS_NULL;
     rp->dom_protos_set = 0;
     rp->live_protos_set = 0;
 }
@@ -57910,6 +58062,8 @@ ns_realm_record_clear(JSContext *ctx, ns_realm_record *rp)
 {
     ns_realm_record_release(ctx, rp);
     ns_realm_record_forget(rp);
+    g_clear_pointer(&rp->loc_url, g_free);
+    g_clear_pointer(&rp->loc_shown, g_free);
     rp->pinned = 0;
 }
 
@@ -58172,6 +58326,14 @@ ns_iframe_make_realm_context(ns_js *js, ns_node *iframe,
 
     ns_realm_record_origin(js, fctx, iframe);
     ns_js_record_realm_identity(js, fctx, iframe, initial_url, sandbox);
+    {
+        ns_realm_record *rp = ns_js_protos(js, fctx);
+        g_free(rp->loc_url);
+        rp->loc_url = g_strdup(initial_url && *initial_url ? initial_url
+                                                           : "about:blank");
+        g_free(rp->loc_shown);
+        rp->loc_shown = doc_url && *doc_url ? g_strdup(doc_url) : NULL;
+    }
     ns_js_adopt_frame_clock(js, iframe, fctx);
     JSHostScope host_scope = JS_EnterHostScope(fctx);
     ns_realm_scope native_scope;
@@ -58192,6 +58354,7 @@ ns_iframe_make_realm_context(ns_js *js, ns_node *iframe,
                                                      : js->ctx;
     JSValue parent_global = JS_GetGlobalObject(parent_ctx);
 
+    JS_SetPropertyStr(fctx, fg, "location", ns_location_new(fctx));
     JSValue maker = JS_Eval(fctx, ns_iframe_global_bootstrap,
                             strlen(ns_iframe_global_bootstrap),
                             "<iframe-global>", JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_HIDE_SOURCE);
@@ -58207,43 +58370,24 @@ ns_iframe_make_realm_context(ns_js *js, ns_node *iframe,
         JSValueConst post_data[1] = { fg };
         JSValue post_message = JS_NewCFunctionData(fctx,
             ns_window_post_message_data, 2, 0, 1, post_data);
-        JSValue docv = doc_url && *doc_url ? JS_NewString(fctx, doc_url)
-                                           : JS_UNDEFINED;
-        JSValue window_events = JS_NewObjectProto(fctx, JS_NULL);
-        JS_SetPropertyStr(fctx, window_events, "add",
-            JS_NewCFunction(fctx, ns_window_addEventListener,
-                            "addEventListener", 2));
-        JS_SetPropertyStr(fctx, window_events, "remove",
-            JS_NewCFunction(fctx, ns_window_removeEventListener,
-                            "removeEventListener", 2));
-        JS_SetPropertyStr(fctx, window_events, "dispatch",
-            JS_NewCFunction(fctx, ns_window_dispatchEvent,
-                            "dispatchEvent", 1));
         JSValue frame_storage = JS_NewCFunction(fctx, ns_frame_storage_new,
                                                 "frameStorage", 0);
-        JSValue frame_navigate = iframe
-            ? JS_NewCFunctionData(fctx, ns_frame_scope_navigate, 1, 0, 1, &frame_el)
-            : JS_UNDEFINED;
         JSValue same_origin_window = JS_NewCFunction(fctx,
             ns_iframe_same_origin_window, "sameOriginWindow", 1);
         JSValue window_op = JS_NewCFunction(fctx, ns_cross_window_op,
                                             "__nsCrossWindowOp", 3);
         JSValue post_from = JS_NewCFunction(fctx, ns_window_post_message_from,
                                             "__nsPostMessageFrom", 5);
-        JSValueConst args[16] = { fg, parent_global, iframe_doc, urlv, sbv,
+        JSValueConst args[13] = { fg, parent_global, iframe_doc, urlv, sbv,
                                   frame_el, frame_name_v,
-                                  child_frame_of, post_message, docv,
-                                  window_events, frame_storage,
-                                  frame_navigate, same_origin_window,
+                                  child_frame_of, post_message,
+                                  frame_storage, same_origin_window,
                                   window_op, post_from };
-        JSValue res = JS_Call(fctx, maker, JS_UNDEFINED, 16, args);
+        JSValue res = JS_Call(fctx, maker, JS_UNDEFINED, 13, args);
         JS_FreeValue(fctx, post_from);
         JS_FreeValue(fctx, window_op);
         JS_FreeValue(fctx, same_origin_window);
-        JS_FreeValue(fctx, frame_navigate);
         JS_FreeValue(fctx, frame_storage);
-        JS_FreeValue(fctx, window_events);
-        JS_FreeValue(fctx, docv);
         JS_FreeValue(fctx, frame_name_v);
         JS_FreeValue(fctx, post_message);
         JS_FreeValue(fctx, child_frame_of);
@@ -69694,13 +69838,17 @@ ns_location_get_href(JSContext *ctx, JSValueConst this_val)
 {
     (void)this_val;
     if (!js_from_ctx(ctx)) return JS_NewString(ctx, "");
-    return JS_NewString(ctx, ns_js_top_url(js_from_ctx(ctx)));
+    ns_realm_record *frame_rp = ns_location_frame(ctx);
+    return JS_NewString(ctx, frame_rp ? ns_frame_loc_visible(frame_rp)
+                                      : ns_js_top_url(js_from_ctx(ctx)));
 }
 
 static const char *
 ns_loc_url(JSContext *ctx)
 {
     ns_js *js = js_from_ctx(ctx);
+    ns_realm_record *frame_rp = js ? ns_location_frame(ctx) : NULL;
+    if (frame_rp) return ns_frame_loc_visible(frame_rp);
     return js ? ns_js_top_url(js) : "";
 }
 
@@ -69845,6 +69993,8 @@ ns_location_set_href(JSContext *ctx, JSValueConst this_val, JSValueConst val)
 {
     (void)this_val;
     ns_js *js = js_from_ctx(ctx);
+    ns_realm_record *frame_rp = js ? ns_location_frame(ctx) : NULL;
+    if (frame_rp) return ns_frame_location_go(ctx, frame_rp, val);
     if (!js || !js->nav_cb) return JS_UNDEFINED;
     JSContext *caller = JS_GetCallerRealm(ctx);
     const char *s = JS_ToCString(ctx, val);
@@ -69864,6 +70014,8 @@ ns_location_assign(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst
 {
     (void)this_val;
     ns_js *js = js_from_ctx(ctx);
+    ns_realm_record *frame_rp = js ? ns_location_frame(ctx) : NULL;
+    if (frame_rp && argc >= 1) return ns_frame_location_go(ctx, frame_rp, argv[0]);
     if (!js || !js->nav_cb || argc < 1) return JS_UNDEFINED;
     JSContext *caller = JS_GetCallerRealm(ctx);
     const char *s = JS_ToCString(ctx, argv[0]);
@@ -69878,6 +70030,8 @@ ns_location_replace(JSContext *ctx, JSValueConst this_val, int argc, JSValueCons
 {
     (void)this_val;
     ns_js *js = js_from_ctx(ctx);
+    ns_realm_record *frame_rp = js ? ns_location_frame(ctx) : NULL;
+    if (frame_rp && argc >= 1) return ns_frame_location_go(ctx, frame_rp, argv[0]);
     if (!js || !js->nav_cb || argc < 1) return JS_UNDEFINED;
     JSContext *caller = JS_GetCallerRealm(ctx);
     const char *s = JS_ToCString(ctx, argv[0]);
@@ -69892,6 +70046,7 @@ ns_location_reload(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst
 {
     (void)this_val; (void)argc; (void)argv;
     ns_js *js = js_from_ctx(ctx);
+    if (js && ns_location_frame(ctx)) return JS_UNDEFINED;
     JSContext *caller = JS_GetCallerRealm(ctx);
     if (js && js->nav_cb && !ns_location_nav_in_iframe(js) &&
         ns_js_realm_may_navigate_top(js, caller ? caller : ctx))
@@ -69917,6 +70072,17 @@ ns_location_set_hash(JSContext *ctx, JSValueConst this_val, JSValueConst val)
     size_t len = 0;
     const char *s = JS_ToCStringLen(ctx, &len, val);
     if (!s) return JS_EXCEPTION;
+    ns_realm_record *frame_rp = ns_location_frame(ctx);
+    if (frame_rp) {
+        char *next = ns_url_set_component_len(ns_frame_loc_visible(frame_rp),
+                                              "hash", s, len);
+        JS_FreeCString(ctx, s);
+        if (next)
+            ns_frame_location_commit(ctx, frame_rp, next,
+                                     frame_rp->loc_shown &&
+                                     *frame_rp->loc_shown);
+        return JS_UNDEFINED;
+    }
     g_autofree char *old_url = g_strdup(ns_js_top_url(js));
     g_autofree char *base = g_strdup(old_url);
     char *cut = strchr(base, '#');
@@ -69949,6 +70115,17 @@ static JSValue
 ns_location_set_component(JSContext *ctx, JSValueConst val, const char *comp)
 {
     ns_js *js = js_from_ctx(ctx);
+    ns_realm_record *frame_rp = js ? ns_location_frame(ctx) : NULL;
+    if (frame_rp) {
+        size_t flen = 0;
+        const char *fv = JS_ToCStringLen(ctx, &flen, val);
+        if (!fv) return JS_EXCEPTION;
+        char *next = ns_url_set_component_len(ns_frame_loc_visible(frame_rp),
+                                              comp, fv, flen);
+        JS_FreeCString(ctx, fv);
+        if (next) ns_frame_location_commit(ctx, frame_rp, next, FALSE);
+        return JS_UNDEFINED;
+    }
     if (!js || !*ns_js_top_url(js)) return JS_UNDEFINED;
     size_t vlen = 0;
     const char *v = JS_ToCStringLen(ctx, &vlen, val);
@@ -70040,6 +70217,16 @@ static const JSCFunctionListEntry ns_location_funcs[] = {
     JS_CFUNC_DEF("replace",  1, ns_location_replace),
     JS_CFUNC_DEF("toString", 0, ns_location_toString),
 };
+
+static JSValue
+ns_location_new(JSContext *ctx)
+{
+    JSValue location = JS_NewObject(ctx);
+    JS_SetPropertyFunctionList(ctx, location, ns_location_funcs,
+                               G_N_ELEMENTS(ns_location_funcs));
+    ns_set_tostring_tag(ctx, location, "Location");
+    return location;
+}
 
 static gboolean
 ns_js_orphan_is_detached_root(const ns_js *js, const ns_node *node)
@@ -70776,10 +70963,7 @@ ns_js_install_document(ns_js *js, ns_node *doc, const char *base_url)
     ns_document_expose_legacy_named(js, js->current_doc, document);
     JS_SetPropertyStr(ctx, global, "document", document);
 
-    JSValue location = JS_NewObject(ctx);
-    JS_SetPropertyFunctionList(ctx, location, ns_location_funcs,
-                               G_N_ELEMENTS(ns_location_funcs));
-    ns_set_tostring_tag(ctx, location, "Location");
+    JSValue location = ns_location_new(ctx);
     JS_SetPropertyStr(ctx, global, "location", location);
     JS_SetPropertyStr(ctx, document, "location", JS_DupValue(ctx, location));
     {

@@ -109,6 +109,9 @@ typedef struct ns_realm_record {
     struct ns_node *frame;
     struct ns_realm_identity *identity;
     char         *doc_origin;
+    char         *loc_url;
+    char         *loc_shown;
+    JSValue       history_state;
     int           pinned;
     GHashTable   *per_tag_protos;
     int           dom_protos_set;
