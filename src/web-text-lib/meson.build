@@ -1,7 +1,7 @@
 # web-text-lib — the browser's text layout library, a Pango fork built in-tree.
 # Public surface: `web_text_dep`, `web_text_cairo_dep`, `web_text_fc_dep`.
 
-wtl_version = '1.58.2'.split('.')
+wtl_version = '1.58.3'.split('.')
 wtl_major_version = wtl_version[0].to_int()
 wtl_minor_version = wtl_version[1].to_int()
 wtl_micro_version = wtl_version[2].to_int()

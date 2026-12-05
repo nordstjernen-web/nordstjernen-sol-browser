@@ -3,6 +3,15 @@ Changelog:
 
 1.0.55-dev:
 ======
+* deps: web-text-lib takes the fixes of upstream Pango 1.58.3. Two are
+  memory-safety fixes: a word, sentence or hyphenation attribute lying
+  outside the text being analysed no longer writes outside the break
+  table, and a run with many `font-feature` attributes can no longer
+  overflow the feature array when ligatures are switched off. Wrapping a
+  long paragraph no longer sums the widths of the remaining text again
+  for every line and no longer shapes an item twice when it fits. The
+  rest of the dependency review found every wrap, GitHub Action, Gradle
+  and Maven pin already at its latest stable release.
 * docs: `docs/quickjs-vs-quickjs-ng.md` compares upstream QuickJS
   2026-06-04 with quickjs-ng 0.18.0, both built unpatched with the same
   compiler: QuickJS ran 23 benchmark kernels 1.59 times faster and used
