@@ -214,6 +214,18 @@ system.
   browser (`java -jar nordstjernen-java.jar <url>`); JDK 21 is required. See
   [java/README.md](java/README.md).
 
+## Ad blocking with uBlock Origin Lite
+
+Nordstjernen runs the network blocking of
+[uBlock Origin Lite](https://github.com/uBlockOrigin/uBOL-home). Download its
+`.xpi` from addons.mozilla.org, put the file into
+`~/.local/share/nordstjernen-extensions/` (on Windows
+`%LOCALAPPDATA%
+ordstjernen-extensions\`) and restart the browser;
+`about:nordstjernen` then lists it with about 19,000 blocking rules. Its
+cosmetic filtering, popup and dashboard do not work yet. Steps and a
+screenshot are in [docs/ublock-origin-lite.md](docs/ublock-origin-lite.md).
+
 ## Google Safe Browsing
 
 Nordstjernen warns before opening a site that

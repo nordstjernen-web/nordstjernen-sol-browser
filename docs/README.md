@@ -54,6 +54,7 @@ reporting in [SECURITY.md](../SECURITY.md), the threat model and defences in
 - [webgpu.md](webgpu.md) — experimental WebGPU over wgpu-native, on at runtime by default.
 - [webassembly.md](webassembly.md) — the WebAssembly JS API over WAMR.
 - [extensions.md](extensions.md) — the scoped WebExtensions support (content scripts and a slice of `browser.*`).
+- [ublock-origin-lite.md](ublock-origin-lite.md) — how to install uBlock Origin Lite and check that it blocks, with a screenshot (`ublock-origin-lite.png`).
 - [webauthn.md](webauthn.md) — Web Authentication (passkeys and security keys).
 - [i18n.md](i18n.md) — rendering text in any script, and UI translation through the in-tree catalogue (no gettext).
 
