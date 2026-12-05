@@ -5,6 +5,7 @@
 
 #include "eventsource.h"
 #include "csp.h"
+#include "ext.h"
 #include "net.h"
 #include "safebrowsing.h"
 
@@ -369,7 +370,8 @@ ns_es_connect_once(ns_es *es, const char *url, gboolean *opened_out,
 {
     *location_out = NULL;
     if (!ns_net_policy_allows(url) ||
-        !ns_net_connection_allowlist_allows(es->origin, url)) {
+        !ns_net_connection_allowlist_allows(es->origin, url) ||
+        ns_ext_blocks(url, es->top_url ? es->top_url : es->origin, "other")) {
         *opened_out = FALSE;
         return FALSE;
     }

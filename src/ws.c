@@ -10,6 +10,7 @@
 
 #include <string.h>
 
+#include "ext.h"
 #include "net.h"
 
 #define NS_WS_RECV_BUF       8192
@@ -466,6 +467,13 @@ ns_ws_worker_curl(gpointer data)
         ns_ws_dispatch_error(ws, "blocked by Connection-Allowlist");
         ns_ws_dispatch_close(ws, 1006, "blocked by Connection-Allowlist",
                              FALSE);
+        ns_ws_unref(ws);
+        return NULL;
+    }
+    if (ns_ext_blocks(ws->url, ws->top_url ? ws->top_url : ws->origin,
+                      "websocket")) {
+        ns_ws_dispatch_error(ws, "blocked by extension");
+        ns_ws_dispatch_close(ws, 1006, "blocked by extension", FALSE);
         ns_ws_unref(ws);
         return NULL;
     }

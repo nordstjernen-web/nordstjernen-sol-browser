@@ -55788,8 +55788,8 @@ ns_media_audio_open(JSContext *ctx, JSValueConst this_val, ns_node *el,
             f->token = g_strdup(token);
             f->url = g_strdup(url);
             g_ptr_array_add(js->media_helper_fetches, f);
-            ns_net_fetch_async(url, js->current_url, NULL,
-                               ns_media_helper_fetched, f);
+            ns_net_fetch_media_async(url, js->current_url, NULL,
+                                     ns_media_helper_fetched, f);
         }
     }
     g_free(token);
@@ -63667,9 +63667,12 @@ ns_navigator_sendBeacon(JSContext *ctx, JSValueConst this_val,
     if (argc >= 2 && !JS_IsUndefined(argv[1]) && !JS_IsNull(argv[1]))
         ns_request_body_bytes(ctx, argv[1], &body, &body_len, &content_type);
 
-    static const char *const beacon_headers[] = { "X-ND-CORS: 1", NULL };
+    static const char *const beacon_headers[] = {
+        "X-ND-CORS: 1", "X-ND-Resource-Type: ping", NULL
+    };
     static const char *const opaque_beacon_headers[] = {
-        "X-ND-CORS: 1", "X-ND-Opaque-Origin: 1", "X-ND-Credentials: omit", NULL
+        "X-ND-CORS: 1", "X-ND-Opaque-Origin: 1", "X-ND-Credentials: omit",
+        "X-ND-Resource-Type: ping", NULL
     };
     ns_net_request_async(abs_url,
                          ns_js_calling_document_url(js, ctx),

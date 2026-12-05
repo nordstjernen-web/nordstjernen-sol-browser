@@ -3,6 +3,33 @@ Changelog:
 
 1.0.55-dev:
 ======
+* Extensions: uBlock Origin Lite's network blocking works. Its `.xpi`
+  dropped into `~/.local/share/nordstjernen-extensions/` loads its default
+  rulesets (about 19,000 rules) and blocks, redirects and rewrites
+  requests as it does in Chrome; its cosmetic filtering and scriptlets
+  still need an extension background host. To get there:
+  - Extensions load from `.zip`, `.xpi` and `.crx` packages, read in
+    place, as well as from directories. Manifest names given as
+    `__MSG_name__` are localised.
+  - `declarativeNetRequest` follows Chrome. It supports the `redirect`
+    (URL, extension file, URL transform, regex substitution),
+    `upgradeScheme`, `modifyHeaders` (request and response headers,
+    including `Cookie`, `Set-Cookie` and CSP) and `allowAllRequests`
+    actions. It also supports the request-method and first/third-party
+    conditions and Chrome's precedence between priorities and actions.
+    Rules carry the request's real type rather than one guessed from the
+    file extension. They now also apply to navigations, WebSocket and
+    EventSource connections, preconnects and every server redirect hop;
+    before, only sub-resource fetches were checked. A rule with a
+    condition the browser cannot evaluate is skipped instead of being
+    applied too broadly.
+  - Filter lists understand more uBlock Origin syntax: `$to=`,
+    `$denyallow=`, `$method=`, `$important`, `$badfilter`, `$document`
+    exceptions, `$csp=`, `$removeparam=`, hosts-file lines, `#@#`
+    cosmetic exceptions and `$generichide`/`$elemhide`/`$specifichide`.
+  - Rules are indexed by URL token and by domain, so a request costs a few
+    microseconds against uBOL's full ruleset. A renderer loads its
+    extensions on a background thread as soon as it starts.
 * Extensions: an extension named in `NS_EXTENSIONS_DIR` was never loaded
   by a sandboxed renderer, because the sandbox gave no read access to the
   paths in that variable. It does now.

@@ -107,6 +107,8 @@ typedef struct ns_header_ctx {
     const char *url;
     gboolean   early_hints;
     GPtrArray *early_links;
+    const GPtrArray *ext_response_headers;
+    gboolean   ext_injecting;
 } ns_header_ctx;
 
 typedef struct ns_hop_req {
@@ -135,6 +137,7 @@ typedef struct ns_hop_req {
     gboolean           request_ftp;
     gboolean           initial_https;
     long               http_version_pref;
+    gboolean           omit_cookie;
 } ns_hop_req;
 
 typedef struct ns_hop_out {
@@ -3115,6 +3118,37 @@ ns_header_early_hint(ns_header_ctx *hc, const char *buffer, size_t bytes)
     if (value && *value) link_header_collect(value, hc->url, hc->early_links);
 }
 
+static size_t ns_header_cb(char *buffer, size_t size, size_t nitems,
+                           void *userdata);
+
+static gboolean
+ns_header_ext_drops(const ns_header_ctx *hc, const char *buffer, size_t bytes)
+{
+    const char *colon = memchr(buffer, ':', bytes);
+    if (!colon) return FALSE;
+    gsize name_len = colon - buffer;
+    for (guint i = 0; i < hc->ext_response_headers->len; i++) {
+        const ns_dnr_header_op *op = g_ptr_array_index(hc->ext_response_headers, i);
+        if (op->kind != NS_DNR_HEADER_APPEND && strlen(op->name) == name_len &&
+            g_ascii_strncasecmp(buffer, op->name, name_len) == 0)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static void
+ns_header_ext_inject(ns_header_ctx *hc)
+{
+    hc->ext_injecting = TRUE;
+    for (guint i = 0; i < hc->ext_response_headers->len; i++) {
+        const ns_dnr_header_op *op = g_ptr_array_index(hc->ext_response_headers, i);
+        if (op->kind == NS_DNR_HEADER_REMOVE || !op->value) continue;
+        g_autofree char *line = g_strdup_printf("%s: %s\r\n", op->name, op->value);
+        ns_header_cb(line, 1, strlen(line), hc);
+    }
+    hc->ext_injecting = FALSE;
+}
+
 static size_t
 ns_header_cb(char *buffer, size_t size, size_t nitems, void *userdata)
 {
@@ -3139,6 +3173,12 @@ ns_header_cb(char *buffer, size_t size, size_t nitems, void *userdata)
     if (hc->status >= 100 && hc->status < 200) {
         ns_header_early_hint(hc, buffer, bytes);
         return bytes;
+    }
+    if (hc->ext_response_headers && !hc->ext_injecting) {
+        if (bytes <= 2)
+            ns_header_ext_inject(hc);
+        else if (ns_header_ext_drops(hc, buffer, bytes))
+            return bytes;
     }
     if (bytes > 2) {
         gboolean set_cookie =
@@ -3430,8 +3470,9 @@ about_extensions_html(void)
         g_autofree char *root = ns_ext_default_root();
         g_autofree char *esc_root = ns_html_escape_text(root ? root : "");
         g_autofree char *note = g_markup_escape_text(
-            ns_i18n("No extensions installed. Nordstjernen loads unpacked "
-                    "WebExtensions from %s."), -1);
+            ns_i18n("No extensions installed. Nordstjernen loads "
+                    "WebExtensions, unpacked or as .zip, .xpi or .crx "
+                    "packages, from %s."), -1);
         g_autofree char *code = g_strdup_printf("<code>%s</code>", esc_root);
         g_autofree char *line = ns_about_format(note, code);
         g_string_append_printf(s, "<p>%s</p>", line);
@@ -6293,7 +6334,7 @@ ns_hop_transport(const ns_hop_req *req, ns_write_ctx *wctx,
                                                          req->url,
                                                          req->samesite_cross,
                                                          TRUE);
-        if (cookie && *cookie)
+        if (cookie && *cookie && !req->omit_cookie)
             curl_easy_setopt(curl, CURLOPT_COOKIE, cookie);
         hctx->cookie_curl = curl;
         hctx->cookie_partition = req->cookie_partition;
@@ -6902,10 +6943,62 @@ ns_net_dictionary_offer(const char *partition, const char *url,
     ns_dictionary_store(partition, url, offer, cache_control, body, len);
 }
 
+static struct curl_slist *
+ns_net_apply_header_ops(struct curl_slist *headers, const GPtrArray *ops,
+                        gboolean *omit_cookie)
+{
+    GPtrArray *lines = g_ptr_array_new_with_free_func(g_free);
+    for (struct curl_slist *l = headers; l; l = l->next)
+        g_ptr_array_add(lines, g_strdup(l->data));
+    curl_slist_free_all(headers);
+    for (guint i = 0; i < ops->len; i++) {
+        const ns_dnr_header_op *op = g_ptr_array_index(ops, i);
+        gsize nl = strlen(op->name);
+        if (g_ascii_strncasecmp(op->name, "x-nd-", 5) == 0) continue;
+        if (g_ascii_strcasecmp(op->name, "cookie") == 0 &&
+            op->kind != NS_DNR_HEADER_APPEND)
+            *omit_cookie = TRUE;
+        gint found = -1;
+        for (guint k = 0; k < lines->len; ) {
+            const char *h = g_ptr_array_index(lines, k);
+            gboolean same = g_ascii_strncasecmp(h, op->name, nl) == 0 &&
+                            (h[nl] == ':' || h[nl] == ';');
+            if (same && op->kind != NS_DNR_HEADER_APPEND) {
+                g_ptr_array_remove_index(lines, k);
+                continue;
+            }
+            if (same && found < 0) found = (gint)k;
+            k++;
+        }
+        if (op->kind == NS_DNR_HEADER_REMOVE) {
+            g_ptr_array_add(lines, g_strdup_printf("%s:", op->name));
+        } else if (op->kind == NS_DNR_HEADER_SET) {
+            g_ptr_array_add(lines, *op->value
+                ? g_strdup_printf("%s: %s", op->name, op->value)
+                : g_strdup_printf("%s;", op->name));
+        } else if (found >= 0) {
+            char *old = g_ptr_array_index(lines, found);
+            gsize ol = strlen(old);
+            char *joined = old[ol - 1] == ';'
+                ? g_strdup_printf("%s: %s", op->name, op->value)
+                : g_strdup_printf("%s, %s", old, op->value);
+            g_free(old);
+            lines->pdata[found] = joined;
+        } else {
+            g_ptr_array_add(lines, g_strdup_printf("%s: %s", op->name, op->value));
+        }
+    }
+    struct curl_slist *out = NULL;
+    for (guint i = 0; i < lines->len; i++)
+        out = curl_slist_append(out, g_ptr_array_index(lines, i));
+    g_ptr_array_free(lines, TRUE);
+    return out;
+}
+
 static ns_response *
 ns_fetch_sync_hop(const char *url, const char *top_url, const char *method,
                   const void *body, gsize body_len, const char *content_type,
-                  GPtrArray *extra_headers,
+                  GPtrArray *extra_headers, const ns_ext_verdict *ext,
                   GCancellable *cancellable, GError **error,
                   gboolean follow_redirects, char **location_out)
 {
@@ -7362,6 +7455,11 @@ ns_fetch_sync_hop(const char *url, const char *top_url, const char *method,
             ns_content_decode_dictionary_codings(), NULL);
     }
 
+    gboolean omit_cookie = FALSE;
+    if (ext && ext->request_headers && ext->request_headers->len)
+        headers = ns_net_apply_header_ops(headers, ext->request_headers,
+                                          &omit_cookie);
+
     ns_write_ctx write_ctx;
     ns_body_sink_init(&write_ctx, resp->body);
     write_ctx.dictionary = dictionary;
@@ -7380,6 +7478,9 @@ ns_fetch_sync_hop(const char *url, const char *top_url, const char *method,
     header_ctx.content_language_out = &resp->content_language;
     header_ctx.url = url;
     header_ctx.early_hints = is_navigation && request_http && is_simple_get(method);
+    header_ctx.ext_response_headers = ext && ext->response_headers &&
+                                      ext->response_headers->len
+                                      ? ext->response_headers : NULL;
 
     gboolean initial_https = g_str_has_prefix(url, "https://");
     ns_hop_req req = {
@@ -7411,6 +7512,7 @@ ns_fetch_sync_hop(const char *url, const char *top_url, const char *method,
         .request_ftp = request_ftp,
         .initial_https = initial_https,
         .http_version_pref = ns_net_http_version(),
+        .omit_cookie = omit_cookie,
     };
 
     ns_hop_out out = {0};
@@ -7855,7 +7957,8 @@ ns_fetch_cors_preflight(const char *url, const char *top_url,
     g_ptr_array_add(pre, (gpointer)"X-ND-Credentials: omit");
     if (opaque_origin) g_ptr_array_add(pre, (gpointer)"X-ND-Opaque-Origin: 1");
     ns_response *r = ns_fetch_sync_hop(url, top_url, "OPTIONS", NULL, 0, NULL,
-                                       pre, cancellable, NULL, FALSE, NULL);
+                                       pre, NULL, cancellable, NULL, FALSE,
+                                       NULL);
     g_ptr_array_free(pre, TRUE);
     if (!r) return g_strdup("CORS preflight failed");
 
@@ -7901,21 +8004,103 @@ ns_fetch_cors_preflight(const char *url, const char *top_url,
     return failure;
 }
 
-static ns_response *
-ns_fetch_sync(const char *url, const char *top_url, const char *method,
-              const void *body, gsize body_len, const char *content_type,
-              GPtrArray *extra_headers,
-              GCancellable *cancellable, GError **error)
+typedef struct {
+    const char *type;
+    const char *initiator;
+} ns_fetch_rules;
+
+static const char *
+ns_fetch_rule_type(GPtrArray *extra_headers, gboolean navigation)
 {
-    if (!ns_fetch_is_navigation(top_url, extra_headers) &&
-        ns_ext_should_block(url, top_url)) {
-        ns_response *blocked = g_new0(ns_response, 1);
-        blocked->body = g_byte_array_new();
-        blocked->final_url = g_strdup(url);
-        blocked->status = 0;
-        blocked->error = g_strdup("blocked by extension");
-        return blocked;
+    if (navigation) return "main_frame";
+    const char *marked =
+        ns_fetch_marker_value(extra_headers, "X-ND-Resource-Type:");
+    if (marked) return marked;
+    static const struct { const char *dest; const char *type; } map[] = {
+        { "script", "script" },        { "worker", "script" },
+        { "sharedworker", "script" },  { "serviceworker", "script" },
+        { "style", "stylesheet" },     { "image", "image" },
+        { "font", "font" },            { "iframe", "sub_frame" },
+        { "frame", "sub_frame" },      { "object", "object" },
+        { "embed", "object" },
+    };
+    const char *dest = ns_net_fetch_destination(extra_headers);
+    for (gsize i = 0; i < G_N_ELEMENTS(map); i++)
+        if (strcmp(dest, map[i].dest) == 0) return map[i].type;
+    if (ns_fetch_wants_cors(extra_headers)) return "xmlhttprequest";
+    return NULL;
+}
+
+static ns_response *
+ns_fetch_ext_blocked(const char *url)
+{
+    ns_response *blocked = g_new0(ns_response, 1);
+    blocked->body = g_byte_array_new();
+    blocked->final_url = g_strdup(url);
+    blocked->status = 0;
+    blocked->error = g_strdup("blocked by extension");
+    return blocked;
+}
+
+static ns_response *
+ns_fetch_ext_resource(const char *url, const ns_ext_verdict *ext)
+{
+    ns_response *r = g_new0(ns_response, 1);
+    gsize len = 0;
+    const guint8 *data = g_bytes_get_data(ext->resource, &len);
+    r->body = g_byte_array_sized_new((guint)len);
+    if (len) g_byte_array_append(r->body, data, (guint)len);
+    r->status = 200;
+    r->final_url = g_strdup(url);
+    r->content_type = g_strdup(ext->resource_type);
+    r->cors_allow_origin = g_strdup("*");
+    r->raw_headers = g_strdup_printf(
+        "Content-Type: %s\r\nAccess-Control-Allow-Origin: *\r\n",
+        ext->resource_type);
+    return r;
+}
+
+static ns_response *
+ns_fetch_ext_check(const char *url, const ns_fetch_rules *rules,
+                   const char *method, ns_ext_verdict *ext, char **redirected)
+{
+    *redirected = NULL;
+    char *current = NULL;
+    for (int round = 0; ; round++) {
+        const char *target = current ? current : url;
+        ns_ext_verdict_clear(ext);
+        ns_ext_evaluate(target, rules->initiator, method, rules->type, ext);
+        ns_response *stop = NULL;
+        if (ext->outcome == NS_EXT_BLOCK) {
+            stop = ns_fetch_ext_blocked(target);
+        } else if (ext->outcome == NS_EXT_RESOURCE) {
+            stop = ns_fetch_ext_resource(target, ext);
+        } else if (ext->outcome == NS_EXT_REDIRECT) {
+            if (round >= 4 || !ns_url_is_http_or_https(ext->redirect_url)) {
+                stop = ns_fetch_ext_blocked(target);
+            } else {
+                g_free(current);
+                current = g_steal_pointer(&ext->redirect_url);
+                continue;
+            }
+        }
+        if (stop) {
+            g_free(current);
+            ns_ext_verdict_clear(ext);
+            return stop;
+        }
+        *redirected = current;
+        return NULL;
     }
+}
+
+static ns_response *
+ns_fetch_sync_checked(const char *url, const char *top_url, const char *method,
+                      const void *body, gsize body_len, const char *content_type,
+                      GPtrArray *extra_headers, const ns_fetch_rules *rules,
+                      ns_ext_verdict *ext,
+                      GCancellable *cancellable, GError **error)
+{
 
     if (ns_fetch_wants_cors(extra_headers)) {
         char *failure = ns_fetch_cors_preflight(
@@ -7965,7 +8150,7 @@ ns_fetch_sync(const char *url, const char *top_url, const char *method,
         char *location = NULL;
         resp = ns_fetch_sync_hop(cur_url, cur_top, cur_method,
                                  cur_body, cur_len, cur_ct,
-                                 hop_headers, cancellable, error,
+                                 hop_headers, ext, cancellable, error,
                                  FALSE, &location);
         if (!resp) {
             g_free(location);
@@ -8003,6 +8188,19 @@ ns_fetch_sync(const char *url, const char *top_url, const char *method,
             g_free(resp->final_url);
             resp->final_url = next;
             break;
+        }
+        char *ext_next = NULL;
+        ns_response *ext_stop = ns_fetch_ext_check(next, rules, cur_method,
+                                                   ext, &ext_next);
+        if (ext_stop) {
+            ns_response_free(resp);
+            resp = ext_stop;
+            g_free(next);
+            break;
+        }
+        if (ext_next) {
+            g_free(next);
+            next = ext_next;
         }
         if (ns_fetch_wants_cors(extra_headers) &&
             !ns_cors_redirect_allowed(resp, base, cur_top, hop_headers)) {
@@ -8104,6 +8302,31 @@ ns_fetch_sync(const char *url, const char *top_url, const char *method,
     g_free(cur_url);
     g_free(cur_top);
     g_free(cur_method);
+    return resp;
+}
+
+static ns_response *
+ns_fetch_sync(const char *url, const char *top_url, const char *method,
+              const void *body, gsize body_len, const char *content_type,
+              GPtrArray *extra_headers,
+              GCancellable *cancellable, GError **error)
+{
+    gboolean navigation = ns_fetch_is_navigation(top_url, extra_headers);
+    ns_fetch_rules rules = {
+        .type = ns_fetch_rule_type(extra_headers, navigation),
+        .initiator = navigation ? ns_fetch_initiator(extra_headers) : top_url,
+    };
+    const char *rule_method = method && *method ? method : "GET";
+    ns_ext_verdict ext = {0};
+    g_autofree char *ext_url = NULL;
+    ns_response *resp = ns_fetch_ext_check(url, &rules, rule_method, &ext,
+                                           &ext_url);
+    if (!resp)
+        resp = ns_fetch_sync_checked(ext_url ? ext_url : url, top_url, method,
+                                     body, body_len, content_type,
+                                     extra_headers, &rules, &ext,
+                                     cancellable, error);
+    ns_ext_verdict_clear(&ext);
     return resp;
 }
 
@@ -8573,7 +8796,8 @@ ns_preconnect_thread(GTask *task, gpointer source_object, gpointer task_data,
     g_mutex_unlock(&g_fetch_throttle_mutex);
     gboolean refused = g_atomic_int_get(&g_net_aborting) ||
                        !ns_net_policy_allows(url) ||
-                       !ns_net_connection_allowlist_allows(document_url, url);
+                       !ns_net_connection_allowlist_allows(document_url, url) ||
+                       ns_ext_blocks(url, document_url, "any");
     CURL *curl = refused ? NULL : curl_easy_init();
     if (curl) {
         ns_net_address_guard address_guard;
@@ -8674,6 +8898,20 @@ ns_net_fetch_async(const char        *url,
                    gpointer            user_data)
 {
     ns_net_request_async(url, top_url, "GET", NULL, 0, NULL, NULL,
+                         cancellable, callback, user_data);
+}
+
+void
+ns_net_fetch_media_async(const char        *url,
+                         const char        *top_url,
+                         GCancellable      *cancellable,
+                         GAsyncReadyCallback callback,
+                         gpointer            user_data)
+{
+    static const char *const media_headers[] = {
+        "X-ND-Resource-Type: media", NULL
+    };
+    ns_net_request_async(url, top_url, "GET", NULL, 0, NULL, media_headers,
                          cancellable, callback, user_data);
 }
 

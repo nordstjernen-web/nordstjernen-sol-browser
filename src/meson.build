@@ -131,7 +131,9 @@ nordstjernen_engine_sources = files(
 )
 
 nordstjernen_engine_sources += files(
+  'dnr.c',
   'ext.c',
+  'ext_archive.c',
   'idb.c',
   'js.c',
   'js_brand.c',
