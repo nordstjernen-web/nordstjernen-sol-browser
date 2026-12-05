@@ -3,6 +3,14 @@ Changelog:
 
 1.0.55-dev:
 ======
+* Plug-ins: the toolbar menu has a **Plug-ins** item that opens a new
+  section of the settings page. It lists the installed extensions, turns
+  one off or on, removes it, installs a `.xpi`, `.crx` or `.zip` package
+  from a file, and installs uBlock Origin Lite from addons.mozilla.org with
+  one button. The browser shell performs the changes and confirms installs
+  and removals in a dialog; a turned-off plug-in keeps its file under a
+  `.disabled` name. The extensions directory is now created at start-up, so
+  a sandboxed renderer on Linux can read it from the first run.
 * docs: `docs/ublock-origin-lite.md` shows how to install uBlock Origin
   Lite and check that it blocks, with a screenshot; the README has a short
   section pointing to it.

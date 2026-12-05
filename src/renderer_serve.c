@@ -617,6 +617,7 @@ render_reply(ns_renderer_session *s, int ctrl_w, const render_view *rv,
     char *audio = render_take_line(s->cur, ns_browser_take_pending_audio, 1);
     char *window_action =
         render_take_line(s->cur, ns_browser_take_pending_window_action, 0);
+    char *plugin = ns_net_take_plugin_request();
     int animating = session_animating(s) ? 1 : 0;
     if (ns_browser_caret_blinking(s->cur)) animating |= 2;
     if (rv->wheel_snapped) animating |= 4;
@@ -662,6 +663,8 @@ render_reply(ns_renderer_session *s, int ctrl_w, const render_view *rv,
     hn = serve_append_hdr(hdrs, hn, sizeof hdrs, "X-Audio", audio, 16000);
     hn = serve_append_hdr(hdrs, hn, sizeof hdrs, "X-Window-Action",
                           window_action, 31);
+    hn = serve_append_hdr(hdrs, hn, sizeof hdrs, "X-Plugin", plugin, 500);
+    g_free(plugin);
     free(nav);
     free(webgl);
     free(camera);
@@ -1051,6 +1054,9 @@ ns_renderer_session_handle(ns_renderer_session *s, const http_head *head,
         char *config = session_take_config();
         char *audio = ns_browser_take_pending_audio(s->cur);
         char *window_action = ns_browser_take_pending_window_action(s->cur);
+        char *plugin = ns_net_take_plugin_request();
+        char *plugin_e = json_escape(plugin ? plugin : "");
+        g_free(plugin);
         if (audio)
             for (char *p = audio; *p; p++) {
                 if (*p == '\r') *p = ' ';
@@ -1081,7 +1087,8 @@ ns_renderer_session_handle(ns_renderer_session *s, const http_head *head,
             "\"download\":\"%s\",\"config\":\"%s\",\"audio\":\"%s\","
             "\"window_action\":\"%s\",\"title\":\"%s\",\"url\":\"%s\","
             "\"url_pushed\":%d,\"popup\":%d,\"pointer_lock\":%d,"
-            "\"webauthn\":%d,\"session_gen\":%lu,\"history_clear\":%d}",
+            "\"webauthn\":%d,\"session_gen\":%lu,\"history_clear\":%d,"
+            "\"plugin\":\"%s\"}",
             changed != 0, session_animating(s) ? 1 : 0, session_wake_ms(s),
             page_w, page_h, nav_e ? nav_e : "", webgl_e ? webgl_e : "",
             camera_e ? camera_e : "", capability_e ? capability_e : "",
@@ -1093,7 +1100,8 @@ ns_renderer_session_handle(ns_renderer_session *s, const http_head *head,
             ns_browser_pointer_locked(s->cur) ? 1 : 0,
             ns_browser_webauthn_pending(),
             ns_session_storage_generation(),
-            ns_net_history_clear_pending() ? 1 : 0);
+            ns_net_history_clear_pending() ? 1 : 0,
+            plugin_e ? plugin_e : "");
         if (n >= 0)
             http_write_response(ctrl_w, 200, "application/json", NULL, json,
                                 (size_t)n);
@@ -1106,6 +1114,7 @@ ns_renderer_session_handle(ns_renderer_session *s, const http_head *head,
         free(config_e);
         free(audio_e);
         free(window_action_e);
+        free(plugin_e);
         free(title_e);
         free(url_e);
         free(title);

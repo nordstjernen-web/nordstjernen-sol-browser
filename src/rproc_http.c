@@ -820,6 +820,7 @@ frame_fill_from_head(ns_rproc_http_frame *out, const http_head *head)
     out->config = head_field_dup(head->x_config);
     out->audio = head_field_dup(head->x_audio);
     out->window_action = head_field_dup(head->x_window_action);
+    out->plugin = head_field_dup(head->x_plugin);
     out->popup = head->x_popup != 0;
     out->webauthn = head->x_webauthn != 0;
     out->history_clear = head->x_history_clear != 0;
@@ -1162,6 +1163,7 @@ ns_rproc_http_tick_page(ns_rproc_http *r, ns_rproc_http_tick *out)
     out->config = json_get_str(body, "config");
     out->audio = json_get_str(body, "audio");
     out->window_action = json_get_str(body, "window_action");
+    out->plugin = json_get_str(body, "plugin");
     long popup = 0, pointer_lock = 0, webauthn = 0;
     json_get_long(body, "popup", &popup);
     json_get_long(body, "webauthn", &webauthn);
@@ -1196,6 +1198,7 @@ ns_rproc_http_tick_clear(ns_rproc_http_tick *out)
     free(out->config);
     free(out->audio);
     free(out->window_action);
+    free(out->plugin);
     free(out->title);
     free(out->url);
     memset(out, 0, sizeof *out);
@@ -1976,6 +1979,7 @@ ns_rproc_http_frame_clear(ns_rproc_http_frame *out)
     free(out->config);
     free(out->audio);
     free(out->window_action);
+    free(out->plugin);
     free(out->tiles);
     memset(out, 0, sizeof *out);
 }

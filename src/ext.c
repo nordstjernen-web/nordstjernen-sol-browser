@@ -1058,7 +1058,8 @@ ns_ext_scan_root(const char *root, JSContext *ctx)
     GPtrArray *children = g_ptr_array_new_with_free_func(g_free);
     const char *name;
     while ((name = g_dir_read_name(d))) {
-        if (name[0] == '.') continue;
+        if (name[0] == '.' || g_str_has_suffix(name, NS_EXT_DISABLED_SUFFIX))
+            continue;
         char *child = g_build_filename(root, name, NULL);
         if (g_file_test(child, G_FILE_TEST_IS_DIR) ||
             (ns_ext_archive_is_package(name) &&
@@ -1157,7 +1158,11 @@ ns_ext_append_js_string(GString *out, const char *s)
         case '\n': g_string_append(out, "\\n"); break;
         case '\r': g_string_append(out, "\\r"); break;
         case '\t': g_string_append(out, "\\t"); break;
-        default:   g_string_append_c(out, *p);
+        default:
+            if ((guchar)*p < 0x20)
+                g_string_append_printf(out, "\\u%04x", (guchar)*p);
+            else
+                g_string_append_c(out, *p);
         }
     }
     g_string_append_c(out, '"');
@@ -1492,4 +1497,124 @@ ns_ext_blocks(const char *url, const char *initiator, const char *type)
     gboolean blocked = v.outcome == NS_EXT_BLOCK;
     ns_ext_verdict_clear(&v);
     return blocked;
+}
+
+static void
+ns_ext_installed_entry(GString *out, const char *root, const char *file,
+                       JSContext *ctx)
+{
+    gboolean enabled = !g_str_has_suffix(file, NS_EXT_DISABLED_SUFFIX);
+    g_autofree char *plain = enabled
+        ? g_strdup(file)
+        : g_strndup(file, strlen(file) - strlen(NS_EXT_DISABLED_SUFFIX));
+    g_autofree char *path = g_build_filename(root, file, NULL);
+    ns_ext probe = {0};
+    if (g_file_test(path, G_FILE_TEST_IS_DIR))
+        probe.base_dir = path;
+    else if (ns_ext_archive_is_package(plain) &&
+             g_file_test(path, G_FILE_TEST_IS_REGULAR))
+        probe.archive = ns_ext_archive_open(path);
+    if (!probe.base_dir && !probe.archive) return;
+    gsize len = 0;
+    g_autofree char *raw = ns_ext_read_text(&probe, "manifest.json", &len);
+    JSValue obj = raw ? JS_ParseJSON(ctx, raw, len, "manifest.json")
+                      : JS_UNDEFINED;
+    if (JS_IsException(obj)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        obj = JS_UNDEFINED;
+    }
+    if (JS_IsObject(obj)) {
+        g_autofree char *name = ns_ext_localized(&probe, ctx, obj, "name");
+        g_autofree char *version = ns_ext_js_string(ctx, obj, "version");
+        g_autofree char *id = ns_ext_parse_id(ctx, obj, plain);
+        guint rules = 0;
+        gboolean loaded = FALSE;
+        for (guint i = 0; enabled && g_exts && i < g_exts->len; i++) {
+            const ns_ext *e = g_ptr_array_index(g_exts, i);
+            if (g_strcmp0(e->id, id) != 0) continue;
+            loaded = TRUE;
+            rules = ns_dnr_ruleset_size(e->rules) +
+                    (e->cosmetic_rules ? e->cosmetic_rules->len : 0);
+        }
+        if (out->len > 1) g_string_append_c(out, ',');
+        g_string_append(out, "{\"file\":");
+        ns_ext_append_js_string(out, file);
+        g_string_append(out, ",\"name\":");
+        ns_ext_append_js_string(out, name && *name ? name : plain);
+        g_string_append(out, ",\"version\":");
+        ns_ext_append_js_string(out, version ? version : "");
+        g_string_append(out, ",\"id\":");
+        ns_ext_append_js_string(out, id ? id : "");
+        g_string_append_printf(out,
+                               ",\"enabled\":%s,\"loaded\":%s,\"rules\":%u}",
+                               enabled ? "true" : "false",
+                               loaded ? "true" : "false", rules);
+    }
+    JS_FreeValue(ctx, obj);
+    ns_ext_archive_free(probe.archive);
+}
+
+char *
+ns_ext_installed_json(void)
+{
+    ns_ext_init();
+    GString *out = g_string_new("[");
+    g_autofree char *root = ns_ext_default_root();
+    GDir *d = g_dir_open(root, 0, NULL);
+    JSRuntime *rt = d ? ns_js_runtime_new() : NULL;
+    JSContext *ctx = rt ? JS_NewContext(rt) : NULL;
+    if (ctx) {
+        GPtrArray *names = g_ptr_array_new_with_free_func(g_free);
+        const char *name;
+        while ((name = g_dir_read_name(d)))
+            if (name[0] != '.')
+                g_ptr_array_add(names, g_strdup(name));
+        g_ptr_array_sort(names, (GCompareFunc)ns_ext_path_cmp);
+        for (guint i = 0; i < names->len; i++)
+            ns_ext_installed_entry(out, root, g_ptr_array_index(names, i),
+                                   ctx);
+        g_ptr_array_free(names, TRUE);
+        JS_FreeContext(ctx);
+    }
+    if (rt) ns_js_runtime_free(rt);
+    if (d) g_dir_close(d);
+    g_string_append_c(out, ']');
+    return g_string_free(out, FALSE);
+}
+
+char *
+ns_ext_staging_dir(void)
+{
+    return g_build_filename(g_get_user_cache_dir(), NS_APP_DIR_NAME,
+                            "plugin-staging", NULL);
+}
+
+char *
+ns_ext_stage_package(const guint8 *data, gsize len, const char *name)
+{
+    if (!data || !len || !name || !ns_ext_archive_is_package(name))
+        return NULL;
+    GString *safe = g_string_new(NULL);
+    for (const char *p = name; *p; p++)
+        g_string_append_c(safe, g_ascii_isalnum(*p) || strchr("._-", *p)
+                                    ? *p : '_');
+    if (safe->str[0] == '.') safe->str[0] = '_';
+    g_autofree char *dir = ns_ext_staging_dir();
+    g_autofree char *path = g_build_filename(dir, safe->str, NULL);
+    gboolean ok = g_mkdir_with_parents(dir, 0700) == 0 &&
+                  g_file_set_contents_full(path, (const char *)data,
+                                           (gssize)len,
+                                           G_FILE_SET_CONTENTS_CONSISTENT,
+                                           0600, NULL);
+    if (ok) {
+        ns_ext_archive *archive = ns_ext_archive_open(path);
+        GBytes *manifest = archive
+            ? ns_ext_archive_read(archive, "manifest.json") : NULL;
+        ok = manifest != NULL;
+        if (manifest) g_bytes_unref(manifest);
+        ns_ext_archive_free(archive);
+        if (!ok) g_unlink(path);
+    }
+    return ok ? g_string_free(safe, FALSE)
+              : (g_string_free(safe, TRUE), NULL);
 }

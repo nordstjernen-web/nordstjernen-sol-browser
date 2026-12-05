@@ -32,7 +32,8 @@ typedef enum {
     NS_PROC_EVT_ZOOM,
     NS_PROC_EVT_CONFIG,
     NS_PROC_EVT_POPUP,
-    NS_PROC_EVT_HISTORY_CLEAR
+    NS_PROC_EVT_HISTORY_CLEAR,
+    NS_PROC_EVT_PLUGIN
 } NsProcEvent;
 
 typedef void (*NsProcNotify)(NsProcView *view, NsProcEvent evt,

@@ -164,6 +164,7 @@ typedef struct {
     char            *config;
     char            *audio;
     char            *window_action;
+    char            *plugin;
     gboolean         popup;
     gboolean         webauthn;
     gboolean         pointer_lock;
@@ -1711,6 +1712,10 @@ worker_main(gpointer data)
                     res->window_action = g_strdup(fr.window_action);
                     free(fr.window_action);
                 }
+                if (fr.plugin) {
+                    res->plugin = g_strdup(fr.plugin);
+                    free(fr.plugin);
+                }
                 res->popup = fr.popup ? TRUE : FALSE;
                 res->webauthn = fr.webauthn ? TRUE : FALSE;
                 res->pointer_lock = fr.pointer_lock ? TRUE : FALSE;
@@ -1745,6 +1750,7 @@ worker_main(gpointer data)
                 res->audio = tick.audio ? g_strdup(tick.audio) : NULL;
                 res->window_action = tick.window_action
                     ? g_strdup(tick.window_action) : NULL;
+                res->plugin = tick.plugin ? g_strdup(tick.plugin) : NULL;
                 res->title = tick.title ? g_strdup(tick.title) : NULL;
                 res->url = tick.url ? g_strdup(tick.url) : NULL;
                 res->url_pushed = tick.url_pushed ? TRUE : FALSE;
@@ -4315,6 +4321,9 @@ on_result(gpointer data)
         if (current && res->ok && res->history_clear &&
             pv_url_is_settings(v->current_url))
             post_emit(v, NS_PROC_EVT_HISTORY_CLEAR, NULL);
+        if (current && res->ok && res->plugin && *res->plugin &&
+            pv_url_is_settings(v->current_url))
+            post_emit(v, NS_PROC_EVT_PLUGIN, res->plugin);
         if (current && res->ok && res->audio && *res->audio)
             pv_audio_pump(v, res->audio);
         if (current && res->ok && res->window_action && *res->window_action)
@@ -4404,6 +4413,9 @@ on_result(gpointer data)
         if (current && res->ok && res->history_clear &&
             pv_url_is_settings(v->current_url))
             post_emit(v, NS_PROC_EVT_HISTORY_CLEAR, NULL);
+        if (current && res->ok && res->plugin && *res->plugin &&
+            pv_url_is_settings(v->current_url))
+            post_emit(v, NS_PROC_EVT_PLUGIN, res->plugin);
         if (current && res->ok && res->audio && *res->audio)
             pv_audio_pump(v, res->audio);
         if (current && res->ok && res->window_action && *res->window_action)
@@ -4694,6 +4706,7 @@ done:
     g_free(res->audio);
     free(res->clipboard);
     g_free(res->window_action);
+    g_free(res->plugin);
     free(res->href);
     free(res->cursor);
     free(res->media_url);
