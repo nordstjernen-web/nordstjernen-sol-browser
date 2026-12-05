@@ -3,6 +3,12 @@ Changelog:
 
 1.0.55-dev:
 ======
+* JavaScript, Windows: `Date` applies daylight saving time. The engine
+  took the standard-time offset for every date, so in a zone with summer
+  time each summer date was an hour off (`getHours`, `toString`,
+  `getTimezoneOffset`, `new Date(y, m, d)`), and a date before 1970 was
+  treated as UTC. `Intl.DateTimeFormat` still formats in a fixed-offset
+  zone there.
 * JavaScript: V8's stack trace API is complete. `Error.prepareStackTrace`
   is called with the error and an array of CallSite objects
   (`getFunctionName`, `getFileName`, `getLineNumber`, `getColumnNumber`,

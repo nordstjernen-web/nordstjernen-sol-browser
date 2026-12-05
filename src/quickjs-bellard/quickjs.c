@@ -51875,20 +51875,28 @@ static int getTimezoneOffset(int64_t time)
     ti = time;
 #if defined(_WIN32)
     {
-        struct tm *tm;
-        time_t gm_ti, loc_ti;
+        /* The offset in effect at 'ti', daylight saving time included:
+           the local broken-down time read back as UTC differs from
+           'ti' by exactly that offset. The CRT converts only 1970 to
+           3000; a date outside it takes the offset of the nearest
+           January in that range, which is standard time in the
+           northern hemisphere. */
+        static const __time64_t t_min = 86400;
+        static const __time64_t t_max = 32503680000LL - 86400;
+        struct tm tm;
+        __time64_t t64, local_as_utc;
 
-        tm = gmtime(&ti);
-        if (!tm)
+        t64 = ti;
+        if (t64 < t_min)
+            t64 = t_min;
+        else if (t64 > t_max)
+            t64 = t_max;
+        if (_localtime64_s(&tm, &t64) != 0)
             return 0;
-        gm_ti = mktime(tm);
-
-        tm = localtime(&ti);
-        if (!tm)
+        local_as_utc = _mkgmtime64(&tm);
+        if (local_as_utc == -1)
             return 0;
-        loc_ti = mktime(tm);
-
-        res = (gm_ti - loc_ti) / 60;
+        res = (int)((t64 - local_as_utc) / 60);
     }
 #else
     {
