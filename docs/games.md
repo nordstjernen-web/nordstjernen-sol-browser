@@ -1,7 +1,7 @@
 # Browser games
 
 Status of well-known browser games in Nordstjernen, and the open engine
-bugs they point at. Last checked 2026-12-05 on Windows 11 with a
+bugs they point at. Last checked 2026-12-06 on Windows 11 with a
 1.0.55-dev build, headless, with a fresh profile and no plug-ins.
 
 "Plays" here means the game was started and took a few moves or clicks.
@@ -20,18 +20,21 @@ No game was played through, and sound was not checked.
 | [Wordle](https://www.nytimes.com/games/wordle/index.html) | Plays | Letters go in from the on-screen keyboard |
 | [Solitaire, solitr.com](https://www.solitr.com/) | Plays | Cards deal from the stock |
 | [Solitaire, cardgames.io](https://cardgames.io/solitaire/) | Plays | Cards deal from the stock |
-| [2048](https://play2048.co/) | Starts | Board and tiles render since the worker font fix; a `keydown` dispatched by script moves the tiles, a real key press is not yet confirmed |
-| [Sudoku.com](https://sudoku.com/) | Partly | Puzzle loads, timer runs and a cell selects; typing a digit did not fill the cell |
-| [Minesweeper Online](https://minesweeper.online/start/1) | Partly | Board renders; a click on a cell did not reveal it |
-| [Chrome Dino](https://chromedino.com/) | Partly | Page and canvas render; Space did not start the run |
-| [Cookie Clicker](https://orteil.dashnet.org/cookieclicker/) | Unconfirmed | The bug that broke it is fixed (see below); the last loads were stopped by the site's Cloudflare verification page before the game could be checked |
-| [Tetris](https://tetris.com/play-tetris) | Broken | The game scene now loads, but the game canvas stays black |
+| [2048](https://play2048.co/) | Plays | The arrow keys move and merge the tiles |
+| [Sudoku.com](https://sudoku.com/) | Plays | A cell selects, and a digit goes in from the keyboard and from the on-screen pad |
+| [Minesweeper Online](https://minesweeper.online/start/1) | Plays | A click reveals a cell and starts the clock |
+| [Chrome Dino](https://chromedino.com/) | Plays | Space starts the run and the score counts |
+| [Tetris](https://tetris.com/play-tetris) | Plays | Menu renders, PLAY starts a game, pieces move, rotate and hard-drop, and the score counts |
+| [Cookie Clicker](https://orteil.dashnet.org/cookieclicker/) | Blocked | The site's Cloudflare verification page stops the load before the game appears |
 | [Quake (Qwasm)](https://qwasm.m-h.org.uk/) | Not rechecked | The launcher page renders; LibreQuake and shareware Quake ran in earlier builds |
 | [Hextris](https://hextris.io/) | Site problem | `hextris.io` serves a certificate for `*.github.io`, which every TLS client rejects |
 
-The three "Partly" rows were driven by headless clicks and keys at fixed
-coordinates, so each may be a fault in the test and not in the engine.
-Check them in a window before working on them.
+Sudoku.com, Minesweeper Online, Chrome Dino and 2048 were once listed
+here as partly working. The engine was not at fault in the way the table
+suggested: the check drove them through the in-process headless path,
+whose click is a bare `click` event with no `mousedown` and whose keys
+reach only a focused text field. Driven through the renderer's real input
+path they play. `scripts/games-check.sh` now uses that path.
 
 ## Fixed so far
 
@@ -54,31 +57,56 @@ Check them in a window before working on them.
   is now emptied before the shader is validated and compiled. This got
   Tetris past its shader error.
 
+- **`new Image()` in a frame resolved its `src` against the top page.**
+  Tetris loads its Cocos Creator textures with `new Image()` inside an
+  iframe and relative URLs. The element was not tied to the frame's
+  document, so when a load finished the URL was resolved again against
+  the top page, fetched a second time, got a 404, and fired `error`. The
+  game drew nothing. `new Image()`, `new Audio()` and `new Option()` now
+  belong to the document of the realm whose constructor was called.
+- **`TypeError: Illegal invocation` in `Array.from` inside a frame.**
+  core-js installs `Array.prototype.values` as the iterator of
+  `HTMLFormElement` and `HTMLSelectElement`. In a frame realm that one
+  function object is also the iterator of `NodeList`, and the pass that
+  adds WebIDL brand checks to node interfaces branded it as a node
+  method, so iterating a node list threw. A function that a non-node
+  interface also carries is now left unbranded. This cleared the errors
+  on sudoku.com and tetris.com.
+- **`ImageBitmap` could not be sent to a worker.** 2048 posts its tile
+  bitmaps to a worker and logged `DataCloneError`. `postMessage` now
+  clones an `ImageBitmap`, and transfers one named in the transfer list.
+- **Typed text went only to text fields.** A key press produced `keydown`
+  and `keyup` everywhere, but `keypress` and text input only reached a
+  focused editable element after a guard that also let buttons and
+  checkboxes through. The guard now names the elements that take text.
+- **`<iframe src="javascript:...">` had no document.** The engine tried to
+  fetch the URL, so `contentDocument` was null. Such a frame now gets the
+  blank same-origin document, its script runs in the frame, and a string
+  result becomes the frame's content. Advertising scripts on most of
+  these game pages make frames this way.
+
 ## Open
 
-- **Tetris: black canvas.** The Cocos Creator scene loads and the game
-  reports its menu as shown, but nothing is drawn in the capture. The
-  canvas is WebGL inside an iframe. Not yet known whether the game does
-  not draw or the frame is not presented.
-- **`TypeError: Illegal invocation` in `Array.from`.** Logged on
-  sudoku.com (from its own `Array.from(e.querySelectorAll("iframe"))`) and
-  on tetris.com during page load. Local pages that iterate node lists from
-  fragments, shadow roots, templates and other frames' realms all pass, so
-  the object that fails has not been identified.
-- **Input on Sudoku.com, Minesweeper Online and Chrome Dino**, as in the
-  table.
+- **Intermittent crash on chess.com.** About one headless load in fifteen
+  of `https://www.chess.com/play/computer` ends with a heap-corruption
+  exit (`0xC0000374`, sometimes an access violation) on Windows. A build
+  from 2026-12-05 did not crash in 48 loads; current `main` does, with or
+  without the fixes above, and also with `TZ=UTC`. It does not happen
+  under gdb. No backtrace yet.
 - **2048 runs on its fallback path.** The page prefers to draw in a worker
   through `canvas.transferControlToOffscreen()`, which the engine does not
   have, and falls back to drawing on the main thread.
 - **Cloudflare verification.** Sites behind a Cloudflare challenge
-  (Cookie Clicker after several loads, lichess sign-up) stop at the
-  verification page.
+  (Cookie Clicker, lichess sign-up) stop at the verification page, which
+  logs `[Cloudflare Turnstile] Unhandled error`. Whatever the challenge
+  script trips over is a generic engine gap, not yet identified.
+- **Quake (Qwasm)** has not been rechecked beyond its launcher page.
 
 ## Checking again
 
 `scripts/games-check.sh` loads every game in `scripts/games.list`
-headless, performs the clicks and keys listed there, and writes a
-screenshot and a log for each into `builddir/games-check/`:
+headless, performs the clicks and keys listed there through the
+renderer's real input path, and writes a screenshot and a log for each into `builddir/games-check/`:
 
 ```sh
 scripts/games-check.sh               # all games

@@ -3,6 +3,12 @@ Changelog:
 
 1.0.55-dev:
 ======
+* Games: `scripts/games-check.sh` drives each game through the renderer's
+  real input path instead of the in-process headless path, whose clicks
+  and keys several games ignored, and `scripts/games.list` has actions
+  that start and play Tetris, Chrome Dino, Minesweeper Online, Sudoku.com
+  and 2048. `docs/games.md` lists those five as playing and records an
+  intermittent crash on chess.com as open.
 * Frames: an `<iframe src="javascript:...">` has a document. The engine
   tried to fetch the `javascript:` URL, failed, and left `contentDocument`
   and `contentWindow.document` empty. The frame now gets the blank
