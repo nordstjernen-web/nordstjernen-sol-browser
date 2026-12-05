@@ -3,6 +3,13 @@ Changelog:
 
 1.0.55-dev:
 ======
+* docs: `docs/quickjs-vs-quickjs-ng.md` compares upstream QuickJS
+  2026-06-04 with quickjs-ng 0.18.0, both built unpatched with the same
+  compiler: QuickJS ran 23 benchmark kernels 1.59 times faster and used
+  30 % less memory and is the only one with `Intl` and `Temporal`;
+  quickjs-ng has V8's stack trace API, tagged releases, many more
+  contributors and wider platform CI. The scripts are in
+  `docs/quickjs-comparison/`.
 * Build: test262 runs on Windows. `run-test262-bellard` is now a target of
   a Windows build too (not built by default), so `scripts/test262-run.sh`
   works under MSYS2. A link to a local test262 checkout that had been

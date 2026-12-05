@@ -34,6 +34,7 @@ reporting in [SECURITY.md](../SECURITY.md), the threat model and defences in
 - [engine-protocol.md](engine-protocol.md) — the versioned shell/renderer contract: handshake, endpoints, side channels.
 - [Direction.md](Direction.md) — who the browser is for, what sets it apart, and the architectural commitments.
 - [quickjs.md](quickjs.md) — the in-tree JavaScript engine, a fork of Fabrice Bellard's QuickJS: its local changes, browser hooks, the adapter, how to pull in a newer upstream commit (with the refresh log) and how to check a change.
+- [quickjs-vs-quickjs-ng.md](quickjs-vs-quickjs-ng.md) — upstream QuickJS and quickjs-ng measured side by side: speed, memory, size, language features, test262, embedding API and project health.
 
 ## Architecture & internals
 
