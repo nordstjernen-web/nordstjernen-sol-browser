@@ -72,15 +72,35 @@ Then open a page with ads, or a test page such as
 
 ## What works and what does not
 
-Working: the rulesets uBOL enables by default (uBlock filters, EasyList,
-EasyPrivacy, Peter Lowe's list, uBlock badware and URLhaus), its stand-in
-scripts for Google Tag Manager, AdSense and similar, removal of tracking
-parameters from URLs, and its CSP rules.
+Working:
 
-Not working yet: everything uBOL drives from its background service worker.
-That covers cosmetic filtering (hiding leftover ad boxes), scriptlets, the
-optional and regex rulesets, per-site modes, and the popup and dashboard.
-There is no toolbar button; the add-on has no user interface in Nordstjernen.
+- The rulesets uBOL enables by default (uBlock filters, EasyList,
+  EasyPrivacy, Peter Lowe's list, uBlock badware and URLhaus), its stand-in
+  scripts for Google Tag Manager, AdSense and similar, removal of tracking
+  parameters from URLs, and its CSP rules.
+- uBOL's background script. It runs in a worker beside each page, so the
+  add-on enables the regional ruleset for your language, adds its regex
+  rules, and registers its cosmetic filters and scriptlets itself.
+- Cosmetic filtering and scriptlets, in the page and in its frames.
+- The popup. The puzzle-piece button in the toolbar opens it over the
+  page: it shows the site, the filtering mode slider (no filtering, basic,
+  optimal, complete), the element zapper and picker, and the cog that
+  opens the dashboard. Changing the mode is saved per site and reloads the
+  page. Click outside the popup or press Escape to close it.
+- The dashboard, from the popup's cog or from **Options** beside the
+  plug-in on the Plug-ins page: default mode, the optional rulesets,
+  custom filters.
+- Strict blocking, which shows uBOL's own warning page for a blocked site.
+
+Limits:
+
+- A change made in one tab (a mode, a ruleset) reaches other open tabs
+  when they next load a page, not at once.
+- The popup opens inside the page, so it is not available on pages that
+  are not web pages (`about:` pages, local files).
+- The popup's own web fonts are not loaded; it uses the system font.
+- The button opens the popup of the first plug-in that has one. There is
+  no badge with a count of blocked requests.
 
 ## Update or remove
 
@@ -89,4 +109,6 @@ replace the `.xpi` with a newer download. To remove it, press **Remove**
 there or delete the file. Either takes effect in tabs opened afterwards.
 
 uBOL costs each renderer about 130 ms of background work at start and about
-25 MB of memory.
+25 MB of memory for its rules. Its background script starts when a page
+first needs it (a cosmetic filter lookup, the popup) and is another script
+thread in that renderer.

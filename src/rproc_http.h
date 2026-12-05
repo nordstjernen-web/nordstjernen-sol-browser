@@ -238,6 +238,7 @@ int   ns_rproc_http_set_media_preferences(ns_rproc_http *r, int dark,
                                           int reduce_motion);
 int   ns_rproc_http_audio_event(ns_rproc_http *r, const char *line);
 char *ns_rproc_http_eval(ns_rproc_http *r, const char *src);
+char *ns_rproc_http_extension_action(ns_rproc_http *r, const char *ext_id);
 char *ns_rproc_http_remote_call(ns_rproc_http *r, const char *call);
 char *ns_rproc_http_webdriver(ns_rproc_http *r, const char *request);
 char *ns_rproc_http_cookies(ns_rproc_http *r);

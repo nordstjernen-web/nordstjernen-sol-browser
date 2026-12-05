@@ -65,17 +65,71 @@ from `_locales/<default_locale>/messages.json`.
   `document_idle` run after `load`). `css` files are injected as a
   `<style>` element. Match patterns support `<all_urls>`, `*` schemes,
   `*`/`*.domain` hosts, and `*` path globs.
-- **`browser` / `chrome` API** exposed per-extension to its content
-  scripts:
+- **Background scripts**: `background.service_worker` or
+  `background.scripts` (with `type: "module"`) run in a worker beside
+  each page that needs them. See [Background host](#background-host).
+- **Extension pages**: `action.default_popup` opens from the puzzle-piece
+  toolbar button, `options_ui.page` from **Options** on the Plug-ins
+  settings page, and any packaged page can be opened by the extension
+  itself. See [Extension pages](#extension-pages).
+- **`browser` / `chrome` API**, per extension, in content scripts,
+  extension pages and the background script
+  (`data/js/ext-api.js`):
   - `runtime`: `id`, `getManifest()`, `getURL()`, `getPlatformInfo()`,
-    `sendMessage()` / `onMessage` (delivered within the page's own
-    context), `lastError`.
-  - `storage.local` / `storage.sync` / `storage.managed`: `get`, `set`,
-    `remove`, `clear` — promise-based, persisted per-extension under
-    `$XDG_DATA_HOME/nordstjernen/ext-storage/<hash>/`. Disabled in
-    private mode.
-  - `i18n`: `getMessage()`, `getUILanguage()`, `getAcceptLanguages()`.
+    `sendMessage()` / `onMessage` between content scripts, pages and the
+    background, `onInstalled`, `onStartup`, `openOptionsPage()`,
+    `lastError`.
+  - `storage.local` / `sync` / `managed` / `session` with `onChanged`.
+    One file per key under
+    `$XDG_DATA_HOME/nordstjernen/ext-storage/<hash>/<area>/`; `session`
+    lives under the cache directory and is emptied when the browser
+    starts. Kept in memory only in private mode.
+  - `i18n`: `getMessage()` (from `_locales`), `getUILanguage()`,
+    `getAcceptLanguages()`.
   - `extension.getURL()`.
+  - Background and pages only: `declarativeNetRequest`
+    (`updateDynamicRules`, `updateSessionRules`,
+    `updateEnabledRulesets`, `getDynamicRules`, `getSessionRules`,
+    `getEnabledRulesets`, `isRegexSupported`), `scripting`
+    (`registerContentScripts` and friends, `executeScript`, `insertCSS`,
+    `removeCSS`), `tabs` (`query`, `get`, `reload`, `update`, `create`,
+    `sendMessage`, for the page's own tab), `alarms`, `permissions`,
+    and inert `action`, `windows` and `commands`.
+
+## Background host
+
+A renderer hosts one page, so the background script is hosted per page:
+a worker thread started the first time a content script or extension page
+sends it a message, or once after start-up so that `onInstalled` /
+`onStartup` run. The page side relays messages and carries out what the
+background asks for in that tab (`scripting.executeScript`, `insertCSS`,
+`tabs.reload`).
+
+Every instance reads and writes the same store, so the background's state
+is shared through `storage`. Dynamic and session rules, the set of enabled
+static rulesets and the registered content scripts are kept there too;
+each renderer notices a change when it next loads a page, rebuilds its
+rules and injects the registered scripts. A change made in one tab
+therefore reaches another tab on its next page load.
+
+`NS_EXT_DEBUG=1` logs the injected scripts, the background's start and
+every message between the page and the background to the console.
+
+## Extension pages
+
+An extension's files are served from
+`https://<32 hex digits>.nordstjernen-extension.invalid/`, where the hex
+digits are derived from the extension id; this is what `runtime.getURL()`
+returns. A page there gets the full `browser` API. The files are private:
+they load only for the extension's own pages and background, when the
+browser opens one of its pages itself (the popup, Options, a page the
+extension opens), or when the path is listed in
+`web_accessible_resources`. A web page that requests anything else there
+is refused. Requests an extension page makes are not filtered by
+`declarativeNetRequest`.
+
+The popup opens as a frame over the current page, sized to its content,
+and closes on a click outside it or on Escape.
 
 ## Content blocking
 
@@ -169,36 +223,30 @@ file into `~/.local/share/nordstjernen-extensions/` and open a new tab;
 [ublock-origin-lite.md](ublock-origin-lite.md) has the steps for each
 system and a screenshot.
 
-What works: the rulesets uBOL's manifest enables by default (uBlock
-filters, EasyList, EasyPrivacy, Peter Lowe's list, uBlock badware and
-URLhaus; about 19,000 rules), including its surrogate scripts for
-Google Tag Manager, AdSense, IMA and the like, its `removeparam` URL
-cleaning and its CSP rules.
-
-What does not work yet: everything uBOL drives from its background
-service worker, since Nordstjernen has no extension background host. That
-covers its cosmetic filtering and scriptlets (injected through the
-`scripting` API), its regex rulesets (added as dynamic rules), switching
-rulesets on or off, the per-site filtering modes, strict blocking pages,
-and its popup and dashboard.
+It works in full apart from a few limits: its static, regional and regex
+rulesets, cosmetic filtering and scriptlets, per-site filtering modes,
+strict blocking, the popup and the dashboard.
+[ublock-origin-lite.md](ublock-origin-lite.md) lists what works and the
+limits.
 
 Loading uBOL costs a renderer about 130 ms of background work at start
 and about 25 MB of memory for the parsed and indexed rules.
 
 ## Current limitations
 
-Content scripts run in the **page's** JavaScript world (not an isolated
-world), and each is wrapped so that its `browser`/`chrome` object is
-scoped to that extension. There is no background page / service-worker
-host, no `tabs`/`windows`/blocking `webRequest`, no toolbar/popup UI, and
-`getURL()` returns a `file://` URL (there is no `moz-extension://`
-scheme). Extensions are unsigned and fully trusted — only install code
-you trust.
+Content scripts run in the **page's** JavaScript realm. A script
+registered for the `ISOLATED` world gets a scope of its own, so its
+globals and its `browser` object are not visible to the page and it reads
+the page's globals through that scope, but it shares the page's built-in
+objects, so a page that tampers with `Array.prototype` is seen by it.
 
-`declarativeNetRequest` is **static-rules only**: there is no dynamic or
-session rules API, no `updateEnabledRulesets`, and no match feedback
-(`getMatchedRules`, `onRuleMatchedDebug`). A ruleset that the manifest
-does not enable stays off.
+The background script is hosted per page (see
+[Background host](#background-host)): there is no single long-lived
+background, no `runtime.connect` ports, no blocking `webRequest`, and
+`tabs` describes only the tab the script runs beside. There is no match
+feedback (`getMatchedRules`, `onRuleMatchedDebug`) and no badge. Fonts
+and images of an extension page shown in a frame (the popup) do not load.
+Extensions are unsigned and fully trusted: only install code you trust.
 
 ## Example: content script
 

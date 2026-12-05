@@ -90,6 +90,7 @@ typedef struct {
     GtkWidget      *fullscreen_notice;
     guint           fullscreen_notice_timer;
     GtkWidget      *bookmarks_button;
+    GtkWidget      *plugins_button;
     ns_bookmarks   *bookmarks;
     guint           session_timer;
     GHashTable     *session_tabs;
@@ -1096,6 +1097,7 @@ update_chrome(ProcWindow *pw)
     g_free(wt);
     gtk_widget_set_sensitive(pw->back, ns_proc_view_can_back(v));
     gtk_widget_set_sensitive(pw->forward, ns_proc_view_can_forward(v));
+    gtk_widget_set_visible(pw->plugins_button, ns_plugins_any_enabled());
     update_security_indicator(pw, v);
     update_zoom_indicator(pw, v);
     update_bookmark_indicator(pw);
@@ -2850,6 +2852,14 @@ on_downloads_clicked(GtkButton *b, gpointer ud)
 }
 
 static void
+on_plugins_clicked(GtkButton *b, gpointer ud)
+{
+    (void)b;
+    NsProcView *v = current_view(ud);
+    if (v) ns_proc_view_extension_action(v, "");
+}
+
+static void
 on_newtab_clicked(GtkButton *b, gpointer ud)
 {
     (void)b;
@@ -3792,6 +3802,10 @@ proc_window_new(GtkApplication *app)
     GtkWidget *downloads = toolbar_button("nordstjernen-downloads-symbolic",
                                           ns_i18n("Show downloads"),
                                           G_CALLBACK(on_downloads_clicked), pw);
+    pw->plugins_button = toolbar_button("nordstjernen-plugin-symbolic",
+                                        ns_i18n("Plug-in controls for this page"),
+                                        G_CALLBACK(on_plugins_clicked), pw);
+    gtk_widget_set_visible(pw->plugins_button, ns_plugins_any_enabled());
 
     pw->address = gtk_entry_new();
     gtk_widget_set_hexpand(pw->address, TRUE);
@@ -3943,6 +3957,7 @@ proc_window_new(GtkApplication *app)
     gtk_box_append(GTK_BOX(pw->toolbar), pw->zoom_button);
     gtk_box_append(GTK_BOX(pw->toolbar), pw->bookmarks_button);
     gtk_box_append(GTK_BOX(pw->toolbar), downloads);
+    gtk_box_append(GTK_BOX(pw->toolbar), pw->plugins_button);
     gtk_box_append(GTK_BOX(pw->toolbar), menu_button);
     gtk_box_append(GTK_BOX(pw->toolbar), logo);
     gtk_box_append(GTK_BOX(vbox), pw->toolbar);

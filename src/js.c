@@ -153,6 +153,7 @@ struct ns_worker_host {
     gint          quiet_seq;
     gint          owner_inflight;
     char         *scope;
+    char         *ext_id;
     ns_js_log_cb  log_cb;
     gpointer      log_user_data;
     gsize         stack_bytes;
@@ -28479,6 +28480,7 @@ ns_worker_host_unref(ns_worker_host *host)
     g_free(host->origin);
     g_free(host->inline_script);
     g_free(host->scope);
+    g_free(host->ext_id);
     g_free(host);
 }
 
@@ -32539,6 +32541,7 @@ ns_worker_js_new(ns_worker_host *host)
     js->sab_ctor = JS_UNDEFINED;
     js->iframe_doc = JS_UNDEFINED;
     js->pristine_promise = JS_UNDEFINED;
+    js->ext_state = JS_UNDEFINED;
     js->main_context = host->context;
     js->worker_host = host;
     for (char **h = host->csp_headers; h && *h; h++)
@@ -32805,6 +32808,7 @@ ns_worker_js_new(ns_worker_host *host)
     if (host->is_service_worker)
         ns_sw_install_scope(ctx, global, host);
     ns_worker_shape_global(ctx, ns_worker_scope_name(host));
+    if (host->ext_id) ns_ext_background_install(ctx, host->ext_id);
 
     JS_FreeValue(ctx, global);
     return js;
@@ -32971,6 +32975,27 @@ ns_js_worker_limit_reached(ns_js *js, const char *kind, const char *url)
     return TRUE;
 }
 
+static void
+ns_worker_object_start(JSContext *ctx, ns_js *js, JSValueConst obj,
+                       ns_worker_host *host, const char *thread_name)
+{
+    JS_SetOpaque(obj, host);
+    JS_SetPropertyStr(ctx, obj, "_listeners", JS_NewArray(ctx));
+    JS_SetPropertyStr(ctx, obj, "onmessage", JS_NULL);
+    JS_SetPropertyStr(ctx, obj, "onmessageerror", JS_NULL);
+    JS_SetPropertyStr(ctx, obj, "onerror", JS_NULL);
+    JS_SetPropertyStr(ctx, obj, "url", JS_NewString(ctx, host->url));
+    ns_bind_fn_if_not_callable(ctx, obj, "postMessage", ns_worker_post_message, 1);
+    ns_bind_fn_if_not_callable(ctx, obj, "terminate", ns_worker_terminate, 0);
+    ns_bind_fn_if_not_callable(ctx, obj, "addEventListener", ns_target_addEventListener, 2);
+    ns_bind_fn_if_not_callable(ctx, obj, "removeEventListener", ns_target_removeEventListener, 2);
+    ns_bind_fn_if_not_callable(ctx, obj, "dispatchEvent", ns_target_dispatchEvent, 1);
+
+    if (!js->workers) js->workers = g_ptr_array_new();
+    g_ptr_array_add(js->workers, host);
+    host->thread = ns_worker_thread_start(host, thread_name);
+}
+
 static JSValue
 ns_worker_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
@@ -33109,22 +33134,40 @@ ns_worker_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *ar
     if (!host->origin) host->origin = g_strdup("");
     host->log_cb = js->log_cb;
     host->log_user_data = js->log_user_data;
+    ns_worker_object_start(ctx, js, obj, host, "nd-js-worker");
+    return obj;
+}
 
-    JS_SetOpaque(obj, host);
-    JS_SetPropertyStr(ctx, obj, "_listeners", JS_NewArray(ctx));
-    JS_SetPropertyStr(ctx, obj, "onmessage", JS_NULL);
-    JS_SetPropertyStr(ctx, obj, "onmessageerror", JS_NULL);
-    JS_SetPropertyStr(ctx, obj, "onerror", JS_NULL);
-    JS_SetPropertyStr(ctx, obj, "url", JS_NewString(ctx, host->url));
-    ns_bind_fn_if_not_callable(ctx, obj, "postMessage", ns_worker_post_message, 1);
-    ns_bind_fn_if_not_callable(ctx, obj, "terminate", ns_worker_terminate, 0);
-    ns_bind_fn_if_not_callable(ctx, obj, "addEventListener", ns_target_addEventListener, 2);
-    ns_bind_fn_if_not_callable(ctx, obj, "removeEventListener", ns_target_removeEventListener, 2);
-    ns_bind_fn_if_not_callable(ctx, obj, "dispatchEvent", ns_target_dispatchEvent, 1);
-
-    if (!js->workers) js->workers = g_ptr_array_new();
-    g_ptr_array_add(js->workers, host);
-    host->thread = ns_worker_thread_start(host, "nd-js-worker");
+JSValue
+ns_js_ext_spawn_background(JSContext *ctx, const char *ext_id, const char *url,
+                           const char *script, gboolean is_module)
+{
+    ns_js *js = js_from_ctx(ctx);
+    if (!js || js->worker_host || !ext_id || !url || !script) return JS_NULL;
+    ns_new_class_id(&ns_worker_class_id);
+    JS_NewClass(JS_GetRuntime(ctx), ns_worker_class_id, &ns_worker_class);
+    JSValue obj = JS_NewObjectClass(ctx, ns_worker_class_id);
+    if (JS_IsException(obj)) return obj;
+    ns_worker_host *host = g_new0(ns_worker_host, 1);
+    g_atomic_int_set(&host->ref_count, 1);
+    g_atomic_int_set(&host->owner_alive, 1);
+    g_mutex_init(&host->lock);
+    host->owner = js;
+    host->owner_ctx = js->ctx;
+    host->owner_obj = JS_DupValue(ctx, obj);
+    host->context = g_main_context_new();
+    host->url = g_strdup(url);
+    host->base_url = g_strdup(url);
+    host->name = g_strdup("");
+    host->inline_script = g_strdup(script);
+    host->inline_script_len = strlen(script);
+    host->is_module = is_module;
+    host->origin = ns_url_origin_from(url);
+    if (!host->origin) host->origin = g_strdup("");
+    host->ext_id = g_strdup(ext_id);
+    host->log_cb = js->log_cb;
+    host->log_user_data = js->log_user_data;
+    ns_worker_object_start(ctx, js, obj, host, "nd-ext-background");
     return obj;
 }
 
@@ -67619,6 +67662,7 @@ ns_js_new(ns_js_log_cb log_cb, gpointer log_user_data,
     ns_js_setup_window_globals(js, ctx);
     JSValue global = JS_GetGlobalObject(ctx);
     js->pristine_promise = JS_GetPropertyStr(ctx, global, "Promise");
+    js->ext_state = JS_UNDEFINED;
     JS_FreeValue(ctx, global);
     ns_set_active_js(js);
     return js;
@@ -71825,6 +71869,7 @@ ns_js_free(ns_js *js)
     JS_FreeValue(js->ctx, js->pending_fullscreen_resolve);
     ns_fullscreen_request_clear(js);
     JS_FreeValue(js->ctx, js->pristine_promise);
+    JS_FreeValue(js->ctx, js->ext_state);
     JS_FreeValue(js->ctx, js->fonts_set);
     if (js->dom_protos_set) {
         JS_FreeValue(js->ctx, js->proto_node);
@@ -77309,6 +77354,75 @@ ns_js_tree_has_inline_handlers(const ns_node *n, int depth)
 }
 
 static void
+ns_js_run_frame_content_scripts(ns_js *js, JSContext *ctx, const char *url,
+                                gboolean at_start, JSValueConst frame_window,
+                                JSValueConst frame_doc, gboolean shared_global)
+{
+    if (js->halted || js->in_pump || js->worker_host) return;
+    gboolean is_frame = JS_IsObject(frame_window);
+    JSValue host = JS_UNDEFINED;
+    if (!ns_ext_page_jobs(ctx, url, at_start, is_frame, &host)) return;
+    if (!JS_IsObject(js->ext_state)) js->ext_state = JS_NewObject(js->ctx);
+    JS_SetPropertyStr(ctx, host, "S", JS_DupValue(ctx, js->ext_state));
+    if (is_frame) {
+        JS_SetPropertyStr(ctx, host, "W", JS_DupValue(ctx, frame_window));
+        JS_SetPropertyStr(ctx, host, "D", JS_DupValue(ctx, frame_doc));
+        JS_SetPropertyStr(ctx, host, "wm", JS_NewBool(ctx, shared_global));
+    }
+    ns_budget_guard bg = {0};
+    ns_js_budget_push(js, &bg);
+    const char *src = ns_ext_api_source();
+    JSValue shim = JS_Eval(ctx, src, strlen(src), "extension-api",
+                           JS_EVAL_TYPE_GLOBAL);
+    JSValue r = JS_IsFunction(ctx, shim)
+        ? JS_Call(ctx, shim, JS_UNDEFINED, 1, &host)
+        : JS_DupValue(ctx, shim);
+    if (JS_IsException(r)) {
+        JSValue ex = JS_GetException(ctx);
+        const char *msg = JS_ToCString(ctx, ex);
+        if (msg && js->log_cb) {
+            char *line = g_strdup_printf("Extension host error: %s", msg);
+            js->log_cb(line, js->log_user_data);
+            g_free(line);
+        }
+        JS_FreeCString(ctx, msg);
+        JS_FreeValue(ctx, ex);
+    }
+    JS_FreeValue(ctx, r);
+    JS_FreeValue(ctx, shim);
+    JS_FreeValue(ctx, host);
+    ns_js_microtask_checkpoint(js);
+    ns_js_budget_pop(js, &bg);
+}
+
+void
+ns_js_ext_user_gesture(JSContext *ctx)
+{
+    ns_js *js = js_from_ctx(ctx);
+    if (js) ns_js_note_user_activation(js);
+}
+
+void
+ns_js_extension_action(ns_js *js, const char *ext_id)
+{
+    if (!js || js->halted || !JS_IsObject(js->ext_state)) return;
+    JSContext *ctx = js->ctx;
+    JSValue hub = JS_GetPropertyStr(ctx, js->ext_state, "hub");
+    JSValue action = JS_IsObject(hub) ? JS_GetPropertyStr(ctx, hub, "action")
+                                      : JS_UNDEFINED;
+    if (JS_IsFunction(ctx, action)) {
+        JSValue id = JS_NewString(ctx, ext_id ? ext_id : "");
+        JSValue r = JS_Call(ctx, action, hub, 1, &id);
+        if (JS_IsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, r);
+        JS_FreeValue(ctx, id);
+        ns_js_microtask_checkpoint(js);
+    }
+    JS_FreeValue(ctx, action);
+    JS_FreeValue(ctx, hub);
+}
+
+static void
 ns_js_run_iframe_scripts(ns_js *js, ns_node *content_root,
                          const char *origin, JSValue iframe_doc,
                          JSValueConst iframe_scope, unsigned sandbox,
@@ -77324,6 +77438,8 @@ ns_js_run_iframe_scripts(ns_js *js, ns_node *content_root,
     GHashTable *exposed_seen = g_hash_table_new(g_str_hash, g_str_equal);
     const guint expose_scan_cap = 131072;
     JSValue proto_snapshot = ns_js_iframe_proto_snapshot(js->ctx);
+    const char *frame_doc_url = ns_iframe_doc_url(iframe);
+    const char *frame_url = frame_doc_url ? frame_doc_url : origin;
     ns_js_iframe_clear_global_zone(js->ctx);
     ns_js_iframe_restore_custom_elements(js->ctx);
     ns_js_iframe_restore_event_targets(js->ctx);
@@ -77424,8 +77540,10 @@ ns_js_run_iframe_scripts(ns_js *js, ns_node *content_root,
                                             reuse_blank ? initial_blank : NULL,
                                             &fwin, &floc, &fhist);
 
-    if ((classic_sources->len > 0 || has_inline_handlers || reuse_blank) &&
-        fctx && JS_IsObject(fwin)) {
+    gboolean realm_scripts =
+        (classic_sources->len > 0 || has_inline_handlers || reuse_blank) &&
+        fctx && JS_IsObject(fwin);
+    if (realm_scripts) {
         JSValue outward_window = JS_NULL;
         if ((sandbox & NS_FRAME_CROSS_ORIGIN) && iframe) {
             outward_window = ns_iframe_lookup_realm_window(js, iframe);
@@ -77458,6 +77576,8 @@ ns_js_run_iframe_scripts(ns_js *js, ns_node *content_root,
         if (in_frame_scope)
             ns_js_frame_scope_enter(js, fctx, iframe, &frame_scope);
         js->frame_parser_depth++;
+        ns_js_run_frame_content_scripts(js, fctx, frame_url, TRUE, fwin,
+                                        iframe_doc, FALSE);
         for (guint i = 0; i < classic_sources->len; i++) {
             if (g_get_monotonic_time() >= iframe_deadline_us) break;
             ns_iframe_classic_source *source =
@@ -77495,6 +77615,8 @@ ns_js_run_iframe_scripts(ns_js *js, ns_node *content_root,
             ns_js_microtask_checkpoint(js);
             js->current_script = previous_script;
         }
+        ns_js_run_frame_content_scripts(js, fctx, frame_url, FALSE, fwin,
+                                        iframe_doc, FALSE);
         js->frame_parser_depth--;
         if (in_frame_scope) ns_js_realm_scope_leave(js, &frame_scope);
     } else if (concat->len > 0 && !(sandbox & NS_FRAME_CROSS_ORIGIN) &&
@@ -77526,6 +77648,8 @@ ns_js_run_iframe_scripts(ns_js *js, ns_node *content_root,
             if (!JS_IsObject(shist)) { JS_FreeValue(js->ctx, shist); shist = JS_GetPropertyStr(js->ctx, g, "history"); }
             JSValueConst args[8] = { swin, swin, g, g, swin,
                                      iframe_doc, sloc, shist };
+            ns_js_run_frame_content_scripts(js, js->ctx, frame_url, TRUE, swin,
+                                            iframe_doc, TRUE);
             js->eval_deadline_us = g_get_monotonic_time() + ns_js_eval_budget_us();
             js->eval_depth++;
             JSValue v = JS_Call(js->ctx, fn, swin, 8, args);
@@ -77553,6 +77677,8 @@ ns_js_run_iframe_scripts(ns_js *js, ns_node *content_root,
                 JS_FreeValue(js->ctx, ex);
             }
             JS_FreeValue(js->ctx, v);
+            ns_js_run_frame_content_scripts(js, js->ctx, frame_url, FALSE,
+                                            swin, iframe_doc, TRUE);
             JS_FreeValue(js->ctx, swin);
             JS_FreeValue(js->ctx, sloc);
             JS_FreeValue(js->ctx, shist);
@@ -77565,12 +77691,19 @@ ns_js_run_iframe_scripts(ns_js *js, ns_node *content_root,
     }
 
     if (modules->len > 0 && JS_IsObject(fwin)) {
+        gboolean module_only = fctx && !realm_scripts;
+        if (module_only)
+            ns_js_run_frame_content_scripts(js, fctx, frame_url, TRUE, fwin,
+                                            iframe_doc, FALSE);
         JSValue mscope = JS_NewObject(js->ctx);
         JS_SetPropertyStr(js->ctx, mscope, "window", JS_DupValue(js->ctx, fwin));
         JS_SetPropertyStr(js->ctx, mscope, "location", JS_DupValue(js->ctx, floc));
         JS_SetPropertyStr(js->ctx, mscope, "history", JS_DupValue(js->ctx, fhist));
         ns_js_run_iframe_modules(js, modules, origin, iframe_doc, mscope, sandbox);
         JS_FreeValue(js->ctx, mscope);
+        if (module_only)
+            ns_js_run_frame_content_scripts(js, fctx, frame_url, FALSE, fwin,
+                                            iframe_doc, FALSE);
     } else {
         ns_js_run_iframe_modules(js, modules, origin, iframe_doc, iframe_scope,
                                  sandbox);
@@ -78382,27 +78515,8 @@ ns_js_lifecycle_has_blockers(ns_js *js)
 static void
 ns_js_run_content_scripts(ns_js *js, const char *url, gboolean at_start)
 {
-    JSValue bridges = JS_UNDEFINED;
-    g_autofree char *src =
-        ns_ext_content_scripts_for_url(js->ctx, url, at_start, &bridges);
-    if (!src || js->halted || js->in_pump) {
-        JS_FreeValue(js->ctx, bridges);
-        return;
-    }
-    ns_budget_guard bg = {0};
-    ns_js_budget_push(js, &bg);
-    JSValue shim = JS_Eval(js->ctx, src, strlen(src), "content-script",
-                           JS_EVAL_TYPE_GLOBAL);
-    JSValue r = JS_IsFunction(js->ctx, shim)
-        ? JS_Call(js->ctx, shim, JS_UNDEFINED, 1, &bridges)
-        : JS_DupValue(js->ctx, shim);
-    if (JS_IsException(r))
-        JS_FreeValue(js->ctx, JS_GetException(js->ctx));
-    JS_FreeValue(js->ctx, r);
-    JS_FreeValue(js->ctx, shim);
-    JS_FreeValue(js->ctx, bridges);
-    ns_js_microtask_checkpoint(js);
-    ns_js_budget_pop(js, &bg);
+    ns_js_run_frame_content_scripts(js, js->ctx, url, at_start, JS_UNDEFINED,
+                                    JS_UNDEFINED, FALSE);
 }
 
 static gboolean

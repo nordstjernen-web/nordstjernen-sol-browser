@@ -133,6 +133,7 @@ typedef struct {
     NsProcViewTextFn remote_cb;
     gpointer remote_ud;
     gboolean remote_call;
+    gboolean extension_action;
     long    download_id;
     unsigned long session_gen;
 } Req;
@@ -1948,6 +1949,9 @@ worker_main(gpointer data)
                 res->href = NULL;
             else if (req->remote_call)
                 res->href = ns_rproc_http_remote_call(v->proc, req->query);
+            else if (req->extension_action)
+                res->href = ns_rproc_http_extension_action(v->proc,
+                                                           req->query);
             else
                 res->href = ns_rproc_http_eval(v->proc, req->query);
             post(res);
@@ -3702,6 +3706,18 @@ ns_proc_view_toggle_console(NsProcView *v)
 }
 
 void
+ns_proc_view_extension_action(NsProcView *v, const char *ext_id)
+{
+    if (!v || v->closed || !v->opened) return;
+    Req *req = g_new0(Req, 1);
+    req->type = REQ_EVAL;
+    req->kind = 2;
+    req->extension_action = TRUE;
+    req->query = g_strdup(ext_id ? ext_id : "");
+    push_req(v, req);
+}
+
+void
 ns_proc_view_exit_fullscreen(NsProcView *v)
 {
     if (!v || v->closed || !v->opened) return;
@@ -4640,6 +4656,8 @@ on_result(gpointer data)
             console_append(v, res->href);
     } else if (res->type == RES_EVAL && res->kind == 1) {
         v->plock_suppress = FALSE;
+    } else if (res->type == RES_EVAL && res->kind == 2) {
+        request_render(v);
     } else if (res->type == RES_EVAL) {
         if (res->inspect) {
             if (v->elements_buffer)

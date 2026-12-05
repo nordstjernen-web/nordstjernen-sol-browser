@@ -5511,6 +5511,8 @@ SETTINGS_SWITCH("cache_enabled",
 "sw.appendChild(cb);sw.appendChild(el('span'));"
 "var b=el('button','btn small','Remove');b.type='button';"
 "b.onclick=function(){pluginAct({op:'remove',file:p.file});};"
+"if(p.options){var o=el('a','btn small','Options');o.href=p.options;"
+"o.target='_blank';o.rel='noopener';acts.appendChild(o);}"
 "acts.appendChild(sw);acts.appendChild(b);"
 "row.appendChild(txt);row.appendChild(acts);box.appendChild(row);});"
 "var ub=$('ubol_install');ub.disabled=ubol;"
@@ -8462,8 +8464,9 @@ ns_fetch_sync(const char *url, const char *top_url, const char *method,
     gboolean navigation = ns_fetch_is_navigation(top_url, extra_headers);
     ns_fetch_rules rules = {
         .type = ns_fetch_rule_type(extra_headers, navigation),
-        .initiator = navigation ? ns_fetch_initiator(extra_headers) : top_url,
+        .initiator = ns_fetch_initiator(extra_headers),
     };
+    if (!navigation && !rules.initiator) rules.initiator = top_url;
     const char *rule_method = method && *method ? method : "GET";
     ns_ext_verdict ext = {0};
     g_autofree char *ext_url = NULL;

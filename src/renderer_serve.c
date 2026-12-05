@@ -1552,6 +1552,15 @@ ns_renderer_session_handle(ns_renderer_session *s, const http_head *head,
         return 0;
     }
 
+    if (strcmp(head->path, "/ext-action") == 0) {
+        char *id = json_get_str(body, "id");
+        s->frame_valid = 0;
+        if (s->cur) ns_browser_extension_action(s->cur, id ? id : "");
+        reply_str(ctrl_w, "text", "");
+        free(id);
+        return 0;
+    }
+
     if (strcmp(head->path, "/webdriver") == 0) {
         char *request = json_get_str(body, "request");
         char *res = s->cur && request ? ns_browser_webdriver_call(s->cur, request)

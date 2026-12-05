@@ -36,8 +36,14 @@ typedef struct {
     GPtrArray     *response_headers;
 } ns_ext_verdict;
 
-char    *ns_ext_content_scripts_for_url(JSContext *ctx, const char *url,
-                                        gboolean at_start, JSValue *bridges);
+const char *ns_ext_api_source(void);
+gboolean ns_ext_page_jobs(JSContext *ctx, const char *url, gboolean at_start,
+                          gboolean is_frame, JSValue *host_out);
+void     ns_ext_background_install(JSContext *ctx, const char *ext_id);
+JSValue  ns_js_ext_spawn_background(JSContext *ctx, const char *ext_id,
+                                    const char *url, const char *script,
+                                    gboolean is_module);
+void ns_js_ext_user_gesture(JSContext *ctx);
 void     ns_ext_evaluate(const char *url, const char *initiator,
                          const char *method, const char *type,
                          ns_ext_verdict *out);

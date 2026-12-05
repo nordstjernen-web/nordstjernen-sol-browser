@@ -447,7 +447,8 @@ css_cached_header_encoding(GHashTable *cache, const char *url)
 }
 
 static GBytes *
-fetch_css_bytes(const char *url, const char *top_url, GHashTable *cache,
+fetch_css_bytes(const char *url, const char *top_url, const char *doc_url,
+                GHashTable *cache,
                 gboolean strict_mime, const char *initiator,
                 gboolean render_blocking, gboolean in_frame,
                 const char **header_enc)
@@ -472,8 +473,24 @@ fetch_css_bytes(const char *url, const char *top_url, GHashTable *cache,
         }
     }
     gint64 start_us = g_get_monotonic_time();
+    const char *const *accept = ns_net_accept_headers_for(NS_FETCH_DEST_STYLE);
+    g_autofree char *doc_origin =
+        doc_url && top_url && !ns_url_same_origin(doc_url, top_url)
+            ? ns_url_origin_from(doc_url) : NULL;
+    g_autofree char *doc_header =
+        doc_origin && *doc_origin && !strpbrk(doc_origin, "\r\n")
+            ? g_strdup_printf("X-ND-Initiator: %s", doc_origin) : NULL;
+    g_autoptr(GPtrArray) framed = NULL;
+    if (doc_header) {
+        framed = g_ptr_array_new();
+        for (int i = 0; accept && accept[i]; i++)
+            g_ptr_array_add(framed, (gpointer)accept[i]);
+        g_ptr_array_add(framed, doc_header);
+        g_ptr_array_add(framed, NULL);
+        accept = (const char *const *)framed->pdata;
+    }
     ns_response *resp = engine_fetch_blocking_with_headers(
-        url, top_url, ns_net_accept_headers_for(NS_FETCH_DEST_STYLE), NULL);
+        url, top_url, accept, NULL);
     GBytes *bytes = NULL;
     const char *landed = resp && resp->final_url && *resp->final_url
         ? resp->final_url : url;
@@ -913,7 +930,8 @@ append_stylesheet_expanded(GPtrArray *out, ns_css_stylesheet *sh,
             }
             if (seen) g_hash_table_add(seen, g_strdup(abs));
             const char *header = NULL;
-            GBytes *raw = fetch_css_bytes(abs, top_url, cache, TRUE, "css",
+            GBytes *raw = fetch_css_bytes(abs, top_url, csp_url, cache, TRUE,
+                                          "css",
                                           render_blocking, in_frame, &header);
             if (raw) {
                 const char *enc = NULL;
@@ -1858,7 +1876,7 @@ collect_stylesheets_walk(ns_node *n, const char *base_url,
                 g_clear_pointer(&abs, g_free);
             gboolean blocking = engine_node_in_head(n);
             const char *header = NULL;
-            GBytes *raw = fetch_css_bytes(abs, cc->top_url, cache,
+            GBytes *raw = fetch_css_bytes(abs, cc->top_url, cc->csp_url, cache,
                                           cc->strict_css_mime, "link",
                                           blocking, cc->frame_depth > 0,
                                           &header);

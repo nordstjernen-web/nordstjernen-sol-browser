@@ -709,6 +709,8 @@ rdrv_run_actions(ns_rproc_http *r, const char *spec, int vw, int vh,
                 free(fr.audio);
                 free(fr.window_action);
             }
+        } else if (strcmp(a, "plugin") == 0) {
+            g_free(ns_rproc_http_extension_action(r, ""));
         } else if (g_str_has_prefix(a, "wait ")) {
             gint64 ms = g_ascii_strtoll(a + 5, NULL, 10);
             fprintf(stderr, "[headless] wait %" G_GINT64_FORMAT "ms\n", ms);
@@ -2024,6 +2026,8 @@ headless_run_actions(headless_flush_ctx *fc, headless_nav_capture *nav,
                 ns_js_note_viewport_scroll(fc->js, x, y);
                 ns_js_consume_mutated(fc->js);
             }
+        } else if (strcmp(a, "plugin") == 0) {
+            ns_js_extension_action(fc->js, "");
         } else if (g_str_has_prefix(a, "wait ")) {
             gint64 ms = g_ascii_strtoll(a + 5, NULL, 10);
             if (ms < 0) ms = 0;

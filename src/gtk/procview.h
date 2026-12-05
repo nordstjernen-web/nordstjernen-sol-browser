@@ -81,6 +81,7 @@ void ns_proc_view_clear_cache(NsProcView *view);
 void ns_proc_view_stop(NsProcView *view);
 void ns_proc_view_toggle_console(NsProcView *view);
 void ns_proc_view_exit_fullscreen(NsProcView *view);
+void ns_proc_view_extension_action(NsProcView *view, const char *ext_id);
 
 gboolean    ns_proc_view_can_back(NsProcView *view);
 gboolean    ns_proc_view_can_forward(NsProcView *view);
