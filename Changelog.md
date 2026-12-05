@@ -7,8 +7,13 @@ Changelog:
   took the standard-time offset for every date, so in a zone with summer
   time each summer date was an hour off (`getHours`, `toString`,
   `getTimezoneOffset`, `new Date(y, m, d)`), and a date before 1970 was
-  treated as UTC. `Intl.DateTimeFormat` still formats in a fixed-offset
-  zone there.
+  treated as UTC.
+* JavaScript, Windows: `Intl` and `Temporal` use the system time zone by
+  its IANA name (`Europe/Oslo`), found from the Windows zone name and the
+  user's region through CLDR's `windowsZones.xml` table. They used a
+  fixed-offset zone (`Etc/GMT-1`) taken from the standard-time offset, so
+  `toLocaleString()`, `toLocaleTimeString()` and `Intl.DateTimeFormat`
+  were an hour early all summer.
 * Frames: a `<script>` added to the document of a frame that had run no
   script of its own (a blank `<iframe>`, or one whose page was plain
   markup) ran in the parent page's realm, so its `var` declarations and

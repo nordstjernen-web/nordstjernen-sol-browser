@@ -51,6 +51,10 @@ bqjs_srcs = files(
   'temporal/tzdata_generated.c',
 )
 
+if host_machine.system() == 'windows'
+  bqjs_srcs += files('temporal/tz_windows.c')
+endif
+
 bqjs_lib = static_library('quickjs-bellard',
   bqjs_srcs,
   c_args: bqjs_c_args,
