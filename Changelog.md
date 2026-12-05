@@ -70,7 +70,12 @@ Changelog:
   The renderer that is left is kept for two minutes with its page in its
   back/forward cache, so going Back across sites is still instant; the
   task manager lists it under the tab as "Previous site". A tab with a
-  download in progress keeps its renderer until the download ends.
+  download in progress keeps its renderer until the download ends, and a
+  form POST over 16 MB to another site stays in the renderer that sent
+  it. A page-initiated navigation that must change renderer without the
+  old renderer's record of who started it (after a crash, for example)
+  is sent as cross-site, so `SameSite=Strict` cookies stay home; before,
+  it went out as if the URL had been typed.
   `NS_SITE_ISOLATION=0` restores the old behaviour. Iframes still run in
   their parent's renderer, and renderers still reach the whole profile
   (see `docs/security-model.md`, "Known gaps").

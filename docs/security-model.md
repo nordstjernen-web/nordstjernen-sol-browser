@@ -60,6 +60,15 @@ the shell takes the state a navigation carries (referrer, a form POST,
 `sessionStorage`) from the old renderer, starts or reuses one for the new
 site and loads the page there.
 
+That state decides whether the request counts as cross-site, which
+`SameSite` cookies and `Sec-Fetch-Site` depend on, so the switch fails
+closed. If the old renderer cannot hand it over (a form POST too large for
+the control channel, over 16 MB), the navigation stays in that renderer.
+If the new renderer does not accept it, the load fails. If a
+page-initiated navigation has to go to another renderer without it
+(after a crash or a camera-permission swap), the shell gives it an opaque
+initiator, so it is treated as cross-site and never as a typed URL.
+
 The renderer that is left is not closed at once: it is navigated to
 `about:blank`, which puts its page in its own back/forward cache, and
 kept for `NS_PROC_PARKED_TTL_S` (two minutes) so that going back to that
@@ -326,7 +335,8 @@ Both bind loopback only.
   built.
 - An HTTP redirect to another site is followed inside the renderer that
   made the request, so that renderer then shows a page of the second
-  site; the shell moves its lock to the site it ended on.
+  site; the shell moves its lock to the site it ended on. A form POST over
+  16 MB to another site likewise loads in the renderer that sent it.
 - The shell has no seccomp filter (see "Linux sandbox" above).
 - Extensions have no permission model (content scripts are injected by
   `matches` alone) and run content scripts in the page's JavaScript

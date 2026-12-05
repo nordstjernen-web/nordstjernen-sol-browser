@@ -34,6 +34,7 @@
 #define NS_PROC_ANIM_FRAME_US  (G_USEC_PER_SEC / 60)
 #define NS_PROC_ANIM_FRAME_SLACK_US (NS_PROC_ANIM_FRAME_US / 4)
 #define NS_PROC_RELOAD_RESTART_US (1000 * 1000)
+#define NS_PROC_OPAQUE_INITIATOR_CARRY "null\n\n\n\n"
 #define NS_PV_WHEEL_STEP_PX    100.0
 #define NS_PV_WHEEL_TAU_MS     45.0
 #define NS_PV_FLING_TAU_MS     400.0
@@ -1343,27 +1344,45 @@ pv_spawn_renderer(NsProcView *v)
                                          NS_PROC_MAX_HEIGHT, flags);
 }
 
-static ns_rproc_http *
-pv_detach_renderer(NsProcView *v, char **carry)
+static void
+pv_save_session_storage(NsProcView *v)
 {
     char *storage = ns_rproc_http_session_storage_get(v->proc);
-    *carry = ns_rproc_http_carry_get(v->proc);
-    if (storage) {
-        g_mutex_lock(&v->proc_lock);
-        g_free(v->session_storage);
-        v->session_storage = g_strdup(storage);
-        g_mutex_unlock(&v->proc_lock);
-        free(storage);
-    }
-    return pv_swap_proc(v, NULL);
+    if (!storage)
+        return;
+    g_mutex_lock(&v->proc_lock);
+    g_free(v->session_storage);
+    v->session_storage = g_strdup(storage);
+    g_mutex_unlock(&v->proc_lock);
+    free(storage);
 }
 
 static char *
 pv_retire_renderer(NsProcView *v)
 {
-    char *carry = NULL;
-    ns_rproc_http_close(pv_detach_renderer(v, &carry));
+    pv_save_session_storage(v);
+    char *carry = ns_rproc_http_carry_get(v->proc);
+    ns_rproc_http_close(pv_swap_proc(v, NULL));
     return carry;
+}
+
+static gboolean
+pv_load_page_initiated(const Req *req)
+{
+    return !req->user_activated && !req->history && !req->reload;
+}
+
+static gboolean
+pv_hand_over_carry(NsProcView *v, const Req *req, const char *carry)
+{
+    if (!v->proc)
+        return TRUE;
+    if (carry)
+        return ns_rproc_http_carry_set(v->proc, carry) == 0;
+    if (!pv_load_page_initiated(req))
+        return TRUE;
+    return ns_rproc_http_carry_set(v->proc,
+                                   NS_PROC_OPAQUE_INITIATOR_CARRY) == 0;
 }
 
 typedef struct {
@@ -1413,10 +1432,13 @@ pv_lock_site(NsProcView *v, const char *url)
 static char *
 pv_leave_site(NsProcView *v, PvLeftRenderer *left)
 {
-    char *carry = NULL;
+    char *carry = ns_rproc_http_carry_get(v->proc);
+    if (!carry)
+        return NULL;
+    pv_save_session_storage(v);
     left->site = g_strdup(v->proc_site);
     left->capture = v->proc_capture;
-    left->proc = pv_detach_renderer(v, &carry);
+    left->proc = pv_swap_proc(v, NULL);
     return carry;
 }
 
@@ -1547,12 +1569,17 @@ worker_main(gpointer data)
         pv_note_busy(v, req);
         char *carry = NULL;
         PvLeftRenderer left = { 0 };
+        gboolean had_renderer = v->proc != NULL;
+        gboolean handed_over = FALSE;
         if (req->type == REQ_LOAD) {
             char *site = ns_url_process_site(req->url);
-            if (v->proc && !v->closed && v->proc_capture != req->capture)
+            if (v->proc && !v->closed && v->proc_capture != req->capture) {
                 carry = pv_retire_renderer(v);
-            else if (pv_needs_site_switch(v, site))
+                handed_over = TRUE;
+            } else if (pv_needs_site_switch(v, site)) {
                 carry = pv_leave_site(v, &left);
+                handed_over = carry != NULL;
+            }
             v->spawn_capture = req->capture;
             if (!v->proc && !v->closed)
                 pv_resume_parked(v, site, req->capture);
@@ -1564,8 +1591,7 @@ worker_main(gpointer data)
                 g_printerr("nordstjernen: could not start renderer %s\n",
                            v->renderer_path);
         }
-        if (v->proc && carry)
-            ns_rproc_http_carry_set(v->proc, carry);
+        gboolean carried = !handed_over || pv_hand_over_carry(v, req, carry);
         if (v->proc && req->dpr > 0)
             ns_rproc_http_set_device_pixel_ratio(v->proc, req->dpr);
 
@@ -1576,7 +1602,7 @@ worker_main(gpointer data)
             res->seq = req->seq;
             ns_rproc_http_page pg;
             int settle = pv_settle_ms();
-            int rc = pv_open(v, req, settle, &pg);
+            int rc = carried ? pv_open(v, req, settle, &pg) : -1;
             if (rc != 0 && v->proc && !v->closed) {
                 ns_rproc_http_close(pv_swap_proc(v, NULL));
                 if (!pv_load_superseded(v, req)) {
@@ -1584,9 +1610,9 @@ worker_main(gpointer data)
                     if (v->proc)
                         ns_rproc_http_set_device_pixel_ratio(v->proc,
                                                              req->dpr);
-                    if (v->proc && carry)
-                        ns_rproc_http_carry_set(v->proc, carry);
-                    rc = pv_open(v, req, settle, &pg);
+                    carried = !had_renderer ||
+                              pv_hand_over_carry(v, req, carry);
+                    rc = carried ? pv_open(v, req, settle, &pg) : -1;
                 }
             }
             pv_lock_site(v, req->url);

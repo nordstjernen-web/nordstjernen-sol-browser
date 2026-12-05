@@ -1048,9 +1048,12 @@ request(ns_rproc_http *r, const char *path, const char *json_body)
                            json_body, json_body ? strlen(json_body) : 0) != 0)
         return NULL;
     http_head head;
-    if (http_read_head(&r->conn, &head) != 0 ||
-        head.content_length < 0 || head.content_length > NS_HTTP_MAX_REPLY)
+    if (http_read_head(&r->conn, &head) != 0 || head.content_length < 0)
         return NULL;
+    if (head.content_length > NS_HTTP_MAX_REPLY) {
+        http_skip_body(&r->conn, head.content_length);
+        return NULL;
+    }
     char *body = malloc((size_t)head.content_length + 1);
     if (!body)
         return NULL;
