@@ -74,6 +74,15 @@ typedef struct ns_doc_lifecycle {
     gint64   images_deadline_us;
 } ns_doc_lifecycle;
 
+typedef enum {
+    NS_HELPER_COMPUTED_STYLE,
+    NS_HELPER_URL,
+    NS_HELPER_SEARCH_PARAMS,
+    NS_HELPER_BODY_CONSUMER,
+    NS_HELPER_NODELIST,
+    NS_HELPER_COUNT
+} ns_helper_id;
+
 typedef struct ns_realm_record {
     JSValue       proto_node;
     JSValue       proto_element;
@@ -95,6 +104,8 @@ typedef struct ns_realm_record {
     JSValue       live_radionode_proto;
     JSValue       navigator_brand;
     JSValue       navigation;
+    JSValue       helper[NS_HELPER_COUNT];
+    int           helper_set[NS_HELPER_COUNT];
     GHashTable   *per_tag_protos;
     int           dom_protos_set;
     int           live_protos_set;
@@ -427,19 +438,8 @@ struct ns_js {
     int           in_error_report;
     GHashTable   *muted_error_scripts;
     int           cssom_style_write;
-    JSValue       nodelist_decorator;
-    int           nodelist_decorator_set;
-    JSValue       computed_style_proxy;
-    int           computed_style_proxy_set;
-    JSValue       url_helper;
-    int           url_helper_set;
-    JSValue       search_params_helper;
-    int           search_params_helper_set;
     JSValue       form_data_helper;
     int           form_data_helper_set;
-    JSValue       body_consumer_helper;
-    int           body_consumer_helper_set;
-    GHashTable   *realm_helpers;
     JSAtom        atom_capture;
     JSAtom        atom_once;
     JSAtom        atom_signal;

@@ -1944,71 +1944,12 @@ ns_js_node_in_page(ns_js *js, const ns_node *node)
     return top && node && ns_js_top_document((ns_node *)node) == top;
 }
 
-typedef enum {
-    NS_HELPER_COMPUTED_STYLE,
-    NS_HELPER_URL,
-    NS_HELPER_SEARCH_PARAMS,
-    NS_HELPER_BODY_CONSUMER,
-    NS_HELPER_NODELIST,
-    NS_HELPER_COUNT
-} ns_helper_id;
-
-typedef struct {
-    JSContext *ctx;
-    JSValue    value[NS_HELPER_COUNT];
-    int        set[NS_HELPER_COUNT];
-} ns_realm_helpers;
-
-static void
-ns_realm_helpers_free(gpointer p)
-{
-    ns_realm_helpers *h = p;
-    for (int i = 0; i < NS_HELPER_COUNT; i++)
-        if (h->set[i]) JS_FreeValue(h->ctx, h->value[i]);
-    g_free(h);
-}
-
 static JSValue *
 ns_js_helper(ns_js *js, JSContext *ctx, ns_helper_id id, int **set)
 {
-    if (!js->main_realm_ctx || ctx == js->main_realm_ctx) {
-        switch (id) {
-        case NS_HELPER_COMPUTED_STYLE:
-            *set = &js->computed_style_proxy_set;
-            return &js->computed_style_proxy;
-        case NS_HELPER_URL:
-            *set = &js->url_helper_set;
-            return &js->url_helper;
-        case NS_HELPER_SEARCH_PARAMS:
-            *set = &js->search_params_helper_set;
-            return &js->search_params_helper;
-        case NS_HELPER_BODY_CONSUMER:
-            *set = &js->body_consumer_helper_set;
-            return &js->body_consumer_helper;
-        default:
-            *set = &js->nodelist_decorator_set;
-            return &js->nodelist_decorator;
-        }
-    }
-    if (!js->realm_helpers)
-        js->realm_helpers = g_hash_table_new_full(g_direct_hash, g_direct_equal,
-                                                  NULL, ns_realm_helpers_free);
-    ns_realm_helpers *h = g_hash_table_lookup(js->realm_helpers, ctx);
-    if (!h) {
-        h = g_new0(ns_realm_helpers, 1);
-        h->ctx = ctx;
-        g_hash_table_insert(js->realm_helpers, ctx, h);
-    }
-    *set = &h->set[id];
-    return &h->value[id];
-}
-
-static void
-ns_js_drop_realm_helpers(ns_js *js)
-{
-    if (!js->realm_helpers) return;
-    g_hash_table_destroy(js->realm_helpers);
-    js->realm_helpers = NULL;
+    ns_realm_record *rp = ns_js_protos(js, ctx);
+    *set = &rp->helper_set[id];
+    return &rp->helper[id];
 }
 
 static void
@@ -57908,6 +57849,10 @@ ns_realm_record_init(ns_realm_record *rp)
 {
     for (gsize i = 0; i < G_N_ELEMENTS(ns_realm_record_values); i++)
         *NS_REALM_RECORD_VALUE(rp, i) = JS_UNDEFINED;
+    for (int i = 0; i < NS_HELPER_COUNT; i++) {
+        rp->helper[i] = JS_UNDEFINED;
+        rp->helper_set[i] = 0;
+    }
     rp->per_tag_protos = NULL;
     rp->dom_protos_set = 0;
     rp->live_protos_set = 0;
@@ -57929,6 +57874,11 @@ ns_realm_record_clear(JSContext *ctx, ns_realm_record *rp)
             JS_FreeValue(ctx, *(JSValue *)v);
         g_hash_table_destroy(rp->per_tag_protos);
         rp->per_tag_protos = NULL;
+    }
+    for (int i = 0; i < NS_HELPER_COUNT; i++) {
+        if (rp->helper_set[i]) JS_FreeValue(ctx, rp->helper[i]);
+        rp->helper[i] = JS_UNDEFINED;
+        rp->helper_set[i] = 0;
     }
     rp->dom_protos_set = 0;
     rp->live_protos_set = 0;
@@ -70240,7 +70190,6 @@ ns_js_reset_runtime_state(ns_js *js)
         g_hash_table_remove_all(js->frame_referrers);
     g_clear_pointer(&js->muted_error_scripts, g_hash_table_destroy);
     ns_js_drop_pending_rejections(js);
-    ns_js_drop_realm_helpers(js);
     ns_js_drop_remote_helper(js);
     ns_js_drop_webdriver_helper(js);
     if (js->frame_ctxs) {
@@ -71233,29 +71182,9 @@ ns_js_free(ns_js *js)
     if (js->session_storage_buckets)
         g_hash_table_unref(js->session_storage_buckets);
     g_free(js->partition_key);
-    if (js->nodelist_decorator_set) {
-        JS_FreeValue(js->ctx, js->nodelist_decorator);
-        js->nodelist_decorator_set = 0;
-    }
-    if (js->computed_style_proxy_set) {
-        JS_FreeValue(js->ctx, js->computed_style_proxy);
-        js->computed_style_proxy_set = 0;
-    }
-    if (js->url_helper_set) {
-        JS_FreeValue(js->ctx, js->url_helper);
-        js->url_helper_set = 0;
-    }
-    if (js->search_params_helper_set) {
-        JS_FreeValue(js->ctx, js->search_params_helper);
-        js->search_params_helper_set = 0;
-    }
     if (js->form_data_helper_set) {
         JS_FreeValue(js->ctx, js->form_data_helper);
         js->form_data_helper_set = 0;
-    }
-    if (js->body_consumer_helper_set) {
-        JS_FreeValue(js->ctx, js->body_consumer_helper);
-        js->body_consumer_helper_set = 0;
     }
     if (js->listener_atoms_set) {
         JS_FreeAtom(js->ctx, js->atom_capture);
@@ -71321,7 +71250,6 @@ ns_js_free(ns_js *js)
     }
     g_clear_pointer(&js->muted_error_scripts, g_hash_table_destroy);
     ns_js_drop_pending_rejections(js);
-    ns_js_drop_realm_helpers(js);
     ns_js_drop_remote_helper(js);
     ns_js_drop_webdriver_helper(js);
     if (js->frame_ctxs) {
@@ -75673,7 +75601,6 @@ ns_js_realm_trial_start(ns_js *js, GArray *trials, JSContext *realm,
     ns_realm_record *rp = js->realm_protos
         ? g_hash_table_lookup(js->realm_protos, realm) : NULL;
     if (rp) ns_realm_record_clear(realm, rp);
-    if (js->realm_helpers) g_hash_table_remove(js->realm_helpers, realm);
     g_ptr_array_remove(js->frame_ctxs, realm);
     ns_realm_trial trial = { .realm = realm, .frame = frame };
     g_array_append_val(trials, trial);
