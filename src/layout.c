@@ -9295,7 +9295,9 @@ first_childless_item_bottom_edge(const ns_box *container, double *out)
 static gboolean
 inline_atomic_baseline(const ns_box *ab, double *out)
 {
-    if (box_clips_children(ab)) return FALSE;
+    if (box_clips_children(ab) && !box_is_flex_container(ab) &&
+        !box_is_grid_container(ab))
+        return FALSE;
     ns_display d = ns_css_display_of(ab->style);
     gboolean block_flow = ab->kind == NS_BOX_BLOCK &&
         (d.inner == NS_DISPLAY_INNER_FLOW || d.inner == NS_DISPLAY_INNER_FLOW_ROOT) &&

@@ -23,6 +23,11 @@ Changelog:
   Backspace takes back a digit or clears the date. Before, keys typed
   into a date field were dropped, so a birth date on a sign-up form
   (Bluesky's) could only be reached month by month in the picker.
+* Inline layout: an `inline-flex` or `inline-grid` box with `overflow`
+  other than `visible` lines up on its items' baseline. Only block
+  containers fall back to their bottom margin edge, as CSS Align says;
+  before, every clipping inline box did, so Mastodon's post counters sat
+  in a line box 5px too tall and its action bar grew from 32px to 34px.
 * IntersectionObserver: a percentage `rootMargin` on the top or bottom
   resolves against the root's height, as the specification says, not its
   width. And `<body>` no longer clips a target when its `overflow` is the
