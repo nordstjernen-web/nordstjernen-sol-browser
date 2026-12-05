@@ -3313,6 +3313,20 @@ task_mgr_refresh(NsTaskMgr *tm)
                              astate, arss, v);
             g_free(aname);
         }
+
+        int ppid = ns_proc_view_parked_pid(v);
+        char *psite = ppid > 0 ? ns_proc_view_parked_site(v) : NULL;
+        if (psite) {
+            char pstate[32] = "";
+            long prss = -1;
+            ns_rproc_http_proc_info(ppid, pstate, sizeof pstate, &prss);
+            char *pname = g_strdup_printf("   ⤷ %s  —  %s",
+                                          ns_i18n("Previous site"), psite);
+            task_mgr_add_row(tm, "text-x-generic-symbolic", pname, ppid,
+                             pstate, prss, v);
+            g_free(pname);
+            g_free(psite);
+        }
     }
 
     if (selected_pid > 0) {
@@ -3360,6 +3374,8 @@ task_mgr_end_task(GtkButton *button, gpointer data)
     if (v && task_mgr_view_open(tm, v)) {
         if (pid > 0 && pid == ns_proc_view_audio_pid(v))
             ns_proc_view_stop_audio(v);
+        else if (pid > 0 && pid == ns_proc_view_parked_pid(v))
+            ns_proc_view_drop_parked(v);
         else
             ns_proc_view_end_task(v);
     }

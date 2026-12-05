@@ -172,7 +172,8 @@ system.
 - **Process per tab** — the GTK app is a thin shell that composites the
   shared-memory tiles each tab's sandboxed `nordstjernen-renderer` paints and
   forwards input over an HTTP/JSON control channel, so a page can't take down
-  the UI ([docs/security-model.md](docs/security-model.md)). `--single-process`
+  the UI. A tab changes renderer when it navigates to another site
+  ([docs/security-model.md](docs/security-model.md)). `--single-process`
   limits the browser to one tab and one renderer process
   ([docs/single-process-mode.md](docs/single-process-mode.md)). A watchdog
   restarts the browser after a crash or hang and reopens its tabs

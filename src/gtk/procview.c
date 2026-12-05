@@ -1,6 +1,7 @@
 /* Nordstjernen — GTK thin client over the out-of-process renderer (rproc). */
 
 #include "procview.h"
+#include "rjson.h"
 #include "uiscale.h"
 #include "i18n.h"
 #include "pagelayers.h"
@@ -72,7 +73,7 @@ typedef enum {
     REQ_EVAL, REQ_DUMP, REQ_DROPFILES, REQ_SCROLLBAR,
     REQ_PERMISSION, REQ_MEDIA_PREFERENCES, REQ_FAVICON,
     REQ_TICK, REQ_PRINT, REQ_AUDIO_EVENT, REQ_DOWNLOAD, REQ_POPUP, REQ_WEBAUTHN,
-    REQ_SESSION_PULL, REQ_CLEAR_CACHE, REQ_QUIT
+    REQ_SESSION_PULL, REQ_CLEAR_CACHE, REQ_DROP_PARKED, REQ_QUIT
 } ReqType;
 typedef enum { ACT_HOVER, ACT_NAVIGATE, ACT_CONTEXT } LinkAct;
 
@@ -233,6 +234,12 @@ struct NsProcView {
     gboolean    capture_wanted;
     gboolean    spawn_capture;
     gboolean    proc_capture;
+    char       *proc_site;
+    GArray     *proc_downloads;
+    ns_rproc_http *parked;
+    char       *parked_site;
+    gboolean    parked_capture;
+    guint       parked_gen;
 
     GSubprocess  *audio_proc;
     GOutputStream *audio_in;
@@ -668,6 +675,10 @@ pv_free(NsProcView *v)
     g_free(v->renderer_path);
     g_free(v->session_storage);
     g_free(v->capture_origin);
+    g_free(v->proc_site);
+    g_free(v->parked_site);
+    if (v->proc_downloads)
+        g_array_unref(v->proc_downloads);
     g_free(v->opener_token);
     g_free(v->opener_origin);
     g_free(v->current_url);
@@ -704,6 +715,9 @@ pv_swap_proc(NsProcView *v, ns_rproc_http *newp)
     ns_rproc_http *old = v->proc;
     v->proc = newp;
     g_mutex_unlock(&v->proc_lock);
+    g_clear_pointer(&v->proc_site, g_free);
+    if (v->proc_downloads)
+        g_array_set_size(v->proc_downloads, 0);
     return old;
 }
 
@@ -1329,11 +1343,11 @@ pv_spawn_renderer(NsProcView *v)
                                          NS_PROC_MAX_HEIGHT, flags);
 }
 
-static char *
-pv_retire_renderer(NsProcView *v)
+static ns_rproc_http *
+pv_detach_renderer(NsProcView *v, char **carry)
 {
     char *storage = ns_rproc_http_session_storage_get(v->proc);
-    char *carry = ns_rproc_http_carry_get(v->proc);
+    *carry = ns_rproc_http_carry_get(v->proc);
     if (storage) {
         g_mutex_lock(&v->proc_lock);
         g_free(v->session_storage);
@@ -1341,8 +1355,179 @@ pv_retire_renderer(NsProcView *v)
         g_mutex_unlock(&v->proc_lock);
         free(storage);
     }
-    ns_rproc_http_close(pv_swap_proc(v, NULL));
+    return pv_swap_proc(v, NULL);
+}
+
+static char *
+pv_retire_renderer(NsProcView *v)
+{
+    char *carry = NULL;
+    ns_rproc_http_close(pv_detach_renderer(v, &carry));
     return carry;
+}
+
+typedef struct {
+    ns_rproc_http *proc;
+    char          *site;
+    gboolean       capture;
+} PvLeftRenderer;
+
+typedef struct {
+    NsProcView *view;
+    guint       gen;
+} PvParkedExpiry;
+
+static void push_req(NsProcView *v, Req *req);
+
+static gboolean
+pv_site_isolation(void)
+{
+    const char *env = g_getenv(NS_PROC_SITE_ISOLATION_ENV);
+    return !env || !*env || strcmp(env, "0") != 0;
+}
+
+static gboolean
+pv_downloads_running(const NsProcView *v)
+{
+    return v->proc_downloads && v->proc_downloads->len > 0;
+}
+
+static gboolean
+pv_needs_site_switch(const NsProcView *v, const char *site)
+{
+    return v->proc && !v->closed && site && v->proc_site &&
+           strcmp(site, v->proc_site) != 0 && !pv_downloads_running(v) &&
+           pv_site_isolation();
+}
+
+static void
+pv_lock_site(NsProcView *v, const char *url)
+{
+    char *site = v->proc ? ns_url_process_site(url) : NULL;
+    if (!site)
+        return;
+    g_free(v->proc_site);
+    v->proc_site = site;
+}
+
+static char *
+pv_leave_site(NsProcView *v, PvLeftRenderer *left)
+{
+    char *carry = NULL;
+    left->site = g_strdup(v->proc_site);
+    left->capture = v->proc_capture;
+    left->proc = pv_detach_renderer(v, &carry);
+    return carry;
+}
+
+static void
+pv_resume_parked(NsProcView *v, const char *site, gboolean capture)
+{
+    if (!v->parked || !site || g_strcmp0(site, v->parked_site) != 0 ||
+        v->parked_capture != capture)
+        return;
+    g_mutex_lock(&v->proc_lock);
+    ns_rproc_http *proc = v->parked;
+    char *parked_site = v->parked_site;
+    v->parked = NULL;
+    v->parked_site = NULL;
+    g_mutex_unlock(&v->proc_lock);
+    pv_swap_proc(v, proc);
+    v->proc_capture = capture;
+    v->proc_site = parked_site;
+}
+
+static void
+pv_drop_parked(NsProcView *v, guint gen)
+{
+    g_mutex_lock(&v->proc_lock);
+    ns_rproc_http *parked = NULL;
+    if (v->parked && (gen == 0 || gen == v->parked_gen)) {
+        parked = v->parked;
+        v->parked = NULL;
+        g_clear_pointer(&v->parked_site, g_free);
+    }
+    g_mutex_unlock(&v->proc_lock);
+    ns_rproc_http_close(parked);
+}
+
+static gboolean
+pv_parked_expired(gpointer data)
+{
+    PvParkedExpiry *e = data;
+    if (!e->view->closed) {
+        Req *req = g_new0(Req, 1);
+        req->type = REQ_DROP_PARKED;
+        req->seq = (int)e->gen;
+        push_req(e->view, req);
+    }
+    return G_SOURCE_REMOVE;
+}
+
+static void
+pv_parked_expiry_free(gpointer data)
+{
+    PvParkedExpiry *e = data;
+    pv_unref(e->view);
+    g_free(e);
+}
+
+static void
+pv_park_renderer(NsProcView *v, PvLeftRenderer *left, const Req *req)
+{
+    if (!left->proc)
+        return;
+    ns_rproc_http *proc = g_steal_pointer(&left->proc);
+    char *site = g_steal_pointer(&left->site);
+    ns_rproc_http_page pg;
+    if (v->closed || ns_proc_single_tab() || !site ||
+        ns_rproc_http_open_ex(proc, "about:blank", req->vw, req->vh, 0, 0, 0,
+                              &pg) != 0) {
+        ns_rproc_http_close(proc);
+        g_free(site);
+        return;
+    }
+    ns_rproc_http_page_clear(&pg);
+    g_mutex_lock(&v->proc_lock);
+    ns_rproc_http *evicted = v->parked;
+    g_free(v->parked_site);
+    v->parked = proc;
+    v->parked_site = site;
+    v->parked_capture = left->capture;
+    guint gen = ++v->parked_gen;
+    g_mutex_unlock(&v->proc_lock);
+    ns_rproc_http_close(evicted);
+    PvParkedExpiry *e = g_new0(PvParkedExpiry, 1);
+    e->view = pv_ref(v);
+    e->gen = gen;
+    g_timeout_add_seconds_full(G_PRIORITY_LOW, NS_PROC_PARKED_TTL_S,
+                               pv_parked_expired, e, pv_parked_expiry_free);
+}
+
+static void
+pv_note_download(NsProcView *v, long id, gboolean running)
+{
+    if (!v->proc_downloads)
+        v->proc_downloads = g_array_new(FALSE, FALSE, sizeof(long));
+    for (guint i = 0; i < v->proc_downloads->len; i++) {
+        if (g_array_index(v->proc_downloads, long, i) == id) {
+            if (!running)
+                g_array_remove_index_fast(v->proc_downloads, i);
+            return;
+        }
+    }
+    if (running)
+        g_array_append_val(v->proc_downloads, id);
+}
+
+static gboolean
+pv_download_poll_running(const char *text)
+{
+    RjValue *info = text ? rj_parse(text, strlen(text)) : NULL;
+    double state = 2;
+    gboolean running = info && rj_get_num(info, "state", &state) && state == 0;
+    rj_free(info);
+    return running;
 }
 
 static gpointer
@@ -1361,20 +1546,26 @@ worker_main(gpointer data)
         }
         pv_note_busy(v, req);
         char *carry = NULL;
+        PvLeftRenderer left = { 0 };
         if (req->type == REQ_LOAD) {
+            char *site = ns_url_process_site(req->url);
             if (v->proc && !v->closed && v->proc_capture != req->capture)
                 carry = pv_retire_renderer(v);
+            else if (pv_needs_site_switch(v, site))
+                carry = pv_leave_site(v, &left);
             v->spawn_capture = req->capture;
+            if (!v->proc && !v->closed)
+                pv_resume_parked(v, site, req->capture);
+            g_free(site);
         }
         if (!v->proc && !v->closed) {
             pv_swap_proc(v, pv_spawn_renderer(v));
             if (!v->proc)
                 g_printerr("nordstjernen: could not start renderer %s\n",
                            v->renderer_path);
-            else if (carry)
-                ns_rproc_http_carry_set(v->proc, carry);
         }
-        free(carry);
+        if (v->proc && carry)
+            ns_rproc_http_carry_set(v->proc, carry);
         if (v->proc && req->dpr > 0)
             ns_rproc_http_set_device_pixel_ratio(v->proc, req->dpr);
 
@@ -1393,9 +1584,12 @@ worker_main(gpointer data)
                     if (v->proc)
                         ns_rproc_http_set_device_pixel_ratio(v->proc,
                                                              req->dpr);
+                    if (v->proc && carry)
+                        ns_rproc_http_carry_set(v->proc, carry);
                     rc = pv_open(v, req, settle, &pg);
                 }
             }
+            pv_lock_site(v, req->url);
             if (rc == 0 && pg.ok) {
                 res->ok = TRUE;
                 res->pw = pg.page_width;
@@ -1404,6 +1598,7 @@ worker_main(gpointer data)
                 res->url = g_strdup(
                     pv_reported_url_plausible(req->url, pg.url) ? pg.url
                                                                 : req->url);
+                pv_lock_site(v, res->url);
                 res->nav = pg.nav ? g_strdup(pg.nav) : NULL;
                 res->security = pg.security;
                 res->remote_ip = pg.remote_ip ? g_strdup(pg.remote_ip) : NULL;
@@ -1411,6 +1606,7 @@ worker_main(gpointer data)
             if (rc == 0)
                 ns_rproc_http_page_clear(&pg);
             post(res);
+            pv_park_renderer(v, &left, req);
         } else if (req->type == REQ_RENDER) {
             Res *res = g_new0(Res, 1);
             res->view = pv_ref(v);
@@ -1756,12 +1952,18 @@ worker_main(gpointer data)
                 long id = ns_rproc_http_download_start(v->proc, req->query);
                 char idbuf[32];
                 snprintf(idbuf, sizeof idbuf, "%ld", id);
-                if (id > 0) res->href = strdup(idbuf);
+                if (id > 0) {
+                    res->href = strdup(idbuf);
+                    pv_note_download(v, id, TRUE);
+                }
             } else if (v->proc && req->kind == 1) {
                 res->href = ns_rproc_http_download_poll(v->proc,
                                                         req->download_id);
+                pv_note_download(v, req->download_id,
+                                 pv_download_poll_running(res->href));
             } else if (v->proc) {
                 ns_rproc_http_download_cancel(v->proc, req->download_id);
+                pv_note_download(v, req->download_id, FALSE);
             }
             post(res);
         } else if (req->type == REQ_DUMP) {
@@ -1775,6 +1977,7 @@ worker_main(gpointer data)
         } else if (req->type == REQ_CLEAR_CACHE) {
             if (v->proc)
                 ns_rproc_http_clear_cache(v->proc);
+            pv_drop_parked(v, 0);
         } else if (req->type == REQ_SESSION_PULL) {
             Res *res = g_new0(Res, 1);
             res->view = pv_ref(v);
@@ -1804,6 +2007,11 @@ worker_main(gpointer data)
             if (v->proc)
                 ns_rproc_http_set_media_preferences(v->proc, req->mods & 1,
                                                     req->mods & 2);
+            if (v->parked)
+                ns_rproc_http_set_media_preferences(v->parked, req->mods & 1,
+                                                    req->mods & 2);
+        } else if (req->type == REQ_DROP_PARKED) {
+            pv_drop_parked(v, (guint)req->seq);
         } else if (req->type == REQ_AUDIO_EVENT) {
             if (v->proc)
                 ns_rproc_http_audio_event(v->proc, req->query);
@@ -1820,9 +2028,11 @@ worker_main(gpointer data)
         }
         pv_note_busy(v, NULL);
         req_free(req);
+        free(carry);
     }
     if (v->proc)
         ns_rproc_http_close(pv_swap_proc(v, NULL));
+    pv_drop_parked(v, 0);
     pv_unref(v);
     return NULL;
 }
@@ -3490,6 +3700,35 @@ ns_proc_view_renderer_pid(NsProcView *v)
     int pid = v->proc ? ns_rproc_http_pid(v->proc) : -1;
     g_mutex_unlock(&v->proc_lock);
     return pid;
+}
+
+int
+ns_proc_view_parked_pid(NsProcView *v)
+{
+    if (!v) return -1;
+    g_mutex_lock(&v->proc_lock);
+    int pid = v->parked ? ns_rproc_http_pid(v->parked) : -1;
+    g_mutex_unlock(&v->proc_lock);
+    return pid;
+}
+
+char *
+ns_proc_view_parked_site(NsProcView *v)
+{
+    if (!v) return NULL;
+    g_mutex_lock(&v->proc_lock);
+    char *site = v->parked ? g_strdup(v->parked_site) : NULL;
+    g_mutex_unlock(&v->proc_lock);
+    return site;
+}
+
+void
+ns_proc_view_drop_parked(NsProcView *v)
+{
+    if (!v || v->closed) return;
+    Req *req = g_new0(Req, 1);
+    req->type = REQ_DROP_PARKED;
+    push_req(v, req);
 }
 
 static int

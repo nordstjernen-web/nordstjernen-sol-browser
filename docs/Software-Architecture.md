@@ -107,9 +107,14 @@ Cairo/Pango paint, the QuickJS runtime, networking — runs inside one
 sandboxed `nordstjernen-renderer` process **per tab**
 (`src/renderer_http.c`, spawned by the per-view worker thread in
 `src/gtk/procview.c`). A renderer crash is contained to its tab and
-transparently restarted, up to `NS_PROC_MAX_RESTARTS` (3) times. This is
-a **process-per-tab** boundary; there is no finer process-per-site
-boundary (see "Known gaps" in [security-model.md](security-model.md)).
+transparently restarted, up to `NS_PROC_MAX_RESTARTS` (3) times. A tab
+also changes renderer when it navigates to another **site** (scheme plus
+registrable domain), keeping the one it left for two minutes so Back
+resumes it from its back/forward cache, so top-level pages of different
+sites never share a process. Iframes still run in their parent's
+renderer, and renderers are not yet confined to their site's data (see
+"Site-locked renderers" and "Known gaps" in
+[security-model.md](security-model.md)).
 
 **Audio helper.** Video is decoded inside the sandboxed renderer; sound
 is decoded and played by a `nordstjernen-audio` helper process the shell
@@ -728,7 +733,7 @@ codebase. The table summarises; the notes explain.
 | HTML parser | Own (Rust, `src/html5_rs/`) | Own | Own | Own (LibWeb) |
 | Page compositing | Cairo software; GPU only for WebGL/WebGPU | WebRender (GPU) | Viz/cc (GPU) | CPU paint (LibGfx/Skia) |
 | Networking | libcurl | Necko (own) | Chromium net service (own) | RequestServer (libcurl) |
-| Process model | Process-per-tab | Process-per-site (Fission) | Process-per-site (site isolation) | Process-per-tab + service processes |
+| Process model | Process-per-tab, site-locked top-level pages | Process-per-site (Fission) | Process-per-site (site isolation) | Process-per-tab + service processes |
 | IPC | HTTP/JSON + shm framebuffer | IPDL | Mojo | Own IPC compiler over sockets |
 | Sandbox | Landlock + seccomp (Linux) | seccomp + namespaces; Fission | seccomp + namespaces; site isolation | Process isolation (evolving) |
 | Dependency stance | Reuse proven libs, write the browser | Mostly in-house | Mostly in-house | In-house core, some third-party |
@@ -751,8 +756,9 @@ every implementation choice: almost entirely one language (C), no JIT, no Rust
 concurrency machinery, software page compositing, and a codebase two
 orders of magnitude smaller. Nordstjernen's per-tab renderer with a
 seccomp+Landlock sandbox is conceptually similar to a Firefox content
-process, but Nordstjernen isolates per **tab**, whereas Fission isolates
-per **site**.
+process. Nordstjernen gives each tab its own renderer and changes it on
+a cross-site navigation, but cross-site iframes stay in their parent's
+renderer, whereas Fission isolates every frame per **site**.
 
 ### Chrome (Blink)
 

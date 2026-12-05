@@ -31,16 +31,48 @@ implemented and in scope.
 ## Architecture
 
 Each tab's content is parsed, scripted, laid out and decoded in its own
-sandboxed `nordstjernen-renderer` process. The GTK shell parses no page
-bytes: it spawns renderers, blits their shared-memory framebuffers and
-owns the profile. The renderer still does its own networking and
-storage; there is no per-site process and no network broker (see
-[Known gaps](#known-gaps)). What a page may do beyond rendering — camera,
+sandboxed `nordstjernen-renderer` process, and a tab changes renderer
+when it navigates to another site, so one renderer only shows top-level
+pages of one site (see "Site-locked renderers" below). The GTK shell
+parses no page bytes: it spawns renderers, blits their shared-memory
+framebuffers and owns the profile. The renderer still does its own
+networking and storage, and iframes run in their parent's renderer;
+there is no network broker (see [Known gaps](#known-gaps)). What a page may do beyond rendering — camera,
 WebGL, downloads, popups, pointer lock, fullscreen — is a named capability
 (`src/capability.h`) that only the shell grants or revokes; the renderer
 asks and waits (`docs/engine-protocol.md`).
 
 ## Defenses
+
+### Site-locked renderers (`src/gtk/procview.c`)
+
+The shell decides every top-level navigation, and before sending one to
+a tab's renderer it compares the target's site with the site that
+renderer holds (`ns_url_process_site`, `src/netutil.c`). A site is the
+scheme and the registrable domain from the Public Suffix List, without
+the port: `https://www.example.co.uk:8443` and `https://example.co.uk`
+are one site, `http:` and `https:` are two. All `file:` URLs are one
+site, each internal `about:` page is a site of its own, `blob:` and
+`view-source:` URLs take the site of the URL inside them, and
+`about:blank`, `about:srcdoc`, `data:` and `javascript:` URLs have no
+site and load in whichever renderer the tab has. When the sites differ
+the shell takes the state a navigation carries (referrer, a form POST,
+`sessionStorage`) from the old renderer, starts or reuses one for the new
+site and loads the page there.
+
+The renderer that is left is not closed at once: it is navigated to
+`about:blank`, which puts its page in its own back/forward cache, and
+kept for `NS_PROC_PARKED_TTL_S` (two minutes) so that going back to that
+site resumes it. A tab keeps at most one such renderer; the task manager
+lists it under the tab as "Previous site", and clearing the cache or
+ending it there closes it. A tab whose renderer is streaming a download
+does not change renderer until the download ends, and `--single-process`
+closes the old renderer instead of keeping it. `NS_SITE_ISOLATION=0`
+turns the switch off, for debugging.
+
+This keeps the documents of different sites in different processes when
+they follow each other in a tab. It does not yet confine what a
+compromised renderer can reach (see [Known gaps](#known-gaps)).
 
 ### Build
 
@@ -286,11 +318,15 @@ Both bind loopback only.
 
 - Frames are a realm boundary, not a process boundary: a memory-safety
   bug in one frame is not contained from the rest of its tab.
-- The process boundary is per tab, not per site, and every renderer
-  fetches for itself and opens the profile's cookie, cache and storage
-  databases. A compromised renderer therefore holds the credentials of
-  every site, not only the one it shows. Moving networking, cookies, cache
-  and storage behind the shell is not built.
+- Renderers are site-locked only by the shell's bookkeeping. Every
+  renderer still fetches for itself and opens the profile's cookie, cache
+  and storage databases, so a compromised renderer holds the credentials
+  of every site, not only the one it shows. Restricting each renderer's
+  sandbox to its site's data, and moving cookies behind the shell, is not
+  built.
+- An HTTP redirect to another site is followed inside the renderer that
+  made the request, so that renderer then shows a page of the second
+  site; the shell moves its lock to the site it ended on.
 - The shell has no seccomp filter (see "Linux sandbox" above).
 - Extensions have no permission model (content scripts are injected by
   `matches` alone) and run content scripts in the page's JavaScript

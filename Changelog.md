@@ -3,6 +3,18 @@ Changelog:
 
 1.0.55-dev:
 ======
+* Process model: a tab now changes renderer process when it navigates to
+  another site (scheme plus registrable domain, from the Public Suffix
+  List), so one renderer only ever shows top-level pages of one site.
+  Internal `about:` pages get a renderer of their own, and `about:blank`,
+  `data:` and `srcdoc` documents stay in the renderer that opened them.
+  The renderer that is left is kept for two minutes with its page in its
+  back/forward cache, so going Back across sites is still instant; the
+  task manager lists it under the tab as "Previous site". A tab with a
+  download in progress keeps its renderer until the download ends.
+  `NS_SITE_ISOLATION=0` restores the old behaviour. Iframes still run in
+  their parent's renderer, and renderers still reach the whole profile
+  (see `docs/security-model.md`, "Known gaps").
 * Sticky positioning: a `position: sticky` box sticks within its nearest
   scroll container, which includes an `overflow: hidden` ancestor and an
   `overflow: auto` one with nothing to scroll. Before, only an ancestor

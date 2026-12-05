@@ -95,6 +95,9 @@ GdkPaintable *ns_proc_view_favicon(NsProcView *view);
 
 int         ns_proc_view_renderer_pid(NsProcView *view);
 int         ns_proc_view_audio_pid(NsProcView *view);
+int         ns_proc_view_parked_pid(NsProcView *view);
+char       *ns_proc_view_parked_site(NsProcView *view);
+void        ns_proc_view_drop_parked(NsProcView *view);
 void        ns_proc_view_end_task(NsProcView *view);
 
 void   ns_proc_view_print(NsProcView *view);
