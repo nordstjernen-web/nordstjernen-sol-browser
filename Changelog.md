@@ -3,6 +3,11 @@ Changelog:
 
 1.0.55-dev:
 ======
+* docs: fourth full WPT run (`docs/wpt-full-report-2026-12-05.md`):
+  14,721 of 40,472 files pass in full (+125 in six days, 126 of them in
+  `IndexedDB`), 1,654,006 of 2,170,906 subtests (76.2 %). It compares file
+  by file with the last run and lists 39 regressions confirmed by a rerun,
+  among them one new crash and one new hang.
 * Plug-ins: the toolbar menu has a **Plug-ins** item that opens a new
   section of the settings page. It lists the installed extensions, turns
   one off or on, removes it, installs a `.xpi`, `.crx` or `.zip` package

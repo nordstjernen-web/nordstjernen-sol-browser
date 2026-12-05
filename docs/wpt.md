@@ -134,7 +134,7 @@ resolves `*.localhost` itself; serve with
 `{"browser_host": "localhost", "check_subdomains": false}` and, for
 HTTPS, point `CURL_CA_BUNDLE` at a bundle that includes the server's CA.
 The latest whole-suite result, with its caveats and the ranked gaps, is
-[wpt-full-report-2026-11-29.md](wpt-full-report-2026-11-29.md).
+[wpt-full-report-2026-12-05.md](wpt-full-report-2026-12-05.md).
 
 ## Related scripts
 
