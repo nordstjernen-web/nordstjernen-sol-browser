@@ -23847,11 +23847,19 @@ ns_box_sticky_offset_in(const ns_box *b, double sp_x0, double sp_y0,
 }
 
 static gboolean
+box_is_sticky_scrollport(const ns_box *a)
+{
+    if (a->scrolls) return TRUE;
+    return box_is_scroll_container(a) && !box_overflow_is_viewports(a) &&
+           !box_overflow_goes_to_viewport(a);
+}
+
+static gboolean
 box_scrollport_for(const ns_box *b, double *x0, double *y0,
                    double *x1, double *y1)
 {
     for (const ns_box *a = b ? b->parent : NULL; a; a = a->parent) {
-        if (!a->scrolls) continue;
+        if (!box_is_sticky_scrollport(a)) continue;
         *x0 = a->x + a->margin.left + a->border.left + a->scroll_x;
         *y0 = a->y + a->margin.top + a->border.top + a->scroll_y;
         *x1 = *x0 + a->padding.left + a->content_width + a->padding.right;
