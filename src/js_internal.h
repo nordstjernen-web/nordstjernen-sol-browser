@@ -515,6 +515,13 @@ ns_image_bitmap_is(JSValueConst v);
 JSValue
 ns_image_bitmap_clone(JSContext *ctx, JSValueConst v);
 JSValue
+ns_image_bitmap_wire_pixels(JSContext *ctx, JSValueConst v, int *w, int *h,
+                            gboolean *origin_clean);
+JSValue
+ns_image_bitmap_from_wire_pixels(JSContext *ctx, const uint8_t *bytes,
+                                 size_t size, int w, int h,
+                                 gboolean origin_clean);
+JSValue
 ns_canvas_clone_object(JSContext *ctx, JSValueConst v);
 JSValue
 ns_window_create_image_bitmap(JSContext *ctx, JSValueConst this_val,

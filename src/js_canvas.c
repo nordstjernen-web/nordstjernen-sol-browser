@@ -249,6 +249,61 @@ ns_image_bitmap_make(JSContext *ctx, cairo_surface_t *surf, int w, int h,
 }
 
 JSValue
+ns_image_bitmap_wire_pixels(JSContext *ctx, JSValueConst v, int *w, int *h,
+                            gboolean *origin_clean)
+{
+    ns_image_bitmap *b = JS_GetOpaque(v, ns_image_bitmap_class_id);
+    if (!b || !b->surf)
+        return ns_canvas_throw_dom(ctx, "DataCloneError", "The ImageBitmap is closed.");
+    cairo_surface_t *copy = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, b->w, b->h);
+    cairo_t *cr = cairo_create(copy);
+    cairo_set_source_surface(cr, b->surf, 0, 0);
+    cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+    cairo_paint(cr);
+    cairo_destroy(cr);
+    cairo_surface_flush(copy);
+    const unsigned char *rows = cairo_image_surface_get_data(copy);
+    int stride = cairo_image_surface_get_stride(copy);
+    gsize row_bytes = (gsize)b->w * 4;
+    guint8 *packed = rows ? g_try_malloc(row_bytes * (gsize)b->h) : NULL;
+    JSValue out = JS_NULL;
+    if (packed) {
+        for (int y = 0; y < b->h; y++)
+            memcpy(packed + (gsize)y * row_bytes, rows + (gsize)y * stride,
+                   row_bytes);
+        out = JS_NewArrayBufferCopy(ctx, packed, row_bytes * (gsize)b->h);
+        g_free(packed);
+    }
+    cairo_surface_destroy(copy);
+    *w = b->w;
+    *h = b->h;
+    *origin_clean = b->origin_clean;
+    return out;
+}
+
+JSValue
+ns_image_bitmap_from_wire_pixels(JSContext *ctx, const uint8_t *bytes,
+                                 size_t size, int w, int h,
+                                 gboolean origin_clean)
+{
+    if (!bytes || w <= 0 || h <= 0 || w > 32767 || h > 32767 ||
+        size != (size_t)w * (size_t)h * 4)
+        return JS_NULL;
+    cairo_surface_t *surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+    if (cairo_surface_status(surf) != CAIRO_STATUS_SUCCESS) {
+        cairo_surface_destroy(surf);
+        return JS_NULL;
+    }
+    unsigned char *rows = cairo_image_surface_get_data(surf);
+    int stride = cairo_image_surface_get_stride(surf);
+    for (int y = 0; y < h; y++)
+        memcpy(rows + (gsize)y * stride, bytes + (gsize)y * w * 4,
+               (gsize)w * 4);
+    cairo_surface_mark_dirty(surf);
+    return ns_image_bitmap_make(ctx, surf, w, h, origin_clean);
+}
+
+JSValue
 ns_image_bitmap_clone(JSContext *ctx, JSValueConst v)
 {
     ns_image_bitmap *b = JS_GetOpaque(v, ns_image_bitmap_class_id);

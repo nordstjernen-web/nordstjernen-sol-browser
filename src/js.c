@@ -28891,6 +28891,9 @@ ns_worker_walk_transfers(JSContext *ctx, int argc, JSValueConst *argv,
         }
         if (JS_IsArrayBuffer(item)) {
             if (detach) JS_DetachArrayBuffer(ctx, item);
+        } else if (ns_image_bitmap_is(item)) {
+            if (detach)
+                JS_FreeValue(ctx, ns_image_bitmap_close(ctx, item, 0, NULL));
         } else if (ns_worker_transfer_is_port(ctx, item)) {
             JSValue pair = JS_GetPropertyStr(ctx, item, "_pair");
             if (JS_IsObject(pair)) {
@@ -29107,6 +29110,21 @@ ns_wire_encode_object(ns_wire_enc *e, JSValueConst v)
             return node;
         }
         return ns_sc_fail(ctx);
+    }
+
+    if (ns_image_bitmap_is(v)) {
+        int w = 0, h = 0;
+        gboolean origin_clean = FALSE;
+        JSValue pixels = ns_image_bitmap_wire_pixels(ctx, v, &w, &h,
+                                                     &origin_clean);
+        if (JS_IsException(pixels)) return pixels;
+        if (!JS_IsObject(pixels)) return ns_sc_fail(ctx);
+        JSValue node = ns_wire_node(ctx, "IB");
+        ns_wire_push(ctx, node, pixels);
+        ns_wire_push(ctx, node, JS_NewInt32(ctx, w));
+        ns_wire_push(ctx, node, JS_NewInt32(ctx, h));
+        ns_wire_push(ctx, node, JS_NewBool(ctx, origin_clean));
+        return node;
     }
 
     const char *wasm_kind = NULL;
@@ -29403,6 +29421,15 @@ ns_wire_decode_node(ns_wire_dec *d, JSValueConst node, const char *kind)
         out = ns_wasm_wire_restore(ctx, kind, a1);
     } else if (strcmp(kind, "SAB") == 0) {
         out = JS_IsSharedArrayBuffer(a1) ? JS_DupValue(ctx, a1) : JS_NULL;
+    } else if (strcmp(kind, "IB") == 0) {
+        size_t size = 0;
+        uint8_t *bytes = JS_IsArrayBuffer(a1) ? JS_GetArrayBuffer(ctx, &size, a1)
+                                              : NULL;
+        int32_t w = 0, h = 0;
+        JS_ToInt32(ctx, &w, a2);
+        JS_ToInt32(ctx, &h, a3);
+        out = ns_image_bitmap_from_wire_pixels(ctx, bytes, size, w, h,
+                                               JS_ToBool(ctx, a4) > 0);
     } else if (strcmp(kind, "AB") == 0) {
         if (JS_IsUndefined(a2)) {
             out = JS_DupValue(ctx, a1);

@@ -3,6 +3,11 @@ Changelog:
 
 1.0.55-dev:
 ======
+* Workers: an `ImageBitmap` can be posted to a worker and back, and
+  named in the transfer list, which closes the sender's copy.
+  `postMessage` threw `DataCloneError` for a transferred bitmap and
+  refused to clone one at all. play2048.co hands its tile images to a
+  worker this way.
 * Frames: iterating a node list from a frame no longer throws
   `TypeError: Illegal invocation` on a page that has given
   `HTMLFormElement.prototype` or `HTMLSelectElement.prototype` the array
