@@ -9,6 +9,20 @@ Changelog:
   the container is always laid out again, so it lost that space and sat
   at the top instead of being centred: Bluesky's sign-up form was pinned
   to the top of the window rather than centred beside its heading.
+* Forms: `<input type=date>`, `time`, `datetime-local`, `month` and `week`
+  show their empty mask and their value in the language's own order and
+  form, as other browsers do: `mm/dd/yyyy` and `01/15/2000` in US English,
+  `dd.mm.yyyy` and `15.01.2000` in German, `--:-- --` and `01:30 PM` for a
+  12-hour clock, `March 2024` for a month. Before, every one of them showed
+  `____-__-__` when empty and the raw ISO string otherwise.
+* Forms: a date can be typed into a focused `<input type=date>`. Digits
+  fill the fields in the language's order (month, day, year in US
+  English), a separator or a leading digit too large for a month or day
+  moves on to the next field, the partial entry shows in the box, and the
+  complete date becomes the value with `input` and `change` events.
+  Backspace takes back a digit or clears the date. Before, keys typed
+  into a date field were dropped, so a birth date on a sign-up form
+  (Bluesky's) could only be reached month by month in the picker.
 * Sticky positioning: a `position: sticky` box sticks within its nearest
   scroll container, which includes an `overflow: hidden` ancestor and an
   `overflow: auto` one with nothing to scroll. Before, only an ancestor

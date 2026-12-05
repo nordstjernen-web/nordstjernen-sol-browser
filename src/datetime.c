@@ -5,6 +5,10 @@
 
 #include "datetime.h"
 
+#include <string.h>
+
+#include "ns_quickjs.h"
+
 long
 ns_dt_floormod(long a, long b)
 {
@@ -125,4 +129,204 @@ ns_dt_rd_time(const char *p, int *ms)
     if (h > 23 || mi > 59 || se > 59) return NULL;
     *ms = ((h * 60 + mi) * 60 + se) * 1000 + frac;
     return p;
+}
+
+static char
+dt_field_letter(char c)
+{
+    if (c == 'y') return 'y';
+    if (c == 'M' || c == 'L') return 'M';
+    if (c == 'd') return 'd';
+    return 0;
+}
+
+static void
+dt_append_fields(GString *out, const char *locale, char *const fields[3])
+{
+    const char *p = JS_IntlShortDatePattern(locale);
+    while (p && *p) {
+        char c = *p;
+        if (c == '\'') {
+            const char *end = strchr(p + 1, '\'');
+            if (!end) break;
+            g_string_append_len(out, p + 1, end - p - 1);
+            p = end + 1;
+            continue;
+        }
+        int run = 1;
+        while (p[run] == c) run++;
+        char f = dt_field_letter(c);
+        if (f)
+            g_string_append(out, fields[f == 'y' ? 0 : f == 'M' ? 1 : 2]);
+        else if (!g_ascii_isalpha(c))
+            g_string_append_len(out, p, run);
+        p += run;
+    }
+}
+
+static void
+dt_append_date(GString *out, const char *locale, int y, int m, int d)
+{
+    char *fields[3] = {
+        y > 0 ? g_strdup_printf("%04d", y) : g_strdup("yyyy"),
+        m > 0 ? g_strdup_printf("%02d", m) : g_strdup("mm"),
+        d > 0 ? g_strdup_printf("%02d", d) : g_strdup("dd"),
+    };
+    dt_append_fields(out, locale, fields);
+    for (int i = 0; i < 3; i++) g_free(fields[i]);
+}
+
+static void
+dt_field_order(const char *locale, char order[3])
+{
+    const char *p = JS_IntlShortDatePattern(locale);
+    int n = 0;
+    for (; p && *p && n < 3; p++) {
+        char f = dt_field_letter(*p);
+        if (!f || (n > 0 && order[n - 1] == f)) continue;
+        gboolean seen = FALSE;
+        for (int i = 0; i < n; i++) seen |= order[i] == f;
+        if (!seen) order[n++] = f;
+    }
+    if (n != 3) memcpy(order, "yMd", 3);
+}
+
+static int
+dt_field_width(char f)
+{
+    return f == 'y' ? 4 : 2;
+}
+
+void
+ns_dt_date_entry_push(char *digits, gsize cap, char c, const char *locale)
+{
+    char order[3];
+    dt_field_order(locale, order);
+    gsize n = strlen(digits), offset = 0;
+    char field = 0;
+    gsize pos = 0;
+    for (int i = 0; i < 3; i++) {
+        gsize w = (gsize)dt_field_width(order[i]);
+        if (n < offset + w) {
+            field = order[i];
+            pos = n - offset;
+            break;
+        }
+        offset += w;
+    }
+    if (!field || n + 2 >= cap) return;
+    if (g_ascii_isdigit(c)) {
+        if (pos == 0 && ((field == 'M' && c > '1') || (field == 'd' && c > '3')))
+            digits[n++] = '0';
+        digits[n++] = c;
+    } else if (pos == 1 && field != 'y') {
+        digits[n] = digits[n - 1];
+        digits[n - 1] = '0';
+        n++;
+    }
+    digits[n] = '\0';
+}
+
+char *
+ns_dt_date_entry_display(const char *digits, const char *locale)
+{
+    char order[3];
+    dt_field_order(locale, order);
+    char *fields[3] = { NULL, NULL, NULL };
+    gsize n = strlen(digits), offset = 0;
+    for (int i = 0; i < 3; i++) {
+        gsize w = (gsize)dt_field_width(order[i]);
+        const char *blank = order[i] == 'y' ? "yyyy" : order[i] == 'M' ? "mm" : "dd";
+        gsize typed = n > offset ? MIN(n - offset, w) : 0;
+        char *text = g_strdup_printf("%.*s%s", (int)typed, digits + offset,
+                                     blank + typed);
+        fields[order[i] == 'y' ? 0 : order[i] == 'M' ? 1 : 2] = text;
+        offset += w;
+    }
+    GString *out = g_string_new(NULL);
+    dt_append_fields(out, locale, fields);
+    for (int i = 0; i < 3; i++) g_free(fields[i]);
+    return g_string_free(out, FALSE);
+}
+
+gboolean
+ns_dt_date_entry_iso(const char *digits, const char *locale, char *iso,
+                     gsize iso_size)
+{
+    if (strlen(digits) != 8) return FALSE;
+    char order[3];
+    dt_field_order(locale, order);
+    int v[3] = { 0, 0, 0 };
+    gsize offset = 0;
+    for (int i = 0; i < 3; i++) {
+        int w = dt_field_width(order[i]);
+        int val = 0;
+        for (int k = 0; k < w; k++) val = val * 10 + (digits[offset + k] - '0');
+        v[order[i] == 'y' ? 0 : order[i] == 'M' ? 1 : 2] = val;
+        offset += (gsize)w;
+    }
+    g_snprintf(iso, iso_size, "%04d-%02d-%02d", v[0], v[1], v[2]);
+    int y, m, d;
+    const char *e = ns_dt_rd_date(iso, &y, &m, &d);
+    return e && !*e;
+}
+
+static void
+dt_append_time(GString *out, const char *locale, int ms)
+{
+    gboolean hour12 = JS_IntlPrefersHour12(locale);
+    if (ms < 0) {
+        g_string_append(out, hour12 ? "--:-- --" : "--:--");
+        return;
+    }
+    int h = ms / 3600000, mi = ms / 60000 % 60, se = ms / 1000 % 60;
+    int shown_h = hour12 ? (h % 12 ? h % 12 : 12) : h;
+    g_string_append_printf(out, "%02d:%02d", shown_h, mi);
+    if (se || ms % 1000) g_string_append_printf(out, ":%02d", se);
+    if (ms % 1000) g_string_append_printf(out, ".%03d", ms % 1000);
+    if (hour12)
+        g_string_append_printf(out, " %s", JS_IntlDayPeriodName(locale, h >= 12));
+}
+
+char *
+ns_dt_input_display(const char *type, const char *value, const char *locale)
+{
+    GString *out = g_string_new(NULL);
+    const char *v = value ? value : "";
+    int y = 0, m = 0, d = 0, ms = -1, week = 0;
+    if (g_ascii_strcasecmp(type, "date") == 0) {
+        const char *e = ns_dt_rd_date(v, &y, &m, &d);
+        if (!e || *e) y = m = d = 0;
+        dt_append_date(out, locale, y, m, d);
+    } else if (g_ascii_strcasecmp(type, "time") == 0) {
+        const char *e = ns_dt_rd_time(v, &ms);
+        if (!e || *e) ms = -1;
+        dt_append_time(out, locale, ms);
+    } else if (g_ascii_strcasecmp(type, "datetime-local") == 0) {
+        const char *e = ns_dt_rd_date(v, &y, &m, &d);
+        if (e && (*e == 'T' || *e == ' ')) e = ns_dt_rd_time(e + 1, &ms);
+        if (!e || *e || ms < 0) { y = m = d = 0; ms = -1; }
+        dt_append_date(out, locale, y, m, d);
+        g_string_append(out, ", ");
+        dt_append_time(out, locale, ms);
+    } else if (g_ascii_strcasecmp(type, "month") == 0) {
+        const char *e = ns_dt_rd_digits(v, 4, 9, &y);
+        if (e && *e == '-') e = ns_dt_rd_digits(e + 1, 2, 2, &m);
+        else e = NULL;
+        if (e && !*e && y > 0 && m >= 1 && m <= 12)
+            g_string_append_printf(out, "%s %04d",
+                                   JS_IntlMonthName(locale, m - 1), y);
+        else
+            g_string_append(out, "--------- ----");
+    } else {
+        const char *e = ns_dt_rd_digits(v, 4, 9, &y);
+        if (e && (*e == '-') && (e[1] == 'W' || e[1] == 'w'))
+            e = ns_dt_rd_digits(e + 2, 2, 2, &week);
+        else e = NULL;
+        if (e && !*e && y > 0 && week >= 1 && week <= ns_dt_iso_weeks_in_year(y))
+            g_string_append_printf(out, "Week %02d, %04d", week, y);
+        else
+            g_string_append(out, "Week --, ----");
+    }
+    return g_string_free(out, FALSE);
 }

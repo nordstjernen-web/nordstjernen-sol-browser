@@ -22,6 +22,7 @@
 #include "history.h"
 #include "config.h"
 #include "css.h"
+#include "datetime.h"
 #include "dom.h"
 #include "engine.h"
 #include "font.h"
@@ -122,6 +123,8 @@ struct ns_browser {
     const ns_node  *date_picker_input;
     int             date_picker_year;
     int             date_picker_month;
+    const ns_node  *date_entry_input;
+    char            date_entry_digits[16];
     const ns_node  *press_node;
     ns_node        *range_drag;
     char           *range_drag_start;
@@ -303,6 +306,11 @@ browser_relayout(ns_browser *b)
         if (b->date_picker_input != fn) b->date_picker_input = NULL;
         ns_layout_set_date_picker(b->date_picker_input, b->date_picker_year,
                                   b->date_picker_month);
+        if (b->date_entry_input != fn) {
+            b->date_entry_input = NULL;
+            b->date_entry_digits[0] = '\0';
+        }
+        ns_layout_set_date_entry(b->date_entry_input, b->date_entry_digits);
     }
     gint64 relayout_t0 = g_get_monotonic_time();
     b->styles = ns_engine_relayout(b->doc, b->base_url, b->vw, b->vh,
@@ -5102,6 +5110,58 @@ browser_date_picker_click(ns_browser *browser, const ns_node *node,
     return TRUE;
 }
 
+static void
+browser_date_entry_type(ns_browser *b, ns_node *input, const char *text)
+{
+    if (b->date_entry_input != input) {
+        b->date_entry_input = input;
+        b->date_entry_digits[0] = '\0';
+    }
+    char **langs = ns_net_navigator_languages();
+    for (const char *p = text; *p; p++)
+        if (g_ascii_isdigit(*p) || g_ascii_ispunct(*p) || *p == ' ')
+            ns_dt_date_entry_push(b->date_entry_digits,
+                                  sizeof b->date_entry_digits, *p, langs[0]);
+    char iso[16];
+    if (ns_dt_date_entry_iso(b->date_entry_digits, langs[0], iso, sizeof iso)) {
+        const char *current = ns_node_editable_value(input);
+        browser_input_replace(b, input, 0, current ? strlen(current) : 0,
+                              iso, "insertText");
+        if (b->js) {
+            ns_js_commit_change(b->js, input);
+            ns_js_consume_mutated(b->js);
+        }
+        b->date_entry_digits[0] = '\0';
+    } else if (strlen(b->date_entry_digits) >= 8) {
+        b->date_entry_digits[0] = '\0';
+    }
+    g_strfreev(langs);
+    b->date_picker_input = NULL;
+    b->dirty = TRUE;
+}
+
+static gboolean
+browser_date_entry_key(ns_browser *b, ns_node *input, const char *key)
+{
+    if (!key || (strcmp(key, "Backspace") != 0 && strcmp(key, "Delete") != 0))
+        return FALSE;
+    gsize n = b->date_entry_input == input ? strlen(b->date_entry_digits) : 0;
+    if (n > 0) {
+        b->date_entry_digits[n - 1] = '\0';
+    } else {
+        const char *current = ns_node_editable_value(input);
+        if (current && *current) {
+            browser_input_replace(b, input, 0, strlen(current), NULL,
+                                  "deleteContentBackward");
+            if (b->js) {
+                ns_js_commit_change(b->js, input);
+                ns_js_consume_mutated(b->js);
+            }
+        }
+    }
+    return TRUE;
+}
+
 static gboolean
 browser_dropdown_click(ns_browser *browser, const ns_node *node)
 {
@@ -5702,8 +5762,12 @@ ns_browser_key_full(ns_browser *browser, int kind, const char *key,
         const ns_node *f = ns_js_focused_node(browser->js);
         gboolean suppressed = browser->key_text_suppressed;
         browser->key_text_suppressed = FALSE;
-        if (!suppressed && f && ns_node_editable_value(f) && key && *key &&
-            g_utf8_validate(key, -1, NULL)) {
+        if (!suppressed && browser_input_takes_date_picker(f) && key &&
+            *key) {
+            browser_date_entry_type(browser, (ns_node *)f, key);
+            field_edited = TRUE;
+        } else if (!suppressed && f && ns_node_editable_value(f) && key &&
+                   *key && g_utf8_validate(key, -1, NULL)) {
             const char *cur = ns_node_editable_value(f);
             gsize cur_len = cur ? strlen(cur) : 0;
             if (browser->caret_byte > cur_len)
@@ -5827,6 +5891,12 @@ ns_browser_key_full(ns_browser *browser, int kind, const char *key,
                        (mods & NS_KEY_MOD_TEXT_SEPARATE) &&
                        !(mods & (2 | 4 | 8)) &&
                        browser_key_char_code(key) > 0) {
+                if (out_prevented) *out_prevented = 1;
+            } else if (browser_input_takes_date_picker(f) &&
+                       !(mods & (2 | 4 | 8)) &&
+                       browser_date_entry_key(browser, (ns_node *)f, key)) {
+                browser->dirty = TRUE;
+                field_edited = TRUE;
                 if (out_prevented) *out_prevented = 1;
             } else if (f && ns_node_editable_value(f) &&
                 browser_edit_key(browser, (ns_node *)f, key, mods)) {

@@ -310,6 +310,7 @@ void ns_layout_set_datalist_open(gboolean open);
 #define NS_DATE_PICKER_PREVIOUS 1
 #define NS_DATE_PICKER_NEXT 2
 void ns_layout_set_date_picker(const ns_node *input, int year, int month);
+void ns_layout_set_date_entry(const ns_node *input, const char *digits);
 int ns_layout_date_picker_hit(const struct ns_box *root, double x, double y,
                               const ns_node *input);
 char *ns_vertical_stack_text(const char *text);

@@ -13,6 +13,7 @@
 #include "css.h"
 #include "css_anchor.h"
 #include "css_counter_style.h"
+#include "datetime.h"
 #include "html.h"
 #include "image.h"
 #include "svg.h"
@@ -1855,6 +1856,17 @@ ns_layout_set_date_picker(const ns_node *input, int year, int month)
     g_date_picker_input_for_layout = input;
     g_date_picker_year_for_layout = year;
     g_date_picker_month_for_layout = month;
+}
+
+static const ns_node *g_date_entry_input_for_layout;
+static char g_date_entry_digits_for_layout[16];
+
+void
+ns_layout_set_date_entry(const ns_node *input, const char *digits)
+{
+    g_date_entry_input_for_layout = digits && *digits ? input : NULL;
+    g_strlcpy(g_date_entry_digits_for_layout, digits ? digits : "",
+              sizeof g_date_entry_digits_for_layout);
 }
 
 char *
@@ -4921,12 +4933,17 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
                             g_ascii_strcasecmp(type, "time") == 0 ||
                             g_ascii_strcasecmp(type, "month") == 0 ||
                             g_ascii_strcasecmp(type, "week") == 0)) {
-            const char *v = ns_input_used_value(n);
+            char **langs = ns_net_navigator_languages();
+            char *shown = n == g_date_entry_input_for_layout
+                ? ns_dt_date_entry_display(g_date_entry_digits_for_layout,
+                                           langs[0])
+                : ns_dt_input_display(type, ns_input_used_value(n), langs[0]);
+            g_strfreev(langs);
             gsize start = ctx->out->len;
             g_string_append(ctx->out, "\xc2\xa0");
-            if (v && *v) g_string_append(ctx->out, v);
-            else         g_string_append(ctx->out, "____-__-__");
+            g_string_append(ctx->out, shown);
             g_string_append(ctx->out, "\xc2\xa0");
+            g_free(shown);
             emit_form_attr_sized(ctx->attrs, NS_INLINE_INPUT_FIELD, start, ctx->out->len, n, ctx->styles);
             if (n == g_date_picker_input_for_layout)
                 emit_date_picker(ctx, n);
