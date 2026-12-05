@@ -348,7 +348,6 @@ struct ns_js {
     GHashTable   *window_forwards;
     GHashTable   *window_outwards;
     GQueue       *message_tasks;
-    GHashTable   *realm_cloners;
     ns_realm_record protos;
     GHashTable   *realm_protos;
     GHashTable   *realm_origins;
