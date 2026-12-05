@@ -101,10 +101,11 @@ rows are not comparable with the table above.
 
 | Date | Nordstjernen | WPT | Files ok | Subtests passing | Notes |
 |------|--------------|-----|----------|------------------|-------|
+| 2026-12-05 | 76dace2f6 | 47fcb9dc6d | 1005/1759 (57%) | 72498/76455 (94%) | full |
 
 ## Per-area results — 2026-12-05
 
-Per-file detail for this run: `docs/wpt-runs/2026-12-05-d90380dd2.tsv`.
+Per-file detail for this run: `docs/wpt-runs/2026-12-05-76dace2f6.tsv`.
 
 | Area | Files ok | Subtests passing | Fail | Timeout | Notrun | Precondition failed |
 |------|----------|------------------|------|---------|--------|---------------------|
@@ -116,14 +117,18 @@ Per-file detail for this run: `docs/wpt-runs/2026-12-05-d90380dd2.tsv`.
 | `dom/collections` | 8/12 | 55/60 | 5 | 0 | 0 | 0 |
 | `url` | 28/36 | 8677/8907 | 230 | 0 | 0 | 0 |
 | `console` | 7/12 | 51/56 | 5 | 0 | 0 | 0 |
-| `hr-time` | 8/17 | 46/64 | 18 | 0 | 0 | 0 |
+| `hr-time` | 7/17 | 45/63 | 18 | 0 | 0 | 0 |
 | `html/webappapis/atob` | 1/1 | 380/380 | 0 | 0 | 0 | 0 |
 | `html/webappapis/timers` | 13/17 | 22/26 | 4 | 0 | 0 | 0 |
 | `html/dom/elements` | 64/70 | 1782/1810 | 28 | 0 | 0 | 0 |
 | `WebCryptoAPI/digest` | 1/1 | 116/116 | 0 | 0 | 0 | 0 |
 | `xhr/formdata` | 16/18 | 79/81 | 2 | 0 | 0 | 0 |
 | `html/semantics/forms/the-form-element` | 12/21 | 117/130 | 8 | 2 | 3 | 0 |
-| **Total** | **637/875** | **70616/73155** | **2502** | **13** | **18** | **6** |
+| `html/semantics/scripting-1/the-script-element` | 236/466 | 1312/1821 | 327 | 38 | 144 | 0 |
+| `html/semantics/embedded-content/the-iframe-element` | 71/153 | 117/233 | 59 | 37 | 20 | 0 |
+| `html/browsers/the-window-object` | 15/104 | 323/885 | 208 | 266 | 88 | 0 |
+| `html/webappapis/dynamic-markup-insertion` | 47/161 | 131/362 | 182 | 33 | 16 | 0 |
+| **Total** | **1005/1759** | **72498/76455** | **3278** | **387** | **286** | **6** |
 
 ## ROI by area — 2026-12-05
 
@@ -140,10 +145,14 @@ file.
 |------|----------------|----------------|-----------|----------------|---------|
 | `dom/ranges` | 1447 | 28 | 51.7 | 0 | 3 |
 | `dom/nodes` | 643 | 96 | 6.7 | 3 | 65 |
+| `html/browsers/the-window-object` | 562 | 89 | 6.3 | 46 | 34 |
+| `html/semantics/scripting-1/the-script-element` | 509 | 230 | 2.2 | 73 | 135 |
+| `html/webappapis/dynamic-markup-insertion` | 231 | 114 | 2.0 | 26 | 74 |
 | `url` | 230 | 8 | 28.8 | 0 | 3 |
 | `dom/events` | 137 | 64 | 2.1 | 16 | 40 |
+| `html/semantics/embedded-content/the-iframe-element` | 116 | 82 | 1.4 | 47 | 33 |
 | `html/dom/elements` | 28 | 6 | 4.7 | 0 | 3 |
-| `hr-time` | 18 | 9 | 2.0 | 0 | 7 |
+| `hr-time` | 18 | 10 | 1.8 | 1 | 7 |
 | `html/semantics/forms/the-form-element` | 13 | 9 | 1.4 | 2 | 7 |
 | `dom/traversal` | 6 | 2 | 3.0 | 0 | 1 |
 | `dom/collections` | 5 | 4 | 1.2 | 0 | 4 |
