@@ -3,6 +3,12 @@ Changelog:
 
 1.0.55-dev:
 ======
+* JavaScript, Windows: `Date` applies daylight saving time. The engine
+  took the standard-time offset for every date, so in a zone with summer
+  time each summer date was an hour off (`getHours`, `toString`,
+  `getTimezoneOffset`, `new Date(y, m, d)`), and a date before 1970 was
+  treated as UTC. `Intl.DateTimeFormat` still formats in a fixed-offset
+  zone there.
 * Frames: a `<script>` added to the document of a frame that had run no
   script of its own (a blank `<iframe>`, or one whose page was plain
   markup) ran in the parent page's realm, so its `var` declarations and
