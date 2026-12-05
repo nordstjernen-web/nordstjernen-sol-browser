@@ -565,6 +565,7 @@ rdrv_run_actions(ns_rproc_http *r, const char *spec, int vw, int vh,
                  int settle_ms)
 {
     char **acts = g_strsplit(spec, ";", -1);
+    int sx = 0, sy = 0;
     for (int i = 0; acts[i]; i++) {
         char *a = g_strstrip(acts[i]);
         if (!*a) continue;
@@ -647,7 +648,7 @@ rdrv_run_actions(ns_rproc_http *r, const char *spec, int vw, int vh,
             ns_rproc_http_frame fr;
             char *inv = ns_rproc_http_eval(r, "0");
             free(inv);
-            int shot_rc = *path ? ns_rproc_http_render(r, vw, vh, 0, 0, 1.0, 0, &fr)
+            int shot_rc = *path ? ns_rproc_http_render(r, vw, vh, sx, sy, 1.0, 0, &fr)
                                 : -2;
             if (shot_rc == 0) {
                 if (fr.ok && fr.pixels && fr.width > 0 && fr.height > 0) {
@@ -684,7 +685,7 @@ rdrv_run_actions(ns_rproc_http *r, const char *spec, int vw, int vh,
                 ns_rproc_http_page pg;
                 ns_rproc_http_set_viewport(r, vw, vh, &pg);
                 ns_rproc_http_frame fr;
-                if (ns_rproc_http_render(r, vw, vh, 0, 0, 1.0, 0, &fr) == 0) {
+                if (ns_rproc_http_render(r, vw, vh, sx, sy, 1.0, 0, &fr) == 0) {
                     free(fr.nav);
                     free(fr.webgl);
                     free(fr.camera);
@@ -693,13 +694,28 @@ rdrv_run_actions(ns_rproc_http *r, const char *spec, int vw, int vh,
                     free(fr.window_action);
                     }
             }
+        } else if (g_str_has_prefix(a, "scroll ")) {
+            double x = 0, y = 0;
+            if (sscanf(a + 7, "%lf , %lf", &x, &y) != 2) continue;
+            fprintf(stderr, "[headless] scroll %g,%g\n", x, y);
+            sx = (int)x;
+            sy = (int)y;
+            ns_rproc_http_frame fr;
+            if (ns_rproc_http_render(r, vw, vh, sx, sy, 1.0, 0, &fr) == 0) {
+                free(fr.nav);
+                free(fr.webgl);
+                free(fr.camera);
+                free(fr.download);
+                free(fr.audio);
+                free(fr.window_action);
+            }
         } else if (g_str_has_prefix(a, "wait ")) {
             gint64 ms = g_ascii_strtoll(a + 5, NULL, 10);
             fprintf(stderr, "[headless] wait %" G_GINT64_FORMAT "ms\n", ms);
             gint64 end = g_get_monotonic_time() + ms * 1000;
             while (g_get_monotonic_time() < end) {
                 ns_rproc_http_frame fr;
-                if (ns_rproc_http_render(r, vw, vh, 0, 0, 1.0, 0, &fr) == 0) {
+                if (ns_rproc_http_render(r, vw, vh, sx, sy, 1.0, 0, &fr) == 0) {
                     char *nav = (fr.nav && *fr.nav) ? g_strdup(fr.nav) : NULL;
                     free(fr.nav);
                     free(fr.webgl);
