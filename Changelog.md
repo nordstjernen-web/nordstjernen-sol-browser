@@ -3,6 +3,13 @@ Changelog:
 
 1.0.55-dev:
 ======
+* JavaScript: `Array.fromAsync` (native C in the engine) no longer calls
+  the iterator's `return()` when the iterator itself fails: a throwing or
+  rejecting `next()`, a result that is not an object, a throwing `done` or
+  `value` getter, a throwing constructor or a read-only `length`. Only a
+  failing map function or element store closes it, as the specification
+  says. Its two promise reaction functions are now made once per call
+  instead of once per element, which makes it 10-25 % faster.
 * docs: fourth full WPT run (`docs/wpt-full-report-2026-12-05.md`):
   14,721 of 40,472 files pass in full (+125 in six days, 126 of them in
   `IndexedDB`), 1,654,006 of 2,170,906 subtests (76.2 %). It compares file
