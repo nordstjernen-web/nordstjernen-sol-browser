@@ -2088,6 +2088,28 @@ static int decode_leb128(const uint8_t **pp)
     return val;
 }
 
+const char *JS_IntlShortDatePattern(const char *locale)
+{
+    return date_pattern_tab[js_intl_find_locale_data(locale)->datePatternShort_idx];
+}
+
+int JS_IntlPrefersHour12(const char *locale)
+{
+    return js_intl_locale_hour_cycle(locale) <= 1;
+}
+
+const char *JS_IntlDayPeriodName(const char *locale, int pm)
+{
+    return LD_AMPM(js_intl_find_locale_data(locale), pm ? 1 : 0);
+}
+
+const char *JS_IntlMonthName(const char *locale, int month0)
+{
+    if (month0 < 0 || month0 > 11)
+        return "";
+    return LD_MONTH_LONG(js_intl_find_locale_data(locale), month0);
+}
+
 const char *js_intl_get_currency_symbol(const char *currency, const char *locale)
 {
     const LocaleData *ld = js_intl_find_locale_data(locale);

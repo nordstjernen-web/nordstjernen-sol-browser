@@ -17,5 +17,12 @@ long ns_dt_iso_week1_monday(int y);
 const char *ns_dt_rd_digits(const char *p, int min, int max, int *out);
 const char *ns_dt_rd_date(const char *p, int *y, int *m, int *d);
 const char *ns_dt_rd_time(const char *p, int *ms);
+char *ns_dt_input_display(const char *type, const char *value,
+                          const char *locale);
+void ns_dt_date_entry_push(char *digits, gsize cap, char c,
+                           const char *locale);
+char *ns_dt_date_entry_display(const char *digits, const char *locale);
+gboolean ns_dt_date_entry_iso(const char *digits, const char *locale,
+                              char *iso, gsize iso_size);
 
 #endif

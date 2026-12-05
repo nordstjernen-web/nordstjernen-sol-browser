@@ -4855,6 +4855,27 @@ paint_dashed_decoration(cairo_t *cr, const dashed_decoration *d,
 }
 
 static void
+paint_dashed_decoration_around_atomics(cairo_t *cr, const dashed_decoration *d,
+                                       const inline_layers *L,
+                                       NsPangoLayoutLine *line, guint line_no,
+                                       int seg0, int seg1)
+{
+    static const char placeholder[] = "\xef\xbf\xbc";
+    const char *text = d->box->text;
+    int run = seg0;
+    for (int p = seg0; text && p + 3 <= seg1; ) {
+        if (memcmp(text + p, placeholder, 3) != 0) {
+            p++;
+            continue;
+        }
+        if (p > run) paint_dashed_decoration(cr, d, L, line, line_no, run, p);
+        p += 3;
+        run = p;
+    }
+    if (seg1 > run) paint_dashed_decoration(cr, d, L, line, line_no, run, seg1);
+}
+
+static void
 paint_inline_disclosure_markers(cairo_t *cr, const ns_box *b,
                                 NsPangoLayout *layout, double text_x,
                                 double y_origin)
@@ -4951,8 +4972,8 @@ paint_inline_dashed_decorations(cairo_t *cr, const ns_box *b, NsPangoLayout *lay
             if (seg0 >= seg1)
                 continue;
             dashed_decoration d = { b, r, kw, text_x, base_y, base };
-            paint_dashed_decoration(cr, &d, L, line, (guint)line_no, seg0,
-                                    seg1);
+            paint_dashed_decoration_around_atomics(cr, &d, L, line,
+                                                   (guint)line_no, seg0, seg1);
         }
     } while (ns_pango_layout_iter_next_line(iter));
     ns_pango_layout_iter_free(iter);

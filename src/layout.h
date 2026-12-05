@@ -310,6 +310,7 @@ void ns_layout_set_datalist_open(gboolean open);
 #define NS_DATE_PICKER_PREVIOUS 1
 #define NS_DATE_PICKER_NEXT 2
 void ns_layout_set_date_picker(const ns_node *input, int year, int month);
+void ns_layout_set_date_entry(const ns_node *input, const char *digits);
 int ns_layout_date_picker_hit(const struct ns_box *root, double x, double y,
                               const ns_node *input);
 char *ns_vertical_stack_text(const char *text);
@@ -378,6 +379,7 @@ ns_box *ns_box_hit_scrollbar(ns_box *root, double x, double y,
                              double *lx, double *ly);
 
 gboolean ns_box_clips_out_point(const ns_box *b, double x, double y);
+gboolean ns_box_overflow_is_viewports(const ns_box *b);
 
 const ns_node *ns_box_hit_form_dom(const ns_box *root, double x, double y);
 gboolean ns_box_field_value_offset_at(const ns_box *root, const ns_node *field,
