@@ -1983,11 +1983,20 @@ ns_js_frame_scope_enter(ns_js *js, JSContext *realm, ns_node *frame,
     js->current_url = g_strdup(frame_url ? frame_url : "");
 }
 
+static ns_realm_record *
+ns_js_realm_record_peek(ns_js *js, JSContext *realm)
+{
+    if (!js || !realm) return NULL;
+    if (!js->main_realm_ctx || realm == js->main_realm_ctx) return &js->protos;
+    return js->realm_protos ? g_hash_table_lookup(js->realm_protos, realm)
+                            : NULL;
+}
+
 static ns_node *
 ns_js_frame_of_realm(ns_js *js, JSContext *realm)
 {
-    if (!js || !realm || !js->realm_frames) return NULL;
-    return g_hash_table_lookup(js->realm_frames, realm);
+    ns_realm_record *rp = ns_js_realm_record_peek(js, realm);
+    return rp ? rp->frame : NULL;
 }
 
 struct ns_realm_identity {
@@ -2007,8 +2016,8 @@ ns_realm_identity_free(gpointer p)
 static ns_realm_identity *
 ns_js_realm_identity(ns_js *js, JSContext *realm)
 {
-    return js && realm && js->realm_identities
-        ? g_hash_table_lookup(js->realm_identities, realm) : NULL;
+    ns_realm_record *rp = ns_js_realm_record_peek(js, realm);
+    return rp ? rp->identity : NULL;
 }
 
 static gboolean
@@ -2057,13 +2066,11 @@ ns_node_home_root(ns_node *node)
 static void
 ns_js_map_frame_realm(ns_js *js, ns_node *frame, JSContext *realm)
 {
-    if (!js->realm_frames)
-        js->realm_frames = g_hash_table_new(g_direct_hash, g_direct_equal);
     JSContext *previous = g_hash_table_lookup(js->frame_contexts, frame);
-    if (previous && g_hash_table_lookup(js->realm_frames, previous) == frame)
-        g_hash_table_remove(js->realm_frames, previous);
+    ns_realm_record *had = ns_js_realm_record_peek(js, previous);
+    if (had && had->frame == frame) had->frame = NULL;
     g_hash_table_replace(js->frame_contexts, frame, realm);
-    g_hash_table_replace(js->realm_frames, realm, frame);
+    ns_js_protos(js, realm)->frame = frame;
     ns_js_frame_origins_changed(js);
 }
 
@@ -2072,13 +2079,12 @@ ns_js_record_realm_identity(ns_js *js, JSContext *realm, const ns_node *frame,
                             const char *url, unsigned sandbox)
 {
     if (!js || !realm) return;
-    if (!js->realm_identities)
-        js->realm_identities = g_hash_table_new_full(g_direct_hash,
-            g_direct_equal, NULL, ns_realm_identity_free);
     ns_realm_identity *identity = g_new0(ns_realm_identity, 1);
     identity->url = url && *url ? g_strdup(url) : NULL;
     identity->sandbox = frame ? ns_iframe_effective_sandbox(frame) : sandbox;
-    g_hash_table_replace(js->realm_identities, realm, identity);
+    ns_realm_record *rp = ns_js_protos(js, realm);
+    if (rp->identity) ns_realm_identity_free(rp->identity);
+    rp->identity = identity;
 }
 
 static void
@@ -6075,7 +6081,8 @@ ns_js_realm_may_see_node(ns_js *js, JSContext *realm, const ns_node *node)
     if (!ns_js_realm_is_main(js, realm)) {
         if (ns_js_realm_is_retired(js, realm)) return FALSE;
         caller_frame = ns_js_frame_of_realm(js, realm);
-        if (!caller_frame) return TRUE;
+        if (!caller_frame)
+            return realm == js->remote_ctx || realm == js->webdriver_ctx;
     }
     if (caller_frame == node_frame) return TRUE;
     if (js->frame_origin_gen && js->sight_memo_gen == js->frame_origin_gen &&
@@ -16835,8 +16842,8 @@ ns_realm_recorded_origin(ns_js *js, JSContext *realm)
 {
     if (!js || !realm) return NULL;
     if (realm == ns_js_main_realm(js)) return js->document_origin;
-    return js->realm_doc_origins
-        ? g_hash_table_lookup(js->realm_doc_origins, realm) : NULL;
+    ns_realm_record *rp = ns_js_realm_record_peek(js, realm);
+    return rp ? rp->doc_origin : NULL;
 }
 
 static gboolean
@@ -16872,15 +16879,16 @@ ns_iframe_document_origin(ns_js *js, const ns_node *iframe)
 static void
 ns_realm_record_origin(ns_js *js, JSContext *realm, const ns_node *iframe)
 {
-    if (!js || !js->realm_doc_origins || !realm) return;
+    if (!js || !realm) return;
     char *origin = iframe ? ns_iframe_document_origin(js, iframe)
                           : g_strdup("null");
-    const char *had = g_hash_table_lookup(js->realm_doc_origins, realm);
-    if (had && strcmp(had, origin) != 0) {
+    ns_realm_record *rp = ns_js_protos(js, realm);
+    if (rp->doc_origin && strcmp(rp->doc_origin, origin) != 0) {
         g_free(origin);
         origin = g_strdup("null");
     }
-    g_hash_table_replace(js->realm_doc_origins, realm, origin);
+    g_free(rp->doc_origin);
+    rp->doc_origin = origin;
 }
 
 static gboolean
@@ -57853,13 +57861,26 @@ ns_realm_record_init(ns_realm_record *rp)
         rp->helper[i] = JS_UNDEFINED;
         rp->helper_set[i] = 0;
     }
+    rp->frame = NULL;
+    rp->identity = NULL;
+    rp->doc_origin = NULL;
+    rp->pinned = 0;
     rp->per_tag_protos = NULL;
     rp->dom_protos_set = 0;
     rp->live_protos_set = 0;
 }
 
 static void
-ns_realm_record_clear(JSContext *ctx, ns_realm_record *rp)
+ns_realm_record_forget(ns_realm_record *rp)
+{
+    rp->frame = NULL;
+    if (rp->identity) ns_realm_identity_free(rp->identity);
+    rp->identity = NULL;
+    g_clear_pointer(&rp->doc_origin, g_free);
+}
+
+static void
+ns_realm_record_release(JSContext *ctx, ns_realm_record *rp)
 {
     for (gsize i = 0; i < G_N_ELEMENTS(ns_realm_record_values); i++) {
         JSValue *v = NS_REALM_RECORD_VALUE(rp, i);
@@ -57882,6 +57903,14 @@ ns_realm_record_clear(JSContext *ctx, ns_realm_record *rp)
     }
     rp->dom_protos_set = 0;
     rp->live_protos_set = 0;
+}
+
+static void
+ns_realm_record_clear(JSContext *ctx, ns_realm_record *rp)
+{
+    ns_realm_record_release(ctx, rp);
+    ns_realm_record_forget(rp);
+    rp->pinned = 0;
 }
 
 static ns_realm_record *
@@ -57907,7 +57936,16 @@ ns_js_protos_find(ns_js *js, JSContext *ctx)
         ? g_hash_table_lookup(js->realm_protos, ctx) : NULL;
     if (rp && (rp->dom_protos_set || g_ptr_array_find(js->frame_ctxs, ctx, NULL)))
         return rp;
-    return &js->protos;
+    if (!ctx || !js->main_realm_ctx || ctx == js->main_realm_ctx ||
+        ctx == js->remote_ctx || ctx == js->webdriver_ctx)
+        return &js->protos;
+    static ns_realm_record none;
+    static gboolean none_ready;
+    if (!none_ready) {
+        ns_realm_record_init(&none);
+        none_ready = TRUE;
+    }
+    return &none;
 }
 
 static void
@@ -66896,8 +66934,6 @@ ns_js_new(ns_js_log_cb log_cb, gpointer log_user_data,
                                             NULL, ns_frame_post_free);
     js->frame_urls = g_hash_table_new_full(g_direct_hash, g_direct_equal,
                                            NULL, g_free);
-    js->realm_doc_origins = g_hash_table_new_full(g_direct_hash, g_direct_equal,
-                                              NULL, g_free);
     js->frame_referrers = g_hash_table_new_full(g_direct_hash, g_direct_equal,
                                                 NULL, g_free);
     js->frame_windows = g_hash_table_new(g_direct_hash, g_direct_equal);
@@ -70170,11 +70206,8 @@ ns_js_reset_runtime_state(ns_js *js)
     ns_js_clear_frame_clocks(js, FALSE);
     if (js->frame_contexts)
         g_hash_table_remove_all(js->frame_contexts);
-    if (js->realm_frames)
-        g_hash_table_remove_all(js->realm_frames);
+    ns_realm_record_forget(&js->protos);
     if (js->script_writer_docs) g_ptr_array_set_size(js->script_writer_docs, 0);
-    if (js->realm_identities)
-        g_hash_table_remove_all(js->realm_identities);
     g_clear_pointer(&js->url_origin_memo, g_hash_table_destroy);
     ns_js_frame_origins_changed(js);
     g_clear_pointer(&js->import_map, g_ptr_array_unref);
@@ -70184,8 +70217,6 @@ ns_js_reset_runtime_state(ns_js *js)
         g_hash_table_remove_all(js->frame_posts);
     if (js->frame_urls)
         g_hash_table_remove_all(js->frame_urls);
-    if (js->realm_doc_origins)
-        g_hash_table_remove_all(js->realm_doc_origins);
     if (js->frame_referrers)
         g_hash_table_remove_all(js->frame_referrers);
     g_clear_pointer(&js->muted_error_scripts, g_hash_table_destroy);
@@ -70197,7 +70228,7 @@ ns_js_reset_runtime_state(ns_js *js)
             JS_FreeContext(g_ptr_array_index(js->frame_ctxs, i));
         g_ptr_array_set_size(js->frame_ctxs, 0);
     }
-    if (js->pinned_realms) g_hash_table_remove_all(js->pinned_realms);
+    js->protos.pinned = 0;
     if (js->replaced_realms) g_ptr_array_set_size(js->replaced_realms, 0);
 
     ns_drain_microtasks(js);
@@ -71224,8 +71255,6 @@ ns_js_free(ns_js *js)
         g_hash_table_destroy(js->frame_contexts);
         js->frame_contexts = NULL;
     }
-    g_clear_pointer(&js->realm_frames, g_hash_table_destroy);
-    g_clear_pointer(&js->realm_identities, g_hash_table_destroy);
     g_clear_pointer(&js->url_origin_memo, g_hash_table_destroy);
     if (js->frame_csps) {
         g_hash_table_destroy(js->frame_csps);
@@ -71239,10 +71268,6 @@ ns_js_free(ns_js *js)
     if (js->frame_urls) {
         g_hash_table_destroy(js->frame_urls);
         js->frame_urls = NULL;
-    }
-    if (js->realm_doc_origins) {
-        g_hash_table_destroy(js->realm_doc_origins);
-        js->realm_doc_origins = NULL;
     }
     if (js->frame_referrers) {
         g_hash_table_destroy(js->frame_referrers);
@@ -71258,7 +71283,6 @@ ns_js_free(ns_js *js)
         g_ptr_array_free(js->frame_ctxs, TRUE);
         js->frame_ctxs = NULL;
     }
-    g_clear_pointer(&js->pinned_realms, g_hash_table_destroy);
     g_clear_pointer(&js->replaced_realms, g_ptr_array_unref);
     JS_FreeContext(js->ctx);
     ns_js_runtime_free(js->rt);
@@ -75319,9 +75343,7 @@ ns_js_pin_realm(JSContext *ctx)
 {
     ns_js *js = js_from_ctx(ctx);
     if (!js || !ctx || ctx == js->main_realm_ctx) return;
-    if (!js->pinned_realms)
-        js->pinned_realms = g_hash_table_new(g_direct_hash, g_direct_equal);
-    g_hash_table_add(js->pinned_realms, ctx);
+    ns_js_protos(js, ctx)->pinned = 1;
 }
 
 static gboolean
@@ -75390,8 +75412,8 @@ ns_js_realm_may_retire(ns_js *js, JSContext *realm)
         realm == js->module_ctx || realm == js->remote_ctx ||
         realm == js->webdriver_ctx || realm == js->fullscreen_request_ctx)
         return FALSE;
-    if (js->pinned_realms && g_hash_table_contains(js->pinned_realms, realm))
-        return FALSE;
+    ns_realm_record *rp = ns_js_realm_record_peek(js, realm);
+    if (rp && rp->pinned) return FALSE;
     gboolean owned = FALSE;
     for (guint i = 0; !owned && i < js->frame_ctxs->len; i++)
         owned = g_ptr_array_index(js->frame_ctxs, i) == realm;
@@ -75600,7 +75622,7 @@ ns_js_realm_trial_start(ns_js *js, GArray *trials, JSContext *realm,
     }
     ns_realm_record *rp = js->realm_protos
         ? g_hash_table_lookup(js->realm_protos, realm) : NULL;
-    if (rp) ns_realm_record_clear(realm, rp);
+    if (rp) ns_realm_record_release(realm, rp);
     g_ptr_array_remove(js->frame_ctxs, realm);
     ns_realm_trial trial = { .realm = realm, .frame = frame };
     g_array_append_val(trials, trial);
@@ -75674,11 +75696,10 @@ ns_js_realm_forget(ns_js *js, JSContext *realm, ns_node *frame)
     g_hash_table_iter_init(&it, js->frame_contexts);
     while (g_hash_table_iter_next(&it, NULL, &value))
         if (value == realm) g_hash_table_iter_remove(&it);
-    if (js->realm_frames) g_hash_table_remove(js->realm_frames, realm);
-    if (js->realm_identities) g_hash_table_remove(js->realm_identities, realm);
+    ns_realm_record *rp = ns_js_realm_record_peek(js, realm);
+    if (rp && rp != &js->protos) ns_realm_record_forget(rp);
     ns_js_frame_origins_changed(js);
     if (js->replaced_realms) g_ptr_array_remove(js->replaced_realms, realm);
-    g_hash_table_remove(js->realm_doc_origins, realm);
     ns_perf_forget_realm(js, realm);
     if (!frame) return;
     g_hash_table_remove(js->frame_csps, frame);
@@ -75852,9 +75873,8 @@ ns_js_retire_frame_realm(ns_js *js, ns_node *iframe, gboolean keep_initial_blank
         ? g_hash_table_lookup(js->initial_blank_realms, iframe) : NULL;
     if (keep_initial_blank && mapped == initial_blank) return;
     g_hash_table_remove(js->frame_contexts, iframe);
-    if (js->realm_frames &&
-        g_hash_table_lookup(js->realm_frames, mapped) == iframe)
-        g_hash_table_remove(js->realm_frames, mapped);
+    ns_realm_record *mapped_rp = ns_js_realm_record_peek(js, mapped);
+    if (mapped_rp && mapped_rp->frame == iframe) mapped_rp->frame = NULL;
     ns_js_frame_origins_changed(js);
     if (!js->replaced_realms) js->replaced_realms = g_ptr_array_new();
     if (!g_ptr_array_find(js->replaced_realms, mapped, NULL))

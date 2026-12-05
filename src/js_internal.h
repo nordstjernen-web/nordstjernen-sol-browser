@@ -106,6 +106,10 @@ typedef struct ns_realm_record {
     JSValue       navigation;
     JSValue       helper[NS_HELPER_COUNT];
     int           helper_set[NS_HELPER_COUNT];
+    struct ns_node *frame;
+    struct ns_realm_identity *identity;
+    char         *doc_origin;
+    int           pinned;
     GHashTable   *per_tag_protos;
     int           dom_protos_set;
     int           live_protos_set;
@@ -121,11 +125,8 @@ struct ns_js {
     JSContext    *webdriver_ctx;
     JSValue       webdriver_helper;
     GPtrArray    *frame_ctxs;
-    GHashTable   *pinned_realms;
     GPtrArray    *replaced_realms;
-    GHashTable   *realm_identities;
     GHashTable   *frame_contexts;
-    GHashTable   *realm_frames;
     GHashTable   *url_origin_memo;
     guint         frame_origin_gen;
     guint         sight_memo_gen;
@@ -221,7 +222,6 @@ struct ns_js {
     char         *document_origin;
     ns_node       *current_doc;
     GHashTable    *frame_urls;
-    GHashTable    *realm_doc_origins;
     GHashTable    *frame_referrers;
     gpointer       realm_scope_base;
     char         **top_url_slot;
