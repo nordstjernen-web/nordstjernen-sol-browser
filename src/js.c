@@ -74670,13 +74670,40 @@ ns_js_eval_realm_classic(JSContext *realm, const char *source, gsize length,
     return value;
 }
 
+static JSContext *
+ns_js_script_realm(ns_js *js, const ns_node *script)
+{
+    ns_node *frame = (ns_node *)ns_js_embedding_frame(script);
+    JSContext *realm = ns_js_frame_content_realm(js, frame);
+    if (realm || !frame || !ns_node_is_navigable_frame(frame) ||
+        !ns_frame_owner_has_browsing_context(js, frame) ||
+        ns_iframe_is_cross_origin(js, frame))
+        return realm;
+    JSContext *owner = ns_js_node_realm_context(js, frame);
+    if (!owner) owner = ns_js_main_realm(js);
+    JSValue element = ns_make_element(owner, frame);
+    JSAtom link = JS_NewAtom(owner, "__ndRealmWindow");
+    JSValue scope_window = JS_GetProperty(owner, element, link);
+    gboolean loaded_without_realm = JS_IsObject(scope_window);
+    JS_FreeValue(owner, scope_window);
+    if (loaded_without_realm && JS_DeleteProperty(owner, element, link, 0) < 0)
+        JS_FreeValue(owner, JS_GetException(owner));
+    JS_FreeAtom(owner, link);
+    JSValue window = ns_iframe_realm_window(owner, element, frame);
+    if (loaded_without_realm && js->initial_blank_realms)
+        g_hash_table_remove(js->initial_blank_realms, frame);
+    JS_FreeValue(owner, window);
+    JS_FreeValue(owner, element);
+    return ns_js_frame_content_realm(js, frame);
+}
+
 static gboolean
 ns_js_eval_script_source(ns_js *js, ns_node *script, const char *source,
                          gsize length, const char *origin,
                          gboolean is_module)
 {
     gboolean graph_fetched = TRUE;
-    JSContext *realm = ns_js_node_realm_context(js, script);
+    JSContext *realm = ns_js_script_realm(js, script);
     if (!realm || realm == js->ctx) {
         if (is_module) {
             graph_fetched = ns_js_eval_module(js, source, length, origin);
