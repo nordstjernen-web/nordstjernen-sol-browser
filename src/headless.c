@@ -495,17 +495,49 @@ static int ns_headless_run_one(const ns_headless_opts *opts,
 typedef struct {
     const char *name;
     const char *jskey;
+    const char *jscode;
     int         code;
 } rdrv_keymap;
 
 static const rdrv_keymap rdrv_keys[] = {
-    {"Enter", "Enter", 13}, {"Return", "Enter", 13},
-    {"Backspace", "Backspace", 8}, {"Delete", "Delete", 46},
-    {"Tab", "Tab", 9}, {"Escape", "Escape", 27},
-    {"Left", "ArrowLeft", 37}, {"Right", "ArrowRight", 39},
-    {"Up", "ArrowUp", 38}, {"Down", "ArrowDown", 40},
-    {"Home", "Home", 36}, {"End", "End", 35},
+    {"Enter", "Enter", "Enter", 13}, {"Return", "Enter", "Enter", 13},
+    {"Backspace", "Backspace", "Backspace", 8},
+    {"Delete", "Delete", "Delete", 46},
+    {"Tab", "Tab", "Tab", 9}, {"Escape", "Escape", "Escape", 27},
+    {"Left", "ArrowLeft", "ArrowLeft", 37},
+    {"Right", "ArrowRight", "ArrowRight", 39},
+    {"Up", "ArrowUp", "ArrowUp", 38}, {"Down", "ArrowDown", "ArrowDown", 40},
+    {"Home", "Home", "Home", 36}, {"End", "End", "End", 35},
+    {"Space", " ", "Space", 32},
 };
+
+static void
+rdrv_key_resolve(const char *name, const char **jskey, char jscode[16],
+                 int *code, gboolean *printable)
+{
+    *jskey = name;
+    *code = 0;
+    *printable = FALSE;
+    g_strlcpy(jscode, name, 16);
+    for (gsize k = 0; k < G_N_ELEMENTS(rdrv_keys); k++)
+        if (g_ascii_strcasecmp(name, rdrv_keys[k].name) == 0) {
+            *jskey = rdrv_keys[k].jskey;
+            g_strlcpy(jscode, rdrv_keys[k].jscode, 16);
+            *code = rdrv_keys[k].code;
+            *printable = rdrv_keys[k].code == 32;
+            return;
+        }
+    if (name[0] && !name[1] && g_ascii_isgraph(name[0])) {
+        *printable = TRUE;
+        if (g_ascii_isalpha(name[0])) {
+            *code = g_ascii_toupper(name[0]);
+            g_snprintf(jscode, 16, "Key%c", g_ascii_toupper(name[0]));
+        } else if (g_ascii_isdigit(name[0])) {
+            *code = name[0];
+            g_snprintf(jscode, 16, "Digit%c", name[0]);
+        }
+    }
+}
 
 static void
 rdrv_drain_console(ns_rproc_http *r)
@@ -611,19 +643,21 @@ rdrv_run_actions(ns_rproc_http *r, const char *spec, int vw, int vh,
         } else if (g_str_has_prefix(a, "key ")) {
             const char *name = g_strstrip(a + 4);
             fprintf(stderr, "[headless] key %s\n", name);
-            const char *jskey = name;
+            const char *jskey = NULL;
+            char jscode[16];
             int code = 0;
-            for (gsize k = 0; k < G_N_ELEMENTS(rdrv_keys); k++)
-                if (g_ascii_strcasecmp(name, rdrv_keys[k].name) == 0) {
-                    jskey = rdrv_keys[k].jskey;
-                    code = rdrv_keys[k].code;
-                    break;
-                }
-            char *h = ns_rproc_http_key(r, 0, jskey, jskey, code, 0);
+            gboolean printable = FALSE;
+            rdrv_key_resolve(name, &jskey, jscode, &code, &printable);
+            char *h = ns_rproc_http_key(r, 0, jskey, jscode, code,
+                                        NS_KEY_MOD_TEXT_SEPARATE);
             if (h && *h)
                 rdrv_follow_nav(r, g_strdup(h), vw, vh, settle_ms);
             g_free(h);
-            char *hu = ns_rproc_http_key(r, 1, jskey, jskey, code, 0);
+            if (printable) {
+                g_free(ns_rproc_http_key(r, 3, jskey, jscode, code, 0));
+                g_free(ns_rproc_http_key(r, 2, jskey, "", 0, 0));
+            }
+            char *hu = ns_rproc_http_key(r, 1, jskey, jscode, code, 0);
             g_free(hu);
         } else if (g_str_has_prefix(a, "eval ")) {
             char *res = ns_rproc_http_eval(r, a + 5);

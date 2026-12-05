@@ -3,6 +3,47 @@ Changelog:
 
 1.0.55-dev:
 ======
+* Games: `scripts/games-check.sh` drives each game through the renderer's
+  real input path instead of the in-process headless path, whose clicks
+  and keys several games ignored, and `scripts/games.list` has actions
+  that start and play Tetris, Chrome Dino, Minesweeper Online, Sudoku.com
+  and 2048. `docs/games.md` lists those five as playing and records an
+  intermittent crash on chess.com as open.
+* Frames: an `<iframe src="javascript:...">` has a document. The engine
+  tried to fetch the `javascript:` URL, failed, and left `contentDocument`
+  and `contentWindow.document` empty. The frame now gets the blank
+  same-origin document, the script runs in the frame's own realm, and a
+  string result becomes the frame's content. Advertising and embed scripts
+  create frames with `javascript:""` or `javascript:false` and then write
+  into them.
+* Workers: an `ImageBitmap` can be posted to a worker and back, and
+  named in the transfer list, which closes the sender's copy.
+  `postMessage` threw `DataCloneError` for a transferred bitmap and
+  refused to clone one at all. play2048.co hands its tile images to a
+  worker this way.
+* Frames: iterating a node list from a frame no longer throws
+  `TypeError: Illegal invocation` on a page that has given
+  `HTMLFormElement.prototype` or `HTMLSelectElement.prototype` the array
+  iterator, as core-js does. A new frame's prototypes are copied from its
+  parent, the copy of that one function was shared with the frame's
+  `NodeList.prototype`, and the brand check for element methods was then
+  put on it. A function that a non-node interface also holds is now left
+  unbranded. Seen as a script error on sudoku.com and tetris.com.
+* Input: typed text goes only to an element that takes text. With a
+  focused `<div tabindex>`, `<canvas tabindex>`, button or link, every
+  key press set a `value` attribute on that element and fired
+  `beforeinput` and `input` at it, and Backspace and the arrow keys were
+  consumed as if it were a text field.
+* Frames: an element made with `new Image()`, `new Audio()` or
+  `new Option()` in a frame belongs to that frame's document. It was
+  left without one, so when an image's load finished outside the frame's
+  own script its relative `src` was resolved again against the top page
+  and fetched a second time from the wrong directory, and `onerror` fired.
+  tetris.com loads all its art this way and showed a black canvas.
+* Headless: `--act` `key NAME` sends what a key press sends: `keydown`,
+  then for a printable key `keypress` and the text, then `keyup`, with
+  `code` and `keyCode` filled in. `key Space` and one-character keys such
+  as `key 4` or `key a` are understood.
 * deps: web-text-lib takes the fixes of upstream Pango 1.58.3. Two are
   memory-safety fixes: a word, sentence or hyphenation attribute lying
   outside the text being analysed no longer writes outside the break
