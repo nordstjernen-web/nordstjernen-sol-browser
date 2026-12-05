@@ -21079,6 +21079,28 @@ ns_computed_pseudo_value(const ns_style *ps, int pid)
     return ps->values[NS_CSS_COLOR];
 }
 
+static gboolean
+pseudo_content_normal_is_none(const char *pseudo)
+{
+    return strcmp(pseudo, "before") == 0 || strcmp(pseudo, "after") == 0;
+}
+
+static gboolean
+content_value_is_bare_text(const char *value)
+{
+    if (!value || !*value || value[0] == '\'' || value[0] == '"')
+        return FALSE;
+    static const char *const keywords[] = {
+        "none", "normal", "open-quote", "close-quote",
+        "no-open-quote", "no-close-quote",
+    };
+    for (gsize i = 0; i < G_N_ELEMENTS(keywords); i++)
+        if (strcmp(value, keywords[i]) == 0) return FALSE;
+    const char *p = value;
+    while (g_ascii_isalnum(*p) || *p == '-') p++;
+    return !(p > value && *p == '(');
+}
+
 static char *
 ns_computed_lookup_pseudo(JSContext *ctx, const ns_node *n,
                           const char *pseudo, const char *name)
@@ -21100,6 +21122,7 @@ ns_computed_lookup_pseudo(JSContext *ctx, const ns_node *n,
             g_free(display);
             if (item) return g_strdup("block");
         }
+        if (strcmp(name, "content") == 0) return g_strdup("none");
         const char *initial = ns_computed_initial_value(name);
         return initial ? g_strdup(initial) : NULL;
     }
@@ -21145,9 +21168,12 @@ ns_computed_lookup_pseudo(JSContext *ctx, const ns_node *n,
     const ns_css_value *own = pid >= 0 ? ns_computed_pseudo_value(ps, pid) : NULL;
     if (own) {
         char *value = ns_css_value_serialize(own);
-        if (pid == NS_CSS_CONTENT && value && *value &&
-            value[0] != '\'' && value[0] != '"' &&
-            strcmp(value, "none") != 0 && strcmp(value, "normal") != 0) {
+        if (pid == NS_CSS_CONTENT && pseudo_content_normal_is_none(pseudo) &&
+            g_strcmp0(value, "normal") == 0) {
+            g_free(value);
+            return g_strdup("none");
+        }
+        if (pid == NS_CSS_CONTENT && content_value_is_bare_text(value)) {
             char *quoted = g_strdup_printf("\"%s\"", value);
             g_free(value);
             value = quoted;

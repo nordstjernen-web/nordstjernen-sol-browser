@@ -29,6 +29,10 @@ Changelog:
   plain Pango path already did. A logo or figure image inside a link was
   underlined across its full width, on Mastodon's sign-up page and on
   Wikipedia image links.
+* CSSOM: `getComputedStyle(el, '::before').content` keeps `counter()`,
+  `attr()`, `url()` and the quote keywords as they are rather than
+  wrapping them in quotes, and reports `none` for a `::before` or
+  `::after` whose content is `normal`.
 * Generated content: an absolutely positioned `::before` or `::after` with
   `display: flex` or `inline-flex` shows its content. Its text was given
   the pseudo-element's own style, positioning included, so the flex
