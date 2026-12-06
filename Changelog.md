@@ -3,6 +3,15 @@ Changelog:
 
 1.0.55:
 ======
+* DOM: a `NodeIterator` steps back when its current node is moved away
+  with `replaceChildren()`, `insertAdjacentElement()` or
+  `document.adoptNode()`, as it already did for `appendChild()`,
+  `before()`, `remove()` and the rest. The iterator kept pointing at the
+  moved node, and every later `nextNode()` returned the same node outside
+  its root, so a page that walks one tree while moving its nodes into
+  another never finished: switching to AI Mode on google.com left the
+  renderer at 100% CPU until the 60-second script monitor stopped it. An
+  iterator whose reference has left its root now returns `null`.
 * Forms: a text field that reformats itself while you type keeps the
   caret in the right place. A page that rewrites `input.value` in its
   `input` handler (a phone number gaining spaces, as on x.com) moves the
