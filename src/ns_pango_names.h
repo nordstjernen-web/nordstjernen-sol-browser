@@ -26,6 +26,7 @@
 #define ns_pango_attr_list_copy                           pango_attr_list_copy
 #define ns_pango_attr_list_filter                         pango_attr_list_filter
 #define ns_pango_attr_list_insert                         pango_attr_list_insert
+#define ns_pango_attr_list_insert_before                  pango_attr_list_insert_before
 #define ns_pango_attr_list_new                            pango_attr_list_new
 #define ns_pango_attr_list_unref                          pango_attr_list_unref
 #define ns_pango_attr_overline_color_new                  pango_attr_overline_color_new

@@ -4575,6 +4575,16 @@ ns_paint_inline_y_offset_for_layout(const ns_box *b, NsPangoLayout *layout)
 }
 
 static void
+first_line_attr_insert(NsPangoAttrList *attrs, NsPangoAttribute *a,
+                       gsize start, gsize len)
+{
+    if (!a) return;
+    a->start_index = (guint)start;
+    a->end_index   = (guint)(start + len);
+    ns_pango_attr_list_insert_before(attrs, a);
+}
+
+static void
 apply_first_line_attrs(NsPangoAttrList *attrs, const ns_style *fl,
                        guint start, guint end)
 {
@@ -4582,61 +4592,61 @@ apply_first_line_attrs(NsPangoAttrList *attrs, const ns_style *fl,
     guint len = end - start;
     const ns_css_value *fs = fl->values[NS_CSS_FONT_SIZE];
     if (fs && fs->kind == NS_CSS_V_LENGTH && fs->u.length.unit == NS_CSS_UNIT_PX)
-        attr_insert_range(attrs,
+        first_line_attr_insert(attrs,
             ns_pango_attr_size_new_absolute(
                 ns_paint_pango_font_size(fs->u.length.v)),
             start, len);
     const ns_css_value *col = fl->values[NS_CSS_COLOR];
     if (col && col->kind == NS_CSS_V_COLOR) {
-        attr_insert_range(attrs,
+        first_line_attr_insert(attrs,
             ns_pango_attr_foreground_new((guint16)(col->u.color.r * 0x101),
                                       (guint16)(col->u.color.g * 0x101),
                                       (guint16)(col->u.color.b * 0x101)),
             start, len);
         if (col->u.color.a < 255)
-            attr_insert_range(attrs,
+            first_line_attr_insert(attrs,
                 ns_pango_attr_foreground_alpha_new(
                     col->u.color.a ? (guint16)(col->u.color.a * 0x101) : 1),
                 start, len);
     }
     const ns_css_value *bg = fl->values[NS_CSS_BACKGROUND_COLOR];
     if (bg && bg->kind == NS_CSS_V_COLOR && bg->u.color.a > 0) {
-        attr_insert_range(attrs,
+        first_line_attr_insert(attrs,
             ns_pango_attr_background_new((guint16)(bg->u.color.r * 0x101),
                                       (guint16)(bg->u.color.g * 0x101),
                                       (guint16)(bg->u.color.b * 0x101)),
             start, len);
         if (bg->u.color.a < 255)
-            attr_insert_range(attrs,
+            first_line_attr_insert(attrs,
                 ns_pango_attr_background_alpha_new(
                     (guint16)(bg->u.color.a * 0x101)),
                 start, len);
     }
     int fw = ns_css_font_weight_number(fl->values[NS_CSS_FONT_WEIGHT], -1);
     if (fw > 0)
-        attr_insert_range(attrs, ns_pango_attr_weight_new(ns_pango_weight_from_css(fw)),
+        first_line_attr_insert(attrs, ns_pango_attr_weight_new(ns_pango_weight_from_css(fw)),
                           start, len);
     if (fl->values[NS_CSS_FONT_STRETCH])
-        attr_insert_range(attrs,
+        first_line_attr_insert(attrs,
             ns_pango_attr_stretch_new(ns_pango_stretch_from_css(
                 ns_css_font_stretch_rank(fl->values[NS_CSS_FONT_STRETCH]))),
             start, len);
     if (keyword_is(fl->values[NS_CSS_FONT_STYLE], "italic") ||
         keyword_is(fl->values[NS_CSS_FONT_STYLE], "oblique"))
-        attr_insert_range(attrs, ns_pango_attr_style_new(NS_PANGO_STYLE_ITALIC),
+        first_line_attr_insert(attrs, ns_pango_attr_style_new(NS_PANGO_STYLE_ITALIC),
                           start, len);
     const ns_css_value *ff = fl->values[NS_CSS_FONT_FAMILY];
     if (ff && ff->kind == NS_CSS_V_KEYWORD && ff->u.keyword) {
         char *pf = ns_css_font_family_for_pango(ff->u.keyword);
-        attr_insert_range(attrs, ns_pango_attr_family_new(pf), start, len);
+        first_line_attr_insert(attrs, ns_pango_attr_family_new(pf), start, len);
         g_free(pf);
     }
     int variant = ns_paint_font_variant(fl);
     if (variant != NS_PANGO_VARIANT_NORMAL)
-        attr_insert_range(attrs, ns_pango_attr_variant_new((NsPangoVariant)variant),
+        first_line_attr_insert(attrs, ns_pango_attr_variant_new((NsPangoVariant)variant),
                           start, len);
     ns_paint_apply_font_features(attrs, fl, start, end);
-    attr_insert_range(attrs,
+    first_line_attr_insert(attrs,
         ns_paint_font_variations_attr_from_values(
             ns_style_keyword(fl, NS_CSS_FONT_VARIATION_SETTINGS)),
         start, len);
@@ -4646,7 +4656,7 @@ apply_first_line_attrs(NsPangoAttrList *attrs, const ns_style *fl,
                          tdc->u.color.a == 0;
     if (td && td->kind == NS_CSS_V_KEYWORD && td->u.keyword && !invisible &&
         strstr(td->u.keyword, "underline") && !strstr(td->u.keyword, "none"))
-        attr_insert_range(attrs, ns_pango_attr_underline_new(NS_PANGO_UNDERLINE_SINGLE),
+        first_line_attr_insert(attrs, ns_pango_attr_underline_new(NS_PANGO_UNDERLINE_SINGLE),
                           start, len);
 }
 
