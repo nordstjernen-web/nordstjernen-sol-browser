@@ -3,6 +3,12 @@ Changelog:
 
 1.0.55-dev:
 ======
+* Painting: a box with a negative `z-index` shows through `<body>` when
+  the body's background colour is the one the page canvas takes. The
+  colour was painted on the canvas and then again in the body's own box,
+  on top of anything stacked below the body. Pages that put a fixed
+  full-window WebGL canvas at `z-index: -1` behind their text showed only
+  the text.
 * WebGL: adds `EXT_clip_control` (`clipControlEXT`), which three.js uses
   for its reversed depth buffer, and on WebGL 2 `EXT_texture_norm16`
   (16-bit normalized `R16`/`RG16`/`RGB16`/`RGBA16` textures and their

@@ -1936,6 +1936,19 @@ paint_outline(cairo_t *cr, const ns_style *s, double x, double y,
     cairo_restore(cr);
 }
 
+static const ns_box *g_paint_canvas_donor;
+static rgba g_paint_canvas_color;
+
+static gboolean
+box_color_is_on_canvas(const ns_box *b, rgba color)
+{
+    return b && b == g_paint_canvas_donor &&
+           color.r == g_paint_canvas_color.r &&
+           color.g == g_paint_canvas_color.g &&
+           color.b == g_paint_canvas_color.b &&
+           color.a == g_paint_canvas_color.a;
+}
+
 static void
 paint_inline_css_chrome(cairo_t *cr, const ns_inline_attr *r, double x, double y,
                         double w, double h)
@@ -2435,7 +2448,7 @@ paint_block(cairo_t *cr, const ns_box *b)
     rgba bg = rgba_anim(b, NS_CSS_ANIM_TARGET_BG_COLOR,
                         s ? s->values[NS_CSS_BACKGROUND_COLOR] : NULL,
                         0, 0, 0, 0);
-    if (bg.a > 0) {
+    if (bg.a > 0 && !box_color_is_on_canvas(b, bg)) {
         set_source_rgba(cr, bg);
         rounded_rect_path(cr, clip_x, clip_y, clip_w, clip_h, radii);
         cairo_fill(cr);
@@ -12897,6 +12910,19 @@ canvas_background_of(const ns_box *root, rgba *out)
 }
 
 static const ns_box *
+canvas_background_donor(const ns_box *root)
+{
+    rgba unused;
+    const ns_box *html = root ? find_element_box_named(root, "html") : NULL;
+    if (!html || box_solid_background(html, &unused)) return NULL;
+    const ns_css_value *image = html->style
+        ? html->style->values[NS_CSS_BACKGROUND_IMAGE] : NULL;
+    if (image && !keyword_is(image, "none")) return NULL;
+    const ns_box *body = find_element_box_named(root, "body");
+    return box_solid_background(body, &unused) ? body : NULL;
+}
+
+static const ns_box *
 find_box_for_node(const ns_box *b, const ns_node *node)
 {
     if (!b) return NULL;
@@ -12982,6 +13008,8 @@ paint_document(cairo_t *cr, const ns_box *root, const char *highlight_query,
     set_source_rgba(cr, bg);
     cairo_paint(cr);
     cairo_restore(cr);
+    g_paint_canvas_donor = canvas_background_donor(root);
+    g_paint_canvas_color = bg;
     paint_cache_clip(cr);
     if (sel)
         g_paint_sel_runs = ns_selection_ranges(root, sel);
@@ -12993,6 +13021,7 @@ paint_document(cairo_t *cr, const ns_box *root, const char *highlight_query,
     paint_top_layer(cr, root, highlight_query);
     if (dropdowns) paint_open_dropdowns(cr, highlight_query);
     g_clear_pointer(&g_paint_sel_runs, g_hash_table_destroy);
+    g_paint_canvas_donor = NULL;
     g_paint_have_clip = FALSE;
     g_paint_have_viewport = FALSE;
     ns_paint_list_ordinals_end();
