@@ -56,6 +56,17 @@ Changelog:
   reading freed memory. Listing the named properties of an HTMLCollection
   copies each `id` and `name` the same way before asking the prototype
   whether it already has that name.
+* Security: WebGL 2 contexts turn on primitive restart, which WebGL 2
+  always has. Draw validation already skipped the restart index (0xFFFF
+  for 16-bit indices) when checking vertex ranges, but the driver treated
+  it as an ordinary vertex, so a draw could fetch vertices past the end of
+  a buffer on drivers without robust buffer access. Where the driver has
+  no fixed-index restart (macOS), the index is set for each draw instead,
+  and without either the restart index is validated like any other.
+  `enable`, `disable` and `isEnabled` accept only the WebGL capabilities,
+  and `pixelStorei` only the WebGL parameters, so a page can no longer
+  switch restart off or set the desktop-only compressed block parameters
+  that made compressed uploads read past their data.
 
 1.0.55:
 ======

@@ -75,6 +75,7 @@ typedef struct ns_webgl {
     gboolean       dirty;
     gboolean       repaint_queued;
     GLenum         injected_error;
+    GLenum         restart_cap;
     GHashTable    *attrib_masks;
     gboolean       drawing_p3, unpack_p3;
     gboolean       unpack_flip_y;
@@ -436,6 +437,34 @@ wgl_enable_shader_point_size(void)
     while (glGetError() != GL_NO_ERROR) {}
 }
 
+static GLenum
+wgl_try_enable(GLenum cap)
+{
+    while (glGetError() != GL_NO_ERROR) {}
+    glEnable(cap);
+    gboolean on = glGetError() == GL_NO_ERROR && glIsEnabled(cap);
+    while (glGetError() != GL_NO_ERROR) {}
+    return on ? cap : 0;
+}
+
+static void
+wgl_enable_primitive_restart(ns_webgl *g)
+{
+    if (!epoxy_is_desktop_gl() || epoxy_gl_version() >= 43 ||
+        epoxy_has_gl_extension("GL_ARB_ES3_compatibility"))
+        g->restart_cap = wgl_try_enable(GL_PRIMITIVE_RESTART_FIXED_INDEX);
+    if (!g->restart_cap && epoxy_is_desktop_gl() && epoxy_gl_version() >= 31)
+        g->restart_cap = wgl_try_enable(GL_PRIMITIVE_RESTART);
+}
+
+static void
+wgl_set_restart_index(const ns_webgl *g, GLenum type)
+{
+    if (g->restart_cap != GL_PRIMITIVE_RESTART) return;
+    glPrimitiveRestartIndex(type == GL_UNSIGNED_BYTE ? 0xFFu
+                            : type == GL_UNSIGNED_SHORT ? 0xFFFFu : 0xFFFFFFFFu);
+}
+
 static ns_webgl *
 ns_webgl_make(JSContext *ctx, ns_js *js, const ns_node *canvas, int version,
               JSValueConst attrs)
@@ -488,6 +517,7 @@ ns_webgl_make(JSContext *ctx, ns_js *js, const ns_node *canvas, int version,
     glViewport(0, 0, g->w, g->h);
     glClearColor(0, 0, 0, 0);
     wgl_enable_shader_point_size();
+    if (version >= 2) wgl_enable_primitive_restart(g);
     return g;
 }
 
@@ -1228,11 +1258,43 @@ wgl_scissor(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
     return JS_UNDEFINED;
 }
 
+static gboolean
+wgl_pname_among(GLenum pname, const GLenum *allowed, gsize count)
+{
+    for (gsize i = 0; i < count; i++)
+        if (allowed[i] == pname) return TRUE;
+    return FALSE;
+}
+
+static JSValue
+wgl_invalid_enum(ns_webgl *g)
+{
+    g->injected_error = GL_INVALID_ENUM;
+    return JS_NULL;
+}
+
+static gboolean
+wgl_cap_allowed(const ns_webgl *g, GLenum cap)
+{
+    static const GLenum caps[] = {
+        GL_BLEND, GL_CULL_FACE, GL_DEPTH_TEST, GL_DITHER,
+        GL_POLYGON_OFFSET_FILL, GL_SAMPLE_ALPHA_TO_COVERAGE,
+        GL_SAMPLE_COVERAGE, GL_SCISSOR_TEST, GL_STENCIL_TEST,
+    };
+    return wgl_pname_among(cap, caps, G_N_ELEMENTS(caps)) ||
+           (g->version >= 2 && cap == GL_RASTERIZER_DISCARD);
+}
+
 static JSValue
 wgl_enable(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     WGL_GET(0);
-    glEnable((GLenum)argi(ctx, argc, argv, 0));
+    GLenum cap = (GLenum)argi(ctx, argc, argv, 0);
+    if (!wgl_cap_allowed(g, cap)) {
+        wgl_invalid_enum(g);
+        return JS_UNDEFINED;
+    }
+    glEnable(cap);
     return JS_UNDEFINED;
 }
 
@@ -1240,7 +1302,12 @@ static JSValue
 wgl_disable(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     WGL_GET(0);
-    glDisable((GLenum)argi(ctx, argc, argv, 0));
+    GLenum cap = (GLenum)argi(ctx, argc, argv, 0);
+    if (!wgl_cap_allowed(g, cap)) {
+        wgl_invalid_enum(g);
+        return JS_UNDEFINED;
+    }
+    glDisable(cap);
     return JS_UNDEFINED;
 }
 
@@ -1248,7 +1315,12 @@ static JSValue
 wgl_isEnabled(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     WGL_GET(0);
-    return JS_NewBool(ctx, glIsEnabled((GLenum)argi(ctx, argc, argv, 0)));
+    GLenum cap = (GLenum)argi(ctx, argc, argv, 0);
+    if (!wgl_cap_allowed(g, cap)) {
+        wgl_invalid_enum(g);
+        return JS_FALSE;
+    }
+    return JS_NewBool(ctx, glIsEnabled(cap));
 }
 
 static JSValue
@@ -1411,6 +1483,19 @@ wgl_flush(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
     return JS_UNDEFINED;
 }
 
+static gboolean
+wgl_pixel_store_allowed(const ns_webgl *g, GLenum pname)
+{
+    static const GLenum webgl2_only[] = {
+        GL_PACK_ROW_LENGTH, GL_PACK_SKIP_PIXELS, GL_PACK_SKIP_ROWS,
+        GL_UNPACK_ROW_LENGTH, GL_UNPACK_IMAGE_HEIGHT, GL_UNPACK_SKIP_PIXELS,
+        GL_UNPACK_SKIP_ROWS, GL_UNPACK_SKIP_IMAGES,
+    };
+    if (pname == GL_PACK_ALIGNMENT || pname == GL_UNPACK_ALIGNMENT) return TRUE;
+    return g->version >= 2 &&
+           wgl_pname_among(pname, webgl2_only, G_N_ELEMENTS(webgl2_only));
+}
+
 static JSValue
 wgl_pixelStorei(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
@@ -1422,11 +1507,10 @@ wgl_pixelStorei(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *a
     } else if (pname == NS_UNPACK_PREMULTIPLY_ALPHA_WEBGL) {
         g->premultiply = param ? TRUE : FALSE;
     } else if (pname == NS_UNPACK_COLORSPACE_CONVERSION_WEBGL) {
-    } else if (g->version < 2 &&
-               pname != GL_PACK_ALIGNMENT && pname != GL_UNPACK_ALIGNMENT) {
-        glPixelStorei(0, 0);
-    } else {
+    } else if (wgl_pixel_store_allowed(g, (GLenum)pname)) {
         glPixelStorei((GLenum)pname, param);
+    } else {
+        wgl_invalid_enum(g);
     }
     return JS_UNDEFINED;
 }
@@ -1442,21 +1526,6 @@ wgl_getError(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv
         g->injected_error = GL_NO_ERROR;
     }
     return JS_NewInt32(ctx, (int)err);
-}
-
-static gboolean
-wgl_pname_among(GLenum pname, const GLenum *allowed, gsize count)
-{
-    for (gsize i = 0; i < count; i++)
-        if (allowed[i] == pname) return TRUE;
-    return FALSE;
-}
-
-static JSValue
-wgl_invalid_enum(ns_webgl *g)
-{
-    g->injected_error = GL_INVALID_ENUM;
-    return JS_NULL;
 }
 
 static GLint
@@ -1872,7 +1941,7 @@ wgl_multi_draw(JSContext *ctx, JSValueConst gl_obj, int argc, JSValueConst *argv
             uint64_t mx = 0;
             if (!shadow || !ns_wgl_elem_max_index(shadow->data, shadow->len, b[i],
                                                a[i], ns_wgl_index_bytes(type),
-                                               g->version >= 2, &mx)) {
+                                               g->restart_cap != 0, &mx)) {
                 ok = FALSE;
                 break;
             }
@@ -1886,6 +1955,7 @@ wgl_multi_draw(JSContext *ctx, JSValueConst gl_obj, int argc, JSValueConst *argv
     if (ok && last >= 0 && !wgl_attribs_cover(g, last, inst_max)) ok = FALSE;
     if (ok) {
         GLint draw_id = wgl_draw_id_location();
+        if (elements) wgl_set_restart_index(g, type);
         for (int32_t i = 0; i < drawcount; i++) {
             if (draw_id >= 0) glUniform1i(draw_id, i);
             if (elements && instanced)
@@ -3229,7 +3299,7 @@ wgl_draw_elements_ok(ns_webgl *g, GLsizei count, GLenum type, GLintptr offset,
     if (!sh) return FALSE;
     uint64_t mx;
     if (!ns_wgl_elem_max_index(sh->data, sh->len, offset, count,
-                               ns_wgl_index_bytes(type), g->version >= 2, &mx))
+                               ns_wgl_index_bytes(type), g->restart_cap != 0, &mx))
         return FALSE;
     return wgl_attribs_cover(g, (int64_t)mx, instances);
 }
@@ -3258,6 +3328,7 @@ wgl_drawElements(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *
     GLenum type = (GLenum)argi(ctx, argc, argv, 2);
     GLintptr offset = (GLintptr)argi(ctx, argc, argv, 3);
     if (!wgl_draw_elements_ok(g, count, type, offset, 1)) return JS_UNDEFINED;
+    wgl_set_restart_index(g, type);
     glDrawElements(mode, count, type, (const void *)offset);
     wgl_mark_dirty(g);
     return JS_UNDEFINED;
@@ -4246,6 +4317,7 @@ wgl_drawElementsInstanced(JSContext *ctx, JSValueConst this_val, int argc, JSVal
     GLsizei instances = argi(ctx, argc, argv, 4);
     if (instances < 0 || !wgl_draw_elements_ok(g, count, type, offset, instances))
         return JS_UNDEFINED;
+    wgl_set_restart_index(g, type);
     glDrawElementsInstanced(mode, count, type, (const void *)offset, instances);
     wgl_mark_dirty(g);
     return JS_UNDEFINED;
@@ -4821,6 +4893,7 @@ wgl_drawRangeElements(JSContext *ctx, JSValueConst this_val, int argc, JSValueCo
     GLenum type = (GLenum)argi(ctx, argc, argv, 4);
     GLintptr offset = (GLintptr)argi(ctx, argc, argv, 5);
     if (!wgl_draw_elements_ok(g, count, type, offset, 1)) return JS_UNDEFINED;
+    wgl_set_restart_index(g, type);
     glDrawRangeElements(mode, start, end, count, type, (const void *)offset);
     wgl_mark_dirty(g);
     return JS_UNDEFINED;
