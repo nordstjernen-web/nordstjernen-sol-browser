@@ -3555,18 +3555,64 @@ ns_paint_wrap_mode_for_box(const ns_box *box, const ns_style *style)
     return box_wrap(box, style, FALSE, NULL, NULL);
 }
 
+static void
+keep_all_attr_insert(NsPangoAttrList *attrs, gboolean keep_all,
+                     gsize start, gsize end)
+{
+#ifdef NS_USE_WEB_TEXT_LIB
+    NsPangoAttribute *a = ns_pango_attr_allow_breaks_new(
+        keep_all ? NS_PANGO_BREAKS_KEEP_ALL : TRUE);
+    a->start_index = (guint)start;
+    a->end_index = (guint)MIN(end, (gsize)G_MAXUINT);
+    ns_pango_attr_list_insert(attrs, a);
+#else
+    (void)attrs; (void)keep_all; (void)start; (void)end;
+#endif
+}
+
+static gboolean
+style_keeps_all(const ns_style *style)
+{
+    return style && keyword_is(style->values[NS_CSS_WORD_BREAK], "keep-all");
+}
+
+static void
+apply_keep_all_attrs(NsPangoAttrList *attrs, const ns_box *box,
+                     const ns_style *style)
+{
+    if (!attrs) return;
+    gboolean block_keeps = style_keeps_all(style);
+    gboolean any = block_keeps;
+    for (guint i = 0; box && box->attrs && i < box->attrs->len && !any; i++) {
+        const ns_inline_attr *r = &g_array_index(box->attrs, ns_inline_attr, i);
+        any = r->kind == NS_INLINE_ELEMENT && style_keeps_all(r->style);
+    }
+    if (!any) return;
+    if (block_keeps) keep_all_attr_insert(attrs, TRUE, 0, G_MAXUINT);
+    for (guint i = 0; box && box->attrs && i < box->attrs->len; i++) {
+        const ns_inline_attr *r = &g_array_index(box->attrs, ns_inline_attr, i);
+        if (r->kind != NS_INLINE_ELEMENT || !r->style || r->len == 0) continue;
+        gboolean keeps = style_keeps_all(r->style);
+        if (keeps != block_keeps)
+            keep_all_attr_insert(attrs, keeps, r->start, r->start + r->len);
+    }
+}
+
 void
 ns_paint_apply_wrap_attrs(NsPangoAttrList *attrs, const ns_box *box,
                           const ns_style *style)
 {
     box_wrap(box, style, FALSE, attrs, NULL);
+    apply_keep_all_attrs(attrs, box, style);
 }
 
 NsPangoWrapMode
 ns_paint_min_content_wrap(NsPangoAttrList *attrs, const ns_box *box,
                           const ns_style *style, gboolean *ranges_differ)
 {
-    return box_wrap(box, style, TRUE, attrs, ranges_differ);
+    NsPangoWrapMode mode = box_wrap(box, style, TRUE, attrs, ranges_differ);
+    apply_keep_all_attrs(attrs, box, style);
+    return mode;
 }
 
 static gboolean
