@@ -1136,6 +1136,7 @@ ns_css_stylesheet *ns_css_stylesheet_parse_url_cached(const char *url,
                                                       gssize len);
 ns_css_stylesheet *ns_css_stylesheet_parse_import_cached(const char *url,
                                                          const char *layer_name,
+                                                         const char *encoding,
                                                          GBytes *bytes);
 void               ns_css_style_element_cache_begin(void);
 void               ns_css_stylesheet_cache_drop(void);

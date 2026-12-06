@@ -40728,6 +40728,14 @@ sheet_cache_note_used(const char *key)
                          GUINT_TO_POINTER(g_sheet_cache_clock + 1));
 }
 
+static gboolean
+sheet_cache_used_this_pass(const char *key)
+{
+    return g_sheet_cache_used &&
+           GPOINTER_TO_UINT(g_hash_table_lookup(g_sheet_cache_used, key)) ==
+               g_sheet_cache_clock + 1;
+}
+
 static void
 sheet_cache_evict_unused(GHashTable *cache)
 {
@@ -40884,7 +40892,7 @@ ns_css_stylesheet_parse_in_layer(GBytes *bytes, const char *layer_name)
 
 ns_css_stylesheet *
 ns_css_stylesheet_parse_import_cached(const char *url, const char *layer_name,
-                                      GBytes *bytes)
+                                      const char *encoding, GBytes *bytes)
 {
     if (!bytes) return NULL;
     if (!url || !*url) return ns_css_stylesheet_parse_in_layer(bytes, layer_name);
@@ -40892,17 +40900,24 @@ ns_css_stylesheet_parse_import_cached(const char *url, const char *layer_name,
         g_import_sheet_cache =
             g_hash_table_new_full(g_str_hash, g_str_equal,
                                   g_free, ns_import_sheet_cached_free);
-    char *key = g_strdup_printf("%.0fx%.0f|%c%zu:%s|%s",
+    char *key = g_strdup_printf("%.0fx%.0f|%c%zu:%s|%zu:%s|%s",
                                 ns_css_media_viewport_current_w(),
                                 ns_css_media_viewport_current_h(),
                                 layer_name ? 'L' : '-',
                                 layer_name ? strlen(layer_name) : (gsize)0,
-                                layer_name ? layer_name : "", url);
+                                layer_name ? layer_name : "",
+                                encoding ? strlen(encoding) : (gsize)0,
+                                encoding ? encoding : "", url);
+    gboolean in_use = sheet_cache_used_this_pass(key);
     sheet_cache_note_used(key);
     ns_import_sheet_cached *hit = g_hash_table_lookup(g_import_sheet_cache, key);
     if (hit && (hit->bytes == bytes || g_bytes_equal(hit->bytes, bytes))) {
         g_free(key);
         return hit->sheet;
+    }
+    if (hit && in_use) {
+        g_free(key);
+        return ns_css_stylesheet_parse_in_layer(bytes, layer_name);
     }
     ns_css_stylesheet *sh = ns_css_stylesheet_parse_in_layer(bytes, layer_name);
     if (!sh) {

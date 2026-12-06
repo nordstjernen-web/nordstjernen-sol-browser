@@ -38,6 +38,12 @@ Changelog:
   background script are delivered into that realm, and the sender origin
   an extension sees comes from the engine, not from the page's
   `document.URL`.
+* Security: an imported style sheet that is parsed a second time within
+  one style pass no longer frees the copy the pass is still using. Two
+  style sheets with different encodings that `@import` the same URL did
+  this and crashed the renderer on freed memory. The import cache is
+  keyed by encoding as well, and never replaces an entry already handed
+  out in the current pass.
 
 1.0.55:
 ======

@@ -939,7 +939,7 @@ append_stylesheet_expanded(GPtrArray *out, ns_css_stylesheet *sh,
                                                sh->encoding, &enc);
                 ns_css_stylesheet *child =
                     ns_css_stylesheet_parse_import_cached(abs, im->layer_name,
-                                                          bytes);
+                                                          enc, bytes);
                 if (child) {
                     child->encoding = enc;
                     append_stylesheet_expanded(out, child, abs, top_url, csp_url,
