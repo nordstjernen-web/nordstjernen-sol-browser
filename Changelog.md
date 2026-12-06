@@ -3,6 +3,39 @@ Changelog:
 
 1.0.55:
 ======
+* Events: trusted input events carry what real input carries, so
+  sign-in forms that score how a person used the page (x.com's login and
+  signup flows among them) see a mouse and a keyboard, not a script.
+  Mouse, keyboard and focus events caused by the user now have
+  `sourceCapabilities`, an `InputDeviceCapabilities` (a new interface,
+  with `firesTouchEvents`), and keyboard and focus events have `view`;
+  `which` follows the button for mouse events and is 0 for pointer
+  events. `PointerEvent.getCoalescedEvents()` returns the move a
+  `pointermove` coalesces, and the constructor takes `coalescedEvents`
+  and `predictedEvents`. `pointerrawupdate` fires on secure pages that
+  listen for it, and the hover boundary events fire in the order the
+  Pointer Events specification gives: all pointer events, then the
+  compatibility mouse events. Focus moved with Tab or a click reports its
+  input device; `element.focus()` reports none.
+* JavaScript: `Error.prototype.stack` has the V8 format pages parse: a
+  `Name: message` header taken when the error is made, then
+  `    at fn (file:line:col)` frames, `    at file:line:col` for anonymous
+  code. `Error.captureStackTrace()` builds the same string. Reading a
+  property of `null` or `undefined` throws `Cannot read properties of
+  null (reading 'x')`, and assigning one `Cannot set properties of …`.
+  Console messages and `window.onerror` no longer repeat the header, and
+  `onerror` receives the line and column of the throwing frame instead
+  of 0.
+* DOM: `location.ancestorOrigins` lists the origins of the documents
+  that embed a frame, nearest first, as a `DOMStringList`; it is empty
+  for a top-level page. Embedded sign-in widgets check it to see who
+  hosts them. `Object.keys(location)` lists the members in the order
+  browsers use.
+* DOM: `document.onreadystatechange`, `onvisibilitychange`,
+  `onpointerlockchange` and `onpointerlockerror`, and
+  `window.onpagereveal`, `onpageswap`, `ondevicemotion` and
+  `ondeviceorientation` exist as event handler attributes, so feature
+  checks of the form `'onvisibilitychange' in document` succeed.
 * DOM: a `NodeIterator` steps back when its current node is moved away
   with `replaceChildren()`, `insertAdjacentElement()` or
   `document.adoptNode()`, as it already did for `appendChild()`,

@@ -3987,6 +3987,28 @@ browser_hover_dispatch(ns_browser *b, const ns_node *target, int x, int y,
                            NULL);
 }
 
+static void
+browser_hover_boundaries(ns_browser *b, const ns_node *prev,
+                         const ns_node *node, int x, int y, int mods)
+{
+    static const struct {
+        gboolean leaving;
+        const char *type;
+    } order[] = {
+        { TRUE,  "pointerout" },  { TRUE,  "pointerleave" },
+        { FALSE, "pointerover" }, { FALSE, "pointerenter" },
+        { TRUE,  "mouseout" },    { TRUE,  "mouseleave" },
+        { FALSE, "mouseover" },   { FALSE, "mouseenter" },
+    };
+    for (gsize i = 0; i < G_N_ELEMENTS(order); i++) {
+        const ns_node *target = order[i].leaving ? prev : node;
+        const ns_node *related = order[i].leaving ? node : prev;
+        if (b->js && target)
+            browser_mouse_dispatch(b, target, order[i].type, x, y, 0, -1,
+                                   mods, related, NULL);
+    }
+}
+
 int
 ns_browser_hover(ns_browser *browser, int x, int y)
 {
@@ -4052,16 +4074,11 @@ ns_browser_hover_full(ns_browser *browser, int x, int y, int mods,
     gboolean dirty = FALSE;
     if (browser->js) {
         gboolean was_dirty = browser->dirty;
-        if (changed) {
-            browser_hover_dispatch(browser, prev, x, y, "pointerout",
-                                   "mouseout", node, mods);
-            browser_hover_dispatch(browser, prev, x, y, "pointerleave",
-                                   "mouseleave", node, mods);
-            browser_hover_dispatch(browser, node, x, y, "pointerover",
-                                   "mouseover", prev, mods);
-            browser_hover_dispatch(browser, node, x, y, "pointerenter",
-                                   "mouseenter", prev, mods);
-        }
+        if (node && ns_js_wants_pointer_rawupdate(browser->js, node))
+            browser_mouse_dispatch(browser, node, "pointerrawupdate", x, y, 0,
+                                   -1, mods, NULL, NULL);
+        if (changed)
+            browser_hover_boundaries(browser, prev, node, x, y, mods);
         browser_hover_dispatch(browser, node, x, y, "pointermove",
                                "mousemove", NULL, mods);
         if (ns_js_consume_mutated(browser->js)) dirty = TRUE;
@@ -5896,7 +5913,7 @@ ns_browser_key_full(ns_browser *browser, int kind, const char *key,
             const ns_node *next =
                 ns_js_sequential_focus_target(browser->js, backward);
             if (next) {
-                ns_js_set_focus(browser->js, (ns_node *)next);
+                ns_js_set_focus_from_input(browser->js, (ns_node *)next);
                 const char *val = ns_node_editable_value(next);
                 browser->caret_byte = val ? strlen(val) : 0;
                 browser->sel_anchor_byte = browser->caret_byte;
