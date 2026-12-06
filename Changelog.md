@@ -3,6 +3,9 @@ Changelog:
 
 1.0.56-dev:
 ======
+* Security: an MPEG-1 audio frame with a bitrate field of 0 (free format)
+  is rejected instead of indexing the bitrate and quantiser tables at -1,
+  in the renderer and in the audio helper.
 * Security: a CSS `attr()` value can no longer become a resource URL by
   spelling the function in capitals (`URL(...)`) or as `image(...)`; the
   check matched only lower-case `url(`, `src(` and `image-set(`. A value
