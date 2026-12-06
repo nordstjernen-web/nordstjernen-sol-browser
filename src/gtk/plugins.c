@@ -2,7 +2,10 @@
 
 #include "plugins.h"
 
+#include <fcntl.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <glib/gstdio.h>
 
@@ -12,10 +15,17 @@
 #define PLUGIN_DISABLED_SUFFIX ".disabled"
 #define PLUGIN_NAME_MAX 120
 #define PLUGIN_SESSION_ENV "NS_EXT_SESSION"
+#define PLUGIN_PACKAGE_MAX (256 * 1024 * 1024)
+
+#ifndef O_BINARY
+#define O_BINARY 0
+#endif
 
 typedef struct {
     char *op;
     char *name;
+    char *copy;
+    char *digest;
 } PluginRequest;
 
 static char *
@@ -32,6 +42,13 @@ plugins_staging_dir(void)
                             "plugin-staging", NULL);
 }
 
+static char *
+plugins_pending_dir(void)
+{
+    g_autofree char *root = plugins_root();
+    return g_build_filename(root, ".pending", NULL);
+}
+
 static void plugin_remove_tree(const char *path);
 
 static void
@@ -42,6 +59,8 @@ plugins_begin_session(void)
     g_autofree char *sessions = g_build_filename(
         g_get_user_cache_dir(), NS_APP_DIR_NAME, "ext-session", NULL);
     plugin_remove_tree(sessions);
+    g_autofree char *pending = plugins_pending_dir();
+    plugin_remove_tree(pending);
     g_autofree char *id = g_strdup_printf(
         "%08x%08x", g_random_int(), g_random_int());
     g_setenv(PLUGIN_SESSION_ENV, id, TRUE);
@@ -94,8 +113,11 @@ plugin_is_package_name(const char *name)
 static void
 plugin_request_free(PluginRequest *r)
 {
+    if (r->copy) g_unlink(r->copy);
     g_free(r->op);
     g_free(r->name);
+    g_free(r->copy);
+    g_free(r->digest);
     g_free(r);
 }
 
@@ -161,14 +183,79 @@ plugin_install_file(GFile *source, const char *name, gboolean move)
     return ok;
 }
 
-static void
-plugin_install_staged(const char *name)
+static int
+plugin_open_staged(const char *name)
 {
     g_autofree char *dir = plugins_staging_dir();
+#ifdef G_OS_UNIX
+    int dfd = open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (dfd < 0) return -1;
+    int fd = openat(dfd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    close(dfd);
+    return fd;
+#else
     g_autofree char *path = g_build_filename(dir, name, NULL);
-    GFile *source = g_file_new_for_path(path);
-    plugin_install_file(source, name, TRUE);
-    g_object_unref(source);
+    return g_open(path, O_RDONLY | O_BINARY, 0);
+#endif
+}
+
+static gboolean
+plugin_copy_fd(int in, int out, GChecksum *sum)
+{
+    guint8 buf[65536];
+    gsize total = 0;
+    for (;;) {
+        gssize n = read(in, buf, sizeof buf);
+        if (n == 0) return TRUE;
+        if (n < 0) return FALSE;
+        total += (gsize)n;
+        if (total > PLUGIN_PACKAGE_MAX) return FALSE;
+        for (gssize off = 0; off < n;) {
+            gssize w = write(out, buf + off, (size_t)(n - off));
+            if (w <= 0) return FALSE;
+            off += w;
+        }
+        g_checksum_update(sum, buf, n);
+    }
+}
+
+static gboolean
+plugin_take_staged(PluginRequest *r)
+{
+    int in = plugin_open_staged(r->name);
+    if (in < 0) return FALSE;
+    struct stat st;
+    if (fstat(in, &st) != 0 || !S_ISREG(st.st_mode)) {
+        close(in);
+        return FALSE;
+    }
+    g_autofree char *pending = plugins_pending_dir();
+    if (g_mkdir_with_parents(pending, 0700) != 0) {
+        close(in);
+        return FALSE;
+    }
+    g_autofree char *leaf = g_strdup_printf("%08x%08x", g_random_int(),
+                                            g_random_int());
+    char *copy = g_build_filename(pending, leaf, NULL);
+    int out = g_open(copy, O_WRONLY | O_CREAT | O_EXCL | O_BINARY, 0600);
+    if (out < 0) {
+        close(in);
+        g_free(copy);
+        return FALSE;
+    }
+    GChecksum *sum = g_checksum_new(G_CHECKSUM_SHA256);
+    gboolean ok = plugin_copy_fd(in, out, sum);
+    close(in);
+    if (close(out) != 0) ok = FALSE;
+    if (ok) {
+        r->copy = copy;
+        r->digest = g_strdup(g_checksum_get_string(sum));
+    } else {
+        g_unlink(copy);
+        g_free(copy);
+    }
+    g_checksum_free(sum);
+    return ok;
 }
 
 static void
@@ -180,6 +267,15 @@ plugin_discard_staged(const char *name)
 }
 
 static void
+plugin_install_copy(PluginRequest *r)
+{
+    GFile *source = g_file_new_for_path(r->copy);
+    if (plugin_install_file(source, r->name, TRUE))
+        g_clear_pointer(&r->copy, g_free);
+    g_object_unref(source);
+}
+
+static void
 on_plugin_confirmed(GObject *src, GAsyncResult *res, gpointer data)
 {
     PluginRequest *r = data;
@@ -188,9 +284,7 @@ on_plugin_confirmed(GObject *src, GAsyncResult *res, gpointer data)
     if (g_str_equal(r->op, "remove")) {
         if (yes) plugin_remove(r->name);
     } else if (yes) {
-        plugin_install_staged(r->name);
-    } else {
-        plugin_discard_staged(r->name);
+        plugin_install_copy(r);
     }
     plugin_request_free(r);
 }
@@ -208,7 +302,7 @@ plugin_confirm(GtkWindow *parent, PluginRequest *r)
             ? ns_i18n("Its files are deleted from this computer.")
             : ns_i18n("A plug-in can read and change the pages you visit. "
                       "It becomes active in newly opened tabs."),
-        NULL);
+        r->digest ? "\n\nSHA-256: " : NULL, r->digest, NULL);
     gtk_alert_dialog_set_detail(dialog, detail);
     const char *buttons[] = {
         ns_i18n("Cancel"),
@@ -276,6 +370,14 @@ ns_plugins_handle_request(GtkWindow *parent, const char *request)
         PluginRequest *r = g_new0(PluginRequest, 1);
         r->op = g_strdup(op);
         r->name = g_strdup(name);
+        if (g_str_equal(op, "staged")) {
+            gboolean taken = plugin_take_staged(r);
+            plugin_discard_staged(name);
+            if (!taken) {
+                plugin_request_free(r);
+                return;
+            }
+        }
         plugin_confirm(parent, r);
     }
 }

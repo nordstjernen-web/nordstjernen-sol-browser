@@ -152,6 +152,13 @@ Changelog:
   symbolic link it finds instead of following it. When WebGL and WebGPU
   are both off, the spell checker is loaded before the system call
   filter, which then forbids loading code.
+* Security: installing a plug-in that a page offered no longer reads the
+  package from the renderer's staging directory after the confirmation
+  dialog. The renderer could write that directory, so it could swap the
+  file or point it elsewhere while the dialog was open. The browser now
+  copies the package, without following a symbolic link, into a
+  directory of its own before asking, shows the copy's SHA-256 in the
+  dialog, and installs exactly that copy.
 
 1.0.55:
 ======
