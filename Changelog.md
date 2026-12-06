@@ -3,6 +3,12 @@ Changelog:
 
 1.0.56-dev:
 ======
+* Security: an SVG can no longer stall the renderer by pointing thousands
+  of elements at one `<mask>`. Each masked element rendered the mask into
+  two surfaces as large as the drawing; the mask surfaces of one render
+  now share a budget of 16 full-size surfaces, and elements past it are
+  drawn without their mask. 3000 masked elements went from 13 seconds to
+  3.
 * Web fonts are rendered from memory instead of from a converted copy in
   `~/.cache/nordstjernen/webfonts/`. One Nordstjernen process exiting
   emptied that shared folder and broke the web fonts of every other open

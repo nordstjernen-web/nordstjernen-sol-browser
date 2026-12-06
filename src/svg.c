@@ -25,6 +25,7 @@ enum {
     NS_SVG_MAX_INPUT_BYTES  = 8 * 1024 * 1024,
     NS_SVG_MAX_DIM_PX       = 16384,
     NS_SVG_MAX_PIXELS       = 4096 * 4096,
+    NS_SVG_MAX_MASK_PIXELS  = 16 * 4096 * 4096,
     NS_SVG_DEFAULT_DIM_PX   = 512,
     NS_SVG_DEFAULT_OBJECT_W = 300,
     NS_SVG_DEFAULT_OBJECT_H = 150,
@@ -110,6 +111,7 @@ typedef struct {
     int            n_patterns;
     GPtrArray     *tiles;
     gsize          tile_bytes;
+    guint64        mask_pixels;
 } svg_ctx;
 
 typedef struct {
@@ -2147,6 +2149,9 @@ svg_mask_surface(svg_ctx *ctx, const ns_node *n, const svg_state *st)
     int w = (int)ceil(MAX(cx1, cx2) + ox);
     int h = (int)ceil(MAX(cy1, cy2) + oy);
     if (w <= 0 || h <= 0 || (double)w * h > (double)NS_SVG_MAX_PIXELS) return NULL;
+    if (ctx->mask_pixels + (guint64)w * (guint64)h > NS_SVG_MAX_MASK_PIXELS)
+        return NULL;
+    ctx->mask_pixels += (guint64)w * (guint64)h;
 
     cairo_surface_t *rgb = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
     if (cairo_surface_status(rgb) != CAIRO_STATUS_SUCCESS) {
