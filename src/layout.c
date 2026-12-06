@@ -23935,6 +23935,26 @@ sticky_scroll_range_y(const ns_box *container)
         ? container->scroll_max_y : 0;
 }
 
+static gboolean
+box_is_table_part(const ns_box *b)
+{
+    if (b->kind == NS_BOX_TABLE_ROW || b->kind == NS_BOX_TABLE_CELL)
+        return TRUE;
+    return b->dom && (ns_node_is_tag(b->dom, NS_TAG_THEAD) ||
+                      ns_node_is_tag(b->dom, NS_TAG_TBODY) ||
+                      ns_node_is_tag(b->dom, NS_TAG_TFOOT));
+}
+
+static const ns_box *
+sticky_containing_box(const ns_box *b)
+{
+    const ns_box *p = b->parent;
+    if (!box_is_table_part(b)) return p;
+    while (p && p->parent && box_is_table_part(p))
+        p = p->parent;
+    return p;
+}
+
 static void
 ns_box_sticky_offset_in(const ns_box *b, double sp_x0, double sp_y0,
                         double sp_x1, double sp_y1,
@@ -23954,7 +23974,7 @@ ns_box_sticky_offset_in(const ns_box *b, double sp_x0, double sp_y0,
                    b->content_width +
                    b->padding.right + b->border.right + b->margin.right;
     double cb_top, cb_bot, cb_left, cb_right;
-    const ns_box *p = b->parent;
+    const ns_box *p = sticky_containing_box(b);
     if (p) {
         cb_left = p->x + p->margin.left + p->border.left + p->padding.left;
         cb_top  = p->y + p->margin.top  + p->border.top  + p->padding.top;
@@ -24100,7 +24120,7 @@ gboolean
 ns_box_sticky_y_model(const ns_box *b, double viewport_h, ns_sticky_y *out)
 {
     memset(out, 0, sizeof *out);
-    const ns_box *p = b ? b->parent : NULL;
+    const ns_box *p = b ? sticky_containing_box(b) : NULL;
     if (!p || !b->style ||
         !keyword_is(b->style->values[NS_CSS_POSITION], "sticky"))
         return FALSE;

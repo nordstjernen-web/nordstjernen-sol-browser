@@ -17,6 +17,12 @@ Changelog:
   Pointer Events specification gives: all pointer events, then the
   compatibility mouse events. Focus moved with Tab or a click reports its
   input device; `element.focus()` reports none.
+* Tables: a header or data cell with `position: sticky` sticks for the
+  whole height of its table, as in Chrome. It was held inside its own
+  row, which is exactly as tall as the cell, so `th { position: sticky;
+  top: 0 }`, the usual way to keep a table's header in view, never moved
+  and scrolled away with the rows. A sticky row also sticks within its
+  table.
 * JavaScript: `Error.prototype.stack` has the V8 format pages parse: a
   `Name: message` header taken when the error is made, then
   `    at fn (file:line:col)` frames, `    at file:line:col` for anonymous
