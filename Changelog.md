@@ -3,6 +3,14 @@ Changelog:
 
 1.0.55-dev:
 ======
+* WebGL: adds `EXT_clip_control` (`clipControlEXT`), which three.js uses
+  for its reversed depth buffer, and on WebGL 2 `EXT_texture_norm16`
+  (16-bit normalized `R16`/`RG16`/`RGB16`/`RGBA16` textures and their
+  signed forms). Both are offered only when the driver has them.
+* WebGL: a shader with a quoted message on an `#error` line compiles when
+  the line sits in a skipped `#if` block. The source check rejected the
+  quote character wherever it stood outside a comment, so the 3D Tiles
+  renderer's cascaded-shadow shader never linked.
 * XMLHttpRequest: a `<script>` inserted from the `load` or
   `readystatechange` handler of a synchronous request runs. While the
   engine waited for a synchronous request it skipped every inserted
