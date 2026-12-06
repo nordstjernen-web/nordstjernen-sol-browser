@@ -2752,7 +2752,7 @@ ns_net_response_budget(void)
 }
 
 struct ns_net_stream {
-    grefcount       refs;
+    gatomicrefcount refs;
     gint            closed;
     ns_net_chunk_fn fn;
     gpointer        user_data;
@@ -2763,14 +2763,14 @@ struct ns_net_stream {
 static struct ns_net_stream *
 ns_net_stream_ref(struct ns_net_stream *s)
 {
-    if (s) g_ref_count_inc(&s->refs);
+    if (s) g_atomic_ref_count_inc(&s->refs);
     return s;
 }
 
 static void
 ns_net_stream_unref(struct ns_net_stream *s)
 {
-    if (!s || !g_ref_count_dec(&s->refs)) return;
+    if (!s || !g_atomic_ref_count_dec(&s->refs)) return;
     g_main_context_unref(s->main_ctx);
     g_free(s);
 }
@@ -9143,7 +9143,7 @@ ns_net_request_async_streaming_full(const char         *url,
 
     if (on_chunk) {
         ctx->stream = g_new0(struct ns_net_stream, 1);
-        g_ref_count_init(&ctx->stream->refs);
+        g_atomic_ref_count_init(&ctx->stream->refs);
         ctx->stream->fn = on_chunk;
         ctx->stream->user_data = chunk_data;
         ctx->stream->main_ctx = g_main_context_ref_thread_default();

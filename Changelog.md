@@ -3,6 +3,13 @@ Changelog:
 
 1.0.55-dev:
 ======
+* Networking: fix an intermittent crash while a page loads. The
+  reference count of a streamed response (document load, `fetch()` body,
+  XHR progress, download) was not atomic, but the network thread takes a
+  reference for every chunk while the page's thread drops them. Two
+  updates could collide, the stream was freed early, and a queued chunk
+  then called through freed memory. Seen as a heap-corruption exit on
+  about one chess.com load in fifteen.
 * Selectors: a type selector matches a prefixed element in an XML
   document by its local name, so `querySelectorAll("colorgroup")` finds
   `<m:colorgroup>`. The engine compared the selector with the whole
