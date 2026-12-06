@@ -3,6 +3,13 @@ Changelog:
 
 1.0.56-dev:
 ======
+* Security: a page loaded after clicking through an untrusted
+  certificate no longer leaves anything behind for later visits: its
+  `Alt-Svc`, `Strict-Transport-Security` and `Use-As-Dictionary`
+  answers were stored, so whoever held the bad certificate could steer
+  later genuine connections or plant a tracking identifier. Compression
+  dictionaries are also stored only from responses the requesting page
+  may read: same-origin, or passing CORS.
 * Security: the browser window enters fullscreen, locks the pointer or
   writes the clipboard for a page only within five seconds of a click or
   key press in that tab, and never for fullscreen or pointer lock when

@@ -6558,6 +6558,8 @@ ns_hop_transport(const ns_hop_req *req, ns_write_ctx *wctx,
             curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
             curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
             curl_easy_setopt(curl, CURLOPT_COOKIE, NULL);
+            curl_easy_setopt(curl, CURLOPT_ALTSVC_CTRL, 0L);
+            curl_easy_setopt(curl, CURLOPT_HSTS_CTRL, 0L);
             hctx->cookie_partition = NULL;
             rc = ns_net_multi_perform(curl, cancellable);
             if (rc == CURLE_OK)
@@ -6636,7 +6638,8 @@ ns_hop_transport(const ns_hop_req *req, ns_write_ctx *wctx,
             g_strdup(errbuf[0] ? errbuf : curl_easy_strerror(rc));
 
     curl_easy_cleanup(curl);
-    ns_hsts_transfer_end(&hsts, req->hsts_store && rc == CURLE_OK);
+    ns_hsts_transfer_end(&hsts, req->hsts_store && rc == CURLE_OK &&
+                                !out->tls_warning);
     return TRUE;
 }
 
@@ -7079,6 +7082,25 @@ ns_net_dictionary_request_eligible(const char *url, const char *top_url,
            ns_fetch_wants_cors(extra_headers);
 }
 
+static gboolean
+ns_net_dictionary_readable(const char *top_url, const char *url,
+                           const char *header_block,
+                           GPtrArray *extra_headers)
+{
+    if (!top_url || !*top_url || ns_url_same_origin(top_url, url))
+        return TRUE;
+    if (!ns_fetch_wants_cors(extra_headers)) return FALSE;
+    g_autofree char *acao =
+        ns_net_raw_header_values(header_block, "Access-Control-Allow-Origin");
+    if (!acao) return FALSE;
+    g_strstrip(acao);
+    if (strcmp(acao, "*") == 0) return TRUE;
+    if (ns_fetch_origin_is_opaque(extra_headers))
+        return strcmp(acao, "null") == 0;
+    g_autofree char *origin = ns_url_origin_from(top_url);
+    return origin && strcmp(acao, origin) == 0;
+}
+
 static void
 ns_net_dictionary_offer(const char *partition, const char *url,
                         const char *header_block,
@@ -7361,7 +7383,12 @@ ns_fetch_sync_hop(const char *url, const char *top_url, const char *method,
                 if (cached->body &&
                     ns_net_dictionary_request_eligible(url, top_url,
                                                        is_navigation,
-                                                       extra_headers))
+                                                       extra_headers) &&
+                    ns_net_dictionary_readable(top_url,
+                                               cached->final_url
+                                                   ? cached->final_url : url,
+                                               cached->policy_headers,
+                                               extra_headers))
                     ns_net_dictionary_offer(cache_partition,
                                             cached->final_url
                                                 ? cached->final_url : url,
@@ -7809,7 +7836,10 @@ ns_fetch_sync_hop(const char *url, const char *top_url, const char *method,
         }
     }
     if (transport_ok && dictionary_eligible && resp->status == 200 &&
-        !resp->error && resp->body && header_ctx.raw)
+        !resp->error && !resp->tls_warning && resp->body && header_ctx.raw &&
+        ns_net_dictionary_readable(top_url,
+                                   resp->final_url ? resp->final_url : url,
+                                   header_ctx.raw->str, extra_headers))
         ns_net_dictionary_offer(cache_partition,
                                 resp->final_url ? resp->final_url : url,
                                 header_ctx.raw->str, resp->body->data,
