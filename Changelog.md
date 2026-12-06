@@ -3,6 +3,9 @@ Changelog:
 
 1.0.56-dev:
 ======
+* Settings: GronnFalk, an open-source Norwegian metasearch engine, is a
+  preset in the **Search engine** drop-down, after Wikipedia. Google stays
+  the default.
 
 1.0.55:
 ======
