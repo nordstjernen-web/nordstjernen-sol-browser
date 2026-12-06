@@ -43286,13 +43286,23 @@ ns_find_first_by_class(const ns_node *n, const char *cls, int depth)
     return NULL;
 }
 
+static gboolean
+ns_node_matches_type_selector(const ns_node *n, const char *tag)
+{
+    if (!n || n->kind != NS_NODE_ELEMENT || !n->name) return FALSE;
+    if (g_ascii_strcasecmp(n->name, tag) == 0) return TRUE;
+    if (!(n->flags & (NS_NODE_SVG_NS | NS_NODE_FOREIGN_NS | NS_NODE_KEEP_CASE)))
+        return FALSE;
+    const char *colon = strchr(n->name, ':');
+    return colon && g_ascii_strcasecmp(colon + 1, tag) == 0;
+}
+
 static void
 ns_collect_by_tag_walk(const ns_node *n, const char *tag, JSContext *ctx,
                        JSValue arr, uint32_t *i, int depth)
 {
     if (!n || depth >= 512 || ns_dom_hidden_child(n)) return;
-    if (n->kind == NS_NODE_ELEMENT && n->name &&
-        g_ascii_strcasecmp(n->name, tag) == 0)
+    if (ns_node_matches_type_selector(n, tag))
         JS_SetPropertyUint32(ctx, arr, (*i)++, ns_make_element(ctx, n));
     for (const ns_node *c = n->first_child; c; c = c->next_sibling)
         ns_collect_by_tag_walk(c, tag, ctx, arr, i, depth + 1);
@@ -43302,8 +43312,7 @@ static const ns_node *
 ns_find_first_by_tag(const ns_node *n, const char *tag, int depth)
 {
     if (!n || depth >= 512 || ns_dom_hidden_child(n)) return NULL;
-    if (n->kind == NS_NODE_ELEMENT && n->name &&
-        g_ascii_strcasecmp(n->name, tag) == 0) return n;
+    if (ns_node_matches_type_selector(n, tag)) return n;
     for (const ns_node *c = n->first_child; c; c = c->next_sibling) {
         const ns_node *m = ns_find_first_by_tag(c, tag, depth + 1);
         if (m) return m;
@@ -43949,7 +43958,7 @@ ns_element_matches(JSContext *ctx, JSValueConst this_val,
         return m ? JS_TRUE : JS_FALSE;
     }
     if (ns_is_simple_tag_selector(sel)) {
-        gboolean m = el->name && g_ascii_strcasecmp(el->name, sel) == 0;
+        gboolean m = ns_node_matches_type_selector(el, sel);
         JS_FreeCString(ctx, sel);
         return m ? JS_TRUE : JS_FALSE;
     }
@@ -43999,7 +44008,7 @@ ns_element_closest(JSContext *ctx, JSValueConst this_val,
         int depth = 0;
         for (const ns_node *cur = el; cur && cur->kind == NS_NODE_ELEMENT &&
              !ns_node_is_shadow_root(cur) && depth++ < NS_DOM_MAX_DEPTH; cur = cur->parent) {
-            if (cur->name && g_ascii_strcasecmp(cur->name, sel) == 0) {
+            if (ns_node_matches_type_selector(cur, sel)) {
                 JS_FreeCString(ctx, sel);
                 return ns_make_element(ctx, cur);
             }

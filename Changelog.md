@@ -3,6 +3,11 @@ Changelog:
 
 1.0.55-dev:
 ======
+* Selectors: a type selector matches a prefixed element in an XML
+  document by its local name, so `querySelectorAll("colorgroup")` finds
+  `<m:colorgroup>`. The engine compared the selector with the whole
+  qualified name. three.js's 3MF loader reads its material and colour
+  resources this way and reported `Unsupported resource type`.
 * Painting: a box with a negative `z-index` shows through `<body>` when
   the body's background colour is the one the page canvas takes. The
   colour was painted on the canvas and then again in the body's own box,
