@@ -3,6 +3,13 @@ Changelog:
 
 1.0.55-dev:
 ======
+* XMLHttpRequest: a `<script>` inserted from the `load` or
+  `readystatechange` handler of a synchronous request runs. While the
+  engine waited for a synchronous request it skipped every inserted
+  script, including the ones the request's own handlers add, and jQuery
+  evaluates `$.ajax({dataType: "script", async: false})` exactly that
+  way. Freeciv-web loads its tileset tables like this, and without them
+  drew no terrain.
 * Canvas: `getImageData`, `createImageData` and `measureText` no longer
   throw `InternalError: stack overflow` on a page that makes many
   canvases. The engine wraps those methods so their results carry the

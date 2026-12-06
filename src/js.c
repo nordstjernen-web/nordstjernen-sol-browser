@@ -23790,7 +23790,7 @@ ns_target_removeEventListener(JSContext *ctx, JSValueConst this_val,
 }
 
 static void
-ns_xhr_deliver(ns_xhr_state *st, ns_response *resp, GError *err)
+ns_xhr_deliver_events(ns_xhr_state *st, ns_response *resp, GError *err)
 {
     if (!st->ctx) {
         ns_response_free(resp);
@@ -24097,6 +24097,16 @@ ns_xhr_on_chunk(gpointer user_data, const char *hop_url, long status,
     ns_drain_mutations(st->js);
     ns_js_budget_pop(st->js, &bg);
     st->in_chunk = FALSE;
+}
+
+static void
+ns_xhr_deliver(ns_xhr_state *st, ns_response *resp, GError *err)
+{
+    ns_js *js = st->js;
+    gboolean sync_caller_waits = js && st->sync && js->in_pump;
+    if (sync_caller_waits) js->in_pump = FALSE;
+    ns_xhr_deliver_events(st, resp, err);
+    if (sync_caller_waits) js->in_pump = TRUE;
 }
 
 static gboolean
