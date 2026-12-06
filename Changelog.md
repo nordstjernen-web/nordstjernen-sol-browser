@@ -1,7 +1,7 @@
 Changelog:
 ==Significant changes in each release:
 
-1.0.55-dev:
+1.0.55:
 ======
 * Forms: a text field that reformats itself while you type keeps the
   caret in the right place. A page that rewrites `input.value` in its

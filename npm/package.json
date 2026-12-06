@@ -1,6 +1,6 @@
 {
   "name": "nordstjernen-browser",
-  "version": "1.0.54",
+  "version": "1.0.55",
   "description": "Nordstjernen Web Browser: a minimal, secure web browser written in C with GTK 4",
   "keywords": [
     "browser",
