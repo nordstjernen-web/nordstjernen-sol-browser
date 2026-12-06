@@ -44,6 +44,11 @@ Changelog:
   this and crashed the renderer on freed memory. The import cache is
   keyed by encoding as well, and never replaces an entry already handed
   out in the current pass.
+* Security: an SVG animation value containing the control character the
+  interpolator uses internally to mark a number no longer makes it read
+  past its list of numbers. A page could read renderer heap memory back
+  through the animated value. Such values are not interpolated, and
+  formatting stops at the count of parsed numbers.
 
 1.0.55:
 ======
