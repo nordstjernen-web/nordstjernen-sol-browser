@@ -3,6 +3,9 @@ Changelog:
 
 1.0.56-dev:
 ======
+* Extensions: a second extension declaring an id that is already loaded
+  is skipped with a warning. Both got the same origin and storage
+  directory, so one could read the other's stored data and pages.
 * Security: two frames of the same origin under different top-level sites
   no longer share one in-flight request or preloaded response. Cookies
   are partitioned by the top-level site, but the request key was not, so
