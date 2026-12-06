@@ -4237,15 +4237,37 @@ svg_document_element(ns_node *doc, const ns_node *root)
     return el;
 }
 
+static gboolean
+svg_image_scales_without_viewbox(const ns_node *root, double width,
+                                 double height, ns_svg_size *size)
+{
+    if (!root || svg_attr(root, "viewBox")) return FALSE;
+    ns_svg_intrinsic_size(root, size);
+    return size->has_width && size->has_height &&
+           size->width > 0 && size->height > 0 &&
+           (fabs(size->width - width) > 0.001 ||
+            fabs(size->height - height) > 0.001);
+}
+
 static void
 svg_render_document(cairo_t *cr, ns_node *doc, const ns_node *root,
                     double width, double height)
 {
     root = svg_document_element(doc, root);
+    ns_svg_size size;
+    gboolean scaled = svg_image_scales_without_viewbox(root, width, height,
+                                                       &size);
+    if (scaled) {
+        cairo_save(cr);
+        cairo_scale(cr, width / size.width, height / size.height);
+        width = size.width;
+        height = size.height;
+    }
     svg_sheets sheets;
     svg_sheets_build(&sheets, root, width, height);
     svg_render_root(cr, root, width, height, sheets.styles, NULL, TRUE, NULL);
     svg_sheets_free(&sheets);
+    if (scaled) cairo_restore(cr);
 }
 
 struct ns_svg_doc {
