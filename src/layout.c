@@ -11345,6 +11345,16 @@ img_has_source(const ns_node *img)
 
 static double image_ratio_only(const ns_box *box);
 
+#define NS_BROKEN_IMAGE_ICON_SIZE 16.0
+
+static gboolean
+img_shows_broken_icon(const ns_box *box, const ns_image *img)
+{
+    return box->kind == NS_BOX_IMAGE && img && img->failed &&
+           ns_node_is_tag(box->dom, NS_TAG_IMG) &&
+           !ns_element_get_attr(box->dom, "alt");
+}
+
 static void
 layout_image(ns_box *box, double parent_content_width)
 {
@@ -11469,6 +11479,8 @@ layout_image(ns_box *box, double parent_content_width)
         } else if (nat_w > 0 && nat_h > 0) {
             w = nat_w;
             h = ratio_overrides && !ratio_with_auto ? w / intrinsic_ratio : nat_h;
+        } else if (img_shows_broken_icon(box, img)) {
+            w = h = NS_BROKEN_IMAGE_ICON_SIZE;
         } else { w = 0; h = 0; }
     } else if (w < 0) {
         w = intrinsic_ratio > 0 ? h * intrinsic_ratio
@@ -12001,6 +12013,7 @@ replaced_auto_width(const ns_box *box)
     double attr = width_attribute_px(box->dom);
     if (attr > 0) return attr;
     if (box->kind == NS_BOX_VIDEO) return 300;
+    if (img_shows_broken_icon(box, img)) return NS_BROKEN_IMAGE_ICON_SIZE;
     return box->media && box->media->placeholder_image_size ? 200 : 0;
 }
 

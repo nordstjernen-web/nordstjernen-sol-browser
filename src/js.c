@@ -13551,6 +13551,7 @@ ns_ua_client_hint_brands(JSContext *ctx, gboolean full_version)
 {
     JSValue arr = JS_NewArray(ctx);
     const struct { const char *brand; const char *version; } entries[] = {
+        { "Chromium",     full_version ? NS_CHROME_VERSION : NS_CHROME_MAJOR },
         { "Nordstjernen", full_version ? NS_VERSION : "1" },
         { "Not=A?Brand",   full_version ? "24.0.0.0" : "24" },
     };
@@ -54487,7 +54488,7 @@ ns_js_flush_ready_images(ns_js *js)
         ns_node *el = ready->pdata[i];
         ns_js_image_load *r = g_hash_table_lookup(js->js_image_loads, el);
         if (!r || !r->img) continue;
-        if (r->img->loaded) js->mutated = TRUE;
+        if (r->img->loaded || r->img->failed) js->mutated = TRUE;
         ns_realm_scope scope;
         ns_js_realm_scope_enter(js, r->realm, &scope);
         ns_js_fire_img_load_once(js, el, r->img->failed);
@@ -54549,7 +54550,7 @@ ns_js_image_ready_idle(gpointer data)
         g_free(line);
     }
     if (r->blocked || (img && (img->loaded || img->failed))) {
-        if (img && img->loaded && !r->blocked) js->mutated = TRUE;
+        if (img && !r->blocked) js->mutated = TRUE;
         ns_realm_scope scope;
         ns_js_realm_scope_enter(js, r->realm, &scope);
         ns_js_fire_img_load_once(js, r->el, r->blocked || img->failed);

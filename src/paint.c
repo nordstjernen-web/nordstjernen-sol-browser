@@ -8699,7 +8699,7 @@ paint_image_fallback(cairo_t *cr, const ns_box *b, const ns_image *img)
         return;
     }
     double indent = 0;
-    if (icon_fits) {
+    if (w >= NS_BROKEN_IMAGE_ICON && h >= NS_BROKEN_IMAGE_ICON) {
         paint_broken_image_icon(cr, cx, cy);
         indent = NS_BROKEN_IMAGE_ICON;
     }
