@@ -142,6 +142,13 @@ Changelog:
   pointed. The parent's rule already covers the cache. The `cookies`
   directory, which also lives inside a directory a renderer could once
   write, is opened without following a symbolic link.
+* Security: installing a plug-in that a page offered no longer reads the
+  package from the renderer's staging directory after the confirmation
+  dialog. The renderer could write that directory, so it could swap the
+  file or point it elsewhere while the dialog was open. The browser now
+  copies the package, without following a symbolic link, into a
+  directory of its own before asking, shows the copy's SHA-256 in the
+  dialog, and installs exactly that copy.
 
 1.0.55:
 ======
