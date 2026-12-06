@@ -31,6 +31,12 @@ Changelog:
   for a top-level page. Embedded sign-in widgets check it to see who
   hosts them. `Object.keys(location)` lists the members in the order
   browsers use.
+* CSS masks: a gradient mask layer is sized, placed and repeated by
+  `mask-size`, `mask-position` and `mask-repeat`, as an image layer
+  already was. It was always stretched over the whole box, so a dot
+  pattern made with `mask: radial-gradient(...) 0 0/20px 20px` drew one
+  large blob, and striped masks drew a single stripe. The gradient tiles
+  are the ones backgrounds use.
 * DOM: `document.onreadystatechange`, `onvisibilitychange`,
   `onpointerlockchange` and `onpointerlockerror`, and
   `window.onpagereveal`, `onpageswap`, `ondevicemotion` and

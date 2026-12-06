@@ -10333,46 +10333,6 @@ static gboolean g_paint_have_clip;
 static double g_paint_clip_y0, g_paint_clip_y1;
 static double g_paint_cull_margin = 400.0;
 
-static cairo_pattern_t *
-mask_gradient_pattern(const ns_css_gradient *gr,
-                      double bx, double by, double bw, double bh)
-{
-    if (!gr || gr->conic || gr->n_stops < 1) return NULL;
-    double cx = bx + gr->center_x * bw + gr->center_x_px;
-    double cy = by + gr->center_y * bh + gr->center_y_px;
-    double dxh = 0, dyh = 0, r_outer = 1, r_outer_y = 1, line_len;
-    if (gr->radial) {
-        ns_css_gradient_radii(gr, bw, bh, cx - bx, cy - by, &r_outer, &r_outer_y);
-        line_len = r_outer;
-    } else {
-        double rad = ns_css_gradient_angle(gr, bw, bh) * G_PI / 180.0;
-        double dx = sin(rad), dy = -cos(rad);
-        double half = (fabs(dx) * bw + fabs(dy) * bh) / 2.0;
-        dxh = dx * half; dyh = dy * half;
-        line_len = 2.0 * half;
-    }
-    if (line_len <= 0) line_len = 1;
-    double frac[NS_CSS_GRADIENT_STOPS_MAX];
-    gradient_stop_fractions(gr, line_len, frac);
-    double period = (gr->repeating && gr->n_stops > 0) ? frac[gr->n_stops - 1] : 1.0;
-    if (period <= 0) period = 1.0;
-    cairo_pattern_t *pat;
-    if (gr->radial) {
-        pat = cairo_pattern_create_radial(0, 0, 0, 0, 0, period);
-        cairo_matrix_t m;
-        cairo_matrix_init_scale(&m, 1.0 / r_outer, 1.0 / r_outer_y);
-        cairo_matrix_translate(&m, -cx, -cy);
-        cairo_pattern_set_matrix(pat, &m);
-    } else {
-        double x0 = cx - dxh, y0 = cy - dyh;
-        pat = cairo_pattern_create_linear(x0, y0,
-            x0 + 2.0 * dxh * period, y0 + 2.0 * dyh * period);
-    }
-    gradient_add_stops(pat, gr, frac, period);
-    if (gr->repeating) cairo_pattern_set_extend(pat, CAIRO_EXTEND_REPEAT);
-    return pat;
-}
-
 
 static gboolean
 mask_layer_is_gradient(const ns_css_value *v)
@@ -10470,8 +10430,7 @@ mask_layers_pattern(cairo_t *cr, const ns_box *b, const cairo_matrix_t *tf,
     }
     for (int i = n - 1; i >= 0; i--) {
         const ns_css_value *layer = ns_css_value_layer(mask, i);
-        cairo_pattern_t *grad = mask_layer_is_gradient(layer)
-            ? mask_gradient_pattern(layer->u.gradient, bx, by, bw, bh) : NULL;
+        corner_radii square = { 0 };
         cairo_save(cr);
         cairo_new_path(cr);
         mask_clip_box_path(cr, b, ns_css_value_layer(
@@ -10482,7 +10441,6 @@ mask_layers_pattern(cairo_t *cr, const ns_box *b, const cairo_matrix_t *tf,
                   s->values[NS_CSS_MASK_COMPOSITE], i)));
         if (layer->kind == NS_CSS_V_URL) {
             ns_image *img = mask_layer_image(b, layer);
-            corner_radii square = { 0 };
             if (img)
                 paint_bg_image_core(cr, img,
                     ns_css_value_layer(s->values[NS_CSS_MASK_REPEAT], i),
@@ -10490,13 +10448,18 @@ mask_layers_pattern(cairo_t *cr, const ns_box *b, const cairo_matrix_t *tf,
                     ns_css_value_layer(s->values[NS_CSS_MASK_POSITION_X], i),
                     ns_css_value_layer(s->values[NS_CSS_MASK_POSITION_Y], i),
                     FALSE, bx, by, bw, bh, bx, by, bw, bh, square);
+        } else if (mask_layer_is_gradient(layer)) {
+            paint_bg_gradient_layer(cr, layer->u.gradient,
+                ns_css_value_layer(s->values[NS_CSS_MASK_REPEAT], i),
+                ns_css_value_layer(s->values[NS_CSS_MASK_SIZE], i),
+                ns_css_value_layer(s->values[NS_CSS_MASK_POSITION_X], i),
+                ns_css_value_layer(s->values[NS_CSS_MASK_POSITION_Y], i),
+                bx, by, bw, bh, bx, by, bw, bh, square);
         } else {
-            if (grad) cairo_set_source(cr, grad);
-            else cairo_set_source_rgba(cr, 0, 0, 0, 0);
+            cairo_set_source_rgba(cr, 0, 0, 0, 0);
             cairo_paint(cr);
         }
         cairo_restore(cr);
-        if (grad) cairo_pattern_destroy(grad);
     }
     if (tf) cairo_restore(cr);
     if (alpha < 0.999) {
