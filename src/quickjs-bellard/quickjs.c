@@ -8197,6 +8197,71 @@ static const char *get_prop_string(JSContext *ctx, JSValueConst obj, JSAtom prop
 
 #define JS_BACKTRACE_FLAG_SKIP_FIRST_LEVEL (1 << 0)
 
+/* a string data property of 'obj' or of its prototypes, without
+   running a getter: the stack header is formed while an exception may
+   be pending */
+static JSValue js_error_header_field(JSContext *ctx, JSValueConst obj,
+                                     JSAtom prop)
+{
+    JSObject *p;
+    JSProperty *pr;
+    JSShapeProperty *prs;
+    int depth;
+
+    p = JS_VALUE_GET_OBJ(obj);
+    for (depth = 0; p && depth < 64; depth++) {
+        prs = find_own_property(&pr, p, prop);
+        if (prs) {
+            if ((prs->flags & JS_PROP_TMASK) == JS_PROP_NORMAL &&
+                JS_VALUE_GET_TAG(pr->u.value) == JS_TAG_STRING)
+                return JS_DupValue(ctx, pr->u.value);
+            return JS_UNDEFINED;
+        }
+        p = js_cload(JSObject *, js_cload(JSShape *, p->shape)->proto);
+    }
+    return JS_UNDEFINED;
+}
+
+/* V8's 'stack': "<name>: <message>" as the error was made, then the
+   frames */
+static JSValue js_error_stack_with_header(JSContext *ctx, JSValueConst error,
+                                          const char *frames)
+{
+    JSValue name, msg, head;
+
+    name = js_error_header_field(ctx, error, JS_ATOM_name);
+    if (JS_IsUndefined(name))
+        name = JS_AtomToString(ctx, JS_ATOM_Error);
+    msg = js_error_header_field(ctx, error, JS_ATOM_message);
+    if (JS_IsUndefined(msg))
+        msg = JS_AtomToString(ctx, JS_ATOM_empty_string);
+    if (JS_IsException(name) || JS_IsException(msg)) {
+        JS_FreeValue(ctx, name);
+        JS_FreeValue(ctx, msg);
+        return JS_EXCEPTION;
+    }
+    if (!JS_IsEmptyString(name) && !JS_IsEmptyString(msg))
+        name = JS_ConcatString3(ctx, "", name, ": ");
+    head = JS_ConcatString(ctx, name, msg);
+    if (JS_IsException(head) || frames[0] == '\0')
+        return head;
+    head = JS_ConcatString3(ctx, "", head, "\n");
+    if (JS_IsException(head))
+        return head;
+    return JS_ConcatString(ctx, head, JS_NewString(ctx, frames));
+}
+
+/* the frame lines of a 'stack' string, after its header */
+static const char *js_error_stack_frames(const char *stack)
+{
+    const char *at;
+
+    if (strncmp(stack, "    at ", 7) == 0)
+        return stack;
+    at = strstr(stack, "\n    at ");
+    return at ? at + 1 : "";
+}
+
 /* the fields of a CallSite, kept in an array in u.object_data */
 enum {
     JS_CALL_SITE_FUNCTION_NAME,
@@ -8285,7 +8350,7 @@ static void build_backtrace2(JSContext *ctx, JSValueConst error_val,
     const char *str1;
     JSObject *p, *skip_until;
     int limit, level_count, line_num1, col_num1;
-    BOOL is_native;
+    BOOL is_native, anonymous;
 
     if (!JS_IsObject(error_val))
         return; /* protection in the out of memory case */
@@ -8350,11 +8415,9 @@ static void build_backtrace2(JSContext *ctx, JSValueConst error_val,
             break;
         level_count++;
         func_name_str = get_prop_string(ctx, sf->cur_func, JS_ATOM_name);
-        if (!func_name_str || func_name_str[0] == '\0')
-            str1 = "<anonymous>";
-        else
-            str1 = func_name_str;
-        dbuf_printf(&dbuf, "    at %s", str1);
+        anonymous = !func_name_str || func_name_str[0] == '\0' ||
+                    strcmp(func_name_str, "<eval>") == 0;
+        str1 = anonymous ? "<anonymous>" : func_name_str;
 
         file_str = NULL;
         line_num1 = 0;
@@ -8370,14 +8433,21 @@ static void build_backtrace2(JSContext *ctx, JSValueConst error_val,
                 line_num1 = find_line_num(ctx, b,
                                           sf->cur_pc - js_cload(uint8_t *, b->byte_code_buf) - 1, &col_num1);
                 file_str = JS_AtomToCString(ctx, b->debug.filename);
-                dbuf_printf(&dbuf, " (%s",
-                            file_str ? file_str : "<null>");
+                if (anonymous)
+                    dbuf_printf(&dbuf, "    at %s",
+                                file_str ? file_str : "<null>");
+                else
+                    dbuf_printf(&dbuf, "    at %s (%s", str1,
+                                file_str ? file_str : "<null>");
                 if (line_num1 != 0)
                     dbuf_printf(&dbuf, ":%d:%d", line_num1, col_num1);
-                dbuf_putc(&dbuf, ')');
+                if (!anonymous)
+                    dbuf_putc(&dbuf, ')');
+            } else {
+                dbuf_printf(&dbuf, "    at %s", str1);
             }
         } else {
-            dbuf_printf(&dbuf, " (native)");
+            dbuf_printf(&dbuf, "    at %s (<anonymous>)", str1);
         }
         dbuf_putc(&dbuf, '\n');
         if (!JS_IsUndefined(sites) &&
@@ -8390,11 +8460,13 @@ static void build_backtrace2(JSContext *ctx, JSValueConst error_val,
         JS_FreeCString(ctx, file_str);
         JS_FreeCString(ctx, func_name_str);
     }
+    if (dbuf.size > 0 && dbuf.buf[dbuf.size - 1] == '\n')
+        dbuf.size--;
     dbuf_putc(&dbuf, '\0');
     if (dbuf_error(&dbuf))
         str = JS_NULL;
     else
-        str = JS_NewString(ctx, (char *)dbuf.buf);
+        str = js_error_stack_with_header(ctx, error_obj, (char *)dbuf.buf);
     dbuf_free(&dbuf);
     if (JS_IsError(ctx, error_obj)) {
         if (!JS_IsUndefined(sites) && JS_IsString(str)) {
@@ -9119,9 +9191,9 @@ JSValue JS_GetPropertyInternal(JSContext *ctx, JSValueConst obj,
     if (unlikely(tag != JS_TAG_OBJECT)) {
         switch(tag) {
         case JS_TAG_NULL:
-            return JS_ThrowTypeErrorAtom(ctx, "cannot read property '%s' of null", prop);
+            return JS_ThrowTypeErrorAtom(ctx, "Cannot read properties of null (reading '%s')", prop);
         case JS_TAG_UNDEFINED:
-            return JS_ThrowTypeErrorAtom(ctx, "cannot read property '%s' of undefined", prop);
+            return JS_ThrowTypeErrorAtom(ctx, "Cannot read properties of undefined (reading '%s')", prop);
         case JS_TAG_EXCEPTION:
             return JS_EXCEPTION;
         case JS_TAG_STRING:
@@ -10104,15 +10176,15 @@ static JSValue JS_GetPropertyValue(JSContext *ctx, JSValueConst this_obj,
                 if (unlikely(atom == JS_ATOM_NULL))
                     return JS_EXCEPTION;
                 if (JS_IsNull(this_obj)) {
-                    JS_ThrowTypeErrorAtom(ctx, "cannot read property '%s' of null", atom);
+                    JS_ThrowTypeErrorAtom(ctx, "Cannot read properties of null (reading '%s')", atom);
                 } else {
-                    JS_ThrowTypeErrorAtom(ctx, "cannot read property '%s' of undefined", atom);
+                    JS_ThrowTypeErrorAtom(ctx, "Cannot read properties of undefined (reading '%s')", atom);
                 }
                 JS_FreeAtom(ctx, atom);
                 return JS_EXCEPTION;
             } else {
                 JS_FreeValue(ctx, prop);
-                return JS_ThrowTypeError(ctx, "cannot read property of %s", JS_IsNull(this_obj) ? "null" : "undefined");
+                return JS_ThrowTypeError(ctx, "Cannot read properties of %s", JS_IsNull(this_obj) ? "null" : "undefined");
             }
         }
         atom = JS_ValueToAtom(ctx, prop);
@@ -10789,11 +10861,11 @@ int JS_SetPropertyInternal(JSContext *ctx, JSValueConst obj,
             switch(tag) {
             case JS_TAG_NULL:
                 JS_FreeValue(ctx, val);
-                JS_ThrowTypeErrorAtom(ctx, "cannot set property '%s' of null", prop);
+                JS_ThrowTypeErrorAtom(ctx, "Cannot set properties of null (setting '%s')", prop);
                 return -1;
             case JS_TAG_UNDEFINED:
                 JS_FreeValue(ctx, val);
-                JS_ThrowTypeErrorAtom(ctx, "cannot set property '%s' of undefined", prop);
+                JS_ThrowTypeErrorAtom(ctx, "Cannot set properties of undefined (setting '%s')", prop);
                 return -1;
             default:
                 /* even on a primitive type we can have setters on the prototype */
@@ -15251,15 +15323,13 @@ static void js_print_error(JSPrintValueState *s, JSObject *p)
     if (JS_IsString(stack)) {
         str = JS_ToCString(s->ctx, stack);
         if (str) {
-            js_putc(s, '\n');
-            
-            /* XXX: should remove the last '\n' in stack as
-               v8. SpiderMonkey does not do it */
-            len = strlen(str);
-            if (len > 0 && str[len - 1] == '\n')
-                len--;
-            s->write_func(s->write_opaque, str, len);
-            
+            const char *frames = js_error_stack_frames(str);
+
+            len = strlen(frames);
+            if (len > 0) {
+                js_putc(s, '\n');
+                s->write_func(s->write_opaque, frames, len);
+            }
             JS_FreeCString(s->ctx, str);
         }
     }
@@ -68179,6 +68249,8 @@ int JS_SetPropertyReceiver(JSContext *ctx, JSValueConst obj, JSAtom prop,
 JSValue JS_GetErrorFrames(JSContext *ctx, JSValueConst val)
 {
     JSObject *p;
+    JSValue stack, frames;
+    const char *str;
 
     if (JS_VALUE_GET_TAG(val) != JS_TAG_OBJECT)
         return JS_UNDEFINED;
@@ -68187,10 +68259,20 @@ JSValue JS_GetErrorFrames(JSContext *ctx, JSValueConst val)
         return JS_UNDEFINED;
     /* still waiting for Error.prepareStackTrace: the default string */
     if (JS_IsObject(p->u.object_data))
-        return JS_GetPropertyUint32(ctx, p->u.object_data, 0);
-    if (JS_VALUE_GET_TAG(p->u.object_data) != JS_TAG_STRING)
+        stack = JS_GetPropertyUint32(ctx, p->u.object_data, 0);
+    else
+        stack = JS_DupValue(ctx, p->u.object_data);
+    if (!JS_IsString(stack)) {
+        JS_FreeValue(ctx, stack);
         return JS_UNDEFINED;
-    return JS_DupValue(ctx, p->u.object_data);
+    }
+    str = JS_ToCString(ctx, stack);
+    JS_FreeValue(ctx, stack);
+    if (!str)
+        return JS_EXCEPTION;
+    frames = JS_NewString(ctx, js_error_stack_frames(str));
+    JS_FreeCString(ctx, str);
+    return frames;
 }
 
 /* The locale Intl and the toLocale functions use when a script names

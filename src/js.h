@@ -241,6 +241,8 @@ gboolean ns_js_activate_summary(ns_js *js, const ns_node *el);
 
 
 void           ns_js_set_focus(ns_js *js, const ns_node *el);
+void           ns_js_set_focus_from_input(ns_js *js, const ns_node *el);
+gboolean       ns_js_wants_pointer_rawupdate(ns_js *js, const ns_node *target);
 void           ns_js_set_editable_selection(ns_js *js, const ns_node *host,
                                             gsize anchor_byte,
                                             gsize caret_byte,

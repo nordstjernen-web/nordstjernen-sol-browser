@@ -521,6 +521,8 @@ static JSValue ns_target_make_event(JSContext *ctx, JSValueConst target,
 static void    ns_event_adopt_interface(JSContext *ctx, JSValueConst ev,
                                         const char *iface);
 static JSValue ns_realm_proto(JSContext *ctx, const char *name);
+static gboolean ns_url_is_potentially_trustworthy(const char *url);
+static JSValue ns_js_exception_frames(JSContext *ctx, JSValueConst ex);
 static JSValue ns_realm_protos(JSContext *ctx);
 static JSValue ns_realm_proto_in(JSContext *ctx, JSValueConst reg,
                                  const char *name);
@@ -2689,7 +2691,7 @@ ns_drain_microtasks(ns_js *js)
         if (ctx_out) {
             JSValue ex = JS_GetException(ctx_out);
             const char *raw = JS_ToCString(ctx_out, ex);
-            JSValue stack = JS_GetPropertyStr(ctx_out, ex, "stack");
+            JSValue stack = ns_js_exception_frames(ctx_out, ex);
             const char *stack_s = JS_IsUndefined(stack) ? NULL :
                                   JS_ToCString(ctx_out, stack);
             msg = g_strdup_printf("[error] microtask threw: %s%s%s",
@@ -3043,7 +3045,7 @@ ns_timer_fire(gpointer data)
     if (JS_IsException(ret)) {
         JSValue ex = JS_GetException(callback_ctx);
         const char *msg = JS_ToCString(callback_ctx, ex);
-        JSValue stack = JS_GetPropertyStr(callback_ctx, ex, "stack");
+        JSValue stack = ns_js_exception_frames(callback_ctx, ex);
         const char *stk = JS_IsUndefined(stack)
             ? NULL : JS_ToCString(callback_ctx, stack);
         if (msg && js->log_cb) {
@@ -5933,9 +5935,9 @@ ns_node_kind_proto(ns_js *js, const ns_node *node)
 static const char *const ns_body_window_reflected_handlers[] = {
     "onafterprint", "onbeforeprint", "onbeforeunload", "onblur", "onerror",
     "onfocus", "onhashchange", "onlanguagechange", "onload", "onmessage",
-    "onmessageerror", "onoffline", "ononline", "onpagehide", "onpageshow",
-    "onpopstate", "onrejectionhandled", "onresize", "onscroll", "onstorage",
-    "onunhandledrejection", "onunload",
+    "onmessageerror", "onoffline", "ononline", "onpagehide", "onpagereveal",
+    "onpageshow", "onpageswap", "onpopstate", "onrejectionhandled",
+    "onresize", "onscroll", "onstorage", "onunhandledrejection", "onunload",
 };
 
 static gboolean
@@ -23227,7 +23229,7 @@ ns_target_report_exception(ns_js *js, JSContext *ctx, const char *type)
     JSValue ex = JS_GetException(ctx);
     const char *message = JS_ToCString(ctx, ex);
     if (js && js->log_cb) {
-        JSValue stack_v = JS_GetPropertyStr(ctx, ex, "stack");
+        JSValue stack_v = ns_js_exception_frames(ctx, ex);
         const char *stack = JS_ToCString(ctx, stack_v);
         char *line = g_strdup_printf("JS error in %s handler: %s%s%s",
                                      type ? type : "event",
@@ -27739,7 +27741,7 @@ ns_js_ws_log_exception(JSContext *ctx, const char *type)
     if (js && js->log_cb) {
         const char *m = JS_ToCString(ctx, ex);
         if (m) {
-            JSValue stack = JS_GetPropertyStr(ctx, ex, "stack");
+            JSValue stack = ns_js_exception_frames(ctx, ex);
             const char *stk = NULL;
             if (!JS_IsUndefined(stack) && !JS_IsNull(stack))
                 stk = JS_ToCString(ctx, stack);
@@ -31226,7 +31228,7 @@ ns_js_exception_position(JSContext *ctx, JSValueConst ex, char **file,
 {
     *line = *col = 0;
     if (file) *file = NULL;
-    JSValue stack = JS_IsObject(ex) ? JS_GetPropertyStr(ctx, ex, "stack")
+    JSValue stack = JS_IsObject(ex) ? ns_js_exception_frames(ctx, ex)
                                     : JS_UNDEFINED;
     const char *text = JS_IsString(stack) ? JS_ToCString(ctx, stack) : NULL;
     JS_FreeValue(ctx, stack);
@@ -31363,7 +31365,7 @@ ns_worker_eval_script(ns_js *js, const char *src, gsize len,
     if (!ok) {
         JSValue ex = JS_GetException(js->ctx);
         const char *msg = JS_ToCString(js->ctx, ex);
-        JSValue stack = JS_GetPropertyStr(js->ctx, ex, "stack");
+        JSValue stack = ns_js_exception_frames(js->ctx, ex);
         const char *stk = JS_ToCString(js->ctx, stack);
         gboolean closing = js->worker_host &&
             g_atomic_int_get(&js->worker_host->closing);
@@ -32432,6 +32434,9 @@ ns_js_add_engine_private_names(JSContext *ctx)
                                          "__ndRealmProto",
                                          "__ndRealmProtos",
                                          "__ndPlatformFns",
+                                         "__ndMouseCaps",
+                                         "__ndNewDOMStringList",
+                                         "__ndAncestorOrigins",
                                          "__ndAdoptCss",
                                          "__ndAdoptStyleElement",
                                          "__ndCrossWindowMaker",
@@ -36409,6 +36414,7 @@ ns_event_interface_for(JSContext *ctx, JSValueConst ev)
         { "pointermove", "PointerEvent" }, { "pointerover", "PointerEvent" },
         { "pointerout", "PointerEvent" }, { "pointerenter", "PointerEvent" },
         { "pointerleave", "PointerEvent" }, { "pointercancel", "PointerEvent" },
+        { "pointerrawupdate", "PointerEvent" },
         { "gotpointercapture", "PointerEvent" },
         { "lostpointercapture", "PointerEvent" },
         { "mousedown", "MouseEvent" }, { "mouseup", "MouseEvent" },
@@ -36520,8 +36526,8 @@ ns_event_type_is_composed(const char *type)
         "dblclick", "focus", "focusin", "focusout", "input", "keydown",
         "keypress", "keyup", "mousedown", "mousemove", "mouseout",
         "mouseover", "mouseup", "paste", "pointercancel", "pointerdown",
-        "pointermove", "pointerout", "pointerover", "pointerup",
-        "touchcancel", "touchend", "touchmove", "touchstart", "wheel",
+        "pointermove", "pointerout", "pointerover", "pointerrawupdate",
+        "pointerup", "touchcancel", "touchend", "touchmove", "touchstart", "wheel",
     };
     for (gsize i = 0; type && i < G_N_ELEMENTS(composed_types); i++)
         if (strcmp(type, composed_types[i]) == 0) return TRUE;
@@ -36622,12 +36628,123 @@ ns_event_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *arg
     return ev;
 }
 
+static JSClassID ns_input_caps_class_id;
+
+typedef struct ns_input_caps {
+    gboolean fires_touch_events;
+} ns_input_caps;
+
+static void
+ns_input_caps_finalizer(JSRuntime *rt, JSValue val)
+{
+    (void)rt;
+    g_free(JS_GetOpaque(val, ns_input_caps_class_id));
+}
+
+static JSClassDef ns_input_caps_class = {
+    .class_name = "InputDeviceCapabilities",
+    .finalizer = ns_input_caps_finalizer,
+};
+
+static ns_input_caps *
+ns_input_caps_of(JSValueConst v)
+{
+    return ns_input_caps_class_id && JS_VALUE_GET_TAG(v) == JS_TAG_OBJECT
+        ? JS_GetOpaque(v, ns_input_caps_class_id) : NULL;
+}
+
+static JSValue
+ns_input_caps_new(JSContext *ctx, JSValueConst proto, gboolean fires_touch)
+{
+    ns_new_class_id(&ns_input_caps_class_id);
+    JSRuntime *rt = JS_GetRuntime(ctx);
+    if (!JS_IsRegisteredClass(rt, ns_input_caps_class_id))
+        JS_NewClass(rt, ns_input_caps_class_id, &ns_input_caps_class);
+    JSValue o = JS_IsObject(proto)
+        ? JS_NewObjectProtoClass(ctx, proto, ns_input_caps_class_id)
+        : JS_NewObjectClass(ctx, ns_input_caps_class_id);
+    if (JS_IsException(o)) return o;
+    ns_input_caps *caps = g_new0(ns_input_caps, 1);
+    caps->fires_touch_events = fires_touch;
+    JS_SetOpaque(o, caps);
+    return o;
+}
+
+static JSValue
+ns_input_caps_ctor(JSContext *ctx, JSValueConst new_target,
+                   int argc, JSValueConst *argv)
+{
+    if (!JS_IsObject(new_target))
+        return JS_ThrowTypeError(ctx,
+            "InputDeviceCapabilities constructor requires 'new'");
+    gboolean fires_touch = argc >= 1 && JS_IsObject(argv[0])
+        ? ns_js_get_bool_prop(ctx, argv[0], "firesTouchEvents", NULL)
+        : FALSE;
+    JSValue proto = JS_GetPropertyStr(ctx, new_target, "prototype");
+    JSValue caps = ns_input_caps_new(ctx, proto, fires_touch);
+    JS_FreeValue(ctx, proto);
+    return caps;
+}
+
+static JSValue
+ns_input_caps_fires_touch_events(JSContext *ctx, JSValueConst this_val,
+                                 int argc, JSValueConst *argv)
+{
+    (void)argc; (void)argv;
+    ns_input_caps *caps = ns_input_caps_of(this_val);
+    if (!caps) return JS_ThrowTypeError(ctx, "Illegal invocation");
+    return JS_NewBool(ctx, caps->fires_touch_events);
+}
+
+static void
+ns_install_input_caps(JSContext *ctx, JSValueConst global)
+{
+    ns_bind_ctor(ctx, global, "InputDeviceCapabilities", ns_input_caps_ctor, 0);
+    JSValue proto = ns_proto_of(ctx, global, "InputDeviceCapabilities");
+    if (JS_IsObject(proto)) {
+        JSAtom atom = JS_NewAtom(ctx, "firesTouchEvents");
+        JS_DefinePropertyGetSet(ctx, proto, atom,
+            JS_NewCFunction2(ctx, ns_input_caps_fires_touch_events,
+                             "get firesTouchEvents", 0, JS_CFUNC_generic, 0),
+            JS_UNDEFINED, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        JS_FreeAtom(ctx, atom);
+    } else if (JS_IsException(proto)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    }
+    JS_FreeValue(ctx, proto);
+}
+
+static JSValue
+ns_input_caps_without_touch(JSContext *ctx)
+{
+    JSAtom key = JS_GetEnginePrivateAtom(ctx, "__ndMouseCaps");
+    JSValue global = JS_GetGlobalObject(ctx);
+    JSValue caps = key != JS_ATOM_NULL ? JS_GetProperty(ctx, global, key)
+                                       : JS_UNDEFINED;
+    if (!JS_IsObject(caps)) {
+        JS_FreeValue(ctx, caps);
+        JSValue proto = ns_realm_proto(ctx, "InputDeviceCapabilities");
+        caps = ns_input_caps_new(ctx, proto, FALSE);
+        JS_FreeValue(ctx, proto);
+        if (JS_IsException(caps)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            caps = JS_NULL;
+        } else if (key != JS_ATOM_NULL) {
+            JS_DefinePropertyValue(ctx, global, key, JS_DupValue(ctx, caps), 0);
+        }
+    }
+    if (key != JS_ATOM_NULL) JS_FreeAtom(ctx, key);
+    JS_FreeValue(ctx, global);
+    return caps;
+}
+
 static JSValue
 ns_ui_event_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     JSValue ev = ns_event_ctor(ctx, this_val, argc, argv);
     if (JS_IsException(ev)) return ev;
     JSValue view = JS_NULL;
+    JSValue caps = JS_NULL;
     int32_t detail = 0;
     if (argc >= 2 && JS_IsObject(argv[1])) {
         view = JS_GetPropertyStr(ctx, argv[1], "view");
@@ -36638,9 +36755,19 @@ ns_ui_event_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *
             return JS_ThrowTypeError(ctx, "UIEvent: view must be a Window or null");
         }
         detail = ns_js_get_int32_prop(ctx, argv[1], "detail", 0);
+        caps = JS_GetPropertyStr(ctx, argv[1], "sourceCapabilities");
+        if (JS_IsUndefined(caps)) { JS_FreeValue(ctx, caps); caps = JS_NULL; }
+        if (!JS_IsNull(caps) && !ns_input_caps_of(caps)) {
+            JS_FreeValue(ctx, caps);
+            JS_FreeValue(ctx, view);
+            JS_FreeValue(ctx, ev);
+            return JS_ThrowTypeError(ctx, "UIEvent: sourceCapabilities must be "
+                                          "an InputDeviceCapabilities or null");
+        }
     }
     JS_SetPropertyStr(ctx, ev, "view", view);
     JS_SetPropertyStr(ctx, ev, "detail", JS_NewInt32(ctx, detail));
+    JS_SetPropertyStr(ctx, ev, "sourceCapabilities", caps);
     return ev;
 }
 
@@ -37345,6 +37472,68 @@ ns_input_event_ctor(JSContext *ctx, JSValueConst this_val,
 }
 
 static JSValue
+ns_pointer_event_list(JSContext *ctx, JSValueConst this_val, const char *slot)
+{
+    if (!ns_event_data_of(this_val))
+        return JS_ThrowTypeError(ctx, "Illegal invocation");
+    JSValue stored = JS_GetPropertyStr(ctx, this_val, slot);
+    JSValue list = JS_NewArray(ctx);
+    uint32_t n = JS_IsArray(stored) ? ns_js_array_length(ctx, stored) : 0;
+    for (uint32_t i = 0; i < n; i++)
+        JS_SetPropertyUint32(ctx, list, i,
+                             JS_GetPropertyUint32(ctx, stored, i));
+    JS_FreeValue(ctx, stored);
+    return list;
+}
+
+static JSValue
+ns_pointer_event_get_coalesced(JSContext *ctx, JSValueConst this_val,
+                               int argc, JSValueConst *argv)
+{
+    (void)argc; (void)argv;
+    return ns_pointer_event_list(ctx, this_val, "_coalesced");
+}
+
+static JSValue
+ns_pointer_event_get_predicted(JSContext *ctx, JSValueConst this_val,
+                               int argc, JSValueConst *argv)
+{
+    (void)argc; (void)argv;
+    return ns_pointer_event_list(ctx, this_val, "_predicted");
+}
+
+static int
+ns_pointer_event_init_list(JSContext *ctx, JSValueConst ev, JSValueConst init,
+                           const char *member, const char *slot)
+{
+    JSValue in = JS_GetPropertyStr(ctx, init, member);
+    if (JS_IsException(in)) return -1;
+    if (JS_IsUndefined(in)) return 0;
+    if (!JS_IsArray(in)) {
+        JS_FreeValue(ctx, in);
+        JS_ThrowTypeError(ctx, "PointerEvent: %s must be a sequence", member);
+        return -1;
+    }
+    JSValue list = JS_NewArray(ctx);
+    uint32_t n = ns_js_array_length(ctx, in);
+    for (uint32_t i = 0; i < n; i++) {
+        JSValue item = JS_GetPropertyUint32(ctx, in, i);
+        if (!ns_event_data_of(item)) {
+            JS_FreeValue(ctx, item);
+            JS_FreeValue(ctx, list);
+            JS_FreeValue(ctx, in);
+            JS_ThrowTypeError(ctx, "PointerEvent: %s holds a non-event",
+                              member);
+            return -1;
+        }
+        JS_SetPropertyUint32(ctx, list, i, item);
+    }
+    JS_FreeValue(ctx, in);
+    JS_SetPropertyStr(ctx, ev, slot, list);
+    return 0;
+}
+
+static JSValue
 ns_pointer_event_ctor(JSContext *ctx, JSValueConst this_val,
                       int argc, JSValueConst *argv)
 {
@@ -37385,6 +37574,14 @@ ns_pointer_event_ctor(JSContext *ctx, JSValueConst this_val,
     JS_SetPropertyStr(ctx, ev, "isPrimary", is_primary ? JS_TRUE : JS_FALSE);
     if (pointer_type) JS_FreeCString(ctx, pointer_type);
     JS_FreeValue(ctx, pointer_type_v);
+    if (argc >= 2 && JS_IsObject(argv[1]) &&
+        (ns_pointer_event_init_list(ctx, ev, argv[1], "coalescedEvents",
+                                    "_coalesced") < 0 ||
+         ns_pointer_event_init_list(ctx, ev, argv[1], "predictedEvents",
+                                    "_predicted") < 0)) {
+        JS_FreeValue(ctx, ev);
+        return JS_EXCEPTION;
+    }
     return ev;
 }
 
@@ -37864,7 +38061,7 @@ ns_run_listener_array_full(ns_js *js, GPtrArray *to_call,
             JSValue ex = JS_GetException(js->ctx);
             const char *m = JS_ToCString(js->ctx, ex);
             if (m && js->log_cb) {
-                JSValue stack = JS_GetPropertyStr(js->ctx, ex, "stack");
+                JSValue stack = ns_js_exception_frames(js->ctx, ex);
                 const char *stk = NULL;
                 if (!JS_IsUndefined(stack) && !JS_IsNull(stack))
                     stk = JS_ToCString(js->ctx, stack);
@@ -38564,7 +38761,7 @@ ns_wpt_key(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
                 ns_js_process_close_request(js);
             } else if (strcmp(key, "Tab") == 0) {
                 const ns_node *next = ns_js_sequential_focus_target(js, shift);
-                if (next) ns_js_set_focus(js, next);
+                if (next) ns_js_set_focus_from_input(js, next);
             } else if (focused) {
                 ns_js_keyboard_activate(js, focused, key, FALSE);
             }
@@ -38792,7 +38989,7 @@ ns_js_run_animation_frame_internal(ns_js *js)
         if (JS_IsException(ret)) {
             JSValue ex = JS_GetException(callback_ctx);
             const char *msg = JS_ToCString(callback_ctx, ex);
-            JSValue stack = JS_GetPropertyStr(callback_ctx, ex, "stack");
+            JSValue stack = ns_js_exception_frames(callback_ctx, ex);
             const char *stk = JS_IsUndefined(stack)
                 ? NULL : JS_ToCString(callback_ctx, stack);
             if (msg && js->log_cb) {
@@ -39607,6 +39804,18 @@ ns_js_fire_media_load_events(ns_js *js, const struct ns_box *layout)
     g_ptr_array_free(videos, TRUE);
 }
 
+static void
+ns_js_put_input_view(ns_js *js, const ns_node *target, JSValueConst event,
+                     gboolean from_device)
+{
+    JSContext *realm = ns_js_node_realm_context(js, target);
+    if (!realm) realm = js->main_realm_ctx ? js->main_realm_ctx : js->ctx;
+    JS_SetPropertyStr(js->ctx, event, "view", JS_GetGlobalObject(realm));
+    JS_SetPropertyStr(js->ctx, event, "sourceCapabilities",
+                      from_device ? ns_input_caps_without_touch(realm)
+                                  : JS_NULL);
+}
+
 gboolean
 ns_js_dispatch_key_event_full(ns_js *js, const ns_node *target, const char *type,
                               const char *key, const char *code, int key_code,
@@ -39631,6 +39840,7 @@ ns_js_dispatch_key_event_full(ns_js *js, const ns_node *target, const char *type
     JS_SetPropertyStr(js->ctx, event, "altKey",   alt   ? JS_TRUE : JS_FALSE);
     JS_SetPropertyStr(js->ctx, event, "metaKey",  meta  ? JS_TRUE : JS_FALSE);
     JS_SetPropertyStr(js->ctx, event, "repeat",   JS_FALSE);
+    ns_js_put_input_view(js, target, event, TRUE);
     return ns_js_dispatch_built_event(js, target, type, event, default_prevented);
 }
 
@@ -39695,6 +39905,62 @@ ns_js_related_target_for(const ns_node *target, const ns_node *related)
     return NULL;
 }
 
+static int
+ns_mouse_event_which(gboolean is_pointer, gboolean button_change, int button,
+                     int buttons)
+{
+    if (button_change) return button + 1;
+    if (is_pointer) return 0;
+    if (buttons & 1) return 1;
+    if (buttons & 4) return 2;
+    if (buttons & 2) return 3;
+    return 0;
+}
+
+static JSValue
+ns_pointer_event_coalesced_copy(JSContext *ctx, JSValueConst event,
+                                const ns_node *target)
+{
+    JSValue list = JS_NewArray(ctx);
+    ns_event_data *src = ns_event_data_of(event);
+    JSValue type = JS_GetPropertyStr(ctx, event, "type");
+    const char *t = JS_IsString(type) ? JS_ToCString(ctx, type) : NULL;
+    JS_FreeValue(ctx, type);
+    if (!src || !t) {
+        if (t) JS_FreeCString(ctx, t);
+        return list;
+    }
+    JSValue copy = ns_make_event(ctx, t, target);
+    JS_FreeCString(ctx, t);
+    ns_event_data *dst = ns_event_data_of(copy);
+    JSPropertyEnum *props = NULL;
+    uint32_t len = 0;
+    if (dst && JS_GetOwnPropertyNames(ctx, &props, &len, src->state,
+                                      JS_GPN_STRING_MASK) < 0) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        len = 0;
+    }
+    for (uint32_t i = 0; i < len; i++) {
+        JSPropertyDescriptor desc;
+        int has = JS_GetOwnProperty(ctx, &desc, src->state, props[i].atom);
+        if (has <= 0) {
+            if (has < 0) JS_FreeValue(ctx, JS_GetException(ctx));
+            continue;
+        }
+        if (!(desc.flags & JS_PROP_GETSET) && !JS_IsFunction(ctx, desc.value))
+            JS_DefinePropertyValue(ctx, dst->state, props[i].atom,
+                                   JS_DupValue(ctx, desc.value), JS_PROP_C_W_E);
+        JS_FreeValue(ctx, desc.value);
+        JS_FreeValue(ctx, desc.getter);
+        JS_FreeValue(ctx, desc.setter);
+    }
+    if (props) JS_FreePropertyEnum(ctx, props, len);
+    ns_event_put(ctx, copy, "bubbles",    JS_FALSE);
+    ns_event_put(ctx, copy, "cancelable", JS_FALSE);
+    JS_SetPropertyUint32(ctx, list, 0, copy);
+    return list;
+}
+
 static JSValue
 ns_js_build_mouse_event(ns_js *js, const ns_node *target, const char *type,
                         double client_x, double client_y,
@@ -39743,11 +40009,13 @@ ns_js_build_mouse_event(ns_js *js, const ns_node *target, const char *type,
                              strcmp(type, "dblclick") == 0 ||
                              strcmp(type, "auxclick") == 0 ||
                              strcmp(type, "contextmenu") == 0;
+    gboolean raw_update = strcmp(type, "pointerrawupdate") == 0;
     JSValue event = ns_make_event(ctx, type, target);
     if (g_str_has_suffix(type, "enter") || g_str_has_suffix(type, "leave")) {
         ns_event_put(ctx, event, "bubbles",    JS_FALSE);
         ns_event_put(ctx, event, "cancelable", JS_FALSE);
     }
+    if (raw_update) ns_event_put(ctx, event, "cancelable", JS_FALSE);
     ns_event_put(ctx, event, "clientX", JS_NewFloat64(ctx, client_x));
     ns_event_put(ctx, event, "clientY", JS_NewFloat64(ctx, client_y));
     ns_event_put(ctx, event, "x",       JS_NewFloat64(ctx, client_x));
@@ -39768,22 +40036,27 @@ ns_js_build_mouse_event(ns_js *js, const ns_node *target, const char *type,
         move_x = js->locked_move_x;
         move_y = js->locked_move_y;
     } else if (strcmp(type, "mousemove") == 0 ||
-               strcmp(type, "pointermove") == 0) {
+               strcmp(type, "pointermove") == 0 || raw_update) {
         int slot = type[0] == 'p' ? 1 : 0;
         if (js->has_last_mouse[slot]) {
             move_x = (int)(client_x - js->last_mouse_x[slot]);
             move_y = (int)(client_y - js->last_mouse_y[slot]);
         }
-        js->last_mouse_x[slot] = client_x;
-        js->last_mouse_y[slot] = client_y;
-        js->has_last_mouse[slot] = TRUE;
+        if (!raw_update) {
+            js->last_mouse_x[slot] = client_x;
+            js->last_mouse_y[slot] = client_y;
+            js->has_last_mouse[slot] = TRUE;
+        }
     }
     ns_event_put(ctx, event, "movementX", JS_NewInt32(ctx, move_x));
     ns_event_put(ctx, event, "movementY", JS_NewInt32(ctx, move_y));
     ns_event_put(ctx, event, "button",
                       JS_NewInt32(ctx, is_pointer && !button_change ? -1 : button));
     ns_event_put(ctx, event, "buttons", JS_NewInt32(ctx, buttons));
-    ns_event_put(ctx, event, "which",   JS_NewInt32(ctx, button + 1));
+    ns_event_put(ctx, event, "which",
+                 JS_NewInt32(ctx, ns_mouse_event_which(is_pointer,
+                                                       button_change, button,
+                                                       buttons)));
     ns_event_put(ctx, event, "detail",
         JS_NewInt32(ctx, strcmp(type, "dblclick") == 0 ? 2
                        : !is_pointer && button_change  ? 1 : 0));
@@ -39794,6 +40067,9 @@ ns_js_build_mouse_event(ns_js *js, const ns_node *target, const char *type,
     ns_event_put(ctx, event, "relatedTarget",
                       related ? ns_make_element(ctx, related) : JS_NULL);
     ns_event_put(ctx, event, "view", JS_GetGlobalObject(ctx));
+    if (!is_pointer && !g_str_has_suffix(type, "pointercapture"))
+        ns_event_put(ctx, event, "sourceCapabilities",
+                     ns_input_caps_without_touch(ctx));
     gboolean click_like = strcmp(type, "click") == 0 ||
                           strcmp(type, "auxclick") == 0 ||
                           strcmp(type, "contextmenu") == 0;
@@ -39814,6 +40090,9 @@ ns_js_build_mouse_event(ns_js *js, const ns_node *target, const char *type,
                           JS_NewFloat64(ctx, G_PI / 2));
         ns_event_put(ctx, event, "azimuthAngle", JS_NewInt32(ctx, 0));
     }
+    if (raw_update || strcmp(type, "pointermove") == 0)
+        ns_event_put(ctx, event, "_coalesced",
+                     ns_pointer_event_coalesced_copy(ctx, event, target));
     return event;
 }
 
@@ -39938,6 +40217,14 @@ ns_path_has_listener(ns_js *js, const ns_node *target, const char *type)
     }
     js->listener_snapshots--;
     return found;
+}
+
+gboolean
+ns_js_wants_pointer_rawupdate(ns_js *js, const ns_node *target)
+{
+    return js && target && !js->halted && !js->in_pump &&
+           ns_url_is_potentially_trustworthy(js->current_url) &&
+           ns_path_has_listener(js, target, "pointerrawupdate");
 }
 
 gboolean
@@ -50770,6 +51057,7 @@ ns_js_dispatch_focus_event(ns_js *js, const ns_node *target, const char *type,
     related = ns_js_related_target_for(target, related);
     JS_SetPropertyStr(ctx, event, "relatedTarget",
                       related ? ns_make_element(ctx, related) : JS_NULL);
+    ns_js_put_input_view(js, target, event, js->focus_from_input);
     ns_js_dispatch_built_event(js, target, type, event, NULL);
 }
 
@@ -50854,6 +51142,16 @@ ns_js_set_focus(ns_js *js, const ns_node *el)
 }
 
 void
+ns_js_set_focus_from_input(ns_js *js, const ns_node *el)
+{
+    if (!js) return;
+    gboolean saved = js->focus_from_input;
+    js->focus_from_input = TRUE;
+    ns_js_set_focus_in(js, el, NULL);
+    js->focus_from_input = saved;
+}
+
+void
 ns_js_note_user_edit(ns_js *js, const ns_node *el, const char *value_before)
 {
     if (!js || !el || js->change_pending == el) return;
@@ -50896,7 +51194,10 @@ ns_js_focus_from_pointer(ns_js *js, const ns_node *target)
         if (a->kind == NS_NODE_DOCUMENT) break;
         if (ns_node_is_focusable(a)) focus = a;
     }
+    gboolean saved = js->focus_from_input;
+    js->focus_from_input = TRUE;
     ns_js_set_focus_in(js, focus, ns_node_owner_doc(target));
+    js->focus_from_input = saved;
     if (focus || !target) return;
     js->focus_nav_start = target;
     ns_node_arm_js_invalidate((ns_node *)target);
@@ -57406,7 +57707,10 @@ ns_iframe_ensure_content_root(ns_node *iframe)
     "  function firePop(){ fire(popL, onpop, evt('popstate', {state:state})); }" \
     "  function sameDoc(a, b){ var ua=mk(a), ub=mk(b);" \
     "    return !!ua && !!ub && ua.origin===ub.origin && ua.pathname===ub.pathname && ua.search===ub.search; }" \
-    "  var loc = {};" \
+    "  var loc = {}, ancestors = null;" \
+    "  if (typeof frameAncestors === 'function')" \
+    "    Object.defineProperty(loc, 'ancestorOrigins', { configurable:true, enumerable:true," \
+    "      get: function(){ return ancestors || (ancestors = frameAncestors()); } });" \
     "  ['protocol','host','hostname','port','pathname','search','origin'].forEach(function(p){" \
     "    Object.defineProperty(loc, p, { configurable:true, enumerable:true," \
     "      get: function(){ var u=mk(vis()); return u ? u[p] : ''; } }); });" \
@@ -57487,7 +57791,7 @@ ns_iframe_ensure_content_root(ns_node *iframe)
     "  }"
 
 static const char ns_iframe_scope_bootstrap[] =
-    "(function(realWin, iframeDoc, initialURL, sandbox, docURL, frameStorage, frameNavigate){"
+    "(function(realWin, iframeDoc, initialURL, sandbox, docURL, frameStorage, frameNavigate, frameAncestors){"
     "  var url = initialURL || 'about:blank';"
     "  var shown = docURL || '';"
     "  function vis(){ return shown || url; }"
@@ -57582,6 +57886,73 @@ static const char ns_iframe_scope_bootstrap[] =
 static gboolean ns_location_target_allowed(const char *s);
 
 static JSValue
+ns_js_dom_string_list(ns_js *js, JSContext *ctx, JSValueConst items)
+{
+    JSAtom key = JS_GetEnginePrivateAtom(ctx, "__ndNewDOMStringList");
+    JSContext *maker_ctx = ctx;
+    JSValue maker = JS_UNDEFINED;
+    if (key != JS_ATOM_NULL) {
+        JSValue global = JS_GetGlobalObject(ctx);
+        maker = JS_GetProperty(ctx, global, key);
+        JS_FreeValue(ctx, global);
+        if (!JS_IsFunction(ctx, maker) && js && js->main_realm_ctx &&
+            js->main_realm_ctx != ctx) {
+            JS_FreeValue(ctx, maker);
+            maker_ctx = js->main_realm_ctx;
+            global = JS_GetGlobalObject(maker_ctx);
+            maker = JS_GetProperty(maker_ctx, global, key);
+            JS_FreeValue(maker_ctx, global);
+        }
+        JS_FreeAtom(ctx, key);
+    }
+    if (!JS_IsFunction(maker_ctx, maker)) {
+        JS_FreeValue(maker_ctx, maker);
+        return JS_DupValue(ctx, items);
+    }
+    JSValue list = JS_Call(maker_ctx, maker, JS_UNDEFINED, 1, &items);
+    JS_FreeValue(maker_ctx, maker);
+    if (JS_IsException(list)) {
+        JS_FreeValue(maker_ctx, JS_GetException(maker_ctx));
+        return JS_DupValue(ctx, items);
+    }
+    if (maker_ctx != ctx) {
+        JSValue proto = ns_realm_proto(ctx, "DOMStringList");
+        if (JS_IsObject(proto)) JS_SetPrototype(ctx, list, proto);
+        JS_FreeValue(ctx, proto);
+    }
+    return list;
+}
+
+static JSValue
+ns_js_ancestor_origins(ns_js *js, JSContext *ctx, const ns_node *frame)
+{
+    JSValue items = JS_NewArray(ctx);
+    uint32_t count = 0;
+    for (int depth = 0; js && frame && depth < 64; depth++) {
+        ns_node *outer = ns_js_node_frame(frame->parent);
+        ns_origin_identity id;
+        const char *origin = "null";
+        if (ns_js_frame_origin_identity(js, outer, &id) && !id.opaque &&
+            id.origin && *id.origin)
+            origin = id.origin;
+        JS_SetPropertyUint32(ctx, items, count++, JS_NewString(ctx, origin));
+        frame = outer;
+    }
+    JSValue list = ns_js_dom_string_list(js, ctx, items);
+    JS_FreeValue(ctx, items);
+    return list;
+}
+
+static JSValue
+ns_frame_ancestor_origins(JSContext *ctx, JSValueConst this_val, int argc,
+                          JSValueConst *argv, int magic, JSValueConst *func_data)
+{
+    (void)this_val; (void)argc; (void)argv; (void)magic;
+    return ns_js_ancestor_origins(js_from_ctx(ctx), ctx,
+                                  (ns_node *)ns_unwrap_element(func_data[0]));
+}
+
+static JSValue
 ns_frame_scope_navigate(JSContext *ctx, JSValueConst this_val, int argc,
                         JSValueConst *argv, int magic, JSValueConst *func_data)
 {
@@ -57623,9 +57994,13 @@ ns_iframe_make_scope(JSContext *ctx, JSValue iframe_doc, const char *initial_url
         JSValue navigate = frame
             ? JS_NewCFunctionData(ctx, ns_frame_scope_navigate, 1, 0, 1, &frame_el)
             : JS_UNDEFINED;
-        JSValueConst args[7] = { global, iframe_doc, urlv, sbv, docv,
-                                 frame_storage, navigate };
-        scope = JS_Call(ctx, maker, JS_UNDEFINED, 7, args);
+        JSValue ancestors = frame
+            ? JS_NewCFunctionData(ctx, ns_frame_ancestor_origins, 0, 0, 1, &frame_el)
+            : JS_UNDEFINED;
+        JSValueConst args[8] = { global, iframe_doc, urlv, sbv, docv,
+                                 frame_storage, navigate, ancestors };
+        scope = JS_Call(ctx, maker, JS_UNDEFINED, 8, args);
+        JS_FreeValue(ctx, ancestors);
         JS_FreeValue(ctx, navigate);
         JS_FreeValue(ctx, frame_el);
         JS_FreeValue(ctx, frame_storage);
@@ -57641,7 +58016,7 @@ ns_iframe_make_scope(JSContext *ctx, JSValue iframe_doc, const char *initial_url
 }
 
 static const char ns_iframe_global_bootstrap[] =
-    "(function(G, realWin, iframeDoc, initialURL, sandbox, platformNames, frameEl, frameName, childFrameOf, framePostMessage, docURL, realmClone, windowEvents, nativeFetch, frameStorage, nativeRealm, frameNavigate, sameOriginWindow, windowOp, postFrom){"
+    "(function(G, realWin, iframeDoc, initialURL, sandbox, platformNames, frameEl, frameName, childFrameOf, framePostMessage, docURL, realmClone, windowEvents, nativeFetch, frameStorage, nativeRealm, frameNavigate, sameOriginWindow, windowOp, postFrom, frameAncestors){"
     "  var url = initialURL || 'about:blank';"
     "  var shown = docURL || '';"
     "  function vis(){ return shown || url; }"
@@ -59191,14 +59566,18 @@ ns_iframe_make_realm_context(ns_js *js, ns_node *iframe,
                                             "__nsCrossWindowOp", 3);
         JSValue post_from = JS_NewCFunction(fctx, ns_window_post_message_from,
                                             "__nsPostMessageFrom", 5);
-        JSValueConst args[20] = { fg, parent_global, iframe_doc, urlv, sbv,
+        JSValue frame_ancestors = iframe
+            ? JS_NewCFunctionData(fctx, ns_frame_ancestor_origins, 0, 0, 1, &frame_el)
+            : JS_UNDEFINED;
+        JSValueConst args[21] = { fg, parent_global, iframe_doc, urlv, sbv,
                                   platform, frame_el, frame_name_v,
                                   child_frame_of, post_message, docv,
                                   realm_clone, window_events, native_fetch,
                                   frame_storage, JS_NewBool(fctx, native),
                                   frame_navigate, same_origin_window,
-                                  window_op, post_from };
-        JSValue res = JS_Call(fctx, maker, JS_UNDEFINED, 20, args);
+                                  window_op, post_from, frame_ancestors };
+        JSValue res = JS_Call(fctx, maker, JS_UNDEFINED, 21, args);
+        JS_FreeValue(fctx, frame_ancestors);
         JS_FreeValue(fctx, post_from);
         JS_FreeValue(fctx, window_op);
         JS_FreeValue(fctx, same_origin_window);
@@ -62455,6 +62834,22 @@ ns_console_data_string(JSContext *ctx, JSValueConst obj, const char *name)
     return str;
 }
 
+static JSValue
+ns_js_exception_frames(JSContext *ctx, JSValueConst ex)
+{
+    JSValue frames = JS_GetErrorFrames(ctx, ex);
+    if (JS_IsString(frames) || !JS_IsObject(ex)) return frames;
+    JS_FreeValue(ctx, frames);
+    JSAtom atom = JS_NewAtom(ctx, "stack");
+    JSValue own;
+    if (!ns_console_data_property(ctx, ex, atom, &own) || !JS_IsString(own)) {
+        JS_FreeValue(ctx, own);
+        own = JS_UNDEFINED;
+    }
+    JS_FreeAtom(ctx, atom);
+    return own;
+}
+
 static gboolean
 ns_console_has_own(JSContext *ctx, JSValueConst obj, JSAtom atom)
 {
@@ -62676,11 +63071,17 @@ static void
 ns_console_append_error_like(GString *out, const char *name, const char *msg,
                              const char *stack)
 {
+    gsize head_start = out->len;
     if (name && *name) g_string_append(out, name);
     if (msg && *msg) {
         if (name && *name) g_string_append(out, ": ");
         g_string_append(out, msg);
     }
+    gsize head_len = out->len - head_start;
+    if (stack && head_len &&
+        strncmp(stack, out->str + head_start, head_len) == 0 &&
+        (stack[head_len] == '\n' || stack[head_len] == '\0'))
+        stack += stack[head_len] ? head_len + 1 : head_len;
     if (stack && *stack) {
         if ((name && *name) || (msg && *msg)) g_string_append_c(out, '\n');
         g_string_append(out, stack);
@@ -63233,7 +63634,7 @@ ns_ce_log_error(ns_js *js, const char *cb_name)
     }
     const char *msg = JS_ToCString(js->ctx, ex);
     if (msg && js->log_cb) {
-        JSValue stack = JS_GetPropertyStr(js->ctx, ex, "stack");
+        JSValue stack = ns_js_exception_frames(js->ctx, ex);
         const char *stk = NULL;
         if (!JS_IsUndefined(stack) && !JS_IsNull(stack))
             stk = JS_ToCString(js->ctx, stack);
@@ -64633,6 +65034,18 @@ ns_install_event_handler_props(JSContext *ctx, JSValueConst target)
 {
     for (gsize i = 0; i < G_N_ELEMENTS(ns_event_handler_names); i++)
         ns_set_if_missing(ctx, target, ns_event_handler_names[i], JS_NULL);
+}
+
+static void
+ns_install_document_handler_props(JSContext *ctx, JSValueConst document)
+{
+    static const char *const names[] = {
+        "onreadystatechange", "onvisibilitychange",
+        "onpointerlockchange", "onpointerlockerror",
+    };
+    ns_install_event_handler_props(ctx, document);
+    for (gsize i = 0; i < G_N_ELEMENTS(names); i++)
+        ns_set_if_missing(ctx, document, names[i], JS_NULL);
 }
 
 static JSValue
@@ -67231,9 +67644,9 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
     ns_bind_ctor_proto_fn(ctx, global, "KeyboardEvent", "getModifierState",
                           ns_event_get_modifier_state, 1);
     ns_bind_ctor_proto_fn(ctx, global, "PointerEvent", "getCoalescedEvents",
-                          ns_event_empty_array, 0);
+                          ns_pointer_event_get_coalesced, 0);
     ns_bind_ctor_proto_fn(ctx, global, "PointerEvent", "getPredictedEvents",
-                          ns_event_empty_array, 0);
+                          ns_pointer_event_get_predicted, 0);
     ns_bind_ctor_proto_fn(ctx, global, "InputEvent", "getTargetRanges",
                           ns_event_empty_array, 0);
     ns_bind_ctor_proto_fn(ctx, global, "StorageEvent", "initStorageEvent",
@@ -67635,6 +68048,8 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
         "onoffline", "ononline", "onresize", "onscroll", "onstorage",
         "onerror", "onrejectionhandled", "onunhandledrejection",
         "onlanguagechange", "onafterprint", "onbeforeprint",
+        "onpagereveal", "onpageswap", "ondevicemotion",
+        "ondeviceorientation",
     };
     for (gsize i = 0; i < G_N_ELEMENTS(window_event_handlers); i++)
         JS_SetPropertyStr(ctx, global, window_event_handlers[i], JS_NULL);
@@ -67643,6 +68058,7 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
     ns_bind_fn(ctx, global, "requestIdleCallback", ns_window_request_idle_callback, 2);
     ns_bind_fn(ctx, global, "cancelIdleCallback",  ns_js_clearTimer,                1);
     ns_install_idle_deadline(ctx, global);
+    ns_install_input_caps(ctx, global);
 
     JS_SetPropertyStr(ctx, global, "screenX",     JS_NewInt32(ctx, 0));
     JS_SetPropertyStr(ctx, global, "screenY",     JS_NewInt32(ctx, 0));
@@ -70670,7 +71086,7 @@ ns_realm_document_install_api(JSContext *ctx, JSValueConst doc)
     JS_DefinePropertyValueStr(ctx, doc, "\xffrealmdoc", JS_TRUE, 0);
     JS_SetPropertyFunctionList(ctx, doc, ns_document_funcs,
                                G_N_ELEMENTS(ns_document_funcs));
-    ns_install_event_handler_props(ctx, doc);
+    ns_install_document_handler_props(ctx, doc);
 }
 
 static const JSCFunctionListEntry ns_document_proto_accessors[] = {
@@ -70777,6 +71193,23 @@ ns_location_get_origin(JSContext *ctx, JSValueConst this_val)
 {
     (void)this_val;
     return ns_location_part(ctx, G_STRUCT_OFFSET(ns_url_parts, origin), "");
+}
+
+static JSValue
+ns_location_get_ancestor_origins(JSContext *ctx, JSValueConst this_val)
+{
+    ns_js *js = js_from_ctx(ctx);
+    JSAtom key = JS_GetEnginePrivateAtom(ctx, "__ndAncestorOrigins");
+    JSValue list = key != JS_ATOM_NULL && JS_IsObject(this_val)
+        ? JS_GetProperty(ctx, this_val, key) : JS_UNDEFINED;
+    if (!JS_IsObject(list)) {
+        JS_FreeValue(ctx, list);
+        list = ns_js_ancestor_origins(js, ctx, ns_js_frame_of_realm(js, ctx));
+        if (key != JS_ATOM_NULL && JS_IsObject(this_val) && JS_IsObject(list))
+            JS_DefinePropertyValue(ctx, this_val, key, JS_DupValue(ctx, list), 0);
+    }
+    if (key != JS_ATOM_NULL) JS_FreeAtom(ctx, key);
+    return list;
 }
 
 static JSValue
@@ -71030,7 +71463,9 @@ ns_pinned_wrappers_release(ns_js *js)
 }
 
 static const JSCFunctionListEntry ns_location_funcs[] = {
+    JS_CGETSET_DEF("ancestorOrigins", ns_location_get_ancestor_origins, NULL),
     JS_CGETSET_DEF("href",     ns_location_get_href, ns_location_set_href),
+    JS_CGETSET_DEF("origin",   ns_location_get_origin, NULL),
     JS_CGETSET_DEF("protocol", ns_location_get_protocol, ns_location_set_protocol),
     JS_CGETSET_DEF("host",     ns_location_get_host, ns_location_set_host),
     JS_CGETSET_DEF("hostname", ns_location_get_hostname, ns_location_set_hostname),
@@ -71038,7 +71473,6 @@ static const JSCFunctionListEntry ns_location_funcs[] = {
     JS_CGETSET_DEF("pathname", ns_location_get_pathname, ns_location_set_pathname),
     JS_CGETSET_DEF("search",   ns_location_get_search, ns_location_set_search),
     JS_CGETSET_DEF("hash",     ns_location_get_hash, ns_location_set_hash),
-    JS_CGETSET_DEF("origin",   ns_location_get_origin, NULL),
     JS_CFUNC_DEF("assign",   1, ns_location_assign),
     JS_CFUNC_DEF("reload",   0, ns_location_reload),
     JS_CFUNC_DEF("replace",  1, ns_location_replace),
@@ -71766,7 +72200,7 @@ ns_js_install_document(ns_js *js, ns_node *doc, const char *base_url)
                               JS_FALSE, JS_PROP_C_W_E);
     JS_SetPropertyFunctionList(ctx, document, ns_document_funcs,
                                G_N_ELEMENTS(ns_document_funcs));
-    ns_install_event_handler_props(ctx, document);
+    ns_install_document_handler_props(ctx, document);
     {
         JSValue doc_ctor = JS_GetPropertyStr(ctx, global, "HTMLDocument");
         if (!JS_IsObject(doc_ctor)) {
@@ -72524,7 +72958,12 @@ ns_js_report_exception_at(ns_js *js, JSValueConst ex, const char *filename,
 static void
 ns_js_report_uncaught(ns_js *js, JSValueConst ex, const char *origin)
 {
-    ns_js_report_exception_at(js, ex, origin, 0, 0);
+    char *file = NULL;
+    int line = 0, col = 0;
+    if (js && js->ctx)
+        ns_js_exception_position(js->ctx, ex, &file, &line, &col);
+    ns_js_report_exception_at(js, ex, file && line ? file : origin, line, col);
+    g_free(file);
 }
 
 static char *
@@ -72577,7 +73016,7 @@ ns_js_exception_is_muted(ns_js *js, JSContext *ctx, JSValueConst ex,
 {
     if (!js || !js->muted_error_scripts) return FALSE;
     if (ns_js_script_errors_muted(js, filename)) return TRUE;
-    JSValue stack = JS_IsObject(ex) ? JS_GetPropertyStr(ctx, ex, "stack")
+    JSValue stack = JS_IsObject(ex) ? ns_js_exception_frames(ctx, ex)
                                     : JS_UNDEFINED;
     if (JS_IsException(stack)) {
         JS_FreeValue(ctx, JS_GetException(ctx));
@@ -73143,7 +73582,7 @@ ns_js_eval(ns_js *js, const char *src, gsize len, const char *origin)
                 JSValue ex = JS_GetException(js->ctx);
                 const char *msg = JS_ToCString(js->ctx, ex);
                 if (msg && js->log_cb) {
-                    JSValue stk = JS_GetPropertyStr(js->ctx, ex, "stack");
+                    JSValue stk = ns_js_exception_frames(js->ctx, ex);
                     const char *stack = JS_ToCString(js->ctx, stk);
                     char *line = g_strdup_printf("JS error in %s: %s%s%s",
                                                  origin ? origin : "inline", msg,
@@ -73222,7 +73661,7 @@ ns_js_eval(ns_js *js, const char *src, gsize len, const char *origin)
         JSValue ex = JS_GetException(js->ctx);
         const char *msg = JS_ToCString(js->ctx, ex);
         if (msg && js->log_cb) {
-            JSValue stk = JS_GetPropertyStr(js->ctx, ex, "stack");
+            JSValue stk = ns_js_exception_frames(js->ctx, ex);
             const char *stack = JS_ToCString(js->ctx, stk);
             char *line = g_strdup_printf("JS error in %s: %s%s%s",
                                          origin ? origin : "inline",
@@ -74469,7 +74908,7 @@ ns_js_log_module_failure(ns_js *js, JSContext *ctx, const char *what,
     if (!js->log_cb) return;
     const char *msg = JS_ToCString(ctx, ex);
     if (!msg) return;
-    JSValue stack = JS_IsObject(ex) ? JS_GetPropertyStr(ctx, ex, "stack")
+    JSValue stack = JS_IsObject(ex) ? ns_js_exception_frames(ctx, ex)
                                     : JS_UNDEFINED;
     const char *stack_s = JS_IsString(stack) ? JS_ToCString(ctx, stack) : NULL;
     char *line = g_strdup_printf("JS module %s in %s: %s%s%s", what,
@@ -74913,8 +75352,8 @@ ns_js_eval_script_source(ns_js *js, ns_node *script, const char *source,
             JSValue exception = JS_GetException(realm);
             const char *message = JS_ToCString(realm, exception);
             if (message && js->log_cb) {
-                JSValue stack_value = JS_GetPropertyStr(realm, exception,
-                                                        "stack");
+                JSValue stack_value = ns_js_exception_frames(realm,
+                                                             exception);
                 const char *stack = JS_ToCString(realm, stack_value);
                 char *line = g_strdup_printf("JS error in %s: %s%s%s",
                     origin ? origin : "inline", message,
@@ -77924,7 +78363,7 @@ ns_js_run_iframe_scripts(ns_js *js, ns_node *content_root,
                 JSValue ex = JS_GetException(fctx);
                 const char *m = JS_ToCString(fctx, ex);
                 if (m && js->log_cb) {
-                    JSValue stk = JS_GetPropertyStr(fctx, ex, "stack");
+                    JSValue stk = ns_js_exception_frames(fctx, ex);
                     const char *s = JS_ToCString(fctx, stk);
                     char *line = g_strdup_printf("JS error in %s: %s%s%s",
                                                  source->url, m,
@@ -77989,7 +78428,7 @@ ns_js_run_iframe_scripts(ns_js *js, ns_node *content_root,
                 JSValue ex = JS_GetException(js->ctx);
                 const char *m = JS_ToCString(js->ctx, ex);
                 if (m && js->log_cb) {
-                    JSValue stk = JS_GetPropertyStr(js->ctx, ex, "stack");
+                    JSValue stk = ns_js_exception_frames(js->ctx, ex);
                     const char *s = JS_ToCString(js->ctx, stk);
                     char *line = g_strdup_printf("JS error in %s: %s%s%s",
                                                  origin ? origin : "inline", m,

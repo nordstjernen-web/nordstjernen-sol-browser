@@ -225,6 +225,7 @@ struct ns_js {
     gpointer       focus_guard;
     gpointer       parser_hold;
     gboolean      pointer_input;
+    gboolean      focus_from_input;
     gboolean      autofocus_processed;
     const ns_node *focus_nav_start;
     const ns_node *drag_candidate;

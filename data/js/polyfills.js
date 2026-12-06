@@ -208,6 +208,7 @@
             Object.defineProperty(list, i, { value: copy[i], enumerable: true, configurable: true });
         return list;
     }
+    globalThis.__ndNewDOMStringList = newDOMStringList;
 
     function normHeader(k) { return String(k).toLowerCase(); }
     var HTTP_WS = /^[\t\n\r ]+|[\t\n\r ]+$/g;
