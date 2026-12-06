@@ -34,6 +34,7 @@
 #define NS_PROC_ANIM_FRAME_US  (G_USEC_PER_SEC / 60)
 #define NS_PROC_ANIM_FRAME_SLACK_US (NS_PROC_ANIM_FRAME_US / 4)
 #define NS_PROC_RELOAD_RESTART_US (1000 * 1000)
+#define NS_PROC_USER_ACTIVATION_US (5 * G_USEC_PER_SEC)
 #define NS_PROC_OPAQUE_INITIATOR_CARRY "null\n\n\n\n"
 #define NS_PV_WHEEL_STEP_PX    100.0
 #define NS_PV_WHEEL_TAU_MS     45.0
@@ -290,6 +291,8 @@ struct NsProcView {
 
     NsPointerLock *plock;
     gboolean    plock_suppress;
+    gint64      plock_release_us;
+    gint64      user_action_us;
     int         plock_dx, plock_dy;
 
     gboolean    has_selection;
@@ -3348,6 +3351,23 @@ pv_note_user_action(NsProcView *v)
 {
     v->download_credit = TRUE;
     v->download_declined = FALSE;
+    v->user_action_us = g_get_monotonic_time();
+}
+
+static gboolean
+pv_user_activation_fresh(const NsProcView *v)
+{
+    return v->user_action_us &&
+           g_get_monotonic_time() - v->user_action_us <
+               NS_PROC_USER_ACTIVATION_US;
+}
+
+static gboolean
+pv_capability_denied(NsProcView *v, ns_perm_kind kind)
+{
+    g_autofree char *origin = v->current_url
+        ? ns_proc_url_origin(v->current_url) : NULL;
+    return ns_perm_get(origin, kind) == NS_PERM_DENY;
 }
 static void pv_perm_bar_show(NsProcView *v, ns_perm_kind kind, const char *origin);
 
@@ -4120,8 +4140,11 @@ static void
 pv_apply_window_action(NsProcView *v, const char *action)
 {
     if (!v || !action) return;
-    if (strcmp(action, "fullscreen-enter") == 0 ||
-        strcmp(action, "fullscreen-exit") == 0)
+    if (strcmp(action, "fullscreen-exit") == 0)
+        post_emit(v, NS_PROC_EVT_FULLSCREEN, action);
+    else if (strcmp(action, "fullscreen-enter") == 0 &&
+             pv_user_activation_fresh(v) &&
+             !pv_capability_denied(v, NS_CAP_FULLSCREEN))
         post_emit(v, NS_PROC_EVT_FULLSCREEN, action);
 }
 
@@ -4131,7 +4154,19 @@ pv_release_pointer_lock(NsProcView *v)
     if (!ns_pointer_lock_active(v->plock)) return;
     ns_pointer_lock_release(v->plock);
     v->plock_suppress = TRUE;
+    v->plock_release_us = g_get_monotonic_time();
     v->plock_dx = v->plock_dy = 0;
+    Req *req = g_new0(Req, 1);
+    req->type = REQ_EVAL;
+    req->kind = 1;
+    req->query = g_strdup("document.exitPointerLock()");
+    push_req(v, req);
+}
+
+static void
+pv_refuse_pointer_lock(NsProcView *v)
+{
+    v->plock_suppress = TRUE;
     Req *req = g_new0(Req, 1);
     req->type = REQ_EVAL;
     req->kind = 1;
@@ -4149,18 +4184,19 @@ pv_sync_pointer_lock(NsProcView *v, gboolean locked)
     }
     if (v->plock_suppress || ns_pointer_lock_active(v->plock) || !v->area)
         return;
+    if (!pv_user_activation_fresh(v) ||
+        v->user_action_us <= v->plock_release_us ||
+        pv_capability_denied(v, NS_CAP_POINTER_LOCK)) {
+        pv_refuse_pointer_lock(v);
+        return;
+    }
     GtkRoot *root = gtk_widget_get_root(v->area);
     if (GTK_IS_WINDOW(root) && gtk_window_is_active(GTK_WINDOW(root)) &&
         gtk_widget_has_focus(v->area)) {
         ns_pointer_lock_engage(v->plock, v->pointer_x, v->pointer_y);
         return;
     }
-    v->plock_suppress = TRUE;
-    Req *req = g_new0(Req, 1);
-    req->type = REQ_EVAL;
-    req->kind = 1;
-    req->query = g_strdup("document.exitPointerLock()");
-    push_req(v, req);
+    pv_refuse_pointer_lock(v);
 }
 
 static void
@@ -4474,7 +4510,8 @@ on_result(gpointer data)
             pv_popup_poll(v);
         if (res->ok && res->webauthn)
             pv_webauthn_poll(v);
-        if (current && res->ok && res->clipboard && v->area) {
+        if (current && res->ok && res->clipboard && v->area &&
+            pv_user_activation_fresh(v)) {
             gdk_clipboard_set_text(gtk_widget_get_clipboard(v->area),
                                    res->clipboard);
             post_emit(v, NS_PROC_EVT_STATUS, ns_i18n("Copied to clipboard"));

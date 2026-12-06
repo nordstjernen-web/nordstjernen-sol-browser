@@ -3,6 +3,12 @@ Changelog:
 
 1.0.56-dev:
 ======
+* Security: the browser window enters fullscreen, locks the pointer or
+  writes the clipboard for a page only within five seconds of a click or
+  key press in that tab, and never for fullscreen or pointer lock when
+  the site is set to Block. After Escape releases the pointer, a page
+  cannot lock it again until the next click or key press. These were
+  applied whenever the page's renderer reported them.
 * Security: a renderer that has shown a `data:` or `javascript:` page is
   locked to a site of its own, so the next navigation to any site starts
   a new renderer. Such a renderer, for instance one a popup opened on a
