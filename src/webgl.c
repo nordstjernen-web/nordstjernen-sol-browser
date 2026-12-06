@@ -100,9 +100,10 @@ typedef struct ns_wgl_vao {
 } ns_wgl_vao;
 
 static JSClassID ns_webgl_class_id;
-static GHashTable *g_webgl_by_node;
-static ns_webgl *wgl_active;
+static __thread GHashTable *g_webgl_by_node;
+static __thread ns_webgl *wgl_active;
 
+static GMutex g_webgl_decisions_lock;
 static GHashTable *g_webgl_decisions;
 static char *g_webgl_pending;
 
@@ -119,8 +120,10 @@ ns_webgl_record_decision(const char *origin, gboolean allow)
 char *
 ns_webgl_take_pending_origin(void)
 {
+    g_mutex_lock(&g_webgl_decisions_lock);
     char *origin = g_webgl_pending;
     g_webgl_pending = NULL;
+    g_mutex_unlock(&g_webgl_decisions_lock);
     return origin;
 }
 
@@ -134,19 +137,23 @@ void
 ns_webgl_set_state(const char *origin, int state)
 {
     if (!origin || !*origin) return;
+    g_mutex_lock(&g_webgl_decisions_lock);
     if (state == 1 || state == 2)
         ns_webgl_record_decision(origin, state == 1);
     else if (g_webgl_decisions)
         g_hash_table_remove(g_webgl_decisions, origin);
     if (g_webgl_pending && g_strcmp0(g_webgl_pending, origin) == 0)
         g_clear_pointer(&g_webgl_pending, g_free);
+    g_mutex_unlock(&g_webgl_decisions_lock);
 }
 
 void
 ns_webgl_clear_decisions(void)
 {
+    g_mutex_lock(&g_webgl_decisions_lock);
     if (g_webgl_decisions)
         g_hash_table_remove_all(g_webgl_decisions);
+    g_mutex_unlock(&g_webgl_decisions_lock);
 }
 
 static gboolean
@@ -165,22 +172,24 @@ ns_webgl_permission(ns_js *js)
         return FALSE;
     }
 
+    g_mutex_lock(&g_webgl_decisions_lock);
     if (!g_webgl_decisions)
         g_webgl_decisions = g_hash_table_new_full(g_str_hash, g_str_equal,
                                                   g_free, NULL);
     gpointer recorded = NULL;
+    gboolean allowed = TRUE;
     if (g_hash_table_lookup_extended(g_webgl_decisions, origin, NULL,
                                      &recorded)) {
+        allowed = GPOINTER_TO_INT(recorded) != 2;
         g_free(origin);
-        return GPOINTER_TO_INT(recorded) != 2;
+    } else {
+        g_hash_table_insert(g_webgl_decisions, g_strdup(origin),
+                            GINT_TO_POINTER(1));
+        g_free(g_webgl_pending);
+        g_webgl_pending = origin;
     }
-
-    g_hash_table_insert(g_webgl_decisions, g_strdup(origin),
-                        GINT_TO_POINTER(1));
-    g_free(g_webgl_pending);
-    g_webgl_pending = g_strdup(origin);
-    g_free(origin);
-    return TRUE;
+    g_mutex_unlock(&g_webgl_decisions_lock);
+    return allowed;
 }
 
 static int

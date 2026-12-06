@@ -149,6 +149,8 @@ ns_canvas_state_free(gpointer data)
     if (st->surf) cairo_surface_destroy(st->surf);
     if (JS_IsObject(st->ctx2d)) JS_FreeValueRT(st->rt, st->ctx2d);
     if (st->owned_node) ns_node_free(st->owned_node);
+    if (st->link && !st->link_source) ns_offscreen_link_close(st->link);
+    ns_offscreen_link_unref(st->link);
     g_free(st->font);
     g_free(st);
 }
@@ -899,15 +901,43 @@ cairo_surface_t *
 ns_js_canvas_surface(ns_js *js, const ns_node *n)
 {
     if (!n) return NULL;
+    ns_canvas_state *st = js && js->canvas_states
+        ? g_hash_table_lookup(js->canvas_states, n) : NULL;
+    if (st && st->link && !st->link_source) {
+        cairo_surface_t *frame = ns_offscreen_link_frame(st->link);
+        return frame ? frame : st->surf;
+    }
     cairo_surface_t *gl = ns_webgl_canvas_surface(n);
     if (gl) return gl;
 #ifdef ND_HAVE_WEBGPU
-    cairo_surface_t *gpu = ns_webgpu_canvas_surface(n);
+    cairo_surface_t *gpu = js && js->worker_host ? NULL : ns_webgpu_canvas_surface(n);
     if (gpu) return gpu;
 #endif
-    if (!js || !js->canvas_states) return NULL;
-    ns_canvas_state *st = g_hash_table_lookup(js->canvas_states, n);
     return st ? st->surf : NULL;
+}
+
+void
+ns_canvas_links_present(ns_js *js)
+{
+    if (!js || !js->linked_canvases || !js->canvas_states) return;
+    for (guint i = 0; i < js->linked_canvases->len; i++) {
+        const ns_node *n = g_ptr_array_index(js->linked_canvases, i);
+        ns_canvas_state *st = g_hash_table_lookup(js->canvas_states, n);
+        if (!st || !st->link || !st->link_source) continue;
+        cairo_surface_t *src = ns_js_canvas_surface(js, n);
+        if (!src) continue;
+        int w = cairo_image_surface_get_width(src);
+        int h = cairo_image_surface_get_height(src);
+        if (w <= 0 || h <= 0) continue;
+        cairo_surface_t *copy = ns_canvas_surface_copy(src, w, h);
+        if (copy) ns_offscreen_link_push(st->link, copy);
+    }
+}
+
+void
+ns_canvas_links_clear(ns_js *js)
+{
+    if (js && js->linked_canvases) g_ptr_array_set_size(js->linked_canvases, 0);
 }
 
 static ns_canvas_state *
@@ -3854,7 +3884,7 @@ static JSValue
 ns_canvas_get_webgl(JSContext *ctx, ns_js *js, ns_canvas_state *st, const ns_node *el,
                     JSValueConst canvas_obj, int version, JSValueConst options)
 {
-    if (st->context_kind == 1 || st->context_kind == 3 || js->worker_host)
+    if (st->context_kind == 1 || st->context_kind == 3)
         return JS_NULL;
     JSValue gl = ns_webgl_get_context(ctx, js, canvas_obj, el, version, options);
     if (!JS_IsNull(gl)) {
@@ -3918,6 +3948,13 @@ ns_canvas_get_context(JSContext *ctx, const ns_node *el, JSValueConst canvas_obj
     ns_js *js = js_from_ctx(ctx);
     ns_canvas_state *st = js && el ? ns_canvas_state_for(js, el) : NULL;
     if (!st) return JS_NULL;
+    if (st->detached || (st->link && !st->link_source))
+        return ns_canvas_throw_dom(ctx, "InvalidStateError", offscreen
+            ? "Failed to execute 'getContext' on 'OffscreenCanvas': "
+              "OffscreenCanvas object is detached"
+            : "Failed to execute 'getContext' on 'HTMLCanvasElement': "
+              "Cannot get context from a canvas that has transferred its control "
+              "to offscreen.");
     gboolean threw = FALSE;
     ns_canvas_ctx_type type = ns_canvas_ctx_type_of(ctx, argv[0], &threw);
     if (threw) return JS_EXCEPTION;

@@ -396,3 +396,22 @@ python3 -m http.server 8000 &
 A minimal smoke test page is a hello-triangle: create a vertex + fragment
 shader, link a program, upload three vertices, and call
 `drawArrays(gl.TRIANGLES, 0, 3)`.
+
+## Workers and `transferControlToOffscreen`
+
+A WebGL context can be created on an `OffscreenCanvas` in a dedicated
+worker. The context table and the "current context" cache in
+`src/webgl.c` are per thread, so a worker's contexts live and die on the
+worker's thread with their own GL context; the per-origin permission
+table is shared behind a lock.
+
+`canvas.transferControlToOffscreen()` creates an `ns_offscreen_link`
+(`src/offscreen_link.c`) owned by the canvas element and returns an
+`OffscreenCanvas` holding a reference to it. `postMessage` carries the
+link's id; the receiving thread looks the link up and attaches it to a
+new `OffscreenCanvas`. Whenever script on that thread draws, an idle
+source copies the canvas (WebGL readback or 2D surface) and pushes the
+copy into the link, which wakes the owning page to repaint; the painter
+shows the latest frame scaled to the element's box. The element's own
+`width`/`height` attributes are not changed by the worker resizing its
+canvas.

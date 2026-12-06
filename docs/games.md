@@ -104,12 +104,13 @@ path they play. `scripts/games-check.sh` now uses that path.
   network thread and the page's thread both change it, so the stream
   could be freed while a chunk for it was still queued. The count is
   atomic now: 80 of 80 chess.com loads exit cleanly.
+- **No `canvas.transferControlToOffscreen()`.** 2048 prefers to draw in a
+  worker through it and fell back to the main thread. The engine now has
+  it, with 2D and WebGL contexts in workers; 2048 still renders and
+  plays in the check. Which path it takes was not inspected.
 
 ## Open
 
-- **2048 runs on its fallback path.** The page prefers to draw in a worker
-  through `canvas.transferControlToOffscreen()`, which the engine does not
-  have, and falls back to drawing on the main thread.
 - **Cloudflare verification.** Sites behind a Cloudflare challenge
   (Cookie Clicker, lichess sign-up) stop at the verification page, which
   logs `[Cloudflare Turnstile] Unhandled error`. Whatever the challenge

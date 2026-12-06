@@ -1294,21 +1294,109 @@ ns_offscreen_construct(JSContext *ctx, JSValueConst new_target, int argc,
                 "'unsigned long long' value range.");
         dims[i] = trunc(dims[i]);
     }
-    ns_js *js = js_from_ctx(ctx);
-    if (!js) return JS_ThrowTypeError(ctx, "OffscreenCanvas is not available here");
+    if (!js_from_ctx(ctx))
+        return JS_ThrowTypeError(ctx, "OffscreenCanvas is not available here");
     JSValue proto = ns_api_proto_of_ctor(ctx, new_target, "OffscreenCanvas");
-    JSValue obj = ns_hidden_new(ctx, NS_HK_OFFSCREEN, proto);
+    JSValue obj = ns_offscreen_new(ctx, proto, dims[0], dims[1], 0);
     JS_FreeValue(ctx, proto);
+    return obj;
+}
+
+JSValue
+ns_offscreen_new(JSContext *ctx, JSValueConst proto, double w, double h,
+                 guint64 link_id)
+{
+    ns_js *js = js_from_ctx(ctx);
+    JSValue obj = ns_hidden_new(ctx, NS_HK_OFFSCREEN, proto);
     if (JS_IsException(obj)) return obj;
     ns_node *el = ns_node_new_element(g_strdup("canvas"));
     ns_hidden_set_ptr(obj, el);
     ns_canvas_state_for(js, el)->owned_node = el;
-    ns_hset(ctx, obj, "width", JS_NewFloat64(ctx, dims[0]));
-    ns_hset(ctx, obj, "height", JS_NewFloat64(ctx, dims[1]));
+    ns_hset(ctx, obj, "width", JS_NewFloat64(ctx, w));
+    ns_hset(ctx, obj, "height", JS_NewFloat64(ctx, h));
     ns_hset(ctx, obj, "oncontextlost", JS_NULL);
     ns_hset(ctx, obj, "oncontextrestored", JS_NULL);
     ns_offscreen_sync_size(ctx, obj);
+    ns_offscreen_link *link = link_id ? ns_offscreen_link_find(link_id) : NULL;
+    if (link) {
+        ns_canvas_state *st = ns_canvas_state_for(js, el);
+        st->link = link;
+        st->link_source = TRUE;
+        if (!js->linked_canvases) js->linked_canvases = g_ptr_array_new();
+        g_ptr_array_add(js->linked_canvases, el);
+    }
     return obj;
+}
+
+JSValue
+ns_offscreen_from_wire(JSContext *ctx, guint64 link_id, int w, int h)
+{
+    if (!js_from_ctx(ctx)) return JS_NULL;
+    JSValue proto = ns_api_proto(ctx, "OffscreenCanvas");
+    JSValue obj = ns_offscreen_new(ctx, proto, w, h, link_id);
+    JS_FreeValue(ctx, proto);
+    return obj;
+}
+
+gboolean
+ns_offscreen_wire_info(JSContext *ctx, JSValueConst obj, guint64 *link_id,
+                       int *w, int *h)
+{
+    ns_js *js = js_from_ctx(ctx);
+    const ns_node *el = ns_offscreen_node(obj);
+    if (!js || !el) return FALSE;
+    ns_canvas_state *st = ns_canvas_state_for(js, el);
+    if (!st || st->context_kind || st->detached) return FALSE;
+    if (link_id) *link_id = ns_offscreen_link_id(st->link);
+    if (w) *w = st->w;
+    if (h) *h = st->h;
+    return TRUE;
+}
+
+void
+ns_offscreen_detach(JSContext *ctx, JSValueConst obj)
+{
+    ns_js *js = js_from_ctx(ctx);
+    const ns_node *el = ns_offscreen_node(obj);
+    if (!js || !el) return;
+    ns_canvas_state *st = ns_canvas_state_for(js, el);
+    if (!st) return;
+    st->detached = TRUE;
+    if (js->linked_canvases) g_ptr_array_remove(js->linked_canvases, (gpointer)el);
+    g_clear_pointer(&st->link, ns_offscreen_link_unref);
+    st->link_source = FALSE;
+    ns_hset(ctx, obj, "width", JS_NewFloat64(ctx, 0));
+    ns_hset(ctx, obj, "height", JS_NewFloat64(ctx, 0));
+    ns_offscreen_sync_size(ctx, obj);
+}
+
+static void
+ns_canvas_link_repaint(gpointer data)
+{
+    ns_js *js = data;
+    if (js->repaint_cb) js->repaint_cb(js->repaint_user_data);
+}
+
+JSValue
+ns_element_transferControlToOffscreen(JSContext *ctx, JSValueConst this_val,
+                                      int argc, JSValueConst *argv)
+{
+    (void)argc; (void)argv;
+    ns_js *js = js_from_ctx(ctx);
+    const ns_node *el = ns_unwrap_element(this_val);
+    if (!js || !el || !ns_node_is_tag(el, NS_TAG_CANVAS))
+        return JS_ThrowTypeError(ctx, "Illegal invocation");
+    ns_canvas_state *st = ns_canvas_state_for(js, el);
+    if (st->context_kind)
+        return ns_canvas_throw_dom(ctx, "InvalidStateError",
+            "Failed to execute 'transferControlToOffscreen' on 'HTMLCanvasElement': "
+            "Cannot transfer control from a canvas that has a rendering context.");
+    if (st->link)
+        return ns_canvas_throw_dom(ctx, "InvalidStateError",
+            "Failed to execute 'transferControlToOffscreen' on 'HTMLCanvasElement': "
+            "Cannot transfer control from a canvas for more than one time.");
+    st->link = ns_offscreen_link_new(js->main_context, ns_canvas_link_repaint, js);
+    return ns_offscreen_from_wire(ctx, ns_offscreen_link_id(st->link), st->w, st->h);
 }
 
 static gboolean

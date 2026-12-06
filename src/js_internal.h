@@ -17,6 +17,7 @@
 #include "dom.h"
 #include "image.h"
 #include "layout.h"
+#include "offscreen_link.h"
 
 typedef struct ns_worker_host ns_worker_host;
 
@@ -39,6 +40,9 @@ typedef struct ns_canvas_state {
     ns_node *owned_node;
     int context_kind;
     int layer_depth;
+    ns_offscreen_link *link;
+    gboolean link_source;
+    gboolean detached;
 } ns_canvas_state;
 
 typedef struct ns_path2d {
@@ -258,6 +262,8 @@ struct ns_js {
     int            mic_holds;
     int            camera_holds;
     GHashTable   *canvas_states;
+    GPtrArray    *linked_canvases;
+    guint         present_idle;
     ns_image_cache *image_cache;
     struct ns_anim *anim;
     GHashTable   *js_image_loads;
@@ -762,6 +768,16 @@ JSValue ns_textmetrics_new(JSContext *ctx, JSContext *realm, const double v[10])
 JSValue ns_imagedata_new(JSContext *ctx, JSContext *realm, int w, int h,
                          const uint8_t *rgba);
 const ns_node *ns_offscreen_node(JSValueConst obj);
+JSValue ns_offscreen_new(JSContext *ctx, JSValueConst proto, double w, double h,
+                         guint64 link_id);
+gboolean ns_offscreen_wire_info(JSContext *ctx, JSValueConst obj, guint64 *link_id,
+                                int *w, int *h);
+void ns_offscreen_detach(JSContext *ctx, JSValueConst obj);
+JSValue ns_offscreen_from_wire(JSContext *ctx, guint64 link_id, int w, int h);
+JSValue ns_element_transferControlToOffscreen(JSContext *ctx, JSValueConst this_val,
+                                              int argc, JSValueConst *argv);
+void ns_canvas_links_present(ns_js *js);
+void ns_canvas_links_clear(ns_js *js);
 void ns_canvas_install(JSContext *ctx, JSValueConst global, gboolean window);
 
 void ns_bind_fn_if_not_callable(JSContext *ctx, JSValueConst obj, const char *name,
