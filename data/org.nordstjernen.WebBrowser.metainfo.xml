@@ -60,6 +60,19 @@
   </branding>
 
   <releases>
+    <release version="1.0.55" date="2026-12-06">
+      <description>
+        <p>Games, WebGL and extensions release.</p>
+        <ul>
+          <li>Security fixes for script running across frames and origins.</li>
+          <li>WebGL and 2D canvases can be drawn from a worker through OffscreenCanvas, and more WebGL extensions and shaders work.</li>
+          <li>More browser games play, and a crash while pages load is fixed.</li>
+          <li>Extensions: a background host, a toolbar button and menu, and network blocking for content blockers.</li>
+          <li>Forms: typed date and time inputs, and the caret stays in place in fields that reformat as you type.</li>
+          <li>Layout fixes for sticky positioning, flexbox, aspect ratio and generated content.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.54" date="2026-12-03">
       <description>
         <p>Security, JavaScript and media release.</p>
