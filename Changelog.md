@@ -142,6 +142,16 @@ Changelog:
   pointed. The parent's rule already covers the cache. The `cookies`
   directory, which also lives inside a directory a renderer could once
   write, is opened without following a symbolic link.
+* Security: the renderer applies its sandbox before it opens the HTTP
+  cache, the bytecode cache and the Safe Browsing store and before it
+  starts any worker thread. It used to open them first, unsandboxed,
+  although an earlier renderer could have written to them; a cache schema
+  upgrade then deleted the cache's `bodies` directory, wherever a planted
+  symbolic link pointed, and threads started that early were not covered
+  by the Landlock rules on Linux. Clearing the cache also removes a
+  symbolic link it finds instead of following it. When WebGL and WebGPU
+  are both off, the spell checker is loaded before the system call
+  filter, which then forbids loading code.
 
 1.0.55:
 ======
