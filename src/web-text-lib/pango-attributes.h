@@ -592,6 +592,15 @@ NsPangoAttribute *        ns_pango_attr_background_alpha_new         (guint16   
  */
 #define NS_PANGO_BREAKS_WORDS 3
 
+/**
+ * NS_PANGO_BREAKS_KEEP_ALL:
+ *
+ * A value for [func@Pango.attr_allow_breaks_new] that removes the line
+ * breaks between two letters or digits of the range, CJK ones included,
+ * as CSS word-break: keep-all.
+ */
+#define NS_PANGO_BREAKS_KEEP_ALL 4
+
 NS_PANGO_AVAILABLE_IN_1_44
 NsPangoAttribute *        ns_pango_attr_allow_breaks_new             (gboolean                     allow_breaks);
 

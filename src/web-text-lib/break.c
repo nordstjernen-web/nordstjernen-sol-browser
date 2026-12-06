@@ -2094,6 +2094,26 @@ remove_breaks_from_range (const char   *text,
 }
 
 static gboolean
+keep_all_letter (gunichar c)
+{
+  switch ((int) g_unichar_break_type (c))
+    {
+    case G_UNICODE_BREAK_IDEOGRAPHIC:
+    case G_UNICODE_BREAK_HANGUL_L_JAMO:
+    case G_UNICODE_BREAK_HANGUL_V_JAMO:
+    case G_UNICODE_BREAK_HANGUL_T_JAMO:
+    case G_UNICODE_BREAK_HANGUL_LV_SYLLABLE:
+    case G_UNICODE_BREAK_HANGUL_LVT_SYLLABLE:
+    case G_UNICODE_BREAK_CONDITIONAL_JAPANESE_STARTER:
+    case G_UNICODE_BREAK_ALPHABETIC:
+    case G_UNICODE_BREAK_NUMERIC:
+      return TRUE;
+    default:
+      return FALSE;
+    }
+}
+
+static gboolean
 handle_break_modes (const char      *text,
                     int              length,
                     NsPangoAttrList *attrs,
@@ -2143,6 +2163,24 @@ handle_break_modes (const char      *text,
                 log_attrs[pos].is_char_break = FALSE;
             }
 
+          tailored = TRUE;
+        }
+      else if (value == NS_PANGO_BREAKS_KEEP_ALL)
+        {
+          const char *p = g_utf8_offset_to_pointer (text, MAX (start_pos, 1) - 1);
+          gunichar prev = g_utf8_get_char (p);
+          for (pos = MAX (start_pos, 1); pos < end_pos; pos++)
+            {
+              gunichar cur;
+              p = g_utf8_next_char (p);
+              if (p >= text + length)
+                break;
+              cur = g_utf8_get_char (p);
+              if (log_attrs[pos].is_line_break &&
+                  keep_all_letter (prev) && keep_all_letter (cur))
+                log_attrs[pos].is_line_break = FALSE;
+              prev = cur;
+            }
           tailored = TRUE;
         }
 

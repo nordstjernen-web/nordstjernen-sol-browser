@@ -36,6 +36,11 @@ Changelog:
   `window.onpagereveal`, `onpageswap`, `ondevicemotion` and
   `ondeviceorientation` exist as event handler attributes, so feature
   checks of the form `'onvisibilitychange' in document` succeed.
+* Text: `word-break: keep-all` keeps Korean, Chinese and Japanese words
+  whole, as Chrome does, so lines break only at spaces and punctuation.
+  It was ignored, and Korean text broke in the middle of words on sites
+  that rely on it. The min-content width of such text is its longest
+  word.
 * DOM: a `NodeIterator` steps back when its current node is moved away
   with `replaceChildren()`, `insertAdjacentElement()` or
   `document.adoptNode()`, as it already did for `appendChild()`,
