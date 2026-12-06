@@ -3,6 +3,16 @@ Changelog:
 
 1.0.55:
 ======
+* JavaScript: engine errors use Chrome's wording where pages compare it.
+  The user agent names Chrome, and sign-in scripts (x.com's among them)
+  check that the engine's own errors agree: one of them folds the length
+  of the `toFixed` range error into the values it signs. Runaway
+  recursion now throws `RangeError: Maximum call stack size exceeded`
+  (it was `InternalError: stack overflow`, which code testing for a
+  `RangeError` missed), and `toFixed`, `toExponential`, `toPrecision`,
+  `toString(radix)`, a cyclic `__proto__`, an invalid array length, an
+  undefined variable (`x is not defined`), a malformed URI and
+  `toISOString` on an invalid date carry V8's messages.
 * Events: trusted input events carry what real input carries, so
   sign-in forms that score how a person used the page (x.com's login and
   signup flows among them) see a mouse and a keyboard, not a script.
