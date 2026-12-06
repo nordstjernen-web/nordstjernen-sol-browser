@@ -3,6 +3,20 @@ Changelog:
 
 1.0.55-dev:
 ======
+* XMLHttpRequest: a `<script>` inserted from the `load` or
+  `readystatechange` handler of a synchronous request runs. While the
+  engine waited for a synchronous request it skipped every inserted
+  script, including the ones the request's own handlers add, and jQuery
+  evaluates `$.ajax({dataType: "script", async: false})` exactly that
+  way. Freeciv-web loads its tileset tables like this, and without them
+  drew no terrain.
+* Canvas: `getImageData`, `createImageData` and `measureText` no longer
+  throw `InternalError: stack overflow` on a page that makes many
+  canvases. The engine wraps those methods so their results carry the
+  right interface prototype, and it wrapped the shared prototype method
+  again for every new 2D context, so the wrappers nested one level deeper
+  per context. Freeciv-web makes a canvas per sprite, some 4000 of them.
+  Each method is now wrapped once.
 * Games: `scripts/games-check.sh` drives each game through the renderer's
   real input path instead of the in-process headless path, whose clicks
   and keys several games ignored, and `scripts/games.list` has actions

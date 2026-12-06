@@ -25,6 +25,7 @@ No game was played through, and sound was not checked.
 | [Minesweeper Online](https://minesweeper.online/start/1) | Plays | A click reveals a cell and starts the clock |
 | [Chrome Dino](https://chromedino.com/) | Plays | Space starts the run and the score counts |
 | [Tetris](https://tetris.com/play-tetris) | Plays | Menu renders, PLAY starts a game, pieces move, rotate and hard-drop, and the score counts |
+| [Freeciv-web](https://freecivweb.com/webclient/?action=new&type=singleplayer) | Plays | A single-player game starts, the map and units render, and Turn Done moves to turn 2 |
 | [Cookie Clicker](https://orteil.dashnet.org/cookieclicker/) | Blocked | The site's Cloudflare verification page stops the load before the game appears |
 | [Quake (Qwasm)](https://qwasm.m-h.org.uk/) | Not rechecked | The launcher page renders; LibreQuake and shareware Quake ran in earlier builds |
 | [Hextris](https://hextris.io/) | Site problem | `hextris.io` serves a certificate for `*.github.io`, which every TLS client rejects |
@@ -84,6 +85,18 @@ path they play. `scripts/games-check.sh` now uses that path.
   blank same-origin document, its script runs in the frame, and a string
   result becomes the frame's content. Advertising scripts on most of
   these game pages make frames this way.
+- **Canvas methods were wrapped again for every 2D context.** The engine
+  wraps `getImageData`, `createImageData` and `measureText` to give their
+  results the right prototype, and did so on the shared prototype each
+  time a context was made. Freeciv-web makes about 4000 sprite canvases;
+  the next `getImageData` recursed through 4000 wrappers and threw
+  `InternalError: stack overflow`. Each method is now wrapped once.
+- **A script inserted from a synchronous XHR's handler did not run.**
+  jQuery evaluates `$.ajax({dataType: "script", async: false})` by
+  inserting a `<script>` element from the request's completion handler.
+  The engine skipped inserted scripts while it waited for a synchronous
+  request, so Freeciv-web never got its tileset tables and drew units on
+  a black map. The request's own handlers now run them.
 
 ## Open
 

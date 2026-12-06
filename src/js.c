@@ -23790,7 +23790,7 @@ ns_target_removeEventListener(JSContext *ctx, JSValueConst this_val,
 }
 
 static void
-ns_xhr_deliver(ns_xhr_state *st, ns_response *resp, GError *err)
+ns_xhr_deliver_events(ns_xhr_state *st, ns_response *resp, GError *err)
 {
     if (!st->ctx) {
         ns_response_free(resp);
@@ -24097,6 +24097,16 @@ ns_xhr_on_chunk(gpointer user_data, const char *hop_url, long status,
     ns_drain_mutations(st->js);
     ns_js_budget_pop(st->js, &bg);
     st->in_chunk = FALSE;
+}
+
+static void
+ns_xhr_deliver(ns_xhr_state *st, ns_response *resp, GError *err)
+{
+    ns_js *js = st->js;
+    gboolean sync_caller_waits = js && st->sync && js->in_pump;
+    if (sync_caller_waits) js->in_pump = FALSE;
+    ns_xhr_deliver_events(st, resp, err);
+    if (sync_caller_waits) js->in_pump = TRUE;
 }
 
 static gboolean
@@ -72570,11 +72580,13 @@ static const char ns_interface_links_src[] =
     "    return r;"
     "  }"
     "  function owner(o, k){ while (o) { if (Object.prototype.hasOwnProperty.call(o, k)) return o; o = Object.getPrototypeOf(o); } return null; }"
+    "  var wrappers = new WeakSet();"
     "  function wrap(o, k, after){"
     "    var d = o && Object.getOwnPropertyDescriptor(o, k);"
-    "    if (!d || typeof d.value !== 'function') return;"
+    "    if (!d || typeof d.value !== 'function' || wrappers.has(d.value)) return;"
     "    var orig = d.value;"
     "    var w = ({ [k]: function(){ return after(orig.apply(this, arguments), arguments); } })[k];"
+    "    wrappers.add(w);"
     "    try { Object.defineProperty(w, 'length', { value: orig.length, configurable: true }); } catch (e) {}"
     "    try { Object.defineProperty(o, k, { value: w, writable: d.writable, enumerable: d.enumerable, configurable: d.configurable }); } catch (e) {}"
     "  }"

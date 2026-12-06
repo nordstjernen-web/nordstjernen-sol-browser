@@ -15,3 +15,4 @@ dino|https://chromedino.com/|wait 6000;key Space;wait 2500;key Space;wait 400
 cookieclicker|https://orteil.dashnet.org/cookieclicker/|wait 20000
 tetris|https://tetris.com/play-tetris|wait 28000;click 550,503;wait 6000;key Left;wait 300;key Left;wait 300;key Up;wait 500;key Space;wait 2500;key Right;wait 300;key Space;wait 3000
 quake|https://qwasm.m-h.org.uk/|wait 9000
+freeciv|https://freecivweb.com/webclient/?action=new&type=singleplayer|wait 12000;click 444,357;type Nsbcheck;wait 500;click 617,473;wait 15000;click 452,45;wait 45000;click 747,438;wait 2000;click 765,457;wait 3000;click 1055,17;wait 8000
