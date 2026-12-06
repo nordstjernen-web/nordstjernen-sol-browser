@@ -14,6 +14,7 @@
 #define SMIL_SYNC_PASSES    32
 #define SMIL_TIME_EPSILON   1e-6
 #define SMIL_MAX_EVENTS     4096
+#define SMIL_NUMBER_SLOT    1
 
 typedef enum { SMIL_ANIMATE, SMIL_SET, SMIL_TRANSFORM, SMIL_MOTION } smil_kind;
 typedef enum { SMIL_LINEAR, SMIL_DISCRETE, SMIL_PACED, SMIL_SPLINE } smil_calc;
@@ -181,7 +182,8 @@ smil_nums_parse(const char *s, smil_nums *out)
 {
     out->nums = NULL;
     out->tpl = NULL;
-    if (!s || strchr(s, '#') || strstr(s, "url(")) return FALSE;
+    if (!s || strchr(s, '#') || strchr(s, SMIL_NUMBER_SLOT) || strstr(s, "url("))
+        return FALSE;
     out->nums = g_array_new(FALSE, FALSE, sizeof(double));
     out->tpl = g_string_new(NULL);
     for (const char *p = s; *p;) {
@@ -197,7 +199,7 @@ smil_nums_parse(const char *s, smil_nums *out)
         }
         double v = smil_span_value(p, len);
         g_array_append_val(out->nums, v);
-        g_string_append_c(out->tpl, '\001');
+        g_string_append_c(out->tpl, SMIL_NUMBER_SLOT);
         p += len;
     }
     if (out->nums->len == 0) {
@@ -237,13 +239,13 @@ smil_append_number(GString *out, double v)
 }
 
 static char *
-smil_nums_format(const GString *tpl, const double *vals)
+smil_nums_format(const GString *tpl, const double *vals, guint count)
 {
     GString *out = g_string_new(NULL);
     guint i = 0;
     for (const char *p = tpl->str; *p; p++) {
-        if (*p == '\001') smil_append_number(out, vals[i++]);
-        else g_string_append_c(out, *p);
+        if (*p != SMIL_NUMBER_SLOT) g_string_append_c(out, *p);
+        else if (i < count) smil_append_number(out, vals[i++]);
     }
     return g_string_free(out, FALSE);
 }
@@ -289,7 +291,7 @@ smil_combine(const char *a, const char *b, double wa, double wb,
         for (guint i = 0; i < na.nums->len; i++)
             vals[i] = g_array_index(na.nums, double, i) * wa +
                       g_array_index(nb.nums, double, i) * wb;
-        res = smil_nums_format(na.tpl, vals);
+        res = smil_nums_format(na.tpl, vals, na.nums->len);
         g_free(vals);
     }
     smil_nums_clear(&na);
@@ -303,7 +305,7 @@ smil_zero_like(const char *s)
     smil_nums n;
     if (!smil_nums_parse(s, &n)) return NULL;
     double *vals = g_new0(double, n.nums->len);
-    char *res = smil_nums_format(n.tpl, vals);
+    char *res = smil_nums_format(n.tpl, vals, n.nums->len);
     g_free(vals);
     smil_nums_clear(&n);
     return res;
