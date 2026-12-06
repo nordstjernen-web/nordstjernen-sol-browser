@@ -369,17 +369,29 @@ landlock_restrict_self_(int ruleset_fd, guint32 flags)
 }
 
 static void
-add_path_rw(int rfd, guint64 allowed, const char *path)
+add_path_fd(int rfd, guint64 allowed, int pfd)
 {
-    if (!path) return;
-    int pfd = open(path, O_PATH | O_CLOEXEC);
-    if (pfd < 0) return;
     struct landlock_path_beneath_attr pb = {
         .allowed_access = allowed,
         .parent_fd      = pfd,
     };
     (void)landlock_add_rule_(rfd, LANDLOCK_RULE_PATH_BENEATH, &pb, 0);
     close(pfd);
+}
+
+static void
+add_owned_dir(int rfd, guint64 allowed, const char *path)
+{
+    int pfd = open(path, O_PATH | O_NOFOLLOW | O_DIRECTORY | O_CLOEXEC);
+    if (pfd >= 0) add_path_fd(rfd, allowed, pfd);
+}
+
+static void
+add_path_rw(int rfd, guint64 allowed, const char *path)
+{
+    if (!path) return;
+    int pfd = open(path, O_PATH | O_CLOEXEC);
+    if (pfd >= 0) add_path_fd(rfd, allowed, pfd);
 }
 
 static void
@@ -686,7 +698,7 @@ ns_security_sandbox_init(const char *self_exe)
         g_autofree char *cookies =
             g_build_filename(ns_cfg_root, "cookies", NULL);
         g_mkdir_with_parents(cookies, 0700);
-        add_path_rw(rfd, fs_rw, cookies);
+        add_owned_dir(rfd, fs_rw, cookies);
     }
     g_free(ns_cfg_root);
 
@@ -712,12 +724,6 @@ ns_security_sandbox_init(const char *self_exe)
     chmod(ns_cache_top, 0700);
     add_path_rw(rfd, fs_rw, ns_cache_top);
     g_free(ns_cache_top);
-
-    char *ns_cache_root =
-        g_build_filename(g_get_user_cache_dir(), "nordstjernen", "cache", NULL);
-    g_mkdir_with_parents(ns_cache_root, 0700);
-    add_path_rw(rfd, fs_rw, ns_cache_root);
-    g_free(ns_cache_root);
 
     {
         const char *dl = g_get_user_special_dir(G_USER_DIRECTORY_DOWNLOAD);
