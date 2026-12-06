@@ -1007,6 +1007,19 @@ ns_ext_load_one(const char *path, JSContext *ctx)
     e->name = ns_ext_localized(e, ctx, obj, "name");
     e->version = ns_ext_js_string(ctx, obj, "version");
     e->id = ns_ext_parse_id(ctx, obj, path);
+    if (ns_ext_lookup(e->id)) {
+        g_printerr("nordstjernen: extension %s skipped: id %s is already "
+                   "loaded\n", path, e->id);
+        JS_FreeValue(ctx, obj);
+        g_free(e->manifest_json);
+        g_free(e->name);
+        g_free(e->version);
+        g_free(e->id);
+        ns_ext_archive_free(e->archive);
+        g_free(e->base_dir);
+        g_free(e);
+        return;
+    }
     g_autofree char *id_hash =
         g_compute_checksum_for_string(G_CHECKSUM_SHA256, e->id, -1);
     id_hash[32] = '\0';

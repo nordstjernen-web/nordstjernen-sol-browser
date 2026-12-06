@@ -1467,6 +1467,11 @@ download_sanitize_name(const char *raw)
             c = '_';
         g_string_append_unichar(out, c);
     }
+    if (out->len > 200) {
+        const char *end = out->str + 200;
+        while (end > out->str && (*end & 0xc0) == 0x80) end--;
+        g_string_truncate(out, (gsize)(end - out->str));
+    }
     while (out->len && (out->str[out->len - 1] == '.' ||
                         out->str[out->len - 1] == ' '))
         g_string_truncate(out, out->len - 1);
@@ -1474,11 +1479,6 @@ download_sanitize_name(const char *raw)
     while (out->str[lead] == ' ') lead++;
     if (lead) g_string_erase(out, 0, (gssize)lead);
     for (gsize i = 0; out->str[i] == '.'; i++) out->str[i] = '_';
-    if (out->len > 200) {
-        const char *end = out->str + 200;
-        while (end > out->str && (*end & 0xc0) == 0x80) end--;
-        g_string_truncate(out, (gsize)(end - out->str));
-    }
     if (!out->len || strcmp(out->str, ".") == 0 || strcmp(out->str, "..") == 0) {
         g_string_free(out, TRUE);
         return NULL;
