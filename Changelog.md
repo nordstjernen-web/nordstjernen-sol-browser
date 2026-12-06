@@ -3,6 +3,22 @@ Changelog:
 
 1.0.55-dev:
 ======
+* Forms: a text field that reformats itself while you type keeps the
+  caret in the right place. A page that rewrites `input.value` in its
+  `input` handler (a phone number gaining spaces, as on x.com) moves the
+  caret to the end of the new value, but the editor kept its own older
+  caret position and wrote it back, so the next digit landed in the
+  middle: typing `41234567` gave `412 456 73`. The editor now takes over
+  the selection the page leaves after the `input` event, including one
+  set with `setSelectionRange()`. `selectionStart` read inside the
+  `input` handler is the position after the insertion; it was the one
+  before.
+* Workers: when `new Worker()` is refused before any fetch (a
+  cross-origin script URL, a CSP block, the worker limit), the `error`
+  event is a plain `Event`, as the specification says and as a failed
+  fetch already delivered. It was an `ErrorEvent` with an undefined
+  `error`, which libraries read as a script error inside a running
+  worker and so kept waiting for it.
 * Images: an `<img>` whose load failed and that has no `alt` attribute
   takes a 16x16 box showing the broken-image icon, as in Chrome; it was
   0x0 and invisible. `alt=""` still collapses to nothing and declared
