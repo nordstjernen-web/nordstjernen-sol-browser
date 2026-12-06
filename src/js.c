@@ -22157,7 +22157,9 @@ ns_window_open_method(JSContext *ctx, JSValueConst this_val,
                 ? ns_url_resolve(ns_js_realm_url_or_current(js, ctx), url)
                 : NULL;
             JS_FreeCString(ctx, url);
-            if (abs_url) ns_js_navigate_frame(js, named, abs_url);
+            if (abs_url)
+                ns_js_navigate_frame(js, ns_js_context_document(ctx), named,
+                                     abs_url);
             JSValue element = ns_make_element(ctx, named);
             JSValue window = ns_element_get_contentWindow(ctx, element);
             JS_FreeValue(ctx, element);
@@ -30241,7 +30243,9 @@ ns_popup_open(JSContext *ctx, ns_js *js, const char *url, int argc,
             g_autofree char *frame_url = *url
                 ? ns_url_resolve(ns_js_realm_url_or_current(js, ctx), url)
                 : NULL;
-            if (frame_url) ns_js_navigate_frame(js, self_frame, frame_url);
+            if (frame_url)
+                ns_js_navigate_frame(js, ns_iframe_document_node(self_frame),
+                                     self_frame, frame_url);
         } else if (ns_js_realm_may_navigate_top(js, ctx)) {
             js->nav_cb(url, FALSE, js->nav_user_data);
         }
@@ -53970,7 +53974,7 @@ ns_element_activation_behavior(JSContext *ctx, const ns_node *act,
             : NULL;
         if (named) {
             g_autofree char *abs_url = ns_element_anchor_resolved_href(act, js);
-            if (abs_url) ns_js_navigate_frame(js, named, abs_url);
+            if (abs_url) ns_js_navigate_frame(js, act, named, abs_url);
             return JS_UNDEFINED;
         }
         if (ns_iframe_follow_href(ctx, act, href))
@@ -80176,10 +80180,24 @@ ns_js_named_frame(ns_js *js, const ns_node *from, const char *name)
     return (ns_node *)hit;
 }
 
+static gboolean
+ns_js_initiator_may_navigate_frame(ns_js *js, const ns_node *initiator,
+                                   const ns_node *frame, const char *url)
+{
+    if (!ns_href_javascript_body(url)) return TRUE;
+    if (!initiator) return FALSE;
+    g_autofree char *mine = ns_js_holder_origin(js, initiator);
+    g_autofree char *embedder = ns_js_holder_origin(js, frame);
+    return strcmp(mine, "null") != 0 && strcmp(mine, embedder) == 0;
+}
+
 gboolean
-ns_js_navigate_frame(ns_js *js, ns_node *frame, const char *url)
+ns_js_navigate_frame(ns_js *js, const ns_node *initiator, ns_node *frame,
+                     const char *url)
 {
     if (!js || !frame || !url || !*url) return FALSE;
+    if (!ns_js_initiator_may_navigate_frame(js, initiator, frame, url))
+        return FALSE;
     gboolean is_object = (ns_node_is_tag(frame, NS_TAG_OBJECT) ||
                           ns_node_is_pdf_embed(frame));
     ns_js_set_attr_recorded(js, frame, is_object ? "data" : "src", url);
@@ -80188,10 +80206,12 @@ ns_js_navigate_frame(ns_js *js, ns_node *frame, const char *url)
 }
 
 gboolean
-ns_js_post_frame(ns_js *js, ns_node *frame, const char *url,
-                 char *body, gsize body_len, const char *content_type)
+ns_js_post_frame(ns_js *js, const ns_node *initiator, ns_node *frame,
+                 const char *url, char *body, gsize body_len,
+                 const char *content_type)
 {
-    if (!js || !frame || !url || !*url || !js->frame_posts) {
+    if (!js || !frame || !url || !*url || !js->frame_posts ||
+        !ns_js_initiator_may_navigate_frame(js, initiator, frame, url)) {
         g_free(body);
         return FALSE;
     }
@@ -80201,14 +80221,15 @@ ns_js_post_frame(ns_js *js, ns_node *frame, const char *url,
     post->body_len = body_len;
     post->content_type = g_strdup(content_type);
     g_hash_table_replace(js->frame_posts, frame, post);
-    return ns_js_navigate_frame(js, frame, url);
+    return ns_js_navigate_frame(js, initiator, frame, url);
 }
 
 gboolean
 ns_js_post_form_frame(ns_js *js, const ns_node *form, const char *url,
                       char *body, gsize body_len, const char *content_type)
 {
-    return ns_js_post_frame(js, form ? ns_js_node_frame(form->parent) : NULL,
+    return ns_js_post_frame(js, form,
+                            form ? ns_js_node_frame(form->parent) : NULL,
                             url, body, body_len, content_type);
 }
 
@@ -80353,11 +80374,12 @@ ns_js_form_submit_into_frame(ns_js *js, const ns_node *form,
         return FALSE;
     if (body) {
         if (named)
-            ns_js_post_frame(js, named, url, body, body_len, content_type);
+            ns_js_post_frame(js, form, named, url, body, body_len,
+                             content_type);
         else
             ns_js_post_form_frame(js, form, url, body, body_len, content_type);
     } else if (named) {
-        ns_js_navigate_frame(js, named, url);
+        ns_js_navigate_frame(js, form, named, url);
     } else {
         ns_js_navigate_form_frame(js, form, url);
     }
@@ -80368,8 +80390,9 @@ ns_js_form_submit_into_frame(ns_js *js, const ns_node *form,
 gboolean
 ns_js_navigate_form_frame(ns_js *js, const ns_node *form, const char *url)
 {
-    return ns_js_navigate_frame(js, form ? ns_js_node_frame(form->parent)
-                                         : NULL, url);
+    return ns_js_navigate_frame(js, form,
+                                form ? ns_js_node_frame(form->parent) : NULL,
+                                url);
 }
 
 void

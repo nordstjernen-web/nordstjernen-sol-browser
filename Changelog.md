@@ -24,6 +24,12 @@ Changelog:
 * Settings: GronnFalk, an open-source Norwegian metasearch engine, is a
   preset in the **Search engine** drop-down, after Wikipedia. Google stays
   the default.
+* Security: a document can no longer send a frame to a `javascript:` URL
+  unless it has the origin of the document that holds the frame. Such a
+  frame starts as a blank document with its embedder's origin, so a form
+  target or `window.open` naming a frame inside another site's document ran
+  script as that site. Same-origin `javascript:` frame navigation is
+  unchanged.
 
 1.0.55:
 ======

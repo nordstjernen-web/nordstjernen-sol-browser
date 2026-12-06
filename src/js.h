@@ -194,8 +194,10 @@ gboolean ns_js_form_submit_into_frame(ns_js *js, const ns_node *form,
                                       char *body, gsize body_len,
                                       const char *content_type);
 ns_node *ns_js_named_frame(ns_js *js, const ns_node *from, const char *name);
-gboolean ns_js_navigate_frame(ns_js *js, ns_node *frame, const char *url);
-gboolean ns_js_post_frame(ns_js *js, ns_node *frame, const char *url,
+gboolean ns_js_navigate_frame(ns_js *js, const ns_node *initiator,
+                              ns_node *frame, const char *url);
+gboolean ns_js_post_frame(ns_js *js, const ns_node *initiator, ns_node *frame,
+                          const char *url,
                           char *body, gsize body_len, const char *content_type);
 gboolean ns_js_post_form_frame(ns_js *js, const ns_node *form, const char *url,
                                char *body, gsize body_len, const char *content_type);
