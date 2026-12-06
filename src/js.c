@@ -64465,9 +64465,26 @@ ns_navigator_sendBeacon(JSContext *ctx, JSValueConst this_val,
     JS_FreeCString(ctx, raw_url);
     if (!abs_url)
         return JS_ThrowTypeError(ctx, "sendBeacon: invalid URL");
+    char *secure_url = ns_js_realm_upgrade_insecure(js, ctx, abs_url);
+    if (secure_url) {
+        g_free(abs_url);
+        abs_url = secure_url;
+    }
     if (!ns_url_is_http_or_https(abs_url)) {
         g_free(abs_url);
         return JS_ThrowTypeError(ctx, "sendBeacon: URL scheme must be http or https");
+    }
+    if (beacon_base &&
+        g_ascii_strncasecmp(beacon_base, "https://", 8) == 0 &&
+        g_ascii_strncasecmp(abs_url, "http://", 7) == 0) {
+        g_free(abs_url);
+        return JS_FALSE;
+    }
+    const ns_csp *beacon_csp = ns_js_realm_csp(js, ctx);
+    if (beacon_csp &&
+        !ns_csp_allows(beacon_csp, NS_CSP_CONNECT, abs_url, beacon_base)) {
+        g_free(abs_url);
+        return JS_FALSE;
     }
 
     char *body = NULL;
@@ -64830,6 +64847,11 @@ ns_window_fetch_later(JSContext *ctx, JSValueConst this_val,
     JS_FreeCString(ctx, raw_url);
     if (!ns_url_is_potentially_trustworthy(url))
         return JS_ThrowTypeError(ctx, "fetchLater: URL must be https");
+    const ns_csp *later_csp = ns_js_realm_csp(js, ctx);
+    if (later_csp &&
+        !ns_csp_allows(later_csp, NS_CSP_CONNECT, url, document_url))
+        return ns_throw_dom_exception(ctx, "SecurityError", 18,
+            "fetchLater: blocked by Content-Security-Policy connect-src");
 
     g_autofree char *method = JS_IsObject(init)
         ? ns_js_get_string_prop(ctx, init, "method") : NULL;
@@ -76761,8 +76783,9 @@ ns_js_iframe_source_loaded(ns_js *js, ns_node *iframe)
     const char *src = attr ? ns_element_get_attr(iframe, attr) : NULL;
     if (!src || !*src || g_str_has_prefix(src, "about:"))
         return ns_node_is_navigable_frame(iframe);
-    const char *origin = (js->current_url && *js->current_url)
-                       ? js->current_url : "inline";
+    const char *parent_url = ns_js_frame_effective_url(
+        js, ns_js_node_frame(iframe->parent));
+    const char *origin = (parent_url && *parent_url) ? parent_url : "inline";
     char *abs_url = ns_url_resolve(origin, src);
     if (!abs_url) return FALSE;
     const char *loaded_url = ns_element_get_attr(iframe, "data-nd-frame-url");
@@ -78877,8 +78900,9 @@ ns_js_load_iframe_in_embedder(ns_js *js, ns_node *iframe)
     gboolean scripts_ok = !(sandbox & NS_SANDBOX_ACTIVE) ||
                           (sandbox & NS_SANDBOX_ALLOW_SCRIPTS);
 
-    const char *origin = (js->current_url && *js->current_url)
-                       ? js->current_url : "inline";
+    const char *parent_url = ns_js_frame_effective_url(
+        js, ns_js_node_frame(iframe->parent));
+    const char *origin = (parent_url && *parent_url) ? parent_url : "inline";
     const char *src_attr = ns_frame_src_attr(iframe);
     const char *src    = src_attr ? ns_element_get_attr(iframe, src_attr) : NULL;
     const char *srcdoc = ns_element_get_attr(iframe, "srcdoc");
