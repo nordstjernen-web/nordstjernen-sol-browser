@@ -249,6 +249,9 @@ main(int argc, char **argv)
     (void)capture;
 #endif
 
+    ns_config_init();
+    ns_i18n_init(argv[0]);
+    ns_browser_sandbox(argv[0]);
     if (ns_browser_init() != 0) {
         if (!shm_mode)
             free(fb);
@@ -265,8 +268,6 @@ main(int argc, char **argv)
     if (scheme && *scheme)
         ns_browser_set_color_scheme(g_str_equal(scheme, "dark"));
     ns_browser_set_reduced_motion(ns_security_env_flag("NS_REDUCED_MOTION"));
-    ns_i18n_init(argv[0]);
-    ns_browser_sandbox(argv[0]);
     ns_ext_preload();
     ns_thread_dump_install_signal("nordstjernen-renderer");
 
