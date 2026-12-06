@@ -1272,8 +1272,6 @@ ns_url_site_from(const char *url)
             site_host = rooted ? rooted_site : reg;
         }
     }
-    if (p->port && *p->port)
-        return g_strdup_printf("%s://%s:%s", p->protocol, site_host, p->port);
     return g_strdup_printf("%s://%s", p->protocol, site_host);
 }
 
