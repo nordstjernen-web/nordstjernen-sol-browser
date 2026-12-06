@@ -3,6 +3,10 @@ Changelog:
 
 1.0.56-dev:
 ======
+* Security: a download name longer than 200 bytes is cut before trailing
+  dots and spaces are removed, not after. A name such as
+  `AAAAâ€¦.exe.txt` could be cut to end in `.exe.`, which skipped the
+  program-file confirmation and was then saved by Windows as `.exe`.
 * Security: a frame no longer gets the top page's `navigation` object. It
   shared the tab's history, so a cross-origin frame could list the
   embedder's history entries, read and replace their state (objects of
