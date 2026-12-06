@@ -1,6 +1,9 @@
 Changelog:
 ==Significant changes in each release:
 
+1.0.56-dev:
+======
+
 1.0.55:
 ======
 * JavaScript: engine errors use Chrome's wording where pages compare it.
