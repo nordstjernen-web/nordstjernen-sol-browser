@@ -6826,6 +6826,13 @@ ns_net_request_key(const char *url, const char *top_url, const char *method,
     g_string_append(key, url);
     g_string_append_c(key, '\x1f');
     g_string_append(key, partition);
+    for (int i = 0; extra_headers && extra_headers[i]; i++)
+        if (g_ascii_strncasecmp(extra_headers[i], "X-ND-Top-Level:", 15) == 0) {
+            g_autofree char *top_level = g_strstrip(g_strdup(extra_headers[i] + 15));
+            g_autofree char *top_site = ns_url_site_from(top_level);
+            g_string_append_printf(key, "\x1ftl=%s",
+                                   top_site && *top_site ? top_site : top_level);
+        }
     GPtrArray *sorted = g_ptr_array_new();
     for (int i = 0; extra_headers && extra_headers[i]; i++)
         if (g_ascii_strncasecmp(extra_headers[i], "X-ND-CORS:", 10) != 0 &&

@@ -3,6 +3,11 @@ Changelog:
 
 1.0.56-dev:
 ======
+* Security: two frames of the same origin under different top-level sites
+  no longer share one in-flight request or preloaded response. Cookies
+  are partitioned by the top-level site, but the request key was not, so
+  in single-process mode one frame could be handed the other's
+  credentialed response.
 * Security: a page loaded after clicking through an untrusted
   certificate no longer leaves anything behind for later visits: its
   `Alt-Svc`, `Strict-Transport-Security` and `Use-As-Dictionary`
