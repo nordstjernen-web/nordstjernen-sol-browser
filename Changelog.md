@@ -15,6 +15,12 @@ Changelog:
 * Debian packaging: the build dependency is `rustc (>= 1.100)`, the version
   the build requires; it said 1.99, so `apt build-dep .` could install a
   compiler that `meson setup` then rejected.
+* Android: the prebuilt dependency sysroot moves to
+  `sysroot-20261206-a0c6f5daf-r223`, an attested release. It brings
+  OpenSSL 4.1.1, zlib 1.4, HarfBuzz 15.2.0, expat 2.11.0, libffi 3.8.3,
+  GLib 2.90.2, fontconfig 2.18.4, FriBidi 1.0.18, nghttp2 1.71.0, dav1d
+  1.5.5 and Pango 1.58.3, which fixes two out-of-bounds writes in text
+  layout.
 * Settings: GronnFalk, an open-source Norwegian metasearch engine, is a
   preset in the **Search engine** drop-down, after Wikipedia. Google stays
   the default.
