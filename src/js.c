@@ -102,6 +102,7 @@ static void ns_js_queue_hashchange(ns_js *js, const char *old_url,
                                    const char *new_url);
 static void ns_js_drop_remote_helper(ns_js *js);
 static void ns_js_drop_webdriver_helper(ns_js *js);
+static void ns_js_drop_ext_realm(ns_js *js);
 
 #undef JS_CFUNC_DEF
 #define JS_CFUNC_DEF(name, length, func1) \
@@ -30926,6 +30927,50 @@ ns_shared_worker_fail_clients(ns_worker_host *host)
     ns_js_budget_pop(js, &bg);
 }
 
+static void
+ns_ext_background_deliver(ns_worker_host *host, const ns_worker_message *msg)
+{
+    ns_js *js = host->owner;
+    JSContext *ctx = host->owner_ctx;
+    ns_budget_guard bg = {0};
+    ns_js_budget_push(js, &bg);
+    JSValue ev = JS_NewObjectProto(ctx, JS_NULL);
+    if (msg->is_error) {
+        JS_DefinePropertyValueStr(ctx, ev, "message",
+            JS_NewString(ctx, msg->message ? msg->message : ""), JS_PROP_C_W_E);
+    } else {
+        JSValue ports = JS_NewArray(ctx);
+        JSValue value = ns_worker_message_value(ctx, msg, ports);
+        JS_FreeValue(ctx, ports);
+        if (JS_IsException(value)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            value = JS_UNDEFINED;
+        }
+        JS_DefinePropertyValueStr(ctx, ev, "data", value, JS_PROP_C_W_E);
+    }
+    JSValue handler = JS_GetPropertyStr(ctx, host->owner_obj,
+                                        msg->is_error ? "onerror" : "onmessage");
+    if (JS_IsFunction(ctx, handler)) {
+        JSValue r = JS_Call(ctx, handler, host->owner_obj, 1, &ev);
+        if (JS_IsException(r)) {
+            JSValue ex = JS_GetException(ctx);
+            const char *text = JS_ToCString(ctx, ex);
+            if (text && js->log_cb) {
+                char *line = g_strdup_printf("Extension host error: %s", text);
+                js->log_cb(line, js->log_user_data);
+                g_free(line);
+            }
+            JS_FreeCString(ctx, text);
+            JS_FreeValue(ctx, ex);
+        }
+        JS_FreeValue(ctx, r);
+    }
+    JS_FreeValue(ctx, handler);
+    JS_FreeValue(ctx, ev);
+    ns_drain_mutations(js);
+    ns_js_budget_pop(js, &bg);
+}
+
 static gboolean
 ns_worker_deliver_owner(gpointer data)
 {
@@ -30935,6 +30980,12 @@ ns_worker_deliver_owner(gpointer data)
     if (!host || !g_atomic_int_get(&host->owner_alive) ||
         !host->owner_ctx || JS_IsUndefined(host->owner_obj) ||
         (g_atomic_int_get(&host->terminated) && !msg->is_sw_state)) {
+        ns_worker_message_free(msg);
+        return G_SOURCE_REMOVE;
+    }
+
+    if (host->ext_id) {
+        if (!msg->is_sw_state) ns_ext_background_deliver(host, msg);
         ns_worker_message_free(msg);
         return G_SOURCE_REMOVE;
     }
@@ -33398,7 +33449,7 @@ ns_js_ext_spawn_background(JSContext *ctx, const char *ext_id, const char *url,
     g_atomic_int_set(&host->owner_alive, 1);
     g_mutex_init(&host->lock);
     host->owner = js;
-    host->owner_ctx = js->ctx;
+    host->owner_ctx = ctx;
     host->owner_obj = JS_DupValue(ctx, obj);
     host->context = g_main_context_new();
     host->url = g_strdup(url);
@@ -72782,6 +72833,7 @@ ns_js_free(ns_js *js)
     ns_js_drop_realm_helpers(js);
     ns_js_drop_remote_helper(js);
     ns_js_drop_webdriver_helper(js);
+    ns_js_drop_ext_realm(js);
     if (js->frame_ctxs) {
         for (guint i = 0; i < js->frame_ctxs->len; i++)
             JS_FreeContext(g_ptr_array_index(js->frame_ctxs, i));
@@ -78122,44 +78174,93 @@ ns_js_tree_has_inline_handlers(const ns_node *n, int depth)
     return FALSE;
 }
 
+static const char ns_ext_realm_freeze_src[] =
+    "(function(){"
+    "var seen=new Set(),O=Object;"
+    "function f(o){"
+    "if(o===null||(typeof o!=='object'&&typeof o!=='function')||seen.has(o))"
+    "return;"
+    "seen.add(o);O.freeze(o);f(O.getPrototypeOf(o));"
+    "var d=O.getOwnPropertyDescriptors(o);"
+    "O.getOwnPropertyNames(d).concat(O.getOwnPropertySymbols(d))"
+    ".forEach(function(k){f(d[k].value);f(d[k].get);f(d[k].set);});}"
+    "f(globalThis);"
+    "f([][Symbol.iterator]());f(''[Symbol.iterator]());"
+    "f(new Map().entries());f(new Set().values());f(''.matchAll(/x/g));"
+    "f(function*(){});f(async function(){});f(async function*(){});"
+    "f(O.getPrototypeOf(Int8Array));"
+    "})()";
+
+static JSContext *
+ns_js_ext_realm(ns_js *js)
+{
+    if (js->ext_ctx) return js->ext_ctx;
+    JSContext *ctx = JS_NewContext(js->rt);
+    if (!ctx) return NULL;
+    JS_SetContextOpaque(ctx, js);
+    JSValue frozen = JS_Eval(ctx, ns_ext_realm_freeze_src,
+                             strlen(ns_ext_realm_freeze_src),
+                             "<extension-realm>",
+                             JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_HIDE_SOURCE);
+    if (JS_IsException(frozen)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeContext(ctx);
+        return NULL;
+    }
+    JS_FreeValue(ctx, frozen);
+    js->ext_ctx = ctx;
+    return ctx;
+}
+
+static void
+ns_js_drop_ext_realm(ns_js *js)
+{
+    if (!js->ext_ctx) return;
+    JS_FreeContext(js->ext_ctx);
+    js->ext_ctx = NULL;
+}
+
 static void
 ns_js_run_frame_content_scripts(ns_js *js, JSContext *ctx, const char *url,
                                 gboolean at_start, JSValueConst frame_window,
                                 JSValueConst frame_doc, gboolean shared_global)
 {
     if (js->halted || js->in_pump || js->worker_host) return;
+    JSContext *ext = ns_js_ext_realm(js);
+    if (!ext) return;
     gboolean is_frame = JS_IsObject(frame_window);
     JSValue host = JS_UNDEFINED;
-    if (!ns_ext_page_jobs(ctx, url, at_start, is_frame, &host)) return;
-    if (!JS_IsObject(js->ext_state)) js->ext_state = JS_NewObject(js->ctx);
-    JS_SetPropertyStr(ctx, host, "S", JS_DupValue(ctx, js->ext_state));
+    if (!ns_ext_page_jobs(ext, ctx, url, at_start, is_frame, &host)) return;
+    if (!JS_IsObject(js->ext_state)) js->ext_state = JS_NewObject(ext);
+    JS_SetPropertyStr(ext, host, "S", JS_DupValue(ext, js->ext_state));
+    JS_SetPropertyStr(ext, host, "G", JS_GetGlobalObject(ctx));
     if (is_frame) {
-        JS_SetPropertyStr(ctx, host, "W", JS_DupValue(ctx, frame_window));
-        JS_SetPropertyStr(ctx, host, "D", JS_DupValue(ctx, frame_doc));
-        JS_SetPropertyStr(ctx, host, "wm", JS_NewBool(ctx, shared_global));
+        JS_SetPropertyStr(ext, host, "W", JS_DupValue(ext, frame_window));
+        JS_SetPropertyStr(ext, host, "D", JS_DupValue(ext, frame_doc));
+        JS_SetPropertyStr(ext, host, "wm", JS_NewBool(ext, shared_global));
     }
     ns_budget_guard bg = {0};
     ns_js_budget_push(js, &bg);
     const char *src = ns_ext_api_source();
-    JSValue shim = JS_Eval(ctx, src, strlen(src), "extension-api",
+    JSValue shim = JS_Eval(ext, src, strlen(src), "extension-api",
                            JS_EVAL_TYPE_GLOBAL);
-    JSValue r = JS_IsFunction(ctx, shim)
-        ? JS_Call(ctx, shim, JS_UNDEFINED, 1, &host)
-        : JS_DupValue(ctx, shim);
+    JSValue r = JS_IsFunction(ext, shim)
+        ? JS_Call(ext, shim, JS_UNDEFINED, 1, &host)
+        : JS_DupValue(ext, shim);
     if (JS_IsException(r)) {
-        JSValue ex = JS_GetException(ctx);
-        const char *msg = JS_ToCString(ctx, ex);
+        JSValue ex = JS_GetException(ext);
+        const char *msg = JS_ToCString(ext, ex);
         if (msg && js->log_cb) {
             char *line = g_strdup_printf("Extension host error: %s", msg);
             js->log_cb(line, js->log_user_data);
             g_free(line);
         }
-        JS_FreeCString(ctx, msg);
-        JS_FreeValue(ctx, ex);
+        JS_FreeCString(ext, msg);
+        JS_FreeValue(ext, ex);
     }
-    JS_FreeValue(ctx, r);
-    JS_FreeValue(ctx, shim);
-    JS_FreeValue(ctx, host);
+    JS_FreeValue(ext, r);
+    JS_FreeValue(ext, shim);
+    JS_FreeValue(ext, host);
     ns_js_microtask_checkpoint(js);
     ns_js_budget_pop(js, &bg);
 }
@@ -78174,8 +78275,9 @@ ns_js_ext_user_gesture(JSContext *ctx)
 void
 ns_js_extension_action(ns_js *js, const char *ext_id)
 {
-    if (!js || js->halted || !JS_IsObject(js->ext_state)) return;
-    JSContext *ctx = js->ctx;
+    if (!js || js->halted || !JS_IsObject(js->ext_state) || !js->ext_ctx)
+        return;
+    JSContext *ctx = js->ext_ctx;
     JSValue hub = JS_GetPropertyStr(ctx, js->ext_state, "hub");
     JSValue action = JS_IsObject(hub) ? JS_GetPropertyStr(ctx, hub, "action")
                                       : JS_UNDEFINED;

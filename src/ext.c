@@ -1665,7 +1665,7 @@ ns_ext_bridge_new(JSContext *ctx, const ns_ext *e)
 }
 
 static JSValue
-ns_ext_host_object(JSContext *ctx)
+ns_ext_host_object(JSContext *ctx, JSContext *page)
 {
     JSValue host = JS_NewObjectProto(ctx, JS_NULL);
     JS_DefinePropertyValueStr(ctx, host, "p",
@@ -1675,7 +1675,7 @@ ns_ext_host_object(JSContext *ctx)
     JS_DefinePropertyValueStr(ctx, host, "tid",
         JS_NewCFunction(ctx, ns_ext_js_tab_id, "tid", 0), 0);
     JS_DefinePropertyValueStr(ctx, host, "e",
-        JS_NewCFunction(ctx, ns_ext_js_eval, "e", 2), 0);
+        JS_NewCFunction(page, ns_ext_js_eval, "e", 2), 0);
     JS_DefinePropertyValueStr(ctx, host, "dbg",
         JS_NewBool(ctx, g_getenv("NS_EXT_DEBUG") != NULL), 0);
     return host;
@@ -1818,8 +1818,8 @@ ns_ext_api_source(void)
 }
 
 gboolean
-ns_ext_page_jobs(JSContext *ctx, const char *url, gboolean at_start,
-                 gboolean is_frame, JSValue *host_out)
+ns_ext_page_jobs(JSContext *ctx, JSContext *page, const char *url,
+                 gboolean at_start, gboolean is_frame, JSValue *host_out)
 {
     *host_out = JS_UNDEFINED;
     ns_ext_init();
@@ -1871,9 +1871,13 @@ ns_ext_page_jobs(JSContext *ctx, const char *url, gboolean at_start,
         JS_FreeValue(ctx, jobs);
         return FALSE;
     }
-    JSValue host = ns_ext_host_object(ctx);
+    JSValue host = ns_ext_host_object(ctx, page);
+    g_autofree char *origin = ns_url_origin_from(url);
     JS_SetPropertyStr(ctx, host, "jobs", jobs);
     JS_SetPropertyStr(ctx, host, "start", JS_NewBool(ctx, at_start));
+    JS_SetPropertyStr(ctx, host, "u", JS_NewString(ctx, url));
+    JS_SetPropertyStr(ctx, host, "o", JS_NewString(ctx, origin ? origin : ""));
+    JS_SetPropertyStr(ctx, host, "n", JS_NewUint32(ctx, g_exts->len));
     if (cosmetic)
         JS_SetPropertyStr(ctx, host, "cos", JS_NewString(ctx, cosmetic));
     for (guint i = 0; i < g_exts->len; i++)
@@ -1890,7 +1894,7 @@ ns_ext_background_install(JSContext *ctx, const char *ext_id)
     ns_ext_init();
     const ns_ext *e = ns_ext_lookup(ext_id);
     if (!e) return;
-    JSValue host = ns_ext_host_object(ctx);
+    JSValue host = ns_ext_host_object(ctx, ctx);
     JS_SetPropertyStr(ctx, host, "bg", JS_TRUE);
     JS_DefinePropertyValueUint32(ctx, host, 0, ns_ext_bridge_new(ctx, e),
                                  JS_PROP_C_W_E);

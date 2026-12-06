@@ -72,6 +72,7 @@ struct ns_js {
     JSContext    *main_realm_ctx;
     JSContext    *module_ctx;
     JSContext    *remote_ctx;
+    JSContext    *ext_ctx;
     JSValue       remote_helper;
     JSContext    *webdriver_ctx;
     JSValue       webdriver_helper;
