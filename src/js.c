@@ -33179,8 +33179,11 @@ ns_worker_option_string(JSContext *ctx, JSValueConst options, const char *name)
 static JSValue
 ns_worker_fail_job(JSContext *ctx, int argc, JSValueConst *argv)
 {
-    if (argc >= 1 && JS_IsObject(argv[0]))
-        ns_target_fire_event(ctx, argv[0], "error");
+    if (argc < 1 || !JS_IsObject(argv[0])) return JS_UNDEFINED;
+    JSValue ev = ns_target_make_event(ctx, argv[0], "error");
+    ns_event_adopt_interface(ctx, ev, "Event");
+    ns_target_dispatch_with_event(ctx, argv[0], "error", ev);
+    JS_FreeValue(ctx, ev);
     return JS_UNDEFINED;
 }
 
@@ -54993,6 +54996,33 @@ ns_js_set_text_control_selection(ns_js *js, const ns_node *el,
                                 ns_utf16_units_before(value, hi), direction);
     ns_text_selection_commit(ctx, element);
     JS_FreeValue(ctx, element);
+}
+
+gboolean
+ns_js_get_text_control_selection(ns_js *js, const ns_node *el,
+                                 gsize *anchor_byte, gsize *caret_byte)
+{
+    if (!js || !js->ctx || !el || js->halted ||
+        !ns_text_selection_applies(el))
+        return FALSE;
+    const char *value = ns_node_editable_value(el);
+    if (!value) return FALSE;
+    JSContext *ctx = js->ctx;
+    JSValue element = ns_make_element(ctx, el);
+    uint32_t start = ns_text_selection_position(ctx, element, "_selStart");
+    uint32_t end = ns_text_selection_position(ctx, element, "_selEnd");
+    JSValue dir = JS_GetPropertyStr(ctx, element, "_selDir");
+    const char *dir_name = JS_IsString(dir) ? JS_ToCString(ctx, dir) : NULL;
+    gboolean backward = dir_name && strcmp(dir_name, "backward") == 0;
+    if (dir_name) JS_FreeCString(ctx, dir_name);
+    JS_FreeValue(ctx, dir);
+    JS_FreeValue(ctx, element);
+    if (end < start) end = start;
+    gsize lo = (gsize)(ns_utf16_offset_to_ptr(value, (glong)start) - value);
+    gsize hi = (gsize)(ns_utf16_offset_to_ptr(value, (glong)end) - value);
+    *anchor_byte = backward ? hi : lo;
+    *caret_byte = backward ? lo : hi;
+    return TRUE;
 }
 
 static ns_node *

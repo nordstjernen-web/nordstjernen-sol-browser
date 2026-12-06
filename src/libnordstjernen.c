@@ -5501,6 +5501,17 @@ ns_browser_click(ns_browser *browser, int x, int y, int mods)
 }
 
 static void
+browser_adopt_control_selection(ns_browser *b, const ns_node *node)
+{
+    gsize anchor = 0, caret = 0;
+    if (ns_js_focused_node(b->js) != node ||
+        !ns_js_get_text_control_selection(b->js, node, &anchor, &caret))
+        return;
+    b->sel_anchor_byte = anchor;
+    b->caret_byte = caret;
+}
+
+static void
 browser_input_replace(ns_browser *b, ns_node *node, gsize del_start,
                       gsize del_end, const char *insert,
                       const char *input_type)
@@ -5536,10 +5547,13 @@ browser_input_replace(ns_browser *b, ns_node *node, gsize del_start,
     g_string_free(s, TRUE);
     ns_js_set_editable_selection(b->js, node, b->sel_anchor_byte,
                                  b->caret_byte, TRUE);
+    ns_js_set_text_control_selection(b->js, node, b->sel_anchor_byte,
+                                     b->caret_byte);
     if (b->js) {
         ns_js_dispatch_input_event(b->js, node, "input", input_type, data,
                                    NULL);
         (void)ns_js_consume_mutated(b->js);
+        browser_adopt_control_selection(b, node);
     }
 }
 
