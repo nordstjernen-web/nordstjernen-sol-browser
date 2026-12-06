@@ -3,6 +3,15 @@ Changelog:
 
 1.0.56-dev:
 ======
+* Security: a streamed `fetch()` that needs a CORS preflight no longer
+  hands the page the preflight's body as the start of the response. That
+  resolved the fetch on the OPTIONS response's headers, and every later
+  chunk, including the body of the real request, reached the page without
+  a CORS check, so a server that answered preflights permissively could
+  have any of its responses read cross-origin. A preflight and a request
+  whose redirects tainted its origin are no longer streamed, and the
+  final response of a streamed fetch is checked again before the stream
+  closes.
 * Documentation: the README was checked against the source again. It now
   says what Content Security Policy covers (most of Level 3, no violation
   reports), that subresource integrity applies to stylesheets too, what

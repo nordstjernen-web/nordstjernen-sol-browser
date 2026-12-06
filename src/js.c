@@ -11371,6 +11371,17 @@ ns_fetch_on_chunk(gpointer user_data, const char *hop_url, long status,
     ns_js_budget_pop(st->js, &bg);
 }
 
+static gboolean
+ns_fetch_stream_final_allowed(ns_js_fetch_state *st, const ns_response *resp)
+{
+    const char *origin_url = st->origin_url ? st->origin_url :
+                             (st->js ? st->js->current_url : NULL);
+    return cors_allows_credentialed(
+               cors_response_origin_opaque(st->opaque_origin, origin_url, resp),
+               origin_url, resp->final_url, resp->cors_allow_origin,
+               resp->raw_headers, st->credentials_included);
+}
+
 static void
 ns_fetch_stream_finish(ns_js_fetch_state *st, ns_response *resp, GError *err)
 {
@@ -11382,8 +11393,10 @@ ns_fetch_stream_finish(ns_js_fetch_state *st, ns_response *resp, GError *err)
     if (!st->stream_done) {
         gboolean failed = !resp || resp->error || err ||
                           !resp->body || resp->body->len < st->stream_sent;
-        if (failed) {
-            const char *msg = resp && resp->error ? resp->error
+        gboolean blocked = !failed && !ns_fetch_stream_final_allowed(st, resp);
+        if (failed || blocked) {
+            const char *msg = blocked ? "Failed to fetch: CORS request blocked"
+                : resp && resp->error ? resp->error
                 : err ? err->message : "network error while reading the body";
             JS_ThrowTypeError(st->ctx, "%s", msg);
             JSValue ex = JS_GetException(st->ctx);

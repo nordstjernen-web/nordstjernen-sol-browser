@@ -8105,9 +8105,12 @@ ns_fetch_cors_preflight(const char *url, const char *top_url,
     if (headers_h) g_ptr_array_add(pre, headers_h);
     g_ptr_array_add(pre, (gpointer)"X-ND-Credentials: omit");
     if (opaque_origin) g_ptr_array_add(pre, (gpointer)"X-ND-Opaque-Origin: 1");
+    struct ns_net_stream *stream = g_hop_stream;
+    g_hop_stream = NULL;
     ns_response *r = ns_fetch_sync_hop(url, top_url, "OPTIONS", NULL, 0, NULL,
                                        pre, NULL, cancellable, NULL, FALSE,
                                        NULL);
+    g_hop_stream = stream;
     g_ptr_array_free(pre, TRUE);
     if (!r) return g_strdup("CORS preflight failed");
 
@@ -8373,6 +8376,7 @@ ns_fetch_sync_checked(const char *url, const char *top_url, const char *method,
                     !redirected_by_request_origin) {
                     g_ptr_array_add(hop_headers, (gpointer)"X-ND-Opaque-Origin: 1");
                     cors_tainted = TRUE;
+                    g_hop_stream = NULL;
                 }
             }
             g_free(from_origin);
