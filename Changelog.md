@@ -3,6 +3,9 @@ Changelog:
 
 1.0.56-dev:
 ======
+* Highlight API: the internal `__ns_set_highlights` hook is removed from
+  the page's global object once the polyfill has taken it, as the view
+  transition and compression hooks already were.
 * Security: an SVG can no longer stall the renderer by pointing thousands
   of elements at one `<mask>`. Each masked element rendered the mask into
   two surfaces as large as the drawing; the mask surfaces of one render
