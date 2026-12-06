@@ -3,6 +3,11 @@ Changelog:
 
 1.0.55-dev:
 ======
+* Images: an `<img>` whose load failed and that has no `alt` attribute
+  takes a 16x16 box showing the broken-image icon, as in Chrome; it was
+  0x0 and invisible. `alt=""` still collapses to nothing and declared
+  sizes are unchanged. The page is laid out again when an image fails,
+  so `img.width` read in an `error` handler reports it.
 * JavaScript: a built-in function prints as `function name() { [native
   code] }` on one line, the form V8 uses, since the browser identifies
   as Chrome-compatible; it was the multi-line SpiderMonkey form. A bound
