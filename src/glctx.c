@@ -18,28 +18,41 @@ struct ns_gl_context {
 };
 
 /* Once a second GL context has been made current anywhere in the process
- * (GTK's own renderer does this), libepoxy on Windows calls every WGL and
- * GL function through a per-thread table.  A thread's table is all zeros
- * until epoxy_handle_external_wglMakeCurrent() runs on it, so the first
- * wglCreateContext() on the engine thread jumped to address 0.  This fills
- * the table for the calling thread; it is called again after every
- * wglMakeCurrent(), so the GL entry points are resolved for the context
- * now current. */
+ * (GTK's own renderer does this, and so does a worker that draws WebGL),
+ * libepoxy on Windows calls every WGL and GL function through a per-thread
+ * table.  A thread's table is all zeros until
+ * epoxy_handle_external_wglMakeCurrent() runs on it after that switch, so
+ * the first wglCreateContext() on such a thread jumped to address 0.  The
+ * very first call in the process only records that a context exists and
+ * fills nothing, so that call is made twice: otherwise a second thread
+ * could trigger the switch while the first still had an empty table.
+ * libepoxy keeps this state in unguarded globals, hence the lock. */
+static GMutex ns_gl_epoxy_lock;
+static gint   ns_gl_epoxy_calls;
+
+static void
+ns_gl_epoxy_sync(void)
+{
+    g_mutex_lock(&ns_gl_epoxy_lock);
+    epoxy_handle_external_wglMakeCurrent();
+    g_mutex_unlock(&ns_gl_epoxy_lock);
+}
+
 static void
 ns_gl_epoxy_thread_ready(void)
 {
     static GPrivate ready;
-    if (!g_private_get(&ready)) {
-        epoxy_handle_external_wglMakeCurrent();
-        g_private_set(&ready, GINT_TO_POINTER(1));
-    }
+    if (g_private_get(&ready)) return;
+    if (g_atomic_int_add(&ns_gl_epoxy_calls, 1) == 0) ns_gl_epoxy_sync();
+    ns_gl_epoxy_sync();
+    g_private_set(&ready, GINT_TO_POINTER(1));
 }
 
 static BOOL
 ns_gl_make_current(HDC dc, HGLRC rc)
 {
     BOOL ok = wglMakeCurrent(dc, rc);
-    epoxy_handle_external_wglMakeCurrent();
+    ns_gl_epoxy_sync();
     return ok;
 }
 

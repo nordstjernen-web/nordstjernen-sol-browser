@@ -28904,6 +28904,13 @@ ns_worker_walk_transfers(JSContext *ctx, int argc, JSValueConst *argv,
         } else if (ns_image_bitmap_is(item)) {
             if (detach)
                 JS_FreeValue(ctx, ns_image_bitmap_close(ctx, item, 0, NULL));
+        } else if (ns_offscreen_node(item)) {
+            if (detach) {
+                ns_offscreen_detach(ctx, item);
+            } else if (!ns_offscreen_wire_info(ctx, item, NULL, NULL, NULL)) {
+                all_ok = FALSE;
+                if (has_nontransferable) *has_nontransferable = TRUE;
+            }
         } else if (ns_worker_transfer_is_port(ctx, item)) {
             JSValue pair = JS_GetPropertyStr(ctx, item, "_pair");
             if (JS_IsObject(pair)) {
@@ -28939,6 +28946,12 @@ ns_worker_transfer_ports(JSContext *ctx, int argc, JSValueConst *argv)
     for (uint32_t i = 0; i < len; i++) {
         JSValue item = JS_GetPropertyUint32(ctx, transfer, i);
         if (ns_worker_transfer_is_port(ctx, item))
+            JS_SetPropertyUint32(ctx, ports, k++, JS_DupValue(ctx, item));
+        JS_FreeValue(ctx, item);
+    }
+    for (uint32_t i = 0; i < len; i++) {
+        JSValue item = JS_GetPropertyUint32(ctx, transfer, i);
+        if (ns_offscreen_node(item))
             JS_SetPropertyUint32(ctx, ports, k++, JS_DupValue(ctx, item));
         JS_FreeValue(ctx, item);
     }
@@ -29102,6 +29115,20 @@ ns_wire_encode_error(ns_wire_enc *e, JSValueConst v)
     return node;
 }
 
+static gboolean
+ns_wire_in_transfer_list(const ns_wire_enc *e, JSValueConst v)
+{
+    JSContext *ctx = e->ctx;
+    uint32_t n = JS_IsArray(e->ports) ? ns_js_array_length(ctx, e->ports) : 0;
+    for (uint32_t i = 0; i < n; i++) {
+        JSValue p = JS_GetPropertyUint32(ctx, e->ports, i);
+        gboolean same = JS_VALUE_GET_PTR(p) == JS_VALUE_GET_PTR(v);
+        JS_FreeValue(ctx, p);
+        if (same) return TRUE;
+    }
+    return FALSE;
+}
+
 static JSValue
 ns_wire_encode_object(ns_wire_enc *e, JSValueConst v)
 {
@@ -29120,6 +29147,19 @@ ns_wire_encode_object(ns_wire_enc *e, JSValueConst v)
             return node;
         }
         return ns_sc_fail(ctx);
+    }
+
+    if (ns_offscreen_node(v)) {
+        guint64 link_id = 0;
+        int w = 0, h = 0;
+        if (!ns_wire_in_transfer_list(e, v) ||
+            !ns_offscreen_wire_info(ctx, v, &link_id, &w, &h))
+            return ns_sc_fail(ctx);
+        JSValue node = ns_wire_node(ctx, "OC");
+        ns_wire_push(ctx, node, JS_NewFloat64(ctx, (double)link_id));
+        ns_wire_push(ctx, node, JS_NewInt32(ctx, w));
+        ns_wire_push(ctx, node, JS_NewInt32(ctx, h));
+        return node;
     }
 
     if (ns_image_bitmap_is(v)) {
@@ -29431,6 +29471,13 @@ ns_wire_decode_node(ns_wire_dec *d, JSValueConst node, const char *kind)
         out = ns_wasm_wire_restore(ctx, kind, a1);
     } else if (strcmp(kind, "SAB") == 0) {
         out = JS_IsSharedArrayBuffer(a1) ? JS_DupValue(ctx, a1) : JS_NULL;
+    } else if (strcmp(kind, "OC") == 0) {
+        double link_id = 0;
+        int32_t w = 0, h = 0;
+        JS_ToFloat64(ctx, &link_id, a1);
+        JS_ToInt32(ctx, &w, a2);
+        JS_ToInt32(ctx, &h, a3);
+        out = ns_offscreen_from_wire(ctx, link_id > 0 ? (guint64)link_id : 0, w, h);
     } else if (strcmp(kind, "IB") == 0) {
         size_t size = 0;
         uint8_t *bytes = JS_IsArrayBuffer(a1) ? JS_GetArrayBuffer(ctx, &size, a1)
@@ -53985,10 +54032,22 @@ ns_element_form_reset(JSContext *ctx, JSValueConst this_val,
     return ns_js_reset_form(ctx, el);
 }
 
+static gboolean
+ns_js_present_linked_canvases(gpointer data)
+{
+    ns_js *js = data;
+    js->present_idle = 0;
+    ns_canvas_links_present(js);
+    return G_SOURCE_REMOVE;
+}
+
 void
 ns_js_request_repaint(ns_js *js)
 {
-    if (js && js->repaint_cb) js->repaint_cb(js->repaint_user_data);
+    if (!js) return;
+    if (js->linked_canvases && js->linked_canvases->len && !js->present_idle)
+        js->present_idle = ns_js_attach_idle(js, ns_js_present_linked_canvases, js);
+    if (js->repaint_cb) js->repaint_cb(js->repaint_user_data);
 }
 
 typedef struct ns_js_image_load {
@@ -60109,6 +60168,7 @@ static const JSCFunctionListEntry ns_element_proto_funcs[] = {
     JS_CFUNC_DEF("assignedElements",        0, ns_element_assignedElements),
     JS_CFUNC_DEF("getContext",              1, ns_element_getContext),
     JS_CFUNC_DEF("toDataURL",               0, ns_element_toDataURL),
+    JS_CFUNC_DEF("transferControlToOffscreen", 0, ns_element_transferControlToOffscreen),
     JS_CGETSET_DEF("nodeType",      ns_element_get_nodeType, NULL),
     JS_CGETSET_DEF("nodeValue",     ns_element_get_nodeValue, ns_element_set_nodeValue),
     JS_CGETSET_DEF("wholeText",     ns_element_get_wholeText, NULL),
@@ -70960,6 +71020,7 @@ static void
 ns_js_reset_runtime_state(ns_js *js)
 {
     if (!js) return;
+    ns_canvas_links_clear(js);
     g_clear_pointer(&js->canvas_states, g_hash_table_destroy);
     ns_js_webauthn_reset(js);
     ns_popover_state_clear(js);
@@ -71887,6 +71948,9 @@ ns_js_free(ns_js *js)
         }
         g_array_free(js->raf_pending, TRUE);
     }
+    if (js->present_idle) ns_js_source_remove(js, js->present_idle);
+    js->present_idle = 0;
+    g_clear_pointer(&js->linked_canvases, g_ptr_array_unref);
     g_clear_pointer(&js->canvas_states, g_hash_table_destroy);
     if (js->js_image_loads) {
         g_hash_table_destroy(js->js_image_loads);

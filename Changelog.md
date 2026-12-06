@@ -3,6 +3,19 @@ Changelog:
 
 1.0.55-dev:
 ======
+* Canvas: `HTMLCanvasElement.transferControlToOffscreen()`, and WebGL in
+  workers. The returned `OffscreenCanvas` can be transferred to a
+  dedicated worker with `postMessage(msg, [canvas])` (or used on the
+  page); a 2D, WebGL or WebGL 2 context drawn on it there shows up in the
+  canvas element. `getContext('webgl')` on an `OffscreenCanvas` in a
+  worker used to return `null`. Each worker gets its own GL context on
+  its own thread; a finished frame is copied to the page through a small
+  thread-safe link (`src/offscreen_link.c`). three.js's
+  `webgl_worker_offscreencanvas` example now renders its worker half.
+* WebGL on Windows: fix a crash (call through a null pointer) when two
+  threads create GL contexts. libepoxy fills its per-thread function
+  table only on a call made after the process has switched to such
+  tables, and the first thread could be left with an empty one.
 * Networking: fix an intermittent crash while a page loads. The
   reference count of a streamed response (document load, `fetch()` body,
   XHR progress, download) was not atomic, but the network thread takes a
