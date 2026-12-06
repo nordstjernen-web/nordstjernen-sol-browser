@@ -3,6 +3,18 @@ Changelog:
 
 1.0.56-dev:
 ======
+* Documentation: the README was checked against the source again. It now
+  says what Content Security Policy covers (most of Level 3, no violation
+  reports), that subresource integrity applies to stylesheets too, what
+  the sandbox does and does not do on macOS, Windows and the BSDs, what
+  extensions can use (background scripts, popups, dynamic rules), and
+  which interfaces are placeholders (WebRTC, Notifications, Web Locks,
+  Geolocation, Gamepad). The CSS table no longer marks `clip-path: path()`
+  and `shape()` as painted.
+* Command line: `--help` lists `--single-process` and `--eval=SCRIPT`.
+* Debian packaging: the build dependency is `rustc (>= 1.100)`, the version
+  the build requires; it said 1.99, so `apt build-dep .` could install a
+  compiler that `meson setup` then rejected.
 * Settings: GronnFalk, an open-source Norwegian metasearch engine, is a
   preset in the **Search engine** drop-down, after Wikipedia. Google stays
   the default.

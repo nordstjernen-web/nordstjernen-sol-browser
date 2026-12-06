@@ -38,7 +38,7 @@ code; the HTML and URL parsers (safe Rust, `src/html5_rs/` and
 cascade and selector engine, layout, paint, the media pipeline, and all
 of the Web-platform bindings are original code.
 
-The whole engine is roughly **270,000 lines of C** (`src/*.c`; the
+The whole engine is roughly **290,000 lines of C** (`src/*.c`; the
 QuickJS and web-text-lib forks and the GTK shell are not counted), small
 enough for a single person to read and audit end to end. That constraint drives most of the
 architecture below.
@@ -737,7 +737,7 @@ codebase. The table summarises; the notes explain.
 | IPC | HTTP/JSON + shm framebuffer | IPDL | Mojo | Own IPC compiler over sockets |
 | Sandbox | Landlock + seccomp (Linux) | seccomp + namespaces; Fission | seccomp + namespaces; site isolation | Process isolation (evolving) |
 | Dependency stance | Reuse proven libs, write the browser | Mostly in-house | Mostly in-house | In-house core, some third-party |
-| Approx. size | ~270 K lines C | tens of millions | tens of millions | ~1M+ lines |
+| Approx. size | ~290 K lines C | tens of millions | tens of millions | ~1M+ lines |
 | Telemetry | None | Optional | Yes | None |
 
 ### Firefox (Gecko)
@@ -801,7 +801,7 @@ takes a more pragmatic middle line: it writes its own HTML parser, DOM, CSS, lay
 and paint, but **reuses** a proven JS interpreter (a fork of QuickJS),
 image decoders (Wuffs/libwebp), and wasm runtime (WAMR)
 rather than reimplementing them. The result is a much smaller codebase
-(~270 K lines of C versus Ladybird's 1M+), a deliberate non-goal of a
+(~290 K lines of C versus Ladybird's 1M+), a deliberate non-goal of a
 from-scratch JS engine, and the distinctive HTTP/JSON+shared-memory IPC
 boundary. Both projects share the same north star — a readable,
 independent, standards-first browser that is not a rebrand of an existing
@@ -824,7 +824,7 @@ engine.
 - **Inspectable IPC.** A readable HTTP/JSON control channel plus a
   shared-memory framebuffer, versus the typed binary IPC (Mojo/IPDL/
   Ladybird's IPC compiler) the others use.
-- **Auditability as a hard constraint.** ~270 K lines of C is the design
+- **Auditability as a hard constraint.** ~290 K lines of C is the design
   budget, not an accident. It is what makes one-person review of the
   whole engine feasible, and it is the reason the browser reuses proven
   libraries and declines a GPU compositor and a JIT.
