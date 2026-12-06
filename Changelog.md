@@ -13,12 +13,6 @@ Changelog:
   as Chrome-compatible; it was the multi-line SpiderMonkey form. A bound
   function prints without a name (`function () { [native code] }`); it
   printed `function ["bound f"]() ...`.
-* Client hints: `navigator.userAgentData.brands` and the `Sec-CH-UA`
-  header list a `Chromium` brand with the same major version as the
-  `Chrome/` token of the user agent, ahead of `Nordstjernen`. The brand
-  list named only Nordstjernen while the user-agent string claimed
-  Chrome compatibility, which fingerprinting scripts read as a forged
-  user agent.
 * Web Animations: a keyframe's own `easing` is applied in
   `element.animate()`. `animate({ opacity: [0, 1], easing: 'ease-in' }, d)`
   and `animate([{ opacity: 0, easing: 'ease-in' }, { opacity: 1 }], d)`

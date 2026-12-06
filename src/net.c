@@ -7519,8 +7519,7 @@ ns_fetch_sync_hop(const char *url, const char *top_url, const char *method,
         gboolean chromium_ua = ns_user_agent_has_client_hints(effective_ua);
         if (chromium_ua) {
             headers = curl_slist_append(headers,
-                "Sec-CH-UA: \"Chromium\";v=\"" NS_CHROME_MAJOR "\", "
-                "\"Nordstjernen\";v=\"1\", "
+                "Sec-CH-UA: \"Nordstjernen\";v=\"1\", "
                 "\"Not=A?Brand\";v=\"24\"");
             char *ua_mobile = g_strdup_printf("Sec-CH-UA-Mobile: ?%d",
                                               ns_net_is_mobile_mode() ? 1 : 0);
