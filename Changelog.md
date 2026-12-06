@@ -26,6 +26,13 @@ Changelog:
   Console messages and `window.onerror` no longer repeat the header, and
   `onerror` receives the line and column of the throwing frame instead
   of 0.
+* Images: an SVG image with a `width` and `height` but no `viewBox` is
+  scaled to the size it is drawn at, as Chrome does, in `<img>`, CSS
+  backgrounds, masks and `content`. It was drawn at its own size in the
+  corner of the box, so a 16 px icon shown at 56 px, or tiled with
+  `background-size`, came out as a small mark with empty space around it.
+  102 of the 1,519 SVG files the frozen sitebench pages use have no
+  `viewBox`.
 * DOM: `location.ancestorOrigins` lists the origins of the documents
   that embed a frame, nearest first, as a `DOMStringList`; it is empty
   for a top-level page. Embedded sign-in widgets check it to see who
