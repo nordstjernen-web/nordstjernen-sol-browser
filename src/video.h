@@ -106,6 +106,7 @@ typedef void (*ns_video_audio_cb)(const char *command, gpointer user_data);
 
 ns_video_cache *ns_video_cache_new(void);
 void            ns_video_cache_free(ns_video_cache *cache);
+void            ns_video_forget_node(const void *dom_node);
 ns_texture     *ns_video_cache_frame_for_node(ns_video_cache *cache,
                                               const void *dom_node,
                                               const char **out_url,

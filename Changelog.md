@@ -3,6 +3,11 @@ Changelog:
 
 1.0.56-dev:
 ======
+* Security: a `<video>` element that is removed and freed no longer
+  leaves the video player pointing at it. A video whose element had no
+  script wrapper, for instance one inside a shadow root cleared with
+  `innerHTML`, could finish loading after the element was freed and then
+  dispatch `play` or `loadedmetadata` on freed memory.
 * Security: an MPEG-1 audio frame with a bitrate field of 0 (free format)
   is rejected instead of indexing the bitrate and quantiser tables at -1,
   in the renderer and in the audio helper.
