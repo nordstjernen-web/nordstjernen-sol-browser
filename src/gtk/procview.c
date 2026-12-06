@@ -238,6 +238,7 @@ struct NsProcView {
     gboolean    spawn_capture;
     gboolean    proc_capture;
     char       *proc_site;
+    gint        proc_is_settings;
     GArray     *proc_downloads;
     ns_rproc_http *parked;
     char       *parked_site;
@@ -699,6 +700,9 @@ pv_free(NsProcView *v)
     g_free(v);
 }
 
+static void pv_set_proc_site(NsProcView *v, char *site);
+static gboolean pv_url_is_settings(const char *url);
+
 static void pv_unref(NsProcView *v) { if (g_ref_count_dec(&v->rc)) pv_free(v); }
 
 static ns_rproc_http *
@@ -718,7 +722,7 @@ pv_swap_proc(NsProcView *v, ns_rproc_http *newp)
     ns_rproc_http *old = v->proc;
     v->proc = newp;
     g_mutex_unlock(&v->proc_lock);
-    g_clear_pointer(&v->proc_site, g_free);
+    pv_set_proc_site(v, NULL);
     if (v->proc_downloads)
         g_array_set_size(v->proc_downloads, 0);
     return old;
@@ -1422,13 +1426,34 @@ pv_needs_site_switch(const NsProcView *v, const char *site)
 }
 
 static void
-pv_lock_site(NsProcView *v, const char *url)
+pv_set_proc_site(NsProcView *v, char *site)
 {
-    char *site = v->proc ? ns_url_process_site(url) : NULL;
-    if (!site)
-        return;
     g_free(v->proc_site);
     v->proc_site = site;
+    g_atomic_int_set(&v->proc_is_settings, pv_url_is_settings(site));
+}
+
+static char *
+pv_opaque_site(const char *url)
+{
+    static guint64 seq;
+    if (!url || (g_ascii_strncasecmp(url, "data:", 5) != 0 &&
+                 g_ascii_strncasecmp(url, "javascript:", 11) != 0))
+        return NULL;
+    return g_strdup_printf("opaque:%" G_GUINT64_FORMAT, ++seq);
+}
+
+static void
+pv_lock_site(NsProcView *v, const char *url)
+{
+    if (!v->proc)
+        return;
+    char *site = ns_url_process_site(url);
+    if (!site && !v->proc_site)
+        site = pv_opaque_site(url);
+    if (!site)
+        return;
+    pv_set_proc_site(v, site);
 }
 
 static char *
@@ -1458,7 +1483,7 @@ pv_resume_parked(NsProcView *v, const char *site, gboolean capture)
     g_mutex_unlock(&v->proc_lock);
     pv_swap_proc(v, proc);
     v->proc_capture = capture;
-    v->proc_site = parked_site;
+    pv_set_proc_site(v, parked_site);
 }
 
 static void
@@ -3411,6 +3436,13 @@ pv_url_is_settings(const char *url)
 }
 
 static gboolean
+pv_settings_renderer(const NsProcView *v)
+{
+    return pv_url_is_settings(v->current_url) &&
+           g_atomic_int_get(&v->proc_is_settings);
+}
+
+static gboolean
 pv_url_gets_capture(NsProcView *v, const char *url)
 {
 #ifdef __linux__
@@ -4332,13 +4364,13 @@ on_result(gpointer data)
         if (current && res->ok && res->download && *res->download)
             post_emit(v, NS_PROC_EVT_DOWNLOAD, res->download);
         if (current && res->ok && res->config && *res->config &&
-            pv_url_is_settings(v->current_url))
+            pv_settings_renderer(v))
             post_emit(v, NS_PROC_EVT_CONFIG, res->config);
         if (current && res->ok && res->history_clear &&
-            pv_url_is_settings(v->current_url))
+            pv_settings_renderer(v))
             post_emit(v, NS_PROC_EVT_HISTORY_CLEAR, NULL);
         if (current && res->ok && res->plugin && *res->plugin &&
-            pv_url_is_settings(v->current_url))
+            pv_settings_renderer(v))
             post_emit(v, NS_PROC_EVT_PLUGIN, res->plugin);
         if (current && res->ok && res->audio && *res->audio)
             pv_audio_pump(v, res->audio);
@@ -4424,13 +4456,13 @@ on_result(gpointer data)
         if (current && res->ok && res->download && *res->download)
             post_emit(v, NS_PROC_EVT_DOWNLOAD, res->download);
         if (current && res->ok && res->config && *res->config &&
-            pv_url_is_settings(v->current_url))
+            pv_settings_renderer(v))
             post_emit(v, NS_PROC_EVT_CONFIG, res->config);
         if (current && res->ok && res->history_clear &&
-            pv_url_is_settings(v->current_url))
+            pv_settings_renderer(v))
             post_emit(v, NS_PROC_EVT_HISTORY_CLEAR, NULL);
         if (current && res->ok && res->plugin && *res->plugin &&
-            pv_url_is_settings(v->current_url))
+            pv_settings_renderer(v))
             post_emit(v, NS_PROC_EVT_PLUGIN, res->plugin);
         if (current && res->ok && res->audio && *res->audio)
             pv_audio_pump(v, res->audio);

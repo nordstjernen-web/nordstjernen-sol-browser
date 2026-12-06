@@ -3,6 +3,14 @@ Changelog:
 
 1.0.56-dev:
 ======
+* Security: a renderer that has shown a `data:` or `javascript:` page is
+  locked to a site of its own, so the next navigation to any site starts
+  a new renderer. Such a renderer, for instance one a popup opened on a
+  `data:` URL, was never locked and was reused for whatever the tab
+  loaded next, including `about:settings`. Settings changes, plug-in
+  switches and clearing history are also accepted only from the renderer
+  the browser started for the settings page, not from any renderer whose
+  address reads `about:settings`.
 * Security: a download name longer than 200 bytes is cut before trailing
   dots and spaces are removed, not after. A name such as
   `AAAAâ€¦.exe.txt` could be cut to end in `.exe.`, which skipped the
