@@ -3,6 +3,11 @@ Changelog:
 
 1.0.56-dev:
 ======
+* Security: a CSS `attr()` value can no longer become a resource URL by
+  spelling the function in capitals (`URL(...)`) or as `image(...)`; the
+  check matched only lower-case `url(`, `src(` and `image-set(`. A value
+  nested more than 64 brackets deep, where the URL context can no longer
+  be tracked, is dropped as well.
 * Security: `fetch()` rejects a method that is not an HTTP token, as
   `XMLHttpRequest.open` already did. Only CR and LF were removed, so a
   method with spaces could put a forged request line on the wire.
