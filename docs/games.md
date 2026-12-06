@@ -97,15 +97,16 @@ path they play. `scripts/games-check.sh` now uses that path.
   The engine skipped inserted scripts while it waited for a synchronous
   request, so Freeciv-web never got its tileset tables and drew units on
   a black map. The request's own handlers now run them.
+- **Intermittent crash while a page was still loading.** About one
+  headless load in fifteen of chess.com ended with a heap-corruption exit
+  (`0xC0000374`, sometimes an access violation) on Windows. The reference
+  count of a streamed network response was not atomic, although the
+  network thread and the page's thread both change it, so the stream
+  could be freed while a chunk for it was still queued. The count is
+  atomic now: 80 of 80 chess.com loads exit cleanly.
 
 ## Open
 
-- **Intermittent crash on chess.com.** About one headless load in fifteen
-  of `https://www.chess.com/play/computer` ends with a heap-corruption
-  exit (`0xC0000374`, sometimes an access violation) on Windows. A build
-  from 2026-12-05 did not crash in 48 loads; current `main` does, with or
-  without the fixes above, and also with `TZ=UTC`. It does not happen
-  under gdb. No backtrace yet.
 - **2048 runs on its fallback path.** The page prefers to draw in a worker
   through `canvas.transferControlToOffscreen()`, which the engine does not
   have, and falls back to drawing on the main thread.
