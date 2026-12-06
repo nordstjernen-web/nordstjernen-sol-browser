@@ -27044,6 +27044,15 @@ css_name_equals_lower(const char *name, const char *lower)
     }
 }
 
+static const char *
+css_element_type_name(const ns_node *el)
+{
+    if (!(el->flags & (NS_NODE_SVG_NS | NS_NODE_FOREIGN_NS | NS_NODE_KEEP_CASE)))
+        return el->name;
+    const char *colon = strchr(el->name, ':');
+    return colon && colon[1] ? colon + 1 : el->name;
+}
+
 static gboolean
 css_attr_pred_uses_case(const ns_node *el, const ns_css_attr_pred *pred)
 {
@@ -27073,7 +27082,7 @@ match_simple(const ns_css_simple *sel, const ns_node *el)
         if (el->flags & (NS_NODE_SVG_NS | NS_NODE_FOREIGN_NS |
                          NS_NODE_KEEP_CASE)) {
             if (strcmp(sel->type_cased ? sel->type_cased : sel->type,
-                       el->name) != 0)
+                       css_element_type_name(el)) != 0)
                 return FALSE;
         }
         else if (!css_name_equals_lower(el->name, sel->type)) {
@@ -29562,9 +29571,11 @@ css_ancestor_filter_count_attrs(const ns_node *el, int delta)
 static void
 css_ancestor_filter_update(const ns_node *el, int delta)
 {
-    if (el->name)
+    if (el->name) {
+        const char *type = css_element_type_name(el);
         css_ancestor_filter_count(
-            css_identifier_hash('%', el->name, strlen(el->name)), delta);
+            css_identifier_hash('%', type, strlen(type)), delta);
+    }
     const char *id = ns_element_id_attr(el);
     if (id)
         css_ancestor_filter_count(css_identifier_hash('#', id, strlen(id)),
@@ -31593,8 +31604,10 @@ css_element_keys_for(const ns_node *el)
     const char *id = ns_element_id_attr(el);
     if (id && *id) css_element_keys_add(keys, '#', id, strlen(id), FALSE);
     css_element_keys_add_classes(keys, ns_element_get_attr(el, "class"));
-    if (el->name && *el->name)
-        css_element_keys_add(keys, '%', el->name, strlen(el->name), TRUE);
+    if (el->name && *el->name) {
+        const char *type = css_element_type_name(el);
+        css_element_keys_add(keys, '%', type, strlen(type), TRUE);
+    }
     css_element_keys_add_attrs(keys, el);
     return keys;
 }

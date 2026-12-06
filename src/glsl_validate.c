@@ -121,6 +121,13 @@ ns_glsl_check_extension_directive(ns_glsl_scan *s, int line, const char *p,
 }
 
 static const char *
+ns_glsl_line_end(const char *p, const char *end)
+{
+    while (p < end && *p != '\n') p++;
+    return p;
+}
+
+static const char *
 ns_glsl_check_directive(ns_glsl_scan *s, int line, const char *p,
                         const char *end)
 {
@@ -140,6 +147,8 @@ ns_glsl_check_directive(ns_glsl_scan *s, int line, const char *p,
         ns_glsl_check_version_directive(s, line, p + n, end);
     else if (strcmp(word, "extension") == 0)
         ns_glsl_check_extension_directive(s, line, p + n, end);
+    else if (strcmp(word, "error") == 0)
+        return ns_glsl_line_end(p + n, end);
     return p + n;
 }
 

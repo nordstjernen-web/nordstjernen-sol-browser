@@ -3,6 +3,25 @@ Changelog:
 
 1.0.55-dev:
 ======
+* Selectors: a type selector matches a prefixed element in an XML
+  document by its local name, so `querySelectorAll("colorgroup")` finds
+  `<m:colorgroup>`. The engine compared the selector with the whole
+  qualified name. three.js's 3MF loader reads its material and colour
+  resources this way and reported `Unsupported resource type`.
+* Painting: a box with a negative `z-index` shows through `<body>` when
+  the body's background colour is the one the page canvas takes. The
+  colour was painted on the canvas and then again in the body's own box,
+  on top of anything stacked below the body. Pages that put a fixed
+  full-window WebGL canvas at `z-index: -1` behind their text showed only
+  the text.
+* WebGL: adds `EXT_clip_control` (`clipControlEXT`), which three.js uses
+  for its reversed depth buffer, and on WebGL 2 `EXT_texture_norm16`
+  (16-bit normalized `R16`/`RG16`/`RGB16`/`RGBA16` textures and their
+  signed forms). Both are offered only when the driver has them.
+* WebGL: a shader with a quoted message on an `#error` line compiles when
+  the line sits in a skipped `#if` block. The source check rejected the
+  quote character wherever it stood outside a comment, so the 3D Tiles
+  renderer's cascaded-shadow shader never linked.
 * XMLHttpRequest: a `<script>` inserted from the `load` or
   `readystatechange` handler of a synchronous request runs. While the
   engine waited for a synchronous request it skipped every inserted

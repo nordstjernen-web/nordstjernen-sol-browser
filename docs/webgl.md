@@ -179,7 +179,9 @@ can honour them (desktop GL always can).
   internal format are mapped to the matching sized format (`RGBA32F`,
   `RGBA16F`, `DEPTH_COMPONENT16/24`, `DEPTH24_STENCIL8`) and `HALF_FLOAT_OES`
   to `HALF_FLOAT`.
-- WebGL 2 only: `EXT_color_buffer_float`.
+- WebGL 2 only: `EXT_color_buffer_float`, and `EXT_texture_norm16` (the
+  `R16`/`RG16`/`RGB16`/`RGBA16` formats and their `_SNORM` forms) when the
+  driver has 16-bit normalized textures.
 - Compressed textures, each offered when the driver can decode the format:
   `WEBGL_compressed_texture_s3tc`, `WEBGL_compressed_texture_s3tc_srgb`,
   `EXT_texture_compression_rgtc`, `EXT_texture_compression_bptc`,
@@ -195,6 +197,9 @@ can honour them (desktop GL always can).
   `WEBGL_lose_context` (`loseContext()` / `restoreContext()` flip
   `isContextLost()` and fire `webglcontextlost` / `webglcontextrestored` on
   the canvas).
+- Both: `EXT_clip_control` (`clipControlEXT(origin, depth)`), offered on
+  OpenGL 4.5, `GL_ARB_clip_control` or `GL_EXT_clip_control`. three.js
+  needs it for its reversed depth buffer.
 
 ## Security
 
@@ -206,7 +211,7 @@ the parts a hostile page can actually reach.
 - **Shader validation ahead of the driver.** `shaderSource()` never hands
   page GLSL to the GPU driver unchecked. `src/glsl_validate.c` first applies
   the WebGL source rules — the GLSL ES source character set (other bytes
-  only inside comments), identifiers of at most 256 characters, no
+  only inside comments and in the message of an `#error` line), identifiers of at most 256 characters, no
   `webgl_`/`_webgl_` names, a nesting cap, only the standard preprocessor
   directives, `#version 100` (or `300 es` on a WebGL 2 context), and an
   `#extension` directive that `require`s an extension the browser does
