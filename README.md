@@ -23,10 +23,10 @@ focused on modern HTML, CSS and JavaScript standards.
 | Windows 10 (1809 or later), x64 | [Microsoft Store](https://apps.microsoft.com/detail/9nw8t7w5z4pl) |
 | Android 14 or later (arm64, x86_64) | [Google Play](https://play.google.com/store/apps/details?id=org.nordstjernen.WebBrowser) |
 | macOS (Apple Silicon) | notarised `.dmg` on [GitHub Releases](https://github.com/nordstjernen-web/nordstjernen-sol-browser/releases) |
-| Debian 13, Ubuntu 26.04, Fedora 45 | `.deb` and `.rpm` packages and a portable Linux `.zip` on [GitHub Releases](https://github.com/nordstjernen-web/nordstjernen-sol-browser/releases) |
+| Debian 13, Ubuntu 26.04, Fedora 45 (x86_64) | `.deb` and `.rpm` packages and a portable Linux `.zip` on [GitHub Releases](https://github.com/nordstjernen-web/nordstjernen-sol-browser/releases) |
 | Other Linux (x86_64, glibc) | `.AppImage` on [GitHub Releases](https://github.com/nordstjernen-web/nordstjernen-sol-browser/releases) |
 | npm (Linux, macOS, BSD, Windows) | [`nordstjernen-browser`](https://www.npmjs.com/package/nordstjernen-browser), see below |
-| Java/JVM | [`org.nordstjernen:nordstjernen-java`](https://github.com/nordstjernen-web/nordstjernen-sol-browser/packages) on GitHub Packages (Maven) |
+| Java/JVM | [`org.nordstjernen:nordstjernen-java`](https://github.com/nordstjernen-web/nordstjernen-sol-browser/packages) on GitHub Packages (Maven, with the Linux x86_64 JNI libraries); see [java/README.md](java/README.md) |
 | Alpine (musl), Arch, FreeBSD, NetBSD | build from source — see [docs/](docs/README.md) |
 
 Packaging scripts for `.deb`, AppImage, RPM, Alpine, the BSDs, the macOS
@@ -73,13 +73,18 @@ The shared test suites, run locally:
 | [test262](https://github.com/tc39/test262) on the QuickJS engine (the revision upstream QuickJS pins, November 2026) | 53,003 of 53,021 tests (18 known failures) |
 
 **Security.** Each tab's engine runs in its own renderer process behind an
-IPC and shared-memory boundary. On Linux the renderer is sandboxed with
-seccomp and Landlock (the UI shell with Landlock); on macOS a Seatbelt profile
-confines its file writes to the profile, cache, download and temporary
-directories; on Windows it runs with process mitigation policies (forced
-ASLR, strict handle checks, restricted image loads, no child processes), and
-the browser drops administrator rights at start-up. The FreeBSD and NetBSD
-builds have no renderer sandbox yet. Neither the JavaScript nor the
+IPC and shared-memory boundary. On Linux the renderer and the audio helper
+are sandboxed with seccomp and Landlock (the UI shell with Landlock), and the
+browser does not start without Landlock; on macOS the shell and every
+renderer run under a Seatbelt profile that denies file writes outside the
+browser's own data, cache and temporary directories (the shell may also
+write to Downloads), and renderers can neither start programs nor send
+AppleEvents; on Windows the shell and the renderers run with process
+mitigation policies (forced ASLR, strict handle checks, disabled extension
+points, restricted image loads, and no child processes for renderers), but
+there is no AppContainer or filesystem sandbox yet. The browser refuses to
+run as root on Linux and macOS and drops administrator rights at start-up on
+Windows. The FreeBSD and NetBSD builds have no sandbox yet. Neither the JavaScript nor the
 WebAssembly engine has a JIT, and each renderer's JavaScript heap is a
 4 GB cage with guard regions, holding 32-bit offsets and no host pointers
 ([docs/heap-hardening.md](docs/heap-hardening.md)). about:nordstjernen shows which sandbox layers
@@ -87,10 +92,10 @@ are active. See
 [docs/security-model.md](docs/security-model.md); to report a vulnerability,
 see [SECURITY.md](SECURITY.md).
 
-**Minimalism.** The browser is about 308,000 lines of project C and headers
-(about 285,000 for the engine without the GTK shell), excluding vendored
-libraries and generated assets — small enough for one person to read and
-audit end to end.
+**Minimalism.** The browser is about 315,000 lines of project C and headers
+(about 293,000 for the engine without the GTK shell) and about 9,000 lines
+of Rust for the HTML and URL parsers, excluding vendored libraries and
+generated tables — small enough for one person to read and audit end to end.
 [docs/Software-Architecture.md](docs/Software-Architecture.md) maps the whole
 system.
 
@@ -114,30 +119,43 @@ system.
   `@property`), Media Queries Level 4, size container queries, flex, grid
   (with partial subgrid), multi-column, sticky positioning, scroll snap, 2D
   and 3D transforms, filters, masks and blend modes, transitions, animations,
-  scroll-driven animations, CSS Color 4/5 and anchor positioning. Not yet:
+  scroll-driven animations, CSS Color 4/5, anchor positioning, variable fonts
+and the Custom Highlight API. Not yet: `style()` container queries,
   sideways block flow in vertical writing modes, painting
   `clip-path: path()`/`shape()`, and floats wrapping around `shape-outside`. See
   [docs/CSS-compatibility.md](docs/CSS-compatibility.md).
 - **Text layout** — desktop builds shape text with web-text-lib, a Pango fork
-  in `src/web-text-lib/` that caches shaped glyph strings and font metrics
-  across layouts, so a run reaches HarfBuzz once instead of three times.
+  in `src/web-text-lib/` that caches shaped glyph strings, itemisation,
+  line-break attributes and font metrics across layouts, so a run reaches
+  HarfBuzz once instead of three times.
   Android uses the system Pango.
 - **JavaScript** — the QuickJS interpreter: an in-tree, heap-hardened fork of
   Fabrice Bellard's QuickJS with `Temporal` and `Intl` without ICU
-  ([docs/quickjs.md](docs/quickjs.md)). It runs the DOM, Shadow DOM, custom
-  elements (including customized built-ins and `ElementInternals`), observer
-  APIs, Canvas 2D (`Path2D`, `ImageBitmap`, `DOMMatrix`, `OffscreenCanvas`),
+  ([docs/quickjs.md](docs/quickjs.md)). It runs the DOM, Shadow DOM
+  (declarative too), custom elements (including customized built-ins and
+  `ElementInternals`), import maps, the Popover API and invoker commands,
+  observer APIs, Canvas 2D (`Path2D`, `ImageBitmap`, `DOMMatrix`, and
+  `OffscreenCanvas`, also in workers with 2D or WebGL contexts),
   WebCrypto over OpenSSL, the Navigation API, `window.open()` popups that
   message their opener, dedicated, module and shared Web Workers, Service
-  Workers, Streams, IndexedDB over SQLite, WebSocket, `EventSource`, Web
-  Animations, Fullscreen and Pointer Lock. Web Authentication (passkeys and
+  Workers, Streams and Compression Streams, IndexedDB over SQLite, the Cache
+  API, `cookieStore`, WebSocket, `EventSource`, Web Animations, same-document
+  View Transitions (a whole-page cross-fade), Fullscreen and Pointer Lock.
+  Some interfaces exist only so that feature checks pass and do nothing
+  yet: WebRTC, Notifications, Web Locks, Geolocation and Gamepad among them.
+  Web Authentication (passkeys and
   security keys) works on Windows through Windows Hello; on other systems
   requests are rejected for now ([docs/webauthn.md](docs/webauthn.md)). Much of the higher-level Web API
   is a JavaScript prelude (`data/js/polyfills.js`) compiled into the binary.
-- **Networking** — HTTP/2 over libcurl with HSTS, HTTPS-First (on by
-  default), a Content Security Policy Level 2 subset, subresource integrity
-  for scripts, CORS, mixed-content blocking, Permissions Policy, Fetch
-  Metadata headers, compression dictionary transport (RFC 9842), cookies
+- **Networking** — HTTP/2 over libcurl (HTTP/3 only with `NS_FORCE_HTTP3`
+  set) with HSTS, HTTPS-First (on by default), Content Security Policy
+  (most of Level 3: nonces, hashes, `'strict-dynamic'` and the
+  `-elem`/`-attr` directives, without violation reports), subresource
+  integrity for scripts and stylesheets, CORS, COEP and CORP, mixed-content
+  blocking, Permissions Policy, Fetch Metadata headers, 103 Early Hints,
+  Encrypted Client Hello and post-quantum key exchange where libcurl and
+  OpenSSL provide them, Brotli and Zstandard decoding,
+  compression dictionary transport (RFC 9842), cookies
   partitioned by top-level site (third-party cookies blocked by default),
   speculative subresource loading and a `Vary`-aware HTTP cache. HTTP, HTTPS
   and SOCKS proxies ([docs/Proxy.md](docs/Proxy.md)) and DNS-over-HTTPS are
@@ -151,24 +169,27 @@ system.
   [pl_mpeg](https://github.com/phoboslab/pl_mpeg), WebM and Ogg (VP9, VP8,
   Theora, Opus, Vorbis) through FFmpeg's libav, and MP4 with H.264/AAC through
   the operating system's decoders (Media Foundation, VideoToolbox, MediaCodec,
-  GStreamer), never a bundled one, using the GPU where available. MSE and
+  GStreamer), never a bundled one, using the GPU where available; AV1 and
+  HEVC play where the system has a decoder for them. MSE and
   `blob:` streaming, HLS and DASH through a built-in MSE player, and WebVTT
   `<track default>` subtitles work. `<audio>` plays MP3 and, with libav, WebM,
-  Ogg, Opus, FLAC and WAV. All audio plays through a separate `nordstjernen-audio` helper
+  Ogg, Opus, FLAC, WAV and MP4/M4A (AAC). All audio plays through a separate `nordstjernen-audio` helper
   over SDL3. See [docs/media.md](docs/media.md).
 - **Web Audio and capture** — `AudioContext`/`OfflineAudioContext` graphs are
   mixed in-engine by a simplified stereo renderer (no `AudioWorklet`);
   `getUserMedia` reaches the microphone and, on Linux, a V4L2 webcam, behind
   a per-site permission prompt.
-- **WebGL, WebGPU and WebAssembly** — WebGL 1/2, on by default (WebGL 1 only
-  on macOS, over OpenGL 4.1; [docs/webgl.md](docs/webgl.md)); experimental
-  `navigator.gpu` over wgpu-native, on by default and switchable in Settings
-  ([docs/webgpu.md](docs/webgpu.md)); the core WebAssembly JS API (MVP,
-  reference types, bulk memory, SIMD, threads with shared memory, and
-  exception handling) on the WAMR interpreter
+- **WebGL, WebGPU and WebAssembly** — on desktop, WebGL 1/2, on by default
+  (WebGL 1 only on macOS, over OpenGL 4.1; [docs/webgl.md](docs/webgl.md))
+  and experimental `navigator.gpu` over wgpu-native, on by default and
+  switchable in Settings ([docs/webgpu.md](docs/webgpu.md)); the core
+  WebAssembly JS API (MVP, reference types, bulk memory, SIMD, threads with
+  shared memory, and the legacy exception-handling proposal) on the WAMR
+  interpreter
   ([docs/webassembly.md](docs/webassembly.md)).
 - **MathML** — a minimalist presentation-MathML renderer for fractions,
-  roots, scripts, under/over and tables, laid out inline on the text baseline.
+  roots, scripts, under/over, fences and tables, laid out inline on the text
+  baseline.
 - **Process per tab** — the GTK app is a thin shell that composites the
   shared-memory tiles each tab's sandboxed `nordstjernen-renderer` paints and
   forwards input over an HTTP/JSON control channel, so a page can't take down
@@ -179,22 +200,26 @@ system.
   restarts the browser after a crash or hang and reopens its tabs
   ([docs/watchdog.md](docs/watchdog.md)).
 - **Privacy** — no telemetry or update pings. HTTPS-First, stripping of
-  tracking parameters (`utm_*`, `gclid`, `fbclid`, …) and blocking of
+  tracking parameters (`utm_*`, `gclid`, `fbclid`, `msclkid`, …) and blocking of
   third-party cookies are on by default; Do Not Track and Global Privacy
   Control are opt-in. Safe browsing blocks known phishing and malware sites
   with Google Safe Browsing and a local blocklist (see
   [Google Safe Browsing](#google-safe-browsing)). Private tabs (`Ctrl+Alt+P`)
-  and `--private` windows leave no cookies, HTTP cache or IndexedDB data
-  behind ([docs/privacy-policy.md](docs/privacy-policy.md)).
+  and `--private` windows leave no cookies, HTTP cache, local storage,
+  IndexedDB data or HSTS entries behind ([docs/privacy-policy.md](docs/privacy-policy.md)).
 - **UI** — tabs, bookmarks, history, downloads, find-in-page, zoom, full
-  screen, a chromeless `--kiosk` window, light/dark/system themes, `view-source:`, printing and saving as PDF
-  or PNG, Developer Tools (Console, Network, Performance, Layout and
+  screen, a chromeless `--kiosk` window, a light or dark theme that follows
+  the system (`color_scheme` in the configuration file overrides it), search
+  engine presets, per-site permissions (camera and microphone, WebGL,
+  downloads, pop-ups, pointer lock, full screen), `view-source:`, printing
+  and saving as PDF or PNG, Developer Tools (Console, Network, Performance, Layout and
   Elements), a Task Manager (`Shift+Esc`), recovery of open tabs after a
   crash, optional spell checking through Enchant, and a C embedding API
   ([docs/Embedding.md](docs/Embedding.md)). The UI follows the
   operating-system language: 40 catalogues translate the browser's name and
   13 also cover the core interface ([docs/i18n.md](docs/i18n.md)).
-- **Automation** — `--headless` with `--dump=text|dom|layout|png:FILE|pdf:FILE`,
+- **Automation** — `--headless` with
+  `--dump=text|dom|layout|png:FILE|pdf:FILE|print:FILE`, `--export=pdf:FILE`,
   `--eval=` and `--viewport=` drives the engine from scripts
   (`nordstjernen --help` lists the options). `nordstjernen --mcp` is a
   built-in MCP server that lets a local agent read and drive the browser
@@ -204,13 +229,18 @@ system.
   --webdriver` serves the W3C WebDriver protocol for Selenium, WebdriverIO
   and other test frameworks, one sandboxed renderer per window
   ([docs/webdriver.md](docs/webdriver.md)).
-- **Extensions** — initial support for simple, page-facing WebExtensions:
-  content scripts, a slice of `browser.*`, and content blocking through
-  static `declarativeNetRequest` rules and Adblock Plus/EasyList filter lists
+- **Extensions** — WebExtensions (Manifest V2 and V3) from `.xpi`, `.crx`
+  and `.zip` packages: content scripts, background scripts and service
+  workers, toolbar popups and options pages, `storage`, `runtime` messaging
+  (no `runtime.connect` ports yet), `alarms`, `scripting`, part of `tabs`,
+  and content blocking through static, dynamic and session
+  `declarativeNetRequest` rules and Adblock Plus/EasyList filter lists
   ([docs/extensions.md](docs/extensions.md)).
-- **Java/JVM** — `org.nordstjernen.Nordstjernen` drives the engine from Java
-  over JNI, or `RemoteBrowser`/`RemotePage` drive a separate renderer process
-  so an engine crash can't take down the JVM. The fat jar is also a Swing
+- **Java/JVM** — `Engine`, `BrowserContext` and `Page` in
+  `org.nordstjernen.browser` drive pages in sandboxed renderer processes, so
+  an engine crash can't take down the JVM; `org.nordstjernen.agent` adds an
+  agent API and an MCP server, and `org.nordstjernen.Nordstjernen` runs the
+  engine in-process over JNI. The fat jar is also a Swing
   browser (`java -jar nordstjernen-java.jar <url>`); JDK 21 is required. See
   [java/README.md](java/README.md).
 
@@ -218,7 +248,8 @@ system.
 
 Nordstjernen runs
 [uBlock Origin Lite](https://github.com/uBlockOrigin/uBOL-home). Choose
-**Plug-ins** in the toolbar menu and press **Install** next to it, or put its
+**Plug-ins** in the toolbar menu (or Settings → Plug-ins) and press
+**Install** next to it, or put its
 `.xpi` from addons.mozilla.org into `~/.local/share/nordstjernen-extensions/`
 (on Windows `%LOCALAPPDATA%\nordstjernen-extensions\`) yourself. New tabs
 then block with about 19,000 rules. The Plug-ins page also installs other
@@ -238,9 +269,11 @@ malware or unwanted software, checking every navigation and redirect.
   matches one, never the address itself.
 - **On by default.** Turn it off under Settings → Privacy → "Block dangerous
   sites". about:nordstjernen shows its status and list sizes.
-- **Builds without a key** (`NS_SAFE_BROWSING_API_KEY` at compile time) use
-  only the local blocklist: the list shipped with the browser plus your own
-  `~/.config/nordstjernen/safebrowsing.list`.
+- **Builds without a key** (`NS_SAFE_BROWSING_API_KEY`, at compile time or in
+  the environment when the browser starts) use only the local blocklist: the
+  list shipped with the browser plus your own
+  `~/.config/nordstjernen/safebrowsing.list` (on Windows
+  `%LOCALAPPDATA%\nordstjernen\safebrowsing.list`).
 
 ## Build
 
@@ -269,8 +302,8 @@ minimum version and build switch.
 
 `meson install` also installs `open-browser-nordstjernen`, a link to
 `nordstjernen`. The `.deb` and `.rpm` packages register it with
-`update-alternatives`, and on Windows the installer and the MSIX package
-register it as a command alias. It replaces the old `internet-browser` name.
+`update-alternatives`; on Windows the installer registers it under App Paths
+and the MSIX package as an execution alias. It replaces the old `internet-browser` name.
 
 ## License
 

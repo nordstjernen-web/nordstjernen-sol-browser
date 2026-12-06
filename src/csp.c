@@ -1,4 +1,4 @@
-/* Nordstjernen — Content-Security-Policy parser + check (CSP1+CSP2 subset).
+/* Nordstjernen — Content-Security-Policy parser + check (most of CSP Level 3, no reporting).
  * Copyright 2026 Andreas Røsdal
  * SPDX-License-Identifier: LicenseRef-NSL-1.0 OR GPL-3.0-or-later
  */
