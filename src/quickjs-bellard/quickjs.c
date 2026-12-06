@@ -43877,8 +43877,9 @@ static JSValue js_function_toString(JSContext *ctx, JSValueConst this_val,
             pref = "async function *";
             break;
         }
-        suff = "() {\n    [native code]\n}";
-        if (p->class_id == JS_CLASS_PROXY)
+        suff = "() { [native code] }";
+        if (p->class_id == JS_CLASS_PROXY ||
+            p->class_id == JS_CLASS_BOUND_FUNCTION)
             name = JS_UNDEFINED;
         else
             name = JS_GetProperty(ctx, this_val, JS_ATOM_name);

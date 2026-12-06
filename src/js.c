@@ -13551,6 +13551,7 @@ ns_ua_client_hint_brands(JSContext *ctx, gboolean full_version)
 {
     JSValue arr = JS_NewArray(ctx);
     const struct { const char *brand; const char *version; } entries[] = {
+        { "Chromium",     full_version ? NS_CHROME_VERSION : NS_CHROME_MAJOR },
         { "Nordstjernen", full_version ? NS_VERSION : "1" },
         { "Not=A?Brand",   full_version ? "24.0.0.0" : "24" },
     };
