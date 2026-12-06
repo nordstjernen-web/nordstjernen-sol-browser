@@ -135,6 +135,13 @@ Changelog:
   and `pixelStorei` only the WebGL parameters, so a page can no longer
   switch restart off or set the desktop-only compressed block parameters
   that made compressed uploads read past their data.
+* Security (Linux): the renderer sandbox no longer has a separate
+  Landlock rule for `~/.cache/nordstjernen/cache`. The renderer can write
+  its parent, so it could replace `cache` with a symbolic link, and the
+  next renderer was granted read and write access to wherever the link
+  pointed. The parent's rule already covers the cache. The `cookies`
+  directory, which also lives inside a directory a renderer could once
+  write, is opened without following a symbolic link.
 
 1.0.55:
 ======
