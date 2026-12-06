@@ -3,6 +3,12 @@ Changelog:
 
 1.0.56-dev:
 ======
+* Security: a frame no longer gets the top page's `navigation` object. It
+  shared the tab's history, so a cross-origin frame could list the
+  embedder's history entries, read and replace their state (objects of
+  the top page's realm), and push entries with its own URL. Frames get a
+  navigation object of their own; the top page's also stops being
+  replaced by the last frame built.
 * Security: reading the caret of a text field or contenteditable host
   after the user types no longer walks the field's old text. Page script
   can run while the selection is read and replace the value, which freed

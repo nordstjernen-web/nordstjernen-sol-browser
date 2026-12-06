@@ -67551,8 +67551,9 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
     ns_set_tostring_tag(ctx, history, "History");
     JS_SetPropertyStr(ctx, global, "history", history);
 
-    JS_SetPropertyStr(ctx, global, "navigation",
-                      ns_make_navigation(ctx, js_from_ctx(ctx)));
+    if (ctx == js->ctx)
+        JS_SetPropertyStr(ctx, global, "navigation",
+                          ns_make_navigation(ctx, js));
 
     JSValue crypto = JS_NewObject(ctx);
     ns_bind_fn(ctx, crypto, "getRandomValues", ns_window_getRandomValues, 1);
