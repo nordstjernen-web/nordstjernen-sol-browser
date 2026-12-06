@@ -586,10 +586,14 @@ ns_video_free(gpointer p)
     g_free(v);
 }
 
+static GPtrArray *g_video_caches;
+
 ns_video_cache *
 ns_video_cache_new(void)
 {
     ns_video_cache *c = g_new0(ns_video_cache, 1);
+    if (!g_video_caches) g_video_caches = g_ptr_array_new();
+    g_ptr_array_add(g_video_caches, c);
     c->by_url = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, ns_video_free);
     c->requested = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
     c->mse_streams = g_hash_table_new_full(g_direct_hash, g_direct_equal,
@@ -802,6 +806,7 @@ void
 ns_video_cache_free(ns_video_cache *cache)
 {
     if (!cache) return;
+    if (g_video_caches) g_ptr_array_remove_fast(g_video_caches, cache);
     if (cache->audio_cb) {
         GHashTableIter it;
         gpointer key, val;
@@ -979,6 +984,23 @@ ns_video_release_node(ns_video_cache *cache, ns_video *v)
     ns_video_audio_stop(cache, v);
     v->playing = FALSE;
     v->dom_node = NULL;
+}
+
+void
+ns_video_forget_node(const void *dom_node)
+{
+    if (!g_video_caches || !dom_node) return;
+    for (guint i = 0; i < g_video_caches->len; i++) {
+        ns_video_cache *cache = g_ptr_array_index(g_video_caches, i);
+        g_hash_table_remove(cache->node_state, dom_node);
+        GHashTableIter it;
+        gpointer key, val;
+        g_hash_table_iter_init(&it, cache->by_url);
+        while (g_hash_table_iter_next(&it, &key, &val)) {
+            ns_video *v = val;
+            if (v->dom_node == dom_node) ns_video_release_node(cache, v);
+        }
+    }
 }
 
 static void

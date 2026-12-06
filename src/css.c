@@ -32955,6 +32955,14 @@ url_function_at(const char *text, const char *open_paren)
            (len == 17 && g_ascii_strncasecmp(q, "-webkit-image-set", 17) == 0);
 }
 
+static gboolean
+text_has_url_function(const char *text)
+{
+    for (const char *p = strchr(text, '('); p; p = strchr(p + 1, '('))
+        if (url_function_at(text, p)) return TRUE;
+    return FALSE;
+}
+
 static char *
 substitute_attrs(const char *text, const ns_node *node, int depth,
                  gboolean *tainted)
@@ -32975,7 +32983,9 @@ substitute_attrs(const char *text, const ns_node *node, int depth,
             p = q + 1;
             continue;
         }
-        if (*p == '(' && stack_n < 64) {
+        if (*p == '(' && stack_n == (int)G_N_ELEMENTS(depth_stack)) {
+            if (tainted) *tainted = TRUE;
+        } else if (*p == '(') {
             depth_stack[stack_n++] = url_function_at(text, p);
             if (depth_stack[stack_n - 1]) url_depth++;
         } else if (*p == ')' && stack_n > 0) {
@@ -33007,8 +33017,7 @@ substitute_attrs(const char *text, const ns_node *node, int depth,
                 g_string_free(out, TRUE);
                 return NULL;
             }
-            if (tainted && (strstr(val, "url(") || strstr(val, "src(") ||
-                            strstr(val, "image-set(")))
+            if (tainted && text_has_url_function(val))
                 *tainted = TRUE;
             g_string_append(out, val);
             g_free(val);
