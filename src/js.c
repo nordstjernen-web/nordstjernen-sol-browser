@@ -11951,12 +11951,13 @@ ns_js_fetch(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
         g_autofree char *md = ns_js_get_string_prop(ctx, argv[1], "mode");
         if (md) no_cors = strcmp(md, "no-cors") == 0;
     }
-    if (method && (g_ascii_strcasecmp(method, "CONNECT") == 0 ||
+    if (method && (!ns_header_name_is_token(method) ||
+                   g_ascii_strcasecmp(method, "CONNECT") == 0 ||
                    g_ascii_strcasecmp(method, "TRACE") == 0 ||
                    g_ascii_strcasecmp(method, "TRACK") == 0)) {
         JS_FreeCString(ctx, url);
         g_ptr_array_free(extras, TRUE);
-        JS_ThrowTypeError(ctx, "fetch: '%s' is a forbidden method", method);
+        JS_ThrowTypeError(ctx, "fetch: '%s' is not an allowed method", method);
         JSValue ex = JS_GetException(ctx);
         JSValueConst rargs[1] = { ex };
         JSValue r = JS_Call(ctx, resolving[1], JS_UNDEFINED, 1, rargs);

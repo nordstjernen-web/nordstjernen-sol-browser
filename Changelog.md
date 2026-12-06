@@ -3,6 +3,9 @@ Changelog:
 
 1.0.56-dev:
 ======
+* Security: `fetch()` rejects a method that is not an HTTP token, as
+  `XMLHttpRequest.open` already did. Only CR and LF were removed, so a
+  method with spaces could put a forged request line on the wire.
 * Security: a streamed `fetch()` that needs a CORS preflight no longer
   hands the page the preflight's body as the start of the response. That
   resolved the fetch on the OPTIONS response's headers, and every later
