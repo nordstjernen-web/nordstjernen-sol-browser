@@ -96,7 +96,8 @@ toolbar, status text or window frame, only the page. It combines with
 `Ctrl+Q` (or the window manager's close shortcut) closes it.
 
 Settings includes a **Search engine** drop-down with the common engines
-(Google — the default — DuckDuckGo, Startpage, Bing, Brave, Wikipedia) plus a
+(Google — the default — DuckDuckGo, Startpage, Bing, Brave, Wikipedia,
+GronnFalk) plus a
 **Custom…** entry for any `…?q=%s`-style query URL. The choice drives both
 the address-bar search and the `about:start` search box.
 

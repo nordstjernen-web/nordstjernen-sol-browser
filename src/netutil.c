@@ -276,6 +276,7 @@ ns_search_engine_name(void)
         { "google.com", "Google" },       { "duckduckgo.com", "DuckDuckGo" },
         { "startpage.com", "Startpage" }, { "bing.com", "Bing" },
         { "brave.com", "Brave" },         { "wikipedia.org", "Wikipedia" },
+        { "liamprosser77.github.io", "GronnFalk" },
     };
     const ns_config *cfg = ns_config_get();
     const char *engine = (cfg && cfg->search_engine && *cfg->search_engine)
