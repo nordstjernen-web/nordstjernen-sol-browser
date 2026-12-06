@@ -3,6 +3,74 @@ Changelog:
 
 1.0.56-dev:
 ======
+* Extensions: a second extension declaring an id that is already loaded
+  is skipped with a warning. Both got the same origin and storage
+  directory, so one could read the other's stored data and pages.
+* Security: two frames of the same origin under different top-level sites
+  no longer share one in-flight request or preloaded response. Cookies
+  are partitioned by the top-level site, but the request key was not, so
+  in single-process mode one frame could be handed the other's
+  credentialed response.
+* Security: a page loaded after clicking through an untrusted
+  certificate no longer leaves anything behind for later visits: its
+  `Alt-Svc`, `Strict-Transport-Security` and `Use-As-Dictionary`
+  answers were stored, so whoever held the bad certificate could steer
+  later genuine connections or plant a tracking identifier. Compression
+  dictionaries are also stored only from responses the requesting page
+  may read: same-origin, or passing CORS.
+* Security: the browser window enters fullscreen, locks the pointer or
+  writes the clipboard for a page only within five seconds of a click or
+  key press in that tab, and never for fullscreen or pointer lock when
+  the site is set to Block. After Escape releases the pointer, a page
+  cannot lock it again until the next click or key press. These were
+  applied whenever the page's renderer reported them.
+* Security: a renderer that has shown a `data:` or `javascript:` page is
+  locked to a site of its own, so the next navigation to any site starts
+  a new renderer. Such a renderer, for instance one a popup opened on a
+  `data:` URL, was never locked and was reused for whatever the tab
+  loaded next, including `about:settings`. Settings changes, plug-in
+  switches and clearing history are also accepted only from the renderer
+  the browser started for the settings page, not from any renderer whose
+  address reads `about:settings`.
+* Security: a download name longer than 200 bytes is cut before trailing
+  dots and spaces are removed, not after. A name such as
+  `AAAAâ€¦.exe.txt` could be cut to end in `.exe.`, which skipped the
+  program-file confirmation and was then saved by Windows as `.exe`.
+* Security: a frame no longer gets the top page's `navigation` object. It
+  shared the tab's history, so a cross-origin frame could list the
+  embedder's history entries, read and replace their state (objects of
+  the top page's realm), and push entries with its own URL. Frames get a
+  navigation object of their own; the top page's also stops being
+  replaced by the last frame built.
+* Security: reading the caret of a text field or contenteditable host
+  after the user types no longer walks the field's old text. Page script
+  can run while the selection is read and replace the value, which freed
+  the string being measured.
+* Security: a `<video>` element that is removed and freed no longer
+  leaves the video player pointing at it. A video whose element had no
+  script wrapper, for instance one inside a shadow root cleared with
+  `innerHTML`, could finish loading after the element was freed and then
+  dispatch `play` or `loadedmetadata` on freed memory.
+* Security: an MPEG-1 audio frame with a bitrate field of 0 (free format)
+  is rejected instead of indexing the bitrate and quantiser tables at -1,
+  in the renderer and in the audio helper.
+* Security: a CSS `attr()` value can no longer become a resource URL by
+  spelling the function in capitals (`URL(...)`) or as `image(...)`; the
+  check matched only lower-case `url(`, `src(` and `image-set(`. A value
+  nested more than 64 brackets deep, where the URL context can no longer
+  be tracked, is dropped as well.
+* Security: `fetch()` rejects a method that is not an HTTP token, as
+  `XMLHttpRequest.open` already did. Only CR and LF were removed, so a
+  method with spaces could put a forged request line on the wire.
+* Security: a streamed `fetch()` that needs a CORS preflight no longer
+  hands the page the preflight's body as the start of the response. That
+  resolved the fetch on the OPTIONS response's headers, and every later
+  chunk, including the body of the real request, reached the page without
+  a CORS check, so a server that answered preflights permissively could
+  have any of its responses read cross-origin. A preflight and a request
+  whose redirects tainted its origin are no longer streamed, and the
+  final response of a streamed fetch is checked again before the stream
+  closes.
 * Documentation: the README was checked against the source again. It now
   says what Content Security Policy covers (most of Level 3, no violation
   reports), that subresource integrity applies to stylesheets too, what

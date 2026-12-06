@@ -11371,6 +11371,17 @@ ns_fetch_on_chunk(gpointer user_data, const char *hop_url, long status,
     ns_js_budget_pop(st->js, &bg);
 }
 
+static gboolean
+ns_fetch_stream_final_allowed(ns_js_fetch_state *st, const ns_response *resp)
+{
+    const char *origin_url = st->origin_url ? st->origin_url :
+                             (st->js ? st->js->current_url : NULL);
+    return cors_allows_credentialed(
+               cors_response_origin_opaque(st->opaque_origin, origin_url, resp),
+               origin_url, resp->final_url, resp->cors_allow_origin,
+               resp->raw_headers, st->credentials_included);
+}
+
 static void
 ns_fetch_stream_finish(ns_js_fetch_state *st, ns_response *resp, GError *err)
 {
@@ -11382,8 +11393,10 @@ ns_fetch_stream_finish(ns_js_fetch_state *st, ns_response *resp, GError *err)
     if (!st->stream_done) {
         gboolean failed = !resp || resp->error || err ||
                           !resp->body || resp->body->len < st->stream_sent;
-        if (failed) {
-            const char *msg = resp && resp->error ? resp->error
+        gboolean blocked = !failed && !ns_fetch_stream_final_allowed(st, resp);
+        if (failed || blocked) {
+            const char *msg = blocked ? "Failed to fetch: CORS request blocked"
+                : resp && resp->error ? resp->error
                 : err ? err->message : "network error while reading the body";
             JS_ThrowTypeError(st->ctx, "%s", msg);
             JSValue ex = JS_GetException(st->ctx);
@@ -11938,12 +11951,13 @@ ns_js_fetch(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
         g_autofree char *md = ns_js_get_string_prop(ctx, argv[1], "mode");
         if (md) no_cors = strcmp(md, "no-cors") == 0;
     }
-    if (method && (g_ascii_strcasecmp(method, "CONNECT") == 0 ||
+    if (method && (!ns_header_name_is_token(method) ||
+                   g_ascii_strcasecmp(method, "CONNECT") == 0 ||
                    g_ascii_strcasecmp(method, "TRACE") == 0 ||
                    g_ascii_strcasecmp(method, "TRACK") == 0)) {
         JS_FreeCString(ctx, url);
         g_ptr_array_free(extras, TRUE);
-        JS_ThrowTypeError(ctx, "fetch: '%s' is a forbidden method", method);
+        JS_ThrowTypeError(ctx, "fetch: '%s' is not an allowed method", method);
         JSValue ex = JS_GetException(ctx);
         JSValueConst rargs[1] = { ex };
         JSValue r = JS_Call(ctx, resolving[1], JS_UNDEFINED, 1, rargs);
@@ -55372,8 +55386,7 @@ ns_js_get_text_control_selection(ns_js *js, const ns_node *el,
     if (!js || !js->ctx || !el || js->halted ||
         !ns_text_selection_applies(el))
         return FALSE;
-    const char *value = ns_node_editable_value(el);
-    if (!value) return FALSE;
+    if (!ns_node_editable_value(el)) return FALSE;
     JSContext *ctx = js->ctx;
     JSValue element = ns_make_element(ctx, el);
     uint32_t start = ns_text_selection_position(ctx, element, "_selStart");
@@ -55384,6 +55397,8 @@ ns_js_get_text_control_selection(ns_js *js, const ns_node *el,
     if (dir_name) JS_FreeCString(ctx, dir_name);
     JS_FreeValue(ctx, dir);
     JS_FreeValue(ctx, element);
+    const char *value = ns_node_editable_value(el);
+    if (!value) return FALSE;
     if (end < start) end = start;
     gsize lo = (gsize)(ns_utf16_offset_to_ptr(value, (glong)start) - value);
     gsize hi = (gsize)(ns_utf16_offset_to_ptr(value, (glong)end) - value);
@@ -55453,6 +55468,7 @@ ns_js_get_editable_selection(ns_js *js, const ns_node *host,
             JSValue f = JS_GetPropertyUint32(ctx, ret, 1);
             if (JS_ToInt64(ctx, &anchor, a) == 0 &&
                 JS_ToInt64(ctx, &focus, f) == 0 && anchor >= 0 && focus >= 0) {
+                ns_js_editable_selection_node(host, &text);
                 *anchor_byte = (gsize)(ns_utf16_offset_to_ptr(text, (glong)anchor) - text);
                 *caret_byte = (gsize)(ns_utf16_offset_to_ptr(text, (glong)focus) - text);
                 found = TRUE;
@@ -67535,8 +67551,9 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
     ns_set_tostring_tag(ctx, history, "History");
     JS_SetPropertyStr(ctx, global, "history", history);
 
-    JS_SetPropertyStr(ctx, global, "navigation",
-                      ns_make_navigation(ctx, js_from_ctx(ctx)));
+    if (ctx == js->ctx)
+        JS_SetPropertyStr(ctx, global, "navigation",
+                          ns_make_navigation(ctx, js));
 
     JSValue crypto = JS_NewObject(ctx);
     ns_bind_fn(ctx, crypto, "getRandomValues", ns_window_getRandomValues, 1);
