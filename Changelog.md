@@ -49,6 +49,13 @@ Changelog:
   past its list of numbers. A page could read renderer heap memory back
   through the animated value. Such values are not interpolated, and
   formatting stops at the count of parsed numbers.
+* Security: `new FormData(form)` and form submission copy each control's
+  `name` and `type` before running anything a page can hook, and collect
+  the values of a multiple `<select>` before appending them. A getter that
+  changed those attributes while the entry list was built left the engine
+  reading freed memory. Listing the named properties of an HTMLCollection
+  copies each `id` and `name` the same way before asking the prototype
+  whether it already has that name.
 
 1.0.55:
 ======

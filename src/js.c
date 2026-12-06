@@ -25262,6 +25262,7 @@ ns_form_data_append_select(JSContext *ctx, JSValueConst fd,
         g_free(v);
         return;
     }
+    GPtrArray *values = g_ptr_array_new_with_free_func(g_free);
     for (const ns_node *c = select->first_child; c; c = c->next_sibling) {
         if (ns_node_is_tag(c, NS_TAG_OPTGROUP)) {
             if (ns_element_effectively_disabled(c) ||
@@ -25272,18 +25273,19 @@ ns_form_data_append_select(JSContext *ctx, JSValueConst fd,
                     ns_element_get_attr(cc, "selected") &&
                     !ns_form_data_option_disabled(cc)) {
                     char *v = ns_option_value_dup(cc);
-                    ns_form_data_append_pair(ctx, fd, name, v ? v : "");
-                    g_free(v);
+                    g_ptr_array_add(values, v ? v : g_strdup(""));
                 }
             }
         } else if (ns_node_is_tag(c, NS_TAG_OPTION) &&
                    ns_element_get_attr(c, "selected") &&
                    !ns_form_data_option_disabled(c)) {
             char *v = ns_option_value_dup(c);
-            ns_form_data_append_pair(ctx, fd, name, v ? v : "");
-            g_free(v);
+            g_ptr_array_add(values, v ? v : g_strdup(""));
         }
     }
+    for (guint i = 0; i < values->len; i++)
+        ns_form_data_append_pair(ctx, fd, name, g_ptr_array_index(values, i));
+    g_ptr_array_free(values, TRUE);
 }
 
 static void
@@ -25430,9 +25432,15 @@ ns_form_data_populate_from_form(JSContext *ctx, JSValueConst fd,
             JS_FreeValue(ctx, elv);
             continue;
         }
-        const char *name = ns_element_get_attr(el, "name");
-        const char *type = ns_node_is_tag(el, NS_TAG_INPUT)
-                         ? ns_element_get_attr(el, "type") : NULL;
+        gsize name_len = 0;
+        const char *name_attr = ns_element_get_attr_len(el, "name", &name_len);
+        g_autofree char *name = name_attr ? g_malloc(name_len + 1) : NULL;
+        if (name) {
+            memcpy(name, name_attr, name_len);
+            name[name_len] = 0;
+        }
+        g_autofree char *type = ns_node_is_tag(el, NS_TAG_INPUT)
+            ? g_strdup(ns_element_get_attr(el, "type")) : NULL;
         if (ns_node_is_submit_trigger(el) || ns_node_is_tag(el, NS_TAG_BUTTON) ||
             (type && (g_ascii_strcasecmp(type, "button") == 0 ||
                       g_ascii_strcasecmp(type, "reset") == 0))) {
@@ -25448,8 +25456,6 @@ ns_form_data_populate_from_form(JSContext *ctx, JSValueConst fd,
             continue;
         }
         if (!name || !*name) { JS_FreeValue(ctx, elv); continue; }
-        gsize name_len = 0;
-        name = ns_element_get_attr_len(el, "name", &name_len);
         gsize value_len = 0;
         const char *value = ns_form_control_value_len(el, &value_len);
         if (type && (g_ascii_strcasecmp(type, "checkbox") == 0 ||
@@ -49596,7 +49602,7 @@ ns_live_get_own_names(JSContext *ctx, JSPropertyEnum **ptab, uint32_t *plen,
                 JSValue el = JS_GetPropertyUint32(ctx, snap, i);
                 const ns_node *n = ns_unwrap_element(el);
                 if (n) {
-                    const char *id = ns_element_id_attr(n);
+                    g_autofree char *id = g_strdup(ns_element_id_attr(n));
                     if (id && *id) {
                         JSAtom a = JS_NewAtom(ctx, id);
                         gboolean proto_has = JS_IsObject(proto) &&
@@ -49614,7 +49620,8 @@ ns_live_get_own_names(JSContext *ctx, JSPropertyEnum **ptab, uint32_t *plen,
                         }
                     }
                     gboolean html_ns = !(n->flags & (NS_NODE_SVG_NS | NS_NODE_FOREIGN_NS));
-                    const char *nm = html_ns ? ns_element_get_attr(n, "name") : NULL;
+                    g_autofree char *nm =
+                        html_ns ? g_strdup(ns_element_get_attr(n, "name")) : NULL;
                     if (nm && *nm) {
                         JSAtom a = JS_NewAtom(ctx, nm);
                         gboolean proto_has = JS_IsObject(proto) &&
