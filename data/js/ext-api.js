@@ -1,11 +1,12 @@
 /* Nordstjernen — WebExtensions API for content scripts, extension pages and background scripts. */
 (function (N) {
   var P = Promise, AI = Array.isArray, OK = Object.keys;
+  var G = N.G || globalThis;
 
   function trace() {
     if (!N.dbg) return;
     try {
-      console.warn('[extension] ' + Array.prototype.map.call(arguments, function (a) {
+      G.console.warn('[extension] ' + Array.prototype.map.call(arguments, function (a) {
         var t = typeof a === 'string' ? a : JSON.stringify(a);
         return t && t.length > 300 ? t.slice(0, 300) + '…' : t;
       }).join(' '));
@@ -28,7 +29,7 @@
       fire: function () {
         var args = arguments;
         list.slice().forEach(function (f) {
-          try { f.apply(null, args); } catch (e) { try { console.error('[extension]', e); } catch (_) {} }
+          try { f.apply(null, args); } catch (e) { try { G.console.error('[extension]', e); } catch (_) {} }
         });
       }
     };
@@ -61,7 +62,7 @@
       list.slice().forEach(function (f) {
         var r;
         try { r = f(msg, sender, reply); } catch (e) {
-          try { console.error('[extension]', e); } catch (_) {}
+          try { G.console.error('[extension]', e); } catch (_) {}
           return;
         }
         if (r === true) waiting = true;
@@ -301,12 +302,12 @@
     function clear(name) {
       var a = alarms[name];
       if (!a) return false;
-      clearTimeout(a.timer);
+      G.clearTimeout(a.timer);
       delete alarms[name];
       return true;
     }
     function arm(a) {
-      a.timer = setTimeout(function () {
+      a.timer = G.setTimeout(function () {
         if (alarms[a.info.name] !== a) return;
         if (a.info.periodInMinutes) {
           a.info.scheduledTime = Date.now() + a.info.periodInMinutes * 60000;
@@ -496,7 +497,7 @@
       };
     }
     trace('background installed', X.id);
-    setTimeout(function () {
+    G.setTimeout(function () {
       var version = X.ver, previous = X.kg('_meta', 'version');
       if (previous !== version) {
         X.ks('_meta', 'version', version);
@@ -518,21 +519,20 @@
     S.hub = { frames: [], nextFrame: 1, bg: {}, X: {}, pages: {} };
   }
   var H = S.hub;
-  var G = globalThis;
 
   function frameRecord() {
     var W = N.W || G, i;
     for (i = 0; i < H.frames.length; i++) if (H.frames[i].W === W) return H.frames[i];
     var fr = {
       id: N.W ? H.nextFrame++ : 0, W: W, D: N.D || G.document, G: G, e: N.e,
-      wrapMain: !!N.wm, scopes: {}, listeners: {}, css: []
+      url: N.u, origin: N.o, wrapMain: !!N.wm, scopes: {}, listeners: {}, css: []
     };
     H.frames.push(fr);
     return fr;
   }
   var frame = frameRecord();
 
-  OK(N).forEach(function (k) { if (/^\d+$/.test(k) && !N.W) H.X[k] = N[k]; });
+  for (var x = 0; x < N.n && !N.W; x++) H.X[x] = N[x];
 
   function tabInfo() {
     var top = H.frames.filter(function (fr) { return fr.id === 0; })[0], D = top ? top.D : G.document;
@@ -545,10 +545,9 @@
   }
 
   function senderFor(i, fr) {
-    var loc = fr.W.location, url = String((fr.D && fr.D.URL) || (loc && loc.href) || '');
-    var origin = '';
-    try { origin = new URL(url).origin; } catch (e) {}
-    return { id: H.X[i] ? H.X[i].id : undefined, url: url, origin: origin, frameId: fr.id,
+    var url = String((fr.D && fr.D.URL) || '');
+    if (url.indexOf(fr.origin + '/') !== 0) url = fr.url;
+    return { id: H.X[i] ? H.X[i].id : undefined, url: url, origin: fr.origin, frameId: fr.id,
              documentId: 'nd-' + fr.id, tab: tabInfo() };
   }
 
@@ -670,7 +669,7 @@
   }
 
   function report(name, e) {
-    try { console.error('[extension] ' + name + ': ' + e + (e && e.stack ? ' ' + e.stack : '')); } catch (_) {}
+    try { G.console.error('[extension] ' + name + ': ' + e + (e && e.stack ? ' ' + e.stack : '')); } catch (_) {}
   }
 
   function runCode(i, fr, world, name, code) {
@@ -752,8 +751,7 @@
     }
     if (op === 'broadcast') {
       H.frames.forEach(function (fr) {
-        var url = String((fr.D && fr.D.URL) || '');
-        if (url.indexOf(H.X[i].origin + '/') !== 0 || typeof fr.W.BroadcastChannel !== 'function') return;
+        if (fr.origin !== H.X[i].origin || typeof fr.W.BroadcastChannel !== 'function') return;
         try {
           var bc = new fr.W.BroadcastChannel(a.name);
           bc.postMessage(a.msg);
@@ -785,7 +783,7 @@
     var p = H.popup;
     if (!p) return;
     H.popup = null;
-    clearInterval(p.timer);
+    G.clearInterval(p.timer);
     p.D.removeEventListener('mousedown', p.down, true);
     p.D.removeEventListener('keydown', p.key, true);
     if (p.host.parentNode) p.host.parentNode.removeChild(p.host);
@@ -810,7 +808,7 @@
     p.key = function (e) { if (e.key === 'Escape') closePopup(); };
     D.addEventListener('mousedown', p.down, true);
     D.addEventListener('keydown', p.key, true);
-    p.timer = setInterval(function () {
+    p.timer = G.setInterval(function () {
       var inner = H.frames.filter(function (fr) {
         return fr.id !== 0 && fr.D && String(fr.D.URL || '').indexOf(url) === 0;
       }).pop();

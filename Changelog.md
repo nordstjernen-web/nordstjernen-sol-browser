@@ -30,6 +30,14 @@ Changelog:
   target or `window.open` naming a frame inside another site's document ran
   script as that site. Same-origin `javascript:` frame navigation is
   unchanged.
+* Security: the extension API host runs in a JavaScript realm of its own
+  with frozen built-ins. It ran in the page's realm and used the page's
+  `Object.keys`, `Promise` and array methods, so a page that had replaced
+  them was handed the host object and with it every extension's bridge
+  to storage, blocking rules and the background script. Messages from a
+  background script are delivered into that realm, and the sender origin
+  an extension sees comes from the engine, not from the page's
+  `document.URL`.
 
 1.0.55:
 ======

@@ -37,8 +37,9 @@ typedef struct {
 } ns_ext_verdict;
 
 const char *ns_ext_api_source(void);
-gboolean ns_ext_page_jobs(JSContext *ctx, const char *url, gboolean at_start,
-                          gboolean is_frame, JSValue *host_out);
+gboolean ns_ext_page_jobs(JSContext *ctx, JSContext *page, const char *url,
+                          gboolean at_start, gboolean is_frame,
+                          JSValue *host_out);
 void     ns_ext_background_install(JSContext *ctx, const char *ext_id);
 JSValue  ns_js_ext_spawn_background(JSContext *ctx, const char *ext_id,
                                     const char *url, const char *script,

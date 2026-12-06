@@ -112,6 +112,15 @@ each renderer notices a change when it next loads a page, rebuilds its
 rules and injects the registered scripts. A change made in one tab
 therefore reaches another tab on its next page load.
 
+The page side (`data/js/ext-api.js`) runs in a JavaScript realm of its
+own, not in the page's: it has its own `Object`, `Array` and `Promise`,
+all frozen, so a page that replaces its built-ins neither sees the host's
+calls nor receives the bridge functions that reach storage, rules and the
+background. Messages from the background are delivered into that realm.
+Content scripts still run in the page's realm; a page can interfere with
+a content script and with what that script holds, as it can in the `MAIN`
+world.
+
 `NS_EXT_DEBUG=1` logs the injected scripts, the background's start and
 every message between the page and the background to the console.
 
