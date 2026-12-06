@@ -55386,8 +55386,7 @@ ns_js_get_text_control_selection(ns_js *js, const ns_node *el,
     if (!js || !js->ctx || !el || js->halted ||
         !ns_text_selection_applies(el))
         return FALSE;
-    const char *value = ns_node_editable_value(el);
-    if (!value) return FALSE;
+    if (!ns_node_editable_value(el)) return FALSE;
     JSContext *ctx = js->ctx;
     JSValue element = ns_make_element(ctx, el);
     uint32_t start = ns_text_selection_position(ctx, element, "_selStart");
@@ -55398,6 +55397,8 @@ ns_js_get_text_control_selection(ns_js *js, const ns_node *el,
     if (dir_name) JS_FreeCString(ctx, dir_name);
     JS_FreeValue(ctx, dir);
     JS_FreeValue(ctx, element);
+    const char *value = ns_node_editable_value(el);
+    if (!value) return FALSE;
     if (end < start) end = start;
     gsize lo = (gsize)(ns_utf16_offset_to_ptr(value, (glong)start) - value);
     gsize hi = (gsize)(ns_utf16_offset_to_ptr(value, (glong)end) - value);
@@ -55467,6 +55468,7 @@ ns_js_get_editable_selection(ns_js *js, const ns_node *host,
             JSValue f = JS_GetPropertyUint32(ctx, ret, 1);
             if (JS_ToInt64(ctx, &anchor, a) == 0 &&
                 JS_ToInt64(ctx, &focus, f) == 0 && anchor >= 0 && focus >= 0) {
+                ns_js_editable_selection_node(host, &text);
                 *anchor_byte = (gsize)(ns_utf16_offset_to_ptr(text, (glong)anchor) - text);
                 *caret_byte = (gsize)(ns_utf16_offset_to_ptr(text, (glong)focus) - text);
                 found = TRUE;

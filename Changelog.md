@@ -3,6 +3,10 @@ Changelog:
 
 1.0.56-dev:
 ======
+* Security: reading the caret of a text field or contenteditable host
+  after the user types no longer walks the field's old text. Page script
+  can run while the selection is read and replace the value, which freed
+  the string being measured.
 * Security: a `<video>` element that is removed and freed no longer
   leaves the video player pointing at it. A video whose element had no
   script wrapper, for instance one inside a shadow root cleared with
