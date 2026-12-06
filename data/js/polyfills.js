@@ -13560,9 +13560,11 @@
                         byOffset[off][kebab(p)] = String(vals[i]);
                     }
                 });
+                var easings = Array.isArray(input.easing) ? input.easing.map(String)
+                    : typeof input.easing === 'string' ? [input.easing] : [];
                 Object.keys(byOffset).map(Number).sort(function (a, b) { return a - b; })
-                    .forEach(function (off) {
-                        frames.push({ offset: off, easing: typeof input.easing === 'string' ? input.easing : 'linear',
+                    .forEach(function (off, i) {
+                        frames.push({ offset: off, easing: easings.length ? easings[i % easings.length] : 'linear',
                                       composite: 'auto', __props: byOffset[off] });
                     });
             }
@@ -13591,6 +13593,8 @@
         function frameToCss(frame) {
             var out = [];
             for (var p in frame.__props) out.push(p + ': ' + frame.__props[p]);
+            if (frame.easing && frame.easing !== 'linear')
+                out.push('animation-timing-function: ' + frame.easing);
             if (frame.composite === 'add' || frame.composite === 'accumulate' ||
                 frame.composite === 'replace')
                 out.push('animation-composition: ' + frame.composite);

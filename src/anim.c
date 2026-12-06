@@ -472,17 +472,30 @@ static double
 cubic_bezier_apply(const double cb[4], double x)
 {
     double t = x;
-    for (int i = 0; i < 8; i++) {
+    gboolean solved = FALSE;
+    for (int i = 0; i < 8 && !solved; i++) {
         double xt = cubic_bezier_axis(t, cb[0], cb[2]) - x;
-        if (fabs(xt) < 1e-6) break;
+        if (fabs(xt) < 1e-9) {
+            solved = TRUE;
+            break;
+        }
         double mt = 1.0 - t;
         double d = 3.0 * mt * mt * cb[0]
                  + 6.0 * mt * t * (cb[2] - cb[0])
                  + 3.0 * t * t * (1.0 - cb[2]);
         if (fabs(d) < 1e-6) break;
         t -= xt / d;
-        if (t < 0) t = 0;
-        if (t > 1) t = 1;
+        if (t < 0 || t > 1) break;
+    }
+    if (!solved && x > 0 && x < 1) {
+        double lo = 0, hi = 1;
+        for (int i = 0; i < 48; i++) {
+            t = (lo + hi) / 2;
+            if (cubic_bezier_axis(t, cb[0], cb[2]) < x) lo = t;
+            else hi = t;
+        }
+    } else if (!solved) {
+        t = x < 0 ? 0 : x > 1 ? 1 : t;
     }
     return cubic_bezier_axis(t, cb[1], cb[3]);
 }
@@ -1710,11 +1723,9 @@ run_sample_at(ns_anim_run *r, double progress)
             if (prev && next && prev != next) {
                 double range = next->pct - prev->pct;
                 double t = range > 0 ? (pct - prev->pct) / range : 0;
-                if (!r->is_script) {
-                    ns_css_timing tm;
-                    if (!stop_timing(prev, &tm)) tm = r->timing;
-                    t = timing_apply(tm, t);
-                }
+                ns_css_timing tm;
+                if (stop_timing(prev, &tm)) t = timing_apply(tm, t);
+                else if (!r->is_script) t = timing_apply(r->timing, t);
                 int from_comp = stop_composite(prev, r->composite);
                 int to_comp = stop_composite(next, r->composite);
                 if (from_comp != NS_ANIM_COMPOSITE_REPLACE ||
@@ -1762,13 +1773,9 @@ run_sample_at(ns_anim_run *r, double progress)
                 double lo = prev ? prev->pct : 0.0;
                 double hi = next ? next->pct : 100.0;
                 double t = hi > lo ? (pct - lo) / (hi - lo) : 0;
-                if (!r->is_script && prev) {
-                    ns_css_timing tm;
-                    if (!stop_timing(prev, &tm)) tm = r->timing;
-                    t = timing_apply(tm, t);
-                } else if (!r->is_script) {
-                    t = timing_apply(r->timing, t);
-                }
+                ns_css_timing tm;
+                if (prev && stop_timing(prev, &tm)) t = timing_apply(tm, t);
+                else if (!r->is_script) t = timing_apply(r->timing, t);
                 ns_anim_partial *pa = g_new0(ns_anim_partial, 1);
                 pa->from = prev ? ns_css_value_dup(stop_value(prev, prop)) : NULL;
                 pa->to = next ? ns_css_value_dup(stop_value(next, prop)) : NULL;

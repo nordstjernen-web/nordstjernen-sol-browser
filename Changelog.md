@@ -3,6 +3,21 @@ Changelog:
 
 1.0.55-dev:
 ======
+* Web Animations: a keyframe's own `easing` is applied in
+  `element.animate()`. `animate({ opacity: [0, 1], easing: 'ease-in' }, d)`
+  and `animate([{ opacity: 0, easing: 'ease-in' }, { opacity: 1 }], d)`
+  both ran linearly; only the `easing` of the options object was used.
+  An `easing` array in the property-indexed form is distributed over the
+  keyframes. The cubic-bezier solver now converges to 1e-9 with a
+  bisection fallback, so a paused animation reports the same computed
+  values as other browsers to all printed digits.
+* Networking: a site is a scheme and a registrable domain, without the
+  port. `http://localhost:8771` and `http://localhost:8772` were treated
+  as different sites, so a credentialed request between them carried no
+  `SameSite=Lax` cookies and was sent with `Sec-Fetch-Site: cross-site`.
+  Cookies and the HTTP cache of a site reached on a non-default port move
+  to the port-less partition, so such a site starts with empty storage
+  once.
 * Canvas: `HTMLCanvasElement.transferControlToOffscreen()`, and WebGL in
   workers. The returned `OffscreenCanvas` can be transferred to a
   dedicated worker with `postMessage(msg, [canvas])` (or used on the
