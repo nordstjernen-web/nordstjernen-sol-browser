@@ -1306,6 +1306,7 @@ ns_browser_sandbox(const char *self_exe)
     ns_security_seccomp_deny_sysv_ipc();
     if (!gpu_apis) {
         ns_mic_preload();
+        ns_spell_init();
         ns_security_seccomp_deny_exec_memory();
         ns_security_seccomp_deny_memfd();
     }

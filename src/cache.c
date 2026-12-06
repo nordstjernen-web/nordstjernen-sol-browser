@@ -422,16 +422,17 @@ ns_cache_shutdown(void)
 static void
 cache_rmrf(const char *path)
 {
+    if (g_file_test(path, G_FILE_TEST_IS_SYMLINK) ||
+        !g_file_test(path, G_FILE_TEST_IS_DIR)) {
+        g_unlink(path);
+        return;
+    }
     GDir *dir = g_dir_open(path, 0, NULL);
     if (dir) {
         const char *name;
         while ((name = g_dir_read_name(dir))) {
             char *child = g_build_filename(path, name, NULL);
-            if (g_file_test(child, G_FILE_TEST_IS_DIR) &&
-                !g_file_test(child, G_FILE_TEST_IS_SYMLINK))
-                cache_rmrf(child);
-            else
-                g_unlink(child);
+            cache_rmrf(child);
             g_free(child);
         }
         g_dir_close(dir);
