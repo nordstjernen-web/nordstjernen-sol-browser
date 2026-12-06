@@ -45,6 +45,11 @@ Changelog:
   another never finished: switching to AI Mode on google.com left the
   renderer at 100% CPU until the 60-second script monitor stopped it. An
   iterator whose reference has left its root now returns `null`.
+* Text: `::first-letter` keeps its own size and colour when the paragraph
+  also has a `::first-line` rule, and inline elements on the first line
+  keep theirs, as in Chrome. The first-line styles were laid over the
+  whole first line after every other style, so a drop cap vanished as
+  soon as a site also styled the first line.
 * Forms: a text field that reformats itself while you type keeps the
   caret in the right place. A page that rewrites `input.value` in its
   `input` handler (a phone number gaining spaces, as on x.com) moves the
