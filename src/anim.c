@@ -175,9 +175,6 @@ ns_anim_drain_events(ns_anim *a, ns_anim_event_cb cb, gpointer user)
     if (!a || !a->events || a->events->len == 0) return;
     GArray *evs = a->events;
     a->events = NULL;
-    /* An event handler can remove and free a node that has a later event in
-     * this batch.  ns_anim_forget_node() clears the node of every in-flight
-     * batch listed here so the loop never passes a freed node to the callback. */
     if (!a->draining) a->draining = g_ptr_array_new();
     g_ptr_array_add(a->draining, evs);
     for (guint i = 0; i < evs->len; i++) {

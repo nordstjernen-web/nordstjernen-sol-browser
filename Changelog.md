@@ -3,6 +3,16 @@ Changelog:
 
 1.0.56-dev:
 ======
+* Security: memory-safety fixes. A 4 GiB WebAssembly memory is refused
+  instead of receiving a tiny block, and a shared WebAssembly memory grows
+  in place rather than moving under other workers. An `animationend` or
+  `transitionend` listener that removes another animated node no longer
+  leaves a freed node in the pending events. Extension header rules are
+  copied into each request, so a ruleset retired during a long download
+  is no longer read after it is freed. Tab session storage is read under
+  its lock when the session is saved. The regular-expression compiler
+  stops cleanly when it runs out of memory, and `Intl.Collator` grows its
+  buffer safely for long German and Turkish strings.
 * Extensions: a second extension declaring an id that is already loaded
   is skipped with a warning. Both got the same origin and storage
   directory, so one could read the other's stored data and pages.

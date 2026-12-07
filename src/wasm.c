@@ -221,10 +221,6 @@ ns_wasm_block_outside_cage(const void *ptr)
 static void *
 ns_wasm_runtime_alloc(mem_alloc_usage_t usage, unsigned int size)
 {
-    /* WAMR passes a 32-bit size; a 4 GiB (65536-page) linear memory arrives
-     * here as 0 while WAMR records memory_data_size as 4 GiB.  WAMR never
-     * needs a zero-byte linear memory, so refuse it instead of handing back
-     * a minimum-size block that the module could then index 4 GiB past. */
     if (usage == Alloc_For_LinearMemory && size == 0)
         return NULL;
     if (ns_wasm_usage_outside_cage(usage))
@@ -240,13 +236,8 @@ ns_wasm_runtime_realloc(mem_alloc_usage_t usage, bool full_size_mmaped,
                         void *ptr, unsigned int size)
 {
     if (usage == Alloc_For_LinearMemory) {
-        /* 65536 pages truncate to 0 here; a zero-size realloc would free the
-         * live memory.  Failing the grow leaves the old block untouched. */
         if (size == 0)
             return NULL;
-        /* A shared memory is allocated at its maximum size up front, and other
-         * threads keep reading and writing it while it grows.  Growing never
-         * needs to move or shrink it: keep the block where it is. */
         if (full_size_mmaped && ptr && !ns_wasm_block_outside_cage(ptr)) {
             return (size_t)size <= ns_js_cage_shared_usable_size(ptr) ? ptr
                                                                       : NULL;
