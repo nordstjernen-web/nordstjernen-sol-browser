@@ -3422,6 +3422,9 @@ about_sandbox_rows(GString *s)
 #elif defined(__APPLE__)
     if (st.sandbox_disabled)
         diag_state(s, "Page sandbox", FALSE, "Off (NS_NO_SANDBOX)");
+    else if (st.seatbelt_inherited)
+        diag_state(s, "Page sandbox", FALSE,
+                   "Inherited from the browser process (wider profile)");
     else
         diag_state(s, "Page sandbox", st.seatbelt_enforced,
                    st.seatbelt_enforced ? "On" : "Off");
