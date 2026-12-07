@@ -1428,6 +1428,24 @@ pv_needs_site_switch(const NsProcView *v, const char *site)
            pv_site_isolation();
 }
 
+static gboolean
+pv_renderer_nav_allowed(const char *from_url, const char *to_url)
+{
+    if (!to_url || !*to_url) return FALSE;
+    if (g_ascii_strncasecmp(to_url, "http://", 7) == 0 ||
+        g_ascii_strncasecmp(to_url, "https://", 8) == 0 ||
+        g_ascii_strncasecmp(to_url, "data:", 5) == 0 ||
+        g_ascii_strncasecmp(to_url, "blob:", 5) == 0 ||
+        g_ascii_strcasecmp(to_url, "about:blank") == 0)
+        return TRUE;
+    if (g_ascii_strncasecmp(to_url, "file:", 5) == 0)
+        return from_url && g_ascii_strncasecmp(from_url, "file:", 5) == 0;
+    if (g_ascii_strncasecmp(to_url, "about:", 6) == 0)
+        return from_url && g_ascii_strncasecmp(from_url, "about:", 6) == 0 &&
+               g_ascii_strcasecmp(from_url, "about:blank") != 0;
+    return FALSE;
+}
+
 static void
 pv_set_proc_site(NsProcView *v, char *site)
 {
@@ -4339,7 +4357,9 @@ on_result(gpointer data)
             post_emit(v, NS_PROC_EVT_STATUS, ns_i18n("Failed to load page"));
             goto done;
         }
-        if (res->nav && *res->nav) {
+        if (res->nav && *res->nav &&
+            pv_renderer_nav_allowed(res->url && *res->url ? res->url : v->current_url,
+                                    res->nav)) {
             if (v->js_redirects < NS_PROC_MAX_JS_REDIRECTS) {
                 v->js_redirects++;
                 do_load(v, res->nav, v->pending_record, FALSE, FALSE);
@@ -4392,6 +4412,7 @@ on_result(gpointer data)
         gboolean current = res->seq == v->load_seq;
         gboolean navigated = FALSE;
         if (current && res->ok && res->nav && *res->nav &&
+            pv_renderer_nav_allowed(v->current_url, res->nav) &&
             v->js_redirects < NS_PROC_MAX_JS_REDIRECTS) {
             v->js_redirects++;
             do_load(v, res->nav, FALSE, FALSE, FALSE);
@@ -4485,6 +4506,7 @@ on_result(gpointer data)
             v->render_restarts = 0;
         }
         if (current && res->ok && res->nav && *res->nav &&
+            pv_renderer_nav_allowed(v->current_url, res->nav) &&
             v->js_redirects < NS_PROC_MAX_JS_REDIRECTS) {
             v->js_redirects++;
             do_load(v, res->nav, FALSE, FALSE, FALSE);
@@ -4563,7 +4585,8 @@ on_result(gpointer data)
     } else if (res->type == RES_KEY) {
         if (res->seq != v->key_seq)
             goto done;
-        if (res->kind == 0 && res->href && *res->href) {
+        if (res->kind == 0 && res->href && *res->href &&
+            pv_renderer_nav_allowed(v->current_url, res->href)) {
             post_emit(v, NS_PROC_EVT_STATUS, res->href);
             ns_proc_view_load(v, res->href);
         } else {
@@ -4574,7 +4597,8 @@ on_result(gpointer data)
     } else if (res->type == RES_CLICK) {
         if (res->seq != v->click_seq)
             goto done;
-        if (res->href && *res->href) {
+        if (res->href && *res->href &&
+            pv_renderer_nav_allowed(v->current_url, res->href)) {
             post_emit(v, NS_PROC_EVT_STATUS, res->href);
             ns_proc_view_load(v, res->href);
         } else {
@@ -4603,7 +4627,8 @@ on_result(gpointer data)
             post_emit(v, NS_PROC_EVT_STATUS, res->href);
             if (!v->busy_cursor)
                 pv_set_named_cursor(area, res->cursor ? res->cursor : "pointer");
-            if (res->action == ACT_NAVIGATE) {
+            if (res->action == ACT_NAVIGATE &&
+                pv_renderer_nav_allowed(v->current_url, res->href)) {
                 navigated = TRUE;
                 ns_proc_view_load(v, res->href);
             }
@@ -4678,11 +4703,13 @@ on_result(gpointer data)
                 request_render(v);
         }
     } else if (res->type == RES_RELEASE) {
-        if (res->href && *res->href && res->newtab) {
+        if (res->href && *res->href && res->newtab &&
+            pv_renderer_nav_allowed(v->current_url, res->href)) {
             post_emit(v, NS_PROC_EVT_NEWTAB, res->href);
             if (res->ok)
                 request_render(v);
-        } else if (res->href && *res->href) {
+        } else if (res->href && *res->href &&
+                   pv_renderer_nav_allowed(v->current_url, res->href)) {
             post_emit(v, NS_PROC_EVT_STATUS, res->href);
             ns_proc_view_load(v, res->href);
         } else if (res->ok) {
@@ -5183,7 +5210,8 @@ on_ctx_open_newtab(GSimpleAction *a, GVariant *p, gpointer ud)
 {
     (void)a; (void)p;
     NsProcView *v = ud;
-    if (v->ctx_link && *v->ctx_link)
+    if (v->ctx_link && *v->ctx_link &&
+        pv_renderer_nav_allowed(v->current_url, v->ctx_link))
         post_emit(v, NS_PROC_EVT_NEWTAB, v->ctx_link);
 }
 
@@ -5192,7 +5220,8 @@ on_ctx_open_link(GSimpleAction *a, GVariant *p, gpointer ud)
 {
     (void)a; (void)p;
     NsProcView *v = ud;
-    if (v->ctx_link && *v->ctx_link)
+    if (v->ctx_link && *v->ctx_link &&
+        pv_renderer_nav_allowed(v->current_url, v->ctx_link))
         ns_proc_view_load(v, v->ctx_link);
 }
 
