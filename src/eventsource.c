@@ -152,6 +152,7 @@ ns_es_emit_error(ns_es *es, gboolean fatal)
 
 typedef struct {
     ns_es      *es;
+    const char *origin;
     GByteArray *line;
     gboolean    last_was_cr;
     GString    *data;
@@ -260,8 +261,9 @@ ns_es_feed(ns_es_parse *p, const char *buf, gsize len)
 static gboolean
 ns_es_cors_allows(const ns_es_parse *p)
 {
-    const char *origin = p->es->origin;
-    if (origin && ns_url_same_origin(origin, p->url))
+    const char *origin = p->origin;
+    if (origin && strcmp(origin, "null") != 0 &&
+        ns_url_same_origin(origin, p->url))
         return TRUE;
     if (!p->allow_origin) return FALSE;
     gboolean exact = origin && strcmp(p->allow_origin, origin) == 0;
@@ -326,8 +328,10 @@ ns_es_header_cb(char *buffer, size_t size, size_t nitems, void *userdata)
         if (g_strstr_len(buffer, total, "text/event-stream"))
             p->is_event_stream = TRUE;
     } else if (total <= 2) {
-        if (ns_es_status_redirects(p->status) && p->location)
+        if (ns_es_status_redirects(p->status) && p->location) {
+            if (!ns_es_cors_allows(p)) p->fatal = TRUE;
             return 0;
+        }
         if (!p->opened) {
             if (p->status == 200 && p->is_event_stream &&
                 (!ns_es_cors_allows(p) || !ns_es_csp_allows(p))) {
@@ -365,8 +369,8 @@ ns_es_progress(void *clientp, curl_off_t dt, curl_off_t dn, curl_off_t ut,
 }
 
 static gboolean
-ns_es_connect_once(ns_es *es, const char *url, gboolean *opened_out,
-                   char **location_out)
+ns_es_connect_once(ns_es *es, const char *url, const char *origin,
+                   gboolean *opened_out, char **location_out)
 {
     *location_out = NULL;
     if (!ns_net_policy_allows(url) ||
@@ -380,6 +384,7 @@ ns_es_connect_once(ns_es *es, const char *url, gboolean *opened_out,
 
     ns_es_parse p = {0};
     p.es = es;
+    p.origin = origin;
     p.line = g_byte_array_new();
     p.data = g_string_new(NULL);
     p.status = 0;
@@ -387,8 +392,9 @@ ns_es_connect_once(ns_es *es, const char *url, gboolean *opened_out,
 
     curl_easy_setopt(curl, CURLOPT_URL, url);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, NS_USER_AGENT);
-    if (es->with_credentials || ns_url_same_origin(es->origin, url))
-        ns_net_curl_apply_cookies(curl, url, es->origin, es->top_url);
+    if (es->with_credentials ||
+        (origin && strcmp(origin, "null") != 0 && ns_url_same_origin(origin, url)))
+        ns_net_curl_apply_cookies(curl, url, origin, es->top_url);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     ns_net_apply_curl_tls(curl);
     ns_net_apply_curl_proxy(curl, url);
@@ -414,8 +420,8 @@ ns_es_connect_once(ns_es *es, const char *url, gboolean *opened_out,
     struct curl_slist *hdrs = NULL;
     hdrs = curl_slist_append(hdrs, "Accept: text/event-stream");
     hdrs = curl_slist_append(hdrs, "Cache-Control: no-cache");
-    if (es->origin && *es->origin) {
-        char *h = g_strconcat("Origin: ", es->origin, NULL);
+    if (origin && *origin) {
+        char *h = g_strconcat("Origin: ", origin, NULL);
         hdrs = curl_slist_append(hdrs, h);
         g_free(h);
     }
@@ -471,11 +477,12 @@ static gboolean
 ns_es_connect_following_redirects(ns_es *es, gboolean *opened_out)
 {
     char *url = g_strdup(es->url);
+    const char *origin = es->origin;
     int hops = 0;
     gboolean retriable;
     for (;;) {
         char *location = NULL;
-        retriable = ns_es_connect_once(es, url, opened_out, &location);
+        retriable = ns_es_connect_once(es, url, origin, opened_out, &location);
         if (!location || g_atomic_int_get(&es->exit_requested)) {
             g_free(location);
             break;
@@ -487,6 +494,10 @@ ns_es_connect_following_redirects(ns_es *es, gboolean *opened_out)
             retriable = FALSE;
             break;
         }
+        if (!ns_url_same_origin(url, next) &&
+            (!origin || strcmp(origin, "null") == 0 ||
+             !ns_url_same_origin(origin, url)))
+            origin = "null";
         g_free(url);
         url = next;
         hops++;
