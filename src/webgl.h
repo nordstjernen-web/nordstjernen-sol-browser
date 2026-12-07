@@ -23,6 +23,7 @@ JSValue ns_webgl_get_context(JSContext *ctx, ns_js *js, JSValueConst canvas_obj,
 void ns_webgl_install(JSContext *ctx, JSValueConst global);
 
 cairo_surface_t *ns_webgl_canvas_surface(const ns_node *canvas);
+void             ns_webgl_forget_node(const ns_node *canvas);
 
 char *ns_webgl_take_pending_origin(void);
 void  ns_webgl_set_decision(const char *origin, int allow);

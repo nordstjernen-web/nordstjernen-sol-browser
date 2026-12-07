@@ -196,6 +196,7 @@ ns_webgl_permission(ns_js *js)
 static int
 ns_webgl_dim(const ns_node *el, const char *name, int defv)
 {
+    if (!el) return defv;
     const char *s = ns_element_get_attr(el, name);
     if (!s || !*s) return defv;
     long v = strtol(s, NULL, 10);
@@ -380,7 +381,8 @@ static void wgl_pbo_release(ns_webgl *g);
 static void
 ns_webgl_sync_size(ns_webgl *g)
 {
-    guint32 gen = g->canvas ? g->canvas->attr_gen : 0;
+    if (!g->canvas) return;
+    guint32 gen = g->canvas->attr_gen;
     if (g->size_synced && gen == g->size_attr_gen) return;
     g->size_attr_gen = gen;
     g->size_synced = TRUE;
@@ -568,12 +570,24 @@ ns_webgl_free(ns_webgl *g)
     g_free(g);
 }
 
+void
+ns_webgl_forget_node(const ns_node *canvas)
+{
+    if (!g_webgl_by_node || !canvas) return;
+    ns_webgl *g = g_hash_table_lookup(g_webgl_by_node, canvas);
+    if (g) {
+        g_hash_table_remove(g_webgl_by_node, canvas);
+        g->canvas = NULL;
+    }
+}
+
 static void
 ns_webgl_finalizer(JSRuntime *rt, JSValue val)
 {
     ns_webgl *g = JS_GetOpaque(val, ns_webgl_class_id);
     if (!g) return;
-    if (g_webgl_by_node)
+    if (g->canvas && g_webgl_by_node &&
+        g_hash_table_lookup(g_webgl_by_node, g->canvas) == g)
         g_hash_table_remove(g_webgl_by_node, g->canvas);
     JS_FreeValueRT(rt, g->canvas_obj);
     JS_FreeValueRT(rt, g->extensions);
@@ -1185,8 +1199,12 @@ wgl_transfer_bytes(ns_webgl *g, int w, int h, int depth,
 static uint8_t *
 wgl_flip_rows(const uint8_t *src, int w, int h, int bpp)
 {
-    size_t row = (size_t)w * (size_t)bpp;
-    uint8_t *dst = g_try_malloc(row * (size_t)h);
+    size_t row = 0, total = 0;
+    if (w <= 0 || h <= 0 || bpp <= 0 ||
+        __builtin_mul_overflow((size_t)w, (size_t)bpp, &row) ||
+        __builtin_mul_overflow(row, (size_t)h, &total))
+        return NULL;
+    uint8_t *dst = g_try_malloc(total);
     if (!dst) return NULL;
     for (int y = 0; y < h; y++)
         memcpy(dst + (size_t)y * row,
@@ -3531,10 +3549,16 @@ wgl_tex_source_pixels(JSContext *ctx, ns_webgl *g, JSValueConst src,
     JSValue hold;
     const uint8_t *idata = wgl_imagedata_bytes(ctx, src, &sw, &sh, &len, &hold);
     if (idata) {
-        size_t need = (size_t)sw * (size_t)sh * 4u;
-        if (format == GL_RGBA && len >= need)
-            px = g->unpack_flip_y ? wgl_flip_rows(idata, sw, sh, 4)
-                                  : g_memdup2(idata, need);
+        size_t need = ns_wgl_tight_bytes(sw, sh, GL_RGBA, GL_UNSIGNED_BYTE);
+        if (format == GL_RGBA && need > 0 && need <= NS_WEBGL_MAX_ALLOC &&
+            len >= need) {
+            if (g->unpack_flip_y) {
+                px = wgl_flip_rows(idata, sw, sh, 4);
+            } else {
+                px = g_try_malloc(need);
+                if (px) memcpy(px, idata, need);
+            }
+        }
         if (!JS_IsUndefined(hold)) JS_FreeValue(ctx, hold);
     } else {
         px = wgl_source_rgba(ctx, src, format, g->unpack_flip_y, g->premultiply,
@@ -7044,6 +7068,12 @@ ns_webgl_canvas_surface(const ns_node *canvas)
 {
     (void)canvas;
     return NULL;
+}
+
+void
+ns_webgl_forget_node(const ns_node *canvas)
+{
+    (void)canvas;
 }
 
 char *

@@ -1382,6 +1382,7 @@ wg_gpu_getPreferredCanvasFormat(JSContext *ctx, JSValueConst this_val,
 static int
 wg_canvas_dim(const ns_node *canvas, const char *name, int defv)
 {
+    if (!canvas) return defv;
     const char *s = ns_element_get_attr(canvas, name);
     if (!s || !*s) return defv;
     long v = strtol(s, NULL, 10);
@@ -2571,13 +2572,24 @@ wg_ctx_getConfiguration(JSContext *ctx, JSValueConst this_val,
     return o;
 }
 
+void
+ns_webgpu_forget_node(const ns_node *canvas)
+{
+    if (!g_webgpu_ctx_by_node || !canvas) return;
+    ns_wg_context *c = g_hash_table_lookup(g_webgpu_ctx_by_node, canvas);
+    if (c) {
+        g_hash_table_remove(g_webgpu_ctx_by_node, canvas);
+        c->canvas = NULL;
+    }
+}
+
 static void
 wg_context_finalizer(JSRuntime *rt, JSValue val)
 {
     (void)rt;
     ns_wg_context *c = JS_GetOpaque(val, g_context_class);
     if (!c) return;
-    if (g_webgpu_ctx_by_node &&
+    if (c->canvas && g_webgpu_ctx_by_node &&
         g_hash_table_lookup(g_webgpu_ctx_by_node, c->canvas) == c)
         g_hash_table_remove(g_webgpu_ctx_by_node, c->canvas);
     wg_ctx_release_gpu(c);
