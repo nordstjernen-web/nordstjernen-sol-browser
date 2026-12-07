@@ -490,6 +490,8 @@ add_user_subdirs(int rfd, guint64 access, const char *root,
 static void
 add_user_dirs(int rfd, guint64 fs_read)
 {
+    static const char *const home_subdirs[] = { ".fonts", NULL };
+    add_user_subdirs(rfd, fs_read, g_get_home_dir(), home_subdirs);
     if (ns_config_dir_writable) {
         add_path_rw(rfd, fs_read, g_get_user_config_dir());
         add_path_rw(rfd, fs_read, g_get_user_data_dir());
