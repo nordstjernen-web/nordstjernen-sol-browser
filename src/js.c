@@ -16210,6 +16210,8 @@ ns_event_at_target_end(JSContext *ctx, JSValueConst ev, ns_event_at_target *st)
 
 static _Thread_local int ns_port_forward_depth;
 
+static void ns_port_adopt(JSContext *ctx, JSContext *realm, JSValueConst port);
+
 static JSValue
 ns_port_deliver_job(JSContext *ctx, int argc, JSValueConst *argv)
 {
@@ -16255,6 +16257,14 @@ ns_port_deliver_job(JSContext *ctx, int argc, JSValueConst *argv)
     JS_FreeValue(ctx, closed);
     if (is_closed) return JS_UNDEFINED;
     JSContext *realm = ns_port_receiving_realm(ctx, port);
+    if (realm && realm != ctx && argc >= 3 && JS_IsArray(argv[2])) {
+        uint32_t n = ns_js_array_length(ctx, argv[2]);
+        for (uint32_t i = 0; i < n; i++) {
+            JSValue tp = JS_GetPropertyUint32(ctx, argv[2], i);
+            if (JS_IsObject(tp)) ns_port_adopt(ctx, realm, tp);
+            JS_FreeValue(ctx, tp);
+        }
+    }
     JSValue data = JS_DupValue(ctx, data_in);
     if (realm && realm != ctx && JS_IsObject(data)) {
         JSValue ports_in = argc >= 3 ? JS_DupValue(ctx, argv[2]) : JS_UNDEFINED;
@@ -16448,9 +16458,8 @@ ns_port_post_message(JSContext *ctx, JSValueConst this_val,
     }
     if (JS_IsException(transfer)) return JS_EXCEPTION;
     JSValue pair = JS_GetPropertyStr(ctx, this_val, "_pair");
-    JSContext *realm = JS_IsObject(pair) ? ns_port_realm(ctx, pair) : ctx;
     JSValue old_ports, ports;
-    if (ns_port_transfer_prepare(ctx, transfer, this_val, realm,
+    if (ns_port_transfer_prepare(ctx, transfer, this_val, ctx,
                                  &old_ports, &ports) < 0) {
         JS_FreeValue(ctx, pair);
         JS_FreeValue(ctx, transfer);
@@ -17305,8 +17314,7 @@ ns_post_message_to_target_in(JSContext *ctx, JSContext *caller, JSValue target,
     }
 
     JSValue old_ports, ports;
-    if (ns_port_transfer_prepare(ctx, transfer, JS_UNDEFINED,
-                                 ns_window_message_realm(ctx, target),
+    if (ns_port_transfer_prepare(ctx, transfer, JS_UNDEFINED, ctx,
                                  &old_ports, &ports) < 0) {
         JS_FreeValue(ctx, transfer);
         JS_FreeValue(ctx, target);
@@ -18231,7 +18239,8 @@ ns_sc_clone_value(ns_sc *s, JSValueConst v)
         JSValue cv = ns_sc_clone(s, pv);
         JS_FreeValue(ctx, pv);
         if (JS_IsException(cv)) { err = TRUE; break; }
-        if (JS_SetProperty(ctx, clone, tab[i].atom, cv) < 0) { err = TRUE; break; }
+        if (JS_DefinePropertyValue(ctx, clone, tab[i].atom, cv,
+                                   JS_PROP_C_W_E) < 0) { err = TRUE; break; }
     }
     JS_FreePropertyEnum(ctx, tab, n);
     if (err) { JS_FreeValue(ctx, clone); return JS_EXCEPTION; }
