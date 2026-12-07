@@ -3,6 +3,12 @@ Changelog:
 
 1.0.57-dev:
 ======
+* macOS: pages load again in the multi-process browser. Renderers start
+  inside the Seatbelt profile the browser process applied, and macOS
+  refuses a second profile, so since 1.0.54 every renderer exited and every
+  page showed "Failed to load page". A renderer that is already sandboxed
+  now keeps the inherited profile, which is wider than the renderer
+  profile, and about:nordstjernen says so.
 * GTK shell: a page view holds its own references to its scroll
   adjustments and scrollbars, so a render result that arrives while the
   view is being torn down no longer touches freed objects and prints
