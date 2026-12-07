@@ -10,6 +10,11 @@ Changelog:
   geckodriver does, so the web-platform-tests WebDriver client (and
   wptrunner) can open a session. Form, multipart and plain-text bodies
   and requests with an `Origin` header are still refused.
+* HTTPS-First leaves a URL with an explicit non-default port, such as
+  `http://example.test:8000/`, on plain HTTP, as the HTTPS-First modes
+  of other browsers do: a server rarely speaks TLS on the same port.
+* WebDriver: strings containing U+0000 pass through requests and
+  script results intact instead of failing the command.
 * Security: a page's renderer can navigate its tab, or open a new one,
   only to http(s), `data:`, `blob:` and `about:blank` addresses. It can
   open `file:` addresses only from a `file:` page, and internal `about:`
