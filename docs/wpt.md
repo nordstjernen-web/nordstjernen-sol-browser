@@ -156,7 +156,7 @@ the product passes WPT's CA to it as `CURL_CA_BUNDLE` for the HTTPS tests.
 
 `.github/workflows/wpt-nightly.yml` runs the whole suite this way every
 night: it builds an AppImage, checks out WPT's `epochs/daily` branch, runs
-it in 16 chunks with no expectation files or skipped directories, and
+it in 20 chunks with no expectation files or skipped directories, and
 attaches the gzipped `wptreport` of each chunk to the rolling
 `wpt-nightly` release. A manual run can take a smaller chunk count, or
 test paths instead of the whole suite (such a run publishes nothing).

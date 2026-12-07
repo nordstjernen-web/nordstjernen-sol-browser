@@ -14,7 +14,7 @@ on:
     inputs:
       chunks:
         description: Number of parallel chunks
-        default: '16'
+        default: '20'
       tests:
         description: Test paths to run instead of the whole suite (space separated; no upload)
         default: ''
@@ -49,7 +49,7 @@ jobs:
       - name: Resolve epochs/daily and the chunk list
         id: pick
         env:
-          TOTAL: ${{ inputs.chunks || '16' }}
+          TOTAL: ${{ inputs.chunks || '20' }}
         run: |
           set -euo pipefail
           case "$TOTAL" in ''|*[!0-9]*) echo "::error::chunks must be a number"; exit 1 ;; esac
@@ -156,10 +156,12 @@ jobs:
           rc=0
           # shellcheck disable=SC2086
           ./wpt run \
+            --test-types testharness reftest crashtest wdspec \
             --binary="$GITHUB_WORKSPACE/squashfs-root/AppRun" \
             --total-chunks="$TOTAL" --this-chunk="$CHUNK" --chunk-type=hash \
             --processes="$(nproc)" \
             --no-pause-after-test --no-fail-on-unexpected \
+            --no-restart-on-unexpected --install-fonts \
             --log-wptreport="$GITHUB_WORKSPACE/wptreport-$CHUNK.json" \
             --log-mach="$GITHUB_WORKSPACE/wpt-$CHUNK.log" \
             --log-mach-level=info \
