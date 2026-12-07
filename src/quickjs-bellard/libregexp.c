@@ -1338,6 +1338,10 @@ static int re_emit_string_list(REParseState *s, const REStringList *sl)
             }
             if (!is_last) {
                 last_match_pos = re_emit_op_u32(s, REOP_goto, last_match_pos);
+                if (dbuf_error(&s->byte_code)) {
+                    lre_realloc(s->opaque, tab, 0);
+                    return re_parse_out_of_memory(s);
+                }
                 put_u32(s->byte_code.buf + split_pos, s->byte_code.size - (split_pos + 4));
             }
         }
@@ -1353,11 +1357,20 @@ static int re_emit_string_list(REParseState *s, const REStringList *sl)
                 lre_realloc(s->opaque, tab, 0);
                 return -1;
             }
-            if (!is_last)
+            if (!is_last) {
+                if (dbuf_error(&s->byte_code)) {
+                    lre_realloc(s->opaque, tab, 0);
+                    return re_parse_out_of_memory(s);
+                }
                 put_u32(s->byte_code.buf + split_pos, s->byte_code.size - (split_pos + 4));
+            }
         }
 
         /* patch the 'goto match' */
+        if (dbuf_error(&s->byte_code)) {
+            lre_realloc(s->opaque, tab, 0);
+            return re_parse_out_of_memory(s);
+        }
         while (last_match_pos != -1) {
             int next_pos = get_u32(s->byte_code.buf + last_match_pos);
             put_u32(s->byte_code.buf + last_match_pos, s->byte_code.size - (last_match_pos + 4));
@@ -2454,6 +2467,8 @@ static int re_parse_disjunction(REParseState *s, BOOL is_backward_dir)
             return -1;
 
         /* patch the goto */
+        if (dbuf_error(&s->byte_code))
+            return re_parse_out_of_memory(s);
         len = s->byte_code.size - (pos + 4);
         put_u32(s->byte_code.buf + pos, len);
     }
