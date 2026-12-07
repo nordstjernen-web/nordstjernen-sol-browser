@@ -155,7 +155,7 @@ jobs:
           set -u
           rc=0
           # shellcheck disable=SC2086
-          ./wpt run nordstjernen \
+          ./wpt run \
             --binary="$GITHUB_WORKSPACE/squashfs-root/AppRun" \
             --total-chunks="$TOTAL" --this-chunk="$CHUNK" --chunk-type=hash \
             --processes="$(nproc)" \
@@ -163,7 +163,7 @@ jobs:
             --log-wptreport="$GITHUB_WORKSPACE/wptreport-$CHUNK.json" \
             --log-mach="$GITHUB_WORKSPACE/wpt-$CHUNK.log" \
             --log-mach-level=info \
-            $TESTS || rc=$?
+            nordstjernen $TESTS || rc=$?
           echo "wptrunner exited with $rc"
           test -s "$GITHUB_WORKSPACE/wptreport-$CHUNK.json"
 
