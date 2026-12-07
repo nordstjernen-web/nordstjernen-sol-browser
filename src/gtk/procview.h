@@ -66,7 +66,7 @@ int         ns_proc_view_history_length(NsProcView *view);
 int         ns_proc_view_history_index(NsProcView *view);
 gboolean    ns_proc_view_history_entry(NsProcView *view, int index,
                                        NsProcHistoryEntry *out);
-const char *ns_proc_view_session_storage(NsProcView *view);
+char       *ns_proc_view_session_storage(NsProcView *view);
 guint       ns_proc_view_state_serial(NsProcView *view);
 void        ns_proc_view_set_session_tab(NsProcView *view, gint64 id);
 gint64      ns_proc_view_session_tab(NsProcView *view);

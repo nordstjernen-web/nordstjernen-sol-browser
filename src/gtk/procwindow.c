@@ -4285,7 +4285,7 @@ session_tab_snapshot(NsProcView *v, int position, gboolean active)
             tab->index = (int)tab->entries->len;
         g_ptr_array_add(tab->entries, e);
     }
-    tab->storage = (char *)ns_proc_view_session_storage(v);
+    tab->storage = ns_proc_view_session_storage(v);
     return tab;
 }
 
@@ -4293,6 +4293,7 @@ static void
 session_tab_snapshot_free(ns_session_tab *tab)
 {
     g_ptr_array_unref(tab->entries);
+    g_free(tab->storage);
     g_free(tab);
 }
 
