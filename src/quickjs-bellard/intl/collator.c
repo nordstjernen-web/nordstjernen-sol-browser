@@ -2,6 +2,8 @@
  * QuickJS Intl.Collator implementation
  */
 
+#include <limits.h>
+#include <stdint.h>
 #include <string.h>
 #include <ctype.h>
 
@@ -464,6 +466,37 @@ static int compare_case_order(uint32_t c1, uint32_t c2, int caseFirst)
     return 0;
 }
 
+static int transform_ensure_cap(JSContext *ctx, uint32_t **pbuf, size_t *pcap,
+                                size_t cur_len, size_t extra)
+{
+    size_t needed, new_cap;
+    uint32_t *new_buf;
+
+    if (extra > (size_t)INT_MAX - cur_len)
+        return -1;
+    needed = cur_len + extra;
+    if (needed <= *pcap)
+        return 0;
+
+    new_cap = *pcap ? *pcap : 4;
+    while (new_cap < needed) {
+        if (new_cap > (size_t)INT_MAX / 2) {
+            new_cap = (size_t)INT_MAX;
+            break;
+        }
+        new_cap *= 2;
+    }
+    if (new_cap < needed || new_cap > SIZE_MAX / sizeof(uint32_t))
+        return -1;
+
+    new_buf = js_realloc(ctx, *pbuf, new_cap * sizeof(uint32_t));
+    if (!new_buf)
+        return -1;
+    *pbuf = new_buf;
+    *pcap = new_cap;
+    return 0;
+}
+
 /* Transform a string for collation comparison.
    level: 0=base, 1=accent/secondary, 2=case, 3=tertiary */
 static uint32_t *transform_string(JSContext *ctx, JSCollatorData *s,
@@ -473,7 +506,7 @@ static uint32_t *transform_string(JSContext *ctx, JSCollatorData *s,
     uint32_t *nfd = NULL;
     int nfd_len;
     uint32_t *result;
-    int result_cap, result_len = 0;
+    size_t result_cap, result_len = 0;
     int i;
     int phonebook = 0;
     int german_sort = 0;
@@ -497,8 +530,20 @@ static uint32_t *transform_string(JSContext *ctx, JSCollatorData *s,
                                 JS_GetRuntime(ctx), (DynBufReallocFunc *)js_realloc_rt);
     if (nfd_len < 0) return NULL;
 
-    result_cap = nfd_len * 4 + 4;
-    result = js_malloc(ctx, sizeof(uint32_t) * (size_t)result_cap);
+    {
+        size_t n = (size_t)nfd_len;
+        if (n <= ((size_t)INT_MAX - 4) / 4)
+            result_cap = n * 4 + 4;
+        else if (n <= (size_t)INT_MAX - 4)
+            result_cap = n + 4;
+        else
+            result_cap = (size_t)INT_MAX;
+        if (result_cap > SIZE_MAX / sizeof(uint32_t)) {
+            js_free(ctx, nfd);
+            return NULL;
+        }
+    }
+    result = js_malloc(ctx, result_cap * sizeof(uint32_t));
     if (!result) {
         js_free(ctx, nfd);
         return NULL;
@@ -521,36 +566,32 @@ static uint32_t *transform_string(JSContext *ctx, JSCollatorData *s,
 
             /* Handle NFD decomposed umlauts: base + combining diaeresis */
             if (i + 1 < nfd_len && nfd[i + 1] == 0x0308) {
+                uint32_t u0 = 0, u1 = 0;
                 if (phonebook) {
                     if (c == 'A' || c == 'a') {
-                        result[result_len++] = 'a';
-                        result[result_len++] = 'e';
-                        mapped = 1;
+                        u0 = 'a'; u1 = 'e'; mapped = 1;
                     } else if (c == 'O' || c == 'o') {
-                        result[result_len++] = 'o';
-                        result[result_len++] = 'e';
-                        mapped = 1;
+                        u0 = 'o'; u1 = 'e'; mapped = 1;
                     } else if (c == 'U' || c == 'u') {
-                        result[result_len++] = 'u';
-                        result[result_len++] = 'e';
-                        mapped = 1;
+                        u0 = 'u'; u1 = 'e'; mapped = 1;
                     }
                 } else if (german_sort) {
                     if (c == 'A' || c == 'a') {
-                        result[result_len++] = 'a';
-                        result[result_len++] = 1;
-                        mapped = 1;
+                        u0 = 'a'; u1 = 1; mapped = 1;
                     } else if (c == 'O' || c == 'o') {
-                        result[result_len++] = 'o';
-                        result[result_len++] = 1;
-                        mapped = 1;
+                        u0 = 'o'; u1 = 1; mapped = 1;
                     } else if (c == 'U' || c == 'u') {
-                        result[result_len++] = 'u';
-                        result[result_len++] = 1;
-                        mapped = 1;
+                        u0 = 'u'; u1 = 1; mapped = 1;
                     }
                 }
                 if (mapped) {
+                    if (transform_ensure_cap(ctx, &result, &result_cap, result_len, 2) < 0) {
+                        js_free(ctx, nfd);
+                        js_free(ctx, result);
+                        return NULL;
+                    }
+                    result[result_len++] = u0;
+                    result[result_len++] = u1;
                     i++; /* skip combining diaeresis */
                     continue;
                 }
@@ -559,6 +600,11 @@ static uint32_t *transform_string(JSContext *ctx, JSCollatorData *s,
             if (phonebook) {
                 switch (c) {
                 case 0x00DF:
+                    if (transform_ensure_cap(ctx, &result, &result_cap, result_len, 2) < 0) {
+                        js_free(ctx, nfd);
+                        js_free(ctx, result);
+                        return NULL;
+                    }
                     result[result_len++] = 's';
                     result[result_len++] = 's';
                     continue;
@@ -568,53 +614,35 @@ static uint32_t *transform_string(JSContext *ctx, JSCollatorData *s,
             flen = lre_case_conv(folded, c, 2);
             /* Turkish: map dotless i (ı) to sort before dotted i */
             if (turkish && flen == 1 && folded[0] == 0x0131) {
-                if (result_len + 2 > result_cap) {
-                    int new_cap = result_cap * 2;
-                    uint32_t *new_result = js_realloc(ctx, result, sizeof(uint32_t) * (size_t)new_cap);
-                    if (!new_result) {
-                        js_free(ctx, nfd);
-                        js_free(ctx, result);
-                        return NULL;
-                    }
-                    result = new_result;
-                    result_cap = new_cap;
+                if (transform_ensure_cap(ctx, &result, &result_cap, result_len, 2) < 0) {
+                    js_free(ctx, nfd);
+                    js_free(ctx, result);
+                    return NULL;
                 }
                 result[result_len++] = 0x0068; /* h */
                 result[result_len++] = 0xFFFF; /* synthetic weight between h and i */
                 continue;
             }
-            if (result_len + flen > result_cap) {
-                int new_cap = result_cap * 2;
-                uint32_t *new_result = js_realloc(ctx, result, sizeof(uint32_t) * (size_t)new_cap);
-                if (!new_result) {
-                    js_free(ctx, nfd);
-                    js_free(ctx, result);
-                    return NULL;
-                }
-                result = new_result;
-                result_cap = new_cap;
+            if (transform_ensure_cap(ctx, &result, &result_cap, result_len, (size_t)flen) < 0) {
+                js_free(ctx, nfd);
+                js_free(ctx, result);
+                return NULL;
             }
             memcpy(&result[result_len], folded, (size_t)flen * sizeof(uint32_t));
-            result_len += flen;
+            result_len += (size_t)flen;
         } else {
             /* Preserve case for case and tertiary */
-            if (result_len >= result_cap) {
-                int new_cap = result_cap * 2;
-                uint32_t *new_result = js_realloc(ctx, result, sizeof(uint32_t) * (size_t)new_cap);
-                if (!new_result) {
-                    js_free(ctx, nfd);
-                    js_free(ctx, result);
-                    return NULL;
-                }
-                result = new_result;
-                result_cap = new_cap;
+            if (transform_ensure_cap(ctx, &result, &result_cap, result_len, 1) < 0) {
+                js_free(ctx, nfd);
+                js_free(ctx, result);
+                return NULL;
             }
             result[result_len++] = c;
         }
     }
 
     js_free(ctx, nfd);
-    *out_len = result_len;
+    *out_len = (int)result_len;
     return result;
 }
 
