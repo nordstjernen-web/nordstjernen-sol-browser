@@ -3,6 +3,15 @@ Changelog:
 
 1.0.56-dev:
 ======
+* Security: an `EventSource` follows a cross-origin redirect only when
+  the redirect response passes CORS, and after a cross-origin hop it
+  sends `Origin: null`, as fetch does. Ports passed with `postMessage`
+  are created in the sender's realm and moved to the receiver's when the
+  message arrives, so the sender never touches objects of the other
+  realm, and cloned message data no longer runs `Object.prototype`
+  setters. A freed `<canvas>` detaches from its WebGL or WebGPU context,
+  a `<br>` removed from editable text leaves the id and class indexes,
+  and WebGL `ImageData` uploads check their size before allocating.
 * Security: memory-safety fixes. A 4 GiB WebAssembly memory is refused
   instead of receiving a tiny block, and a shared WebAssembly memory grows
   in place rather than moving under other workers. An `animationend` or
