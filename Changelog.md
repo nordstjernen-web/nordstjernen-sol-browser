@@ -3,6 +3,9 @@ Changelog:
 
 1.0.56-dev:
 ======
+* A nightly CI workflow runs the whole web-platform-tests suite through
+  WPT's own runner, publishes the reports on the `wpt-nightly` release
+  and uploads them to wpt.fyi once credentials are set (docs/wpt.md).
 * WebDriver: a `POST` without a `Content-Type` header is accepted, as
   geckodriver does, so the web-platform-tests WebDriver client (and
   wptrunner) can open a session. Form, multipart and plain-text bodies

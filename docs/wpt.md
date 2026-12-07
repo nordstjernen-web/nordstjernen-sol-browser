@@ -136,6 +136,37 @@ HTTPS, point `CURL_CA_BUNDLE` at a bundle that includes the server's CA.
 The latest whole-suite result, with its caveats and the ranked gaps, is
 [wpt-full-report-2026-12-05.md](wpt-full-report-2026-12-05.md).
 
+## wptrunner and wpt.fyi
+
+WPT's own runner drives Nordstjernen through its WebDriver server
+([webdriver.md](webdriver.md)) as the `nordstjernen` product
+(`tools/wptrunner/wptrunner/browsers/nordstjernen.py`, proposed upstream
+in web-platform-tests/wpt#66268; until it lands, apply that commit from
+the `nordstjernen-product` branch of a WPT fork):
+
+```sh
+cd ~/wpt
+./wpt make-hosts-file | sudo tee -a /etc/hosts
+./wpt run --binary=/path/to/nordstjernen --log-wptreport=report.json \
+    nordstjernen dom/
+```
+
+The browser is its own driver, so no `--webdriver-binary` is needed, and
+the product passes WPT's CA to it as `CURL_CA_BUNDLE` for the HTTPS tests.
+
+`.github/workflows/wpt-nightly.yml` runs the whole suite this way every
+night: it builds an AppImage, checks out WPT's `epochs/daily` branch, runs
+it in 16 chunks with no expectation files or skipped directories, and
+attaches the gzipped `wptreport` of each chunk to the rolling
+`wpt-nightly` release. A manual run can take a smaller chunk count, or
+test paths instead of the whole suite (such a run publishes nothing).
+Once the `WPT_FYI_USER` and `WPT_FYI_PASSWORD` repository secrets hold
+the uploader credentials that wpt.fyi issues
+(web-platform-tests/wpt.fyi#5400), the reports are also uploaded to
+`staging.wpt.fyi` with the labels `experimental,master`. Once staging
+looks right, set the repository variable `WPT_FYI_UPLOAD` to
+`production` to send the nightly runs to wpt.fyi itself.
+
 ## Related scripts
 
 - `scripts/wpt-score.sh --wpt-root=DIR [PATH...]` — runs the tracked

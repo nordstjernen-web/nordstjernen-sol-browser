@@ -1,0 +1,261 @@
+name: wpt-nightly
+
+# Runs the whole web-platform-tests suite against a fresh Nordstjernen
+# AppImage through the upstream wptrunner (`./wpt run nordstjernen`), in
+# chunks, and publishes the gzipped wptreport files on the rolling
+# `wpt-nightly` release. When the WPT_FYI_USER / WPT_FYI_PASSWORD secrets are
+# set the reports are also uploaded to wpt.fyi (staging by default). See
+# docs/wpt.md.
+
+on:
+  schedule:
+    - cron: '17 1 * * *'
+  workflow_dispatch:
+    inputs:
+      chunks:
+        description: Number of parallel chunks
+        default: '16'
+      tests:
+        description: Test paths to run instead of the whole suite (space separated; no upload)
+        default: ''
+      upload:
+        description: Where to upload the reports when the credentials are set
+        type: choice
+        options: [staging, production, none]
+        default: staging
+
+concurrency:
+  group: wpt-nightly
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  WPT_REPO: https://github.com/web-platform-tests/wpt.git
+  WPT_BRANCH: epochs/daily
+  PRODUCT_REPO: ${{ vars.WPT_PRODUCT_REPO || 'https://github.com/andreasrosdal/wpt.git' }}
+  PRODUCT_REF: ${{ vars.WPT_PRODUCT_REF || 'nordstjernen-product' }}
+
+jobs:
+  prepare:
+    name: Pick the WPT revision
+    runs-on: ubuntu-24.04
+    outputs:
+      wpt_sha: ${{ steps.pick.outputs.wpt_sha }}
+      chunks: ${{ steps.pick.outputs.chunks }}
+      total: ${{ steps.pick.outputs.total }}
+    steps:
+      - name: Resolve epochs/daily and the chunk list
+        id: pick
+        env:
+          TOTAL: ${{ inputs.chunks || '16' }}
+        run: |
+          set -euo pipefail
+          case "$TOTAL" in ''|*[!0-9]*) echo "::error::chunks must be a number"; exit 1 ;; esac
+          sha=$(git ls-remote "$WPT_REPO" "refs/heads/$WPT_BRANCH" | cut -f1)
+          test -n "$sha"
+          echo "wpt_sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "total=$TOTAL" >> "$GITHUB_OUTPUT"
+          echo "chunks=$(seq -s, 1 "$TOTAL" | sed 's/^/[/; s/$/]/')" >> "$GITHUB_OUTPUT"
+          echo "WPT $WPT_BRANCH is $sha; $TOTAL chunks" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    name: AppImage
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 90
+    steps:
+      - name: Install git
+        run: |
+          apt-get update -qq
+          apt-get install -y --no-install-recommends git ca-certificates
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          bash scripts/nightly-distro-build.sh debian --deps-only
+          apt-get install -y --no-install-recommends \
+            dpkg-dev file librsvg2-bin librsvg2-common shared-mime-info
+
+      - name: Build the AppImage
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          bash scripts/pack-appimage.sh
+          mv dist/nordstjernen-*-x86_64.AppImage dist/nordstjernen.AppImage
+
+      - name: Upload the AppImage
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nordstjernen-appimage
+          path: dist/nordstjernen.AppImage
+          if-no-files-found: error
+          retention-days: 3
+
+  test:
+    name: chunk ${{ matrix.chunk }}
+    needs: [prepare, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        chunk: ${{ fromJSON(needs.prepare.outputs.chunks) }}
+    env:
+      WPT_SHA: ${{ needs.prepare.outputs.wpt_sha }}
+      TOTAL: ${{ needs.prepare.outputs.total }}
+      CHUNK: ${{ matrix.chunk }}
+      TESTS: ${{ inputs.tests }}
+    steps:
+      # Mesa's llvmpipe and lavapipe give WebGL and WebGPU a software GPU.
+      - name: Install runtime packages
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            libegl1 libegl-mesa0 libgl1-mesa-dri mesa-vulkan-drivers \
+            fonts-dejavu-core fonts-liberation2
+
+      - name: Download the AppImage
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nordstjernen-appimage
+
+      - name: Extract the AppImage
+        run: |
+          chmod +x nordstjernen.AppImage
+          ./nordstjernen.AppImage --appimage-extract > /dev/null
+          ./squashfs-root/AppRun --version
+
+      - name: Check out WPT at the chosen revision
+        run: |
+          set -euo pipefail
+          git init -q wpt
+          cd wpt
+          git remote add origin "$WPT_REPO"
+          git fetch -q --depth 1 origin "$WPT_SHA"
+          git checkout -q FETCH_HEAD
+          if [ ! -f tools/wptrunner/wptrunner/browsers/nordstjernen.py ]; then
+            git fetch -q --depth 2 "$PRODUCT_REPO" "$PRODUCT_REF"
+            git -c user.name=ci -c user.email=ci@localhost \
+              format-patch -1 --stdout FETCH_HEAD | git apply -v
+          fi
+
+      - name: Add the WPT host names
+        working-directory: wpt
+        run: ./wpt make-hosts-file | sudo tee -a /etc/hosts > /dev/null
+
+      - name: Run chunk ${{ matrix.chunk }}
+        working-directory: wpt
+        run: |
+          set -u
+          rc=0
+          # shellcheck disable=SC2086
+          ./wpt run nordstjernen \
+            --binary="$GITHUB_WORKSPACE/squashfs-root/AppRun" \
+            --total-chunks="$TOTAL" --this-chunk="$CHUNK" --chunk-type=hash \
+            --processes="$(nproc)" \
+            --no-pause-after-test --no-fail-on-unexpected \
+            --log-wptreport="$GITHUB_WORKSPACE/wptreport-$CHUNK.json" \
+            --log-mach="$GITHUB_WORKSPACE/wpt-$CHUNK.log" \
+            --log-mach-level=info \
+            $TESTS || rc=$?
+          echo "wptrunner exited with $rc"
+          test -s "$GITHUB_WORKSPACE/wptreport-$CHUNK.json"
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wptreport-${{ matrix.chunk }}
+          path: |
+            wptreport-${{ matrix.chunk }}.json
+            wpt-${{ matrix.chunk }}.log
+          if-no-files-found: warn
+          retention-days: 14
+
+  publish:
+    name: Publish
+    needs: [prepare, test]
+    if: always() && needs.prepare.result == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      WPT_SHA: ${{ needs.prepare.outputs.wpt_sha }}
+      TESTS: ${{ inputs.tests }}
+      UPLOAD: ${{ inputs.upload || vars.WPT_FYI_UPLOAD || 'staging' }}
+      WPT_FYI_USER: ${{ secrets.WPT_FYI_USER }}
+      WPT_FYI_PASSWORD: ${{ secrets.WPT_FYI_PASSWORD }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Download the reports
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: wptreport-*
+          merge-multiple: true
+          path: reports
+
+      - name: Summarise
+        run: |
+          python3 - reports <<'EOF' | tee -a "$GITHUB_STEP_SUMMARY"
+          import collections, glob, json, os, sys
+          files = sorted(glob.glob(os.path.join(sys.argv[1], "wptreport-*.json")))
+          tests = collections.Counter()
+          sub_pass = sub_total = 0
+          info = {}
+          for f in files:
+              with open(f, encoding="utf-8") as fh:
+                  r = json.load(fh)
+              info = info or r.get("run_info", {})
+              for t in r.get("results", []):
+                  tests[t["status"]] += 1
+                  subs = t.get("subtests", [])
+                  if subs:
+                      sub_total += len(subs)
+                      sub_pass += sum(s["status"] == "PASS" for s in subs)
+                  else:
+                      sub_total += 1
+                      sub_pass += t["status"] in ("PASS", "OK")
+          print("## WPT nightly: Nordstjernen %s\n" % info.get("browser_version", "?"))
+          print("WPT revision `%s`, %d chunk reports\n" % (info.get("revision", "?"), len(files)))
+          print("| Test status | Count |\n|---|---|")
+          for k, v in tests.most_common():
+              print("| %s | %d |" % (k, v))
+          if sub_total:
+              print("\n**%d / %d subtests pass (%.1f%%)** over %d test files"
+                    % (sub_pass, sub_total, 100.0 * sub_pass / sub_total, sum(tests.values())))
+          EOF
+
+      - name: Compress the reports
+        run: |
+          ls reports/wptreport-*.json > /dev/null
+          gzip -9 reports/wptreport-*.json
+
+      - name: Publish on the wpt-nightly release
+        if: env.TESTS == ''
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          gh release delete wpt-nightly -R "$repo" --yes --cleanup-tag 2>/dev/null || true
+          gh release create wpt-nightly -R "$repo" --target "$GITHUB_SHA" \
+            --prerelease --latest=false --title "WPT nightly results" \
+            --notes "web-platform-tests reports (wptreport, gzipped, one per chunk) for Nordstjernen at ${GITHUB_SHA}, WPT epochs/daily ${WPT_SHA}. Rebuilt every night by .github/workflows/wpt-nightly.yml." \
+            reports/wptreport-*.json.gz
+
+      - name: Upload to wpt.fyi
+        if: env.TESTS == '' && env.UPLOAD != 'none' && env.WPT_FYI_USER != ''
+        run: |
+          set -euo pipefail
+          host=staging.wpt.fyi
+          [ "$UPLOAD" = production ] && host=wpt.fyi
+          args=()
+          for f in reports/wptreport-*.json.gz; do args+=(-F "result_file=@$f"); done
+          curl -fsS --retry 3 -u "$WPT_FYI_USER:$WPT_FYI_PASSWORD" \
+            --form-string labels=experimental,master "${args[@]}" \
+            "https://$host/api/results/upload"
+          echo "Uploaded to https://$host/" >> "$GITHUB_STEP_SUMMARY"
