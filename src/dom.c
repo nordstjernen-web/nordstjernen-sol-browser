@@ -9,6 +9,10 @@
 #include "css.h"
 #include "smil.h"
 #include "video.h"
+#include "webgl.h"
+#ifdef ND_HAVE_WEBGPU
+#include "webgpu.h"
+#endif
 #include "datetime.h"
 #include "html.h"
 
@@ -885,6 +889,8 @@ ns_node_set_editable_value(ns_node *n, const char *value)
             ns_node *next = c->next_sibling;
             if (ns_node_is_tag(c, NS_TAG_BR)) {
                 ns_node_remove(c);
+                ns_doc_id_index_subtree_removed(doc, c);
+                ns_doc_class_index_subtree_removed(doc, c);
                 ns_doc_tag_index_subtree_removed(doc, c);
                 ns_node_free(c);
             }
@@ -1352,7 +1358,13 @@ ns_node_free(ns_node *node)
             g_js_invalidator(cur);
         ns_css_forget_node(cur);
         ns_smil_forget_node(cur);
-        if (cur->kind == NS_NODE_ELEMENT) ns_video_forget_node(cur);
+        if (cur->kind == NS_NODE_ELEMENT) {
+            ns_video_forget_node(cur);
+            ns_webgl_forget_node(cur);
+#ifdef ND_HAVE_WEBGPU
+            ns_webgpu_forget_node(cur);
+#endif
+        }
         if (cur->flags & NS_NODE_OWN_NAME) g_free(cur->name);
         if (cur->flags & NS_NODE_OWN_TEXT) g_free(cur->text);
         ns_class_set_clear(cur);
