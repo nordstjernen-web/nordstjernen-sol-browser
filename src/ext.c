@@ -1369,6 +1369,16 @@ ns_ext_serve(const ns_ext *e, const char *path, const char *initiator,
 }
 
 static void
+ns_ext_header_op_free(gpointer p)
+{
+    ns_dnr_header_op *op = p;
+    if (!op) return;
+    g_free((char *)op->name);
+    g_free((char *)op->value);
+    g_free(op);
+}
+
+static void
 ns_ext_collect_headers(GPtrArray *rules, ns_ext_verdict *out)
 {
     for (guint i = 0; i < rules->len; i++) {
@@ -1378,9 +1388,15 @@ ns_ext_collect_headers(GPtrArray *rules, ns_ext_verdict *out)
             if (!ops || ops->len == 0) continue;
             GPtrArray **dst = response ? &out->response_headers
                                        : &out->request_headers;
-            if (!*dst) *dst = g_ptr_array_new();
-            for (guint k = 0; k < ops->len; k++)
-                g_ptr_array_add(*dst, g_ptr_array_index(ops, k));
+            if (!*dst) *dst = g_ptr_array_new_with_free_func(ns_ext_header_op_free);
+            for (guint k = 0; k < ops->len; k++) {
+                const ns_dnr_header_op *src = g_ptr_array_index(ops, k);
+                ns_dnr_header_op *copy = g_new0(ns_dnr_header_op, 1);
+                copy->name = g_strdup(src->name);
+                copy->value = g_strdup(src->value);
+                copy->kind = src->kind;
+                g_ptr_array_add(*dst, copy);
+            }
         }
     }
 }

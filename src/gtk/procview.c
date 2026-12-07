@@ -3606,10 +3606,14 @@ ns_proc_view_history_entry(NsProcView *v, int index, NsProcHistoryEntry *out)
     return TRUE;
 }
 
-const char *
+char *
 ns_proc_view_session_storage(NsProcView *v)
 {
-    return v ? v->session_storage : NULL;
+    if (!v) return NULL;
+    g_mutex_lock(&v->proc_lock);
+    char *copy = g_strdup(v->session_storage);
+    g_mutex_unlock(&v->proc_lock);
+    return copy;
 }
 
 guint
