@@ -3,6 +3,8 @@ Changelog:
 
 1.0.56-dev:
 ======
+* Linux: the renderer sandbox also lets fonts installed in the legacy
+  `~/.fonts` directory load, which fontconfig still reads by default.
 * A nightly CI workflow runs the whole web-platform-tests suite through
   WPT's own runner, publishes the reports on the `wpt-nightly` release
   and uploads them to wpt.fyi once credentials are set (docs/wpt.md).
