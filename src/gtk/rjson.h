@@ -21,6 +21,7 @@ typedef struct RjValue {
     gboolean   b;
     double     num;
     char      *str;
+    gsize      len;
     GPtrArray *keys;
     GPtrArray *items;
 } RjValue;
@@ -35,6 +36,7 @@ gboolean       rj_get_bool(const RjValue *obj, const char *key, gboolean dflt);
 
 void           rj_write(GString *out, const RjValue *v);
 void           rj_append_str(GString *out, const char *s);
+void           rj_append_str_len(GString *out, const char *s, gsize len);
 char          *rj_to_string(const RjValue *v);
 
 RjValue       *rj_new_null(void);

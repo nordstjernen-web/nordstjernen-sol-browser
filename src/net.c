@@ -1445,11 +1445,10 @@ ns_net_https_first_upgrade(const char *url)
     const ns_config *cfg = ns_config_get();
     if (!cfg || !cfg->https_first) return NULL;
     if (!url || !g_str_has_prefix(url, "http://")) return NULL;
-    char *host = ns_url_host_from(url);
-    if (!host) return NULL;
-    gboolean loopback = ns_host_is_loopback(host);
-    g_free(host);
-    if (loopback) return NULL;
+    g_autoptr(ns_url_parts) parts = ns_url_parts_new(url);
+    if (!parts || !parts->hostname || !*parts->hostname) return NULL;
+    if (parts->port && *parts->port) return NULL;
+    if (ns_host_is_loopback(parts->hostname)) return NULL;
     return g_strconcat("https://", url + 7, NULL);
 }
 
