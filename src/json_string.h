@@ -9,6 +9,9 @@
 extern "C" {
 #endif
 
+#define NS_JSON_STRICT    1
+#define NS_JSON_ALLOW_NUL 2
+
 long ns_json_decode_string(const char *s, const char *end, char *out,
                            const char **stop, int strict);
 

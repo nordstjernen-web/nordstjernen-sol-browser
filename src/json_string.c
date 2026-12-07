@@ -78,7 +78,7 @@ json_decode_unicode_escape(const char **pp, const char *end, int strict)
 {
     const char *p = *pp;
     long cp = json_hex4(p, end);
-    if (cp < 0 || (cp == 0 && strict))
+    if (cp < 0 || (cp == 0 && strict && !(strict & NS_JSON_ALLOW_NUL)))
         return -1;
     p += 4;
     if (cp >= 0xD800 && cp <= 0xDBFF && !json_at_end(p, end) && p[0] == '\\' &&
@@ -121,7 +121,7 @@ ns_json_decode_string(const char *s, const char *end, char *out,
         }
         if (e == 'u') {
             long cp = json_decode_unicode_escape(&p, end, strict);
-            if (cp > 0)
+            if (cp > 0 || (cp == 0 && (strict & NS_JSON_ALLOW_NUL)))
                 len += json_utf8_put((uint32_t)cp, out ? out + len : NULL);
             else if (strict)
                 return -1;

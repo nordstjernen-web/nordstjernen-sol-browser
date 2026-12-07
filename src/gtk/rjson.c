@@ -57,16 +57,18 @@ rj_literal(RjParser *ps, const char *word)
 }
 
 static char *
-rj_parse_string(RjParser *ps)
+rj_parse_string(RjParser *ps, gsize *len)
 {
     if (ps->p >= ps->end || *ps->p != '"')
         return NULL;
     const char *start = ps->p + 1;
     const char *stop = start;
-    if (ns_json_decode_string(start, ps->end, NULL, &stop, 1) < 0)
+    const int mode = NS_JSON_STRICT | NS_JSON_ALLOW_NUL;
+    if (ns_json_decode_string(start, ps->end, NULL, &stop, mode) < 0)
         return NULL;
     char *s = g_malloc((gsize)(stop - start) + 1);
-    ns_json_decode_string(start, ps->end, s, NULL, 1);
+    long n = ns_json_decode_string(start, ps->end, s, NULL, mode);
+    if (len) *len = (gsize)n;
     ps->p = stop + 1;
     return s;
 }
@@ -115,7 +117,7 @@ rj_parse_container(RjParser *ps, gboolean object)
     for (;;) {
         rj_skip_ws(ps);
         if (object) {
-            char *key = rj_parse_string(ps);
+            char *key = rj_parse_string(ps, NULL);
             if (!key)
                 goto fail;
             g_ptr_array_add(v->keys, key);
@@ -155,11 +157,13 @@ rj_parse_value(RjParser *ps)
     if (c == '{' || c == '[')
         return rj_parse_container(ps, c == '{');
     if (c == '"') {
-        char *s = rj_parse_string(ps);
+        gsize len = 0;
+        char *s = rj_parse_string(ps, &len);
         if (!s)
             return NULL;
         RjValue *v = rj_new(RJ_STR);
         v->str = s;
+        v->len = len;
         return v;
     }
     if (rj_literal(ps, "true")) {
@@ -246,11 +250,10 @@ rj_get_bool(const RjValue *obj, const char *key, gboolean dflt)
     return dflt;
 }
 
-void
-rj_append_str(GString *out, const char *s)
+static void
+rj_append_escaped(GString *out, const char *s, gsize len)
 {
-    char *valid = g_utf8_make_valid(s ? s : "", -1);
-    g_string_append_c(out, '"');
+    char *valid = g_utf8_make_valid(s, (gssize)len);
     for (const unsigned char *p = (const unsigned char *)valid; *p; p++) {
         switch (*p) {
         case '"':  g_string_append(out, "\\\""); break;
@@ -265,8 +268,29 @@ rj_append_str(GString *out, const char *s)
                 g_string_append_c(out, (char)*p);
         }
     }
-    g_string_append_c(out, '"');
     g_free(valid);
+}
+
+void
+rj_append_str_len(GString *out, const char *s, gsize len)
+{
+    g_string_append_c(out, '"');
+    const char *end = s ? s + len : NULL;
+    for (const char *p = s; p && p < end;) {
+        const char *nul = memchr(p, 0, (size_t)(end - p));
+        rj_append_escaped(out, p, (gsize)((nul ? nul : end) - p));
+        if (!nul)
+            break;
+        g_string_append(out, "\\u0000");
+        p = nul + 1;
+    }
+    g_string_append_c(out, '"');
+}
+
+void
+rj_append_str(GString *out, const char *s)
+{
+    rj_append_str_len(out, s, s ? strlen(s) : 0);
 }
 
 void
@@ -292,7 +316,7 @@ rj_write(GString *out, const RjValue *v)
         break;
     }
     case RJ_STR:
-        rj_append_str(out, v->str);
+        rj_append_str_len(out, v->str, v->len);
         break;
     case RJ_ARR:
     case RJ_OBJ:
@@ -346,6 +370,7 @@ rj_new_str_take(char *s)
 {
     RjValue *v = rj_new(RJ_STR);
     v->str = s ? s : g_strdup("");
+    v->len = strlen(v->str);
     return v;
 }
 
@@ -386,7 +411,8 @@ rj_copy(const RjValue *v)
         ? rj_new_container(v->type == RJ_OBJ) : rj_new(v->type);
     c->b = v->b;
     c->num = v->num;
-    c->str = g_strdup(v->str);
+    c->str = v->str ? g_memdup2(v->str, v->len + 1) : NULL;
+    c->len = v->len;
     for (guint i = 0; v->items && i < v->items->len; i++)
         g_ptr_array_add(c->items, rj_copy(g_ptr_array_index(v->items, i)));
     for (guint i = 0; v->keys && i < v->keys->len; i++)
