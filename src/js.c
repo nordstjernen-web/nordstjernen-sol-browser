@@ -74944,6 +74944,9 @@ ns_js_module_loader(JSContext *ctx, const char *module_name, void *opaque,
     GPtrArray *headers = g_ptr_array_new();
     for (int i = 0; accept && accept[i]; i++)
         g_ptr_array_add(headers, (gpointer)accept[i]);
+    g_ptr_array_add(headers, (gpointer)"X-ND-CORS: 1");
+    if (opaque_origin)
+        g_ptr_array_add(headers, (gpointer)"X-ND-Opaque-Origin: 1");
     if (cross_origin)
         g_ptr_array_add(headers, (gpointer)"X-ND-Credentials: omit");
     g_ptr_array_add(headers, NULL);
@@ -74968,9 +74971,19 @@ ns_js_module_loader(JSContext *ctx, const char *module_name, void *opaque,
         if (js) js->module_fetch_failures++;
         return NULL;
     }
-    if (!cors_allows(opaque_origin, top_url,
-                     resp->final_url && *resp->final_url ? resp->final_url
-                                                         : module_name,
+    const char *final_url = resp->final_url && *resp->final_url
+        ? resp->final_url : module_name;
+    if ((csp && !ns_csp_allows_with_nonce(csp, NS_CSP_SCRIPT, final_url,
+                                          top_url, NULL, FALSE)) ||
+        (top_url && g_str_has_prefix(top_url, "https://") &&
+         g_str_has_prefix(final_url, "http://"))) {
+        JS_ThrowTypeError(ctx, "module blocked by the document's policy: %s",
+                          final_url);
+        ns_response_free(resp);
+        if (js) js->module_fetch_failures++;
+        return NULL;
+    }
+    if (!cors_allows(opaque_origin, top_url, final_url,
                      resp->cors_allow_origin)) {
         JS_ThrowTypeError(ctx, "cross-origin module %s is not shared with "
                           "this document (no Access-Control-Allow-Origin)",

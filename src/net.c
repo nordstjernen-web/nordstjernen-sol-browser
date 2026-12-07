@@ -7072,6 +7072,18 @@ ns_net_hop_csp_kind(GPtrArray *extra_headers)
     const char *dest = ns_net_fetch_destination(extra_headers);
     if (strcmp(dest, "image") == 0) return NS_CSP_IMG;
     if (strcmp(dest, "font") == 0) return NS_CSP_FONT;
+    if (strcmp(dest, "worker") == 0 || strcmp(dest, "sharedworker") == 0 ||
+        strcmp(dest, "serviceworker") == 0)
+        return NS_CSP_WORKER;
+    if (strcmp(dest, "iframe") == 0 || strcmp(dest, "frame") == 0)
+        return NS_CSP_FRAME;
+    if (strcmp(dest, "object") == 0 || strcmp(dest, "embed") == 0)
+        return NS_CSP_OBJECT;
+    if (strcmp(dest, "audio") == 0 || strcmp(dest, "video") == 0 ||
+        strcmp(dest, "track") == 0)
+        return NS_CSP_MEDIA;
+    if (strcmp(dest, "script") == 0 || strcmp(dest, "style") == 0)
+        return NS_CSP_KIND_COUNT;
     if (ns_fetch_wants_cors(extra_headers)) return NS_CSP_CONNECT;
     return NS_CSP_KIND_COUNT;
 }
@@ -8379,7 +8391,14 @@ ns_fetch_sync_checked(const char *url, const char *top_url, const char *method,
             break;
         }
         char *ext_next = NULL;
-        ns_response *ext_stop = ns_fetch_ext_check(next, rules, cur_method,
+        ns_fetch_rules hop_rules;
+        const ns_fetch_rules *ext_rules = rules;
+        if (rules && (!rules->initiator || !*rules->initiator)) {
+            hop_rules = *rules;
+            hop_rules.initiator = base;
+            ext_rules = &hop_rules;
+        }
+        ns_response *ext_stop = ns_fetch_ext_check(next, ext_rules, cur_method,
                                                    ext, &ext_next);
         if (ext_stop) {
             ns_response_free(resp);
