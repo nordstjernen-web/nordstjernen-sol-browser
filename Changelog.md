@@ -3,6 +3,15 @@ Changelog:
 
 1.0.56-dev:
 ======
+* Security: a page's renderer can navigate its tab, or open a new one,
+  only to http(s), `data:`, `blob:` and `about:blank` addresses. It can
+  open `file:` addresses only from a `file:` page, and internal `about:`
+  pages only from another internal page, so a web page can no longer
+  open `about:settings` or local files. A module script that redirects
+  is checked again against the page's Content Security Policy and
+  mixed-content rules at its final address, and a redirect of a worker,
+  frame, plug-in or media request is checked against that kind's CSP
+  directive rather than `connect-src`.
 * Security: an `EventSource` follows a cross-origin redirect only when
   the redirect response passes CORS, and after a cross-origin hop it
   sends `Origin: null`, as fetch does. Ports passed with `postMessage`
