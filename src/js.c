@@ -58056,6 +58056,13 @@ static JSValue
 ns_iframe_make_scope(JSContext *ctx, JSValue iframe_doc, const char *initial_url,
                      const char *doc_url, unsigned sandbox, ns_node *frame)
 {
+    const ns_node *host_frame = frame ? ns_js_embedding_frame(frame) : NULL;
+    if (host_frame) {
+        JSContext *host_realm =
+            ns_js_frame_content_realm(js_from_ctx(ctx), host_frame);
+        if (!host_realm) return JS_NULL;
+        ctx = host_realm;
+    }
     JSValue global = JS_GetGlobalObject(ctx);
     JSValue maker = JS_Eval(ctx, ns_iframe_scope_bootstrap,
                             strlen(ns_iframe_scope_bootstrap),

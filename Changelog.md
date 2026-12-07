@@ -3,6 +3,12 @@ Changelog:
 
 1.0.56-dev:
 ======
+* Security: a frame inside a cross-origin frame no longer exposes the
+  top page's globals. A frame with no scripts of its own got a window
+  built in the top page's realm, so the cross-origin frame around it
+  could reach the top page's `Function` through it and run code as the
+  top page. That window is now built in the realm of the document that
+  holds the frame.
 * Security: memory-safety fixes. A 4 GiB WebAssembly memory is refused
   instead of receiving a tiny block, and a shared WebAssembly memory grows
   in place rather than moving under other workers. An `animationend` or
