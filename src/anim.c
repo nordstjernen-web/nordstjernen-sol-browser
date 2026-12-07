@@ -131,6 +131,7 @@ struct ns_anim {
     guint64     keyframe_sheets_sig;
     int         active_count;
     GArray     *events;
+    GPtrArray  *draining;
     gint64      now_us;
     GHashTable *scroll_sources;
     GHashTable *scroll_known;
@@ -174,11 +175,17 @@ ns_anim_drain_events(ns_anim *a, ns_anim_event_cb cb, gpointer user)
     if (!a || !a->events || a->events->len == 0) return;
     GArray *evs = a->events;
     a->events = NULL;
+    /* An event handler can remove and free a node that has a later event in
+     * this batch.  ns_anim_forget_node() clears the node of every in-flight
+     * batch listed here so the loop never passes a freed node to the callback. */
+    if (!a->draining) a->draining = g_ptr_array_new();
+    g_ptr_array_add(a->draining, evs);
     for (guint i = 0; i < evs->len; i++) {
         ns_anim_event *e = &g_array_index(evs, ns_anim_event, i);
-        if (cb) cb(e->node, e->type, e->name, e->elapsed_ms, user);
+        if (cb && e->node) cb(e->node, e->type, e->name, e->elapsed_ms, user);
         g_free(e->name);
     }
+    g_ptr_array_remove_fast(a->draining, evs);
     g_array_free(evs, TRUE);
 }
 
@@ -319,6 +326,7 @@ ns_anim_free(ns_anim *a)
             g_free(g_array_index(a->events, ns_anim_event, i).name);
         g_array_free(a->events, TRUE);
     }
+    if (a->draining) g_ptr_array_free(a->draining, TRUE);
     g_free(a);
 }
 
@@ -367,6 +375,15 @@ ns_anim_forget_node(ns_anim *a, const ns_node *node)
         g_hash_table_remove(a->active, s);
         ns_css_incremental_exclude(node, FALSE);
         g_hash_table_remove(a->states, node);
+    }
+    if (a->draining) {
+        for (guint b = 0; b < a->draining->len; b++) {
+            GArray *evs = g_ptr_array_index(a->draining, b);
+            for (guint i = 0; i < evs->len; i++) {
+                ns_anim_event *e = &g_array_index(evs, ns_anim_event, i);
+                if (e->node == node) e->node = NULL;
+            }
+        }
     }
     if (!a->events) return;
     for (guint i = a->events->len; i-- > 0;) {
