@@ -465,9 +465,9 @@ wd_host_allowed(const char *host)
 }
 
 static gboolean
-wd_content_type_allowed(const char *ct, gboolean has_body)
+wd_content_type_allowed(const char *ct)
 {
-    if (!ct || !*ct) return !has_body;
+    if (!ct || !*ct) return TRUE;
     g_autofree char *c = g_ascii_strdown(ct, -1);
     char *semi = strchr(c, ';');
     if (semi) *semi = '\0';
@@ -606,7 +606,7 @@ wd_connection_thread(gpointer data)
                 g_byte_array_remove_range(rd.buf, 0, (guint)clen);
             }
             if (!early_status && strcmp(req[0], "POST") == 0 &&
-                !wd_content_type_allowed(ctype, body && body->len > 0)) {
+                !wd_content_type_allowed(ctype)) {
                 early_status = 400;
                 early_msg = "POST bodies must be application/json";
             }

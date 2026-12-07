@@ -3,6 +3,10 @@ Changelog:
 
 1.0.56-dev:
 ======
+* WebDriver: a `POST` without a `Content-Type` header is accepted, as
+  geckodriver does, so the web-platform-tests WebDriver client (and
+  wptrunner) can open a session. Form, multipart and plain-text bodies
+  and requests with an `Origin` header are still refused.
 * Security: a page's renderer can navigate its tab, or open a new one,
   only to http(s), `data:`, `blob:` and `about:blank` addresses. It can
   open `file:` addresses only from a `file:` page, and internal `about:`
