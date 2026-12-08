@@ -54894,7 +54894,7 @@ ns_js_image_load_free(gpointer data)
 {
     ns_js_image_load *r = data;
     if (!r) return;
-    if (r->ready_idle) g_source_remove(r->ready_idle);
+    if (r->ready_idle) ns_js_source_remove(r->js, r->ready_idle);
     if (r->js && r->js->image_cache)
         ns_image_cache_cancel_cb(r->js->image_cache, r);
     g_free(r->requested_url);
@@ -54907,7 +54907,7 @@ ns_js_image_ready_idle(gpointer data)
     ns_js_image_load *r = data;
     ns_js *js = r->js;
     if (js && !js->halted && (js->in_pump || ns_engine_in_blocking_fetch())) {
-        r->ready_idle = g_timeout_add(4, ns_js_image_ready_idle, r);
+        r->ready_idle = ns_js_attach_timeout(js, 4, ns_js_image_ready_idle, r);
         return G_SOURCE_REMOVE;
     }
     r->ready_idle = 0;
@@ -54962,7 +54962,7 @@ ns_js_on_image_ready(ns_image *img, gpointer user_data)
     if (g_hash_table_lookup(js->js_image_loads, r->el) != r) return;
     r->img = img;
     if (!r->ready_idle)
-        r->ready_idle = g_idle_add(ns_js_image_ready_idle, r);
+        r->ready_idle = ns_js_attach_timeout(js, 0, ns_js_image_ready_idle, r);
 }
 
 static void
@@ -55000,7 +55000,7 @@ ns_js_start_image_load(ns_js *js, ns_node *el, const char *src)
     if (csp && !ns_csp_allows(csp, NS_CSP_IMG, abs_url,
                               frame_url ? frame_url : js->current_url)) {
         r->blocked = TRUE;
-        r->ready_idle = g_idle_add(ns_js_image_ready_idle, r);
+        r->ready_idle = ns_js_attach_timeout(js, 0, ns_js_image_ready_idle, r);
         return;
     }
     const ns_node *owner_doc = el;
@@ -55012,7 +55012,7 @@ ns_js_start_image_load(ns_js *js, ns_node *el, const char *src)
                                             ns_element_get_attr(el, "fetchpriority")),
                                         ns_js_on_image_ready, r);
     if (r->img && (r->img->loaded || r->img->failed) && !r->ready_idle)
-        r->ready_idle = g_idle_add(ns_js_image_ready_idle, r);
+        r->ready_idle = ns_js_attach_timeout(js, 0, ns_js_image_ready_idle, r);
 }
 
 const ns_image *
