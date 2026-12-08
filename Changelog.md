@@ -5,6 +5,14 @@ Changelog:
 ======
 * CI: the Android and Java workflows build with Gradle 9.9.3, the version
   the Gradle wrapper already names, instead of 9.8.2.
+* `about:mozilla` shows a quote from Frank Herbert's *Dune*, the opening
+  of the Litany Against Fear, in white on the same dark red background.
+* `window.performance` is a getter on the window, as Web IDL defines it,
+  instead of a plain data property, and remains replaceable by
+  assignment. It works on an iframe's window from the parent too.
+  `Performance.prototype` is no longer writable, and
+  `performance.toJSON()` throws a TypeError when called on another
+  object. `hr-time/idlharness.any.html` goes from 27 to 30 of 31.
 * Highlight API: the internal `__ns_set_highlights` hook is removed from
   the page's global object once the polyfill has taken it, as the view
   transition and compression hooks already were.

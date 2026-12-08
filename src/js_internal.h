@@ -829,6 +829,7 @@ void ns_perf_move_timeline(ns_js *js, gconstpointer from, gconstpointer to);
 gboolean ns_perf_realm_observed(const ns_js *js, gconstpointer realm);
 void ns_perf_forget_realm(ns_js *js, gconstpointer realm);
 JSValue ns_perf_new_performance_object(JSContext *ctx);
+gboolean ns_perf_is_performance_object(JSValueConst v);
 void    ns_perf_set_performance_objects(JSContext *ctx, JSValueConst perf,
                                         JSValue timing, JSValue navigation,
                                         JSValue event_counts);
