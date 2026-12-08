@@ -3,6 +3,8 @@ Changelog:
 
 1.0.56-dev:
 ======
+* CI: the Android and Java workflows build with Gradle 9.9.3, the version
+  the Gradle wrapper already names, instead of 9.8.2.
 * Highlight API: the internal `__ns_set_highlights` hook is removed from
   the page's global object once the polyfill has taken it, as the view
   transition and compression hooks already were.
