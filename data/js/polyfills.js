@@ -15892,6 +15892,7 @@
     })();
     (function () {
         var publishNative = global.__ns_set_highlights;
+        try { delete global.__ns_set_highlights; } catch (e) { }
         if (typeof publishNative !== 'function' || !global.CSS || global.CSS.highlights) return;
         var rangesOf = new WeakMap();
         var registered = new Map();
