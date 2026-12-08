@@ -203,12 +203,15 @@ jobs:
           path: reports
 
       - name: Summarise
+        id: summary
         run: |
-          python3 - reports <<'EOF' | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 - reports <<'EOF'
           import collections, glob, json, os, sys
           files = sorted(glob.glob(os.path.join(sys.argv[1], "wptreport-*.json")))
           tests = collections.Counter()
           sub_pass = sub_total = 0
+          score = 0.0
+          areas = collections.defaultdict(lambda: [0.0, 0])
           info = {}
           for f in files:
               with open(f, encoding="utf-8") as fh:
@@ -218,19 +221,46 @@ jobs:
                   tests[t["status"]] += 1
                   subs = t.get("subtests", [])
                   if subs:
+                      passed = sum(s["status"] == "PASS" for s in subs)
                       sub_total += len(subs)
-                      sub_pass += sum(s["status"] == "PASS" for s in subs)
+                      sub_pass += passed
+                      value = passed / len(subs)
                   else:
                       sub_total += 1
                       sub_pass += t["status"] in ("PASS", "OK")
-          print("## WPT nightly: Nordstjernen %s\n" % info.get("browser_version", "?"))
-          print("WPT revision `%s`, %d chunk reports\n" % (info.get("revision", "?"), len(files)))
-          print("| Test status | Count |\n|---|---|")
+                      value = 1.0 if t["status"] in ("PASS", "OK") else 0.0
+                  score += value
+                  area = areas[t["test"].strip("/").split("/")[0]]
+                  area[0] += value
+                  area[1] += 1
+          total = sum(tests.values())
+          pct = 100.0 * score / total if total else 0.0
+          headline = "%.1f%% (%.0f of %d tests)" % (pct, score, total)
+          version = info.get("browser_version", "?")
+          lines = [
+              "# WPT score: %.1f%%" % pct,
+              "",
+              "Nordstjernen %s on %s, WPT revision `%s`, %d chunk reports."
+              % (version, info.get("os", "?"), info.get("revision", "?"), len(files)),
+              "",
+              "| | |",
+              "|---|---|",
+              "| **Score** (each test counts once, as the fraction of its subtests that pass, like wpt.fyi) | **%s** |" % headline,
+              "| Subtests passing | %d / %d (%.1f%%) |"
+              % (sub_pass, sub_total, 100.0 * sub_pass / sub_total if sub_total else 0.0),
+          ]
           for k, v in tests.most_common():
-              print("| %s | %d |" % (k, v))
-          if sub_total:
-              print("\n**%d / %d subtests pass (%.1f%%)** over %d test files"
-                    % (sub_pass, sub_total, 100.0 * sub_pass / sub_total, sum(tests.values())))
+              lines.append("| Tests with status %s | %d |" % (k, v))
+          lines += ["", "### Areas losing the most tests", "",
+                    "| Area | Tests | Score | % | Lost |", "|---|---|---|---|---|"]
+          ranked = sorted(areas.items(), key=lambda kv: kv[1][0] - kv[1][1])
+          for name, (s, n) in ranked[:20]:
+              lines.append("| %s | %d | %.1f | %.1f | %.0f |" % (name, n, s, 100.0 * s / n, n - s))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
+              out.write("\n".join(lines) + "\n")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write("score=%s\n" % headline)
+          print("::notice title=WPT score::Nordstjernen %s scores %s" % (version, headline))
           EOF
 
       - name: Compress the reports
@@ -240,13 +270,15 @@ jobs:
 
       - name: Publish on the wpt-nightly release
         if: env.TESTS == ''
+        env:
+          SCORE: ${{ steps.summary.outputs.score }}
         run: |
           set -euo pipefail
           repo="$GITHUB_REPOSITORY"
           gh release delete wpt-nightly -R "$repo" --yes --cleanup-tag 2>/dev/null || true
           gh release create wpt-nightly -R "$repo" --target "$GITHUB_SHA" \
-            --prerelease --latest=false --title "WPT nightly results" \
-            --notes "web-platform-tests reports (wptreport, gzipped, one per chunk) for Nordstjernen at ${GITHUB_SHA}, WPT epochs/daily ${WPT_SHA}. Rebuilt every night by .github/workflows/wpt-nightly.yml." \
+            --prerelease --latest=false --title "WPT nightly results: ${SCORE}" \
+            --notes "WPT score ${SCORE}, each test counted once as the fraction of its subtests that pass. web-platform-tests reports (wptreport, gzipped, one per chunk) for Nordstjernen at ${GITHUB_SHA}, WPT epochs/daily ${WPT_SHA}. Rebuilt every night by .github/workflows/wpt-nightly.yml." \
             reports/wptreport-*.json.gz
 
       - name: Upload to wpt.fyi

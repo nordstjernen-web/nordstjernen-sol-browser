@@ -3,6 +3,14 @@ Changelog:
 
 1.0.56-dev:
 ======
+* An image blocked by Content-Security-Policy fires its `error` event and
+  the page finishes loading, where it hung before: the image's load/error
+  callback ran as an idle source, which the document's load check starved
+  while it waited for that very image. It now runs as a timeout on the
+  page's own main context (43 of the 66 web-platform-tests crashes).
+* The nightly WPT workflow puts the wpt.fyi-style score at the top of the
+  run summary, in an annotation on the run page and in the `wpt-nightly`
+  release title, with a table of the areas that lose the most tests.
 * docs/wpt-full-report-2026-12-08.md: the first full web-platform-tests
   run through WPT's own runner, with reftests, crashtests and WebDriver
   tests: 49.4 % over 73,879 tests.
