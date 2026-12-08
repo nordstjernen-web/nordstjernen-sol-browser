@@ -32,6 +32,11 @@
 #include FT_TRUETYPE_TABLES_H
 #include FT_TRUETYPE_TAGS_H
 #endif
+#if defined(NS_HAVE_FONTCONFIG) && defined(NS_HAVE_FREETYPE) &&     defined(NS_USE_WEB_TEXT_LIB)
+#define NS_FONT_IN_MEMORY 1
+#include <fontconfig/fcfreetype.h>
+#include <web-text-lib/pangofc-fontmap.h>
+#endif
 
 typedef struct ns_font_entry {
     char *family;
@@ -41,7 +46,8 @@ typedef struct ns_font_entry {
     gboolean loaded;
     gboolean inflight;
     GCancellable *cancel;
-    char *deferred_path;
+    GBytes *deferred_sfnt;
+    const char *deferred_ext;
 } ns_font_entry;
 
 typedef struct ns_font_pending {
@@ -51,7 +57,9 @@ typedef struct ns_font_pending {
 
 static GHashTable        *g_entries;
 static GHashTable        *g_pending_by_url;
+#ifndef NS_FONT_IN_MEMORY
 static char              *g_cache_dir;
+#endif
 static ns_font_loaded_cb  g_loaded_cb;
 static guint              g_font_generation;
 static int                g_faces_declared;
@@ -150,6 +158,7 @@ ns_font_init(void)
     g_entries = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
     g_pending_by_url = g_hash_table_new_full(g_str_hash, g_str_equal,
                                              g_free, ns_font_pending_free);
+#ifndef NS_FONT_IN_MEMORY
     const char *xdg = g_getenv("XDG_CACHE_HOME");
     char *base = xdg && *xdg
         ? g_strdup(xdg)
@@ -157,6 +166,7 @@ ns_font_init(void)
     g_cache_dir = g_build_filename(base, "nordstjernen", "webfonts", NULL);
     g_free(base);
     g_mkdir_with_parents(g_cache_dir, 0700);
+#endif
     ns_paint_register_font_oracle();
 }
 
@@ -181,7 +191,7 @@ ns_font_shutdown(void)
         }
         g_free(e->family);
         g_free(e->url);
-        g_free(e->deferred_path);
+        g_clear_pointer(&e->deferred_sfnt, g_bytes_unref);
         g_free(e);
     }
     g_hash_table_destroy(g_entries);
@@ -190,8 +200,10 @@ ns_font_shutdown(void)
         g_hash_table_destroy(g_pending_by_url);
         g_pending_by_url = NULL;
     }
+#ifndef NS_FONT_IN_MEMORY
     g_free(g_cache_dir);
     g_cache_dir = NULL;
+#endif
 }
 
 gboolean
@@ -477,6 +489,7 @@ ns_font_family_is_emoji(const char *family)
 #endif
 }
 
+#ifndef NS_FONT_IN_MEMORY
 static const char *
 ns_font_extension_for(const char *url, char *buf, gsize buflen)
 {
@@ -495,6 +508,7 @@ ns_font_extension_for(const char *url, char *buf, gsize buflen)
     buf[len + 1] = '\0';
     return buf;
 }
+#endif
 
 static gboolean
 ns_font_bytes_look_like_font(const guint8 *d, gsize len)
@@ -626,6 +640,7 @@ out:
 }
 #endif
 
+#ifndef NS_FONT_IN_MEMORY
 static char *
 ns_font_cache_path_for(const char *family, const char *url,
                        const char *forced_ext)
@@ -648,6 +663,7 @@ ns_font_cache_path_for(const char *family, const char *url,
     g_free(name);
     return full;
 }
+#endif
 
 typedef struct ns_font_fetch_ctx {
     char *url;
@@ -812,6 +828,79 @@ ns_font_map_add(FcFontSet *app_fonts, int first_added)
 #endif
 }
 
+#ifdef NS_FONT_IN_MEMORY
+static FT_Library  g_memory_ft;
+static GPtrArray  *g_memory_sfnts;
+
+static FcFontSet *
+ns_font_application_set(void)
+{
+    FcFontSet *set = FcConfigGetFonts(NULL, FcSetApplication);
+    if (!set) {
+        FcConfigAppFontAddFile(NULL, (const FcChar8 *)"");
+        set = FcConfigGetFonts(NULL, FcSetApplication);
+    }
+    return set;
+}
+
+static void
+ns_font_add_memory_face(FcFontSet *app_fonts, GBytes *sfnt, const char *key,
+                        FT_Long index)
+{
+    gsize len = 0;
+    const FT_Byte *bytes = g_bytes_get_data(sfnt, &len);
+    FT_Face face = NULL;
+    if (FT_New_Memory_Face(g_memory_ft, bytes, (FT_Long)len, index, &face))
+        return;
+    unsigned int id = (unsigned int)index;
+    if (FT_HAS_MULTIPLE_MASTERS(face)) id |= 0x8000u << 16;
+    FcPattern *pat = FcFreeTypeQueryFace(face, (const FcChar8 *)key, id, NULL);
+    if (pat && FcPatternAddFTFace(pat, FC_FT_FACE, face) &&
+        FcFontSetAdd(app_fonts, pat))
+        return;
+    if (pat) FcPatternDestroy(pat);
+    FT_Done_Face(face);
+}
+
+static FT_Long
+ns_font_memory_face_count(GBytes *sfnt)
+{
+    gsize len = 0;
+    const FT_Byte *bytes = g_bytes_get_data(sfnt, &len);
+    FT_Face probe = NULL;
+    if (FT_New_Memory_Face(g_memory_ft, bytes, (FT_Long)len, -1, &probe))
+        return 0;
+    FT_Long faces = probe->num_faces;
+    FT_Done_Face(probe);
+    return faces;
+}
+
+static void
+ns_font_install_sfnt(GBytes *sfnt, const char *ext, const ns_font_entry *face)
+{
+    (void)ext;
+    if (!g_memory_ft && FT_Init_FreeType(&g_memory_ft)) return;
+    FcFontSet *app_fonts = ns_font_application_set();
+    if (!app_fonts) return;
+    if (!g_memory_sfnts)
+        g_memory_sfnts = g_ptr_array_new_with_free_func(
+            (GDestroyNotify)g_bytes_unref);
+    g_ptr_array_add(g_memory_sfnts, g_bytes_ref(sfnt));
+    gsize len = 0;
+    const guint8 *bytes = g_bytes_get_data(sfnt, &len);
+    char *digest = g_compute_checksum_for_data(G_CHECKSUM_SHA256, bytes, len);
+    char *key = g_strconcat(NS_PANGO_FC_MEMORY_FONT_PREFIX, digest, NULL);
+    g_free(digest);
+    ns_pango_fc_font_map_add_memory_font(key, sfnt);
+    int first_added = app_fonts->nfont;
+    FT_Long faces = ns_font_memory_face_count(sfnt);
+    for (FT_Long i = 0; i < faces; i++)
+        ns_font_add_memory_face(app_fonts, sfnt, key, i);
+    g_free(key);
+    ns_font_describe_added(app_fonts, first_added, face);
+    ns_font_map_add(app_fonts, first_added);
+}
+#else
 static void
 ns_font_install_file(const char *path, const ns_font_entry *face)
 {
@@ -823,6 +912,21 @@ ns_font_install_file(const char *path, const ns_font_entry *face)
     if (app_fonts) ns_font_describe_added(app_fonts, first_added, face);
     ns_font_map_add(app_fonts, first_added);
 }
+
+static void
+ns_font_install_sfnt(GBytes *sfnt, const char *ext, const ns_font_entry *face)
+{
+    char *path = ns_font_cache_path_for(face->family, face->url, ext);
+    gsize len = 0;
+    const char *data = g_bytes_get_data(sfnt, &len);
+    if (path &&
+        g_file_set_contents_full(path, data, (gssize)len,
+                                 G_FILE_SET_CONTENTS_CONSISTENT |
+                                 G_FILE_SET_CONTENTS_ONLY_EXISTING, 0600, NULL))
+        ns_font_install_file(path, face);
+    g_free(path);
+}
+#endif
 #endif
 
 static guint8 *
@@ -868,12 +972,13 @@ ns_font_upright_face_loading(const ns_font_entry *face)
 }
 
 static void
-ns_font_activate(ns_font_entry *e, const char *path)
+ns_font_activate(ns_font_entry *e, GBytes *sfnt, const char *ext)
 {
 #ifdef NS_HAVE_FONTCONFIG
-    ns_font_install_file(path, e);
+    ns_font_install_sfnt(sfnt, ext, e);
 #else
-    (void)path;
+    (void)sfnt;
+    (void)ext;
 #endif
     e->loaded = TRUE;
     g_font_generation++;
@@ -889,11 +994,10 @@ ns_font_activate_deferred(void)
     g_hash_table_iter_init(&it, g_entries);
     while (g_hash_table_iter_next(&it, &k, &v)) {
         ns_font_entry *e = v;
-        if (!e->deferred_path || ns_font_upright_face_loading(e)) continue;
-        char *path = e->deferred_path;
-        e->deferred_path = NULL;
-        ns_font_activate(e, path);
-        g_free(path);
+        if (!e->deferred_sfnt || ns_font_upright_face_loading(e)) continue;
+        GBytes *sfnt = g_steal_pointer(&e->deferred_sfnt);
+        ns_font_activate(e, sfnt, e->deferred_ext);
+        g_bytes_unref(sfnt);
     }
 }
 
@@ -903,28 +1007,17 @@ ns_font_store_entry(ns_font_entry *e, const guint8 *data, gsize len)
     gsize sfnt_len = 0;
     const char *forced_ext = NULL;
     guint8 *converted = ns_font_to_sfnt(data, len, &sfnt_len, &forced_ext);
-    if (converted) {
-        data = converted;
-        len = sfnt_len;
+    GBytes *sfnt = converted ? g_bytes_new_take(converted, sfnt_len)
+                             : g_bytes_new(data, len);
+    g_clear_pointer(&e->deferred_sfnt, g_bytes_unref);
+    if (ns_font_upright_face_loading(e)) {
+        e->deferred_sfnt = sfnt;
+        e->deferred_ext = forced_ext;
+        return TRUE;
     }
-    char *path = ns_font_cache_path_for(e->family, e->url, forced_ext);
-    GError *werr = NULL;
-    gboolean stored = path &&
-        g_file_set_contents_full(path, (const char *)data, (gssize)len,
-                                 G_FILE_SET_CONTENTS_CONSISTENT |
-                                 G_FILE_SET_CONTENTS_ONLY_EXISTING, 0600, &werr);
-    if (stored) {
-        g_free(e->deferred_path);
-        e->deferred_path = NULL;
-        if (ns_font_upright_face_loading(e))
-            e->deferred_path = g_strdup(path);
-        else
-            ns_font_activate(e, path);
-    }
-    g_clear_error(&werr);
-    g_free(path);
-    g_free(converted);
-    return stored;
+    ns_font_activate(e, sfnt, forced_ext);
+    g_bytes_unref(sfnt);
+    return TRUE;
 }
 
 gboolean
@@ -1012,7 +1105,7 @@ ns_font_request(const char *family, const char *src_url, const char *base_url,
     char *key = ns_font_entry_key(family, abs, descriptors);
     ns_font_entry *existing = g_hash_table_lookup(g_entries, key);
     if (existing) {
-        if (existing->loaded || existing->inflight || existing->deferred_path) {
+        if (existing->loaded || existing->inflight || existing->deferred_sfnt) {
             g_free(key);
             g_free(abs);
             return;
