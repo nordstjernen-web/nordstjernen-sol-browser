@@ -7,8 +7,10 @@ Changelog:
   `~/.cache/nordstjernen/webfonts/`. One Nordstjernen process exiting
   emptied that shared folder and broke the web fonts of every other open
   window (#1496). Private windows no longer write fonts to disk, and
-  installing a font is about 2.5 times faster. Builds without
-  web-text-lib keep the file path.
+  installing a font is about 2.5 times faster. A font file that several
+  `@font-face` rules share, such as one variable font declared for each
+  weight, is decoded and scanned once instead of once per rule. Builds
+  without web-text-lib keep the file path.
 * Media: media events now let a page manage an `<audio>` element it
   never inserts into the document, as web music players do with Media
   Source streams. `play()`, `pause()` and seeking take effect on such an
