@@ -3,6 +3,10 @@ Changelog:
 
 1.0.56-dev:
 ======
+* Navigating no longer flashes a white page. The tab keeps showing the
+  previous page until the new one paints its first frame, or for at most
+  one second, instead of clearing to white the moment the load starts.
+  Reloading a coloured page used to show white for 70-130 ms.
 * CI: the Android and Java workflows build with Gradle 9.9.3, the version
   the Gradle wrapper already names, instead of 9.8.2.
 * `about:mozilla` shows quotes from Frank Herbert's *Dune* in white on the

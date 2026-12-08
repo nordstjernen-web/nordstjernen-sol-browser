@@ -77,6 +77,8 @@ typedef enum {
     REQ_TICK, REQ_PRINT, REQ_AUDIO_EVENT, REQ_DOWNLOAD, REQ_POPUP, REQ_WEBAUTHN,
     REQ_SESSION_PULL, REQ_CLEAR_CACHE, REQ_DROP_PARKED, REQ_QUIT
 } ReqType;
+
+#define NS_PROC_PAINT_HOLD_MS 1000
 typedef enum { ACT_HOVER, ACT_NAVIGATE, ACT_CONTEXT } LinkAct;
 
 enum {
@@ -350,6 +352,9 @@ struct NsProcView {
     gint64      session_tab_id;
     gboolean    pending_record;
 
+    GskRenderNode *held_paint;
+    guint       held_paint_timeout;
+
     char       *deferred_url;
     gboolean    deferred_record;
     gboolean    deferred_history;
@@ -535,6 +540,7 @@ hourglass_texture(double scale)
 }
 
 static double device_scale(NsProcView *v);
+static void pv_release_held_paint(NsProcView *v);
 
 static double
 texture_cursor_scale(NsProcView *v)
@@ -668,6 +674,9 @@ pv_free(NsProcView *v)
         g_async_queue_unref(v->queue);
     }
     g_clear_object(&v->frame);
+    if (v->held_paint_timeout)
+        g_source_remove(v->held_paint_timeout);
+    g_clear_pointer(&v->held_paint, gsk_render_node_unref);
     ns_page_layers_free(v->layers);
     if (v->favicon)
         g_object_unref(v->favicon);
@@ -2325,6 +2334,7 @@ pv_tiles_apply(NsProcView *v, Res *res)
         v->tiles_mode = TRUE;
         g_clear_object(&v->frame);
     }
+    pv_release_held_paint(v);
     v->render_restarts = 0;
     clear_busy_cursor(v);
     double vh = viewport_h(v) / cur_scale(v);
@@ -3494,6 +3504,53 @@ pv_url_gets_capture(NsProcView *v, const char *url)
 #endif
 }
 
+static void ns_proc_view_area_snapshot(GtkWidget *widget,
+                                       GtkSnapshot *snapshot);
+
+static void
+pv_release_held_paint(NsProcView *v)
+{
+    if (v->held_paint_timeout) {
+        g_source_remove(v->held_paint_timeout);
+        v->held_paint_timeout = 0;
+    }
+    if (!v->held_paint)
+        return;
+    g_clear_pointer(&v->held_paint, gsk_render_node_unref);
+    if (v->area)
+        gtk_widget_queue_draw(v->area);
+}
+
+static gboolean
+pv_held_paint_expired(gpointer data)
+{
+    NsProcView *v = data;
+    v->held_paint_timeout = 0;
+    pv_release_held_paint(v);
+    return G_SOURCE_REMOVE;
+}
+
+static void
+pv_hold_paint(NsProcView *v)
+{
+    if (!v->area || (!v->frame && !v->tiles_mode && !v->held_paint))
+        return;
+    if (gtk_widget_get_width(v->area) <= 1 ||
+        gtk_widget_get_height(v->area) <= 1)
+        return;
+    GtkSnapshot *snap = gtk_snapshot_new();
+    ns_proc_view_area_snapshot(v->area, snap);
+    GskRenderNode *node = gtk_snapshot_free_to_node(snap);
+    if (!node)
+        return;
+    if (v->held_paint_timeout)
+        g_source_remove(v->held_paint_timeout);
+    g_clear_pointer(&v->held_paint, gsk_render_node_unref);
+    v->held_paint = node;
+    v->held_paint_timeout = g_timeout_add(NS_PROC_PAINT_HOLD_MS,
+                                          pv_held_paint_expired, v);
+}
+
 static void
 do_load_full(NsProcView *v, const char *url, gboolean record,
              gboolean history, gboolean user_activated, gboolean reload)
@@ -3541,6 +3598,7 @@ do_load_full(NsProcView *v, const char *url, gboolean record,
     v->caret_blinking = FALSE;
     stop_wheel_animation(v);
     disarm_anim(v);
+    pv_hold_paint(v);
     g_clear_object(&v->frame);
     ns_page_layers_reset(v->layers);
     v->tiles_mode = FALSE;
@@ -4499,6 +4557,7 @@ on_result(gpointer data)
             g_clear_object(&v->frame);
             v->frame = g_steal_pointer(&res->texture);
             v->frame_scale = res->texture_scale;
+            pv_release_held_paint(v);
             v->render_restarts = 0;
             gtk_widget_queue_draw(v->area);
             clear_busy_cursor(v);
@@ -4870,6 +4929,12 @@ ns_proc_view_area_snapshot(GtkWidget *widget, GtkSnapshot *snapshot)
     double fs = v->frame_scale > 0 ? v->frame_scale : 1.0;
     graphene_rect_t area = GRAPHENE_RECT_INIT(
         0, 0, gtk_widget_get_width(widget), gtk_widget_get_height(widget));
+    if (!v->frame && v->held_paint) {
+        gtk_snapshot_push_clip(snapshot, &area);
+        gtk_snapshot_append_node(snapshot, v->held_paint);
+        gtk_snapshot_pop(snapshot);
+        return;
+    }
     if (!pv_frame_covers(v, fs, &area)) {
         GdkRGBA white = { 1.0f, 1.0f, 1.0f, 1.0f };
         gtk_snapshot_append_color(snapshot, &white, &area);
