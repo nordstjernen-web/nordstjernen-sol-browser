@@ -4393,6 +4393,49 @@ ns_pango_fc_family_init (NsPangoFcFamily *fcfamily)
  *
  * Since: 1.44
  */
+static GMutex      memory_fonts_lock;
+static GHashTable *memory_fonts;
+
+void
+ns_pango_fc_font_map_add_memory_font (const char *key,
+                                      GBytes     *data)
+{
+  g_return_if_fail (key != NULL && data != NULL);
+
+  g_mutex_lock (&memory_fonts_lock);
+  if (!memory_fonts)
+    memory_fonts = g_hash_table_new_full (g_str_hash, g_str_equal,
+                                          g_free, (GDestroyNotify) g_bytes_unref);
+  g_hash_table_replace (memory_fonts, g_strdup (key), g_bytes_ref (data));
+  g_mutex_unlock (&memory_fonts_lock);
+}
+
+static hb_blob_t *
+memory_font_blob (const char *filename)
+{
+  const char *key = filename ? strstr (filename, NS_PANGO_FC_MEMORY_FONT_PREFIX) : NULL;
+  GBytes *data = NULL;
+  gsize len;
+  const char *bytes;
+
+  if (!key)
+    return NULL;
+
+  g_mutex_lock (&memory_fonts_lock);
+  if (memory_fonts)
+    data = g_hash_table_lookup (memory_fonts, key);
+  if (data)
+    g_bytes_ref (data);
+  g_mutex_unlock (&memory_fonts_lock);
+
+  if (!data)
+    return NULL;
+
+  bytes = g_bytes_get_data (data, &len);
+  return hb_blob_create (bytes, (unsigned int) len, HB_MEMORY_MODE_READONLY,
+                         data, (hb_destroy_func_t) g_bytes_unref);
+}
+
 hb_face_t *
 ns_pango_fc_font_map_get_hb_face (NsPangoFcFontMap *fcfontmap,
                                NsPangoFcFont    *fcfont)
@@ -4405,7 +4448,9 @@ ns_pango_fc_font_map_get_hb_face (NsPangoFcFontMap *fcfontmap,
     {
       hb_blob_t *blob;
 
-      blob = hb_blob_create_from_file (data->filename);
+      blob = memory_font_blob (data->filename);
+      if (!blob)
+        blob = hb_blob_create_from_file (data->filename);
       data->hb_face = hb_face_create (blob, data->id);
       hb_blob_destroy (blob);
     }
