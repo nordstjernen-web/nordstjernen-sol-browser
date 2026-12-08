@@ -943,6 +943,26 @@ settle_tick_cb(gpointer user_data)
     return G_SOURCE_CONTINUE;
 }
 
+#define NS_SETTLE_DRAIN_MAX 64
+
+static gboolean
+browser_settle_drained_quiet(ns_browser *b, gint64 deadline_us)
+{
+    for (int i = 0; i < NS_SETTLE_DRAIN_MAX && g_main_context_pending(NULL); i++)
+        g_main_context_iteration(NULL, FALSE);
+    if (b->js && ns_js_consume_mutated(b->js))
+        b->dirty = TRUE;
+    if (b->js && (ns_js_needs_frame_tick(b->js) || ns_js_page_busy(b->js) ||
+                  ns_js_transform_patched(b->js)))
+        return FALSE;
+    if (b->anim && (ns_anim_has_active(b->anim) || ns_anim_needs_frames(b->anim) ||
+                    ns_anim_scroll_has_sources(b->anim)))
+        return FALSE;
+    if (b->smil && ns_smil_has_active(b->smil))
+        return FALSE;
+    return browser_settle_quiet(b, deadline_us);
+}
+
 static void
 browser_settle(ns_browser *b, int settle_ms)
 {
@@ -953,6 +973,7 @@ browser_settle(ns_browser *b, int settle_ms)
     }
     gint64 deadline_us = g_get_monotonic_time() + (gint64)settle_ms * 1000;
     if (browser_settle_quiet(b, deadline_us)) return;
+    if (browser_settle_drained_quiet(b, deadline_us)) return;
     GMainLoop *loop = g_main_loop_new(NULL, FALSE);
     settle_ctx ctx = {
         .b = b,
