@@ -5,8 +5,12 @@ Changelog:
 ======
 * CI: the Android and Java workflows build with Gradle 9.9.3, the version
   the Gradle wrapper already names, instead of 9.8.2.
-* `about:mozilla` shows a quote from Frank Herbert's *Dune*, the opening
-  of the Litany Against Fear, in white on the same dark red background.
+* `about:mozilla` shows quotes from Frank Herbert's *Dune* in white on the
+  same dark red background: the opening of the Litany Against Fear, the
+  Orange Catholic Bible's "Thou shalt not make a machine in the likeness
+  of a human mind", and "The mystery of life isn't a problem to solve,
+  but a reality to experience". It opens on one at random, fades to the
+  next every ten seconds, and moves on when clicked.
 * `window.performance` is a getter on the window, as Web IDL defines it,
   instead of a plain data property, and remains replaceable by
   assignment. It works on an iframe's window from the parent too.
