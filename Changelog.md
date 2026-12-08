@@ -3,6 +3,9 @@ Changelog:
 
 1.0.56-dev:
 ======
+* docs/wpt-full-report-2026-12-08.md: the first full web-platform-tests
+  run through WPT's own runner, with reftests, crashtests and WebDriver
+  tests: 49.4 % over 73,879 tests.
 * Linux: the renderer sandbox also lets fonts installed in the legacy
   `~/.fonts` directory load, which fontconfig still reads by default.
 * A nightly CI workflow runs the whole web-platform-tests suite through
