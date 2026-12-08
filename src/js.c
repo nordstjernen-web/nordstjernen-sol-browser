@@ -298,6 +298,8 @@ static JSValue ns_document_elements_from_point(JSContext *ctx,
                                                int argc, JSValueConst *argv);
 static JSValue ns_make_performance_object(JSContext *ctx, ns_js *js,
                                           gboolean include_memory);
+static void ns_install_window_performance(JSContext *ctx, JSValueConst global,
+                                          JSValue performance);
 static void ns_js_emit_audio(ns_js *js, const char *fmt, ...) G_GNUC_PRINTF(2, 3);
 static ns_worker_host *ns_sw_controller_for(ns_js *js, const char *client_url,
                                             const char *abs_url);
@@ -59752,9 +59754,9 @@ ns_iframe_make_realm_context(ns_js *js, ns_node *iframe,
         gboolean include_memory = JS_IsObject(parent_performance) &&
             ns_obj_has_defined_own_prop(fctx, parent_performance, "memory");
         JS_FreeValue(fctx, parent_performance);
-        JS_SetPropertyStr(fctx, fg, "performance",
-                          ns_make_performance_object(fctx, js,
-                                                     include_memory));
+        ns_install_window_performance(fctx, fg,
+                                      ns_make_performance_object(fctx, js,
+                                                                 include_memory));
     }
     JS_FreeValue(fctx, parent_global);
     if (native_scope.active) ns_js_realm_scope_leave(js, &native_scope);
@@ -65576,6 +65578,8 @@ ns_window_performance_toJSON(JSContext *ctx, JSValueConst this_val,
                             int argc, JSValueConst *argv)
 {
     (void)argc; (void)argv;
+    if (!ns_perf_is_performance_object(this_val))
+        return JS_ThrowTypeError(ctx, "Illegal invocation");
     JSValue out = JS_NewObject(ctx);
     JS_SetPropertyStr(ctx, out, "timeOrigin",
                       JS_GetPropertyStr(ctx, this_val, "timeOrigin"));
@@ -65654,6 +65658,72 @@ ns_install_performance_prototype(JSContext *ctx, JSValueConst global)
     }
     ns_set_tostring_tag(ctx, proto, "Performance");
     JS_FreeValue(ctx, proto);
+    JSValue ctor = JS_GetPropertyStr(ctx, global, "Performance");
+    JSAtom proto_atom = JS_NewAtom(ctx, "prototype");
+    if (JS_IsObject(ctor))
+        JS_DefineProperty(ctx, ctor, proto_atom, JS_UNDEFINED, JS_UNDEFINED,
+                          JS_UNDEFINED, JS_PROP_HAS_WRITABLE);
+    JS_FreeAtom(ctx, proto_atom);
+    JS_FreeValue(ctx, ctor);
+}
+
+static gboolean
+ns_this_is_window(JSValueConst this_val, JSValueConst window)
+{
+    return JS_IsUndefined(this_val) || JS_IsNull(this_val) ||
+        (JS_IsObject(this_val) &&
+         JS_VALUE_GET_PTR(this_val) == JS_VALUE_GET_PTR(window));
+}
+
+static JSValue
+ns_window_performance_get(JSContext *ctx, JSValueConst this_val,
+                          int argc, JSValueConst *argv, int magic,
+                          JSValueConst *data)
+{
+    (void)argc; (void)argv; (void)magic;
+    if (!ns_this_is_window(this_val, data[0]))
+        return JS_ThrowTypeError(ctx, "Illegal invocation");
+    return JS_DupValue(ctx, data[1]);
+}
+
+static JSValue
+ns_window_performance_set(JSContext *ctx, JSValueConst this_val,
+                          int argc, JSValueConst *argv, int magic,
+                          JSValueConst *data)
+{
+    (void)magic;
+    if (!ns_this_is_window(this_val, data[0]))
+        return JS_ThrowTypeError(ctx, "Illegal invocation");
+    JS_DefinePropertyValueStr(ctx, data[0], "performance",
+                              JS_DupValue(ctx, argc > 0 ? argv[0] : JS_UNDEFINED),
+                              JS_PROP_C_W_E);
+    return JS_UNDEFINED;
+}
+
+static JSValue
+ns_named_accessor(JSContext *ctx, JSCFunctionData *fn, int length,
+                  const char *name, JSValueConst *data)
+{
+    JSValue f = JS_NewCFunctionData(ctx, fn, length, 0, 2, data);
+    JS_DefinePropertyValueStr(ctx, f, "name", JS_NewString(ctx, name),
+                              JS_PROP_CONFIGURABLE);
+    return f;
+}
+
+static void
+ns_install_window_performance(JSContext *ctx, JSValueConst global,
+                              JSValue performance)
+{
+    JSValueConst data[2] = { global, performance };
+    JSAtom atom = JS_NewAtom(ctx, "performance");
+    JS_DefinePropertyGetSet(ctx, global, atom,
+        ns_named_accessor(ctx, ns_window_performance_get, 0,
+                          "get performance", data),
+        ns_named_accessor(ctx, ns_window_performance_set, 1,
+                          "set performance", data),
+        JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    JS_FreeAtom(ctx, atom);
+    JS_FreeValue(ctx, performance);
 }
 
 static JSValue
@@ -67448,9 +67518,9 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
         ns_bind_ctor_int_constants(ctx, global, "PerformanceNavigation",
                                    constants, G_N_ELEMENTS(constants));
     }
-    JS_SetPropertyStr(ctx, global, "performance",
-                      ns_make_performance_object(ctx, js,
-                                                 nav_chrome_compat));
+    ns_install_window_performance(ctx, global,
+                                  ns_make_performance_object(ctx, js,
+                                                             nav_chrome_compat));
 
     ns_bind_ctor(ctx, global, "MutationObserver",     ns_window_observer_ctor,       1);
     ns_bind_ctor(ctx, global, "IntersectionObserver", ns_intersection_observer_ctor, 1);

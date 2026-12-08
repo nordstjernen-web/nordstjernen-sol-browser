@@ -162,6 +162,12 @@ ns_perf_data_of(JSValueConst this_val)
         ? JS_GetOpaque(this_val, ns_performance_class_id) : NULL;
 }
 
+gboolean
+ns_perf_is_performance_object(JSValueConst v)
+{
+    return ns_perf_data_of(v) != NULL;
+}
+
 static gconstpointer
 ns_perf_this_realm(const ns_js *js, JSValueConst this_val)
 {
