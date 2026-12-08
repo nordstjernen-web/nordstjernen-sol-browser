@@ -3,6 +3,12 @@ Changelog:
 
 1.0.56-dev:
 ======
+* `window.performance` is a getter on the window, as Web IDL defines it,
+  instead of a plain data property, and remains replaceable by
+  assignment. It works on an iframe's window from the parent too.
+  `Performance.prototype` is no longer writable, and
+  `performance.toJSON()` throws a TypeError when called on another
+  object. `hr-time/idlharness.any.html` goes from 27 to 30 of 31.
 * Highlight API: the internal `__ns_set_highlights` hook is removed from
   the page's global object once the polyfill has taken it, as the view
   transition and compression hooks already were.
