@@ -29967,11 +29967,11 @@ static char *
 ns_popup_transfer_ports(ns_js *js, JSContext *ctx, const char *token,
                         int argc, JSValueConst *argv)
 {
-    if (argc < 3) return NULL;
+    if (argc < 2) return NULL;
     JSValue transfer = JS_UNDEFINED;
-    if (JS_IsArray(argv[2]))
+    if (argc >= 3 && JS_IsArray(argv[2]))
         transfer = JS_DupValue(ctx, argv[2]);
-    else if (argc >= 2 && JS_IsObject(argv[1]) && !JS_IsString(argv[1]))
+    else if (JS_IsObject(argv[1]) && !JS_IsString(argv[1]))
         transfer = JS_GetPropertyStr(ctx, argv[1], "transfer");
     if (!JS_IsArray(transfer)) {
         JS_FreeValue(ctx, transfer);
