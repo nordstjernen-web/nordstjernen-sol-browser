@@ -30,6 +30,9 @@ typedef gboolean (*ns_js_media_seek_cb)(const void *node, double seconds,
                                         gpointer user_data);
 typedef void (*ns_js_media_play_cb)(const void *node, gboolean play,
                                     gpointer user_data);
+typedef void (*ns_js_media_source_cb)(const void *node, const char *url,
+                                      gpointer user_data);
+typedef void (*ns_js_media_forget_cb)(const void *node, gpointer user_data);
 typedef void (*ns_js_media_muted_cb)(const void *node, gboolean muted,
                                      gpointer user_data);
 typedef struct ns_texture *(*ns_js_media_frame_cb)(const void *node,
@@ -107,6 +110,10 @@ void   ns_js_set_media_seek_cb(ns_js *js, ns_js_media_seek_cb cb,
                                gpointer user_data);
 void   ns_js_set_media_play_cb(ns_js *js, ns_js_media_play_cb cb,
                                gpointer user_data);
+void   ns_js_set_media_source_cb(ns_js *js, ns_js_media_source_cb cb,
+                                 gpointer user_data);
+void   ns_js_set_media_forget_cb(ns_js *js, ns_js_media_forget_cb cb,
+                                 gpointer user_data);
 void   ns_js_set_media_muted_cb(ns_js *js, ns_js_media_muted_cb cb,
                                 gpointer user_data);
 void   ns_js_set_media_frame_cb(ns_js *js, ns_js_media_frame_cb cb,

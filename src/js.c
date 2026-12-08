@@ -5807,6 +5807,8 @@ ns_invalidate_wrapper(ns_node *n)
         g_hash_table_remove(js->orphan_nodes, n);
     if (js && js->js_image_loads)
         g_hash_table_remove(js->js_image_loads, n);
+    if (js && js->media_forget_cb && ns_node_is_media_element(n))
+        js->media_forget_cb(n, js->media_forget_user_data);
     ns_canvas_state_forget_node(js, n);
     if (js && js->anim) ns_anim_forget_node(js->anim, n);
     if (js && js->focus_nav_start == n) js->focus_nav_start = NULL;
@@ -56838,6 +56840,9 @@ ns_media_run_load_algorithm(JSContext *ctx, JSValueConst this_val, ns_node *el)
     JS_SetPropertyStr(ctx, this_val, "_nd_playing", JS_FALSE);
     JS_SetPropertyStr(ctx, this_val, "_nd_played_end", JS_NewFloat64(ctx, 0.0));
     JS_SetPropertyStr(ctx, this_val, "_nd_seeking", JS_FALSE);
+    JS_SetPropertyStr(ctx, this_val, "_nd_seek_gen",
+                      JS_NewInt32(ctx, ns_media_int_prop(ctx, this_val,
+                                                         "_nd_seek_gen") + 1));
     JS_SetPropertyStr(ctx, this_val, "_nd_error", JS_UNDEFINED);
     JS_SetPropertyStr(ctx, this_val, "_nd_readyState", JS_NewInt32(ctx, 0));
     JS_SetPropertyStr(ctx, this_val, "_nd_networkState", JS_NewInt32(ctx, 2));
@@ -56858,6 +56863,8 @@ ns_media_run_load_algorithm(JSContext *ctx, JSValueConst this_val, ns_node *el)
         ns_js_dispatch_event(js, el, "emptied", NULL);
     ns_js_dispatch_event(js, el, "loadstart", NULL);
     char *url = ns_media_resolve_src(ctx, el);
+    if (js->media_source_cb)
+        js->media_source_cb(el, url, js->media_source_user_data);
     if (ns_media_plays_in_helper(js, el, url)) {
         char *token = ns_media_existing_token(ctx, this_val);
         JSValue opened = JS_GetPropertyStr(ctx, this_val, "_nd_audio_url");
@@ -56959,6 +56966,42 @@ ns_media_set_muted(JSContext *ctx, JSValueConst this_val, JSValueConst val)
 }
 
 static JSValue
+ns_media_seek_done_task(JSContext *ctx, JSValueConst this_val, int argc,
+                        JSValueConst *argv, int magic, JSValueConst *data)
+{
+    (void)this_val; (void)argc; (void)argv; (void)magic;
+    ns_js *js = js_from_ctx(ctx);
+    ns_node *el = ns_unwrap_element_mut(data[0]);
+    int32_t gen = 0;
+    JS_ToInt32(ctx, &gen, data[1]);
+    if (!js || !el || js->halted || js->in_pump ||
+        ns_media_int_prop(ctx, data[0], "_nd_seek_gen") != gen)
+        return JS_UNDEFINED;
+    JS_SetPropertyStr(ctx, data[0], "_nd_seeking", JS_FALSE);
+    ns_js_dispatch_event(js, el, "timeupdate", NULL);
+    ns_js_dispatch_event(js, el, "seeked", NULL);
+    return JS_UNDEFINED;
+}
+
+static void
+ns_media_queue_seek(ns_js *js, JSValueConst media, ns_node *el)
+{
+    JSContext *ctx = js->ctx;
+    int32_t gen = ns_media_int_prop(ctx, media, "_nd_seek_gen") + 1;
+    JS_SetPropertyStr(ctx, media, "_nd_seek_gen", JS_NewInt32(ctx, gen));
+    JS_SetPropertyStr(ctx, media, "_nd_seeking", JS_TRUE);
+    ns_queue_event_task(js, el, "seeking");
+    JSValue data[2] = { JS_DupValue(ctx, media), JS_NewInt32(ctx, gen) };
+    JSValue fn = JS_NewCFunctionData(ctx, ns_media_seek_done_task, 0, 0, 2,
+                                     data);
+    JS_FreeValue(ctx, data[0]);
+    JSValueConst args[2] = { fn, JS_NewInt32(ctx, 0) };
+    JSValue id = ns_js_setTimeout(ctx, JS_UNDEFINED, 2, args, 0);
+    JS_FreeValue(ctx, fn);
+    JS_FreeValue(ctx, id);
+}
+
+static JSValue
 ns_media_set_current_time(JSContext *ctx, JSValueConst this_val,
                           JSValueConst val)
 {
@@ -56983,11 +57026,7 @@ ns_media_set_current_time(JSContext *ctx, JSValueConst this_val,
     JS_SetPropertyStr(ctx, this_val, "_nd_pos", JS_NewFloat64(ctx, t));
     if (handled) {
         JS_SetPropertyStr(ctx, this_val, "_nd_ended", JS_FALSE);
-        JS_SetPropertyStr(ctx, this_val, "_nd_seeking", JS_TRUE);
-        ns_js_dispatch_event(js, el, "seeking", NULL);
-        ns_js_dispatch_event(js, el, "timeupdate", NULL);
-        JS_SetPropertyStr(ctx, this_val, "_nd_seeking", JS_FALSE);
-        ns_js_dispatch_event(js, el, "seeked", NULL);
+        ns_media_queue_seek(js, this_val, el);
     }
     return JS_UNDEFINED;
 }
@@ -79767,6 +79806,24 @@ ns_js_set_media_play_cb(ns_js *js, ns_js_media_play_cb cb, gpointer user_data)
     if (!js) return;
     js->media_play_cb = cb;
     js->media_play_user_data = user_data;
+}
+
+void
+ns_js_set_media_source_cb(ns_js *js, ns_js_media_source_cb cb,
+                          gpointer user_data)
+{
+    if (!js) return;
+    js->media_source_cb = cb;
+    js->media_source_user_data = user_data;
+}
+
+void
+ns_js_set_media_forget_cb(ns_js *js, ns_js_media_forget_cb cb,
+                          gpointer user_data)
+{
+    if (!js) return;
+    js->media_forget_cb = cb;
+    js->media_forget_user_data = user_data;
 }
 
 void

@@ -3,6 +3,14 @@ Changelog:
 
 1.0.56-dev:
 ======
+* Media: media events now let a page manage an `<audio>` element it
+  never inserts into the document, as web music players do with Media
+  Source streams. `play()`, `pause()` and seeking take effect on such an
+  element, `currentTime` and `timeupdate` follow the audio as it plays,
+  `seeking` and `seeked` fire after the seek as the HTML standard
+  specifies rather than inside the `currentTime` assignment, and `ended`
+  fires when the stream has played out, so players move on to the next
+  track.
 * An image blocked by Content-Security-Policy fires its `error` event and
   the page finishes loading, where it hung before: the image's load/error
   callback ran as an idle source, which the document's load check starved

@@ -554,8 +554,12 @@ static void on_msaudio_fetched(GObject *src, GAsyncResult *result,
                                gpointer user_data);
 static void ns_video_build_player(ns_pending *pending, ns_response *resp);
 static void ns_video_show_frame_at(ns_video *v, double t);
+static void ns_video_emit_js(ns_video_cache *cache, ns_video *v,
+                             const char *kind, double value);
 static void ns_video_mse_seek(ns_video_cache *cache, ns_video *v,
                               double from, double t);
+static void ns_video_audio_sync_complete(ns_video_cache *cache, ns_video *v,
+                                         gboolean resend);
 
 static void
 ns_video_free(gpointer p)
@@ -644,6 +648,14 @@ ns_video_emit_audio(ns_video_cache *cache, const char *fmt, ...)
     g_free(cmd);
 }
 
+static void
+ns_video_emit_seek(ns_video_cache *cache, ns_video *v, double seconds)
+{
+    if (!cache || !cache->audio_cb || !v || !v->token) return;
+    ns_video_emit_audio(cache, "seek %s %.3f %u", v->token, seconds,
+                        ++v->audio_seek_serial);
+}
+
 static gboolean
 ns_video_url_audio_safe(const char *url)
 {
@@ -679,6 +691,7 @@ ns_video_audio_start(ns_video_cache *cache, ns_video *v)
         v->token = g_strdup_printf("nv%u", ++cache->next_token);
     if (!v->audio_opened) {
         ns_video_emit_audio(cache, "open %s %s", v->token, src);
+        v->audio_seek_serial = 0;
         if (v->audio_timeline_start > 0.0)
             ns_video_emit_audio(cache, "offset %s %.3f", v->token,
                                 v->audio_timeline_start);
@@ -687,6 +700,8 @@ ns_video_audio_start(ns_video_cache *cache, ns_video *v)
         if (v->volume >= 0.0 && v->volume < 1.0)
             ns_video_emit_audio(cache, "volume %s %.3f", v->token, v->volume);
         v->audio_opened = TRUE;
+        v->audio_complete = TRUE;
+        ns_video_audio_sync_complete(cache, v, FALSE);
     }
     ns_video_emit_audio(cache, "play %s", v->token);
 }
@@ -723,7 +738,7 @@ ns_video_audio_release(ns_video_cache *cache, ns_video *v, gint64 now_us)
     if (!v->audio_held) return;
     v->audio_held = FALSE;
     if (!cache || !cache->audio_cb || !v->audio_opened) return;
-    ns_video_emit_audio(cache, "seek %s %.3f", v->token, v->cur_time);
+    ns_video_emit_seek(cache, v, v->cur_time);
     if (v->playing && !v->muted)
         ns_video_emit_audio(cache, "resume %s", v->token);
     v->audio_resync_us = now_us;
@@ -752,8 +767,55 @@ ns_video_correct_audio_drift(ns_video_cache *cache, ns_video *v,
         return;
     double video_pos = (double)(now_us - v->base_us) / 1e6;
     if (fabs(audio_pos - video_pos) < NS_VIDEO_AUDIO_DRIFT_S) return;
-    ns_video_emit_audio(cache, "seek %s %.3f", v->token, video_pos);
+    ns_video_emit_seek(cache, v, video_pos);
     v->audio_resync_us = now_us;
+}
+
+static void
+ns_video_follow_audio_clock(ns_video_cache *cache, ns_video *v,
+                            double audio_pos, gint64 now_us)
+{
+    if (!v->playing || !v->audio_opened || v->audio_held) return;
+    v->cur_time = audio_pos;
+    v->prev_tick_time = audio_pos;
+    v->last_emit_time = audio_pos;
+    v->base_us = now_us - (gint64)(audio_pos * 1e6);
+    ns_video_emit_js(cache, v, "pos", audio_pos);
+}
+
+static void
+ns_video_audio_sync_complete(ns_video_cache *cache, ns_video *v,
+                             gboolean resend)
+{
+    if (!cache || !cache->audio_cb || !v || !v->token || !v->audio_opened ||
+        v->player || !v->mse_id)
+        return;
+    ns_mse_stream *s = g_hash_table_lookup(cache->mse_streams,
+                                           GUINT_TO_POINTER(v->mse_id));
+    gboolean complete = s && s->eos && !v->pending_audio_file;
+    if (!resend && complete == v->audio_complete) return;
+    v->audio_complete = complete;
+    ns_video_emit_audio(cache, "complete %s %d", v->token, complete ? 1 : 0);
+}
+
+static void
+ns_video_audio_ended(ns_video_cache *cache, ns_video *v)
+{
+    double end = v->cur_time;
+    ns_mse_stream *s = v->mse_id
+        ? g_hash_table_lookup(cache->mse_streams, GUINT_TO_POINTER(v->mse_id))
+        : NULL;
+    if (s) {
+        if (s->audio_end > end) end = s->audio_end;
+    } else if (v->duration > end) {
+        end = v->duration;
+    }
+    v->playing = FALSE;
+    v->ended = TRUE;
+    v->cur_time = end;
+    v->prev_tick_time = end;
+    v->last_emit_time = end;
+    ns_video_emit_js(cache, v, "ended", end);
 }
 
 gboolean
@@ -763,12 +825,22 @@ ns_video_cache_audio_feedback(ns_video_cache *cache, const char *line,
     if (!cache || !line) return FALSE;
     char kind[16], token[16];
     double value = 0.0;
-    int fields = sscanf(line, "%15s %15s %lf", kind, token, &value);
+    guint seek_serial = 0;
+    int fields = sscanf(line, "%15s %15s %lf %u", kind, token, &value,
+                        &seek_serial);
     if (fields < 2) return FALSE;
     ns_video *v = ns_video_cache_by_token(cache, token);
     if (!v) return FALSE;
-    if (fields == 3 && strcmp(kind, "pos") == 0)
-        ns_video_correct_audio_drift(cache, v, value, now_us);
+    if (fields >= 3 && strcmp(kind, "pos") == 0) {
+        if (seek_serial != v->audio_seek_serial) return TRUE;
+        if (v->player)
+            ns_video_correct_audio_drift(cache, v, value, now_us);
+        else
+            ns_video_follow_audio_clock(cache, v, value, now_us);
+    } else if (strcmp(kind, "ended") == 0 && !v->player && !v->loop &&
+               v->playing && v->audio_opened && !v->audio_held) {
+        ns_video_audio_ended(cache, v);
+    }
     return TRUE;
 }
 
@@ -776,7 +848,7 @@ static void
 ns_video_audio_resync(ns_video_cache *cache, ns_video *v)
 {
     if (!cache || !cache->audio_cb || !v || !v->audio_opened) return;
-    ns_video_emit_audio(cache, "seek %s 0", v->token);
+    ns_video_emit_seek(cache, v, 0.0);
 }
 
 void
@@ -859,6 +931,24 @@ ns_video_toggle(ns_video *v, gint64 now_us)
     if (v->playing) ns_video_pause(v, now_us);
     else ns_video_play(v, now_us);
     return TRUE;
+}
+
+#define NS_DETACHED_VIDEO_ELEMENT G_MAXUINT
+
+static gboolean
+ns_video_node_connected(const ns_node *node)
+{
+    const ns_node *root = node ? ns_node_root(node) : NULL;
+    return root && root->kind == NS_NODE_DOCUMENT &&
+           !(root->flags & NS_NODE_FRAGMENT);
+}
+
+static guint
+ns_video_presence_gen(const ns_video_cache *cache, const ns_node *node)
+{
+    if (node && !ns_video_node_connected(node))
+        return NS_DETACHED_VIDEO_ELEMENT;
+    return cache->discover_gen;
 }
 
 static ns_node_media_state *
@@ -1057,6 +1147,15 @@ ns_video_cache_seek_node(ns_video_cache *cache, const void *dom_node,
             v->cur_time = seconds < 0.0 ? 0.0 : seconds;
             v->prev_tick_time = v->cur_time;
             v->last_emit_time = v->cur_time;
+            v->ended = FALSE;
+            if (v->audio_opened) {
+                if (v->playing)
+                    v->base_us = now_us - (gint64)(v->cur_time * 1e6);
+                ns_video_emit_seek(cache, v, v->cur_time);
+                if (v->playing && !v->muted)
+                    ns_video_emit_audio(cache, "resume %s", v->token);
+                ns_video_emit_js(cache, v, "pos", v->cur_time);
+            }
         } else {
             ns_node_media_state *st = ns_video_node_state(cache, dom_node);
             st->has_seek = TRUE;
@@ -1083,7 +1182,7 @@ ns_video_cache_seek_node(ns_video_cache *cache, const void *dom_node,
     else
         ns_video_show_frame_at(v, t);
     if (v->audio_opened)
-        ns_video_emit_audio(cache, "seek %s %.3f", v->token, t);
+        ns_video_emit_seek(cache, v, t);
     ns_video_emit_js(cache, v, "pos", t);
     double pts = 0.0;
     if (ns_video_take_presented(v, &pts))
@@ -1104,7 +1203,12 @@ ns_video_cache_set_node_playing(ns_video_cache *cache, const void *dom_node,
         st->playing = play;
         return TRUE;
     }
-    if (!v->player) { v->playing = play; return TRUE; }
+    if (play && !ns_video_node_connected(dom_node))
+        v->seen_gen = NS_DETACHED_VIDEO_ELEMENT;
+    if (!v->player && !v->audio_opened && !v->audio_file) {
+        v->playing = play;
+        return TRUE;
+    }
     if (play == v->playing) return FALSE;
     gboolean restart = play && v->ended;
     if (play) {
@@ -1120,7 +1224,7 @@ ns_video_cache_set_node_playing(ns_video_cache *cache, const void *dom_node,
         }
         ns_video_audio_start(cache, v);
         if (restart && v->audio_opened)
-            ns_video_emit_audio(cache, "seek %s 0", v->token);
+            ns_video_emit_seek(cache, v, 0.0);
     } else {
         if (v->player) {
             ns_video_pause(v, now_us);
@@ -1152,7 +1256,7 @@ ns_video_cache_set_node_volume(ns_video_cache *cache, const void *dom_node,
     if (volume > 0 && !v->muted && v->playing && !v->audio_opened) {
         ns_video_audio_start(cache, v);
         if (v->audio_opened && v->cur_time > 0)
-            ns_video_emit_audio(cache, "seek %s %.3f", v->token, v->cur_time);
+            ns_video_emit_seek(cache, v, v->cur_time);
     }
     return TRUE;
 }
@@ -1179,7 +1283,7 @@ ns_video_cache_set_node_muted(ns_video_cache *cache, const void *dom_node,
     } else if (v->playing) {
         ns_video_audio_start(cache, v);
         if (v->audio_opened && v->cur_time > 0)
-            ns_video_emit_audio(cache, "seek %s %.3f", v->token, v->cur_time);
+            ns_video_emit_seek(cache, v, v->cur_time);
     }
     return TRUE;
 }
@@ -1192,7 +1296,7 @@ ns_video_cache_toggle(ns_video_cache *cache, ns_video *v, gint64 now_us)
         v->muted = FALSE;
         ns_video_audio_start(cache, v);
         if (v->audio_opened && v->cur_time > 0)
-            ns_video_emit_audio(cache, "seek %s %.3f", v->token, v->cur_time);
+            ns_video_emit_seek(cache, v, v->cur_time);
         ns_video_emit_js(cache, v, "unmuted", v->cur_time);
         return TRUE;
     }
@@ -1216,7 +1320,7 @@ ns_video_cache_toggle(ns_video_cache *cache, ns_video *v, gint64 now_us)
     if (was_playing) ns_video_audio_pause(cache, v);
     else ns_video_audio_start(cache, v);
     if (restart && v->audio_opened)
-        ns_video_emit_audio(cache, "seek %s 0", v->token);
+        ns_video_emit_seek(cache, v, 0.0);
     return TRUE;
 }
 
@@ -1452,8 +1556,7 @@ ns_video_build_player(ns_pending *pending, ns_response *resp)
                        - (gint64)(v->cur_time * 1e6);
         ns_video_audio_start(pending->cache, v);
         if (v->audio_opened && v->cur_time > 0)
-            ns_video_emit_audio(pending->cache, "seek %s %.3f",
-                                v->token, v->cur_time);
+            ns_video_emit_seek(pending->cache, v, v->cur_time);
     } else if (v->autoplay) {
         ns_video_play(v, g_get_monotonic_time());
         ns_video_audio_start(pending->cache, v);
@@ -1540,8 +1643,7 @@ ns_video_materialize_audio(ns_video_cache *cache, ns_video *v,
     } else if (v->playing && !v->muted) {
         ns_video_audio_start(cache, v);
         if (v->audio_opened && v->cur_time > 0)
-            ns_video_emit_audio(cache, "seek %s %.3f",
-                                v->token, v->cur_time);
+            ns_video_emit_seek(cache, v, v->cur_time);
     }
 }
 
@@ -1558,10 +1660,18 @@ ns_video_activate_pending(ns_video_cache *cache, ns_video *v)
         v->audio_timeline_start = v->pending_audio_start;
         v->pending_audio_file = NULL;
         v->pending_audio_file_len = 0;
+        if (!v->token)
+            v->token = g_strdup_printf("nv%u", ++cache->next_token);
         ns_video_emit_audio(cache, "reload %s %s", v->token, v->audio_file);
+        if (!v->audio_opened) v->audio_seek_serial = 0;
+        v->audio_opened = TRUE;
+        v->audio_held = FALSE;
+        if (v->volume >= 0.0 && v->volume < 1.0)
+            ns_video_emit_audio(cache, "volume %s %.3f", v->token, v->volume);
         ns_video_emit_audio(cache, "offset %s %.3f", v->token,
                             v->audio_timeline_start);
-        ns_video_emit_audio(cache, "seek %s %.3f", v->token, v->cur_time);
+        ns_video_emit_seek(cache, v, v->cur_time);
+        ns_video_audio_sync_complete(cache, v, TRUE);
         if (v->playing && !v->muted)
             ns_video_emit_audio(cache, "resume %s", v->token);
         if (old) {
@@ -1791,7 +1901,7 @@ ns_video_mse_sync(ns_video_cache *cache, ns_mse_stream *s, ns_video *v)
         if (s->audio_rebased) {
             s->audio_rebased = FALSE;
             if (v->audio_opened)
-                ns_video_emit_audio(cache, "seek %s 0", v->token);
+                ns_video_emit_seek(cache, v, 0.0);
         }
     }
     if (!has_side_audio && v->player && v->has_audio && !v->audio_file &&
@@ -1799,6 +1909,7 @@ ns_video_mse_sync(ns_video_cache *cache, ns_mse_stream *s, ns_video *v)
         ns_video_materialize_audio(cache, v, s->video_bytes->data,
                                    s->video_bytes->len, s->video_gen,
                                    s->video_gen_start);
+    ns_video_audio_sync_complete(cache, v, FALSE);
 }
 
 static gboolean ns_video_mse_append_unit(ns_video_cache *cache,
@@ -2284,7 +2395,7 @@ ns_video_cache_start(ns_video_cache *cache, const ns_node *dom, ns_box *box,
     v->volume = 1.0;
     v->cur_time = 0.0;
     v->seq = ++cache->next_seq;
-    v->seen_gen = cache->discover_gen;
+    v->seen_gen = ns_video_presence_gen(cache, dom);
     v->mse_id = mse_id;
     if (mse_id && previous && previous->mse_id != mse_id)
         ns_video_inherit_node_playback(v, previous);
@@ -2338,54 +2449,93 @@ ns_video_cache_start(ns_video_cache *cache, const ns_node *dom, ns_box *box,
     }
 }
 
-static void
-ns_video_discover_element(ns_video_cache *cache, const ns_node *node)
+static gboolean
+ns_video_source_plays_inline(const ns_node *node, const char *abs)
 {
-    if (node->kind == NS_NODE_ELEMENT && ns_node_is_tag(node, NS_TAG_VIDEO)) {
-        const char *src = ns_element_get_attr(node, NS_MEDIA_SRC_ATTR);
-        if (!src || !*src) src = ns_media_select_source(node);
-        if (src && *src) {
-            char *abs = g_str_has_prefix(src, "blob:")
-                ? g_strdup(src)
-                : ns_url_resolve(cache->base_url, src);
-            if (abs && url_is_inline_video(abs) &&
-                (g_str_has_prefix(abs, "http://") ||
-                 g_str_has_prefix(abs, "https://") ||
-                 g_str_has_prefix(abs, "file://") ||
-                 g_str_has_prefix(abs, "blob:"))) {
-                char *skey = ns_video_stream_key(abs);
-                ns_video *existing = g_hash_table_lookup(cache->by_url, skey);
-                g_free(skey);
-                if (existing) {
-                    existing->seen_gen = cache->discover_gen;
-                    existing->dom_node = node;
-                    ns_video_apply_node_state(cache, existing, node);
-                    ns_video_discover_track(cache, existing, node);
-                    ns_video_note_stream_version(cache, existing, node, abs);
-                } else if (!g_hash_table_contains(cache->requested, abs)) {
-                    g_hash_table_add(cache->requested, g_strdup(abs));
-                    const char *poster_raw =
-                        ns_element_get_attr(node, "poster");
-                    char *poster = (poster_raw && *poster_raw)
-                        ? ns_url_resolve(cache->base_url, poster_raw) : NULL;
-                    ns_video_cache_start(cache, node, NULL, abs, poster);
-                    g_free(poster);
-                }
-            }
-            g_free(abs);
-        }
+    if (!abs) return FALSE;
+    if (ns_node_is_tag(node, NS_TAG_AUDIO))
+        return g_str_has_prefix(abs, "blob:");
+    return url_is_inline_video(abs) &&
+           (g_str_has_prefix(abs, "http://") ||
+            g_str_has_prefix(abs, "https://") ||
+            g_str_has_prefix(abs, "file://") ||
+            g_str_has_prefix(abs, "blob:"));
+}
+
+static void
+ns_video_track_source(ns_video_cache *cache, const ns_node *node,
+                      const char *abs)
+{
+    if (!ns_video_source_plays_inline(node, abs)) return;
+    char *skey = ns_video_stream_key(abs);
+    ns_video *existing = g_hash_table_lookup(cache->by_url, skey);
+    g_free(skey);
+    if (existing) {
+        existing->seen_gen = ns_video_presence_gen(cache, node);
+        existing->dom_node = node;
+        ns_video_apply_node_state(cache, existing, node);
+        ns_video_discover_track(cache, existing, node);
+        ns_video_note_stream_version(cache, existing, node, abs);
+    } else if (!g_hash_table_contains(cache->requested, abs)) {
+        g_hash_table_add(cache->requested, g_strdup(abs));
+        const char *poster_raw = ns_element_get_attr(node, "poster");
+        char *poster = (poster_raw && *poster_raw)
+            ? ns_url_resolve(cache->base_url, poster_raw) : NULL;
+        ns_video_cache_start(cache, node, NULL, abs, poster);
+        g_free(poster);
     }
 }
 
 static void
-ns_video_release_detached(ns_video_cache *cache)
+ns_video_discover_element(ns_video_cache *cache, const ns_node *node)
+{
+    if (node->kind != NS_NODE_ELEMENT ||
+        !(ns_node_is_tag(node, NS_TAG_VIDEO) ||
+          ns_node_is_tag(node, NS_TAG_AUDIO)))
+        return;
+    const char *src = ns_element_get_attr(node, NS_MEDIA_SRC_ATTR);
+    if (!src || !*src) src = ns_media_select_source(node);
+    if (!src || !*src) return;
+    char *abs = g_str_has_prefix(src, "blob:")
+        ? g_strdup(src)
+        : ns_url_resolve(cache->base_url, src);
+    ns_video_track_source(cache, node, abs);
+    g_free(abs);
+}
+
+void
+ns_video_cache_set_node_source(ns_video_cache *cache, const void *dom_node,
+                               const char *url)
+{
+    if (!cache || !dom_node || !url || !*url) return;
+    ns_video_track_source(cache, dom_node, url);
+}
+
+void
+ns_video_cache_forget_node(ns_video_cache *cache, const void *dom_node)
+{
+    if (!cache || !dom_node) return;
+    GHashTableIter it;
+    gpointer key, val;
+    g_hash_table_iter_init(&it, cache->by_url);
+    while (g_hash_table_iter_next(&it, &key, &val)) {
+        ns_video *v = val;
+        if (v->dom_node == dom_node) ns_video_release_node(cache, v);
+    }
+    g_hash_table_remove(cache->node_state, dom_node);
+}
+
+static void
+ns_video_release_removed(ns_video_cache *cache)
 {
     GHashTableIter it;
     gpointer key, val;
     g_hash_table_iter_init(&it, cache->by_url);
     while (g_hash_table_iter_next(&it, &key, &val)) {
         ns_video *v = val;
-        if (v->is_camera || v->seen_gen == cache->discover_gen) continue;
+        if (v->is_camera || v->seen_gen == cache->discover_gen ||
+            v->seen_gen == NS_DETACHED_VIDEO_ELEMENT)
+            continue;
         if (!v->playing && !v->audio_opened) continue;
         ns_video_release_node(cache, v);
     }
@@ -2467,7 +2617,7 @@ ns_video_cache_discover(ns_video_cache *cache, const ns_box *root,
     }
     if (doc) {
         ns_video_discover_dom(cache, doc);
-        ns_video_release_detached(cache);
+        ns_video_release_removed(cache);
     }
 
     g_ptr_array_free(vids, TRUE);
@@ -2682,8 +2832,7 @@ ns_video_cache_tick(ns_video_cache *cache, gint64 now_us)
             (v->has_audio || v->audio_file)) {
             ns_video_audio_start(cache, v);
             if (v->audio_opened && v->cur_time > 0)
-                ns_video_emit_audio(cache, "seek %s %.3f", v->token,
-                                    v->cur_time);
+                ns_video_emit_seek(cache, v, v->cur_time);
         }
 
         if (v->base_us == 0)
@@ -2697,7 +2846,7 @@ ns_video_cache_tick(ns_video_cache *cache, gint64 now_us)
             elapsed = v->prev_tick_time + 1.0;
             v->base_us = now_us - (gint64)(elapsed * 1e6);
             if (v->audio_opened)
-                ns_video_emit_audio(cache, "seek %s %.3f", v->token, elapsed);
+                ns_video_emit_seek(cache, v, elapsed);
         }
         double t = elapsed;
         if (v->loop && v->duration > 0.0)

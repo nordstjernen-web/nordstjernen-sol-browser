@@ -71,8 +71,11 @@ typedef struct {
     float   volume;
     double  timeline_offset;
     double  seek_target;
+    unsigned seek_serial;
     int     seek_pending;
     int     reached_end;
+    int     incomplete;
+    int     drained;
     char   *tmp_path;
     long    reload_size;
     Uint32  reload_ticks;
@@ -1450,6 +1453,7 @@ cmd_play(const char *token)
     audio_lock();
     if (p->cursor >= p->frames) p->cursor = 0;
     p->reached_end = 0;
+    p->drained = 0;
     p->playing = 1;
     audio_unlock();
     emit("playing %s", token);
@@ -1464,6 +1468,7 @@ cmd_resume(const char *token)
     int can_resume = p->cursor < p->frames;
     if (can_resume) {
         p->reached_end = 0;
+        p->drained = 0;
         p->playing = 1;
     }
     audio_unlock();
@@ -1477,6 +1482,7 @@ cmd_pause(const char *token)
     if (!p || !p->pcm) return;
     audio_lock();
     p->playing = 0;
+    p->drained = 0;
     audio_unlock();
     emit("paused %s", token);
 }
@@ -1524,10 +1530,15 @@ ain_restart_at(ns_audio_player *p, double seconds, size_t frame)
 #endif
 
 static void
-cmd_seek(const char *token, double seconds)
+cmd_seek(const char *token, double seconds, unsigned serial)
 {
     ns_audio_player *p = player_find(token);
-    if (!p || !p->pcm) return;
+    if (!p) return;
+    audio_lock();
+    p->seek_serial = serial;
+    p->drained = 0;
+    audio_unlock();
+    if (!p->pcm) return;
     seconds -= p->timeline_offset;
     if (!(seconds > 0)) seconds = 0;
     if (seconds > NS_AUDIO_MAX_SECONDS) seconds = NS_AUDIO_MAX_SECONDS;
@@ -1544,6 +1555,21 @@ cmd_seek(const char *token, double seconds)
     if (frame > p->frames) frame = p->frames;
     p->cursor = frame;
     p->reached_end = 0;
+    audio_unlock();
+}
+
+static void
+cmd_complete(const char *token, int complete)
+{
+    ns_audio_player *p = player_find(token);
+    if (!p) return;
+    audio_lock();
+    p->incomplete = !complete;
+    if (complete) {
+        if (p->drained && !p->playing && p->cursor >= p->frames)
+            p->reached_end = 1;
+        p->drained = 0;
+    }
     audio_unlock();
 }
 
@@ -1722,7 +1748,7 @@ cmd_stop(const char *token)
 static void
 poll_players(void)
 {
-    struct { char token[64]; double pos; int ended; int active; }
+    struct { char token[64]; double pos; unsigned serial; int ended; int active; }
         snap[NS_AUDIO_MAX_PLAYERS];
     int m = 0;
     audio_lock();
@@ -1734,8 +1760,10 @@ poll_players(void)
             snap[m].pos = p->timeline_offset +
                           (p->seek_pending ? p->seek_target
                            : (double)p->cursor / NS_AUDIO_DEVICE_RATE);
-            snap[m].ended = p->reached_end;
+            snap[m].serial = p->seek_serial;
+            snap[m].ended = p->reached_end && !p->incomplete;
             snap[m].active = p->playing;
+            if (p->reached_end && p->incomplete) p->drained = 1;
             p->reached_end = 0;
             m++;
         }
@@ -1743,7 +1771,8 @@ poll_players(void)
     audio_unlock();
 
     for (int i = 0; i < m; i++) {
-        if (snap[i].active) emit("pos %s %.3f", snap[i].token, snap[i].pos);
+        if (snap[i].active)
+            emit("pos %s %.3f %u", snap[i].token, snap[i].pos, snap[i].serial);
         if (snap[i].ended) emit("ended %s", snap[i].token);
     }
 }
@@ -1964,7 +1993,12 @@ main(void)
             cmd_pause(token);
         } else if (strcmp(op, "seek") == 0) {
             char *v = next_token(&cur);
-            cmd_seek(token, v ? atof(v) : 0.0);
+            char *serial = next_token(&cur);
+            cmd_seek(token, v ? atof(v) : 0.0,
+                     serial ? (unsigned)strtoul(serial, NULL, 10) : 0u);
+        } else if (strcmp(op, "complete") == 0) {
+            char *v = next_token(&cur);
+            cmd_complete(token, v ? atoi(v) : 1);
         } else if (strcmp(op, "offset") == 0) {
             char *v = next_token(&cur);
             cmd_offset(token, v ? atof(v) : 0.0);
