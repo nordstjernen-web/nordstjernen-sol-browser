@@ -5888,17 +5888,15 @@ synthesize_about_response(const char *url, const char *top_url,
     } else if (g_str_equal(what, "mozilla")) {
         const char *body =
             "<!doctype html><html><head><meta charset=\"utf-8\">"
-            "<title>The Book of Mozilla, 11:9</title><style>"
+            "<title>Dune</title><style>"
             "body{background:maroon;color:#fff;margin:0;height:100vh;"
             "display:flex;align-items:center;justify-content:center}"
             "p{font-family:serif;font-style:italic;font-size:1.3em;"
             "max-width:34em;text-align:center;padding:0 1em}"
             "</style></head><body><p>"
-            "And the beast begat a bird of fire, and the bird flew out among "
-            "the people and gave the web back to them. Those who came after "
-            "walked by its light, and kindled fires of their own, so that no "
-            "one power should ever again hold the roads alone."
-            "<br><br>from <strong>The Book of Mozilla,</strong> 11:9"
+            "I must not fear. Fear is the mind-killer. Fear is the "
+            "little-death that brings total obliteration."
+            "<br><br>from <strong>Dune,</strong> by Frank Herbert"
             "</p></body></html>";
         g_byte_array_append(resp->body, (const guint8 *)body,
                             (guint)strlen(body));

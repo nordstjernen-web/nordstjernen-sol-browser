@@ -3,6 +3,8 @@ Changelog:
 
 1.0.56-dev:
 ======
+* `about:mozilla` shows a quote from Frank Herbert's *Dune*, the opening
+  of the Litany Against Fear, in white on the same dark red background.
 * `window.performance` is a getter on the window, as Web IDL defines it,
   instead of a plain data property, and remains replaceable by
   assignment. It works on an iframe's window from the parent too.
