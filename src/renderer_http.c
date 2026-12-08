@@ -40,8 +40,16 @@
 #endif
 
 #if defined(_WIN32) && defined(NS_HAVE_FONTCONFIG)
+static gpointer
+renderer_fontconfig_init_thread(gpointer unused)
+{
+    (void)unused;
+    FcInit();
+    return NULL;
+}
+
 static void
-renderer_win32_fontconfig(void)
+renderer_win32_fontconfig_env(void)
 {
     wchar_t wexe[4096];
     DWORD n = GetModuleFileNameW(NULL, wexe, 4096);
@@ -74,7 +82,24 @@ renderer_win32_fontconfig(void)
     if (!g_getenv("NS_PANGOCAIRO_BACKEND"))
         g_setenv("NS_PANGOCAIRO_BACKEND", "fc", TRUE);
 #endif
+}
+
+static void
+renderer_win32_fontconfig(void)
+{
+    renderer_win32_fontconfig_env();
     FcInit();
+}
+
+static GThread *
+renderer_win32_fontconfig_start(void)
+{
+    renderer_win32_fontconfig_env();
+    GThread *t = g_thread_try_new("ns-fc-init", renderer_fontconfig_init_thread,
+                                  NULL, NULL);
+    if (!t)
+        FcInit();
+    return t;
 }
 #endif
 
@@ -139,7 +164,7 @@ main(int argc, char **argv)
         return 2;
 
 #if defined(_WIN32) && defined(NS_HAVE_FONTCONFIG)
-    renderer_win32_fontconfig();
+    GThread *fontconfig_init = renderer_win32_fontconfig_start();
 #endif
     int max_w = atoi(argv[1]);
     int max_h = atoi(argv[2]);
@@ -283,6 +308,10 @@ main(int argc, char **argv)
 
     http_conn c;
     http_conn_init(&c, ctrl_r);
+#if defined(_WIN32) && defined(NS_HAVE_FONTCONFIG)
+    if (fontconfig_init)
+        g_thread_join(fontconfig_init);
+#endif
 
     for (;;) {
         http_head head;

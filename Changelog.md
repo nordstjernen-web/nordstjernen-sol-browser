@@ -3,6 +3,14 @@ Changelog:
 
 1.0.56-dev:
 ======
+* Pages show sooner. A load no longer waits three 16 ms ticks after the
+  page goes quiet before its first frame: once ready work is drained and
+  nothing is animating, the frame goes out at once (a reload's page build
+  drops from about 75 ms to 25 ms). Pages no longer build an extension
+  realm when no extension is installed. On Windows a new renderer is ready
+  in about half the time: the Media Foundation decoder probe runs on a
+  background thread instead of holding up start-up for about 60 ms, and
+  fontconfig initialises alongside the rest of start-up.
 * CI: the Android and Java workflows build with Gradle 9.9.3, the version
   the Gradle wrapper already names, instead of 9.8.2.
 * `about:mozilla` shows quotes from Frank Herbert's *Dune* in white on the

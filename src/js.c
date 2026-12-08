@@ -78404,6 +78404,7 @@ ns_js_run_frame_content_scripts(ns_js *js, JSContext *ctx, const char *url,
                                 JSValueConst frame_doc, gboolean shared_global)
 {
     if (js->halted || js->in_pump || js->worker_host) return;
+    if (ns_ext_count() == 0) return;
     JSContext *ext = ns_js_ext_realm(js);
     if (!ext) return;
     gboolean is_frame = JS_IsObject(frame_window);

@@ -205,14 +205,28 @@ mf_category_has(REFGUID category, REFGUID major, REFGUID subtype)
     return count > 0;
 }
 
+static DWORD WINAPI
+mf_preinit_thread(LPVOID unused)
+{
+    (void)unused;
+    if (mf_ready()) {
+        LoadLibraryW(L"msmpeg2vdec.dll");
+        LoadLibraryW(L"msauddecmft.dll");
+        ns_os_h264_available();
+        ns_os_aac_available();
+    }
+    return 0;
+}
+
 void
 ns_os_media_preinit(void)
 {
-    if (!mf_ready()) return;
-    LoadLibraryW(L"msmpeg2vdec.dll");
-    LoadLibraryW(L"msauddecmft.dll");
-    ns_os_h264_available();
-    ns_os_aac_available();
+    (void)CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    HANDLE t = CreateThread(NULL, 0, mf_preinit_thread, NULL, 0, NULL);
+    if (t)
+        CloseHandle(t);
+    else
+        mf_preinit_thread(NULL);
 }
 
 const char *
@@ -221,24 +235,41 @@ ns_os_media_backend(void)
     return "Media Foundation";
 }
 
+static INIT_ONCE g_h264_once = INIT_ONCE_STATIC_INIT;
+static INIT_ONCE g_aac_once = INIT_ONCE_STATIC_INIT;
+static int       g_h264_available;
+static int       g_aac_available;
+
+static BOOL CALLBACK
+mf_probe_h264(PINIT_ONCE once, PVOID param, PVOID *ctx)
+{
+    (void)once; (void)param; (void)ctx;
+    g_h264_available = mf_category_has(&MFT_CATEGORY_VIDEO_DECODER,
+                                       &MFMediaType_Video, &MFVideoFormat_H264);
+    return TRUE;
+}
+
+static BOOL CALLBACK
+mf_probe_aac(PINIT_ONCE once, PVOID param, PVOID *ctx)
+{
+    (void)once; (void)param; (void)ctx;
+    g_aac_available = mf_category_has(&MFT_CATEGORY_AUDIO_DECODER,
+                                      &MFMediaType_Audio, &MFAudioFormat_AAC);
+    return TRUE;
+}
+
 int
 ns_os_h264_available(void)
 {
-    static int cached = -1;
-    if (cached < 0)
-        cached = mf_category_has(&MFT_CATEGORY_VIDEO_DECODER, &MFMediaType_Video,
-                                 &MFVideoFormat_H264);
-    return cached;
+    InitOnceExecuteOnce(&g_h264_once, mf_probe_h264, NULL, NULL);
+    return g_h264_available;
 }
 
 int
 ns_os_aac_available(void)
 {
-    static int cached = -1;
-    if (cached < 0)
-        cached = mf_category_has(&MFT_CATEGORY_AUDIO_DECODER, &MFMediaType_Audio,
-                                 &MFAudioFormat_AAC);
-    return cached;
+    InitOnceExecuteOnce(&g_aac_once, mf_probe_aac, NULL, NULL);
+    return g_aac_available;
 }
 
 static void
