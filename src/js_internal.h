@@ -111,6 +111,10 @@ struct ns_js {
     gpointer      media_seek_user_data;
     ns_js_media_play_cb media_play_cb;
     gpointer      media_play_user_data;
+    ns_js_media_source_cb media_source_cb;
+    gpointer      media_source_user_data;
+    ns_js_media_forget_cb media_forget_cb;
+    gpointer      media_forget_user_data;
     ns_js_media_muted_cb media_muted_cb;
     gpointer      media_muted_user_data;
     ns_js_media_frame_cb media_frame_cb;

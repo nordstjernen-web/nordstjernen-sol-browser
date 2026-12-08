@@ -57,6 +57,8 @@ typedef struct ns_video {
     char        *token;
     gboolean     audio_held;
     gint64       audio_resync_us;
+    guint        audio_seek_serial;
+    gboolean     audio_complete;
     gboolean     playing;
     gboolean     ended;
     double       volume;
@@ -152,6 +154,9 @@ gboolean ns_video_cache_seek_node(ns_video_cache *cache, const void *dom_node,
 gboolean ns_video_cache_set_node_playing(ns_video_cache *cache,
                                          const void *dom_node, gboolean play,
                                          gint64 now_us);
+void     ns_video_cache_set_node_source(ns_video_cache *cache,
+                                        const void *dom_node, const char *url);
+void     ns_video_cache_forget_node(ns_video_cache *cache, const void *dom_node);
 gboolean ns_video_cache_set_node_muted(ns_video_cache *cache,
                                        const void *dom_node, gboolean muted);
 gboolean ns_video_cache_set_node_volume(ns_video_cache *cache,

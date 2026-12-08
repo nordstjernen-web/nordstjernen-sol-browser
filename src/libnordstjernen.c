@@ -1186,6 +1186,22 @@ browser_media_play(const void *node, gboolean play, gpointer ud)
 }
 
 static void
+browser_media_source(const void *node, const char *url, gpointer ud)
+{
+    ns_browser *b = ud;
+    if (!b || !b->videos) return;
+    ns_video_cache_set_node_source(b->videos, node, url);
+    if (b->js) ns_js_request_repaint(b->js);
+}
+
+static void
+browser_media_forget(const void *node, gpointer ud)
+{
+    ns_browser *b = ud;
+    if (b && b->videos) ns_video_cache_forget_node(b->videos, node);
+}
+
+static void
 browser_media_muted(const void *node, gboolean muted, gpointer ud)
 {
     ns_browser *b = ud;
@@ -1557,6 +1573,8 @@ browser_build_from_doc(ns_node *doc, char *base, int viewport_width,
         ns_js_set_audio_cb(b->js, browser_js_audio, b);
         ns_js_set_media_seek_cb(b->js, browser_media_seek, b);
         ns_js_set_media_play_cb(b->js, browser_media_play, b);
+        ns_js_set_media_source_cb(b->js, browser_media_source, b);
+        ns_js_set_media_forget_cb(b->js, browser_media_forget, b);
         ns_js_set_media_muted_cb(b->js, browser_media_muted, b);
         ns_js_set_media_frame_cb(b->js, browser_media_frame, b);
         ns_js_set_mse_cb(b->js, browser_mse_data, b);
@@ -4561,8 +4579,12 @@ ns_browser_audio_feedback(ns_browser *browser, const char *line)
 {
     if (!browser || !browser->js) return 0;
     if (ns_video_cache_audio_feedback(browser->videos, line,
-                                      g_get_monotonic_time()))
-        return 0;
+                                      g_get_monotonic_time())) {
+        if (!ns_js_consume_mutated(browser->js)) return 0;
+        browser->dirty = TRUE;
+        browser->repaint_requested = TRUE;
+        return 1;
+    }
     ns_js_audio_feedback(browser->js, line);
     if (ns_js_consume_mutated(browser->js)) browser->dirty = TRUE;
     browser->repaint_requested = TRUE;
