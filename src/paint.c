@@ -10306,6 +10306,7 @@ paint_flush_deferred(cairo_t *cr, GPtrArray *list, const char *highlight)
         double dx = s->dev_x - cur_x;
         double dy = s->dev_y - cur_y;
         if (isnan(dx) || isnan(dy)) dx = dy = 0;
+        cairo_device_to_user_distance(cr, &dx, &dy);
         cairo_t *target = layered ? layers_target(cr, cap, dx, dy) : cr;
         if (!target) continue;
         if (layered) g_layers.owner = s->box;
