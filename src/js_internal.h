@@ -794,6 +794,7 @@ gboolean ns_js_get_bool_prop(JSContext *ctx, JSValueConst obj, const char *key,
                              gboolean *was_set);
 
 void ns_perf_observer_release(JSContext *ctx, ns_perf_observer *o);
+void ns_perf_observers_release_all(ns_js *js);
 double ns_perf_now_ms(const ns_js *js);
 void ns_perf_note_task(ns_js *js, gint64 start_us, gint64 end_us);
 typedef struct ns_realm_origin {
