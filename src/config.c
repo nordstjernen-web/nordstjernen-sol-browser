@@ -327,15 +327,9 @@ ns_config_reload(void)
 void
 ns_config_shutdown(void)
 {
-    g_free(g_cfg.home_url);
-    g_free(g_cfg.user_agent);
-    g_free(g_cfg.accept_language);
-    g_free(g_cfg.search_engine);
-    g_free(g_cfg.http_proxy);
-    g_free(g_cfg.https_proxy);
-    g_free(g_cfg.no_proxy);
-    g_free(g_cfg.doh_url);
-    g_free(g_cfg.gsk_renderer);
+    for (gsize i = 0; i < G_N_ELEMENTS(cfg_fields); i++)
+        if (cfg_fields[i].kind == CFG_STRING)
+            g_free(*(char **)((char *)&g_cfg + cfg_fields[i].offset));
     memset(&g_cfg, 0, sizeof(g_cfg));
     g_clear_pointer(&g_cfg_path, g_free);
 }
