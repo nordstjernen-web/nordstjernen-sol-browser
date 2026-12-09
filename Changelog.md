@@ -10,6 +10,12 @@ Changelog:
   (about 2.5 MB) was never freed. Every MediaQueryList created by
   matchMedia() leaked when its page closed. The compat_mode setting's
   string was never freed at shutdown.
+* Positioned elements inside a scrolled box no longer drift away from the
+  rest of its content on scaled displays. On a 150% display, icons and button
+  labels in a scrolled dialog (YouTube's cookie consent box in a small window,
+  for example) moved 1.5 times as far as the text around them, leaving the
+  buttons blank. The scroll offset handed to them was a distance in device
+  pixels but was applied in CSS pixels, so the display scale counted twice.
 * Fewer memory leaks in the JavaScript engine. Every page leaked JS memory
   when it closed: about 800 blocks on a plain test page, more on
   script-heavy sites.
