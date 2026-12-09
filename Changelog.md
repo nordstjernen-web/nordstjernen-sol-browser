@@ -3,6 +3,12 @@ Changelog:
 
 1.0.56-dev:
 ======
+* document.write called several times from one script inside an element
+  now writes its output in order. Each write used to be inserted straight
+  after the script element, ahead of the earlier writes, so a loop writing
+  rows 0 to 19 showed them 19 to 0. Writes now continue after what the
+  same script wrote last, including after markup written by a script that
+  an earlier write inserted.
 * Each tab's shared tile buffer on Windows is now committed only as the
   renderer fills it, instead of charging the full window-sized buffer (81 MB
   on a 4K screen) to system commit when the tab opens: a blank tab commits
