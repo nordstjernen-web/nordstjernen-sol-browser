@@ -3,6 +3,13 @@ Changelog:
 
 1.0.56-dev:
 ======
+* More memory leaks fixed. A WebAssembly instance holding a JavaScript
+  object as an externref (passed to an exported function or stored in a
+  table) formed a cycle the garbage collector could not see, through the
+  object's realm back to the instance, so the whole page's JS heap
+  (about 2.5 MB) was never freed. Every MediaQueryList created by
+  matchMedia() leaked when its page closed. The compat_mode setting's
+  string was never freed at shutdown.
 * Fewer memory leaks in the JavaScript engine. Every page leaked JS memory
   when it closed: about 800 blocks on a plain test page, more on
   script-heavy sites.
