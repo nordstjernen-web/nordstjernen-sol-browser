@@ -5,6 +5,7 @@
 #include "uiscale.h"
 #include "i18n.h"
 #include "pagelayers.h"
+#include "tileupload.h"
 #include "pointerlock.h"
 #include "ns_webauthn.h"
 #include "permissions.h"
@@ -2658,6 +2659,7 @@ static void
 on_area_realize(GtkWidget *area, gpointer data)
 {
     NsProcView *v = data;
+    ns_tile_upload_init(area);
     GtkNative *native = gtk_widget_get_native(area);
     GdkSurface *surface = native ? gtk_native_get_surface(native) : NULL;
     if (!surface || surface == v->scale_surface)

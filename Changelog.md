@@ -3,6 +3,18 @@ Changelog:
 
 1.0.56-dev:
 ======
+* Each tab's shared tile buffer on Windows is now committed only as the
+  renderer fills it, instead of charging the full window-sized buffer (81 MB
+  on a 4K screen) to system commit when the tab opens: a blank tab commits
+  3 MB, Wikipedia about 53 MB. Both processes commit a range before touching
+  it, so a renderer that points the window process at an unwritten range
+  gets zeros instead of crashing it.
+* When GTK draws with OpenGL (GTK's default on Linux X11 and macOS; on
+  Windows only with GDK_DEBUG=dcomp), page tiles are uploaded straight into
+  GL textures instead of being copied into a CPU buffer that GTK uploads and
+  then keeps. With GL on Windows the window process's working set drops by
+  60-90 MB on Wikipedia and BBC News. Cairo (Windows' default) and Vulkan
+  keep the CPU copy, which is what they draw from.
 * The crash watchdog is its own small program, nordstjernen-watchdog, which
   links only GLib. It used to be a second copy of the full browser
   executable, which loaded GTK, the engine and about 146 DLLs just to wait
