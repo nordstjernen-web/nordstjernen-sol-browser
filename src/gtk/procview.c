@@ -731,7 +731,7 @@ pv_swap_proc(NsProcView *v, ns_rproc_http *newp)
     return old;
 }
 
-static char *
+char *
 ns_proc_sibling_exe_path(const char *base)
 {
 #ifdef G_OS_WIN32

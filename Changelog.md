@@ -3,6 +3,14 @@ Changelog:
 
 1.0.56-dev:
 ======
+* The crash watchdog is its own small program, nordstjernen-watchdog, which
+  links only GLib. It used to be a second copy of the full browser
+  executable, which loaded GTK, the engine and about 146 DLLs just to wait
+  for its child: on Windows it now uses 1.4 MB of private memory instead of
+  12 MB. The browser hands over to it at start-up (on Linux, macOS and the
+  BSDs it replaces the process, keeping the same process id and terminal)
+  and falls back to supervising in-process when the program is missing.
+  Every package ships it.
 * Pages use less memory. Elements that match the same CSS rules now share
   one computed style instead of each holding a 3 KB copy of it; an element
   gets its own copy only when an animation, a transition or a script
