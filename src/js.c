@@ -27,6 +27,7 @@ JSClassID ns_new_class_id(JSClassID *pclass_id)
 #include "typedom.h"
 #include "remote_page.h"
 #include "webdriver_page.h"
+#include "libnordstjernen.h"
 #include "version.h"
 
 #include <math.h>
@@ -64469,8 +64470,8 @@ ns_js_sync_window_metrics(ns_js *js)
     int vh = ns_js_viewport_metric(ns_css_viewport_h(), 800);
     int sw, sh, saw, sah, sal, sat;
     ns_nav_screen_metrics(&sw, &sh, &saw, &sah, &sal, &sat);
-    int ow = MIN(vw + 16, sw);
-    int oh = MIN(vh + 95, sh);
+    int ow = MIN(vw + NS_WINDOW_CHROME_WIDTH, sw);
+    int oh = MIN(vh + NS_WINDOW_CHROME_HEIGHT, sh);
     JSValue global = JS_GetGlobalObject(ctx);
     if (!ns_js_frame_of_realm(js, ctx)) {
         JS_SetPropertyStr(ctx, global, "innerWidth",  JS_NewInt32(ctx, vw));

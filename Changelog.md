@@ -3,6 +3,11 @@ Changelog:
 
 1.0.56-dev:
 ======
+* The WebDriver window rect is now the outer window, the viewport plus the
+  same 16 x 95 pixels of browser frame that window.outerWidth and
+  outerHeight report. WPT's runner sizes the window to 800 + (outerWidth -
+  innerWidth) wide, so every reftest used to render in an 816 x 695
+  viewport instead of 800 x 600.
 * document.write called several times from one script inside an element
   now writes its output in order. Each write used to be inserted straight
   after the script element, ahead of the earlier writes, so a loop writing
