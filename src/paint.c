@@ -4584,18 +4584,25 @@ first_line_attr_insert(NsPangoAttrList *attrs, NsPangoAttribute *a,
     ns_pango_attr_list_insert_before(attrs, a);
 }
 
-/* Maps text-decoration-skip-ink to the skip-ink mode of the decorations Pango
+/* The skip-ink attribute for text-decoration-skip-ink on the decorations Pango
  * draws (double and wavy underlines, overlines); auto, the initial value, when
  * unset. Solid underlines are drawn here and skip ink in
- * paint_dashed_decoration_piece. */
-static NsPangoSkipInk
-pango_skip_ink_of(const ns_css_value *v)
+ * paint_dashed_decoration_piece. Stock Pango, which Android links, has no
+ * skip-ink before 1.59, so there it is NULL and those decorations stay whole. */
+static NsPangoAttribute *
+pango_skip_ink_attr(const ns_css_value *v)
 {
+#ifdef NS_USE_WEB_TEXT_LIB
+    NsPangoSkipInk mode = NS_PANGO_SKIP_INK_AUTO;
     if (keyword_is(v, "none"))
-        return NS_PANGO_SKIP_INK_NONE;
-    if (keyword_is(v, "all"))
-        return NS_PANGO_SKIP_INK_ALL;
-    return NS_PANGO_SKIP_INK_AUTO;
+        mode = NS_PANGO_SKIP_INK_NONE;
+    else if (keyword_is(v, "all"))
+        mode = NS_PANGO_SKIP_INK_ALL;
+    return ns_pango_attr_skip_ink_new(mode);
+#else
+    (void)v;
+    return NULL;
+#endif
 }
 
 static void
@@ -4672,9 +4679,10 @@ apply_first_line_attrs(NsPangoAttrList *attrs, const ns_style *fl,
         strstr(td->u.keyword, "underline") && !strstr(td->u.keyword, "none")) {
         first_line_attr_insert(attrs, ns_pango_attr_underline_new(NS_PANGO_UNDERLINE_SINGLE),
                           start, len);
-        first_line_attr_insert(attrs, ns_pango_attr_skip_ink_new(
-            pango_skip_ink_of(fl->values[NS_CSS_TEXT_DECORATION_SKIP_INK])),
-            start, len);
+        NsPangoAttribute *ink =
+            pango_skip_ink_attr(fl->values[NS_CSS_TEXT_DECORATION_SKIP_INK]);
+        if (ink)
+            first_line_attr_insert(attrs, ink, start, len);
     }
 }
 
@@ -5334,9 +5342,12 @@ paint_inline_make_layout(const ns_box *b, const ns_style *s,
                     else if (strcmp(kw, "wavy") == 0) ul = NS_PANGO_UNDERLINE_ERROR;
                 }
                 a = ns_pango_attr_underline_new(ul);
-                attr_insert_range(attrs, ns_pango_attr_skip_ink_new(pango_skip_ink_of(
-                    decoration_value_of(r, s, NS_CSS_TEXT_DECORATION_SKIP_INK))),
-                    r->start, r->len);
+                {
+                    NsPangoAttribute *ink = pango_skip_ink_attr(
+                        decoration_value_of(r, s, NS_CSS_TEXT_DECORATION_SKIP_INK));
+                    if (ink)
+                        attr_insert_range(attrs, ink, r->start, r->len);
+                }
                 if (!cv)
                     decoration_color_over_generated(attrs, b, r);
                 else
@@ -5353,9 +5364,12 @@ paint_inline_make_layout(const ns_box *b, const ns_style *s,
                 if (cv && cv->u.color.a == 0)
                     break;
                 a = ns_pango_attr_overline_new(NS_PANGO_OVERLINE_SINGLE);
-                attr_insert_range(attrs, ns_pango_attr_skip_ink_new(pango_skip_ink_of(
-                    decoration_value_of(r, s, NS_CSS_TEXT_DECORATION_SKIP_INK))),
-                    r->start, r->len);
+                {
+                    NsPangoAttribute *ink = pango_skip_ink_attr(
+                        decoration_value_of(r, s, NS_CSS_TEXT_DECORATION_SKIP_INK));
+                    if (ink)
+                        attr_insert_range(attrs, ink, r->start, r->len);
+                }
                 if (!cv)
                     decoration_color_over_generated(attrs, b, r);
                 else
