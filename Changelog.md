@@ -3,6 +3,14 @@ Changelog:
 
 1.0.56-dev:
 ======
+* The crash watchdog is its own small program, nordstjernen-watchdog, which
+  links only GLib. It used to be a second copy of the full browser
+  executable, which loaded GTK, the engine and about 146 DLLs just to wait
+  for its child: on Windows it now uses 1.4 MB of private memory instead of
+  12 MB. The browser hands over to it at start-up (on Linux, macOS and the
+  BSDs it replaces the process, keeping the same process id and terminal)
+  and falls back to supervising in-process when the program is missing.
+  Every package ships it.
 * Pages show sooner. A load no longer waits three 16 ms ticks after the
   page goes quiet before its first frame: once ready work is drained and
   nothing is animating, the frame goes out at once (a reload's page build

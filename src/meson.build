@@ -418,6 +418,21 @@ if not is_mobile
     install: true,
   )
 
+  watchdog_deps = [glib]
+  if host_machine.system() == 'windows'
+    watchdog_deps += [cc.find_library('user32')]
+  endif
+  executable(
+    'nordstjernen-watchdog',
+    files('watchdog_main.c', 'watchdog.c', 'debuglog.c') +
+      nordstjernen_win_resources,
+    include_directories: include_directories('.'),
+    dependencies: watchdog_deps,
+    link_args: nordstjernen_link_args,
+    win_subsystem: 'windows',
+    install: true,
+  )
+
   if sdl3_dep.found()
     libminimp3 = static_library(
       'minimp3',

@@ -91,6 +91,8 @@ install -m755 "$BUILDDIR/src/gtk/nordstjernen" \
 # The GUI spawns one sandboxed renderer process per tab; ship it alongside.
 install -m755 "$BUILDDIR/src/nordstjernen-renderer" \
     "$STAGE/Contents/MacOS/nordstjernen-renderer"
+install -m755 "$BUILDDIR/src/nordstjernen-watchdog" \
+    "$STAGE/Contents/MacOS/nordstjernen-watchdog"
 # The audio playback helper (MP2/MP3 + optional Opus/Vorbis decode, SDL3
 # output). Built only when SDL3 was present at configure time; ship it beside
 # the main binary so the shell can spawn it for <video>/<audio> sound.
@@ -185,6 +187,7 @@ fi
 if ! run_dylibbundler 300 dylibbundler -of -cd -b \
     -x "$STAGE/Contents/MacOS/Nordstjernen" \
     -x "$STAGE/Contents/MacOS/nordstjernen-renderer" \
+    -x "$STAGE/Contents/MacOS/nordstjernen-watchdog" \
     "${audio_bundle_args[@]+"${audio_bundle_args[@]}"}" \
 \
     -d "$STAGE/Contents/Frameworks/" \
@@ -206,7 +209,7 @@ dedup_frameworks_rpath() {
     while install_name_tool -delete_rpath "$rp" "$bin" 2>/dev/null; do :; done
     install_name_tool -add_rpath "$rp" "$bin"
 }
-for exe in Nordstjernen nordstjernen-renderer nordstjernen-audio; do
+for exe in Nordstjernen nordstjernen-renderer nordstjernen-watchdog nordstjernen-audio; do
     dedup_frameworks_rpath "$STAGE/Contents/MacOS/$exe"
 done
 
@@ -363,7 +366,7 @@ if command -v codesign >/dev/null 2>&1; then
     while IFS= read -r -d '' lib; do
         codesign "${sign_opts[@]}" "$lib" || sign_ok=0
     done < <(find "$STAGE/Contents" -type f \( -name '*.dylib' -o -name '*.so' \) -print0)
-    for helper in nordstjernen-renderer nordstjernen-audio; do
+    for helper in nordstjernen-renderer nordstjernen-watchdog nordstjernen-audio; do
         [ -f "$STAGE/Contents/MacOS/$helper" ] || continue
         codesign "${sign_opts[@]}" "$STAGE/Contents/MacOS/$helper" || sign_ok=0
     done

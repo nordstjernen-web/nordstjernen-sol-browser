@@ -695,10 +695,13 @@ main(int argc, char **argv)
         const ns_config *cfg = ns_config_get();
         if (ns_watchdog_should_supervise(argc, argv,
                                          cfg && cfg->watchdog_enabled)) {
-            int rc = ns_watchdog_run_supervisor(g_self_exe, argc, argv);
+            char *watchdog = ns_proc_sibling_exe_path("nordstjernen-watchdog");
+            ns_config_shutdown();
+            int rc = ns_watchdog_handoff(watchdog, g_self_exe, argc, argv)
+                ? 0 : ns_watchdog_run_supervisor(g_self_exe, argc, argv);
+            g_free(watchdog);
             g_free(g_self_exe);
             g_self_exe = NULL;
-            ns_config_shutdown();
             return rc;
         }
     }

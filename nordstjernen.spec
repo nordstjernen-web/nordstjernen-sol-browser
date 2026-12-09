@@ -118,6 +118,7 @@ fi
 %{_bindir}/open-browser-nordstjernen
 %ghost %{_sysconfdir}/alternatives/open-browser-nordstjernen
 %{_bindir}/nordstjernen-renderer
+%{_bindir}/nordstjernen-watchdog
 %{_bindir}/nordstjernen-audio
 %{_datadir}/applications/org.nordstjernen.WebBrowser.desktop
 %{_datadir}/metainfo/org.nordstjernen.WebBrowser.metainfo.xml

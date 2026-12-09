@@ -40,6 +40,7 @@ typedef void (*NsProcNotify)(NsProcView *view, NsProcEvent evt,
                              const char *text, gpointer user_data);
 
 char *ns_proc_renderer_path(void);
+char *ns_proc_sibling_exe_path(const char *base);
 char *ns_proc_url_origin(const char *url);
 char *ns_proc_url_host(const char *url);
 void  ns_proc_single_tab_enable(void);

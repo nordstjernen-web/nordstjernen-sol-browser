@@ -59,7 +59,7 @@ rm -rf "$REPODEST"
 # tracedeps is off, so resolve every shared library the staged binaries load to
 # the Alpine package that owns it; auto-detected features (SDL3 audio, libjxl,
 # GStreamer, enchant, …) then appear in depends= exactly when they were built.
-LIB_DEPS=$(for bin in nordstjernen nordstjernen-renderer nordstjernen-audio; do
+LIB_DEPS=$(for bin in nordstjernen nordstjernen-renderer nordstjernen-watchdog nordstjernen-audio; do
         if [ -x "$STAGE/$bin" ]; then ldd "$STAGE/$bin" 2>/dev/null || true; fi
     done | awk '$2 == "=>" && $3 ~ /^\// { print $3 }' | sort -u \
     | while read -r lib; do
@@ -106,6 +106,7 @@ build() {
 package() {
 	install -Dm755 "${STAGE}/nordstjernen" "\$pkgdir/usr/bin/nordstjernen"
 	install -Dm755 "${STAGE}/nordstjernen-renderer" "\$pkgdir/usr/bin/nordstjernen-renderer"
+	install -Dm755 "${STAGE}/nordstjernen-watchdog" "\$pkgdir/usr/bin/nordstjernen-watchdog"
 	if [ -e "${STAGE}/nordstjernen-audio" ]; then
 		install -Dm755 "${STAGE}/nordstjernen-audio" "\$pkgdir/usr/bin/nordstjernen-audio"
 	fi

@@ -10,12 +10,13 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include <gio/gio.h>
+#include <glib.h>
 
 #ifdef G_OS_WIN32
 #include <windows.h>
 #include <tlhelp32.h>
 #else
+#include <errno.h>
 #include <glib-unix.h>
 #include <signal.h>
 #include <unistd.h>
@@ -360,6 +361,7 @@ ns_watchdog_spawn_win32(ns_watchdog *wd, gboolean recover, GPid *pid,
     memset(&si, 0, sizeof si);
     memset(&pi, 0, sizeof pi);
     si.cb = sizeof si;
+    AllowSetForegroundWindow(ASFW_ANY);
     BOOL ok = CreateProcessW(app, cmd, NULL, NULL, TRUE, 0,
                              NULL, NULL, &si, &pi);
     DWORD error = ok ? 0 : GetLastError();
@@ -542,6 +544,50 @@ ns_watchdog_build_child_argv(const char *self_exe, int argc, char **argv,
     g_ptr_array_add(args, g_strconcat(NS_WATCHDOG_SESSION_PREFIX, session_id, NULL));
     g_ptr_array_add(args, NULL);
     return (char **)g_ptr_array_free(args, FALSE);
+}
+
+gboolean
+ns_watchdog_handoff(const char *watchdog_exe, const char *self_exe,
+                    int argc, char **argv)
+{
+    if (!watchdog_exe || !self_exe ||
+        !g_file_test(watchdog_exe, G_FILE_TEST_IS_EXECUTABLE))
+        return FALSE;
+    GPtrArray *args = g_ptr_array_new_with_free_func(g_free);
+    g_ptr_array_add(args, g_strdup(watchdog_exe));
+    g_ptr_array_add(args, g_strdup(self_exe));
+    for (int i = 1; i < argc; i++)
+        if (argv[i]) g_ptr_array_add(args, g_strdup(argv[i]));
+    g_ptr_array_add(args, NULL);
+    char **handoff_argv = (char **)args->pdata;
+#ifdef G_OS_WIN32
+    wchar_t *app = g_utf8_to_utf16(watchdog_exe, -1, NULL, NULL, NULL);
+    wchar_t *cmd = ns_watchdog_build_command_line(handoff_argv);
+    BOOL ok = FALSE;
+    if (app && cmd) {
+        STARTUPINFOW si;
+        PROCESS_INFORMATION pi;
+        memset(&si, 0, sizeof si);
+        memset(&pi, 0, sizeof pi);
+        si.cb = sizeof si;
+        AllowSetForegroundWindow(ASFW_ANY);
+        ok = CreateProcessW(app, cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi);
+        if (ok) {
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+        }
+    }
+    g_free(app);
+    g_free(cmd);
+    g_ptr_array_free(args, TRUE);
+    return ok;
+#else
+    execv(watchdog_exe, handoff_argv);
+    g_warning("ns_watchdog: could not start %s: %s", watchdog_exe,
+              g_strerror(errno));
+    g_ptr_array_free(args, TRUE);
+    return FALSE;
+#endif
 }
 
 int
