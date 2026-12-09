@@ -1215,6 +1215,7 @@ typedef struct ns_style {
     guint8 animation_hint;
     guint8 explicit_inherit;
     guint8 env_dependent;
+    guint8 shared;
     struct ns_var_map *vars;
 } ns_style;
 
@@ -1225,6 +1226,7 @@ const ns_css_value *ns_style_text_fill_color(const ns_style *s);
 
 void   ns_style_free(ns_style *s);
 ns_style *ns_style_clone(const ns_style *src);
+ns_style *ns_style_unshare(GHashTable *styles, const void *node, ns_style *s);
 const char *ns_css_position_try_rule(const char *name);
 double ns_css_dimension_px(const ns_css_value *v, double font_size,
                            double basis);

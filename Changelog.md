@@ -3,6 +3,13 @@ Changelog:
 
 1.0.56-dev:
 ======
+* Pages use less memory. Elements that match the same CSS rules now share
+  one computed style instead of each holding a 3 KB copy of it; an element
+  gets its own copy only when an animation, a transition or a script
+  changes its style. On the English Wikipedia article for Dune the
+  renderer drops from about 213 MB to 140 MB, and restyling no longer
+  copies about 16,000 styles. Absolutely positioned elements whose style
+  is shared now keep their specified inline display, which the copies lost.
 * Pages show sooner. A load no longer waits three 16 ms ticks after the
   page goes quiet before its first frame: once ready work is drained and
   nothing is animating, the frame goes out at once (a reload's page build
