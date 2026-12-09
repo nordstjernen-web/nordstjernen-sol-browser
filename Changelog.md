@@ -45,14 +45,16 @@ Changelog:
 * The crash watchdog is gone. The browser no longer runs a second process
   that restarted it after a crash or a hang. As in Chrome and Firefox, the
   window process is the top of the process tree: it restarts a crashed
-  tab's renderer itself, and nothing restarts it. Instead, the next launch
-  after a crash reopens the tabs that were open, next to any address given
-  on the command line. Each running browser holds a lock file beside
-  session.db, so a launch tells a crashed browser from a running one even
-  seconds after the crash. A restored session that crashes again within its
-  first minute is not restored a second time, so a page that takes the
-  browser down cannot do it on every launch; the watchdog restarted it up to
-  five times a minute without end. The nordstjernen-watchdog program, the
+  tab's renderer itself, and nothing restarts it. The next launch after a
+  crash opens the start page as usual, or the address given on the command
+  line, and shows a short note that the browser crashed the last time it
+  ran. Tabs are no longer reopened, so a page that takes the browser down
+  cannot do it again on every launch; the watchdog restarted into it up to
+  five times a minute without end. Each running browser holds a lock on a
+  running-<id> file in the configuration directory and deletes it when it
+  exits normally, so a file whose lock is free was left by a crash. The
+  browser no longer writes its open tabs to session.db every second, and
+  the next launch deletes that file. The nordstjernen-watchdog program, the
   --watchdog and --no-watchdog options, NS_NO_WATCHDOG and the
   watchdog_enabled setting are gone, and an old setting in nordstjernen.conf
   is ignored.

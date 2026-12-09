@@ -30,9 +30,9 @@ this group and must stay true:
 3. **Capabilities are granted, revocable and visible.** Nothing a site can
    do with the user's machine or data is on by default; what is granted can
    be withdrawn while the page runs (commitment B below).
-4. **Sessions are data, not state.** Tabs, their history and their storage
-   live in the profile database as the source of truth, not in a window's
-   memory that is saved on exit (commitment C).
+4. **A crash costs a note, not a loop.** Tabs live in the browser that
+   shows them and are not reopened after a crash; the next launch opens the
+   start page and says that the browser crashed (commitment C).
 5. **Standards, measured honestly**: scores against the shared test suites
    are published per area, including the weak ones.
 
@@ -108,22 +108,14 @@ vocabulary without changing the shape:
   (WebGL, WebGPU, storage, workers) are moved into the vocabulary one at a
   time with a visible setting, never silently switched to `ask`.
 
-### C. Sessions are core data
+### C. No session restore
 
-A session is the set of tabs with their navigation entries, scroll
-positions and per-tab storage. It is stored in `session.db` in the profile
-(`src/gtk/sessionstore.c`) as the source of truth: a window is a view of
-rows it currently owns, a crashed or closed instance leaves its rows for the
-next instance to claim, and there is no "restore session" step because
-nothing was ever only in memory. The target closes the remaining gaps:
-
-1. Write every navigation and scroll change through to the database as it
-   happens, not on a timer or at exit.
-2. Give per-tab storage (`sessionStorage`, form state) the same treatment,
-   keyed by the tab row, so a tab survives its renderer, its window and its
-   process.
-3. Let two instances show the same session (the second one read-only) and
-   let a tab move between windows and machines by moving its row.
+A crashed tab's renderer is restarted by the shell; a crashed shell is not
+restarted by anything. Its tabs are not written to disk and are not
+reopened: the next launch opens the start page as usual and shows a short
+note that the browser crashed the last time it ran (`src/gtk/crashmark.c`).
+A page that crashes the browser therefore cannot do it again at start-up,
+and the profile holds no copy of the open tabs.
 
 ### D. Isolation first
 

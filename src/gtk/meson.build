@@ -5,7 +5,7 @@ nordstjernen_gtk_sources = files(
   'permissions.c',
   'plugins.c',
   'pointerlock.c',
-  'sessionstore.c',
+  'crashmark.c',
   'procview.c',
   'procwindow.c',
   'remotectl.c',

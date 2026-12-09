@@ -346,8 +346,6 @@ struct NsProcView {
     char       *session_storage;
     unsigned long session_gen_seen;
     gboolean    session_pull_inflight;
-    guint       state_serial;
-    gint64      session_tab_id;
     gboolean    pending_record;
 
     char       *deferred_url;
@@ -3268,11 +3266,8 @@ pv_remember_scroll(NsProcView *v)
 {
     PvEntry *e = pv_entry_at(v, v->hist_index);
     if (!e || !v->opened) return;
-    if (e->scroll_x != v->scroll_x || e->scroll_y != v->scroll_y) {
-        e->scroll_x = v->scroll_x;
-        e->scroll_y = v->scroll_y;
-        v->state_serial++;
-    }
+    e->scroll_x = v->scroll_x;
+    e->scroll_y = v->scroll_y;
 }
 
 static void
@@ -3289,7 +3284,6 @@ pv_set_entry_title(NsProcView *v, const char *title)
     if (!e || g_strcmp0(e->title, title) == 0) return;
     g_free(e->title);
     e->title = g_strdup(title);
-    v->state_serial++;
 }
 
 static void
@@ -3299,7 +3293,6 @@ pv_set_entry_url(NsProcView *v, const char *url)
     if (!e || !url || g_strcmp0(e->url, url) == 0) return;
     g_free(e->url);
     e->url = g_strdup(url);
-    v->state_serial++;
 }
 
 static void
@@ -3325,7 +3318,6 @@ push_history(NsProcView *v, const char *url)
         g_ptr_array_remove_index(v->history, v->history->len - 1);
     g_ptr_array_add(v->history, pv_entry_new(url, NULL, 0, 0));
     v->hist_index = (int)v->history->len - 1;
-    v->state_serial++;
     post_emit(v, NS_PROC_EVT_HISTORY, NULL);
 }
 
@@ -3596,86 +3588,13 @@ do_load(NsProcView *v, const char *url, gboolean record, gboolean history,
     do_load_full(v, url, record, history, user_activated, FALSE);
 }
 
-int
-ns_proc_view_history_length(NsProcView *v)
-{
-    return v ? (int)v->history->len : 0;
-}
 
-int
-ns_proc_view_history_index(NsProcView *v)
-{
-    return v ? v->hist_index : -1;
-}
 
-gboolean
-ns_proc_view_history_entry(NsProcView *v, int index, NsProcHistoryEntry *out)
-{
-    PvEntry *e = v ? pv_entry_at(v, index) : NULL;
-    if (!e || !out) return FALSE;
-    out->url = e->url;
-    out->title = e->title;
-    out->scroll_x = e->scroll_x;
-    out->scroll_y = e->scroll_y;
-    if (index == v->hist_index && v->opened) {
-        out->scroll_x = v->scroll_x;
-        out->scroll_y = v->scroll_y;
-    }
-    return TRUE;
-}
 
-char *
-ns_proc_view_session_storage(NsProcView *v)
-{
-    if (!v) return NULL;
-    g_mutex_lock(&v->proc_lock);
-    char *copy = g_strdup(v->session_storage);
-    g_mutex_unlock(&v->proc_lock);
-    return copy;
-}
 
-guint
-ns_proc_view_state_serial(NsProcView *v)
-{
-    return v ? v->state_serial : 0;
-}
 
-void
-ns_proc_view_set_session_tab(NsProcView *v, gint64 id)
-{
-    if (v) v->session_tab_id = id;
-}
 
-gint64
-ns_proc_view_session_tab(NsProcView *v)
-{
-    return v ? v->session_tab_id : 0;
-}
 
-void
-ns_proc_view_restore(NsProcView *v, const NsProcHistoryEntry *entries,
-                     int n_entries, int index, const char *session_storage)
-{
-    if (!v || !entries || n_entries <= 0) return;
-    g_ptr_array_set_size(v->history, 0);
-    for (int i = 0; i < n_entries; i++)
-        g_ptr_array_add(v->history,
-                        pv_entry_new(entries[i].url, entries[i].title,
-                                     entries[i].scroll_x,
-                                     entries[i].scroll_y));
-    v->hist_index = CLAMP(index, 0, n_entries - 1);
-    g_mutex_lock(&v->proc_lock);
-    g_free(v->session_storage);
-    v->session_storage = g_strdup(session_storage);
-    g_mutex_unlock(&v->proc_lock);
-    PvEntry *e = pv_entry_at(v, v->hist_index);
-    if (!e)
-        return;
-    pv_restore_scroll_of(v, e);
-    v->render_restarts = 0;
-    post_emit(v, NS_PROC_EVT_HISTORY, NULL);
-    do_load(v, e->url, FALSE, TRUE, FALSE);
-}
 
 void
 ns_proc_view_load(NsProcView *v, const char *url)
@@ -3700,7 +3619,6 @@ ns_proc_view_back(NsProcView *v)
     pv_remember_scroll(v);
     v->hist_index--;
     v->render_restarts = 0;
-    v->state_serial++;
     post_emit(v, NS_PROC_EVT_HISTORY, NULL);
     PvEntry *e = pv_entry_at(v, v->hist_index);
     if (!e)
@@ -3717,7 +3635,6 @@ ns_proc_view_forward(NsProcView *v)
     pv_remember_scroll(v);
     v->hist_index++;
     v->render_restarts = 0;
-    v->state_serial++;
     post_emit(v, NS_PROC_EVT_HISTORY, NULL);
     PvEntry *e = pv_entry_at(v, v->hist_index);
     if (!e)
@@ -4315,7 +4232,6 @@ on_result(gpointer data)
             v->session_storage = g_strdup(res->href ? res->href : "");
             g_mutex_unlock(&v->proc_lock);
             v->session_gen_seen = res->session_gen;
-            v->state_serial++;
         }
         goto done;
     }

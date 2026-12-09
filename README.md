@@ -197,8 +197,8 @@ and the Custom Highlight API. Not yet: `style()` container queries,
   ([docs/security-model.md](docs/security-model.md)). `--single-process`
   limits the browser to one tab and one renderer process
   ([docs/single-process-mode.md](docs/single-process-mode.md)). After a
-  crash, the next launch reopens the tabs that were open
-  ([docs/Software-Architecture.md](docs/Software-Architecture.md)).
+  crash, the next launch opens the start page with a note that the browser
+  crashed ([docs/Software-Architecture.md](docs/Software-Architecture.md)).
 - **Privacy** — no telemetry or update pings. HTTPS-First, stripping of
   tracking parameters (`utm_*`, `gclid`, `fbclid`, `msclkid`, …) and blocking of
   third-party cookies are on by default; Do Not Track and Global Privacy
@@ -213,8 +213,7 @@ and the Custom Highlight API. Not yet: `style()` container queries,
   engine presets, per-site permissions (camera and microphone, WebGL,
   downloads, pop-ups, pointer lock, full screen), `view-source:`, printing
   and saving as PDF or PNG, Developer Tools (Console, Network, Performance, Layout and
-  Elements), a Task Manager (`Shift+Esc`), recovery of open tabs after a
-  crash, optional spell checking through Enchant, and a C embedding API
+  Elements), a Task Manager (`Shift+Esc`), optional spell checking through Enchant, and a C embedding API
   ([docs/Embedding.md](docs/Embedding.md)). The UI follows the
   operating-system language: 40 catalogues translate the browser's name and
   13 also cover the core interface ([docs/i18n.md](docs/i18n.md)).

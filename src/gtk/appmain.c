@@ -624,7 +624,7 @@ ns_run_proc_gui(int argc, char **argv, const char *url,
         g_free(abs_path);
         if (file_url) start = file_url;
     }
-    int status = ns_procapp_run(start, url && *url, private_mode);
+    int status = ns_procapp_run(start, private_mode);
     g_free(file_url);
     g_free(g_self_exe);
     g_self_exe = NULL;
