@@ -34725,7 +34725,7 @@ ns_js_patch_inline_transform(ns_js *js, ns_node *n, const char *name,
         return FALSE;
     ns_style *st = g_hash_table_lookup(js->style_table, n);
     const ns_box *box = st ? ns_box_find_by_dom(js->layout_root, n) : NULL;
-    if (!box || box->style != st ||
+    if (!box || box->style != st || st->shared ||
         !ns_css_style_apply_inline_transform(st, old_value, new_value))
         return FALSE;
     js->transform_patched = TRUE;
