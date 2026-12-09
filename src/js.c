@@ -70574,13 +70574,49 @@ ns_document_get_compatMode(JSContext *ctx, JSValueConst this_val)
 }
 
 static ns_node *
+ns_document_write_resume_point(const ns_js *js, ns_node *script)
+{
+    if (js->document_write_last_script != script || !js->document_write_last)
+        return script;
+    for (ns_node *c = script->next_sibling; c; c = c->next_sibling)
+        if (c == js->document_write_last) return c;
+    return script;
+}
+
+static gboolean
+ns_document_write_follows(const ns_node *script, const ns_node *first,
+                          const ns_node *then)
+{
+    gboolean seen = FALSE;
+    for (const ns_node *c = script->next_sibling; c; c = c->next_sibling) {
+        if (c == first) seen = TRUE;
+        else if (seen && c == then) return TRUE;
+    }
+    return FALSE;
+}
+
+static void
+ns_document_write_run_scripts(ns_js *js, ns_node *parent)
+{
+    ns_node *script = (ns_node *)js->document_write_last_script;
+    const ns_node *last = js->document_write_last;
+    ns_js_run_inserted_scripts(js, parent);
+    const ns_node *nested_last = js->document_write_last;
+    js->document_write_last_script = script;
+    js->document_write_last = last;
+    if (script && last && nested_last &&
+        ns_document_write_follows(script, last, nested_last))
+        js->document_write_last = nested_last;
+}
+
+static ns_node *
 ns_document_write_parent(ns_js *js, ns_node **out_ref)
 {
     if (out_ref) *out_ref = NULL;
     if (!js || !js->current_doc) return NULL;
     ns_node *script = js->document_write_script;
     if (script && script->parent) {
-        if (out_ref) *out_ref = script;
+        if (out_ref) *out_ref = ns_document_write_resume_point(js, script);
         return script->parent;
     }
     ns_node *body = ns_node_find_first_element(js->current_doc, "body");
@@ -70733,7 +70769,7 @@ ns_document_write_finish(ns_js *js, ns_node *parent, ns_node *body_parent,
         ns_ce_upgrade_subtree_all(js, parent);
         if (body_parent) ns_ce_upgrade_subtree_all(js, body_parent);
         js->throw_on_dynamic_markup--;
-        ns_js_run_inserted_scripts(js, parent);
+        ns_document_write_run_scripts(js, parent);
         if (body_parent) ns_js_run_inserted_scripts(js, body_parent);
     }
     g_ptr_array_free(inserted, TRUE);
@@ -70748,6 +70784,7 @@ ns_js_flush_document_write(ns_js *js)
         return;
     }
     ns_node *ref = NULL;
+    ns_node *script = js->document_write_script;
     ns_node *parent = ns_document_write_parent(js, &ref);
     char *html = g_strdup(js->document_write_buffer->str);
     g_string_truncate(js->document_write_buffer, 0);
@@ -70792,6 +70829,10 @@ ns_js_flush_document_write(ns_js *js)
         ref = c;
         g_ptr_array_add(inserted, c);
         c = next;
+    }
+    if (script && ref && ref != script && ref->parent == parent) {
+        js->document_write_last_script = script;
+        js->document_write_last = ref;
     }
     ns_node_free(fragment);
     js->throw_on_dynamic_markup--;
