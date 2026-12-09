@@ -62559,9 +62559,19 @@ ns_node_iter_finalizer(JSRuntime *rt, JSValue val)
     g_free(it);
 }
 
+static void
+ns_node_iter_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
+{
+    ns_node_iter *it = JS_GetOpaque(val, ns_node_iter_class_id);
+    if (!it) return;
+    JS_MarkValue(rt, it->root, mark_func);
+    JS_MarkValue(rt, it->ref, mark_func);
+}
+
 static JSClassDef ns_node_iter_class = {
     "NodeIterator",
     .finalizer = ns_node_iter_finalizer,
+    .gc_mark = ns_node_iter_gc_mark,
 };
 
 static ns_node *
