@@ -3,6 +3,18 @@ Changelog:
 
 1.0.56-dev:
 ======
+* Fewer memory leaks in the JavaScript engine. Every page leaked JS memory
+  when it closed: about 800 blocks on a plain test page, more on
+  script-heavy sites.
+  Freeing an empty buffer through the engine's allocator allocated a
+  block instead, so each regular expression with a character class
+  (`[a-z]`, `\d`) leaked one or two blocks. MutationObserver,
+  IntersectionObserver and PerformanceObserver objects still observing when
+  a page closed were never released, keeping their callbacks, closures and
+  target elements alive. The cycle collector now sees an observer's
+  callback, so an observer whose callback refers back to it can be
+  reclaimed. The HTMLDocument prototype was referenced twice, and one
+  reference was never freed, in every page and iframe.
 * The crash watchdog is its own small program, nordstjernen-watchdog, which
   links only GLib. It used to be a second copy of the full browser
   executable, which loaded GTK, the engine and about 146 DLLs just to wait

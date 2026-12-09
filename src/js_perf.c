@@ -808,10 +808,10 @@ ns_perf_install_entry_list(JSContext *ctx, JSValueConst global)
 }
 
 static void
-ns_perf_observer_free(ns_js *js, ns_perf_observer *o)
+ns_perf_observer_free(JSRuntime *rt, ns_perf_observer *o)
 {
     if (!o) return;
-    if (js && js->ctx) JS_FreeValue(js->ctx, o->cb);
+    JS_FreeValueRT(rt, o->cb);
     if (o->entry_types) g_ptr_array_free(o->entry_types, TRUE);
     if (o->records) g_ptr_array_free(o->records, TRUE);
     g_free(o);
@@ -825,13 +825,43 @@ ns_perf_observer_finalizer(JSRuntime *rt, JSValue val)
     ns_js *js = JS_GetRuntimeOpaque(rt);
     if (js && js->perf_observers)
         g_ptr_array_remove_fast(js->perf_observers, o);
-    ns_perf_observer_free(js, o);
+    ns_perf_observer_free(rt, o);
+}
+
+static void
+ns_perf_observer_gc_mark(JSRuntime *rt, JSValueConst val,
+                         JS_MarkFunc *mark_func)
+{
+    ns_perf_observer *o = JS_GetOpaque(val, ns_perf_observer_class_id);
+    if (o) JS_MarkValue(rt, o->cb, mark_func);
 }
 
 static JSClassDef ns_perf_observer_class = {
     "PerformanceObserver",
     .finalizer = ns_perf_observer_finalizer,
+    .gc_mark   = ns_perf_observer_gc_mark,
 };
+
+void
+ns_perf_observers_release_all(ns_js *js)
+{
+    if (!js || !js->ctx || !js->perf_observers) return;
+    GArray *held = g_array_new(FALSE, FALSE, sizeof(JSValue));
+    for (guint i = 0; i < js->perf_observers->len; i++) {
+        ns_perf_observer *o = g_ptr_array_index(js->perf_observers, i);
+        if (!o) continue;
+        JSValue w = JS_DupValue(js->ctx, o->wrapper);
+        g_array_append_val(held, w);
+    }
+    for (guint i = 0; i < held->len; i++) {
+        ns_perf_observer *o = JS_GetOpaque(g_array_index(held, JSValue, i),
+                                           ns_perf_observer_class_id);
+        if (o) ns_perf_observer_release(js->ctx, o);
+    }
+    for (guint i = 0; i < held->len; i++)
+        JS_FreeValue(js->ctx, g_array_index(held, JSValue, i));
+    g_array_free(held, TRUE);
+}
 
 static ns_perf_observer *
 ns_unwrap_perf_observer(JSValueConst v)
