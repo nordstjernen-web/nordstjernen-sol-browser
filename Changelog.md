@@ -8,6 +8,12 @@ Changelog:
   outerHeight report. WPT's runner sizes the window to 800 + (outerWidth -
   innerWidth) wide, so every reftest used to render in an 816 x 695
   viewport instead of 800 x 600.
+* WebDriver's Take Element Screenshot now clips the element to the
+  viewport, as the specification asks. A 32768 x 32768 pixel element made
+  the renderer allocate 3.5 GB and the command time out.
+* A NodeIterator kept its root and reference node out of sight of the
+  garbage collector, so an iterator still reachable when its page closed
+  (stored on window, for example) pinned the whole page's JS heap.
 * document.write called several times from one script inside an element
   now writes its output in order. Each write used to be inserted straight
   after the script element, ahead of the earlier writes, so a loop writing

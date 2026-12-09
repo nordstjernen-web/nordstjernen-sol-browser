@@ -2886,10 +2886,14 @@ wd_cmd_element_screenshot(wd_session *s, wd_call *c)
     RjValue *box = wd_atom(s, w, wd_req_id("box", c->seg[3]), FALSE, c);
     if (!box) return;
     if (!wd_window_render(s, w, NULL)) wd_window_render(s, w, NULL);
-    double x = wd_num(box, "x", 0) + w->scroll_x;
-    double y = wd_num(box, "y", 0) + w->scroll_y;
-    double width = ceil(wd_num(box, "width", 0)), height = ceil(wd_num(box, "height", 0));
+    double left = MAX(wd_num(box, "x", 0), 0.0);
+    double top = MAX(wd_num(box, "y", 0), 0.0);
+    double right = MIN(wd_num(box, "x", 0) + wd_num(box, "width", 0), (double)s->vw);
+    double bottom = MIN(wd_num(box, "y", 0) + wd_num(box, "height", 0), (double)s->vh);
     rj_free(box);
+    double x = left + w->scroll_x, y = top + w->scroll_y;
+    double width = right > left ? ceil(right - left) : 0;
+    double height = bottom > top ? ceil(bottom - top) : 0;
     size_t len = 0;
     unsigned char *png = width >= 1 && height >= 1 && w->proc
         ? ns_rproc_http_screenshot(w->proc, floor(x), floor(y), width, height,
