@@ -82,6 +82,7 @@ typedef struct _PangoAttrFontFeatures NsPangoAttrFontFeatures;
  * @NS_PANGO_ATTR_BASELINE_SHIFT: baseline displacement ([struct@Pango.AttrInt]). Since 1.50
  * @NS_PANGO_ATTR_FONT_SCALE: font-relative size change ([struct@Pango.AttrInt]). Since 1.50
  * @NS_PANGO_ATTR_WIDTH: font width ([struct@Pango.AttrInt]). Since: 1.58
+ * @NS_PANGO_ATTR_SKIP_INK: whether to skip glyph ink when drawing underlines and overlines ([struct@Pango.AttrInt]). Since: 1.59
  * @NS_PANGO_ATTR_WORD_SPACING: extra space at each word separator, as CSS
  *   `word-spacing` specifies it ([struct@Pango.AttrInt]). Since: 1.58
  *
@@ -134,6 +135,7 @@ typedef enum
   NS_PANGO_ATTR_FONT_SCALE,        /* NsPangoAttrInt */
   NS_PANGO_ATTR_WIDTH,             /* NsPangoAttrInt */
   NS_PANGO_ATTR_WORD_SPACING,      /* NsPangoAttrInt */
+  NS_PANGO_ATTR_SKIP_INK,          /* NsPangoAttrInt */
 } NsPangoAttrType;
 
 /**
@@ -621,6 +623,8 @@ NS_PANGO_AVAILABLE_IN_1_50
 NsPangoAttribute *        ns_pango_attr_line_height_new_absolute     (int                          height);
 NS_PANGO_AVAILABLE_IN_1_50
 NsPangoAttribute *        ns_pango_attr_text_transform_new           (NsPangoTextTransform transform);
+NS_PANGO_AVAILABLE_IN_1_59
+NsPangoAttribute *        ns_pango_attr_skip_ink_new                 (NsPangoSkipInk                 skip_ink);
 
 NS_PANGO_AVAILABLE_IN_1_50
 NsPangoAttrString       * ns_pango_attribute_as_string               (NsPangoAttribute              *attr);

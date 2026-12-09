@@ -27,6 +27,7 @@
 #include "ns-break-cache.h"
 #include "ns-item-cache.h"
 #include "ns-pango-cache.h"
+#include "pango-ink-private.h"
 #include "pango-impl-utils.h"
 
 /* Pango has no cache that outlives a NsPangoLayout, so a browser that measures
@@ -797,12 +798,15 @@ drop_shaped_runs (void)
  * items -- they name fonts, but they are keyed on the context's serial, which
  * has just moved -- so those entries are merely unreachable from here on, and
  * dropping them is about the memory they hold rather than about correctness.
+ * The same goes for the renderer's traced glyph outlines, which hold their
+ * fonts alive until dropped.
  */
 void
 ns_pango_shape_cache_font_map_changed (void)
 {
   drop_shaped_runs ();
   ns_pango_item_cache_clear ();
+  _ns_pango_ink_caches_invalidate ();
 }
 
 void

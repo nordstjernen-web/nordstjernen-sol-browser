@@ -280,6 +280,50 @@ ns_pango_hb_font_get_nominal_glyph (hb_font_t      *font,
   return found;
 }
 
+/* HarfBuzz asks for glyphs and advances a run at a time; answering one at a
+ * time through the callbacks above costs a call per character. The parent font
+ * answers for every character it has a glyph for, and the one-at-a-time
+ * callback still takes each character it does not -- and every character while
+ * show flags are set -- so the unknown glyphs and their stand-ins are made up
+ * exactly as before.
+ */
+static unsigned int
+ns_pango_hb_font_get_nominal_glyphs (hb_font_t            *font,
+                                     void                 *font_data,
+                                     unsigned int          count,
+                                     const hb_codepoint_t *first_unicode,
+                                     unsigned int          unicode_stride,
+                                     hb_codepoint_t       *first_glyph,
+                                     unsigned int          glyph_stride,
+                                     void                 *user_data)
+{
+  NsPangoHbShapeContext *context = font_data;
+  unsigned int done = 0;
+
+  while (done < count)
+    {
+      unsigned int n = 0;
+
+      if (context->show_flags == 0)
+        n = hb_font_get_nominal_glyphs (context->parent, count - done,
+                                        first_unicode, unicode_stride,
+                                        first_glyph, glyph_stride);
+      done += n;
+      first_unicode = (const hb_codepoint_t *) ((const char *) first_unicode + n * unicode_stride);
+      first_glyph = (hb_codepoint_t *) ((char *) first_glyph + n * glyph_stride);
+
+      if (done == count ||
+          !ns_pango_hb_font_get_nominal_glyph (font, font_data, *first_unicode, first_glyph, user_data))
+        break;
+
+      done++;
+      first_unicode = (const hb_codepoint_t *) ((const char *) first_unicode + unicode_stride);
+      first_glyph = (hb_codepoint_t *) ((char *) first_glyph + glyph_stride);
+    }
+
+  return done;
+}
+
 static hb_position_t
 ns_pango_hb_font_get_glyph_h_advance (hb_font_t      *font,
                                    void           *font_data,
@@ -299,6 +343,60 @@ ns_pango_hb_font_get_glyph_h_advance (hb_font_t      *font,
     }
 
   return hb_font_get_glyph_h_advance (context->parent, glyph);
+}
+
+/* Whether the parent font has the glyph: neither a stand-in nor made up. */
+static inline gboolean
+is_font_glyph (const NsPangoHbShapeContext *context G_GNUC_UNUSED,
+               hb_codepoint_t               glyph)
+{
+#ifdef NS_PANGO_HB_STAND_INS
+  return glyph < context->stand_in_base;
+#else
+  return (glyph & NS_PANGO_GLYPH_UNKNOWN_FLAG) == 0;
+#endif
+}
+
+/* The parent font answers for a stretch of the font's own glyphs at once. A
+ * stand-in lies past the font's last glyph and a made-up glyph further still,
+ * so either one ends the stretch and goes through the callback above.
+ */
+static void
+ns_pango_hb_font_get_glyph_h_advances (hb_font_t            *font,
+                                       void                 *font_data,
+                                       unsigned int          count,
+                                       const hb_codepoint_t *first_glyph,
+                                       unsigned int          glyph_stride,
+                                       hb_position_t        *first_advance,
+                                       unsigned int          advance_stride,
+                                       void                 *user_data)
+{
+  NsPangoHbShapeContext *context = font_data;
+
+  while (count > 0)
+    {
+      const hb_codepoint_t *glyph = first_glyph;
+      unsigned int n = 0;
+
+      while (n < count && is_font_glyph (context, *glyph))
+        {
+          n++;
+          glyph = (const hb_codepoint_t *) ((const char *) glyph + glyph_stride);
+        }
+
+      if (n > 0)
+        hb_font_get_glyph_h_advances (context->parent, n, first_glyph, glyph_stride,
+                                      first_advance, advance_stride);
+      else
+        {
+          *first_advance = ns_pango_hb_font_get_glyph_h_advance (font, font_data, *first_glyph, user_data);
+          n = 1;
+        }
+
+      first_glyph = (const hb_codepoint_t *) ((const char *) first_glyph + n * glyph_stride);
+      first_advance = (hb_position_t *) ((char *) first_advance + n * advance_stride);
+      count -= n;
+    }
 }
 
 static hb_position_t
@@ -364,7 +462,9 @@ ns_pango_font_get_hb_font_for_context (NsPangoFont           *font,
       hb_font_funcs_t *f = hb_font_funcs_create ();
 
       hb_font_funcs_set_nominal_glyph_func (f, ns_pango_hb_font_get_nominal_glyph, NULL, NULL);
+      hb_font_funcs_set_nominal_glyphs_func (f, ns_pango_hb_font_get_nominal_glyphs, NULL, NULL);
       hb_font_funcs_set_glyph_h_advance_func (f, ns_pango_hb_font_get_glyph_h_advance, NULL, NULL);
+      hb_font_funcs_set_glyph_h_advances_func (f, ns_pango_hb_font_get_glyph_h_advances, NULL, NULL);
       hb_font_funcs_set_glyph_v_advance_func (f, ns_pango_hb_font_get_glyph_v_advance, NULL, NULL);
       hb_font_funcs_set_glyph_extents_func (f, ns_pango_hb_font_get_glyph_extents, NULL, NULL);
 
@@ -614,17 +714,21 @@ ns_pango_hb_shape (const char          *item_text,
   if (NS_PANGO_GRAVITY_IS_IMPROPER (analysis->gravity))
     hb_direction = HB_DIRECTION_REVERSE (hb_direction);
 
-  hb_buffer_flags = HB_BUFFER_FLAG_BOT | HB_BUFFER_FLAG_EOT;
+  /* UNSAFE_TO_CONCAT is produced for every run, not only for the shape cache:
+   * the line breaker reads it from the glyphs to decide where a wrapped item's
+   * glyphs can be reused rather than shaped again.
+   */
+  hb_buffer_flags = (HB_BUFFER_FLAG_BOT |
+                     HB_BUFFER_FLAG_EOT |
+                     HB_BUFFER_FLAG_PRODUCE_UNSAFE_TO_CONCAT);
+
+  if (flags & NS_PANGO_SHAPE_NOT_START_OF_PARAGRAPH)
+    hb_buffer_flags &= ~HB_BUFFER_FLAG_BOT;
+  if (flags & NS_PANGO_SHAPE_NOT_END_OF_PARAGRAPH)
+    hb_buffer_flags &= ~HB_BUFFER_FLAG_EOT;
 
   if (context.show_flags & NS_PANGO_SHOW_IGNORABLES)
     hb_buffer_flags |= HB_BUFFER_FLAG_PRESERVE_DEFAULT_IGNORABLES;
-
-  /* Asked for only when something is going to cut this result up: HarfBuzz
-   * does not produce the flag by default because working it out costs
-   * something, and nothing but the shape cache reads it.
-   */
-  if (cuts != NULL)
-    hb_buffer_flags |= HB_BUFFER_FLAG_PRODUCE_UNSAFE_TO_CONCAT;
 
   /* setup buffer */
 
@@ -743,8 +847,11 @@ ns_pango_hb_shape (const char          *item_text,
       glyphs->log_clusters[i] = hb_glyph->cluster - item_offset;
       infos[i].attr.is_cluster_start = glyphs->log_clusters[i] != last_cluster;
       infos[i].attr.is_color = font_is_color && glyph_has_color (hb_font, hb_glyph->codepoint);
-      if (cuts != NULL &&
-          (hb_glyph_info_get_glyph_flags (hb_glyph) & HB_GLYPH_FLAG_UNSAFE_TO_CONCAT) != 0)
+      infos[i].attr.unsafe_to_break =
+        (hb_glyph_info_get_glyph_flags (hb_glyph) & HB_GLYPH_FLAG_UNSAFE_TO_BREAK) != 0;
+      infos[i].attr.unsafe_to_concat =
+        (hb_glyph_info_get_glyph_flags (hb_glyph) & HB_GLYPH_FLAG_UNSAFE_TO_CONCAT) != 0;
+      if (cuts != NULL && infos[i].attr.unsafe_to_concat)
         mark_unsafe_cut (cuts, glyphs->log_clusters[i]);
       hb_glyph++;
       last_cluster = glyphs->log_clusters[i];
@@ -818,6 +925,7 @@ fallback_shape (const char          *text,
       glyphs->glyphs[i].geometry.x_offset = 0;
       glyphs->glyphs[i].geometry.y_offset = 0;
       glyphs->glyphs[i].geometry.width = logical_rect.width;
+      glyphs->glyphs[i].attr = (NsPangoGlyphVisAttr) { 0 };
 
       glyphs->log_clusters[i] = cluster;
 

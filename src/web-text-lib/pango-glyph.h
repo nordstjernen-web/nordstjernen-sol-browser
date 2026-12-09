@@ -88,11 +88,17 @@ struct _PangoGlyphGeometry
  * NsPangoGlyphVisAttr:
  * @is_cluster_start: set for the first logical glyph in each cluster.
  * @is_color: set if the the font will render this glyph with color. Since 1.50
+ * @unsafe_to_break: set when existing glyphs cannot safely be split at the start
+ *   of this glyph's cluster; callers should reshape the text on both sides of
+ *   the split. Since 1.59
+ * @unsafe_to_concat: set when existing glyphs cannot safely be joined at this
+ *   cluster boundary; callers should shape the combined text again instead
+ *   of concatenating the existing glyph strings. Since 1.59
  *
  * A `NsPangoGlyphVisAttr` structure communicates information between
  * the shaping and rendering phases.
  *
- * Currently, it contains cluster start and color information.
+ * Currently, it contains cluster start, color, and shaping-boundary information.
  * More attributes may be added in the future.
  *
  * Clusters are stored in visual order, within the cluster, glyphs
@@ -104,6 +110,8 @@ struct _PangoGlyphVisAttr
 {
   guint is_cluster_start : 1;
   guint is_color         : 1;
+  guint unsafe_to_break  : 1;
+  guint unsafe_to_concat : 1;
 };
 
 /* A single glyph
@@ -200,6 +208,10 @@ void                    ns_pango_glyph_string_index_to_x_full      (NsPangoGlyph
  * @NS_PANGO_SHAPE_NONE: Default value
  * @NS_PANGO_SHAPE_ROUND_POSITIONS: Round glyph positions and widths to whole device units
  *   This option should be set if the target renderer can't do subpixel positioning of glyphs
+ * @NS_PANGO_SHAPE_NOT_START_OF_PARAGRAPH: The shaped text is not at the start of
+ *   the paragraph. Since 1.59
+ * @NS_PANGO_SHAPE_NOT_END_OF_PARAGRAPH: The shaped text is not at the end of the
+ *   paragraph. Since 1.59
  *
  * Flags influencing the shaping process.
  *
@@ -210,6 +222,8 @@ void                    ns_pango_glyph_string_index_to_x_full      (NsPangoGlyph
 typedef enum {
   NS_PANGO_SHAPE_NONE            = 0,
   NS_PANGO_SHAPE_ROUND_POSITIONS = 1 << 0,
+  NS_PANGO_SHAPE_NOT_START_OF_PARAGRAPH NS_PANGO_AVAILABLE_ENUMERATOR_IN_1_59 = 1 << 2,
+  NS_PANGO_SHAPE_NOT_END_OF_PARAGRAPH NS_PANGO_AVAILABLE_ENUMERATOR_IN_1_59 = 1 << 3,
 } NsPangoShapeFlags;
 
 NS_PANGO_AVAILABLE_IN_1_32
