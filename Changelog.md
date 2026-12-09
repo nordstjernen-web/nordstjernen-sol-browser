@@ -3,6 +3,13 @@ Changelog:
 
 1.0.56-dev:
 ======
+* More memory leaks fixed. A WebAssembly instance holding a JavaScript
+  object as an externref (passed to an exported function or stored in a
+  table) formed a cycle the garbage collector could not see, through the
+  object's realm back to the instance, so the whole page's JS heap
+  (about 2.5 MB) was never freed. Every MediaQueryList created by
+  matchMedia() leaked when its page closed. The compat_mode setting's
+  string was never freed at shutdown.
 * Positioned elements inside a scrolled box no longer drift away from the
   rest of its content on scaled displays. On a 150% display, icons and button
   labels in a scrolled dialog (YouTube's cookie consent box in a small window,

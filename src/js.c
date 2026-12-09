@@ -18799,6 +18799,20 @@ ns_window_matchMedia(JSContext *ctx, JSValueConst this_val,
     return mql;
 }
 
+static void
+ns_js_media_query_lists_release(ns_js *js)
+{
+    if (!js->media_query_lists) return;
+    GPtrArray *lists = js->media_query_lists;
+    js->media_query_lists = NULL;
+    for (guint i = 0; i < lists->len; i++) {
+        JSValue *slot = g_ptr_array_index(lists, i);
+        JS_FreeValue(js->ctx, *slot);
+        g_free(slot);
+    }
+    g_ptr_array_unref(lists);
+}
+
 static JSValue
 ns_window_nd_adopt_style_element(JSContext *ctx, JSValueConst this_val,
                                  int argc, JSValueConst *argv)
@@ -71798,14 +71812,7 @@ ns_js_reset_runtime_state(ns_js *js)
     if (js->timers)
         g_hash_table_remove_all(js->timers);
 
-    if (js->media_query_lists) {
-        for (guint i = 0; i < js->media_query_lists->len; i++) {
-            JSValue *slot = g_ptr_array_index(js->media_query_lists, i);
-            JS_FreeValue(js->ctx, *slot);
-            g_free(slot);
-        }
-        g_ptr_array_set_size(js->media_query_lists, 0);
-    }
+    ns_js_media_query_lists_release(js);
 
     if (js->raf_pending) {
         for (guint i = 0; i < js->raf_pending->len; i++) {
@@ -72893,6 +72900,7 @@ ns_js_free(ns_js *js)
         }
         js->dom_protos_set = 0;
     }
+    ns_js_media_query_lists_release(js);
     ns_mut_observers_release_all(js);
     g_clear_pointer(&js->mutation_observers, g_ptr_array_unref);
     g_clear_pointer(&js->slot_dirty_roots, g_hash_table_destroy);
