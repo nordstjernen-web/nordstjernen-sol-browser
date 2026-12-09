@@ -1867,11 +1867,11 @@ static void *__js_realloc(JSMallocContext *s, void *ptr, size_t size)
 {
     JSMallocBlockHeader *b;
     JSBlockKind kind;
-    if (ptr == NULL) {
-        return __js_malloc(s, size);
-    } else if (size == 0) {
+    if (size == 0) {
         __js_free(s, ptr);
         return NULL;
+    } else if (ptr == NULL) {
+        return __js_malloc(s, size);
     } else if (unlikely(size > JS_MALLOC_MAX_SIZE)) {
         return NULL;
     }

@@ -34008,10 +34008,10 @@ ns_mut_observer_targets_clear(ns_mut_observer *o)
 }
 
 static void
-ns_mut_observer_free(ns_js *js, ns_mut_observer *o)
+ns_mut_observer_free(JSRuntime *rt, ns_mut_observer *o)
 {
     if (!o) return;
-    if (js && js->ctx) JS_FreeValue(js->ctx, o->cb);
+    JS_FreeValueRT(rt, o->cb);
     if (o->targets) {
         ns_mut_observer_targets_clear(o);
         g_array_free(o->targets, TRUE);
@@ -34028,12 +34028,21 @@ ns_mut_observer_finalizer(JSRuntime *rt, JSValue val)
     ns_js *js = JS_GetRuntimeOpaque(rt);
     if (js && js->mutation_observers)
         g_ptr_array_remove_fast(js->mutation_observers, o);
-    ns_mut_observer_free(js, o);
+    ns_mut_observer_free(rt, o);
+}
+
+static void
+ns_mut_observer_gc_mark(JSRuntime *rt, JSValueConst val,
+                        JS_MarkFunc *mark_func)
+{
+    ns_mut_observer *o = JS_GetOpaque(val, ns_mut_observer_class_id);
+    if (o) JS_MarkValue(rt, o->cb, mark_func);
 }
 
 static JSClassDef ns_mut_observer_class = {
     "MutationObserver",
     .finalizer = ns_mut_observer_finalizer,
+    .gc_mark   = ns_mut_observer_gc_mark,
 };
 
 static ns_mut_observer *
@@ -34938,6 +34947,27 @@ ns_mut_observer_release(JSContext *ctx, ns_mut_observer *o)
     }
 }
 
+static void
+ns_mut_observers_release_all(ns_js *js)
+{
+    if (!js->ctx || !js->mutation_observers) return;
+    GArray *held = g_array_new(FALSE, FALSE, sizeof(JSValue));
+    for (guint i = 0; i < js->mutation_observers->len; i++) {
+        ns_mut_observer *o = g_ptr_array_index(js->mutation_observers, i);
+        if (!o) continue;
+        JSValue w = JS_DupValue(js->ctx, o->wrapper);
+        g_array_append_val(held, w);
+    }
+    for (guint i = 0; i < held->len; i++) {
+        ns_mut_observer *o =
+            ns_unwrap_mut_observer(g_array_index(held, JSValue, i));
+        if (o) ns_mut_observer_release(js->ctx, o);
+    }
+    for (guint i = 0; i < held->len; i++)
+        JS_FreeValue(js->ctx, g_array_index(held, JSValue, i));
+    g_array_free(held, TRUE);
+}
+
 static JSValue
 ns_mut_observer_disconnect(JSContext *ctx, JSValueConst this_val,
                            int argc, JSValueConst *argv)
@@ -35142,15 +35172,16 @@ ns_io_observer_targets_clear(JSContext *ctx, ns_io_observer *o)
 }
 
 static void
-ns_io_observer_free(ns_js *js, ns_io_observer *o)
+ns_io_observer_free(JSRuntime *rt, ns_io_observer *o)
 {
     if (!o) return;
-    if (js && js->ctx) {
-        JS_FreeValue(js->ctx, o->cb);
-        JS_FreeValue(js->ctx, o->root_wrapper);
-        ns_io_observer_targets_clear(js->ctx, o);
+    JS_FreeValueRT(rt, o->cb);
+    JS_FreeValueRT(rt, o->root_wrapper);
+    if (o->targets) {
+        for (guint i = 0; i < o->targets->len; i++)
+            JS_FreeValueRT(rt, g_array_index(o->targets, ns_io_target, i).wrapper);
+        g_array_free(o->targets, TRUE);
     }
-    if (o->targets)    g_array_free(o->targets, TRUE);
     if (o->thresholds) g_array_free(o->thresholds, TRUE);
     g_free(o->root_margin_text);
     g_free(o);
@@ -35164,13 +35195,51 @@ ns_io_observer_finalizer(JSRuntime *rt, JSValue val)
     ns_js *js = JS_GetRuntimeOpaque(rt);
     if (js && js->intersection_observers)
         g_ptr_array_remove_fast(js->intersection_observers, o);
-    ns_io_observer_free(js, o);
+    ns_io_observer_free(rt, o);
+}
+
+static void
+ns_io_observer_gc_mark(JSRuntime *rt, JSValueConst val,
+                       JS_MarkFunc *mark_func)
+{
+    ns_io_observer *o = JS_GetOpaque(val, ns_io_observer_class_id);
+    if (!o) return;
+    JS_MarkValue(rt, o->cb, mark_func);
+    JS_MarkValue(rt, o->root_wrapper, mark_func);
+    for (guint i = 0; o->targets && i < o->targets->len; i++)
+        JS_MarkValue(rt, g_array_index(o->targets, ns_io_target, i).wrapper,
+                     mark_func);
 }
 
 static JSClassDef ns_io_observer_class = {
     "IntersectionObserver",
     .finalizer = ns_io_observer_finalizer,
+    .gc_mark   = ns_io_observer_gc_mark,
 };
+
+static void
+ns_io_observers_release_all(ns_js *js)
+{
+    if (!js->ctx || !js->intersection_observers) return;
+    GArray *held = g_array_new(FALSE, FALSE, sizeof(JSValue));
+    for (guint i = 0; i < js->intersection_observers->len; i++) {
+        ns_io_observer *o = g_ptr_array_index(js->intersection_observers, i);
+        if (!o) continue;
+        JSValue w = JS_DupValue(js->ctx, o->wrapper);
+        g_array_append_val(held, w);
+    }
+    for (guint i = 0; i < held->len; i++) {
+        ns_io_observer *o = JS_GetOpaque(g_array_index(held, JSValue, i),
+                                         ns_io_observer_class_id);
+        if (!o) continue;
+        o->disconnected = TRUE;
+        ns_io_observer_targets_clear(js->ctx, o);
+        ns_io_observer_set_pin(js->ctx, o, FALSE);
+    }
+    for (guint i = 0; i < held->len; i++)
+        JS_FreeValue(js->ctx, g_array_index(held, JSValue, i));
+    g_array_free(held, TRUE);
+}
 
 static ns_io_observer *
 ns_unwrap_io_observer(JSValueConst v)
@@ -66885,6 +66954,7 @@ ns_install_dom_hierarchy(ns_js *js, JSContext *ctx, JSValueConst global)
     JSValue htmldoc_proto = ns_proto_of(ctx, global, "HTMLDocument");
     if (JS_IsObject(htmldoc_proto) && JS_IsObject(doc_proto))
         JS_SetPrototype(ctx, htmldoc_proto, doc_proto);
+    JS_FreeValue(ctx, js->proto_document);
     js->proto_document = JS_IsObject(htmldoc_proto) ? htmldoc_proto
                                                     : JS_DupValue(ctx, doc_proto);
     if (JS_IsObject(htmldoc_proto)) JS_FreeValue(ctx, doc_proto);
@@ -71816,28 +71886,9 @@ ns_js_reset_runtime_state(ns_js *js)
     if (js->pinned_wrappers_set)
         ns_pinned_wrappers_release(js);
 
-    if (js->mutation_observers) {
-        for (guint i = 0; i < js->mutation_observers->len; i++) {
-            ns_mut_observer *o = g_ptr_array_index(js->mutation_observers, i);
-            if (o) ns_mut_observer_release(js->ctx, o);
-        }
-    }
-
-    if (js->intersection_observers) {
-        for (guint i = 0; i < js->intersection_observers->len; i++) {
-            ns_io_observer *o = g_ptr_array_index(js->intersection_observers, i);
-            if (!o) continue;
-            o->disconnected = TRUE;
-            ns_io_observer_targets_clear(js->ctx, o);
-        }
-    }
-
-    if (js->perf_observers) {
-        for (guint i = 0; i < js->perf_observers->len; i++) {
-            ns_perf_observer *o = g_ptr_array_index(js->perf_observers, i);
-            if (o) ns_perf_observer_release(js->ctx, o);
-        }
-    }
+    ns_mut_observers_release_all(js);
+    ns_io_observers_release_all(js);
+    ns_perf_observers_release_all(js);
     js->perf_drain_scheduled = FALSE;
 
     if (js->orphan_nodes) {
@@ -72614,14 +72665,8 @@ ns_js_free(ns_js *js)
         js->history_entries = NULL;
     }
     if (js->perf_entries) g_ptr_array_free(js->perf_entries, TRUE);
-    if (js->perf_observers) {
-        for (guint i = 0; i < js->perf_observers->len; i++) {
-            ns_perf_observer *o = g_ptr_array_index(js->perf_observers, i);
-            if (o) ns_perf_observer_release(js->ctx, o);
-        }
-        g_ptr_array_free(js->perf_observers, TRUE);
-        js->perf_observers = NULL;
-    }
+    ns_perf_observers_release_all(js);
+    g_clear_pointer(&js->perf_observers, g_ptr_array_unref);
     if (js->node_iters) {
         g_ptr_array_free(js->node_iters, TRUE);
         js->node_iters = NULL;
@@ -72848,29 +72893,12 @@ ns_js_free(ns_js *js)
         }
         js->dom_protos_set = 0;
     }
-    if (js->mutation_observers) {
-        for (guint i = 0; i < js->mutation_observers->len; i++) {
-            ns_mut_observer *o = g_ptr_array_index(js->mutation_observers, i);
-            if (!o) continue;
-            o->disconnected = TRUE;
-            if (o->records) g_ptr_array_set_size(o->records, 0);
-            if (o->targets) g_array_set_size(o->targets, 0);
-        }
-        g_ptr_array_free(js->mutation_observers, TRUE);
-        js->mutation_observers = NULL;
-    }
+    ns_mut_observers_release_all(js);
+    g_clear_pointer(&js->mutation_observers, g_ptr_array_unref);
     g_clear_pointer(&js->slot_dirty_roots, g_hash_table_destroy);
     g_clear_pointer(&js->slot_assigned_hashes, g_hash_table_destroy);
-    if (js->intersection_observers) {
-        for (guint i = 0; i < js->intersection_observers->len; i++) {
-            ns_io_observer *o = g_ptr_array_index(js->intersection_observers, i);
-            if (!o) continue;
-            o->disconnected = TRUE;
-            if (o->targets) g_array_set_size(o->targets, 0);
-        }
-        g_ptr_array_free(js->intersection_observers, TRUE);
-        js->intersection_observers = NULL;
-    }
+    ns_io_observers_release_all(js);
+    g_clear_pointer(&js->intersection_observers, g_ptr_array_unref);
     if (js->resize_observers) {
         for (guint i = 0; i < js->resize_observers->len; i++) {
             JSValue o = JS_MKPTR(JS_TAG_OBJECT,

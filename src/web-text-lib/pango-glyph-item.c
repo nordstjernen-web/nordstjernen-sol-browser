@@ -511,11 +511,25 @@ split_before_cluster_start (ApplyAttrsState *state)
  * Since: 1.2
  */
 GSList *
-ns_pango_glyph_item_apply_attrs (NsPangoGlyphItem   *glyph_item,
-			      const char       *text,
-			      NsPangoAttrList    *list)
+ns_pango_glyph_item_apply_attrs (NsPangoGlyphItem *glyph_item,
+                              const char     *text,
+                              NsPangoAttrList  *list)
 {
   NsPangoAttrIterator iter;
+  GSList *result;
+
+  _ns_pango_attr_list_get_iterator (list, &iter);
+  result = _ns_pango_glyph_item_apply_attrs (glyph_item, text, &iter);
+  _ns_pango_attr_iterator_destroy (&iter);
+
+  return result;
+}
+
+GSList *
+_ns_pango_glyph_item_apply_attrs (NsPangoGlyphItem    *glyph_item,
+                               const char        *text,
+                               NsPangoAttrIterator *iter)
+{
   GSList *result = NULL;
   ApplyAttrsState state;
   gboolean start_new_segment = FALSE;
@@ -538,16 +552,15 @@ ns_pango_glyph_item_apply_attrs (NsPangoGlyphItem   *glyph_item,
 
   /* Advance the attr iterator to the start of the item
    */
-  _ns_pango_attr_list_get_iterator (list, &iter);
   do
     {
-      ns_pango_attr_iterator_range (&iter, &range_start, &range_end);
+      ns_pango_attr_iterator_range (iter, &range_start, &range_end);
       if (range_end > glyph_item->item->offset)
 	break;
     }
-  while (ns_pango_attr_iterator_next (&iter));
+  while (ns_pango_attr_iterator_next (iter));
 
-  state.segment_attrs = ns_pango_attr_iterator_get_attrs (&iter);
+  state.segment_attrs = ns_pango_attr_iterator_get_attrs (iter);
 
   is_ellipsis = (glyph_item->item->analysis.flags & NS_PANGO_ANALYSIS_FLAG_IS_ELLIPSIS) != 0;
 
@@ -576,7 +589,7 @@ ns_pango_glyph_item_apply_attrs (NsPangoGlyphItem   *glyph_item,
 	{
 	  result = g_slist_prepend (result,
 				    split_before_cluster_start (&state));
-	  state.segment_attrs = ns_pango_attr_iterator_get_attrs (&iter);
+	  state.segment_attrs = ns_pango_attr_iterator_get_attrs (iter);
 	}
 
       start_new_segment = FALSE;
@@ -595,8 +608,8 @@ ns_pango_glyph_item_apply_attrs (NsPangoGlyphItem   *glyph_item,
 	   */
 	  start_new_segment = TRUE;
 
-	  have_next = ns_pango_attr_iterator_next (&iter);
-	  ns_pango_attr_iterator_range (&iter, &range_start, &range_end);
+	  have_next = ns_pango_attr_iterator_next (iter);
+	  ns_pango_attr_iterator_range (iter, &range_start, &range_end);
 
 	  if (range_start >= state.iter.end_index) /* New range doesn't intersect this cluster */
 	    {
@@ -620,7 +633,7 @@ ns_pango_glyph_item_apply_attrs (NsPangoGlyphItem   *glyph_item,
 	    }
 
 	  state.segment_attrs = g_slist_concat (state.segment_attrs,
-						ns_pango_attr_iterator_get_attrs (&iter));
+						ns_pango_attr_iterator_get_attrs (iter));
 	}
       while (have_next);
     }
@@ -633,8 +646,6 @@ ns_pango_glyph_item_apply_attrs (NsPangoGlyphItem   *glyph_item,
 
   if (LTR (glyph_item))
     result = g_slist_reverse (result);
-
-  _ns_pango_attr_iterator_destroy (&iter);
 
   return result;
 }

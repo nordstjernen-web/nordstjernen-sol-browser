@@ -15,6 +15,18 @@ Changelog:
   then keeps. With GL on Windows the window process's working set drops by
   60-90 MB on Wikipedia and BBC News. Cairo (Windows' default) and Vulkan
   keep the CPU copy, which is what they draw from.
+* Fewer memory leaks in the JavaScript engine. Every page leaked JS memory
+  when it closed: about 800 blocks on a plain test page, more on
+  script-heavy sites.
+  Freeing an empty buffer through the engine's allocator allocated a
+  block instead, so each regular expression with a character class
+  (`[a-z]`, `\d`) leaked one or two blocks. MutationObserver,
+  IntersectionObserver and PerformanceObserver objects still observing when
+  a page closed were never released, keeping their callbacks, closures and
+  target elements alive. The cycle collector now sees an observer's
+  callback, so an observer whose callback refers back to it can be
+  reclaimed. The HTMLDocument prototype was referenced twice, and one
+  reference was never freed, in every page and iframe.
 * The crash watchdog is its own small program, nordstjernen-watchdog, which
   links only GLib. It used to be a second copy of the full browser
   executable, which loaded GTK, the engine and about 146 DLLs just to wait
@@ -38,6 +50,19 @@ Changelog:
   in about half the time: the Media Foundation decoder probe runs on a
   background thread instead of holding up start-up for about 60 ms, and
   fontconfig initialises alongside the rest of start-up.
+* Text: web-text-lib takes the line-wrapping work of Pango 1.59.0. A
+  wrapped item reuses the glyphs already shaped for the whole item where
+  HarfBuzz says a cut is safe, and reshapes only the edges of a fragment
+  where it is not; reuse is limited to Latin, Greek, Cyrillic and Hebrew.
+  HarfBuzz's glyph lookups and advances are answered in batches, and
+  attributes are applied to a layout's runs in one pass. Layout is
+  unchanged: `NS_PANGO_SHAPE_CACHE=verify` now also reshapes every reused
+  fragment and warns on a difference, and `NS_PANGO_SHAPE_CACHE=0` turns
+  reuse off. Ported from Northstar.
+* Text: double and wavy underlines, overlines and `::first-line`
+  underlines now follow `text-decoration-skip-ink` too, using Pango
+  1.59.0's skip-ink; solid underlines already did. `auto` keeps CJK text
+  continuous.
 * CI: the Android and Java workflows build with Gradle 9.9.3, the version
   the Gradle wrapper already names, instead of 9.8.2.
 * `about:mozilla` shows quotes from Frank Herbert's *Dune* in white on the
