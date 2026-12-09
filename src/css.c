@@ -29828,6 +29828,29 @@ ns_style_clone(const ns_style *src)
     for (gsize i = 0; i < G_N_ELEMENTS(pseudos); i++)
         if (*pseudos[i]) (*pseudos[i])->ref++;
     if (c->vars) ns_var_map_ref(c->vars);
+    c->shared = FALSE;
+    return c;
+}
+
+ns_style *
+ns_style_unshare(GHashTable *styles, const void *node, ns_style *s)
+{
+    if (!s || !s->shared) return s;
+    ns_style *c = ns_style_clone(s);
+    c->share_id = s->share_id;
+    ns_style **pseudos[] = {
+        &c->before, &c->after, &c->first_letter, &c->first_line, &c->placeholder,
+        &c->selection, &c->marker, &c->backdrop, &c->file_selector_button,
+        &c->progress_value,
+        &c->hidden_before, &c->hidden_after,
+    };
+    for (gsize i = 0; i < G_N_ELEMENTS(pseudos); i++) {
+        ns_style *ps = *pseudos[i];
+        if (!ps) continue;
+        *pseudos[i] = ns_style_clone(ps);
+        ns_style_free(ps);
+    }
+    g_hash_table_insert(styles, (gpointer)node, c);
     return c;
 }
 
@@ -38996,46 +39019,6 @@ typedef struct {
     GArray *p;
 } ns_pe_gather;
 
-static ns_var_map *
-ns_style_vars_clone(ns_var_map *vars)
-{
-    return ns_var_map_ref(vars);
-}
-
-static ns_style *
-ns_style_clone_shared(const ns_style *s)
-{
-    if (!s) return NULL;
-    ns_style *c = ns_style_alloc();
-    c->share_id = s->share_id;
-    c->display  = s->display;
-    c->clamps_lines = s->clamps_lines;
-    c->explicit_inherit = s->explicit_inherit;
-    c->env_dependent = s->env_dependent;
-    c->currentcolor_bits = s->currentcolor_bits;
-    c->scheme_dark = s->scheme_dark;
-    c->inherited_bits = s->inherited_bits;
-    for (int i = 0; i < NS_CSS_PROP_COUNT; i++) {
-        c->values[i] = s->values[i];
-        if (c->values[i]) c->values[i]->ref++;
-    }
-    c->before       = ns_style_clone_shared(s->before);
-    c->after        = ns_style_clone_shared(s->after);
-    c->first_letter = ns_style_clone_shared(s->first_letter);
-    c->first_line   = ns_style_clone_shared(s->first_line);
-    c->placeholder  = ns_style_clone_shared(s->placeholder);
-    c->selection    = ns_style_clone_shared(s->selection);
-    c->marker       = ns_style_clone_shared(s->marker);
-    c->backdrop     = ns_style_clone_shared(s->backdrop);
-    c->file_selector_button = ns_style_clone_shared(
-        s->file_selector_button);
-    c->progress_value = ns_style_clone_shared(s->progress_value);
-    c->hidden_before = ns_style_clone_shared(s->hidden_before);
-    c->hidden_after  = ns_style_clone_shared(s->hidden_after);
-    c->vars = ns_style_vars_clone(s->vars);
-    return c;
-}
-
 #define SHARE_KEY_MATCH_BYTES \
     (sizeof(int) * 9 + sizeof(((match_entry *)0)->important) + \
      sizeof(((match_entry *)0)->inline_style) + \
@@ -39280,6 +39263,17 @@ frame_inner_display_to_flow_root(const ns_node *el, ns_style *s)
         s->display.inner == NS_DISPLAY_INNER_TABLE ||
         s->display.inner == NS_DISPLAY_INNER_RUBY)
         s->display.inner = NS_DISPLAY_INNER_FLOW_ROOT;
+}
+
+static gboolean
+shared_style_fits_element(const ns_node *el, const ns_style *s)
+{
+    if (s->display.box == NS_DISPLAY_BOX_CONTENTS &&
+        element_cannot_be_unboxed(el))
+        return FALSE;
+    return !ns_node_is_tag(el, NS_TAG_BUTTON) &&
+           !ns_node_is_tag(el, NS_TAG_IFRAME) &&
+           !ns_node_is_tag(el, NS_TAG_FRAME);
 }
 
 static void
@@ -39968,10 +39962,17 @@ cascade_walk(ns_node *node,
         }
         if (shared) {
             ns_style_free(s);
-            s = ns_style_clone_shared(shared);
-            display_contents_to_none(node, s);
-            button_inline_to_inline_block(node, s);
-            frame_inner_display_to_flow_root(node, s);
+            if (shared_style_fits_element(node, shared)) {
+                s = (ns_style *)shared;
+                s->shared = TRUE;
+                s->ref++;
+            } else {
+                s = ns_style_clone(shared);
+                s->share_id = shared->share_id;
+                display_contents_to_none(node, s);
+                button_inline_to_inline_block(node, s);
+                frame_inner_display_to_flow_root(node, s);
+            }
             g_array_set_size(matches, 0);
             g_array_set_size(var_matches, 0);
             g_array_set_size(pending_matches, 0);

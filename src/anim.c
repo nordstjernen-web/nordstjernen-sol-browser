@@ -1359,6 +1359,10 @@ ns_anim_observe_all(ns_anim *a, GHashTable *styles, gint64 now_us)
         ns_anim_observe_item item = { key, val, node_depth(key) };
         g_array_append_val(items, item);
     }
+    for (guint i = 0; i < items->len; i++) {
+        ns_anim_observe_item *item = &g_array_index(items, ns_anim_observe_item, i);
+        item->style = ns_style_unshare(styles, item->node, (ns_style *)item->style);
+    }
     g_array_sort(items, observe_item_cmp);
     for (guint i = 0; i < items->len; i++) {
         const ns_anim_observe_item *item = &g_array_index(items, ns_anim_observe_item, i);
@@ -1403,6 +1407,7 @@ apply_propagate(GHashTable *styles, const ns_node *node, int prop,
         ns_style *st = g_hash_table_lookup(styles, c);
         gboolean inherits = st && st->values[prop] == base;
         if (inherits) {
+            st = ns_style_unshare(styles, c, st);
             style_set_value(st, prop, current);
             apply_propagate_pseudos(st, prop, base, current);
         }
@@ -1500,6 +1505,7 @@ ns_anim_apply(ns_anim *a, GHashTable *styles)
         ns_anim_state *s = val;
         ns_style *st = g_hash_table_lookup(styles, key);
         if (!st) continue;
+        st = ns_style_unshare(styles, key, st);
         gboolean mutated = FALSE;
         if (s->base_values) g_hash_table_remove_all(s->base_values);
         if (s->chans)
