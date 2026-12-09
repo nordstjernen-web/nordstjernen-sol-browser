@@ -335,6 +335,8 @@ struct ns_js {
     int           eval_depth;
     GString      *document_write_buffer;
     ns_node      *document_write_script;
+    const ns_node *document_write_last_script;
+    const ns_node *document_write_last;
     gboolean      document_write_parser_open;
     const ns_node *document_write_body_doc;
     guint         document_write_body_count;
