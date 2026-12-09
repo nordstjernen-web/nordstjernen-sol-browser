@@ -1,6 +1,7 @@
 /* Nordstjernen: the page as cached tile and viewport-layer textures. */
 
 #include "pagelayers.h"
+#include "../rproc_http.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -71,6 +72,7 @@ struct NsLayerUpdate {
     gboolean    wheels_all;
     GPtrArray  *videos;
     gboolean    videos_listed;
+    size_t      pixel_budget;
 };
 
 struct NsPageLayers {
@@ -130,15 +132,19 @@ pl_video_free(gpointer p)
 }
 
 static GdkTexture *
-pl_texture(const unsigned char *map, size_t map_size, long long at, int width,
-           int rows)
+pl_texture(NsLayerUpdate *u, const unsigned char *map, size_t map_size,
+           long long at, int width, int rows)
 {
-    size_t off = at >= 0 ? (size_t)at : map_size + 1;
     size_t row = (size_t)width * 4u;
-    if (!map || width <= 0 || rows <= 0 || off > map_size ||
-        (size_t)rows * row > map_size - off)
+    if (!map || at < 0 || width <= 0 || rows <= 0 ||
+        (size_t)at > map_size ||
+        (size_t)rows * row > map_size - (size_t)at ||
+        (size_t)rows * row > u->pixel_budget ||
+        ns_rproc_shm_commit((unsigned char *)map + at,
+                            (size_t)rows * row) != 0)
         return NULL;
-    GBytes *bytes = g_bytes_new(map + off, (size_t)rows * row);
+    u->pixel_budget -= (size_t)rows * row;
+    GBytes *bytes = g_bytes_new(map + at, (size_t)rows * row);
     GdkTexture *tex = gdk_memory_texture_new(width, rows, GDK_MEMORY_DEFAULT,
                                              bytes, row);
     g_bytes_unref(bytes);
@@ -189,7 +195,7 @@ pl_parse_vp(NsLayerUpdate *u, const char *line, const unsigned char *map,
     l.has_top = has_top != 0;
     l.has_bottom = has_bottom != 0;
     l.keep = at < 0;
-    l.tex = pl_texture(map, map_size, at, w, h);
+    l.tex = pl_texture(u, map, map_size, at, w, h);
     g_ptr_array_add(u->vp, g_memdup2(&l, sizeof l));
 }
 
@@ -205,7 +211,7 @@ pl_parse_tile(NsLayerUpdate *u, const char *line, const unsigned char *map,
                &part.x, &part.y, &w, &h, &at) != 7 ||
         part.layer < 0 || part.layer > u->n_vp)
         return;
-    part.tex = pl_texture(map, map_size, at, w, h);
+    part.tex = pl_texture(u, map, map_size, at, w, h);
     if (part.tex)
         g_ptr_array_add(pl_update_tile(u, index)->parts,
                         g_memdup2(&part, sizeof part));
@@ -266,7 +272,7 @@ pl_parse_video_frame(NsLayerUpdate *u, const char *line,
                &at) != 5)
         return;
     f.deadline_us = deadline;
-    f.tex = at >= 0 ? pl_texture(map, map_size, at, fw, fh) : NULL;
+    f.tex = at >= 0 ? pl_texture(u, map, map_size, at, fw, fh) : NULL;
     g_array_append_val(v->frames, f);
 }
 
@@ -314,6 +320,7 @@ ns_layer_update_parse(const char *desc, const unsigned char *map,
     u->videos = g_ptr_array_new_with_free_func(pl_video_free);
     char **lines = g_strsplit(desc, "\n", -1);
     gboolean ok = lines[0] && pl_parse_gen(u, lines[0]);
+    u->pixel_budget = map_size;
     for (int i = 1; ok && lines[i]; i++)
         pl_parse_line(u, lines[i], map, map_size);
     g_strfreev(lines);

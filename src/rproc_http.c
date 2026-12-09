@@ -359,7 +359,8 @@ spawn_common(const char *renderer_path, int max_width, int max_height, int shm,
     unsigned char *map = NULL;
     unsigned char *rxbuf = NULL;
     if (shm) {
-        mapping = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE,
+        mapping = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL,
+                                     PAGE_READWRITE | SEC_RESERVE,
                                      (DWORD)((uint64_t)size >> 32),
                                      (DWORD)(size & 0xffffffffu), NULL);
         if (!mapping)
@@ -849,6 +850,37 @@ frame_head_fits(const ns_rproc_http *r, const http_head *head, int width,
                      (uint64_t)head->x_stride * (uint64_t)head->x_h;
 }
 
+int
+ns_rproc_shm_commit(unsigned char *at, size_t len)
+{
+#ifdef _WIN32
+    MEMORY_BASIC_INFORMATION mbi;
+    if (!at || len == 0)
+        return 0;
+    if (VirtualQuery(at, &mbi, sizeof mbi) == 0)
+        return -1;
+    size_t span = (size_t)((unsigned char *)mbi.BaseAddress + mbi.RegionSize -
+                           at);
+    if (mbi.State == MEM_COMMIT && span >= len)
+        return 0;
+    if (mbi.Type != MEM_MAPPED)
+        return -1;
+    return VirtualAlloc(at, len, MEM_COMMIT, PAGE_READWRITE) ? 0 : -1;
+#else
+    (void)at;
+    (void)len;
+    return 0;
+#endif
+}
+
+static int
+shm_frame_readable(const ns_rproc_http *r, const http_head *head)
+{
+    return !r->shm ||
+           ns_rproc_shm_commit(r->map, (size_t)head->x_stride *
+                                           (size_t)head->x_h) == 0;
+}
+
 static void
 shm_note_linear_frame(ns_rproc_http *r, const ns_rproc_http_frame *out)
 {
@@ -921,7 +953,8 @@ ns_rproc_http_render_wheel(ns_rproc_http *r, int width, int height,
         shm_attach_unchanged_frame(r, &head, out);
         return 0;
     }
-    if (!frame_head_fits(r, &head, width, height))
+    if (!frame_head_fits(r, &head, width, height) ||
+        !shm_frame_readable(r, &head))
         return -1;
     frame_fill_from_head(out, &head);
     out->width = (int)head.x_w;
@@ -991,7 +1024,8 @@ tiles_read_frame(ns_rproc_http *r, const http_head *head, int width,
         out->unchanged = 1;
         return 0;
     }
-    if (!frame_head_fits(r, head, width, height))
+    if (!frame_head_fits(r, head, width, height) ||
+        !shm_frame_readable(r, head))
         return -1;
     frame_fill_from_head(out, head);
     out->width = (int)head->x_w;

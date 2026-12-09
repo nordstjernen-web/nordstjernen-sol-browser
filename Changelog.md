@@ -3,6 +3,14 @@ Changelog:
 
 1.0.56-dev:
 ======
+* Each tab's shared tile buffer on Windows is now committed only as the
+  renderer fills it, instead of charging the full window-sized buffer (81 MB
+  on a 4K screen) to system commit when the tab opens: a blank tab commits
+  3 MB, Wikipedia about 53 MB. Both processes commit a range before touching
+  it, so a renderer that points the window process at an unwritten range
+  gets zeros instead of crashing it, and one update may read at most the
+  buffer's size in total, so a renderer cannot make the window process copy
+  the same range over and over.
 * More memory leaks fixed. A WebAssembly instance holding a JavaScript
   object as an externref (passed to an exported function or stored in a
   table) formed a cycle the garbage collector could not see, through the
