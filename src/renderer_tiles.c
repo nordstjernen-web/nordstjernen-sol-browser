@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "ipc_http.h"
+#include "rproc_http.h"
 #include "layers.h"
 
 #define NS_TILE_PREFETCH_MAX  4
@@ -241,7 +242,9 @@ tiles_crop(const unsigned char *buf, int width, int rows, size_t row_bytes)
 static gboolean
 tiles_out_fits(const tiles_out *o, size_t rows)
 {
-    return o->off + rows * o->row_bytes <= o->cap;
+    size_t need = rows * o->row_bytes;
+    return o->off <= o->cap && need <= o->cap - o->off &&
+           ns_rproc_shm_commit(o->fb + o->off, need) == 0;
 }
 
 static size_t
@@ -421,7 +424,9 @@ tiles_write_video_frame(tiles_video_out *vo, const ns_video_frame_ref *f,
     gboolean held = tiles_list_has(vo->r->vheld, vo->r->n_vheld,
                                    (long)f->serial);
     if (!held && (vo->fresh || f->serial > sent)) {
-        if (o->off > o->cap || need > o->cap - o->off) return FALSE;
+        if (o->off > o->cap || need > o->cap - o->off ||
+            ns_rproc_shm_commit(o->fb + o->off, need) != 0)
+            return FALSE;
         ns_texture_download(f->tex, o->fb + o->off, row);
         at = (long long)o->off;
         o->off += need;

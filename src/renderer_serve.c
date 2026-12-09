@@ -10,6 +10,7 @@
 #include "download.h"
 #include "libnordstjernen.h"
 #include "renderer_tiles.h"
+#include "rproc_http.h"
 #include "layers.h"
 #include "print.h"
 #include "proc_limits.h"
@@ -560,6 +561,12 @@ render_frame(ns_renderer_session *s, render_view *rv)
                     rv->scale == s->frame_scale;
     if (rv->unchanged) return;
     int stride = rv->vw * 4;
+    if (s->shm_mode &&
+        ns_rproc_shm_commit(s->fb, (size_t)stride * (size_t)rv->vh) != 0) {
+        rv->render_rc = -1;
+        s->frame_valid = 0;
+        return;
+    }
     rv->render_rc = ns_browser_render_argb32(s->cur, (int)rv->sx,
                                              (int)rv->sy, rv->vw, rv->vh,
                                              rv->scale, s->fb, stride);

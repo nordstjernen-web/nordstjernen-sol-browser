@@ -160,6 +160,7 @@ int  ns_rproc_http_render_tiles(ns_rproc_http *r, int width, int height,
                                 const ns_rproc_http_tiles_req *tiles,
                                 ns_rproc_http_frame *out);
 size_t ns_rproc_http_map_size(const ns_rproc_http *r);
+int  ns_rproc_shm_commit(unsigned char *at, size_t len);
 int  ns_rproc_http_tick_page(ns_rproc_http *r, ns_rproc_http_tick *out);
 void ns_rproc_http_tick_clear(ns_rproc_http_tick *out);
 char *ns_rproc_http_link_at(ns_rproc_http *r, int x, int y);
