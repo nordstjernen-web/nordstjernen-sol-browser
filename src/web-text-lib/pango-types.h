@@ -29,6 +29,22 @@
 
 G_BEGIN_DECLS
 
+/**
+ * NsPangoSkipInk:
+ * @NS_PANGO_SKIP_INK_NONE: Draw continuous decorations
+ * @NS_PANGO_SKIP_INK_AUTO: Skip glyph ink where appropriate for the script
+ * @NS_PANGO_SKIP_INK_ALL: Skip glyph ink regardless of the script
+ *
+ * Controls whether underlines and overlines avoid glyph ink.
+ *
+ * Since: 1.59
+ */
+typedef enum {
+  NS_PANGO_SKIP_INK_NONE NS_PANGO_AVAILABLE_ENUMERATOR_IN_1_59,
+  NS_PANGO_SKIP_INK_AUTO NS_PANGO_AVAILABLE_ENUMERATOR_IN_1_59,
+  NS_PANGO_SKIP_INK_ALL NS_PANGO_AVAILABLE_ENUMERATOR_IN_1_59
+} NsPangoSkipInk;
+
 typedef struct _PangoLogAttr NsPangoLogAttr;
 
 #ifndef __GI_SCANNER__

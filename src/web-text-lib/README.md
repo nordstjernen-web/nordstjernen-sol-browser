@@ -60,8 +60,9 @@ nothing has read since the last sweep rather than clearing outright.
 than only for the context's own, bounded, and dropped when the fontmap
 changes. `ns_pango_cache_trim` gives back everything nothing has read since
 the last sweep, and `ns_pango_cache_clear` gives back the lot. Set
-`NS_PANGO_SHAPE_CACHE=0` to disable all three caches, or `=verify` to serve
-each run from the cache, shape it again, and warn on any difference;
+`NS_PANGO_SHAPE_CACHE=0` to disable all three caches, and the line breaker's
+reuse of an item's glyphs for its wrapped fragments, or `=verify` to serve
+each run from the cache or reuse, shape it again, and warn on any difference;
 `ns_pango_cache_get_skips` reports why runs were not cached.
 
 **Every symbol is renamed** — `ns_pango_*`, `NsPango*`, `NS_PANGO_*`,

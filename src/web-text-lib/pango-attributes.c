@@ -1301,6 +1301,34 @@ ns_pango_attr_text_transform_new (NsPangoTextTransform transform)
   return ns_pango_attr_int_new (&klass, transform);
 }
 
+/**
+ * ns_pango_attr_skip_ink_new:
+ * @skip_ink: the skip-ink policy
+ *
+ * Create a new attribute to control ink skipping for
+ * underlines and overlines.
+ *
+ * See [CSS text-decoration-skip-ink](https://www.w3.org/TR/css-text-decor-4/#text-decoration-skip-ink-property)
+ *
+ * Return value: (transfer full): the newly allocated
+ *   `NsPangoAttribute`, which should be freed with
+ *   [method@Pango.Attribute.destroy]
+ *
+ * Since: 1.59
+ */
+NsPangoAttribute *
+ns_pango_attr_skip_ink_new (NsPangoSkipInk skip_ink)
+{
+  static const NsPangoAttrClass klass = {
+    NS_PANGO_ATTR_SKIP_INK,
+    ns_pango_attr_int_copy,
+    ns_pango_attr_int_destroy,
+    ns_pango_attr_int_equal
+  };
+
+  return ns_pango_attr_int_new (&klass, (int) skip_ink);
+}
+
 /* }}} */
 /* {{{ Binding helpers */
 
@@ -1927,6 +1955,12 @@ ns_pango_attr_list_filter (NsPangoAttrList       *list,
 /* {{{ NsPangoAttrList serialization */
 
 /* }}} */
+gboolean
+_ns_pango_attr_list_has_attributes (const NsPangoAttrList *list)
+{
+  return list && list->attributes != NULL && list->attributes->len > 0;
+}
+
 /* {{{ Attribute Iterator */
 
 void

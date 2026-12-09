@@ -1,3 +1,14 @@
+Overview of changes in 1.59.0, 05-12-2026
+=========================================
+
+* The skip-ink attribute makes the renderer skip ascenders and descenders
+  when drawing overlines and underlines
+* layout: reuse shaped glyphs when wrapping at safe breaks, and reshape
+  only the edges of a fragment around an unsafe one
+* layout: avoid restarting the attribute iterator for each run
+* shape: expose HarfBuzz's glyph safety flags, and batch glyph lookups and
+  horizontal advances
+
 Overview of changes in 1.58.3, 04-12-2026
 =========================================
 
