@@ -329,7 +329,7 @@ ns_config_shutdown(void)
 {
     for (gsize i = 0; i < G_N_ELEMENTS(cfg_fields); i++)
         if (cfg_fields[i].kind == CFG_STRING)
-            g_free(*(char **)((char *)&g_cfg + cfg_fields[i].offset));
+            g_clear_pointer((char **)(void *)((char *)&g_cfg + cfg_fields[i].offset), g_free);
     memset(&g_cfg, 0, sizeof(g_cfg));
     g_clear_pointer(&g_cfg_path, g_free);
 }
