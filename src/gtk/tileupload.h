@@ -8,6 +8,7 @@
 G_BEGIN_DECLS
 
 void ns_tile_upload_init(GtkWidget *widget);
+gboolean ns_tile_upload_available(void);
 gboolean ns_tile_upload_begin(void);
 GdkTexture *ns_tile_upload_texture(const unsigned char *pixels, int width,
                                    int height);

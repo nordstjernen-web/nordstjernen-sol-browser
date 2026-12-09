@@ -18,6 +18,7 @@ static gsize uploader_once;
 static GMutex upload_lock;
 static GMutex dead_lock;
 static GArray *dead_ids;
+static gboolean drain_scheduled;
 
 static gboolean
 renderer_draws_with_gl(GtkWidget *widget)
@@ -85,8 +86,37 @@ ns_tile_upload_begin(void)
         return FALSE;
     g_mutex_lock(&upload_lock);
     gdk_gl_context_make_current(up->context);
+    if (gdk_gl_context_get_current() != up->context) {
+        g_mutex_unlock(&upload_lock);
+        return FALSE;
+    }
     delete_released_textures();
     return TRUE;
+}
+
+gboolean
+ns_tile_upload_available(void)
+{
+    return g_atomic_pointer_get(&uploader) != NULL;
+}
+
+static gboolean
+drain_released_textures(gpointer data)
+{
+    (void)data;
+    g_mutex_lock(&dead_lock);
+    drain_scheduled = FALSE;
+    g_mutex_unlock(&dead_lock);
+    GdkGLContext *previous = gdk_gl_context_get_current();
+    if (previous)
+        g_object_ref(previous);
+    if (ns_tile_upload_begin())
+        ns_tile_upload_end();
+    if (previous) {
+        gdk_gl_context_make_current(previous);
+        g_object_unref(previous);
+    }
+    return G_SOURCE_REMOVE;
 }
 
 static void
@@ -95,7 +125,11 @@ tile_texture_released(gpointer data)
     GLuint id = GPOINTER_TO_UINT(data);
     g_mutex_lock(&dead_lock);
     g_array_append_val(dead_ids, id);
+    gboolean schedule = !drain_scheduled;
+    drain_scheduled = TRUE;
     g_mutex_unlock(&dead_lock);
+    if (schedule)
+        g_idle_add(drain_released_textures, NULL);
 }
 
 GdkTexture *
@@ -108,7 +142,7 @@ ns_tile_upload_texture(const unsigned char *pixels, int width, int height)
     glGenTextures(1, &id);
     if (!id)
         return NULL;
-    while (glGetError() != GL_NO_ERROR) {
+    for (int i = 0; i < 8 && glGetError() != GL_NO_ERROR; i++) {
     }
     glBindTexture(GL_TEXTURE_2D, id);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
