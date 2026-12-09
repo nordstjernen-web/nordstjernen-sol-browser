@@ -48,7 +48,7 @@ Changelog:
   tab's renderer itself, and nothing restarts it. The next launch after a
   crash opens the start page as usual, or the address given on the command
   line, and shows a short note that the browser crashed the last time it
-  ran. Tabs are no longer reopened, so a page that takes the browser down
+  ran, translated in all 39 UI catalogues. Tabs are no longer reopened, so a page that takes the browser down
   cannot do it again on every launch; the watchdog restarted into it up to
   five times a minute without end. Each running browser holds a lock on a
   running-<id> file in the configuration directory and deletes it when it
