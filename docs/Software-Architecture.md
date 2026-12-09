@@ -89,20 +89,17 @@ The shell is the top of the tree, as the browser process is in Chrome
 and Firefox: it restarts a crashed renderer per tab, and nothing
 restarts the shell itself.
 
-**Crash recovery.** The shell writes every tab (its back/forward list
-with titles and scroll positions, and its `sessionStorage`) to the
-profile's `session.db` each second (`src/gtk/sessionstore.c`, synced by
-`session_sync_cb` in `src/gtk/procwindow.c`). Each running shell owns its
-rows through an instance id and holds an exclusive lock on
-`session-<id>.lock` beside the database for as long as it runs (`flock`,
-or a file opened without sharing on Windows). A clean exit deletes the
-instance's row. At start-up, a row whose lock is free belongs to a shell
-that crashed, was killed or lost its display: the new shell adopts its
-tabs, reopens them alongside any URL given on the command line, and says
-so in the status bar. A restored session that ends the same way within
-its first 60 seconds is not restored again, so a page that takes the
-browser down cannot do it on every launch. Tabs left by a clean exit are
-discarded, and private windows never touch the database.
+**After a crash.** Nothing restarts a crashed shell, and its tabs are not
+reopened. Each running shell holds an exclusive lock on its own
+`running-<id>` file in the configuration directory for as long as it runs
+(`flock`, or a file opened without read or write sharing on Windows) and
+deletes the file when it exits normally (`src/gtk/crashmark.c`). At
+start-up, a `running-<id>` file whose lock can be taken was left by a shell
+that crashed, was killed or lost its display: the new shell deletes it,
+opens the start page (or the URL given on the command line) as usual and
+shows a short note over the page that the browser crashed the last time it
+ran. A page that takes the browser down therefore cannot do it again at
+the next launch.
 
 **GTK shell.** The shell (`src/gtk/appmain.c`, `src/gtk/procview.c`) is
 deliberately thin and **engine-free**: with GTK 4.22 or newer it does not

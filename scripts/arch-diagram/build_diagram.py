@@ -222,8 +222,8 @@ SHELL = [
          "framing; spawns each renderer and checks its /hello handshake"),
     Chip("gtk/permissions.c", "capability ledger per origin (ask / allow / deny), "
          "persisted in permissions.ini; a change is pushed to every tab at once"),
-    Chip("gtk/sessionstore.c", "tabs, history entries and scroll positions as rows "
-         "of session.db; the next launch reopens the tabs of a crashed instance"),
+    Chip("gtk/crashmark.c", "a locked running-<id> file per shell; one left "
+         "behind means the last run crashed, and the next launch says so"),
     Chip("platform library", "config.c, history.c, bookmarks.c, i18n.c, db.c, "
          "security.c (Landlock for the shell), capability.c"),
     Chip("threaddump.c", "SIGQUIT thread dump, linked into the shell and the "
@@ -236,7 +236,7 @@ MEDIA = [
          "back through a shared-memory ring"),
 ]
 PROFILE = [
-    Chip("session.db", "tabs and their entries (sessionstore.c)"),
+    Chip("running-<id>", "one locked file per running shell (crashmark.c)"),
     Chip("permissions.ini", "the capability ledger"),
     Chip("SQLite stores and key files", "history, bookmarks, cookies, IndexedDB, "
          "HTTP cache; localStorage"),
@@ -339,8 +339,7 @@ DEPENDENCIES = [
         Chip("FreeType + Fontconfig", "font files, @font-face loading, font matching"),
         Chip("libcurl", "HTTP/1.1, HTTP/2, WebSocket transport, HSTS, Alt-Svc"),
         Chip("OpenSSL", "TLS through libcurl; crypto.subtle (webcrypto.c)"),
-        Chip("SQLite", "history, bookmarks, cookies, IndexedDB, HTTP cache index, "
-             "session.db"),
+        Chip("SQLite", "history, bookmarks, cookies, IndexedDB, HTTP cache index"),
         Chip("libpsl, zlib, brotli, zstd", "public-suffix list; content decoding"),
         Chip("uchardet", "charset detection for html.c"),
         Chip("libwebp, libavif, libjxl", "WebP incl. animation; AVIF and JPEG XL "
@@ -390,16 +389,17 @@ def render(draw, paint):
 
     side_w = 1180
     profile_h = panel(draw, MARGIN, y, side_w, "Profile: persistent data", "the "
-                      "source of truth; a window is a view of it and a renderer a "
-                      "worker on it", PROFILE, "profile", paint=False)
+                      "user's settings, history and site data, kept by the shell "
+                      "and the renderers", PROFILE, "profile", paint=False)
     media_h = panel(draw, W - MARGIN - side_w, y, side_w, "Media helpers",
                     "spawned lazily per tab by the shell, outside the renderer "
                     "sandbox; driven by a line protocol on stdin and stdout",
                     MEDIA, "media", paint=False)
     band_h = max(profile_h, media_h, 420)
     if paint:
-        panel(draw, MARGIN, y, side_w, "Profile: persistent data", "the source of "
-              "truth; a window is a view of it and a renderer a worker on it",
+        panel(draw, MARGIN, y, side_w, "Profile: persistent data", "the user's "
+              "settings, history and site data, kept by the shell and the "
+              "renderers",
               PROFILE, "profile", paint=True)
         panel(draw, W - MARGIN - side_w, y, side_w, "Media helpers", "spawned "
               "lazily per tab by the shell, outside the renderer sandbox; driven "
