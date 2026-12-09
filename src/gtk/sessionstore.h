@@ -24,11 +24,11 @@ typedef struct {
     char      *storage;
 } ns_session_tab;
 
-gboolean    ns_session_open(const char *instance_id);
+gboolean    ns_session_open(void);
 void        ns_session_close(void);
 gboolean    ns_session_available(void);
 
-GPtrArray  *ns_session_take_tabs(gboolean own_only);
+GPtrArray  *ns_session_take_crashed_tabs(void);
 
 gint64      ns_session_tab_add(void);
 void        ns_session_tab_save(const ns_session_tab *tab);

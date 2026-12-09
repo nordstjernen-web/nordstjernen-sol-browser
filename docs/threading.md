@@ -247,19 +247,6 @@ every 10 ms, and the connecting handshake (`curl_easy_perform` with
 set. Without it, closing a socket mid-handshake would block the GUI on
 join for up to the 15 s connect timeout.
 
-### Watchdog (`src/watchdog.c`)
-
-Two parts (GTK; see `docs/watchdog.md`). A **supervisor process**
-(`ns_watchdog_run_supervisor`) `g_spawn`s the GUI-shell child, watches it
-with `g_child_watch_add`, and restarts it on crash/hang with capped burst
-control plus session recovery. Inside the shell, a **hang-monitor thread**
-(`ns_watchdog_hang_thread`) compares an atomic heartbeat (`g_beat`, bumped
-by a 2 s shell-main-loop timeout) against a 60 s deadline; if the
-loop stops beating it `_Exit`s with code 70 so the supervisor restarts.
-The shell runs no page JS, so its loop is never legitimately blocked long.
-This supervises the *shell*; per-tab engine crashes are already contained
-to their renderer process.
-
 ### Debug log (`src/debuglog.c`)
 
 The in-process event log is mutex-guarded (`g_dlog_mutex`) and is

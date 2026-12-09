@@ -64,8 +64,7 @@ nordstjernen_icon_resources = gnome.compile_resources(
 
 executable(
   'nordstjernen',
-  nordstjernen_app_sources +
-    nordstjernen_gtk_sources + nordstjernen_gtk_platform_sources +
+  nordstjernen_gtk_sources + nordstjernen_gtk_platform_sources +
     nordstjernen_icon_resources +
     nordstjernen_win_resources + [polyfills_h, wpt_hook_h, remote_page_h,
                                   webdriver_page_h],

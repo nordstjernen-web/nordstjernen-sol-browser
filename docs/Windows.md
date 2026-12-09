@@ -398,20 +398,15 @@ bundled copy there.
 ## Troubleshooting
 
 - *Double-clicking `nordstjernen.exe` does nothing — no window, no
-  error.* The bundled binary is a GUI-subsystem executable with the
-  crash-restart watchdog enabled by default, so a child that dies during
-  startup leaves no console output to read. Two things now make this
-  diagnosable:
-  - A diagnostic log is written to
-    `%LOCALAPPDATA%\Nordstjernen\nordstjernen-debug.log` (disable with
-    `NS_NO_LOG_FILE=1`). GTK/GLib startup warnings and errors land there
-    even with no console. By default it keeps only warnings and errors,
-    so no page address or console output reaches the disk, and it starts
-    over once it passes 4 MiB. Setting `NS_LOG_FILE=<path>` writes the
-    full event log, page loads and console lines included, to that path.
-  - When the watchdog gives up after repeated child crashes — or can't
-    spawn the browser at all — it pops a message box pointing at that
-    log instead of exiting silently.
+  error.* The bundled binary is a GUI-subsystem executable, so a browser
+  that dies during startup leaves no console output to read. A
+  diagnostic log is written to
+  `%LOCALAPPDATA%\Nordstjernen\nordstjernen-debug.log` (disable with
+  `NS_NO_LOG_FILE=1`). GTK/GLib startup warnings and errors land there
+  even with no console. By default it keeps only warnings and errors,
+  so no page address or console output reaches the disk, and it starts
+  over once it passes 4 MiB. Setting `NS_LOG_FILE=<path>` writes the
+  full event log, page loads and console lines included, to that path.
 
   The most common cause on a fresh Windows 11 box (especially a VM, an
   RDP session, or a machine with no GPU vendor driver) is GSK renderer

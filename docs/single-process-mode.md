@@ -32,7 +32,7 @@ is closed instead of being kept for the Back button, so there is never
 more than one. The
 shell never runs the engine itself, so the renderer sandbox, crash
 containment (a renderer crash restarts the tab, not the browser) and
-the watchdog's ordinary 60-second hang timeout all apply unchanged.
+the crash recovery of the shell's tabs all apply unchanged.
 
 The GTK shell does not run page content in any mode. The in-process
 host (`src/rproc_inproc.c` over `src/renderer_serve.c`) is used only

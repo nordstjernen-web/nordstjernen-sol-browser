@@ -43,7 +43,6 @@
 #include "security.h"
 #include "threaddump.h"
 #include "version.h"
-#include "watchdog.h"
 
 static char *g_self_exe;
 
@@ -605,8 +604,7 @@ ns_private_mode_wanted(int argc, char **argv)
 
 static int
 ns_run_proc_gui(int argc, char **argv, const char *url,
-                const char *gsk_renderer_override, const char *instance_id,
-                gboolean recover, gboolean private_mode)
+                const char *gsk_renderer_override, gboolean private_mode)
 {
     (void)argc; (void)argv;
     const ns_config *cfg = ns_config_get();
@@ -626,8 +624,7 @@ ns_run_proc_gui(int argc, char **argv, const char *url,
         g_free(abs_path);
         if (file_url) start = file_url;
     }
-    int status = ns_procapp_run(start, instance_id, recover,
-                                private_mode);
+    int status = ns_procapp_run(start, url && *url, private_mode);
     g_free(file_url);
     g_free(g_self_exe);
     g_self_exe = NULL;
@@ -689,21 +686,6 @@ main(int argc, char **argv)
         g_self_exe = NULL;
         ns_config_shutdown();
         return rc;
-    }
-
-    if (proc_mode) {
-        const ns_config *cfg = ns_config_get();
-        if (ns_watchdog_should_supervise(argc, argv,
-                                         cfg && cfg->watchdog_enabled)) {
-            char *watchdog = ns_proc_sibling_exe_path("nordstjernen-watchdog");
-            ns_config_shutdown();
-            int rc = ns_watchdog_handoff(watchdog, g_self_exe, argc, argv)
-                ? 0 : ns_watchdog_run_supervisor(g_self_exe, argc, argv);
-            g_free(watchdog);
-            g_free(g_self_exe);
-            g_self_exe = NULL;
-            return rc;
-        }
     }
 
     if (proc_mode)
@@ -780,16 +762,9 @@ main(int argc, char **argv)
         }
     }
 
-    if (proc_mode) {
-        if (ns_watchdog_is_child(argc, argv)) {
-            ns_watchdog_child_guard_parent_death();
-            ns_watchdog_child_arm_hang_monitor(0);
-        }
-        const char *session = ns_watchdog_child_session_arg(argc, argv);
-        gboolean recover = ns_watchdog_child_is_recovery();
+    if (proc_mode)
         return ns_run_proc_gui(argc, argv, startup_url, gsk_renderer_override,
-                               session, recover, private_window);
-    }
+                               private_window);
     ns_config_shutdown();
     return 0;
 }

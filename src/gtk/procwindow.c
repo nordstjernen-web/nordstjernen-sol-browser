@@ -13,7 +13,6 @@
 #include "i18n.h"
 #include "rproc_http.h"
 #include "threaddump.h"
-#include "watchdog.h"
 #include "bookmarks.h"
 #include "config.h"
 #include "history.h"
@@ -3273,18 +3272,6 @@ task_mgr_refresh(NsTaskMgr *tm)
     while ((child = gtk_widget_get_first_child(tm->list)))
         gtk_list_box_remove(GTK_LIST_BOX(tm->list), child);
 
-    int wpid = ns_watchdog_supervisor_pid();
-    if (wpid > 0) {
-        char wstate[32] = "";
-        long wrss = -1;
-        ns_rproc_http_proc_info(wpid, wstate, sizeof wstate, &wrss);
-        char *wname = g_strdup_printf("%s (%s)", ns_i18n("Nordstjernen Web Browser"),
-                                      ns_i18n("watchdog"));
-        task_mgr_add_row(tm, "applications-system-symbolic", wname, wpid,
-                         wstate, wrss, NULL);
-        g_free(wname);
-    }
-
     {
         int gpid = ns_rproc_self_pid();
         char gstate[32] = "";
@@ -4246,8 +4233,7 @@ on_bookmarks_clicked(GtkButton *button, gpointer user_data)
 
 typedef struct {
     char    *url;
-    char    *instance_id;
-    gboolean recover;
+    gboolean url_given;
     gboolean private_mode;
 } ProcAppCtx;
 
@@ -4352,9 +4338,9 @@ session_sync_cb(gpointer data)
 }
 
 static gboolean
-restore_session(ProcWindow *pw, gboolean own_only)
+restore_crashed_session(ProcWindow *pw)
 {
-    GPtrArray *tabs = ns_session_take_tabs(own_only);
+    GPtrArray *tabs = ns_session_take_crashed_tabs();
     gboolean opened = FALSE;
     int active = -1;
     for (guint i = 0; i < tabs->len; i++) {
@@ -4376,16 +4362,6 @@ restore_session(ProcWindow *pw, gboolean own_only)
 }
 
 static void
-discard_stale_session(void)
-{
-    GPtrArray *tabs = ns_session_take_tabs(FALSE);
-    for (guint i = 0; i < tabs->len; i++)
-        ns_session_tab_remove(
-            ((const ns_session_tab *)g_ptr_array_index(tabs, i))->id);
-    g_ptr_array_unref(tabs);
-}
-
-static void
 on_proc_activate(GtkApplication *app, gpointer user_data)
 {
     ProcAppCtx *ctx = user_data;
@@ -4400,18 +4376,15 @@ on_proc_activate(GtkApplication *app, gpointer user_data)
     gtk_window_present(GTK_WINDOW(pw->window));
     apply_media_preferences(pw);
 
-    gboolean opened = FALSE;
-    if (!ctx->private_mode && ns_session_open(ctx->instance_id)) {
-        if (ctx->recover)
-            opened = restore_session(pw, TRUE);
-        else
-            discard_stale_session();
-        if (opened && ctx->recover)
+    gboolean restored = FALSE;
+    if (!ctx->private_mode && ns_session_open()) {
+        restored = restore_crashed_session(pw);
+        if (restored)
             pw_set_status(pw, ns_i18n("Recovered the previous session after "
                                       "an unexpected exit"));
         pw->session_timer = g_timeout_add_seconds(1, session_sync_cb, pw);
     }
-    if (!opened)
+    if (!restored || ctx->url_given)
         proc_window_add_tab_full(pw, ctx->url ? ctx->url : "about:start", TRUE,
                                  ctx->private_mode);
     ns_remote_control_init();
@@ -4529,8 +4502,7 @@ procapp_clear_http_caches(gboolean at_exit)
 }
 
 int
-ns_procapp_run(const char *startup_url, const char *instance_id,
-               gboolean recover,
+ns_procapp_run(const char *startup_url, gboolean url_given,
                gboolean private_mode)
 {
     procapp_clear_http_caches(FALSE);
@@ -4539,8 +4511,7 @@ ns_procapp_run(const char *startup_url, const char *instance_id,
     ns_perm_init(!private_mode);
     ProcAppCtx ctx = {
         .url = g_strdup(startup_url),
-        .instance_id = g_strdup(instance_id),
-        .recover = recover,
+        .url_given = url_given,
         .private_mode = private_mode,
     };
     GtkApplication *app =
@@ -4556,7 +4527,6 @@ ns_procapp_run(const char *startup_url, const char *instance_id,
     ns_perm_shutdown();
     procapp_clear_http_caches(TRUE);
     g_free(ctx.url);
-    g_free(ctx.instance_id);
     return status;
 }
 

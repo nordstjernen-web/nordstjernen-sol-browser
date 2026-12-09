@@ -24,15 +24,12 @@ fi
 
 strip "$BUILDDIR/src/gtk/nordstjernen" 2>/dev/null || true
 strip "$BUILDDIR/src/nordstjernen-renderer" 2>/dev/null || true
-strip "$BUILDDIR/src/nordstjernen-watchdog" 2>/dev/null || true
 
 rm -rf "$STAGE"
 mkdir -p "$STAGE/data/icons/hicolor/scalable/apps"
 cp "$BUILDDIR/src/gtk/nordstjernen" "$STAGE/"
 [ -f "$BUILDDIR/src/nordstjernen-renderer" ] && \
     cp "$BUILDDIR/src/nordstjernen-renderer" "$STAGE/"
-[ -f "$BUILDDIR/src/nordstjernen-watchdog" ] && \
-    cp "$BUILDDIR/src/nordstjernen-watchdog" "$STAGE/"
 cp "$ROOT"/data/icons/hicolor/scalable/apps/nordstjernen*.svg \
    "$STAGE/data/icons/hicolor/scalable/apps/" 2>/dev/null || true
 cp "$ROOT"/data/icons/hicolor/scalable/apps/nordstjernen.gif \

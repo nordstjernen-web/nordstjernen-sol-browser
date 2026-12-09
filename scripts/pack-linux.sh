@@ -73,7 +73,6 @@ strip --strip-all "$BUILDDIR/src/gtk/nordstjernen"
 # The GUI is a thin shell that spawns one sandboxed nordstjernen-renderer
 # process per tab; it must ship alongside the main binary.
 strip --strip-all "$BUILDDIR/src/nordstjernen-renderer"
-strip --strip-all "$BUILDDIR/src/nordstjernen-watchdog"
 # The audio playback helper (MP2/MP3 decode + SDL3 output). Built only when
 # SDL3 was present at configure time (meson 'audio' feature is auto); ship it
 # beside the main binary so the shell can spawn it for <video>/<audio> sound.
@@ -142,7 +141,6 @@ rm -rf "$STAGE"
 mkdir -p "$STAGE/data/icons/hicolor/scalable/apps"
 cp "$BUILDDIR/src/gtk/nordstjernen" "$STAGE/"
 cp "$BUILDDIR/src/nordstjernen-renderer" "$STAGE/"
-cp "$BUILDDIR/src/nordstjernen-watchdog" "$STAGE/"
 if [ -f "$AUDIO_BIN" ]; then
     cp "$AUDIO_BIN" "$STAGE/"
 fi

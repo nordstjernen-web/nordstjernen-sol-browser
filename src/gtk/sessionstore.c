@@ -3,23 +3,31 @@
 #include "sessionstore.h"
 
 #include <sqlite3.h>
+#include <glib/gstdio.h>
+
+#ifdef G_OS_WIN32
+#include <windows.h>
+#else
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+#endif
 
 #include "config.h"
 #include "db.h"
 
-#define NS_SESSION_SCHEMA_VERSION 1
-#define NS_SESSION_BEAT_S         5
-#define NS_SESSION_DEAD_S         15
+#define NS_SESSION_SCHEMA_VERSION 2
+#define NS_SESSION_SETTLE_S       60
 
 static sqlite3 *g_db;
 static char    *g_owner;
-static guint    g_beat_source;
-
-static gint64
-session_now(void)
-{
-    return g_get_real_time() / G_USEC_PER_SEC;
-}
+static guint    g_settle_source;
+#ifdef G_OS_WIN32
+static HANDLE   g_lock = INVALID_HANDLE_VALUE;
+#else
+static int      g_lock = -1;
+#endif
 
 static gboolean
 session_exec(const char *sql)
@@ -47,23 +55,118 @@ session_step_done(sqlite3_stmt *st)
     sqlite3_finalize(st);
 }
 
+static char *
+session_lock_path(const char *owner)
+{
+    char *name = g_strconcat("session-", owner, ".lock", NULL);
+    char *path = g_build_filename(g_get_user_config_dir(), NS_APP_DIR_NAME,
+                                  name, NULL);
+    g_free(name);
+    return path;
+}
+
+#ifdef G_OS_WIN32
+static HANDLE
+session_lock_open(const char *owner, DWORD disposition)
+{
+    char *path = session_lock_path(owner);
+    wchar_t *wpath = g_utf8_to_utf16(path, -1, NULL, NULL, NULL);
+    g_free(path);
+    HANDLE h = INVALID_HANDLE_VALUE;
+    if (wpath)
+        h = CreateFileW(wpath, GENERIC_READ | GENERIC_WRITE, 0, NULL,
+                        disposition,
+                        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE,
+                        NULL);
+    g_free(wpath);
+    return h;
+}
+
+static gboolean
+session_lock_take(void)
+{
+    g_lock = session_lock_open(g_owner, CREATE_ALWAYS);
+    return g_lock != INVALID_HANDLE_VALUE;
+}
+
 static void
-session_beat(void)
+session_lock_release(void)
+{
+    if (g_lock == INVALID_HANDLE_VALUE) return;
+    CloseHandle(g_lock);
+    g_lock = INVALID_HANDLE_VALUE;
+}
+
+static gboolean
+session_owner_running(const char *owner)
+{
+    HANDLE h = session_lock_open(owner, OPEN_EXISTING);
+    if (h == INVALID_HANDLE_VALUE)
+        return GetLastError() == ERROR_SHARING_VIOLATION;
+    CloseHandle(h);
+    return FALSE;
+}
+#else
+static gboolean
+session_lock_take(void)
+{
+    char *path = session_lock_path(g_owner);
+    g_lock = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    g_free(path);
+    if (g_lock < 0) return FALSE;
+    if (flock(g_lock, LOCK_EX | LOCK_NB) == 0) return TRUE;
+    close(g_lock);
+    g_lock = -1;
+    return FALSE;
+}
+
+static void
+session_lock_release(void)
+{
+    if (g_lock < 0) return;
+    char *path = session_lock_path(g_owner);
+    g_unlink(path);
+    g_free(path);
+    close(g_lock);
+    g_lock = -1;
+}
+
+static gboolean
+session_owner_running(const char *owner)
+{
+    char *path = session_lock_path(owner);
+    int fd = open(path, O_RDWR | O_CLOEXEC);
+    gboolean running;
+    if (fd < 0) {
+        running = errno != ENOENT;
+    } else {
+        running = flock(fd, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK;
+        if (!running) g_unlink(path);
+        close(fd);
+    }
+    g_free(path);
+    return running;
+}
+#endif
+
+static void
+session_set_resumed(gboolean resumed)
 {
     sqlite3_stmt *st = session_prepare(
-        "INSERT OR REPLACE INTO owners(id, beat) VALUES(?1, ?2)");
+        "INSERT OR REPLACE INTO owners(id, resumed) VALUES(?1, ?2)");
     if (!st) return;
     sqlite3_bind_text(st, 1, g_owner, -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int64(st, 2, session_now());
+    sqlite3_bind_int(st, 2, resumed ? 1 : 0);
     session_step_done(st);
 }
 
 static gboolean
-session_beat_cb(gpointer data)
+session_settled_cb(gpointer data)
 {
     (void)data;
-    if (g_db) session_beat();
-    return G_SOURCE_CONTINUE;
+    g_settle_source = 0;
+    if (g_db) session_set_resumed(FALSE);
+    return G_SOURCE_REMOVE;
 }
 
 static int
@@ -88,7 +191,8 @@ session_schema(void)
          !session_exec("DROP TABLE IF EXISTS owners")))
         return FALSE;
     return session_exec("CREATE TABLE IF NOT EXISTS owners("
-                        "id TEXT PRIMARY KEY, beat INTEGER NOT NULL)") &&
+                        "id TEXT PRIMARY KEY,"
+                        "resumed INTEGER NOT NULL DEFAULT 0)") &&
            session_exec("CREATE TABLE IF NOT EXISTS tabs("
                         "id INTEGER PRIMARY KEY AUTOINCREMENT,"
                         "owner TEXT NOT NULL,"
@@ -110,7 +214,7 @@ session_schema(void)
 }
 
 gboolean
-ns_session_open(const char *instance_id)
+ns_session_open(void)
 {
     if (g_db) return TRUE;
     char *dir = g_build_filename(g_get_user_config_dir(), NS_APP_DIR_NAME,
@@ -128,11 +232,14 @@ ns_session_open(const char *instance_id)
         g_db = NULL;
         return FALSE;
     }
-    g_owner = instance_id && *instance_id ? g_strdup(instance_id)
-                                          : g_uuid_string_random();
-    session_beat();
-    g_beat_source = g_timeout_add_seconds(NS_SESSION_BEAT_S,
-                                          session_beat_cb, NULL);
+    g_owner = g_uuid_string_random();
+    if (!session_lock_take()) {
+        sqlite3_close(g_db);
+        g_db = NULL;
+        g_clear_pointer(&g_owner, g_free);
+        return FALSE;
+    }
+    session_set_resumed(FALSE);
     return TRUE;
 }
 
@@ -146,9 +253,9 @@ void
 ns_session_close(void)
 {
     if (!g_db) return;
-    if (g_beat_source) {
-        g_source_remove(g_beat_source);
-        g_beat_source = 0;
+    if (g_settle_source) {
+        g_source_remove(g_settle_source);
+        g_settle_source = 0;
     }
     sqlite3_stmt *st = session_prepare("DELETE FROM owners WHERE id = ?1");
     if (st) {
@@ -157,6 +264,7 @@ ns_session_close(void)
     }
     sqlite3_close(g_db);
     g_db = NULL;
+    session_lock_release();
     g_clear_pointer(&g_owner, g_free);
 }
 
@@ -186,33 +294,83 @@ session_column_text(sqlite3_stmt *st, int col)
 }
 
 static void
-session_claim_orphans(void)
+session_owner_remove(const char *owner)
 {
-    gint64 cutoff = session_now() - NS_SESSION_DEAD_S;
+    sqlite3_stmt *st = session_prepare("DELETE FROM owners WHERE id = ?1");
+    if (!st) return;
+    sqlite3_bind_text(st, 1, owner, -1, SQLITE_TRANSIENT);
+    session_step_done(st);
+}
+
+static gboolean
+session_owner_adopt(const char *owner)
+{
     sqlite3_stmt *st = session_prepare(
-        "UPDATE tabs SET owner = ?1 WHERE owner NOT IN "
-        "(SELECT id FROM owners WHERE beat >= ?2)");
-    if (st) {
-        sqlite3_bind_text(st, 1, g_owner, -1, SQLITE_TRANSIENT);
-        sqlite3_bind_int64(st, 2, cutoff);
-        session_step_done(st);
+        "UPDATE tabs SET owner = ?1 WHERE owner = ?2");
+    if (!st) return FALSE;
+    sqlite3_bind_text(st, 1, g_owner, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 2, owner, -1, SQLITE_TRANSIENT);
+    session_step_done(st);
+    return sqlite3_changes(g_db) > 0;
+}
+
+static gboolean
+session_adopt_crashed(void)
+{
+    sqlite3_stmt *st = session_prepare(
+        "SELECT id, resumed FROM owners WHERE id != ?1");
+    if (!st) return FALSE;
+    sqlite3_bind_text(st, 1, g_owner, -1, SQLITE_TRANSIENT);
+    GPtrArray *crashed = g_ptr_array_new_with_free_func(g_free);
+    GPtrArray *crashed_after_resume = g_ptr_array_new_with_free_func(g_free);
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        char *id = session_column_text(st, 0);
+        gboolean running = id && g_uuid_string_is_valid(id) &&
+                           session_owner_running(id);
+        if (!id || running) {
+            g_free(id);
+            continue;
+        }
+        g_ptr_array_add(sqlite3_column_int(st, 1) ? crashed_after_resume
+                                                  : crashed, id);
     }
-    st = session_prepare("DELETE FROM owners WHERE beat < ?1 AND id != ?2");
-    if (st) {
-        sqlite3_bind_int64(st, 1, cutoff);
-        sqlite3_bind_text(st, 2, g_owner, -1, SQLITE_TRANSIENT);
-        session_step_done(st);
+    sqlite3_finalize(st);
+
+    gboolean adopted = FALSE;
+    session_exec("BEGIN IMMEDIATE");
+    for (guint i = 0; i < crashed->len; i++) {
+        const char *id = g_ptr_array_index(crashed, i);
+        if (session_owner_adopt(id))
+            adopted = TRUE;
+        session_owner_remove(id);
     }
+    for (guint i = 0; i < crashed_after_resume->len; i++)
+        session_owner_remove(g_ptr_array_index(crashed_after_resume, i));
+    session_exec("COMMIT");
+    g_ptr_array_unref(crashed);
+    g_ptr_array_unref(crashed_after_resume);
+    return adopted;
+}
+
+static void
+session_discard_unowned(void)
+{
+    session_exec("BEGIN IMMEDIATE");
+    session_exec("DELETE FROM entries WHERE tab IN (SELECT id FROM tabs "
+                 "WHERE owner NOT IN (SELECT id FROM owners))");
+    session_exec("DELETE FROM tabs WHERE owner NOT IN (SELECT id FROM owners)");
+    session_exec("COMMIT");
 }
 
 GPtrArray *
-ns_session_take_tabs(gboolean own_only)
+ns_session_take_crashed_tabs(void)
 {
     GPtrArray *tabs = g_ptr_array_new_with_free_func(
         (GDestroyNotify)ns_session_tab_free);
     if (!g_db) return tabs;
-    if (!own_only)
-        session_claim_orphans();
+    gboolean adopted = session_adopt_crashed();
+    session_discard_unowned();
+    if (!adopted) return tabs;
     sqlite3_stmt *st = session_prepare(
         "SELECT id, window, position, active, hist_index, storage FROM tabs "
         "WHERE owner = ?1 ORDER BY window, position, id");
@@ -256,6 +414,11 @@ ns_session_take_tabs(gboolean own_only)
             ns_session_tab_remove(t->id);
             g_ptr_array_remove_index(tabs, i - 1);
         }
+    }
+    if (tabs->len > 0) {
+        session_set_resumed(TRUE);
+        g_settle_source = g_timeout_add_seconds(NS_SESSION_SETTLE_S,
+                                                session_settled_cb, NULL);
     }
     return tabs;
 }

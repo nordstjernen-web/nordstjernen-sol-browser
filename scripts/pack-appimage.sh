@@ -133,7 +133,6 @@ DEPLOY_GTK_VERSION=4 \
     --appdir "$APPDIR" \
     --executable "$APPDIR/usr/bin/nordstjernen" \
     --executable "$APPDIR/usr/bin/nordstjernen-renderer" \
-    --executable "$APPDIR/usr/bin/nordstjernen-watchdog" \
     --desktop-file "$APPDIR/usr/share/applications/org.nordstjernen.WebBrowser.desktop" \
     --icon-file "$PNG_ICON" \
     --plugin gtk

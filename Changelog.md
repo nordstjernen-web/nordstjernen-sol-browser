@@ -42,14 +42,20 @@ Changelog:
   callback, so an observer whose callback refers back to it can be
   reclaimed. The HTMLDocument prototype was referenced twice, and one
   reference was never freed, in every page and iframe.
-* The crash watchdog is its own small program, nordstjernen-watchdog, which
-  links only GLib. It used to be a second copy of the full browser
-  executable, which loaded GTK, the engine and about 146 DLLs just to wait
-  for its child: on Windows it now uses 1.4 MB of private memory instead of
-  12 MB. The browser hands over to it at start-up (on Linux, macOS and the
-  BSDs it replaces the process, keeping the same process id and terminal)
-  and falls back to supervising in-process when the program is missing.
-  Every package ships it.
+* The crash watchdog is gone. The browser no longer runs a second process
+  that restarted it after a crash or a hang. As in Chrome and Firefox, the
+  window process is the top of the process tree: it restarts a crashed
+  tab's renderer itself, and nothing restarts it. Instead, the next launch
+  after a crash reopens the tabs that were open, next to any address given
+  on the command line. Each running browser holds a lock file beside
+  session.db, so a launch tells a crashed browser from a running one even
+  seconds after the crash. A restored session that crashes again within its
+  first minute is not restored a second time, so a page that takes the
+  browser down cannot do it on every launch; the watchdog restarted it up to
+  five times a minute without end. The nordstjernen-watchdog program, the
+  --watchdog and --no-watchdog options, NS_NO_WATCHDOG and the
+  watchdog_enabled setting are gone, and an old setting in nordstjernen.conf
+  is ignored.
 * Pages use less memory. Elements that match the same CSS rules now share
   one computed style instead of each holding a 3 KB copy of it; an element
   gets its own copy only when an animation, a transition or a script
