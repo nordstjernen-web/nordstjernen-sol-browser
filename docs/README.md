@@ -44,7 +44,6 @@ reporting in [SECURITY.md](../SECURITY.md), the threat model and defences in
 - [cookies.md](cookies.md) — the browser-owned SQLite cookie store: one database per profile, in-memory set as the source of truth, write-behind flushes, libcurl kept out of cookies.
 - [single-process-mode.md](single-process-mode.md) — the one-tab `--single-process` mode.
 - [threading.md](threading.md) — the threading model.
-- [watchdog.md](watchdog.md) — the watchdog supervisor.
 - [heap-hardening.md](heap-hardening.md) — the JavaScript heap cage, compressed pointers and pointer tables: design, status, open items and benchmarks.
 
 ## Web platform & standards

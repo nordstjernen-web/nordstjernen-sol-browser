@@ -132,8 +132,7 @@ seccomp skipped. The mechanics live in `docs/security-model.md`.
 1. **Browser-process broker services** (networking, cookies, cache,
    storage) so the renderer can be credential-less rather than fetching and
    persisting on its own — the true security payoff.
-2. A shell-specific seccomp profile (or a renderer zygote) and re-enabled
-   shell watchdog supervision.
+2. A shell-specific seccomp profile (or a renderer zygote).
 
 ## Priorities
 

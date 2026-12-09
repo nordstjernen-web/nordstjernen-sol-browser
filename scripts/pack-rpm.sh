@@ -35,7 +35,6 @@ mkdir -p "$RPMTOP"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
 
 cp "$STAGE/nordstjernen" "$RPMTOP/SOURCES/"
 cp "$STAGE/nordstjernen-renderer" "$RPMTOP/SOURCES/"
-cp "$STAGE/nordstjernen-watchdog" "$RPMTOP/SOURCES/"
 # All app + toolbar icons the UI and about: pages look up by name
 # (nordstjernen-back, nordstjernen-reload, …) — not just the app icon.
 ( cd "$ROOT/data/icons/hicolor/scalable/apps" && \
@@ -112,7 +111,6 @@ Source2:        nordstjernen.desktop
 Source3:        README.md
 Source4:        THIRD-PARTY-LICENSES.md
 Source5:        nordstjernen-renderer
-Source10:       nordstjernen-watchdog
 Source8:        License.md
 Source9:        COPYING
 ${AUDIO_SOURCE}
@@ -148,7 +146,6 @@ install -dm755 %{buildroot}%{_datadir}/nordstjernen
 
 install -m755 %{SOURCE0} %{buildroot}%{_bindir}/nordstjernen
 install -m755 %{SOURCE5} %{buildroot}%{_bindir}/nordstjernen-renderer
-install -m755 %{SOURCE10} %{buildroot}%{_bindir}/nordstjernen-watchdog
 tar -xzf %{SOURCE1} -C %{buildroot}%{_datadir}/icons/hicolor/scalable/apps
 chmod 644 %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/nordstjernen*
 # Install under the app-id name so Wayland compositors can match the
@@ -167,7 +164,6 @@ ${DATA_INSTALL}
 %license %{_datadir}/nordstjernen/COPYING
 %{_bindir}/nordstjernen
 %{_bindir}/nordstjernen-renderer
-%{_bindir}/nordstjernen-watchdog
 %{_datadir}/icons/hicolor/scalable/apps/nordstjernen*
 %{_datadir}/applications/org.nordstjernen.WebBrowser.desktop
 %{_docdir}/nordstjernen/

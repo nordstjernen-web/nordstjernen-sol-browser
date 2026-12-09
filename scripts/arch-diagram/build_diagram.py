@@ -211,8 +211,8 @@ def caption(draw, cx, y, title, lines, color):
 
 
 SHELL = [
-    Chip("gtk/appmain.c", "process bootstrap and mode dispatch: supervisor, GUI, "
-         "headless, single-process"),
+    Chip("gtk/appmain.c", "process bootstrap and mode dispatch: GUI, headless, "
+         "single-process"),
     Chip("gtk/procwindow.c" + kloc("src/gtk/procwindow.c"),
          "tabbed window: tabs, address bar, menus, downloads, site settings"),
     Chip("gtk/procview.c" + kloc("src/gtk/procview.c"),
@@ -223,9 +223,11 @@ SHELL = [
     Chip("gtk/permissions.c", "capability ledger per origin (ask / allow / deny), "
          "persisted in permissions.ini; a change is pushed to every tab at once"),
     Chip("gtk/sessionstore.c", "tabs, history entries and scroll positions as rows "
-         "of session.db; an instance claims rows, nothing lives only in memory"),
+         "of session.db; the next launch reopens the tabs of a crashed instance"),
     Chip("platform library", "config.c, history.c, bookmarks.c, i18n.c, db.c, "
          "security.c (Landlock for the shell), capability.c"),
+    Chip("threaddump.c", "SIGQUIT thread dump, linked into the shell and the "
+         "renderer"),
 ]
 MEDIA = [
     Chip("nordstjernen-audio", "decodes MPEG-1/MP2 (pl_mpeg), MP3 (minimp3) and "
@@ -355,16 +357,6 @@ DEPENDENCIES = [
 ]
 
 
-SUPERVISOR = [
-    Chip("watchdog.c (supervisor)", "the process you launch: spawns the shell, "
-         "restarts it on a crash or hang, crash-loop cap of 5 restarts per minute"),
-    Chip("watchdog.c (heartbeat thread)", "runs inside the shell; turns a wedged "
-         "main loop into an exit the supervisor recovers"),
-    Chip("threaddump.c", "SIGQUIT thread dump, linked into the shell and the "
-         "renderer"),
-]
-
-
 def vertical_channel(draw, x, y0, y1, color, direction, title, lines, dashed=False):
     if direction == "down":
         arrow(draw, (x, y0), (x, y1), color, dashed=dashed)
@@ -389,13 +381,6 @@ def render(draw, paint):
         draw.line((MARGIN, 205, W - MARGIN, 205), fill=INK, width=3)
 
     y = top
-    h = layer(draw, MARGIN, y, full, "Supervisor", "nordstjernen (watchdog): owns "
-              "no UI; the only process that can spawn the shell", SUPERVISOR, 3,
-              key="shell", paint=paint)
-    if paint:
-        arrow(draw, (MARGIN + 240, y + h), (MARGIN + 240, y + h + gap), SPAWN,
-              dashed=True, head=22)
-    y += h + gap
     shell_y = y
     h = layer(draw, MARGIN, y, full, "Browser shell", "nordstjernen (GTK 4): "
               "windows, tabs, address bar, prompts and settings. Engine-free: it "

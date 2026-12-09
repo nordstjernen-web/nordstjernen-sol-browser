@@ -118,7 +118,6 @@ rmdir %{buildroot}%{_includedir}/nordstjernen 2>/dev/null || :
 %doc README.md
 %{_bindir}/nordstjernen
 %{_bindir}/nordstjernen-renderer
-%{_bindir}/nordstjernen-watchdog
 %{_bindir}/nordstjernen-audio
 %{_datadir}/applications/org.nordstjernen.WebBrowser.desktop
 %{_datadir}/metainfo/org.nordstjernen.WebBrowser.metainfo.xml

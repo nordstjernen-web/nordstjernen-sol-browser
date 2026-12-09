@@ -13,7 +13,6 @@ OUT=${OUT:-$ROOT/dist/nordstjernen-win64}
 APP=$OUT/app
 BIN_SRC=$BUILDDIR/src/gtk/nordstjernen.exe
 RENDERER_SRC=$BUILDDIR/src/nordstjernen-renderer.exe
-WATCHDOG_SRC=$BUILDDIR/src/nordstjernen-watchdog.exe
 LAUNCHER_SRC=$BUILDDIR/src/nordstjernen-launcher.exe
 AUDIO_SRC=$BUILDDIR/src/nordstjernen-audio.exe
 BROWSER_EXE=nordstjernen-ui.exe
@@ -82,7 +81,6 @@ cp "$BIN_SRC" "$APP/$BROWSER_EXE"
 # The browser spawns one sandboxed renderer process per tab; ship it next to
 # the browser exe so it is discovered without NS_RENDERER.
 cp "$RENDERER_SRC" "$APP/nordstjernen-renderer.exe"
-cp "$WATCHDOG_SRC" "$APP/nordstjernen-watchdog.exe"
 # Audio playback helper (MP2/MP3 decode + SDL3 output). Built whenever SDL3
 # was present at configure time; ship it beside the browser exe so the shell
 # finds it (ns_proc_audio_helper_path) and seed the DLL chase below with it so
@@ -148,7 +146,7 @@ fi
 # pixbuf loader DLL. objdump reports import names; we look them up in the
 # mingw bin dir and skip anything that resolves to a Windows system DLL.
 declare -A seen
-queue=("$APP/$BROWSER_EXE" "$APP/nordstjernen-renderer.exe" "$APP/nordstjernen-watchdog.exe")
+queue=("$APP/$BROWSER_EXE" "$APP/nordstjernen-renderer.exe")
 [ -f "$APP/nordstjernen-audio.exe" ] && queue+=("$APP/nordstjernen-audio.exe")
 for loader in "$APP"/lib/gdk-pixbuf-2.0/*/loaders/*.dll; do
     [ -f "$loader" ] && queue+=("$loader")

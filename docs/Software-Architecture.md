@@ -13,8 +13,8 @@ structure is being moved in, and who it is for, is in
 
 [![Software architecture diagram](software-architecture-diagram.png)](software-architecture-diagram.png)
 
-The diagram is layered top to bottom: the supervisor, the engine-free
-browser shell, the boundary between the shell and the renderer (the engine
+The diagram is layered top to bottom: the engine-free browser shell, the
+boundary between the shell and the renderer (the engine
 protocol, the shared-memory framebuffer and process supervision, with the
 persistent profile and the media helpers at its sides), the renderer's
 subsystems from the protocol server down to the sandbox, and finally the
@@ -78,21 +78,31 @@ A running Nordstjernen desktop session is a small tree of processes,
 not one monolith. From the top:
 
 ```
-nordstjernen (watchdog supervisor)
-└── nordstjernen (GTK shell — thin, engine-free UI)
-    ├── nordstjernen-renderer   (tab 1 — sandboxed engine)
-    ├── nordstjernen-audio      (tab 1 — lazy, spawned by the shell)
-    ├── nordstjernen-renderer   (tab 2 — sandboxed engine)
-    └── …
+nordstjernen (GTK shell — thin, engine-free UI)
+├── nordstjernen-renderer   (tab 1 — sandboxed engine)
+├── nordstjernen-audio      (tab 1 — lazy, spawned by the shell)
+├── nordstjernen-renderer   (tab 2 — sandboxed engine)
+└── …
 ```
 
-**Watchdog supervisor.** A normal launch turns the process you start
-into a tiny supervisor (`ns_watchdog_run_supervisor`,
-`src/watchdog.c`, entered from `src/gtk/appmain.c`) that spawns
-the real GUI shell as a child and restarts it if it crashes or hangs,
-bounded by a crash-loop limit of 5 restarts per 60 s. A dedicated
-heartbeat thread inside the shell (`ns_watchdog_hang_thread`) turns a
-wedged main loop into a non-zero exit the supervisor can recover. See [watchdog.md](watchdog.md).
+The shell is the top of the tree, as the browser process is in Chrome
+and Firefox: it restarts a crashed renderer per tab, and nothing
+restarts the shell itself.
+
+**Crash recovery.** The shell writes every tab (its back/forward list
+with titles and scroll positions, and its `sessionStorage`) to the
+profile's `session.db` each second (`src/gtk/sessionstore.c`, synced by
+`session_sync_cb` in `src/gtk/procwindow.c`). Each running shell owns its
+rows through an instance id and holds an exclusive lock on
+`session-<id>.lock` beside the database for as long as it runs (`flock`,
+or a file opened without sharing on Windows). A clean exit deletes the
+instance's row. At start-up, a row whose lock is free belongs to a shell
+that crashed, was killed or lost its display: the new shell adopts its
+tabs, reopens them alongside any URL given on the command line, and says
+so in the status bar. A restored session that ends the same way within
+its first 60 seconds is not restored again, so a page that takes the
+browser down cannot do it on every launch. Tabs left by a clean exit are
+discarded, and private windows never touch the database.
 
 **GTK shell.** The shell (`src/gtk/appmain.c`, `src/gtk/procview.c`) is
 deliberately thin and **engine-free**: with GTK 4.22 or newer it does not
@@ -606,7 +616,7 @@ boundary** (`src/security.c`).
   decides a capability for itself. See
   [engine-protocol.md](engine-protocol.md), "Capabilities".
 
-See [security-model.md](security-model.md), [watchdog.md](watchdog.md).
+See [security-model.md](security-model.md).
 
 ---
 
@@ -840,7 +850,7 @@ engine.
 - [Rendering.md](Rendering.md) — render path and the IPC framebuffer
 - [security-model.md](security-model.md), [threading.md](threading.md),
   [single-process-mode.md](single-process-mode.md),
-  [watchdog.md](watchdog.md), [heap-hardening.md](heap-hardening.md) —
+  [heap-hardening.md](heap-hardening.md) —
   process, threading, isolation
 - [engine-protocol.md](engine-protocol.md) — the shell/renderer protocol
 - [media.md](media.md), [webgl.md](webgl.md), [webgpu.md](webgpu.md),

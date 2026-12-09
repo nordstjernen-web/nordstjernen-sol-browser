@@ -156,13 +156,6 @@ if not is_mobile and have_glslang
   nordstjernen_engine_sources += files('webgl_validate.c')
 endif
 
-# GTK-free helpers used by the desktop executable but not the engine UI:
-# the crash watchdog. Kept in src/ as common
-# code; the GTK frontend itself lives in src/gtk/.
-nordstjernen_app_sources = files(
-  'watchdog.c',
-)
-
 if have_avif
   nordstjernen_engine_sources += files('image_avif.c')
 endif
@@ -414,21 +407,6 @@ if not is_mobile
     dependencies: nordstjernen_deps + rproc_deps,
     c_args: ns_lib_c_args,
     link_args: nordstjernen_exe_link_args,
-    win_subsystem: 'windows',
-    install: true,
-  )
-
-  watchdog_deps = [glib]
-  if host_machine.system() == 'windows'
-    watchdog_deps += [cc.find_library('user32')]
-  endif
-  executable(
-    'nordstjernen-watchdog',
-    files('watchdog_main.c', 'watchdog.c', 'debuglog.c') +
-      nordstjernen_win_resources,
-    include_directories: include_directories('.'),
-    dependencies: watchdog_deps,
-    link_args: nordstjernen_link_args,
     win_subsystem: 'windows',
     install: true,
   )

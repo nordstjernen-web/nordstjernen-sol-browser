@@ -12,8 +12,7 @@
 
 G_BEGIN_DECLS
 
-int ns_procapp_run(const char *startup_url, const char *instance_id,
-                   gboolean recover,
+int ns_procapp_run(const char *startup_url, gboolean url_given,
                    gboolean private_mode);
 
 void ns_procapp_set_window_size(int width, int height);
