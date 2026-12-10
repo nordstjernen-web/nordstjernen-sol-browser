@@ -3,6 +3,13 @@ Changelog:
 
 1.0.57-dev:
 ======
+* Windows packaging: `scripts/pack-windows.sh` takes the bundle's DLLs
+  from the folder named by `NS_DLL_DIR` before MSYS2's, so a local Store
+  package can ship the LGPL FFmpeg from `scripts/build-ffmpeg-lgpl.sh`
+  without overwriting the GPL FFmpeg that MSYS2 installs.
+
+1.0.56:
+======
 * CSP: `importScripts()` in a worker and module import prefetches are no
   longer treated as parser-inserted. Under a `script-src` with
   `'strict-dynamic'`, as YouTube's service worker is served, every
@@ -14,9 +21,6 @@ Changelog:
 * CI: the nightly WPT workflow no longer publishes its results as the
   `wpt-nightly` GitHub release. The gzipped reports are kept as the run's
   `wptreport-all` artifact, and the score stays in the run summary.
-
-1.0.56:
-======
 * docs/wpt-full-report-2026-12-10.md: a second full wptrunner run over
   all 73,879 tests, scoring 36,508 (49.4 %), with 25 crashes against 66
   and reftests now at 800 x 600. It records the renderer's memory during
