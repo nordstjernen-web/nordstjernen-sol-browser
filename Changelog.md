@@ -19,6 +19,11 @@ Changelog:
   cursors over a 10 MB store took 900 MB; a cursor now lists only keys and
   reads a record's value when it reaches it. count(), getKey(),
   getAllKeys(), delete() and unique-index checks skip the values as well.
+* Reading a Response or Request body built from a ReadableStream now
+  rejects with a TypeError when the stream yields a chunk that is not a
+  Uint8Array, and cancels the stream. Every chunk used to be converted with
+  new Uint8Array(chunk), so a stream of plain objects was read forever and
+  grew the renderer to 1.8 GB.
 * document.write called several times from one script inside an element
   now writes its output in order. Each write used to be inserted straight
   after the script element, ahead of the earlier writes, so a loop writing
