@@ -8,6 +8,9 @@ Changelog:
   `'strict-dynamic'`, as YouTube's service worker is served, every
   `importScripts()` was refused with "blocked by Content-Security-Policy
   script-src"; CSP3 lets `'strict-dynamic'` allow such loads.
+* Console: "Blocked scripts in sandboxed iframe" appears only when a
+  sandboxed frame really had scripts to block, says how many, and names a
+  srcdoc or about:blank frame as such instead of by its parent's URL.
 
 1.0.56:
 ======
