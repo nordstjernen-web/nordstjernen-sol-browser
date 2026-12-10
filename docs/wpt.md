@@ -159,9 +159,10 @@ the product passes WPT's CA to it as `CURL_CA_BUNDLE` for the HTTPS tests.
 `.github/workflows/wpt-nightly.yml` runs the whole suite this way every
 night: it builds an AppImage, checks out WPT's `epochs/daily` branch, runs
 it in 20 chunks with no expectation files or skipped directories, and
-attaches the gzipped `wptreport` of each chunk to the rolling
-`wpt-nightly` release. A manual run can take a smaller chunk count, or
-test paths instead of the whole suite (such a run publishes nothing).
+keeps the gzipped `wptreport` of each chunk as the run's `wptreport-all`
+artifact for 30 days. The score is shown in the run summary. A manual run
+can take a smaller chunk count, or test paths instead of the whole suite
+(such a run uploads nothing to wpt.fyi).
 Once the `WPT_FYI_USER` and `WPT_FYI_PASSWORD` repository secrets hold
 the uploader credentials that wpt.fyi issues
 (web-platform-tests/wpt.fyi#5400), the reports are also uploaded to
