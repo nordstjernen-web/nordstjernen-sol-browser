@@ -5,6 +5,10 @@
 # Builds (or reuses) a separate --buildtype=release tree in $BUILDDIR so the
 # shipped binary has NDEBUG defined — third-party assertions in vendored deps
 # like QuickJS are compiled out, and the optimiser runs at -O3.
+#
+# NS_DLL_DIR names a folder whose DLLs are bundled in place of MSYS2's, such
+# as the bin/ of scripts/build-ffmpeg-lgpl.sh, so a local package ships the
+# LGPL FFmpeg without overwriting the GPL one MSYS2 installs.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -160,7 +164,9 @@ while [ ${#queue[@]} -gt 0 ]; do
         if [ -n "${seen[$key]:-}" ]; then continue; fi
         seen[$key]=1
         src=$MINGW_PREFIX/bin/$dep
-        if [ ! -f "$src" ]; then
+        if [ -n "${NS_DLL_DIR:-}" ] && [ -f "$NS_DLL_DIR/$dep" ]; then
+            src=$NS_DLL_DIR/$dep
+        elif [ ! -f "$src" ]; then
             # case-insensitive fallback for DLLs whose import name capitalisation
             # differs from the on-disk file name
             alt=$(find "$MINGW_PREFIX/bin" -maxdepth 1 -iname "$dep" -print -quit 2>/dev/null || true)
