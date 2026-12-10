@@ -25,13 +25,15 @@ focused on modern HTML, CSS and JavaScript standards.
 | macOS (Apple Silicon) | notarised `.dmg` on [GitHub Releases](https://github.com/nordstjernen-web/nordstjernen-sol-browser/releases) |
 | Debian 13, Ubuntu 26.04, Fedora 45 (x86_64) | `.deb` and `.rpm` packages and a portable Linux `.zip` on [GitHub Releases](https://github.com/nordstjernen-web/nordstjernen-sol-browser/releases) |
 | Other Linux (x86_64, glibc) | `.AppImage` on [GitHub Releases](https://github.com/nordstjernen-web/nordstjernen-sol-browser/releases) |
+| openSUSE (x86_64) | [`home:andreasrosdal/nordstjernen`](https://build.opensuse.org/package/show/home:andreasrosdal/nordstjernen) on the openSUSE Build Service |
 | npm (Linux, macOS, BSD, Windows) | [`nordstjernen-browser`](https://www.npmjs.com/package/nordstjernen-browser), see below |
+| PyPI (Linux, macOS, BSD, Windows) | [`nordstjernen-browser`](https://pypi.org/project/nordstjernen-browser/), see below |
 | Java/JVM | [`org.nordstjernen:nordstjernen-java`](https://github.com/nordstjernen-web/nordstjernen-sol-browser/packages) on GitHub Packages (Maven, with the Linux x86_64 JNI libraries); see [java/README.md](java/README.md) |
 | Alpine (musl), Arch, FreeBSD, NetBSD | build from source — see [docs/](docs/README.md) |
 
 Packaging scripts for `.deb`, AppImage, RPM, Alpine, the BSDs, the macOS
 `.dmg`, MSIX and the Windows installer are in `scripts/`; the Arch `PKGBUILD`
-is in `packaging/arch/`.
+is in `packaging/arch/` and the openSUSE spec in `nordstjernen.spec`.
 
 ### Install with npm
 
@@ -69,7 +71,7 @@ The shared test suites, run locally:
 
 | Suite | Passing |
 |-------|---------|
-| The whole of [WPT](docs/wpt-full-report-2026-12-05.md): all 40,472 testharness.js URLs (5 December 2026) | 1,654,006 of 2,170,906 subtests (76.2 %; 54.6 % without the `encoding/` tables); 14,721 files pass in full |
+| The whole of [WPT](docs/wpt-full-report-2026-12-10.md) through its own runner, `wpt run nordstjernen`: all 73,879 tests (10 December 2026) | wpt.fyi-style score 36,508 (49.4 %); 1,661,183 of 2,176,288 testharness subtests (76.3 %; 55.0 % without the `encoding/` tables); 14,996 of 29,932 reftests; 2,144 of 2,204 crashtests |
 | [test262](https://github.com/tc39/test262) on the QuickJS engine (the revision upstream QuickJS pins, November 2026) | 53,003 of 53,021 tests (18 known failures) |
 
 **Security.** Each tab's engine runs in its own renderer process behind an
@@ -119,15 +121,18 @@ system.
   `@property`), Media Queries Level 4, size container queries, flex, grid
   (with partial subgrid), multi-column, sticky positioning, scroll snap, 2D
   and 3D transforms, filters, masks and blend modes, transitions, animations,
-  scroll-driven animations, CSS Color 4/5, anchor positioning, variable fonts
-and the Custom Highlight API. Not yet: `style()` container queries,
-  sideways block flow in vertical writing modes, painting
+  scroll-driven animations, `@starting-style`, `@counter-style`, CSS Color
+  4/5 (`light-dark()` and `contrast-color()` too), anchor positioning,
+  variable fonts, `hyphens: auto` and the Custom Highlight API. Not yet:
+  `style()` container queries, orthogonal flows in vertical writing modes,
+  ruby layout, painting
   `clip-path: path()`/`shape()`, and floats wrapping around `shape-outside`. See
   [docs/CSS-compatibility.md](docs/CSS-compatibility.md).
 - **Text layout** — desktop builds shape text with web-text-lib, a Pango fork
   in `src/web-text-lib/` that caches shaped glyph strings, itemisation,
   line-break attributes and font metrics across layouts, so a run reaches
-  HarfBuzz once instead of three times.
+  HarfBuzz once instead of three times; a line break reuses the shaped
+  glyphs wherever HarfBuzz marks the cut as safe.
   Android uses the system Pango.
 - **JavaScript** — the QuickJS interpreter: an in-tree, heap-hardened fork of
   Fabrice Bellard's QuickJS with `Temporal` and `Intl` without ICU
@@ -140,9 +145,12 @@ and the Custom Highlight API. Not yet: `style()` container queries,
   message their opener, dedicated, module and shared Web Workers, Service
   Workers, Streams and Compression Streams, IndexedDB over SQLite, the Cache
   API, `cookieStore`, WebSocket, `EventSource`, Web Animations, same-document
-  View Transitions (a whole-page cross-fade), Fullscreen and Pointer Lock.
+  View Transitions (a whole-page cross-fade), Fullscreen, Pointer Lock,
+  Trusted Types, Speculation Rules (prefetch and prerender), CSS Typed OM,
+  `setHTML()`, `moveBefore()` and `CloseWatcher`.
   Some interfaces exist only so that feature checks pass and do nothing
-  yet: WebRTC, Notifications, Web Locks, Geolocation and Gamepad among them.
+  yet: WebRTC, Notifications, Geolocation, Gamepad and `getDisplayMedia()`
+  among them, and Web Locks grants every lock at once.
   Web Authentication (passkeys and
   security keys) works on Windows through Windows Hello; on other systems
   requests are rejected for now ([docs/webauthn.md](docs/webauthn.md)). Much of the higher-level Web API
@@ -162,7 +170,9 @@ and the Custom Highlight API. Not yet: `style()` container queries,
   configurable.
 - **Images and fonts** — Wuffs decodes PNG/APNG, GIF, BMP, JPEG and simple
   WebP; libwebp handles extended (alpha and animated) WebP; ICO and SVG are
-  rendered in-engine, SVG with SMIL animation; AVIF and JPEG XL are optional. PDFs open in a
+  rendered in-engine, SVG with SMIL animation; AVIF and JPEG XL are optional
+  build features (AVIF is not decoded on Windows, and neither is on
+  Android). PDFs open in a
   sandboxed PDF.js viewer.
   Web fonts load as TTF/OTF, WOFF and WOFF2.
 - **Media** — `<video>` plays inline: MPEG-1 decoded in-tree by
@@ -170,7 +180,10 @@ and the Custom Highlight API. Not yet: `style()` container queries,
   Theora, Opus, Vorbis) through FFmpeg's libav, and MP4 with H.264/AAC through
   the operating system's decoders (Media Foundation, VideoToolbox, MediaCodec,
   GStreamer), never a bundled one, using the GPU where available; AV1 and
-  HEVC play where the system has a decoder for them. MSE and
+  HEVC play where the system has a decoder for them. Where the system
+  decodes H.264 but has no hardware decoder for VP9, VP8 or AV1, MSE codec
+  checks report those as unsupported so streaming sites pick H.264
+  (`NS_MEDIA_SOFTWARE_CODECS` overrides this). MSE and
   `blob:` streaming, HLS and DASH through a built-in MSE player, and WebVTT
   `<track default>` subtitles work. `<audio>` plays MP3 and, with libav, WebM,
   Ogg, Opus, FLAC, WAV and MP4/M4A (AAC). All audio plays through a separate `nordstjernen-audio` helper
