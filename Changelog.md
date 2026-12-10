@@ -3,6 +3,10 @@ Changelog:
 
 1.0.56-dev:
 ======
+* docs/wpt-full-report-2026-12-10.md: a second full wptrunner run over
+  all 73,879 tests, scoring 36,508 (49.4 %), with 25 crashes against 66
+  and reftests now at 800 x 600. It records the renderer's memory during
+  the run and the QuickJS leak sweep, and lists the fixes they led to.
 * The WebDriver window rect is now the outer window, the viewport plus the
   same 16 x 95 pixels of browser frame that window.outerWidth and
   outerHeight report. WPT's runner sizes the window to 800 + (outerWidth -
