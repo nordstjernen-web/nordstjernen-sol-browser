@@ -3,6 +3,10 @@ Changelog:
 
 1.0.57-dev:
 ======
+* GTK shell: a page view holds its own references to its scroll
+  adjustments and scrollbars, so a render result that arrives while the
+  view is being torn down no longer touches freed objects and prints
+  `Gtk-CRITICAL` assertions about `GtkAdjustment` and `GtkWidget` (#1534).
 * Windows packaging: `scripts/pack-windows.sh` takes the bundle's DLLs
   from the folder named by `NS_DLL_DIR` before MSYS2's, so a local Store
   package can ship the LGPL FFmpeg from `scripts/build-ffmpeg-lgpl.sh`

@@ -667,6 +667,14 @@ pv_free(NsProcView *v)
     }
     g_clear_object(&v->frame);
     ns_page_layers_free(v->layers);
+    g_clear_object(&v->hscroll);
+    g_clear_object(&v->vscroll);
+    if (v->hadj)
+        g_signal_handlers_disconnect_by_data(v->hadj, v);
+    if (v->vadj)
+        g_signal_handlers_disconnect_by_data(v->vadj, v);
+    g_clear_object(&v->hadj);
+    g_clear_object(&v->vadj);
     if (v->favicon)
         g_object_unref(v->favicon);
     v->favicon = NULL;
@@ -6356,8 +6364,8 @@ ns_proc_view_new(void)
     v->pending_record = TRUE;
     v->scale = 1.0;
 
-    v->hadj = gtk_adjustment_new(0, 0, 1, 60, 60, 1);
-    v->vadj = gtk_adjustment_new(0, 0, 1, 60, 60, 1);
+    v->hadj = g_object_ref_sink(gtk_adjustment_new(0, 0, 1, 60, 60, 1));
+    v->vadj = g_object_ref_sink(gtk_adjustment_new(0, 0, 1, 60, 60, 1));
     g_signal_connect(v->hadj, "value-changed", G_CALLBACK(on_adj_changed), v);
     g_signal_connect(v->vadj, "value-changed", G_CALLBACK(on_adj_changed), v);
 
@@ -6377,10 +6385,10 @@ ns_proc_view_new(void)
     g_signal_connect(v->area, "unrealize", G_CALLBACK(on_area_unrealize), v);
 
     GtkWidget *grid = gtk_grid_new();
-    v->vscroll =
-        gtk_scrollbar_new(GTK_ORIENTATION_VERTICAL, v->vadj);
-    v->hscroll =
-        gtk_scrollbar_new(GTK_ORIENTATION_HORIZONTAL, v->hadj);
+    v->vscroll = g_object_ref_sink(
+        gtk_scrollbar_new(GTK_ORIENTATION_VERTICAL, v->vadj));
+    v->hscroll = g_object_ref_sink(
+        gtk_scrollbar_new(GTK_ORIENTATION_HORIZONTAL, v->hadj));
     gtk_grid_attach(GTK_GRID(grid), v->area, 0, 0, 1, 1);
     gtk_widget_set_visible(v->vscroll, FALSE);
     gtk_widget_set_visible(v->hscroll, FALSE);
