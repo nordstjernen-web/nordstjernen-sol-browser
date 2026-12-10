@@ -75474,22 +75474,25 @@ ns_script_schedule_for(const ns_node *n)
     return NS_SCRIPT_BLOCKING;
 }
 
-static void
+static guint
 ns_js_mark_scripts_already_started_rec(ns_node *n, int depth)
 {
-    if (!n || depth >= 512 || (depth > 0 && ns_dom_hidden_child(n))) return;
+    if (!n || depth >= 512 || (depth > 0 && ns_dom_hidden_child(n))) return 0;
     if (ns_node_is_tag(n, NS_TAG_SCRIPT)) {
+        if (ns_element_get_attr(n, NS_SCRIPT_ALREADY_STARTED)) return 0;
         ns_element_set_attr(n, NS_SCRIPT_ALREADY_STARTED, "1");
-        return;
+        return 1;
     }
+    guint marked = 0;
     for (ns_node *c = n->first_child; c; c = c->next_sibling)
-        ns_js_mark_scripts_already_started_rec(c, depth + 1);
+        marked += ns_js_mark_scripts_already_started_rec(c, depth + 1);
+    return marked;
 }
 
-static void
+static guint
 ns_js_mark_scripts_already_started(ns_node *n)
 {
-    ns_js_mark_scripts_already_started_rec(n, 0);
+    return ns_js_mark_scripts_already_started_rec(n, 0);
 }
 
 static void
@@ -79614,11 +79617,15 @@ ns_js_load_iframe_in_embedder(ns_js *js, ns_node *iframe)
         if (xhtml_suppress_scripts)
             ns_js_mark_scripts_already_started(content_root);
         if (!scripts_ok) {
-            ns_js_mark_scripts_already_started(content_root);
-            if (js->log_cb) {
+            guint blocked = ns_js_mark_scripts_already_started(content_root);
+            if (blocked && js->log_cb) {
+                const char *frame_name = abs_url && *abs_url ? abs_url
+                    : ns_element_get_attr(iframe, "srcdoc") ? "about:srcdoc"
+                    : "about:blank";
                 char *line = g_strdup_printf(
-                    "Blocked scripts in sandboxed iframe %s "
-                    "(missing allow-scripts)", iorigin);
+                    "Blocked %u script%s in sandboxed iframe %s "
+                    "(missing allow-scripts)", blocked,
+                    blocked == 1 ? "" : "s", frame_name);
                 js->log_cb(line, js->log_user_data);
                 g_free(line);
             }
