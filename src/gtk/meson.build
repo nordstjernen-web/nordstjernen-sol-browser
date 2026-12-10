@@ -34,6 +34,10 @@ if gtk4_dep.version().version_compare('<4.20')
       dependencies: wayland_client_dep)
   endif
 endif
+if host_machine.system() == 'linux'
+  nordstjernen_gtk_sources += files('glprobe.c')
+  nordstjernen_gtk_deps += [epoxy]
+endif
 if host_machine.system() == 'windows'
   nordstjernen_gtk_sources += files('webauthn_win.c')
 else

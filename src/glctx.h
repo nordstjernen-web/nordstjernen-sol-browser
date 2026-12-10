@@ -12,14 +12,6 @@ G_BEGIN_DECLS
 
 typedef struct ns_gl_context ns_gl_context;
 
-typedef enum {
-    NS_GL_TOOLKIT_UNKNOWN,
-    NS_GL_TOOLKIT_CAPABLE,
-    NS_GL_TOOLKIT_INCAPABLE,
-} ns_gl_toolkit_support;
-
-ns_gl_toolkit_support ns_gl_probe_toolkit_gl(void);
-
 ns_gl_context *ns_gl_context_create(void);
 gboolean       ns_gl_context_make_current(ns_gl_context *c);
 void           ns_gl_context_release(ns_gl_context *c);
