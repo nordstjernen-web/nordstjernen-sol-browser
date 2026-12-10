@@ -14,6 +14,11 @@ Changelog:
 * A NodeIterator kept its root and reference node out of sight of the
   garbage collector, so an iterator still reachable when its page closed
   (stored on window, for example) pinned the whole page's JS heap.
+* IndexedDB cursors no longer copy every value in their range when they
+  open. Each cursor read and decoded the whole range up front, so 100
+  cursors over a 10 MB store took 900 MB; a cursor now lists only keys and
+  reads a record's value when it reaches it. count(), getKey(),
+  getAllKeys(), delete() and unique-index checks skip the values as well.
 * document.write called several times from one script inside an element
   now writes its output in order. Each write used to be inserted straight
   after the script element, ahead of the earlier writes, so a loop writing
