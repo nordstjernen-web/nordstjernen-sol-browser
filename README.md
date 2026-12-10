@@ -12,9 +12,9 @@ focused on modern HTML, CSS and JavaScript standards.
 
 **Windows:** install Nordstjernen Web Browser from the [Windows store](https://apps.microsoft.com/detail/9nw8t7w5z4pl).
 
-![Nordstjernen 1.0.55 playing a video on the Reddit front page](docs/screenshot.png)
+![Nordstjernen 1.0.56 playing a video on the Reddit front page](docs/screenshot.png)
 
-**Current release:** **1.0.55** (December 2026) — see [Changelog.md](Changelog.md).
+**Current release:** **1.0.56** (December 2026) — see [Changelog.md](Changelog.md).
 
 ## Download
 
