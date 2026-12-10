@@ -922,7 +922,7 @@
     var ndMseNative = typeof global.__ndMseAppend === 'function' &&
                       typeof global.__ndMseEos === 'function';
     var ndMseNextId = 0;
-    var ndSourceBufferQuota = 256 * 1024 * 1024;
+    var ndSourceBufferQuota = { a: 12 * 1024 * 1024, v: 150 * 1024 * 1024 };
 
     function ndBufferSourceBytes(data) {
         if (ArrayBuffer.isView(data))
@@ -1445,9 +1445,10 @@
             if (s.removed || !ms || ms.readyState === 'closed' || s.updating)
                 throw ndDomError('InvalidStateError', "Failed to execute 'appendBuffer' on 'SourceBuffer': This SourceBuffer is not in a state to accept appends.");
             mediaSourceReopen(s.mediaSource);
-            if (sourceBufferBytes(s) + copy.length > ndSourceBufferQuota)
-                throw ndDomError('QuotaExceededError',
-                                 'SourceBuffer is full; remove buffered media first');
+            if (sourceBufferBytes(s) + copy.length > ndSourceBufferQuota[sourceBufferKind(s)])
+                throw typeof global.QuotaExceededError === 'function'
+                    ? new global.QuotaExceededError('SourceBuffer is full; remove buffered media first')
+                    : ndDomError('QuotaExceededError', 'SourceBuffer is full; remove buffered media first');
             ndSourceBufferApplyOffset(s, copy);
             var buffer = this;
             sourceBufferUpdate(buffer, s, function () {

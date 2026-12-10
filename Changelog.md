@@ -24,6 +24,10 @@ Changelog:
   Uint8Array, and cancels the stream. Every chunk used to be converted with
   new Uint8Array(chunk), so a stream of plain objects was read forever and
   grew the renderer to 1.8 GB.
+* A SourceBuffer now holds at most 12 MB of audio or 150 MB of video and
+  then throws QuotaExceededError (the QuotaExceededError class, with null
+  quota and requested). The old 256 MB cap applied to every buffer, so a
+  page that appended until refused took 370 MB.
 * document.write called several times from one script inside an element
   now writes its output in order. Each write used to be inserted straight
   after the script element, ahead of the earlier writes, so a loop writing
