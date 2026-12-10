@@ -2,8 +2,8 @@ name: wpt-nightly
 
 # Runs the whole web-platform-tests suite against a fresh Nordstjernen
 # AppImage through the upstream wptrunner (`./wpt run nordstjernen`), in
-# chunks, and publishes the gzipped wptreport files on the rolling
-# `wpt-nightly` release. When the WPT_FYI_USER / WPT_FYI_PASSWORD secrets are
+# chunks, and keeps the gzipped wptreport files as the `wptreport-all`
+# workflow artifact. When the WPT_FYI_USER / WPT_FYI_PASSWORD secrets are
 # set the reports are also uploaded to wpt.fyi (staging by default). See
 # docs/wpt.md.
 
@@ -185,15 +185,12 @@ jobs:
     needs: [prepare, test]
     if: always() && needs.prepare.result == 'success'
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write
     env:
       WPT_SHA: ${{ needs.prepare.outputs.wpt_sha }}
       TESTS: ${{ inputs.tests }}
       UPLOAD: ${{ inputs.upload || vars.WPT_FYI_UPLOAD || 'staging' }}
       WPT_FYI_USER: ${{ secrets.WPT_FYI_USER }}
       WPT_FYI_PASSWORD: ${{ secrets.WPT_FYI_PASSWORD }}
-      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Download the reports
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -268,18 +265,13 @@ jobs:
           ls reports/wptreport-*.json > /dev/null
           gzip -9 reports/wptreport-*.json
 
-      - name: Publish on the wpt-nightly release
-        if: env.TESTS == ''
-        env:
-          SCORE: ${{ steps.summary.outputs.score }}
-        run: |
-          set -euo pipefail
-          repo="$GITHUB_REPOSITORY"
-          gh release delete wpt-nightly -R "$repo" --yes --cleanup-tag 2>/dev/null || true
-          gh release create wpt-nightly -R "$repo" --target "$GITHUB_SHA" \
-            --prerelease --latest=false --title "WPT nightly results: ${SCORE}" \
-            --notes "WPT score ${SCORE}, each test counted once as the fraction of its subtests that pass. web-platform-tests reports (wptreport, gzipped, one per chunk) for Nordstjernen at ${GITHUB_SHA}, WPT epochs/daily ${WPT_SHA}. Rebuilt every night by .github/workflows/wpt-nightly.yml." \
-            reports/wptreport-*.json.gz
+      - name: Upload the compressed reports
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wptreport-all
+          path: reports/wptreport-*.json.gz
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Upload to wpt.fyi
         if: env.TESTS == '' && env.UPLOAD != 'none' && env.WPT_FYI_USER != ''

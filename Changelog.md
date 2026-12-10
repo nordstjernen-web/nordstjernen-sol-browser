@@ -11,6 +11,9 @@ Changelog:
 * Console: "Blocked scripts in sandboxed iframe" appears only when a
   sandboxed frame really had scripts to block, says how many, and names a
   srcdoc or about:blank frame as such instead of by its parent's URL.
+* CI: the nightly WPT workflow no longer publishes its results as the
+  `wpt-nightly` GitHub release. The gzipped reports are kept as the run's
+  `wptreport-all` artifact, and the score stays in the run summary.
 
 1.0.56:
 ======
