@@ -9,6 +9,12 @@ Changelog:
   without overwriting the GPL FFmpeg that MSYS2 installs.
 * CI: the Android and Java builds use Gradle 9.9.4, in the wrapper and
   in the workflows that pin it.
+* README: checked against the source again. The WPT row now cites the
+  10 December wptrunner run over all 73,879 tests; the feature list adds
+  Trusted Types, Speculation Rules, CSS Typed OM, `@starting-style`,
+  `@counter-style` and line-break glyph reuse, and states where AVIF and
+  JPEG XL are not decoded and when MSE steers sites to H.264. openSUSE and
+  PyPI join the download table.
 
 1.0.56:
 ======
