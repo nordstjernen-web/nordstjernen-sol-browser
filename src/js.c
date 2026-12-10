@@ -24354,9 +24354,10 @@ ns_xhr_pump_until_done(JSContext *ctx, JSValueConst this_val)
     gint64 pump_start_us = g_get_monotonic_time();
     gint64 deadline = pump_start_us + 60 * G_USEC_PER_SEC;
     gboolean saved = js->in_pump;
+    int64_t gen = ns_xhr_gen(ctx, this_val);
     js->in_pump = TRUE;
     while (g_get_monotonic_time() < deadline) {
-        if (js->halted)
+        if (js->halted || ns_xhr_gen(ctx, this_val) != gen)
             break;
         JSValue rs = JS_GetPropertyStr(ctx, this_val, "readyState");
         int32_t state = 0;
