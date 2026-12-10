@@ -7,6 +7,8 @@ Changelog:
   from the folder named by `NS_DLL_DIR` before MSYS2's, so a local Store
   package can ship the LGPL FFmpeg from `scripts/build-ffmpeg-lgpl.sh`
   without overwriting the GPL FFmpeg that MSYS2 installs.
+* CI: the Android and Java builds use Gradle 9.9.4, in the wrapper and
+  in the workflows that pin it.
 
 1.0.56:
 ======

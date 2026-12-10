@@ -55,7 +55,7 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
         with:
-          gradle-version: '9.9.3'
+          gradle-version: '9.9.4'
 
       - name: Check the tag matches the Java version
         run: |
