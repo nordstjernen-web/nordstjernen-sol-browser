@@ -32,6 +32,24 @@ Changelog:
   then throws QuotaExceededError (the QuotaExceededError class, with null
   quota and requested). The old 256 MB cap applied to every buffer, so a
   page that appended until refused took 370 MB.
+* Frames no longer reload forever, which left 19 WPT pages stuck in
+  readyState "interactive" and reported as crashes. Navigating a srcdoc
+  frame by location, link target or form now loads the new URL instead of
+  the srcdoc again. A document written into a frame with document.open,
+  write and close replaces the frame's src, runs its own scripts, and
+  erases the old document's event handlers, so an onload that rewrites
+  the frame no longer loops. A frame's later reloads no longer hold back
+  its parent's load event.
+* form.elements, FormData, form validation and form reset now find a
+  form's controls inside a frame. They looked from the top document, so a
+  form in a frame had no controls and submitted nothing.
+* A synchronous XMLHttpRequest aborted from its own readystatechange
+  handler no longer blocks the page for 60 seconds.
+* An animation of color toward currentColor no longer spins the renderer
+  at 100% CPU; currentColor there means the parent's color.
+* The WebDriver server answers GET /status, /window and /window/handles
+  from a snapshot taken between commands, so a command that waits for a
+  slow page no longer makes the browser look dead to its client.
 * document.write called several times from one script inside an element
   now writes its output in order. Each write used to be inserted straight
   after the script element, ahead of the earlier writes, so a loop writing
