@@ -7,6 +7,13 @@ Changelog:
   adjustments and scrollbars, so a render result that arrives while the
   view is being torn down no longer touches freed objects and prints
   `Gtk-CRITICAL` assertions about `GtkAdjustment` and `GtkWidget` (#1534).
+* Linux: with `gsk_renderer = auto`, the browser checks before starting
+  GTK whether the GPU driver can create an OpenGL ES 3.0 or OpenGL 3.3
+  context, which GTK's GPU renderers need. When it cannot (older GPUs such
+  as Intel Ironlake), the software (cairo) renderer is used from the start.
+  This skips GTK's failing GL probe and its fallback path, which made
+  startup hang long enough for the desktop to report "not responding"
+  (#1534).
 * Windows packaging: `scripts/pack-windows.sh` takes the bundle's DLLs
   from the folder named by `NS_DLL_DIR` before MSYS2's, so a local Store
   package can ship the LGPL FFmpeg from `scripts/build-ffmpeg-lgpl.sh`

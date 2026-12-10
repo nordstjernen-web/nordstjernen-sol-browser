@@ -482,6 +482,57 @@ ns_gl_prepare_for_sandbox(void)
         (void)ns_gl_shared_display();
 }
 
+static gboolean
+ns_gl_probe_context(EGLDisplay d, EGLenum api, EGLint renderable,
+                    EGLint major, EGLint minor, EGLint profile_mask)
+{
+    if (!eglBindAPI(api)) return FALSE;
+    const EGLint config_attrs[] = { EGL_RENDERABLE_TYPE, renderable, EGL_NONE };
+    EGLConfig config;
+    EGLint n = 0;
+    if (!eglChooseConfig(d, config_attrs, &config, 1, &n) || n < 1)
+        return FALSE;
+    EGLint context_attrs[] = {
+        EGL_CONTEXT_MAJOR_VERSION, major,
+        EGL_CONTEXT_MINOR_VERSION, minor,
+        EGL_NONE, EGL_NONE,
+        EGL_NONE,
+    };
+    if (profile_mask) {
+        context_attrs[4] = EGL_CONTEXT_OPENGL_PROFILE_MASK;
+        context_attrs[5] = profile_mask;
+    }
+    EGLContext context = eglCreateContext(d, config, EGL_NO_CONTEXT,
+                                          context_attrs);
+    if (context == EGL_NO_CONTEXT) return FALSE;
+    eglDestroyContext(d, context);
+    return TRUE;
+}
+
+ns_gl_toolkit_support
+ns_gl_probe_toolkit_gl(void)
+{
+    const char *exts = eglQueryString(EGL_NO_DISPLAY, EGL_EXTENSIONS);
+    PFNEGLGETPLATFORMDISPLAYEXTPROC get_platform_display =
+        (PFNEGLGETPLATFORMDISPLAYEXTPROC)
+            eglGetProcAddress("eglGetPlatformDisplayEXT");
+    if (!exts || !get_platform_display ||
+        !strstr(exts, "EGL_MESA_platform_surfaceless"))
+        return NS_GL_TOOLKIT_UNKNOWN;
+    EGLDisplay d = ns_gl_initialized(get_platform_display(
+        EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, NULL));
+    if (d == EGL_NO_DISPLAY) return NS_GL_TOOLKIT_UNKNOWN;
+    gboolean capable =
+        ns_gl_probe_context(d, EGL_OPENGL_ES_API, EGL_OPENGL_ES3_BIT, 3, 0, 0) ||
+        ns_gl_probe_context(d, EGL_OPENGL_API, EGL_OPENGL_BIT, 3, 3,
+                            EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT) ||
+        ns_gl_probe_context(d, EGL_OPENGL_API, EGL_OPENGL_BIT, 3, 3,
+                            EGL_CONTEXT_OPENGL_COMPATIBILITY_PROFILE_BIT);
+    eglBindAPI(EGL_OPENGL_ES_API);
+    eglTerminate(d);
+    return capable ? NS_GL_TOOLKIT_CAPABLE : NS_GL_TOOLKIT_INCAPABLE;
+}
+
 #elif defined(NS_ENABLE_WEBGL)
 
 ns_gl_context *ns_gl_context_create(void) { return NULL; }
@@ -495,5 +546,11 @@ void ns_gl_context_destroy(ns_gl_context *c) { (void)c; }
 void
 ns_gl_prepare_for_sandbox(void)
 {
+}
+
+ns_gl_toolkit_support
+ns_gl_probe_toolkit_gl(void)
+{
+    return NS_GL_TOOLKIT_UNKNOWN;
 }
 #endif
