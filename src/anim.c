@@ -1475,6 +1475,14 @@ static ns_css_value *
 resolve_stop_value(const ns_css_value *v, int prop, GHashTable *styles,
                    const ns_node *node, const ns_css_value *under, const ns_style *st)
 {
+    if (prop == NS_CSS_COLOR && ns_css_keyword_is(v, "currentcolor")) {
+        const ns_style *ps = node && node->parent
+            ? g_hash_table_lookup(styles, node->parent) : NULL;
+        if (ps && ps->values[NS_CSS_COLOR] &&
+            !ns_css_keyword_is(ps->values[NS_CSS_COLOR], "currentcolor"))
+            return ns_css_value_dup(ps->values[NS_CSS_COLOR]);
+        return initial_value_for(NS_CSS_COLOR);
+    }
     return currentcolor_used(prop, resolve_wide_keyword(v, prop, styles, node, under), st);
 }
 
