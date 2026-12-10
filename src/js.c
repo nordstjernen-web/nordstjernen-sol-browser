@@ -27,6 +27,7 @@ JSClassID ns_new_class_id(JSClassID *pclass_id)
 #include "typedom.h"
 #include "remote_page.h"
 #include "webdriver_page.h"
+#include "libnordstjernen.h"
 #include "version.h"
 
 #include <math.h>
@@ -11777,9 +11778,11 @@ ns_fetch_defer_stream_body(JSContext *ctx, JSValueConst this_val,
         "   for (var i = 0; i < chunks.length; i++) {"
         "    out.set(chunks[i], o); o += chunks[i].length; }"
         "   return out.buffer; }"
-        "  var c = (x.value instanceof Uint8Array)"
-        "   ? x.value : new Uint8Array(x.value);"
-        "  chunks.push(c); total += c.length; return pump(); }); }"
+        "  if (!(x.value instanceof Uint8Array)) {"
+        "   var e = new TypeError('Body stream chunk is not a Uint8Array');"
+        "   try { rd.cancel(e).catch(function(){}); } catch (ce) {}"
+        "   throw e; }"
+        "  chunks.push(x.value); total += x.value.length; return pump(); }); }"
         " return pump();"
         "})";
     JSValue drain = JS_Eval(ctx, drain_src, strlen(drain_src),
@@ -26979,8 +26982,11 @@ ns_attach_body_consumers(JSContext *ctx, JSValueConst obj)
             "  return (function pump(){ return rd.read().then(function(x){"
             "   if (x.done) { var out = new Uint8Array(total), o = 0;"
             "    chunks.forEach(function(c){ out.set(c, o); o += c.length; }); return out; }"
-            "   var c = (x.value instanceof Uint8Array) ? x.value : new Uint8Array(x.value);"
-            "   chunks.push(c); total += c.length; return pump(); }); })();"
+            "   if (!(x.value instanceof Uint8Array)) {"
+            "    var e = new TypeError('Body stream chunk is not a Uint8Array');"
+            "    try { rd.cancel(e).catch(function(){}); } catch(ce){}"
+            "    throw e; }"
+            "   chunks.push(x.value); total += x.value.length; return pump(); }); })();"
             " }"
             " function decode(u8){"
             "  return (typeof TextDecoder === 'function')"
@@ -62558,9 +62564,19 @@ ns_node_iter_finalizer(JSRuntime *rt, JSValue val)
     g_free(it);
 }
 
+static void
+ns_node_iter_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
+{
+    ns_node_iter *it = JS_GetOpaque(val, ns_node_iter_class_id);
+    if (!it) return;
+    JS_MarkValue(rt, it->root, mark_func);
+    JS_MarkValue(rt, it->ref, mark_func);
+}
+
 static JSClassDef ns_node_iter_class = {
     "NodeIterator",
     .finalizer = ns_node_iter_finalizer,
+    .gc_mark = ns_node_iter_gc_mark,
 };
 
 static ns_node *
@@ -64469,8 +64485,8 @@ ns_js_sync_window_metrics(ns_js *js)
     int vh = ns_js_viewport_metric(ns_css_viewport_h(), 800);
     int sw, sh, saw, sah, sal, sat;
     ns_nav_screen_metrics(&sw, &sh, &saw, &sah, &sal, &sat);
-    int ow = MIN(vw + 16, sw);
-    int oh = MIN(vh + 95, sh);
+    int ow = MIN(vw + NS_WINDOW_CHROME_WIDTH, sw);
+    int oh = MIN(vh + NS_WINDOW_CHROME_HEIGHT, sh);
     JSValue global = JS_GetGlobalObject(ctx);
     if (!ns_js_frame_of_realm(js, ctx)) {
         JS_SetPropertyStr(ctx, global, "innerWidth",  JS_NewInt32(ctx, vw));

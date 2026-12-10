@@ -995,17 +995,20 @@ ns_idb_backend_records(JSContext *ctx, JSValueConst this_val,
         JS_FreeCString(ctx, store);
         return ns_idb_throw(ctx, "UnknownError", "Could not open IndexedDB database");
     }
+    gboolean keys_only = argc > 2 && JS_ToBool(ctx, argv[2]);
     JSValue arr = JS_NewArray(ctx);
     sqlite3_stmt *st = NULL;
     if (!JS_IsException(arr) && sqlite3_prepare_v2(h->db,
-        "SELECT key,value FROM records WHERE store=?",
+        keys_only ? "SELECT key FROM records WHERE store=?"
+                  : "SELECT key,value FROM records WHERE store=?",
         -1, &st, NULL) == SQLITE_OK) {
         sqlite3_bind_text(st, 1, store, -1, SQLITE_TRANSIENT);
         uint32_t i = 0;
         while (sqlite3_step(st) == SQLITE_ROW) {
             const char *key = (const char *)sqlite3_column_text(st, 0);
-            JSValue value = ns_idb_read_value(ctx, sqlite3_column_blob(st, 1),
-                                              sqlite3_column_bytes(st, 1));
+            JSValue value = keys_only ? JS_UNDEFINED
+                : ns_idb_read_value(ctx, sqlite3_column_blob(st, 1),
+                                    sqlite3_column_bytes(st, 1));
             JSValue rec = ns_idb_row(ctx, key, NULL, value);
             if (ns_idb_append_row(ctx, &arr, i++, rec) < 0) break;
         }
@@ -1035,13 +1038,19 @@ ns_idb_backend_index_records(JSContext *ctx, JSValueConst this_val,
         ns_idb_free_cstrings(ctx, 2, store, index);
         return ns_idb_throw(ctx, "UnknownError", "Could not open IndexedDB database");
     }
+    gboolean keys_only = argc > 3 && JS_ToBool(ctx, argv[3]);
     JSValue arr = JS_NewArray(ctx);
     sqlite3_stmt *st = NULL;
     if (!JS_IsException(arr) && sqlite3_prepare_v2(h->db,
-        "SELECT ir.index_key,ir.primary_key,r.value "
-        "FROM index_records ir JOIN records r "
-        "ON r.store=ir.store AND r.key=ir.primary_key "
-        "WHERE ir.store=? AND ir.name=?",
+        keys_only
+            ? "SELECT ir.index_key,ir.primary_key "
+              "FROM index_records ir JOIN records r "
+              "ON r.store=ir.store AND r.key=ir.primary_key "
+              "WHERE ir.store=? AND ir.name=?"
+            : "SELECT ir.index_key,ir.primary_key,r.value "
+              "FROM index_records ir JOIN records r "
+              "ON r.store=ir.store AND r.key=ir.primary_key "
+              "WHERE ir.store=? AND ir.name=?",
         -1, &st, NULL) == SQLITE_OK) {
         sqlite3_bind_text(st, 1, store, -1, SQLITE_TRANSIENT);
         sqlite3_bind_text(st, 2, index, -1, SQLITE_TRANSIENT);
@@ -1049,8 +1058,9 @@ ns_idb_backend_index_records(JSContext *ctx, JSValueConst this_val,
         while (sqlite3_step(st) == SQLITE_ROW) {
             const char *ik = (const char *)sqlite3_column_text(st, 0);
             const char *pk = (const char *)sqlite3_column_text(st, 1);
-            JSValue value = ns_idb_read_value(ctx, sqlite3_column_blob(st, 2),
-                                              sqlite3_column_bytes(st, 2));
+            JSValue value = keys_only ? JS_UNDEFINED
+                : ns_idb_read_value(ctx, sqlite3_column_blob(st, 2),
+                                    sqlite3_column_bytes(st, 2));
             JSValue rec = ns_idb_row(ctx, ik, pk, value);
             if (ns_idb_append_row(ctx, &arr, i++, rec) < 0) break;
         }
@@ -1227,8 +1237,8 @@ ns_idb_install(JSContext *ctx, JSValueConst global)
     ns_idb_bind(ctx, backend, "nextKey", ns_idb_backend_next_key, 2);
     ns_idb_bind(ctx, backend, "put", ns_idb_backend_put, 7);
     ns_idb_bind(ctx, backend, "get", ns_idb_backend_get, 3);
-    ns_idb_bind(ctx, backend, "records", ns_idb_backend_records, 2);
-    ns_idb_bind(ctx, backend, "indexRecords", ns_idb_backend_index_records, 3);
+    ns_idb_bind(ctx, backend, "records", ns_idb_backend_records, 3);
+    ns_idb_bind(ctx, backend, "indexRecords", ns_idb_backend_index_records, 4);
     ns_idb_bind(ctx, backend, "deleteRecord", ns_idb_backend_delete_record, 3);
     ns_idb_bind(ctx, backend, "clear", ns_idb_backend_clear, 2);
     ns_idb_bind(ctx, backend, "deleteDatabase", ns_idb_backend_delete_database, 1);

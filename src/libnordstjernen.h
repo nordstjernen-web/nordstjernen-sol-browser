@@ -14,6 +14,9 @@ extern "C" {
 
 typedef struct ns_browser ns_browser;
 
+#define NS_WINDOW_CHROME_WIDTH  16
+#define NS_WINDOW_CHROME_HEIGHT 95
+
 int ns_browser_init(void);
 
 ns_browser *ns_browser_open(const char *url, int viewport_width, int settle_ms);

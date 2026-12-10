@@ -3,6 +3,35 @@ Changelog:
 
 1.0.56-dev:
 ======
+* docs/wpt-full-report-2026-12-10.md: a second full wptrunner run over
+  all 73,879 tests, scoring 36,508 (49.4 %), with 25 crashes against 66
+  and reftests now at 800 x 600. It records the renderer's memory during
+  the run and the QuickJS leak sweep, and lists the fixes they led to.
+* The WebDriver window rect is now the outer window, the viewport plus the
+  same 16 x 95 pixels of browser frame that window.outerWidth and
+  outerHeight report. WPT's runner sizes the window to 800 + (outerWidth -
+  innerWidth) wide, so every reftest used to render in an 816 x 695
+  viewport instead of 800 x 600.
+* WebDriver's Take Element Screenshot now clips the element to the
+  viewport, as the specification asks. A 32768 x 32768 pixel element made
+  the renderer allocate 3.5 GB and the command time out.
+* A NodeIterator kept its root and reference node out of sight of the
+  garbage collector, so an iterator still reachable when its page closed
+  (stored on window, for example) pinned the whole page's JS heap.
+* IndexedDB cursors no longer copy every value in their range when they
+  open. Each cursor read and decoded the whole range up front, so 100
+  cursors over a 10 MB store took 900 MB; a cursor now lists only keys and
+  reads a record's value when it reaches it. count(), getKey(),
+  getAllKeys(), delete() and unique-index checks skip the values as well.
+* Reading a Response or Request body built from a ReadableStream now
+  rejects with a TypeError when the stream yields a chunk that is not a
+  Uint8Array, and cancels the stream. Every chunk used to be converted with
+  new Uint8Array(chunk), so a stream of plain objects was read forever and
+  grew the renderer to 1.8 GB.
+* A SourceBuffer now holds at most 12 MB of audio or 150 MB of video and
+  then throws QuotaExceededError (the QuotaExceededError class, with null
+  quota and requested). The old 256 MB cap applied to every buffer, so a
+  page that appended until refused took 370 MB.
 * document.write called several times from one script inside an element
   now writes its output in order. Each write used to be inserted straight
   after the script element, ahead of the earlier writes, so a loop writing

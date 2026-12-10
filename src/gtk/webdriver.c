@@ -1916,8 +1916,8 @@ wd_rect_json(wd_session *s)
     RjValue *r = rj_new_obj();
     rj_obj_set(r, "x", rj_new_num(s->win_x));
     rj_obj_set(r, "y", rj_new_num(s->win_y));
-    rj_obj_set(r, "width", rj_new_num(s->vw));
-    rj_obj_set(r, "height", rj_new_num(s->vh));
+    rj_obj_set(r, "width", rj_new_num(s->vw + NS_WINDOW_CHROME_WIDTH));
+    rj_obj_set(r, "height", rj_new_num(s->vh + NS_WINDOW_CHROME_HEIGHT));
     return r;
 }
 
@@ -1960,7 +1960,8 @@ wd_cmd_set_rect(wd_session *s, wd_call *c)
         have[i] = TRUE;
     }
     if (have[2] || have[3])
-        wd_resize(s, have[2] ? (int)vals[2] : s->vw, have[3] ? (int)vals[3] : s->vh);
+        wd_resize(s, have[2] ? (int)vals[2] - NS_WINDOW_CHROME_WIDTH : s->vw,
+                  have[3] ? (int)vals[3] - NS_WINDOW_CHROME_HEIGHT : s->vh);
     if (have[0]) s->win_x = (int)vals[0];
     if (have[1]) s->win_y = (int)vals[1];
     wd_set_value(c, wd_rect_json(s));
@@ -1972,7 +1973,8 @@ wd_cmd_maximize(wd_session *s, wd_call *c)
     if (!wd_current(s, c)) return;
     s->win_x = 0;
     s->win_y = 0;
-    wd_resize(s, WD_SCREEN_W, WD_SCREEN_H);
+    wd_resize(s, WD_SCREEN_W - NS_WINDOW_CHROME_WIDTH,
+              WD_SCREEN_H - NS_WINDOW_CHROME_HEIGHT);
     wd_set_value(c, wd_rect_json(s));
 }
 
@@ -2884,10 +2886,14 @@ wd_cmd_element_screenshot(wd_session *s, wd_call *c)
     RjValue *box = wd_atom(s, w, wd_req_id("box", c->seg[3]), FALSE, c);
     if (!box) return;
     if (!wd_window_render(s, w, NULL)) wd_window_render(s, w, NULL);
-    double x = wd_num(box, "x", 0) + w->scroll_x;
-    double y = wd_num(box, "y", 0) + w->scroll_y;
-    double width = ceil(wd_num(box, "width", 0)), height = ceil(wd_num(box, "height", 0));
+    double left = MAX(wd_num(box, "x", 0), 0.0);
+    double top = MAX(wd_num(box, "y", 0), 0.0);
+    double right = MIN(wd_num(box, "x", 0) + wd_num(box, "width", 0), (double)s->vw);
+    double bottom = MIN(wd_num(box, "y", 0) + wd_num(box, "height", 0), (double)s->vh);
     rj_free(box);
+    double x = left + w->scroll_x, y = top + w->scroll_y;
+    double width = right > left ? ceil(right - left) : 0;
+    double height = bottom > top ? ceil(bottom - top) : 0;
     size_t len = 0;
     unsigned char *png = width >= 1 && height >= 1 && w->proc
         ? ns_rproc_http_screenshot(w->proc, floor(x), floor(y), width, height,
