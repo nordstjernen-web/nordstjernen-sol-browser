@@ -31701,9 +31701,10 @@ static gboolean
 ns_worker_import_allowed(ns_js *js, const char *url)
 {
     return !js->csp ||
-           ns_csp_allows(js->csp, NS_CSP_SCRIPT, url,
-                         js->current_url ? js->current_url
-                                         : js->worker_host->url);
+           ns_csp_allows_with_nonce(js->csp, NS_CSP_SCRIPT, url,
+                                    js->current_url ? js->current_url
+                                                    : js->worker_host->url,
+                                    NULL, FALSE);
 }
 
 static JSValue
@@ -74866,7 +74867,8 @@ ns_module_import_prefetch_allowed(const ns_js *js, const char *abs_url,
         g_str_has_prefix(abs_url, "http://"))
         return FALSE;
     return !js->csp ||
-           ns_csp_allows(js->csp, NS_CSP_SCRIPT, abs_url, top_url);
+           ns_csp_allows_with_nonce(js->csp, NS_CSP_SCRIPT, abs_url, top_url,
+                                    NULL, FALSE);
 }
 
 static void

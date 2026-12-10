@@ -1,6 +1,14 @@
 Changelog:
 ==Significant changes in each release:
 
+1.0.57-dev:
+======
+* CSP: `importScripts()` in a worker and module import prefetches are no
+  longer treated as parser-inserted. Under a `script-src` with
+  `'strict-dynamic'`, as YouTube's service worker is served, every
+  `importScripts()` was refused with "blocked by Content-Security-Policy
+  script-src"; CSP3 lets `'strict-dynamic'` allow such loads.
+
 1.0.56:
 ======
 * docs/wpt-full-report-2026-12-10.md: a second full wptrunner run over
