@@ -1,8 +1,8 @@
-nordstjernen-browser (1.0.56~dev-1) UNRELEASED; urgency=medium
+nordstjernen-browser (1.0.56-1) UNRELEASED; urgency=medium
 
-  * Development snapshot of 1.0.56, matching the meson project version.
+  * New upstream release 1.0.56.
 
- -- Andreas Røsdal <andreas.rosdal@gmail.com>  Sun, 06 Dec 2026 16:29:54 +0100
+ -- Andreas Røsdal <andreas.rosdal@gmail.com>  Thu, 10 Dec 2026 12:00:00 +0100
 
 nordstjernen-browser (1.0.55-1) UNRELEASED; urgency=medium
 

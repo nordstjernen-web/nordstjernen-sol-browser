@@ -1,7 +1,7 @@
 Changelog:
 ==Significant changes in each release:
 
-1.0.56-dev:
+1.0.56:
 ======
 * docs/wpt-full-report-2026-12-10.md: a second full wptrunner run over
   all 73,879 tests, scoring 36,508 (49.4 %), with 25 crashes against 66

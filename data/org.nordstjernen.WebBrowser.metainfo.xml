@@ -60,6 +60,18 @@
   </branding>
 
   <releases>
+    <release version="1.0.56" date="2026-12-10">
+      <description>
+        <p>Security, memory and web-platform-tests release.</p>
+        <ul>
+          <li>Many security fixes for frames, extensions, forms, fetch, media and the renderer sandbox.</li>
+          <li>Pages use less memory and show sooner, and many memory leaks in the JavaScript engine are fixed.</li>
+          <li>Crash and hang fixes found by running the full web-platform-tests suite, and a more complete WebDriver server.</li>
+          <li>Text: line wrapping from Pango 1.59.0, and double and wavy underlines and overlines.</li>
+          <li>Web fonts are rendered from memory, and positioned elements stay in place in scrolled boxes.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.55" date="2026-12-06">
       <description>
         <p>Games, WebGL and extensions release.</p>
