@@ -212,6 +212,33 @@ validate_ngtcp2_ossl() {
 
 validate_ngtcp2_ossl
 
+# Every page is fetched through the bundled libcurl, so a package must not
+# ship one with known vulnerabilities: curl 8.24.0 fixed 19 found in 8.23.0
+# and earlier. MSYS2 has it; an MSYS2 not updated since may not (update it
+# with pacman -Syu). NS_MIN_CURL raises the floor when curl fixes more.
+NS_MIN_CURL=${NS_MIN_CURL:-8.24.0}
+validate_curl_version() {
+    local dll version
+    dll=$(find "$APP" -maxdepth 1 -iname 'libcurl*.dll' -print -quit 2>/dev/null || true)
+    if [ -z "$dll" ]; then
+        echo "pack-windows: no libcurl DLL in the bundle" >&2
+        exit 1
+    fi
+    version=$(strings "$dll" | grep -m1 -oE '^libcurl/[0-9]+\.[0-9]+\.[0-9]+' | cut -d/ -f2)
+    if [ -z "$version" ]; then
+        printf 'pack-windows: cannot read the version of %s\n' "$(basename "$dll")" >&2
+        exit 1
+    fi
+    if [ "$(printf '%s\n%s\n' "$NS_MIN_CURL" "$version" | sort -V | head -1)" != "$NS_MIN_CURL" ]; then
+        printf 'pack-windows: bundled libcurl is %s; %s or newer is needed (pacman -Syu)\n' \
+            "$version" "$NS_MIN_CURL" >&2
+        exit 1
+    fi
+    printf 'pack-windows: bundled libcurl %s\n' "$version"
+}
+
+validate_curl_version
+
 # Adwaita + hicolor icons for default GTK widget glyphs (back/forward arrows, etc.).
 mkdir -p "$APP/share/icons"
 for theme in Adwaita hicolor; do
