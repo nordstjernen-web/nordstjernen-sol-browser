@@ -285,6 +285,53 @@ wd_request_free(wd_request *r)
     g_free(r);
 }
 
+typedef struct {
+    GMutex  lock;
+    char   *session_id;
+    int     status[3];
+    char   *body[3];
+} wd_snapshot;
+
+static wd_snapshot g_wd_snap;
+
+static int
+wd_snapshot_slot(const char *method, const char *path, const char **session_id)
+{
+    *session_id = NULL;
+    if (strcmp(method, "GET") != 0) return -1;
+    if (strcmp(path, "/status") == 0) return 0;
+    if (!g_str_has_prefix(path, "/session/")) return -1;
+    const char *id = path + 9;
+    const char *rest = strchr(id, '/');
+    if (!rest) return -1;
+    *session_id = id;
+    if (strcmp(rest, "/window") == 0) return 1;
+    if (strcmp(rest, "/window/handles") == 0) return 2;
+    return -1;
+}
+
+static gboolean
+wd_snapshot_answer(const char *method, const char *path, int *status,
+                   char **body)
+{
+    const char *sid = NULL;
+    int slot = wd_snapshot_slot(method, path, &sid);
+    if (slot < 0) return FALSE;
+    gboolean ok = FALSE;
+    g_mutex_lock(&g_wd_snap.lock);
+    gsize sid_len = sid ? (gsize)(strchr(sid, '/') - sid) : 0;
+    gboolean session_ok = !sid ||
+        (g_wd_snap.session_id && strlen(g_wd_snap.session_id) == sid_len &&
+         strncmp(g_wd_snap.session_id, sid, sid_len) == 0);
+    if (session_ok && g_wd_snap.body[slot]) {
+        *status = g_wd_snap.status[slot];
+        *body = g_strdup(g_wd_snap.body[slot]);
+        ok = TRUE;
+    }
+    g_mutex_unlock(&g_wd_snap.lock);
+    return ok;
+}
+
 static void
 wd_request_complete(wd_request *r, int status, char *response)
 {
@@ -636,6 +683,16 @@ wd_connection_thread(gpointer data)
         }
         g_strfreev(req);
         g_strfreev(lines);
+        int snap_status = 0;
+        char *snap_body = NULL;
+        if (wd_snapshot_answer(r->method, r->path, &snap_status, &snap_body)) {
+            wd_request_free(r);
+            gboolean sent = wd_send_response(sock, snap_status, snap_body,
+                                             keep_alive);
+            g_free(snap_body);
+            if (!sent) break;
+            continue;
+        }
         g_async_queue_push(g_wd_queue, r);
         g_main_context_wakeup(NULL);
         g_mutex_lock(&r->lock);
@@ -3141,6 +3198,53 @@ wd_split_path(const char *path, int *out_n)
     return (char **)g_ptr_array_free(segs, FALSE);
 }
 
+static char *
+wd_call_response(const wd_call *c, int *status)
+{
+    GString *out = g_string_new("{\"value\":");
+    *status = 200;
+    if (c->error) {
+        *status = wd_error_status(c->error);
+        RjValue *e = rj_new_obj();
+        rj_obj_set(e, "error", rj_new_str(c->error));
+        rj_obj_set(e, "message", rj_new_str(c->message ? c->message : ""));
+        rj_obj_set(e, "stacktrace", rj_new_str(c->stacktrace ? c->stacktrace : ""));
+        rj_write(out, e);
+        rj_free(e);
+    } else {
+        rj_write(out, c->value);
+    }
+    g_string_append_c(out, '}');
+    return g_string_free(out, FALSE);
+}
+
+static void
+wd_snapshot_refresh(void)
+{
+    static void (*const cmds[3])(wd_session *, wd_call *) = {
+        wd_cmd_status, wd_cmd_get_window, wd_cmd_get_handles,
+    };
+    int status[3] = { 0 };
+    char *body[3] = { NULL };
+    for (int i = 0; i < 3; i++) {
+        if (i > 0 && !g_session) continue;
+        wd_call c = { 0 };
+        cmds[i](g_session, &c);
+        body[i] = wd_call_response(&c, &status[i]);
+        rj_free(c.value);
+        wd_clear_error(&c);
+    }
+    g_mutex_lock(&g_wd_snap.lock);
+    g_free(g_wd_snap.session_id);
+    g_wd_snap.session_id = g_session ? g_strdup(g_session->id) : NULL;
+    for (int i = 0; i < 3; i++) {
+        g_free(g_wd_snap.body[i]);
+        g_wd_snap.body[i] = body[i];
+        g_wd_snap.status[i] = status[i];
+    }
+    g_mutex_unlock(&g_wd_snap.lock);
+}
+
 static void
 wd_handle(wd_request *r)
 {
@@ -3178,28 +3282,16 @@ wd_handle(wd_request *r)
         else
             route->fn(g_session, &c);
     }
-    GString *out = g_string_new("{\"value\":");
     int status = 200;
-    if (c.error) {
-        status = wd_error_status(c.error);
-        RjValue *e = rj_new_obj();
-        rj_obj_set(e, "error", rj_new_str(c.error));
-        rj_obj_set(e, "message", rj_new_str(c.message ? c.message : ""));
-        rj_obj_set(e, "stacktrace", rj_new_str(c.stacktrace ? c.stacktrace : ""));
-        rj_write(out, e);
-        rj_free(e);
-    } else {
-        rj_write(out, c.value);
-    }
-    g_string_append_c(out, '}');
+    char *out = wd_call_response(&c, &status);
     if (g_wd_log)
-        g_printerr("[webdriver] <- %d %.*s\n", status, (int)MIN(out->len, 400),
-                   out->str);
+        g_printerr("[webdriver] <- %d %.400s\n", status, out);
     rj_free(c.body);
     rj_free(c.value);
     wd_clear_error(&c);
     g_strfreev(c.seg);
-    wd_request_complete(r, status, g_string_free(out, FALSE));
+    wd_snapshot_refresh();
+    wd_request_complete(r, status, out);
 }
 
 #ifndef G_OS_WIN32
@@ -3276,6 +3368,7 @@ ns_webdriver_run(const ns_webdriver_opts *opts)
     g_print("Nordstjernen WebDriver %s listening on http://127.0.0.1:%u\n",
             NS_VERSION, port);
     fflush(stdout);
+    wd_snapshot_refresh();
     GThread *acceptor = g_thread_new("wd-accept", wd_accept_thread, listener);
     while (!g_atomic_int_get(&g_wd_quit)) {
         wd_request *r = g_async_queue_timeout_pop(g_wd_queue, 4000);
@@ -3286,6 +3379,7 @@ ns_webdriver_run(const ns_webdriver_opts *opts)
         while (g_main_context_iteration(NULL, FALSE))
             ;
         wd_pump_step(g_session);
+        wd_snapshot_refresh();
     }
     wd_end_session();
     g_socket_listener_close(listener);
