@@ -32,7 +32,9 @@
 
 #include "config.h"
 #include "debuglog.h"
-#include "glctx.h"
+#ifdef __linux__
+#include "glprobe.h"
+#endif
 #include "history.h"
 #include "i18n.h"
 #include "mcp.h"
@@ -351,6 +353,11 @@ ns_apply_gsk_renderer(const char *pref)
             g_message("no GPU detected; using the software (cairo) renderer");
         } else if (ns_gl_probe_toolkit_gl() == NS_GL_TOOLKIT_INCAPABLE) {
             g_setenv("GSK_RENDERER", "cairo", TRUE);
+            const char *disabled = g_getenv("GDK_DISABLE");
+            char *with_gl = disabled && *disabled
+                ? g_strconcat(disabled, ",gl", NULL) : g_strdup("gl");
+            g_setenv("GDK_DISABLE", with_gl, TRUE);
+            g_free(with_gl);
             g_message("the GPU offers neither OpenGL ES 3.0 nor OpenGL 3.3; "
                       "using the software (cairo) renderer");
         }
