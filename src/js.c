@@ -25461,7 +25461,7 @@ ns_form_data_populate_from_form(JSContext *ctx, JSValueConst fd,
 {
     JSValue controls = JS_NewArray(ctx);
     uint32_t i = 0;
-    const ns_node *doc = ns_node_root(form);
+    const ns_node *doc = ns_node_document_or_root(form);
     ns_form_collect_controls(form, doc ? doc : form, doc ? doc : form,
                              ctx, controls, &i, 0, TRUE);
     uint32_t len = ns_js_array_length(ctx, controls);
@@ -25623,7 +25623,7 @@ ns_window_form_data_ctor(JSContext *ctx, JSValueConst this_val,
                     "FormData: the submitter must be a submit button");
             }
             ns_js *jx = js_from_ctx(ctx);
-            const ns_node *fdoc = ns_node_root(form);
+            const ns_node *fdoc = ns_node_document_or_root(form);
             if (ns_form_owner(submitter,
                               fdoc ? fdoc : (jx ? jx->current_doc : NULL)) != form) {
                 JS_FreeValue(ctx, obj);
@@ -49495,7 +49495,7 @@ ns_live_build(JSContext *ctx, ns_live_back *b)
         break;
     case NS_LIVE_FORM_ELEMENTS:
         if (ns_node_is_tag(root, NS_TAG_FORM)) {
-            const ns_node *doc = ns_node_root(root);
+            const ns_node *doc = ns_node_document_or_root(root);
             ns_form_collect_controls(root, doc ? doc : root, doc ? doc : root,
                                      ctx, arr, &i, 0, FALSE);
         } else if (ns_node_is_tag(root, NS_TAG_FIELDSET)) {
@@ -49504,7 +49504,7 @@ ns_live_build(JSContext *ctx, ns_live_back *b)
         break;
     case NS_LIVE_RADIO_NODE_LIST:
         if (ns_node_is_tag(root, NS_TAG_FORM)) {
-            const ns_node *doc = ns_node_root(root);
+            const ns_node *doc = ns_node_document_or_root(root);
             ns_form_collect_radio_nodes(root, doc ? doc : root, doc ? doc : root,
                                         b->param, ctx, arr, &i, 0);
         }
@@ -53747,7 +53747,7 @@ ns_js_form_validation_allows_submit(JSContext *ctx, const ns_node *form,
                                     const ns_node *submitter)
 {
     if (ns_form_submission_skips_validation(form, submitter)) return TRUE;
-    const ns_node *doc = ns_node_root(form);
+    const ns_node *doc = ns_node_document_or_root(form);
     const ns_node *bad = ns_js_form_first_invalid(form, doc ? doc : form,
                                                    doc ? doc : form, 0);
     if (!bad) return TRUE;
@@ -53827,7 +53827,7 @@ ns_js_reset_form(JSContext *ctx, ns_node *form)
         if (prevented) return JS_UNDEFINED;
     }
     const ns_node *doc = _j && _j->current_doc ? _j->current_doc
-                                                : ns_node_root(form);
+                                                : ns_node_document_or_root(form);
     ns_form_reset_owned_controls(form, (ns_node *)(doc ? doc : form),
                                  doc ? doc : form);
     ns_js_reset_owned_outputs(_j, form, (ns_node *)(doc ? doc : form),

@@ -406,7 +406,7 @@ headless_form_submission(headless_nav_capture *cap, const ns_node *form,
     sub->action = g_strdup(formaction && *formaction ? formaction : action);
     GString *q = g_string_new(NULL);
     gboolean first = TRUE;
-    const ns_node *doc = ns_node_root(form);
+    const ns_node *doc = ns_node_document_or_root(form);
     const ns_node *root = doc ? doc : form;
     const char *accept_charset = ns_element_get_attr(form, "accept-charset");
     ns_form_set_submission_charset(
@@ -434,7 +434,7 @@ headless_js_form_submit(const ns_node *form, const ns_node *submitter,
     }
     const char *frame_url = cap->js ? ns_js_node_frame_url(cap->js, form) : NULL;
     const char *doc_url = frame_url ? frame_url : cap->page_url;
-    const ns_node *doc = ns_node_root(form);
+    const ns_node *doc = ns_node_document_or_root(form);
     g_autofree char *base = cap->js && doc && doc->kind == NS_NODE_DOCUMENT
         ? ns_js_base_url_for_document(cap->js, doc, doc_url) : NULL;
     const char *resolve_base = base ? base : doc_url;

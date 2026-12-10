@@ -1920,6 +1920,15 @@ ns_node_root(const ns_node *n)
     return n;
 }
 
+const ns_node *
+ns_node_document_or_root(const ns_node *n)
+{
+    int depth = 0;
+    for (const ns_node *p = n; p && depth++ < NS_DOM_MAX_DEPTH; p = p->parent)
+        if (p->kind == NS_NODE_DOCUMENT) return p;
+    return ns_node_root(n);
+}
+
 static gboolean
 ns_dom_tree_scope_boundary(const ns_node *n)
 {
