@@ -67563,7 +67563,6 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
     JS_SetPropertyStr(ctx, navigator, "mimeTypes", mime_types);
 
     ns_bind_fn(ctx, navigator, "javaEnabled",       ns_returns_false, 0);
-    ns_bind_fn(ctx, navigator, "taintEnabled",      ns_returns_false, 0);
     ns_bind_fn(ctx, navigator, "getAutoplayPolicy", ns_event_noop, 1);
     ns_bind_fn(ctx, navigator, "getBattery",  ns_navigator_get_battery, 0);
     ns_bind_fn(ctx, navigator, "getGamepads", ns_event_empty_array, 0);
