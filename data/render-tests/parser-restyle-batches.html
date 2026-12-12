@@ -1,0 +1,28 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Style invalidation across parser insertion batches</title>
+<style>
+#anchor { color: red }
+#anchor.active:has(~ #target) { color: green }
+</style>
+<div id="anchor">Anchor</div>
+<script>
+const anchor = document.getElementById("anchor");
+anchor.classList.add("active");
+const before = getComputedStyle(anchor).color;
+</script>
+<div id="target">
+  <span><b>1</b></span><span><b>2</b></span><span><b>3</b></span>
+  <span><b>4</b></span><span><b>5</b></span><span><b>6</b></span>
+  <span><b>7</b></span><span><b>8</b></span><span><b>9</b></span>
+  <span><b>10</b></span><span><b>11</b></span><span><b>12</b></span>
+  <span><b>13</b></span><span><b>14</b></span><span><b>15</b></span>
+  <span><b>16</b></span><span><b>17</b></span><span><b>18</b></span>
+  <span><b>19</b></span><span><b>20</b></span><span><b>21</b></span>
+  <span><b>22</b></span><span><b>23</b></span><span><b>24</b></span>
+</div>
+<pre id="result"></pre>
+<script>
+document.getElementById("result").textContent =
+    JSON.stringify([before, getComputedStyle(anchor).color, !!document.getElementById("target")]);
+</script>

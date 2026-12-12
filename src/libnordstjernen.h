@@ -178,6 +178,7 @@ int ns_browser_find(ns_browser *browser, const char *query, int case_sensitive,
 char *ns_browser_select(ns_browser *browser, int kind, int x, int y);
 
 int ns_browser_tick(ns_browser *browser, int budget_ms);
+void ns_browser_set_page_hidden(ns_browser *browser, int hidden);
 
 int ns_browser_animating(ns_browser *browser);
 int ns_browser_wake_ms(ns_browser *browser);

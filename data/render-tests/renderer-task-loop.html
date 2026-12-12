@@ -1,0 +1,29 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Renderer task loop</title>
+<p id="result">Waiting for renderer tasks</p>
+<script>
+  globalThis.startTasks = () => {
+    const start = performance.now();
+    const times = globalThis.taskTimes = {};
+    const mark = name => {
+      times[name] = Math.round(performance.now() - start);
+      result.textContent = Object.keys(times).sort().join(", ");
+    };
+    setTimeout(() => {
+      mark("timeout");
+      requestIdleCallback(() => mark("idle"));
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => {
+        channel.port1.close();
+        channel.port2.close();
+        mark("message");
+      };
+      channel.port2.postMessage(null);
+      fetch("data:text/plain,ok").then(r => r.text()).then(text => {
+        if (text === "ok") mark("fetch");
+      });
+      requestAnimationFrame(() => mark("frame"));
+    }, 250);
+  };
+</script>

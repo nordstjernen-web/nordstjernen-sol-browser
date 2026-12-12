@@ -1,0 +1,40 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Default and explicit CSS inheritance</title>
+<style>
+  #parent { color: green; background-color: blue; letter-spacing: 3px; }
+  #unset { color: unset; background-color: unset; }
+  #initial { color: initial; background-color: initial; }
+  #inherit, #inherit::before { background-color: inherit; }
+  #inherit::before { content: "Pseudo-element: "; color: unset; }
+</style>
+<div id="parent">
+  <div id="default">Default</div>
+  <div id="unset">Unset</div>
+  <div id="initial">Initial</div>
+  <div id="inherit">Inherit</div>
+</div>
+<pre id="result"></pre>
+<script>
+  const parent = document.querySelector('#parent');
+  const values = (id, pseudo) => {
+    const style = getComputedStyle(document.querySelector(id), pseudo);
+    return [style.color, style.backgroundColor, style.letterSpacing].join('|');
+  };
+  const green = 'rgb(0, 128, 0)', blue = 'rgb(0, 0, 255)';
+  const red = 'rgb(255, 0, 0)', clear = 'rgba(0, 0, 0, 0)';
+  const initial = getComputedStyle(document.body).color;
+  const cases = [
+    [values('#default'), `${green}|${clear}|3px`],
+    [values('#unset'), `${green}|${clear}|3px`],
+    [values('#initial'), `${initial}|${clear}|3px`],
+    [values('#inherit'), `${green}|${blue}|3px`],
+    [values('#inherit', '::before'), `${green}|${blue}|3px`],
+  ];
+  parent.style.color = 'red';
+  cases.push([values('#unset'), `${red}|${clear}|3px`]);
+  cases.push([values('#initial'), `${initial}|${clear}|3px`]);
+  cases.push([values('#inherit', '::before'), `${red}|${blue}|3px`]);
+  document.querySelector('#result').textContent =
+    cases.every(([actual, expected]) => actual === expected) ? 'PASS' : JSON.stringify(cases);
+</script>
