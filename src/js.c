@@ -34502,6 +34502,18 @@ ns_js_index_child_change(ns_js *js, ns_node *parent,
 }
 
 static void
+ns_js_notify_child_change(ns_js *js, ns_node *parent,
+                          ns_node *added, ns_node *removed,
+                          ns_node *previous_sibling, ns_node *next_sibling)
+{
+    ns_slot_note_child_change(js, parent);
+    if (added) ns_js_picture_child_changed(js, parent, added, added->next_sibling);
+    if (removed) ns_js_picture_child_changed(js, parent, removed, next_sibling);
+    ns_mut_record_emit(js, "childList", parent, added, removed,
+                       previous_sibling, next_sibling, NULL, NULL, NULL);
+}
+
+static void
 ns_js_record_child_change(ns_js *js, ns_node *parent,
                           ns_node *added, ns_node *removed,
                           ns_node *previous_sibling, ns_node *next_sibling)
@@ -34513,11 +34525,8 @@ ns_js_record_child_change(ns_js *js, ns_node *parent,
     else
         ns_css_mark_childlist_replaced(parent, added, &removed,
                                        removed ? 1 : 0);
-    ns_slot_note_child_change(js, parent);
-    if (added) ns_js_picture_child_changed(js, parent, added, added->next_sibling);
-    if (removed) ns_js_picture_child_changed(js, parent, removed, next_sibling);
-    ns_mut_record_emit(js, "childList", parent, added, removed,
-                       previous_sibling, next_sibling, NULL, NULL, NULL);
+    ns_js_notify_child_change(js, parent, added, removed, previous_sibling,
+                              next_sibling);
 }
 
 static void
@@ -76077,13 +76086,22 @@ ns_js_parser_hold_after(ns_js *js, ns_node *script, ns_parser_hold *hold)
 static void
 ns_js_parser_put_back(ns_js *js, ns_parser_hold *hold, guint upto)
 {
+    gboolean bulk = MIN(upto, hold->held->len) - hold->next >= 64;
     for (; hold->next < upto && hold->next < hold->held->len; hold->next++) {
         ns_parser_held *e = &g_array_index(hold->held, ns_parser_held,
                                            hold->next);
         if (!e->parent || !e->node || e->node->parent) continue;
         ns_node *prev = e->parent->last_child;
         ns_node_append_child(e->parent, e->node);
-        ns_js_record_child_change(js, e->parent, e->node, NULL, prev, NULL);
+        const ns_node *root = bulk ? ns_node_root(e->parent) : NULL;
+        if (root && root->kind == NS_NODE_DOCUMENT &&
+            !(root->flags & NS_NODE_FRAGMENT)) {
+            ns_js_index_child_change(js, e->parent, e->node, NULL);
+            ns_css_mark_subtree_dirty((ns_node *)root);
+            ns_js_notify_child_change(js, e->parent, e->node, NULL, prev, NULL);
+        } else {
+            ns_js_record_child_change(js, e->parent, e->node, NULL, prev, NULL);
+        }
         js->mutated = TRUE;
     }
 }
