@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Corner radii in collapsed and separate tables</title>
+<style>
+  table { margin: 12px; border-spacing: 0; }
+  td { width: 60px; height: 40px; padding: 0; border-radius: 16px; border: 2px solid green; }
+  .collapsed { border-collapse: collapse; }
+  .separate { border-collapse: separate; }
+</style>
+<table class="collapsed"><tr><td id="collapsed"></td><td></td></tr></table>
+<table class="separate"><tr><td id="separate"></td><td></td></tr></table>

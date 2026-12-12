@@ -300,9 +300,9 @@ the parts a hostile page can actually reach.
 - **Reduced fingerprinting.** `getParameter(VENDOR)` and `RENDERER` return
   fixed compatibility strings, while `VERSION` and
   `SHADING_LANGUAGE_VERSION` return WebGL-style versions rather than the raw
-  driver strings. `WEBGL_debug_renderer_info` is present for compatibility,
-  but its unmasked vendor and renderer values are fixed strings rather than
-  the host GPU's identity. The numeric capability limits that fingerprinting
+  driver strings. A page that enables `WEBGL_debug_renderer_info` can read the
+  vendor and renderer strings of its actual graphics backend.
+  The numeric capability limits that fingerprinting
   libraries probe — `MAX_TEXTURE_SIZE`,
   `MAX_VIEWPORT_DIMS`, `MAX_VERTEX_ATTRIBS`, the uniform/varying/texture-unit
   maxima, the WebGL 2 block and component limits, and the aliased

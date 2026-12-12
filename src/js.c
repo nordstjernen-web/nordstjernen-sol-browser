@@ -13575,17 +13575,25 @@ ns_navigator_set_languages(JSContext *ctx, JSValueConst navigator)
 }
 
 static JSValue
+ns_ua_client_hint_full_version(JSContext *ctx)
+{
+    return JS_NewStringLen(ctx, NS_VERSION, strspn(NS_VERSION, "0123456789."));
+}
+
+static JSValue
 ns_ua_client_hint_brands(JSContext *ctx, gboolean full_version)
 {
     JSValue arr = JS_NewArray(ctx);
     const struct { const char *brand; const char *version; } entries[] = {
-        { "Nordstjernen", full_version ? NS_VERSION : "1" },
+        { "Nordstjernen", full_version ? NULL : "1" },
         { "Not=A?Brand",   full_version ? "24.0.0.0" : "24" },
     };
     for (uint32_t i = 0; i < G_N_ELEMENTS(entries); i++) {
         JSValue o = JS_NewObject(ctx);
         JS_SetPropertyStr(ctx, o, "brand",   JS_NewString(ctx, entries[i].brand));
-        JS_SetPropertyStr(ctx, o, "version", JS_NewString(ctx, entries[i].version));
+        JS_SetPropertyStr(ctx, o, "version", entries[i].version
+                          ? JS_NewString(ctx, entries[i].version)
+                          : ns_ua_client_hint_full_version(ctx));
         JS_SetPropertyUint32(ctx, arr, i, o);
     }
     return arr;
@@ -13632,7 +13640,7 @@ ns_ua_set_requested_high_entropy_hint(JSContext *ctx, JSValueConst obj,
                strcmp(key, "platformVersion") == 0) {
         JS_SetPropertyStr(ctx, obj, key, JS_NewString(ctx, ""));
     } else if (strcmp(key, "uaFullVersion") == 0) {
-        JS_SetPropertyStr(ctx, obj, key, JS_NewString(ctx, NS_VERSION));
+        JS_SetPropertyStr(ctx, obj, key, ns_ua_client_hint_full_version(ctx));
     } else if (strcmp(key, "wow64") == 0) {
         JS_SetPropertyStr(ctx, obj, key, JS_FALSE);
     }
@@ -34494,6 +34502,18 @@ ns_js_index_child_change(ns_js *js, ns_node *parent,
 }
 
 static void
+ns_js_notify_child_change(ns_js *js, ns_node *parent,
+                          ns_node *added, ns_node *removed,
+                          ns_node *previous_sibling, ns_node *next_sibling)
+{
+    ns_slot_note_child_change(js, parent);
+    if (added) ns_js_picture_child_changed(js, parent, added, added->next_sibling);
+    if (removed) ns_js_picture_child_changed(js, parent, removed, next_sibling);
+    ns_mut_record_emit(js, "childList", parent, added, removed,
+                       previous_sibling, next_sibling, NULL, NULL, NULL);
+}
+
+static void
 ns_js_record_child_change(ns_js *js, ns_node *parent,
                           ns_node *added, ns_node *removed,
                           ns_node *previous_sibling, ns_node *next_sibling)
@@ -34505,11 +34525,8 @@ ns_js_record_child_change(ns_js *js, ns_node *parent,
     else
         ns_css_mark_childlist_replaced(parent, added, &removed,
                                        removed ? 1 : 0);
-    ns_slot_note_child_change(js, parent);
-    if (added) ns_js_picture_child_changed(js, parent, added, added->next_sibling);
-    if (removed) ns_js_picture_child_changed(js, parent, removed, next_sibling);
-    ns_mut_record_emit(js, "childList", parent, added, removed,
-                       previous_sibling, next_sibling, NULL, NULL, NULL);
+    ns_js_notify_child_change(js, parent, added, removed, previous_sibling,
+                              next_sibling);
 }
 
 static void
@@ -36307,7 +36324,9 @@ ns_window_request_idle_callback(JSContext *ctx, JSValueConst this_val,
     return JS_NewInt32(ctx, t->id);
 }
 
-static gboolean ns_js_run_animation_frame_internal(ns_js *js);
+#define NS_HIDDEN_FRAME_MS 1000
+
+static gboolean ns_js_run_animation_frame_internal(ns_js *js, gboolean fallback);
 static void ns_js_flush_autofocus(ns_js *js);
 
 static gboolean
@@ -36325,11 +36344,11 @@ ns_raf_tick_timer(gpointer data)
         js->raf_tick_source = 0;
         return G_SOURCE_REMOVE;
     }
-    if (js->raf_host_driven) {
+    if (js->raf_host_driven && !js->page_hidden) {
         js->raf_tick_source = 0;
         return G_SOURCE_REMOVE;
     }
-    ns_js_run_animation_frame_internal(js);
+    ns_js_run_animation_frame_internal(js, TRUE);
     if (ns_raf_has_runnable(js))
         return G_SOURCE_CONTINUE;
     js->raf_tick_source = 0;
@@ -36340,8 +36359,23 @@ static void
 ns_raf_schedule_tick(ns_js *js)
 {
     if (!js || !js->ctx || js->worker_host || js->raf_tick_source ||
-        js->raf_host_driven) return;
-    js->raf_tick_source = g_timeout_add(16, ns_raf_tick_timer, js);
+        (js->raf_host_driven && !js->page_hidden)) return;
+    js->raf_tick_source = g_timeout_add(
+        js->page_hidden ? NS_HIDDEN_FRAME_MS : 16, ns_raf_tick_timer, js);
+}
+
+void
+ns_js_set_page_hidden(ns_js *js, gboolean hidden)
+{
+    if (!js || js->page_hidden == hidden) return;
+    js->page_hidden = hidden;
+    if (js->raf_tick_source) {
+        g_source_remove(js->raf_tick_source);
+        js->raf_tick_source = 0;
+    }
+    ns_js_dispatch_event(js, js->current_doc, "visibilitychange", NULL);
+    if (ns_raf_has_runnable(js))
+        ns_raf_schedule_tick(js);
 }
 
 static JSValue
@@ -39016,7 +39050,7 @@ gboolean
 ns_js_run_animation_frame(ns_js *js)
 {
     if (!js) return FALSE;
-    return ns_js_run_animation_frame_internal(js);
+    return ns_js_run_animation_frame_internal(js, FALSE);
 }
 
 void
@@ -39063,7 +39097,7 @@ ns_rvfc_media_has_frame(JSContext *ctx, const ns_raf_entry *e)
 }
 
 static gboolean
-ns_js_run_animation_frame_internal(ns_js *js)
+ns_js_run_animation_frame_internal(ns_js *js, gboolean fallback)
 {
     if (!ns_js_frame_may_run(js)) return FALSE;
     if (js->focused_node && ns_node_is_disabled_form_control(js->focused_node))
@@ -39077,7 +39111,8 @@ ns_js_run_animation_frame_internal(ns_js *js)
     ns_js_promote_deferred_iframes(js);
     ns_js_process_pending_iframes(js);
     ns_drain_microtasks(js);
-    if (js->raf_held || !ns_raf_has_runnable(js))
+    if (js->raf_held || (js->page_hidden && !fallback) ||
+        !ns_raf_has_runnable(js))
         return js->mutated ? TRUE : FALSE;
     gint64 now_us = g_get_monotonic_time();
     js->raf_last_us = now_us;
@@ -39512,7 +39547,7 @@ ns_event_type_init_flags(const char *type, gboolean at_document,
     static const char *const bubbling_only[] = {
         "DOMContentLoaded", "input", "change", "focusin", "focusout",
         "select", "fullscreenchange", "fullscreenerror",
-        "webkitfullscreenchange", "webkitfullscreenerror",
+        "webkitfullscreenchange", "webkitfullscreenerror", "visibilitychange",
     };
     *bubbles = TRUE;
     *cancelable = TRUE;
@@ -67566,7 +67601,6 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
     JS_SetPropertyStr(ctx, navigator, "mimeTypes", mime_types);
 
     ns_bind_fn(ctx, navigator, "javaEnabled",       ns_returns_false, 0);
-    ns_bind_fn(ctx, navigator, "taintEnabled",      ns_returns_false, 0);
     ns_bind_fn(ctx, navigator, "getAutoplayPolicy", ns_event_noop, 1);
     ns_bind_fn(ctx, navigator, "getBattery",  ns_navigator_get_battery, 0);
     ns_bind_fn(ctx, navigator, "getGamepads", ns_event_empty_array, 0);
@@ -69580,7 +69614,9 @@ ns_document_createEvent(JSContext *ctx, JSValueConst this_val,
         { "storageevent",           "StorageEvent" },
         { "svgevents",              "Event" },
         { "textevent",              "TextEvent" },
+#if defined(__ANDROID__)
         { "touchevent",             "TouchEvent" },
+#endif
         { "uievent",                "UIEvent" },
         { "uievents",               "UIEvent" },
     };
@@ -70574,15 +70610,17 @@ ns_document_get_xmlVersion(JSContext *ctx, JSValueConst this_val)
 static JSValue
 ns_document_get_hidden(JSContext *ctx, JSValueConst this_val)
 {
-    (void)ctx; (void)this_val;
-    return JS_FALSE;
+    (void)this_val;
+    ns_js *js = js_from_ctx(ctx);
+    return JS_NewBool(ctx, js && js->page_hidden);
 }
 
 static JSValue
 ns_document_get_visibilityState(JSContext *ctx, JSValueConst this_val)
 {
     (void)this_val;
-    return JS_NewString(ctx, "visible");
+    ns_js *js = js_from_ctx(ctx);
+    return JS_NewString(ctx, js && js->page_hidden ? "hidden" : "visible");
 }
 
 static JSValue
@@ -76071,13 +76109,22 @@ ns_js_parser_hold_after(ns_js *js, ns_node *script, ns_parser_hold *hold)
 static void
 ns_js_parser_put_back(ns_js *js, ns_parser_hold *hold, guint upto)
 {
+    gboolean bulk = MIN(upto, hold->held->len) - hold->next >= 64;
     for (; hold->next < upto && hold->next < hold->held->len; hold->next++) {
         ns_parser_held *e = &g_array_index(hold->held, ns_parser_held,
                                            hold->next);
         if (!e->parent || !e->node || e->node->parent) continue;
         ns_node *prev = e->parent->last_child;
         ns_node_append_child(e->parent, e->node);
-        ns_js_record_child_change(js, e->parent, e->node, NULL, prev, NULL);
+        const ns_node *root = bulk ? ns_node_root(e->parent) : NULL;
+        if (root && root->kind == NS_NODE_DOCUMENT &&
+            !(root->flags & NS_NODE_FRAGMENT)) {
+            ns_js_index_child_change(js, e->parent, e->node, NULL);
+            ns_css_mark_subtree_dirty((ns_node *)root);
+            ns_js_notify_child_change(js, e->parent, e->node, NULL, prev, NULL);
+        } else {
+            ns_js_record_child_change(js, e->parent, e->node, NULL, prev, NULL);
+        }
         js->mutated = TRUE;
     }
 }

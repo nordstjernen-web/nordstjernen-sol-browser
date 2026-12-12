@@ -1,0 +1,20 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>User-Agent Client Hints full version</title>
+<pre id="result"></pre>
+<script>
+(async () => {
+    const data = navigator.userAgentData;
+    const hints = await data.getHighEntropyValues(["uaFullVersion", "fullVersionList"]);
+    const full = hints.fullVersionList.find(entry => entry.version === hints.uaFullVersion);
+    const low = full && data.brands.find(entry => entry.brand === full.brand);
+    document.getElementById("result").textContent = JSON.stringify({
+        userAgent: navigator.userAgent,
+        brands: data.brands,
+        uaFullVersion: hints.uaFullVersion,
+        fullVersionList: hints.fullVersionList,
+        numeric: /^\d+(?:\.\d+)+$/.test(hints.uaFullVersion),
+        matchingMajor: !!low && low.version === hints.uaFullVersion.split(".")[0]
+    });
+})();
+</script>
