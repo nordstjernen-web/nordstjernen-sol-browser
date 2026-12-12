@@ -19298,7 +19298,7 @@ multicol_balanced_height(const ns_box *host, int n_cols)
         for (const ns_box *c = host->first_child; c; c = c->next_sibling) {
             double ch = multicol_child_height(c);
             double gap = multicol_child_gap(prev, c);
-            if (prev && y + gap + ch > h + 0.01) {
+            if (y > 0 && y + gap + ch > h + 0.01) {
                 double excess = y + gap + ch - h;
                 if (min_excess < 0 || excess < min_excess) min_excess = excess;
                 col++;
@@ -20180,7 +20180,7 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
             double c_full_h = multicol_child_height(c);
             double gap = multicol_child_gap(prev, c);
             if (cur_col < n_cols - 1 &&
-                prev && cur_y + gap + c_full_h > target_h + 0.01) {
+                cur_y > 0 && cur_y + gap + c_full_h > target_h + 0.01) {
                 cur_col++;
                 cur_y = 0;
                 gap = 0;
