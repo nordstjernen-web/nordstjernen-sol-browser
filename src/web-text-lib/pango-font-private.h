@@ -52,6 +52,8 @@ typedef struct {
 } NsPangoFontClassPrivate;
 
 gboolean ns_pango_font_is_hinted         (NsPangoFont *font);
+NsPangoFontMetrics *_ns_pango_font_get_base_metrics (NsPangoFont     *font,
+                                                    NsPangoLanguage *language);
 void     ns_pango_font_get_scale_factors (NsPangoFont *font,
                                        double    *x_scale,
                                        double    *y_scale);
