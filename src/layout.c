@@ -6050,6 +6050,13 @@ build_inline_run_impl(const ns_node *first, const ns_node *last_excl,
         for (gsize k = 0; k <= buf->len; k++)
             if (map[k] >= tail) map[k]--;
     }
+    if (collapsed->len && collapsed->str[collapsed->len - 1] == '\n') {
+        gsize end = collapsed->len;
+        g_string_truncate(collapsed, end - 1);
+        g_string_append(collapsed, "\xe2\x80\xa8");
+        for (gsize k = buf->len + 1; k > 0 && map[k - 1] == end; k--)
+            map[k - 1] += 2;
+    }
 
     for (guint i = 0; i < raw_links->len; i++) {
         ns_link_range *r = &g_array_index(raw_links, ns_link_range, i);
