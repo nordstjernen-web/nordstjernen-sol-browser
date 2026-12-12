@@ -55,7 +55,9 @@ nordstjernen_gtk_platform_link_args = []
 if host_machine.system() == 'darwin'
   add_languages('objc', native: false)
   nordstjernen_gtk_platform_sources += files('macos_dock.m')
-  nordstjernen_gtk_platform_link_args += ['-framework', 'AppKit']
+  nordstjernen_gtk_platform_link_args += ['-framework', 'AppKit',
+                                         '-framework', 'CoreGraphics',
+                                         '-framework', 'OpenGL']
 endif
 
 gnome = import('gnome')
