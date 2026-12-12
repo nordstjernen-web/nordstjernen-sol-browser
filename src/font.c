@@ -733,10 +733,17 @@ ns_font_set_order(FcPattern *pat, int order)
 static void
 ns_font_describe_face(FcPattern *pat, const ns_font_entry *face)
 {
-    if (face->descriptors.weight > 0 && !ns_font_pattern_has_weight_axis(pat)) {
+    if (face->descriptors.weight > 0) {
+        gboolean variable_weight = ns_font_pattern_has_weight_axis(pat);
+        double weight = FcWeightFromOpenTypeDouble(face->descriptors.weight);
         FcPatternDel(pat, FC_WEIGHT);
-        FcPatternAddDouble(pat, FC_WEIGHT,
-                           FcWeightFromOpenTypeDouble(face->descriptors.weight));
+        if (variable_weight) {
+            FcRange *range = FcRangeCreateDouble(weight, weight);
+            FcPatternAddRange(pat, FC_WEIGHT, range);
+            FcRangeDestroy(range);
+        } else {
+            FcPatternAddDouble(pat, FC_WEIGHT, weight);
+        }
     }
     if (face->descriptors.slant != NS_FONT_SLANT_AUTO) {
         FcPatternDel(pat, FC_SLANT);
