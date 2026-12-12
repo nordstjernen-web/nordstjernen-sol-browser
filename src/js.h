@@ -288,6 +288,7 @@ void     ns_js_set_page_hidden(ns_js *js, gboolean hidden);
 void     ns_js_set_hover_node(ns_js *js, const ns_node *node);
 
 gboolean ns_js_has_pending_animation_frame(const ns_js *js);
+gboolean ns_js_wants_concealed_geometry(const ns_js *js);
 gboolean ns_js_smooth_scroll_viewport(ns_js *js, double x, double y);
 gboolean ns_js_needs_tick(const ns_js *js);
 gboolean ns_js_needs_frame_tick(const ns_js *js);

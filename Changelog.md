@@ -3,7 +3,11 @@ Changelog:
 
 1.0.57-dev:
 ======
-* Keep descendant geometry queryable when a details disclosure is closed.
+* Layout: the content of a closed `<details>` has geometry once a script
+  asks for it (`getBoundingClientRect`, `offsetTop` and the like), as a
+  `content-visibility: hidden` slot. Until a page asks, closed disclosures
+  build no boxes, and concealed content stays out of lazy image loading,
+  video discovery, `IntersectionObserver`, find-in-page and text dumps.
 * WebGL: `WEBGL_debug_renderer_info` reports the vendor and renderer of
   the active graphics backend instead of fixed strings.
 * Layout: grid column sizing skips intrinsic width measurements that

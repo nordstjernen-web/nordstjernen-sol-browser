@@ -35584,6 +35584,7 @@ ns_io_compute_entry(JSContext *ctx, ns_io_observer *o,
     const ns_node *root_node = ns_unwrap_element(o->root_wrapper);
     gboolean found_root = root_node == NULL || root_node->kind == NS_NODE_DOCUMENT;
     for (const ns_box *parent = tb->parent; parent; parent = parent->parent) {
+        if (ns_box_skips_contents(parent)) intersects = FALSE;
         if (parent->dom == root_node) {
             found_root = TRUE;
             break;
@@ -44938,6 +44939,25 @@ ns_box_border_box(const ns_box *b, double *x, double *y, double *w, double *h)
 static const ns_box *ns_svg_foreign_lookup(ns_js *js, const ns_node *node,
                                            const ns_box **svg_box);
 
+gboolean
+ns_js_wants_concealed_geometry(const ns_js *js)
+{
+    return js && js->concealed_geometry;
+}
+
+static gboolean
+ns_js_request_concealed_geometry(ns_js *js, const ns_node *n)
+{
+    if (js->concealed_geometry) return FALSE;
+    for (const ns_node *p = n->parent; p; p = p->parent) {
+        if (!ns_details_fragment_needs_open(p, n)) continue;
+        js->concealed_geometry = TRUE;
+        js->mutated = TRUE;
+        return TRUE;
+    }
+    return FALSE;
+}
+
 static const ns_box *
 ns_box_for_this(JSContext *ctx, JSValueConst this_val)
 {
@@ -44948,6 +44968,11 @@ ns_box_for_this(JSContext *ctx, JSValueConst this_val)
     const ns_node *n = ns_unwrap_element(this_val);
     if (!n) return NULL;
     const ns_box *b = ns_box_find_by_dom(js->layout_root, n);
+    if (!b && ns_js_request_concealed_geometry(js, n)) {
+        ns_js_flush_layout(js);
+        if (!js->layout_root) return NULL;
+        b = ns_box_find_by_dom(js->layout_root, n);
+    }
     if (b) return b;
     const ns_box *foreign_root = ns_svg_foreign_lookup(js, n, NULL);
     return foreign_root ? ns_box_find_by_dom(foreign_root, n) : NULL;

@@ -3251,6 +3251,7 @@ ns_engine_dump_text(const ns_box *b, GString *out)
         else if (!decorative)
             g_string_append(out, "[image]\n");
     }
+    if (ns_box_skips_contents(b)) return;
     for (const ns_box *c = b->first_child; c; c = c->next_sibling)
         ns_engine_dump_text(c, out);
     if (b->inline_atomics)
