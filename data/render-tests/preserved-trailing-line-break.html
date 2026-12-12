@@ -1,0 +1,32 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Preserved trailing line breaks</title>
+<style>
+section { width: 360px; }
+pre, div { font: 16px/20px monospace; margin: 0; white-space: pre; background: #def; }
+pre:nth-of-type(even), div:nth-of-type(even) { background: #fed; }
+.wrap { white-space: pre-wrap; }
+.line { white-space: pre-line; }
+.spaces { white-space: break-spaces; }
+.normal { white-space: normal; }
+</style>
+<section>
+  <pre>Text without a trailing newline</pre>
+  <pre>Text with a trailing newline<span>&#10;</span></pre>
+  <pre>Text with two trailing newlines&#10;&#10;</pre>
+  <div>&#10;</div>
+  <div class="wrap">Pre-wrap&#10;</div>
+  <div class="line">Pre-line&#10;  </div>
+  <div class="spaces">Break-spaces&#10;</div>
+  <div class="normal">Collapsed newline&#10;</div>
+  <div>Trailing BR<br></div>
+  <div>Internal newline&#10;<span dir="rtl">&#x5d0;</span></div>
+</section>
+<script>
+function check() {
+  const heights = [...document.querySelectorAll("pre, div")]
+    .map(e => e.getBoundingClientRect().height);
+  return heights.join() === "20,20,40,20,20,20,20,20,20,40"
+    ? "PASS" : JSON.stringify(heights);
+}
+</script>
