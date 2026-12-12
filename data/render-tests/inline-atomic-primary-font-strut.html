@@ -1,0 +1,28 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Inline atomic strut uses the primary font</title>
+<script>
+const font = "AAEAAAAOAIAAAwBgSFZBUgAVkL0AAALoAAAAQE9TLzJFIUOzAAABaAAAAGBTVEFUeHBojAAAAygAAAAcY21hcAAMAJQAAAHQAAAANGZ2YXJ88WmSAAADRAAAACRnbHlmEmI22AAAAgwAAAAYZ3ZhcljJvEwAAANoAAAAQGhlYWQvGQEEAAAA7AAAADZoaGVhBJ4BawAAASQAAAAkaG10eAOsAAAAAAHIAAAACGxvY2EADAAAAAACBAAAAAZtYXhwAAQABgAAAUgAAAAgbmFtZSNWne8AAAIkAAAAmXBvc3QAKAAAAAACwAAAACYAAQAAAAEAADp40VJfDzz1AAMD6AAAAADnQ160AAAAAOdDXrQAAAAAAXwCvAAAAAMAAgAAAAAAAAABAAADIP84AAAB9AAAADwBfAABAAAAAAAAAAAAAAAAAAAAAgABAAAAAgAEAAEAAAAAAAIAAAAAAAAAAAAAAAAAAAAAAAMB1gGQAAUABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAD8/Pz8AAABBAEEDIP84AAADIADIAAAAAAAAAAAAAAAAAAAAIAAAAfQAAAG4AAAAAAACAAAAAwAAABQAAwABAAAAFAAEACAAAAAEAAQAAQAAAEH//wAAAEH////AAAEAAAAAAAAAAAAMAAAAAQAAAAABfAK8AAMAADEhESEBfP6EArwAAAAGAE4AAQAAAAAAAQAMAAAAAQAAAAAAAgAHAAwAAQAAAAABAAAGABMAAwABBAkAAQAYABkAAwABBAkAAgAOADEAAwABBAkBAAAMAD9XZWlnaHQgUHJvYmVSZWd1bGFyV2VpZ2h0AFcAZQBpAGcAaAB0ACAAUAByAG8AYgBlAFIAZQBnAHUAbABhAHIAVwBlAGkAZwBoAHQAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAAAJAAAAAEAAAAAABQAAAAAAAAAAAAAAAAAAQAAAAwAAQAAABwAAQACwADAAAAAAABAAEAAAAIAAQACAAEAAAAAAAGQiAABAAEACAABAAAAFAAAAAAAAAACd2dodAEAAAAAAQAAABAAAgABABQAAAAId2dodABkAAABkAAAA4QAAAAAAQAAAQAAAAEAAAAAABoAAgAAAAAAGgAAAAAAE4ACABAACYAAwAAADKAAQAAAgAGIiIEAiIGHAwIAAgOAQQGQAZCC";
+const style = document.createElement("style");
+style.textContent = `@font-face { font-family: Probe; src: url(data:font/ttf;base64,${font}); font-weight: 400; }`;
+document.head.appendChild(style);
+</script>
+<style>
+  section { font: 64px/64px Probe, serif; background: #eaf0ff; border-bottom: 2px solid #385cc9; margin-bottom: 8px; width: 220px; }
+  .compact { line-height: 48px; }
+  .marker { display: inline-block; width: 45px; height: 0; border-top: 2px solid #ed4132; }
+  .control { font-family: Times, serif; }
+</style>
+<section>AAA<span class="marker"></span></section>
+<section class="compact">AAA<span class="marker"></span></section>
+<section class="control">AAA<span class="marker"></span></section>
+<script>
+function check() {
+  const values = [...document.querySelectorAll("section")].map(row => {
+    const box = row.getBoundingClientRect();
+    return [box.height, row.firstElementChild.getBoundingClientRect().bottom - box.top];
+  });
+  return values[0].join() === "66,51" && values[1].join() === "50,43" &&
+    values[2][0] === 66 ? "PASS" : JSON.stringify(values);
+}
+</script>

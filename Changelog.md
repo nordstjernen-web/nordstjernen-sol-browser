@@ -3,6 +3,7 @@ Changelog:
 
 1.0.57-dev:
 ======
+* Use the primary font's metrics for the line strut around inline atomic boxes.
 * Honor explicit single-weight @font-face descriptors for variable fonts.
 * In quirks mode, size image-only lines without a text strut.
 * Preserve fixed-position stacking when root overflow applies to the viewport.

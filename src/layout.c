@@ -9029,6 +9029,25 @@ inline_atomic_line_offsets(const ns_box *box, NsPangoLayout *layout,
     if (!box->inline_atomics || box->inline_atomics->len == 0 ||
         line_count < 1 || inline_box_in_quirks_document(box))
         return NULL;
+#ifdef NS_USE_WEB_TEXT_LIB
+    NsPangoFont *strut_font = ns_pango_context_load_font(
+        ns_pango_layout_get_context(layout),
+        ns_pango_layout_get_font_description(layout));
+    if (!strut_font) return NULL;
+    NsPangoRectangle strut_rect;
+    ns_pango_font_get_glyph_extents(strut_font, NS_PANGO_GLYPH_EMPTY, NULL,
+                                  &strut_rect);
+    double font_height = (double)strut_rect.height / NS_PANGO_SCALE;
+    double content_ascent = round(-(double)strut_rect.y / NS_PANGO_SCALE);
+    double content_height = content_ascent +
+        round((double)(strut_rect.y + strut_rect.height) / NS_PANGO_SCALE);
+    double legacy_ascent = inline_font_legacy_ascent(strut_font, content_height);
+    g_object_unref(strut_font);
+    content_ascent += legacy_ascent;
+    content_height += legacy_ascent;
+    double strut_ascent = content_ascent +
+                          floor((line_height - content_height) / 2.0);
+#else
     NsPangoLayout *strut = make_pango_layout(parent_style);
     ns_pango_layout_set_text(strut, " ", -1);
     NsPangoLayoutIter *strut_iter = ns_pango_layout_get_iter(strut);
@@ -9037,25 +9056,11 @@ inline_atomic_line_offsets(const ns_box *box, NsPangoLayout *layout,
     double font_ascent = (double)(ns_pango_layout_iter_get_baseline(strut_iter) -
                                   strut_rect.y) / NS_PANGO_SCALE;
     double font_height = (double)strut_rect.height / NS_PANGO_SCALE;
-#ifdef NS_USE_WEB_TEXT_LIB
-    NsPangoLayoutLine *strut_line = ns_pango_layout_iter_get_line_readonly(strut_iter);
-    NsPangoFont *strut_font = strut_line && strut_line->runs
-        ? ((NsPangoLayoutRun *)strut_line->runs->data)->item->analysis.font
-        : NULL;
-    double content_ascent = round(font_ascent);
-    double content_height = content_ascent + round(font_height - font_ascent);
-    double legacy_ascent = inline_font_legacy_ascent(strut_font, content_height);
-    content_ascent += legacy_ascent;
-    content_height += legacy_ascent;
-    double strut_ascent = content_ascent +
-                          floor((line_height - content_height) / 2.0);
-#endif
     ns_pango_layout_iter_free(strut_iter);
     g_object_unref(strut);
-    if (font_height <= 0) return NULL;
-#ifndef NS_USE_WEB_TEXT_LIB
     double strut_ascent = font_ascent + (line_height - font_height) / 2.0;
 #endif
+    if (font_height <= 0) return NULL;
     double strut_descent = line_height - strut_ascent;
     gboolean *has_atomic = g_new0(gboolean, line_count);
     for (guint i = 0; i < box->inline_atomics->len; i++) {
