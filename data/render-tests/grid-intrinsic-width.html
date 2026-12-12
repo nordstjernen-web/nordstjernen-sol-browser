@@ -1,0 +1,24 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Grid spans across fixed, flexible, and intrinsic columns</title>
+<style>
+  body { font: 16px sans-serif; }
+  .grid { display: grid; gap: 4px; width: 330px; margin-bottom: 12px; }
+  .fixed { grid-template-columns: 120px 130px; }
+  .flex { grid-template-columns: 120px 1fr; }
+  .intrinsic { grid-template-columns: 120px max-content; }
+  .span { grid-column: span 2; background: #def; }
+  .cell { background: #fed; }
+</style>
+<div class="grid fixed">
+  <div class="span">A spanning item with a long natural width</div>
+  <div class="cell">Fixed column</div><div class="cell">Fixed column</div>
+</div>
+<div class="grid flex">
+  <div class="span">A spanning item with a long natural width</div>
+  <div class="cell">Fixed column</div><div class="cell">Flexible column</div>
+</div>
+<div class="grid intrinsic">
+  <div class="span">A spanning item with a long natural width</div>
+  <div class="cell">Fixed column</div><div class="cell">Intrinsic column</div>
+</div>
