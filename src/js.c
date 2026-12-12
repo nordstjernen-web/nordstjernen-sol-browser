@@ -13575,17 +13575,25 @@ ns_navigator_set_languages(JSContext *ctx, JSValueConst navigator)
 }
 
 static JSValue
+ns_ua_client_hint_full_version(JSContext *ctx)
+{
+    return JS_NewStringLen(ctx, NS_VERSION, strspn(NS_VERSION, "0123456789."));
+}
+
+static JSValue
 ns_ua_client_hint_brands(JSContext *ctx, gboolean full_version)
 {
     JSValue arr = JS_NewArray(ctx);
     const struct { const char *brand; const char *version; } entries[] = {
-        { "Nordstjernen", full_version ? NS_VERSION : "1" },
+        { "Nordstjernen", full_version ? NULL : "1" },
         { "Not=A?Brand",   full_version ? "24.0.0.0" : "24" },
     };
     for (uint32_t i = 0; i < G_N_ELEMENTS(entries); i++) {
         JSValue o = JS_NewObject(ctx);
         JS_SetPropertyStr(ctx, o, "brand",   JS_NewString(ctx, entries[i].brand));
-        JS_SetPropertyStr(ctx, o, "version", JS_NewString(ctx, entries[i].version));
+        JS_SetPropertyStr(ctx, o, "version", entries[i].version
+                          ? JS_NewString(ctx, entries[i].version)
+                          : ns_ua_client_hint_full_version(ctx));
         JS_SetPropertyUint32(ctx, arr, i, o);
     }
     return arr;
@@ -13632,7 +13640,7 @@ ns_ua_set_requested_high_entropy_hint(JSContext *ctx, JSValueConst obj,
                strcmp(key, "platformVersion") == 0) {
         JS_SetPropertyStr(ctx, obj, key, JS_NewString(ctx, ""));
     } else if (strcmp(key, "uaFullVersion") == 0) {
-        JS_SetPropertyStr(ctx, obj, key, JS_NewString(ctx, NS_VERSION));
+        JS_SetPropertyStr(ctx, obj, key, ns_ua_client_hint_full_version(ctx));
     } else if (strcmp(key, "wow64") == 0) {
         JS_SetPropertyStr(ctx, obj, key, JS_FALSE);
     }
