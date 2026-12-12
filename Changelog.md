@@ -10,6 +10,8 @@ Changelog:
 * Web compatibility: remove the obsolete `navigator.taintEnabled` and
   `-moz-appearance` aliases. Standard and WebKit-prefixed `appearance`
   remain supported.
+* Web compatibility: desktop browsers without touch support reject the
+  legacy `document.createEvent("TouchEvent")` call.
 * GTK shell: a page view holds its own references to its scroll
   adjustments and scrollbars, so a render result that arrives while the
   view is being torn down no longer touches freed objects and prints
