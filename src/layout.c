@@ -13216,7 +13216,9 @@ layout_fixed_table_columns(ns_box *box, double cw, guint max_cols,
             if (table_width_from_style(cell->style, cw, &w)) {
                 ns_edges m = {0}, pd = {0}, bd = {0};
                 edges_from_style(cell->style, cw, &m, &pd, &bd);
-                w += m.left + m.right + pd.left + pd.right + bd.left + bd.right;
+                double edges = pd.left + pd.right + bd.left + bd.right;
+                w = (flex_box_is_border_box(cell) ? MAX(w, edges) : w + edges)
+                    + m.left + m.right;
                 apply_fixed_table_width(col_widths, col_fixed, max_cols,
                                         col, span, w);
             }

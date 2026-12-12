@@ -1,0 +1,30 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Fixed table cell box sizing</title>
+<style>
+  table { table-layout: fixed; width: 480px; border-spacing: 0; margin: 12px; }
+  th { padding: 4px 16px; border-inline: 2px solid #315b85; text-align: left; }
+  th:first-child { width: 40%; background: #b6d6fb; }
+  th:nth-child(2) { background: #d5ecca; }
+  th:last-child { width: 96px; background: #f8dcab; }
+  td { padding: 4px 8px; background: #eef3f9; }
+  .border th { box-sizing: border-box; }
+  .content th { box-sizing: content-box; }
+</style>
+<table class="border">
+  <tr><th>Percentage</th><th>Remaining space</th><th>Length</th></tr>
+  <tr><td>First</td><td>Second</td><td>Third</td></tr>
+</table>
+<table class="content">
+  <tr><th>Percentage</th><th>Remaining space</th><th>Length</th></tr>
+  <tr><td>First</td><td>Second</td><td>Third</td></tr>
+</table>
+<script>
+function check() {
+  const widths = [...document.querySelectorAll("tr")].map(row =>
+    [...row.cells].map(cell => cell.getBoundingClientRect().width));
+  const expected = [[192,192,96],[192,192,96],[228,120,132],[228,120,132]];
+  return widths.every((row, r) => row.every((w, c) => Math.abs(w - expected[r][c]) < .1))
+    ? "PASS" : JSON.stringify(widths);
+}
+</script>
