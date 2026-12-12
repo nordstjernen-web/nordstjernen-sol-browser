@@ -1158,6 +1158,28 @@ static gboolean inline_atomic_baseline(const ns_box *ab, double *out);
 static gboolean node_is_form_hit_target(const ns_node *n);
 static gboolean style_has_layout_containment(const ns_style *s);
 
+static char closed_details_hidden[] = "hidden";
+static char closed_details_strict[] = "strict";
+static char closed_details_flow_root[] = "flow-root";
+static ns_css_value closed_details_visibility = {
+    .kind = NS_CSS_V_KEYWORD, .u.keyword = closed_details_hidden,
+};
+static ns_css_value closed_details_containment = {
+    .kind = NS_CSS_V_KEYWORD, .u.keyword = closed_details_strict,
+};
+static ns_css_value closed_details_display = {
+    .kind = NS_CSS_V_KEYWORD, .u.keyword = closed_details_flow_root,
+};
+static const ns_style closed_details_style = {
+    .display = { .outer = NS_DISPLAY_OUTER_BLOCK,
+                 .inner = NS_DISPLAY_INNER_FLOW_ROOT },
+    .values = {
+        [NS_CSS_DISPLAY] = &closed_details_display,
+        [NS_CSS_CONTENT_VISIBILITY] = &closed_details_visibility,
+        [NS_CSS_CONTAIN] = &closed_details_containment,
+    },
+};
+
 static gboolean
 box_clips_for_page_height(const ns_box *b)
 {
@@ -7156,6 +7178,15 @@ append_flow_child(ns_box *block, const ns_node *c, const ns_node *end,
             return c->next_sibling;
         }
     }
+    if (node_is_table_internal(c, styles)) {
+        const ns_node *stop = c->next_sibling;
+        while (stop && stop != end && (node_is_table_internal(stop, styles) ||
+                                      node_is_table_run_gap(stop, styles)))
+            stop = stop->next_sibling;
+        ns_box *anon = build_anonymous_table(c, stop, styles);
+        if (anon) box_append_child(block, anon);
+        return stop;
+    }
     if (is_inline_dom(c, styles)) {
         const ns_node *stop = inline_run_end(c->next_sibling, end, styles);
         ns_box *run = build_inline_run(c, stop, styles);
@@ -7186,6 +7217,19 @@ append_contents_range(ns_box *block, const ns_node *first, const ns_node *end,
             c = append_flow_child(block, c, end, styles);
         }
     }
+}
+
+static void
+append_closed_details_content(ns_box *block, const ns_node *first,
+                              const ns_node *summary, GHashTable *styles)
+{
+    ns_box *content = box_new(NS_BOX_BLOCK);
+    content->style = &closed_details_style;
+    append_contents_range(content, first, summary, styles, FALSE, NULL);
+    if (summary)
+        append_contents_range(content, summary->next_sibling, NULL,
+                              styles, FALSE, NULL);
+    box_append_child(block, content);
 }
 
 static gboolean
@@ -7698,18 +7742,18 @@ build_block_impl(const ns_node *n, GHashTable *styles)
     const ns_node *shadow_host_root = layout_shadow_root(n);
     const ns_node *c = shadow_host_root ? shadow_host_root->first_child
                                         : n->first_child;
-    while (c) {
+    const ns_node *details_first = c;
+    const ns_node *details_summary = NULL;
+    if (details_collapsed) {
+        for (; c; c = c->next_sibling)
+            if (ns_node_is_tag(c, NS_TAG_SUMMARY)) break;
+        details_summary = c;
+    }
+    while (c && (!details_collapsed || c == details_summary)) {
         if (c->kind == NS_NODE_ELEMENT && c->name &&
             tag_is_non_rendering(c->name)) {
             c = c->next_sibling;
             continue;
-        }
-        if (details_collapsed) {
-            if (c->kind != NS_NODE_ELEMENT || !c->name ||
-                !ns_node_is_tag(c, NS_TAG_SUMMARY)) {
-                c = c->next_sibling;
-                continue;
-            }
         }
         if (c == rendered_legend) {
             c = c->next_sibling;
@@ -7802,9 +7846,7 @@ build_block_impl(const ns_node *n, GHashTable *styles)
                     c = c->next_sibling;
                     continue;
                 }
-                if (details_collapsed &&
-                    (c->kind != NS_NODE_ELEMENT || !c->name ||
-                     !ns_node_is_tag(c, NS_TAG_SUMMARY))) break;
+                if (details_collapsed) break;
                 if (c->kind == NS_NODE_ELEMENT) {
                     const ns_style *cs = g_hash_table_lookup(styles, c);
                     if (style_is_contents(cs)) break;
@@ -7834,6 +7876,9 @@ build_block_impl(const ns_node *n, GHashTable *styles)
         box_append_child(block, pending_before);
         pending_before = NULL;
     }
+    if (details_collapsed)
+        append_closed_details_content(block, details_first, details_summary,
+                                      styles);
 
     ns_box *after_block = (s && s->after)
         ? build_pseudo_block_for(s->after, n) : NULL;
@@ -10126,6 +10171,7 @@ box_clips_children(const ns_box *b)
     if (!b || !b->style) return FALSE;
     if (b->kind != NS_BOX_BLOCK && b->kind != NS_BOX_TABLE_CAPTION &&
         b->kind != NS_BOX_TABLE_CELL) return FALSE;
+    if (b->style == &closed_details_style) return TRUE;
     return overflow_kw_clips(overflow_axis_keyword(b->style, NS_CSS_OVERFLOW_X)) ||
            overflow_kw_clips(overflow_axis_keyword(b->style, NS_CSS_OVERFLOW_Y));
 }
@@ -19623,7 +19669,9 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
 
     double inner_x = box->x + box->margin.left + box->border.left + box->padding.left;
     double inner_y = box->y + box->margin.top  + box->border.top  + box->padding.top;
-    const ns_style *child_inherited = box->style ? box->style : inherited_style;
+    const ns_style *child_inherited =
+        box->style && box->style != &closed_details_style
+        ? box->style : inherited_style;
     ns_box *legend = fieldset_rendered_legend(box);
     double legend_extra = 0;
     if (legend) {
@@ -21078,7 +21126,8 @@ static_abs_y_walk_from(ns_box *b, const static_abs_target *t, double *out)
 {
     if (!static_abs_y_visit(b, t, out)) return;
     for (ns_box *c = b->first_child; c; c = c->next_sibling)
-        static_abs_y_walk_from(c, t, out);
+        if (c->style != &closed_details_style)
+            static_abs_y_walk_from(c, t, out);
 }
 
 static void
@@ -21174,7 +21223,8 @@ static_abs_y_batch_walk(const ns_box *b, GArray *calcs, guint *next,
     if (b->dom && !style_is_absolute_or_fixed(b->style))
         *cur_max = b->y + b->margin.top + b->border.top + b->padding.top;
     for (const ns_box *c = b->first_child; c; c = c->next_sibling)
-        static_abs_y_batch_walk(c, calcs, next, cur_max);
+        if (c->style != &closed_details_style)
+            static_abs_y_batch_walk(c, calcs, next, cur_max);
     while (b->dom && *next < calcs->len) {
         ns_abs_static_calc *c = &g_array_index(calcs, ns_abs_static_calc, *next);
         const ns_abs_entry *e =
@@ -21271,6 +21321,24 @@ static const ns_node *
 positioned_entry_cb_dom(const ns_abs_entry *e, GHashTable *styles)
 {
     return e->fixed ? fixed_entry_cb_dom(e, styles) : abs_entry_cb_dom(e, styles);
+}
+
+static ns_box *
+closed_details_containing_block(const ns_abs_entry *e, const ns_node *cb_dom,
+                                GHashTable *box_map)
+{
+    if (e->dom == cb_dom || node_in_top_layer(e->dom)) return NULL;
+    for (const ns_node *p = layout_flat_parent(e->dom); p;
+         p = layout_flat_parent(p)) {
+        if (ns_details_fragment_needs_open(p, e->dom)) {
+            const ns_box *details = g_hash_table_lookup(box_map, p);
+            for (ns_box *c = details ? details->first_child : NULL;
+                 c; c = c->next_sibling)
+                if (c->style == &closed_details_style) return c;
+        }
+        if (p == cb_dom) break;
+    }
+    return NULL;
 }
 
 static double
@@ -21401,8 +21469,10 @@ static_abs_y_precompute(ns_box *root, GHashTable *box_map, GHashTable *styles,
             g_hash_table_lookup(g_node_order, (gpointer)e.dom));
         if (!rank) continue;
         const ns_node *cb_dom = positioned_entry_cb_dom(&e, styles);
-        ns_box *cb = cb_dom ? g_hash_table_lookup(box_map, cb_dom) : root;
-        if (cb_dom && !cb) continue;
+        ns_box *slot = closed_details_containing_block(&e, cb_dom, box_map);
+        ns_box *cb = slot ? slot :
+            cb_dom ? g_hash_table_lookup(box_map, cb_dom) : root;
+        if (!cb) continue;
         if (!cb) cb = root;
         GArray *calcs = g_hash_table_lookup(by_cb, cb);
         if (!calcs) {
@@ -22791,7 +22861,9 @@ process_absolute_boxes(ns_box *root, GHashTable *styles, double viewport_width)
     for (guint i = 0; i < g_abs_pending->len; i++) {
         ns_abs_entry e = g_array_index(g_abs_pending, ns_abs_entry, i);
         const ns_node *cb_dom = positioned_entry_cb_dom(&e, styles);
-        ns_box *cb = cb_dom ? g_hash_table_lookup(box_map, cb_dom) : root;
+        ns_box *slot = closed_details_containing_block(&e, cb_dom, box_map);
+        ns_box *cb = slot ? slot :
+            cb_dom ? g_hash_table_lookup(box_map, cb_dom) : root;
         ns_box *static_cb = cb;
         ns_box inline_cb;
         if (!cb && !e.fixed &&
@@ -22805,7 +22877,7 @@ process_absolute_boxes(ns_box *root, GHashTable *styles, double viewport_width)
         }
 
         ns_box *paint_parent = static_cb;
-        if (e.fixed && !cb_dom) {
+        if (e.fixed && !cb_dom && !slot) {
             const ns_node *anc_dom = abs_entry_cb_dom(&e, styles);
             ns_box *anc = anc_dom ? g_hash_table_lookup(box_map, anc_dom) : NULL;
             for (ns_box *h = anc; h && h != root; h = h->parent) {
@@ -22850,7 +22922,7 @@ process_absolute_boxes(ns_box *root, GHashTable *styles, double viewport_width)
 
         box_append_child(paint_parent, abox);
         abs_box_map_build(box_map, abox);
-        gboolean cb_is_icb = (cb_dom == NULL);
+        gboolean cb_is_icb = !cb_dom && !slot;
         const ns_style *anchor_base_style = abox->style;
         char **try_options = anchor_try_options(anchor_base_style);
         if (try_options) {
@@ -23330,7 +23402,8 @@ guint
 ns_box_count_matches(const ns_box *root, const char *needle,
                      gboolean case_sensitive)
 {
-    if (!root || !needle || !*needle) return 0;
+    if (!root || root->style == &closed_details_style || !needle || !*needle)
+        return 0;
     guint sum = 0;
     if (root->kind == NS_BOX_INLINE && root->text)
         sum += count_matches_in_text(root->text, needle, case_sensitive);
@@ -23343,7 +23416,8 @@ const ns_box *
 ns_box_first_match_below(const ns_box *root, const char *needle,
                          double y_threshold, gboolean case_sensitive)
 {
-    if (!root || !needle || !*needle) return NULL;
+    if (!root || root->style == &closed_details_style || !needle || !*needle)
+        return NULL;
     if (root->kind == NS_BOX_INLINE && root->text && root->y > y_threshold) {
         if (count_matches_in_text(root->text, needle, case_sensitive) > 0)
             return root;
@@ -23360,7 +23434,8 @@ const ns_box *
 ns_box_first_match_above(const ns_box *root, const char *needle,
                          double y_threshold, gboolean case_sensitive)
 {
-    if (!root || !needle || !*needle) return NULL;
+    if (!root || root->style == &closed_details_style || !needle || !*needle)
+        return NULL;
     const ns_box *best = NULL;
     if (root->kind == NS_BOX_INLINE && root->text && root->y < y_threshold) {
         if (count_matches_in_text(root->text, needle, case_sensitive) > 0)
@@ -23380,7 +23455,7 @@ match_ordinal_walk(const ns_box *root, const char *needle,
                    const ns_box *target, gboolean case_sensitive,
                    guint *acc)
 {
-    if (!root) return FALSE;
+    if (!root || root->style == &closed_details_style) return FALSE;
     if (root->kind == NS_BOX_INLINE && root->text) {
         guint here = count_matches_in_text(root->text, needle, case_sensitive);
         if (root == target) {
@@ -23539,7 +23614,7 @@ ns_box_field_value_offset_at(const ns_box *root, const ns_node *field,
 ns_box *
 ns_box_hit_scrollable(ns_box *root, double x, double y)
 {
-    if (!root) return NULL;
+    if (!root || root->style == &closed_details_style) return NULL;
     hit_enter_box(root, &x, &y);
     if (!box_hit_untransform_point(root, &x, &y)) return NULL;
     if (root->paint_bottom > root->paint_top &&

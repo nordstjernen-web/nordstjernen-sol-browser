@@ -51716,6 +51716,9 @@ ns_element_checkVisibility(JSContext *ctx, JSValueConst this_val,
     ns_js_flush_layout(js);
     gboolean visible = js->layout_root &&
                        ns_box_find_by_dom(js->layout_root, el) != NULL;
+    for (const ns_node *p = el->parent; visible && p; p = p->parent)
+        if (ns_details_fragment_needs_open(p, el))
+            visible = FALSE;
     if (visible && argc >= 1 && JS_IsObject(argv[0])) {
         if (ns_js_get_bool_prop(ctx, argv[0], "checkVisibilityCSS", NULL) ||
             ns_js_get_bool_prop(ctx, argv[0], "visibilityProperty", NULL)) {
