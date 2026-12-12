@@ -3,6 +3,10 @@ Changelog:
 
 1.0.57-dev:
 ======
+* Settling: a chain of animation frame callbacks keeps a page load
+  settling for up to ten frames, so content inserted a few frames after
+  load is part of the first render. A loop that re-arms itself forever
+  stops holding the load after those frames.
 * WebGL: `WEBGL_debug_renderer_info` reports the vendor and renderer of
   the active graphics backend instead of fixed strings.
 * Layout: grid column sizing skips intrinsic width measurements that
