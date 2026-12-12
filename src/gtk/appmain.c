@@ -15,6 +15,8 @@
 #endif
 
 #ifdef __APPLE__
+#include <CoreGraphics/CoreGraphics.h>
+#include <OpenGL/OpenGL.h>
 #include <mach-o/dyld.h>
 #endif
 
@@ -339,6 +341,33 @@ ns_linux_has_gpu_render_node(void)
 }
 #endif
 
+#ifdef __APPLE__
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+static gboolean
+ns_macos_has_only_software_gl(void)
+{
+    CGOpenGLDisplayMask mask = CGDisplayIDToOpenGLDisplayMask(CGMainDisplayID());
+    if (!mask) return FALSE;
+    CGLRendererInfoObj info;
+    GLint count = 0;
+    if (CGLQueryRendererInfo(mask, &info, &count) != kCGLNoError)
+        return FALSE;
+    gboolean software_only = count > 0;
+    for (GLint i = 0; i < count; i++) {
+        GLint accelerated;
+        if (CGLDescribeRenderer(info, i, kCGLRPAccelerated, &accelerated) !=
+            kCGLNoError || accelerated) {
+            software_only = FALSE;
+            break;
+        }
+    }
+    CGLDestroyRendererInfo(info);
+    return software_only;
+}
+#pragma clang diagnostic pop
+#endif
+
 static void
 ns_apply_gsk_renderer(const char *pref)
 {
@@ -360,6 +389,11 @@ ns_apply_gsk_renderer(const char *pref)
             g_free(with_gl);
             g_message("the GPU offers neither OpenGL ES 3.0 nor OpenGL 3.3; "
                       "using the software (cairo) renderer");
+        }
+#elif defined(__APPLE__)
+        if (ns_macos_has_only_software_gl()) {
+            g_setenv("GSK_RENDERER", "cairo", TRUE);
+            g_message("no accelerated OpenGL renderer; using the software (cairo) renderer");
         }
 #endif
         return;
