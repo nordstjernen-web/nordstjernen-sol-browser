@@ -22,6 +22,8 @@ Changelog:
 * Reuse decoded pixels when painting unfiltered images and video frames.
 * Visit only inherited properties when filling in missing values during the CSS cascade.
 * Skip relational-selector ancestor and sibling scans for unrelated DOM mutations.
+* Desktop renderer: run page tasks independently of host frame ticks;
+  hidden GTK views run animation frame callbacks at a reduced cadence.
 * GTK shell: a page view holds its own references to its scroll
   adjustments and scrollbars, so a render result that arrives while the
   view is being torn down no longer touches freed objects and prints
