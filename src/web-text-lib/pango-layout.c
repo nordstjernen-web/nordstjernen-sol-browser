@@ -4912,7 +4912,7 @@ ns_pango_apply_line_height (NsPangoRectangle *rect,
 static int
 ns_pango_font_line_gap (NsPangoFont *font)
 {
-  NsPangoFontMetrics *metrics = ns_pango_font_get_metrics (font, NULL);
+  NsPangoFontMetrics *metrics = _ns_pango_font_get_base_metrics (font, NULL);
   int gap;
 
   if (!metrics)
@@ -5059,7 +5059,7 @@ ns_pango_layout_get_empty_extents_and_height_at_index (NsPangoLayout    *layout,
         {
           NsPangoFontMetrics *metrics;
 
-          metrics = ns_pango_font_get_metrics (font,
+          metrics = _ns_pango_font_get_base_metrics (font,
                                             ns_pango_context_get_language (layout->context));
 
           if (metrics)
@@ -5132,7 +5132,7 @@ ns_pango_layout_get_strut (NsPangoLayout    *layout,
       if (font)
         {
           NsPangoFontMetrics *metrics =
-            ns_pango_font_get_metrics (font, ns_pango_context_get_language (layout->context));
+            _ns_pango_font_get_base_metrics (font, ns_pango_context_get_language (layout->context));
 
           if (metrics)
             {
@@ -5222,7 +5222,7 @@ ns_pango_layout_run_get_extents_and_height (NsPangoLayoutRun *run,
       int new_pos;
 
       if (!metrics)
-        metrics = ns_pango_font_get_metrics (run->item->analysis.font,
+        metrics = _ns_pango_font_get_base_metrics (run->item->analysis.font,
                                           run->item->analysis.language);
 
       underline_thickness = ns_pango_font_metrics_get_underline_thickness (metrics);
@@ -5276,7 +5276,7 @@ ns_pango_layout_run_get_extents_and_height (NsPangoLayoutRun *run,
           NsPangoFontMetrics *height_metrics;
           double xscale, yscale;
 
-          height_metrics = ns_pango_font_get_metrics (ns_pango_analysis_get_size_font (&run->item->analysis),
+          height_metrics = _ns_pango_font_get_base_metrics (ns_pango_analysis_get_size_font (&run->item->analysis),
                                                    run->item->analysis.language);
 
           ns_pango_font_get_scale_factors (ns_pango_analysis_get_size_font (&run->item->analysis), &xscale, &yscale);
@@ -5289,7 +5289,7 @@ ns_pango_layout_run_get_extents_and_height (NsPangoLayoutRun *run,
           double xscale, yscale;
 
           if (!metrics)
-            metrics = ns_pango_font_get_metrics (run->item->analysis.font,
+            metrics = _ns_pango_font_get_base_metrics (run->item->analysis.font,
                                               run->item->analysis.language);
 
           ns_pango_font_get_scale_factors (run->item->analysis.font, &xscale, &yscale);
