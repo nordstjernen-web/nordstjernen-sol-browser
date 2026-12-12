@@ -19270,21 +19270,37 @@ multicol_child_height(const ns_box *c)
 }
 
 static double
-multicol_balanced_height(const ns_box *host, int n_cols, double total_h)
+multicol_child_gap(const ns_box *prev, const ns_box *c)
 {
-    double h = total_h / n_cols;
+    return collapsed_margin(prev ? prev->margin.bottom : 0, c->margin.top);
+}
+
+static double
+multicol_balanced_height(const ns_box *host, int n_cols)
+{
+    double total_h = 0;
+    const ns_box *prev = NULL;
+    for (const ns_box *c = host->first_child; c; c = c->next_sibling) {
+        total_h += multicol_child_gap(prev, c) + multicol_child_height(c);
+        prev = c;
+    }
+    double h = MAX(0, total_h / n_cols);
     for (int iter = 0; iter < 256; iter++) {
         int col = 0;
         double y = 0, min_excess = -1;
+        prev = NULL;
         for (const ns_box *c = host->first_child; c; c = c->next_sibling) {
             double ch = multicol_child_height(c);
-            if (y > 0 && y + ch > h + 0.01) {
-                double excess = y + ch - h;
+            double gap = multicol_child_gap(prev, c);
+            if (prev && y + gap + ch > h + 0.01) {
+                double excess = y + gap + ch - h;
                 if (min_excess < 0 || excess < min_excess) min_excess = excess;
                 col++;
                 y = 0;
+                gap = 0;
             }
-            y += ch;
+            y += gap + ch;
+            prev = c;
         }
         if (col < n_cols || min_excess <= 0) return h;
         h += min_excess;
@@ -20149,37 +20165,32 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
             ? host->first_child->x : inner_x;
         double flow_y = column_host && host->first_child
             ? host->first_child->y : inner_y;
-        double total_h = cursor_y - inner_y;
-        if (column_host) {
-            total_h = 0;
-            for (ns_box *c = host->first_child; c; c = c->next_sibling) {
-                if (c->kind == NS_BOX_BLOCK || c->kind == NS_BOX_TABLE)
-                    total_h += c->content_height +
-                               c->padding.top + c->padding.bottom +
-                               c->border.top + c->border.bottom;
-                else
-                    total_h += c->content_height;
-            }
-        }
-        double target_h = multicol_balanced_height(host, n_cols, total_h);
+        double target_h = multicol_balanced_height(host, n_cols);
         double cur_y = 0;
         double max_col_h = 0;
         int cur_col = 0;
+        const ns_box *prev = NULL;
         for (ns_box *c = host->first_child; c; c = c->next_sibling) {
             double c_full_h = multicol_child_height(c);
+            double gap = multicol_child_gap(prev, c);
             if (cur_col < n_cols - 1 &&
-                cur_y > 0 && cur_y + c_full_h > target_h + 0.01) {
+                prev && cur_y + gap + c_full_h > target_h + 0.01) {
                 cur_col++;
                 cur_y = 0;
+                gap = 0;
             }
+            cur_y += gap;
             double target_x = flow_x + cur_col * (cw + col_gap);
-            double target_y = flow_y + cur_y;
+            double target_y = flow_y + cur_y - c->margin.top;
             double dx = target_x - c->x;
             double dy = target_y - c->y;
             if (dx != 0 || dy != 0) shift_box_tree(c, dx, dy);
             cur_y += c_full_h;
             if (cur_y > max_col_h) max_col_h = cur_y;
+            prev = c;
         }
+        if (!column_host && !collapse_bottom_with_parent && prev)
+            max_col_h = MAX(max_col_h, cur_y + prev->margin.bottom);
         box->content_width = cw * n_cols + col_gap * (n_cols - 1);
         if (column_host) {
             column_host->content_width = box->content_width;
