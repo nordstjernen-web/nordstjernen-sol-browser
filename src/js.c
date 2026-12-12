@@ -36307,7 +36307,9 @@ ns_window_request_idle_callback(JSContext *ctx, JSValueConst this_val,
     return JS_NewInt32(ctx, t->id);
 }
 
-static gboolean ns_js_run_animation_frame_internal(ns_js *js);
+#define NS_HIDDEN_FRAME_MS 1000
+
+static gboolean ns_js_run_animation_frame_internal(ns_js *js, gboolean fallback);
 static void ns_js_flush_autofocus(ns_js *js);
 
 static gboolean
@@ -36325,11 +36327,11 @@ ns_raf_tick_timer(gpointer data)
         js->raf_tick_source = 0;
         return G_SOURCE_REMOVE;
     }
-    if (js->raf_host_driven) {
+    if (js->raf_host_driven && !js->page_hidden) {
         js->raf_tick_source = 0;
         return G_SOURCE_REMOVE;
     }
-    ns_js_run_animation_frame_internal(js);
+    ns_js_run_animation_frame_internal(js, TRUE);
     if (ns_raf_has_runnable(js))
         return G_SOURCE_CONTINUE;
     js->raf_tick_source = 0;
@@ -36340,8 +36342,23 @@ static void
 ns_raf_schedule_tick(ns_js *js)
 {
     if (!js || !js->ctx || js->worker_host || js->raf_tick_source ||
-        js->raf_host_driven) return;
-    js->raf_tick_source = g_timeout_add(16, ns_raf_tick_timer, js);
+        (js->raf_host_driven && !js->page_hidden)) return;
+    js->raf_tick_source = g_timeout_add(
+        js->page_hidden ? NS_HIDDEN_FRAME_MS : 16, ns_raf_tick_timer, js);
+}
+
+void
+ns_js_set_page_hidden(ns_js *js, gboolean hidden)
+{
+    if (!js || js->page_hidden == hidden) return;
+    js->page_hidden = hidden;
+    if (js->raf_tick_source) {
+        g_source_remove(js->raf_tick_source);
+        js->raf_tick_source = 0;
+    }
+    ns_js_dispatch_event(js, js->current_doc, "visibilitychange", NULL);
+    if (ns_raf_has_runnable(js))
+        ns_raf_schedule_tick(js);
 }
 
 static JSValue
@@ -39016,7 +39033,7 @@ gboolean
 ns_js_run_animation_frame(ns_js *js)
 {
     if (!js) return FALSE;
-    return ns_js_run_animation_frame_internal(js);
+    return ns_js_run_animation_frame_internal(js, FALSE);
 }
 
 void
@@ -39063,7 +39080,7 @@ ns_rvfc_media_has_frame(JSContext *ctx, const ns_raf_entry *e)
 }
 
 static gboolean
-ns_js_run_animation_frame_internal(ns_js *js)
+ns_js_run_animation_frame_internal(ns_js *js, gboolean fallback)
 {
     if (!ns_js_frame_may_run(js)) return FALSE;
     if (js->focused_node && ns_node_is_disabled_form_control(js->focused_node))
@@ -39077,7 +39094,8 @@ ns_js_run_animation_frame_internal(ns_js *js)
     ns_js_promote_deferred_iframes(js);
     ns_js_process_pending_iframes(js);
     ns_drain_microtasks(js);
-    if (js->raf_held || !ns_raf_has_runnable(js))
+    if (js->raf_held || (js->page_hidden && !fallback) ||
+        !ns_raf_has_runnable(js))
         return js->mutated ? TRUE : FALSE;
     gint64 now_us = g_get_monotonic_time();
     js->raf_last_us = now_us;
@@ -39512,7 +39530,7 @@ ns_event_type_init_flags(const char *type, gboolean at_document,
     static const char *const bubbling_only[] = {
         "DOMContentLoaded", "input", "change", "focusin", "focusout",
         "select", "fullscreenchange", "fullscreenerror",
-        "webkitfullscreenchange", "webkitfullscreenerror",
+        "webkitfullscreenchange", "webkitfullscreenerror", "visibilitychange",
     };
     *bubbles = TRUE;
     *cancelable = TRUE;
@@ -70571,15 +70589,17 @@ ns_document_get_xmlVersion(JSContext *ctx, JSValueConst this_val)
 static JSValue
 ns_document_get_hidden(JSContext *ctx, JSValueConst this_val)
 {
-    (void)ctx; (void)this_val;
-    return JS_FALSE;
+    (void)this_val;
+    ns_js *js = js_from_ctx(ctx);
+    return JS_NewBool(ctx, js && js->page_hidden);
 }
 
 static JSValue
 ns_document_get_visibilityState(JSContext *ctx, JSValueConst this_val)
 {
     (void)this_val;
-    return JS_NewString(ctx, "visible");
+    ns_js *js = js_from_ctx(ctx);
+    return JS_NewString(ctx, js && js->page_hidden ? "hidden" : "visible");
 }
 
 static JSValue

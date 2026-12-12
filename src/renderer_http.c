@@ -39,6 +39,80 @@
 #endif
 #endif
 
+typedef struct {
+    int fd;
+    GMainContext *context;
+    GMutex lock;
+    GCond consumed;
+    http_head head;
+    char *body;
+    gboolean ready;
+    gboolean eof;
+} RendererInput;
+
+static gpointer
+renderer_read(gpointer data)
+{
+    RendererInput *input = data;
+    http_conn c;
+    http_conn_init(&c, input->fd);
+    for (;;) {
+        http_head head = {0};
+        char *body = NULL;
+        gboolean eof = http_read_head(&c, &head) != 0;
+        if (!eof && head.content_length > 0) {
+            body = malloc((size_t)head.content_length + 1);
+            eof = !body || http_read_body(&c, head.content_length, body) != 0;
+            if (!eof)
+                body[head.content_length] = '\0';
+        }
+        gboolean last = eof || strcmp(head.path, "/quit") == 0;
+        g_mutex_lock(&input->lock);
+        input->head = head;
+        input->body = body;
+        input->eof = eof;
+        input->ready = TRUE;
+        g_main_context_wakeup(input->context);
+        while (input->ready)
+            g_cond_wait(&input->consumed, &input->lock);
+        g_mutex_unlock(&input->lock);
+        if (last)
+            return NULL;
+    }
+}
+
+static void
+renderer_run(ns_renderer_session *session, int ctrl_r)
+{
+    RendererInput input = { .fd = ctrl_r, .context = g_main_context_default() };
+    g_mutex_init(&input.lock);
+    g_cond_init(&input.consumed);
+    GThread *reader = g_thread_new("ns-renderer-read", renderer_read, &input);
+    for (;;) {
+        g_mutex_lock(&input.lock);
+        if (!input.ready) {
+            g_mutex_unlock(&input.lock);
+            g_main_context_iteration(input.context, TRUE);
+            continue;
+        }
+        g_mutex_unlock(&input.lock);
+
+        gboolean quit = input.eof ||
+            ns_renderer_session_handle(session, &input.head, input.body);
+        free(input.body);
+        g_mutex_lock(&input.lock);
+        input.ready = FALSE;
+        g_cond_signal(&input.consumed);
+        g_mutex_unlock(&input.lock);
+        if (quit)
+            break;
+        g_main_context_iteration(input.context, FALSE);
+    }
+    g_thread_join(reader);
+    g_cond_clear(&input.consumed);
+    g_mutex_clear(&input.lock);
+}
+
 #if defined(_WIN32) && defined(NS_HAVE_FONTCONFIG)
 static gpointer
 renderer_fontconfig_init_thread(gpointer unused)
@@ -306,33 +380,12 @@ main(int argc, char **argv)
     if (!session)
         return 2;
 
-    http_conn c;
-    http_conn_init(&c, ctrl_r);
 #if defined(_WIN32) && defined(NS_HAVE_FONTCONFIG)
     if (fontconfig_init)
         g_thread_join(fontconfig_init);
 #endif
 
-    for (;;) {
-        http_head head;
-        if (http_read_head(&c, &head) != 0)
-            break;
-
-        char *body = NULL;
-        if (head.content_length > 0) {
-            body = malloc((size_t)head.content_length + 1);
-            if (!body || http_read_body(&c, head.content_length, body) != 0) {
-                free(body);
-                break;
-            }
-            body[head.content_length] = '\0';
-        }
-
-        int quit = ns_renderer_session_handle(session, &head, body);
-        free(body);
-        if (quit)
-            break;
-    }
+    renderer_run(session, ctrl_r);
 
     ns_renderer_session_free(session);
     ns_browser_shutdown();

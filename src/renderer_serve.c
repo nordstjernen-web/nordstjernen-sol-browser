@@ -42,6 +42,7 @@ struct ns_renderer_session {
     gint64         last_tick_us;
     gint64         tick_cost_us;
     int            tick_deferred;
+    int            page_hidden;
     int            frame_valid;
     long           frame_sx;
     long           frame_sy;
@@ -878,6 +879,15 @@ ns_renderer_session_handle(ns_renderer_session *s, const http_head *head,
         return 0;
     }
 
+    if (strcmp(head->path, "/visibility") == 0) {
+        long hidden = 0;
+        json_get_long(body, "hidden", &hidden);
+        s->page_hidden = hidden != 0;
+        ns_browser_set_page_hidden(s->cur, s->page_hidden);
+        http_write_response(ctrl_w, 200, "text/plain", NULL, NULL, 0);
+        return 0;
+    }
+
     if (strcmp(head->path, "/camera") == 0) {
         char *origin = json_get_str(body, "origin");
         long allow = 0;
@@ -1002,6 +1012,7 @@ ns_renderer_session_handle(ns_renderer_session *s, const http_head *head,
         char *title_escaped = NULL, *url_escaped = NULL, *nav_escaped = NULL;
         char *ip_escaped = NULL;
         if (s->cur) {
+            ns_browser_set_page_hidden(s->cur, s->page_hidden);
             ns_browser_page_size(s->cur, &pw, &ph);
             title = ns_browser_title(s->cur);
             final_url = ns_browser_url(s->cur);

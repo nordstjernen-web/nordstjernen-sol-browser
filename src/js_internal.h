@@ -377,6 +377,7 @@ struct ns_js {
     gboolean      observer_ticking;
     guint         raf_tick_source;
     gboolean      raf_host_driven;
+    gboolean      page_hidden;
     JSValue       iframe_doc;
     int           iframe_doc_set;
     ns_csp *csp;
