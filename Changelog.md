@@ -31,6 +31,7 @@ Changelog:
   character or digit widths are needed.
 * Paint square border joins on tables with collapsed borders.
 * Reuse decoded pixels when painting unfiltered images and video frames.
+* In quirks mode, size image-only lines without a text strut.
 * Preserve fixed-position stacking when root overflow applies to the viewport.
 * Visit only inherited properties when filling in missing values during the CSS cascade.
 * Skip relational-selector ancestor and sibling scans for unrelated DOM mutations.
