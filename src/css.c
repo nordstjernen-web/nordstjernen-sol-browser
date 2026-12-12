@@ -34773,6 +34773,28 @@ cascade_drop_quirk_declarations(GArray *matches, const ns_node *node)
 }
 
 static void
+cascade_inherit_missing(ns_style *out, const ns_style *parent_style,
+                        const gboolean *explicit_initial)
+{
+    static gsize ready;
+    static ns_css_prop props[NS_CSS_PROP_COUNT];
+    static guint n_props;
+    if (g_once_init_enter(&ready)) {
+        for (int i = 0; i < NS_CSS_PROP_COUNT; i++)
+            if (prop_inherits((ns_css_prop)i))
+                props[n_props++] = (ns_css_prop)i;
+        g_once_init_leave(&ready, 1);
+    }
+    for (guint j = 0; j < n_props; j++) {
+        ns_css_prop p = props[j];
+        if (out->values[p] || explicit_initial[p] || !parent_style->values[p])
+            continue;
+        out->values[p] = ns_css_value_dup(parent_style->values[p]);
+        out->inherited_bits |= inherited_tracked_bit(p);
+    }
+}
+
+static void
 cascade_for(GArray *matches, ns_style *out, const ns_style *parent_style,
             const ns_style *layout_parent, gboolean is_root, double root_px)
 {
@@ -34811,17 +34833,8 @@ cascade_for(GArray *matches, ns_style *out, const ns_style *parent_style,
             out->values[i] = NULL;
         }
     }
-    if (parent_style) {
-        for (int i = 0; i < NS_CSS_PROP_COUNT; i++) {
-            if (out->values[i]) continue;
-            if (explicit_initial[i]) continue;
-            if (!prop_inherits((ns_css_prop)i)) continue;
-            if (parent_style->values[i]) {
-                out->values[i] = ns_css_value_dup(parent_style->values[i]);
-                out->inherited_bits |= inherited_tracked_bit(i);
-            }
-        }
-    }
+    if (parent_style)
+        cascade_inherit_missing(out, parent_style, explicit_initial);
     border_widths_default_to_medium(out);
     out->scheme_dark = style_uses_dark_scheme(out);
     if (out->scheme_dark) style_resolve_dark_colors(out);
