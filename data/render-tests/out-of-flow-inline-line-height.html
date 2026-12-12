@@ -1,0 +1,24 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Line height with out-of-flow inline placeholders</title>
+<style>
+body { font: 16px/28px sans-serif; }
+table { border-collapse: collapse; }
+td { padding: 8px; background: #def; }
+.absolute { position: relative; }
+.absolute::after { position: absolute; content: ""; width: 1em; height: 1em; background: #386; }
+.atomic { display: inline-block; width: 10px; height: 36px; vertical-align: top; background: #e95; }
+</style>
+<table>
+  <tr><td>Plain link</td></tr>
+  <tr><td><a class="absolute">Out-of-flow link</a></td></tr>
+</table>
+<div><a class="absolute">Out of table</a></div>
+<div><a class="absolute">With inline block <span class="atomic"></span></a></div>
+<div><span class="absolute"></span></div>
+<script>
+function check() {
+  const heights = [...document.querySelectorAll("td, div")].map(e => e.getBoundingClientRect().height);
+  return heights.join() === "44,44,28,36,0" ? "PASS" : JSON.stringify(heights);
+}
+</script>
