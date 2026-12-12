@@ -1344,6 +1344,8 @@ sb_append_own_dir(GString *prof, const char *base)
     g_free(dir);
 }
 
+int sandbox_check(pid_t pid, const char *operation, int type, ...);
+
 void
 ns_security_sandbox_init(const char *self_exe)
 {
@@ -1413,7 +1415,17 @@ ns_security_sandbox_init(const char *self_exe)
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
     int rc = sandbox_init(prof->str, 0, &err);
 #pragma clang diagnostic pop
-    if (rc != 0) {
+    if (rc != 0 && sandbox_check(getpid(), NULL, 0) == 1) {
+        g_warning("sandbox: macOS Seatbelt init failed (%s); running under "
+                  "the Seatbelt profile inherited from the parent process",
+                  err ? err : "unknown error");
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        if (err)
+            sandbox_free_error(err);
+#pragma clang diagnostic pop
+        ns_status.seatbelt_inherited = TRUE;
+    } else if (rc != 0) {
         g_critical("sandbox: macOS Seatbelt init failed, refusing to run "
                    "unconfined: %s", err ? err : "unknown error");
 #pragma clang diagnostic push
