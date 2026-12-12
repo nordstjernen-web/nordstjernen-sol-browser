@@ -3,6 +3,8 @@ Changelog:
 
 1.0.57-dev:
 ======
+* WebGL: `WEBGL_debug_renderer_info` reports the vendor and renderer of
+  the active graphics backend instead of fixed strings.
 * Layout: grid column sizing skips intrinsic width measurements that
   cannot affect the resolved track sizes.
 * Layout: block children in CSS columns keep their collapsed sibling
