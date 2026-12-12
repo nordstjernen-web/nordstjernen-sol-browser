@@ -1,0 +1,31 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Variable font with single-weight face descriptors</title>
+<body>
+<script>
+const font = "AAEAAAAOAIAAAwBgSFZBUgAVkL0AAALoAAAAQE9TLzJFIUOzAAABaAAAAGBTVEFUeHBojAAAAygAAAAcY21hcAAMAJQAAAHQAAAANGZ2YXJ88WmSAAADRAAAACRnbHlmEmI22AAAAgwAAAAYZ3ZhcljJvEwAAANoAAAAQGhlYWQvGP8MAAAA7AAAADZoaGVhBJ4BawAAASQAAAAkaG10eAOsAAAAAAHIAAAACGxvY2EADAAAAAACBAAAAAZtYXhwAAQABgAAAUgAAAAgbmFtZSNWne8AAAIkAAAAmXBvc3QAKAAAAAACwAAAACYAAQAAAAEAADp41UJfDzz1AAMD6AAAAADnQ124AAAAAOdDXbgAAAAAAXwCvAAAAAMAAgAAAAAAAAABAAADIP84AAAB9AAAADwBfAABAAAAAAAAAAAAAAAAAAAAAgABAAAAAgAEAAEAAAAAAAIAAAAAAAAAAAAAAAAAAAAAAAMB1gGQAAUABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAD8/Pz8AAABBAEEDIP84AAADIADIAAAAAAAAAAAAAAAAAAAAIAAAAfQAAAG4AAAAAAACAAAAAwAAABQAAwABAAAAFAAEACAAAAAEAAQAAQAAAEH//wAAAEH////AAAEAAAAAAAAAAAAMAAAAAQAAAAABfAK8AAMAADEhESEBfP6EArwAAAAGAE4AAQAAAAAAAQAMAAAAAQAAAAAAAgAHAAwAAQAAAAABAAAGABMAAwABBAkAAQAYABkAAwABBAkAAgAOADEAAwABBAkBAAAMAD9XZWlnaHQgUHJvYmVSZWd1bGFyV2VpZ2h0AFcAZQBpAGcAaAB0ACAAUAByAG8AYgBlAFIAZQBnAHUAbABhAHIAVwBlAGkAZwBoAHQAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAAAJAAAAAEAAAAAABQAAAAAAAAAAAAAAAAAAQAAAAwAAQAAABwAAQACwADAAAAAAABAAEAAAAIAAQACAAEAAAAAAAGQiAABAAEACAABAAAAFAAAAAAAAAACd2dodAEAAAAAAQAAABAAAgABABQAAAAId2dodABkAAABkAAAA4QAAAAAAQAAAQAAAAEAAAAAABoAAgAAAAAAGgAAAAAAE4ACABAACYAAwAAADKAAQAAAgAGIiIEAiIGHAwIAAgOAQQGQAZCC";
+const style = document.createElement("style");
+style.textContent = [400, 500].map(weight => `@font-face {
+  font-family: Probe;
+  src: url(data:font/ttf;base64,${font});
+  font-weight: ${weight};
+}`).join("\n");
+document.head.appendChild(style);
+</script>
+<style>
+  body { font: 16px sans-serif; }
+  .sample { display: inline-block; font: 100px/1 Probe; color: #2448ac; background: #edf1ff; }
+  #medium { font-weight: 500; }
+  #bold { font-weight: 700; }
+</style>
+<p>400 <span class="sample" id="regular">AAA</span></p>
+<p>500 <span class="sample" id="medium">AAA</span></p>
+<p>700 <span class="sample" id="bold">AAA</span></p>
+<script>
+function check() {
+  const [regular, medium, bold] = [...document.querySelectorAll(".sample")].map(
+    node => node.getBoundingClientRect().width);
+  return Math.abs(regular - 132) < 1 && Math.abs(medium - 156) < 1 &&
+    Math.abs(bold - medium) < 1 ? "PASS" : JSON.stringify([regular, medium, bold]);
+}
+</script>

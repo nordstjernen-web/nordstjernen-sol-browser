@@ -31,6 +31,11 @@ Changelog:
   character or digit widths are needed.
 * Paint square border joins on tables with collapsed borders.
 * Reuse decoded pixels when painting unfiltered images and video frames.
+* Use primary font metrics for normal line height instead of measuring fallback text.
+* Use the primary font's metrics for the line strut around inline atomic boxes.
+* Honor explicit single-weight @font-face descriptors for variable fonts.
+* In quirks mode, size image-only lines without a text strut.
+* Preserve fixed-position stacking when root overflow applies to the viewport.
 * Visit only inherited properties when filling in missing values during the CSS cascade.
 * Skip relational-selector ancestor and sibling scans for unrelated DOM mutations.
 * Desktop renderer: run page tasks independently of host frame ticks;

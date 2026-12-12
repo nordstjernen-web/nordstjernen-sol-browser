@@ -9094,6 +9094,25 @@ inline_atomic_line_offsets(const ns_box *box, NsPangoLayout *layout,
     if (!box->inline_atomics || box->inline_atomics->len == 0 ||
         line_count < 1 || inline_box_in_quirks_document(box))
         return NULL;
+#ifdef NS_USE_WEB_TEXT_LIB
+    NsPangoFont *strut_font = ns_pango_context_load_font(
+        ns_pango_layout_get_context(layout),
+        ns_pango_layout_get_font_description(layout));
+    if (!strut_font) return NULL;
+    NsPangoRectangle strut_rect;
+    ns_pango_font_get_glyph_extents(strut_font, NS_PANGO_GLYPH_EMPTY, NULL,
+                                  &strut_rect);
+    double font_height = (double)strut_rect.height / NS_PANGO_SCALE;
+    double content_ascent = round(-(double)strut_rect.y / NS_PANGO_SCALE);
+    double content_height = content_ascent +
+        round((double)(strut_rect.y + strut_rect.height) / NS_PANGO_SCALE);
+    double legacy_ascent = inline_font_legacy_ascent(strut_font, content_height);
+    g_object_unref(strut_font);
+    content_ascent += legacy_ascent;
+    content_height += legacy_ascent;
+    double strut_ascent = content_ascent +
+                          floor((line_height - content_height) / 2.0);
+#else
     NsPangoLayout *strut = make_pango_layout(parent_style);
     ns_pango_layout_set_text(strut, " ", -1);
     NsPangoLayoutIter *strut_iter = ns_pango_layout_get_iter(strut);
@@ -9102,25 +9121,11 @@ inline_atomic_line_offsets(const ns_box *box, NsPangoLayout *layout,
     double font_ascent = (double)(ns_pango_layout_iter_get_baseline(strut_iter) -
                                   strut_rect.y) / NS_PANGO_SCALE;
     double font_height = (double)strut_rect.height / NS_PANGO_SCALE;
-#ifdef NS_USE_WEB_TEXT_LIB
-    NsPangoLayoutLine *strut_line = ns_pango_layout_iter_get_line_readonly(strut_iter);
-    NsPangoFont *strut_font = strut_line && strut_line->runs
-        ? ((NsPangoLayoutRun *)strut_line->runs->data)->item->analysis.font
-        : NULL;
-    double content_ascent = round(font_ascent);
-    double content_height = content_ascent + round(font_height - font_ascent);
-    double legacy_ascent = inline_font_legacy_ascent(strut_font, content_height);
-    content_ascent += legacy_ascent;
-    content_height += legacy_ascent;
-    double strut_ascent = content_ascent +
-                          floor((line_height - content_height) / 2.0);
-#endif
     ns_pango_layout_iter_free(strut_iter);
     g_object_unref(strut);
-    if (font_height <= 0) return NULL;
-#ifndef NS_USE_WEB_TEXT_LIB
     double strut_ascent = font_ascent + (line_height - font_height) / 2.0;
 #endif
+    if (font_height <= 0) return NULL;
     double strut_descent = line_height - strut_ascent;
     gboolean *has_atomic = g_new0(gboolean, line_count);
     for (guint i = 0; i < box->inline_atomics->len; i++) {
@@ -9578,9 +9583,13 @@ inline_layout(ns_box *box, double content_width, const ns_style *parent_style)
     ns_paint_start_align_overflow(layout);
     gboolean want_line_heights =
         g_object_get_data(G_OBJECT(layout), NS_CSS_LINE_HEIGHT_KEY) != NULL;
+    const ns_box *sole_atomic = box->inline_atomics && box->inline_atomics->len == 1
+        ? g_array_index(box->inline_atomics, ns_inline_atomic, 0).box : NULL;
+    gboolean image_only_quirks_line = sole_atomic && sole_atomic->kind == NS_BOX_IMAGE &&
+        strcmp(box->text, "\xef\xbf\xbc") == 0 && inline_box_in_quirks_document(box);
     ns_text_measure measured;
     const int *measured_line_heights =
-        text_measure_lines(layout, &measured, want_line_heights);
+        text_measure_lines(layout, &measured, want_line_heights || image_only_quirks_line);
     NsPangoRectangle measured_px = measured.logical;
     ns_pango_extents_to_pixels(&measured_px, NULL);
     int measured_h = measured_px.height;
@@ -9593,7 +9602,8 @@ inline_layout(ns_box *box, double content_width, const ns_style *parent_style)
     double lh_control = inline_control_line_height(box, lh_default);
     double *line_heights = g_new(double, line_count);
     for (int i = 0; i < line_count; i++) line_heights[i] = lh_control;
-    if (measured_line_heights && lh_control <= lh_default + 0.01) {
+    if (measured_line_heights &&
+        (image_only_quirks_line || lh_control <= lh_default + 0.01)) {
         for (int j = 0; j < line_count; j++)
             line_heights[j] = (double)measured_line_heights[j] / NS_PANGO_SCALE;
     }
@@ -10229,10 +10239,16 @@ ns_box_overflow_is_viewports(const ns_box *b)
                  box_overflow_goes_to_viewport(b));
 }
 
+static gboolean
+box_has_local_overflow_clip(const ns_box *b)
+{
+    return box_clips_children(b) && !ns_box_overflow_is_viewports(b);
+}
+
 gboolean
 ns_box_clips_out_point(const ns_box *b, double x, double y)
 {
-    return box_clips_children(b) && !box_padding_contains(b, x, y);
+    return box_has_local_overflow_clip(b) && !box_padding_contains(b, x, y);
 }
 
 static gboolean
@@ -10805,8 +10821,7 @@ ns_form_hit_walk(const ns_box *box, double x, double y,
             box, x - box->x, y - box->y, child_inherited);
         if (m) return m;
     }
-    if (!g_form_hit_dropdown_only && box_clips_children(box) &&
-        !box_padding_contains(box, x, y))
+    if (!g_form_hit_dropdown_only && ns_box_clips_out_point(box, x, y))
         return NULL;
     if (ns_paint_3d_registered(box)) return self_hit;
     double cx = x + box->scroll_x;
@@ -22056,7 +22071,8 @@ box_can_host_fixed(const ns_box *anc)
 {
     for (const ns_box *b = anc; b && b->parent; b = b->parent) {
         if (box_has_transform_style(b)) return FALSE;
-        if (box_clips_children(b) && !box_covers_viewport(b)) return FALSE;
+        if (box_has_local_overflow_clip(b) && !box_covers_viewport(b))
+            return FALSE;
     }
     return TRUE;
 }
@@ -23659,7 +23675,7 @@ ns_box_hit_scrollable(ns_box *root, double x, double y)
     if (root->paint_bottom > root->paint_top &&
         (y < root->paint_top - 1.0 || y > root->paint_bottom + 1.0))
         return NULL;
-    gboolean clipped = box_clips_children(root);
+    gboolean clipped = box_has_local_overflow_clip(root);
     if (clipped && !box_padding_contains(root, x, y))
         return NULL;
     double cx = x + root->scroll_x;
@@ -23889,7 +23905,7 @@ ns_box_hit_scrollbar(ns_box *root, double x, double y, double *lx, double *ly)
     if (root->paint_bottom > root->paint_top &&
         (y < root->paint_top - 1.0 || y > root->paint_bottom + 1.0))
         return NULL;
-    gboolean clipped = box_clips_children(root);
+    gboolean clipped = box_has_local_overflow_clip(root);
     if (clipped && !box_padding_contains(root, x, y))
         return NULL;
     double cx = x + root->scroll_x;
@@ -24566,7 +24582,7 @@ box_hit_test_tree(const ns_box *root, double x, double y)
     }
     x = lx;
     y = ly;
-    gboolean clipped = box_clips_children(root);
+    gboolean clipped = box_has_local_overflow_clip(root);
     if (hit_contents_unreachable(root, clipped, x, y))
         return hit_self_test(root, x, y);
     if (ns_paint_3d_registered(root)) return hit_3d_root(root, x, y);
@@ -24928,7 +24944,7 @@ ns_box_hit_link_range(const ns_box *root, double x, double y)
             return NULL;
         }
     }
-    if (box_clips_children(root) && !box_padding_contains(root, x, y))
+    if (ns_box_clips_out_point(root, x, y))
         return NULL;
     double cx = x + root->scroll_x;
     double cy = y + root->scroll_y;
@@ -25011,7 +25027,7 @@ ns_box_hit_inline_dom(const ns_box *root, double x, double y)
             return NULL;
         }
     }
-    if (box_clips_children(root) && !box_padding_contains(root, x, y))
+    if (ns_box_clips_out_point(root, x, y))
         return NULL;
     if (ns_paint_3d_registered(root)) return NULL;
     double cx = x + root->scroll_x;

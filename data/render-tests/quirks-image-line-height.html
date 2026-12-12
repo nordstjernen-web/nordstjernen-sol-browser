@@ -1,0 +1,33 @@
+<meta charset="utf-8">
+<title>Image-only line height in quirks mode</title>
+<style>
+  body { font: 16px sans-serif; }
+  table { border-spacing: 0; }
+  td { padding: 0; }
+  .rule { height: 2px; background: #e65c00; }
+  img { background: #2a85b8; }
+</style>
+<table><tr><td>
+  <img width="0" height="10" src="data:image/gif;base64,R0lGODlhAQABAID/AMDAwAAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw=="><!-- inset -->
+  <div class="rule"></div>
+  Text with no inline image
+</td></tr></table>
+<table><tr><td>
+  <img width="60" height="10" src="data:image/gif;base64,R0lGODlhAQABAID/AMDAwAAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==">
+  <div class="rule"></div>
+  Text with no inline image
+</td></tr></table>
+<div id="mixed">Text <img width="60" height="10" src="data:image/gif;base64,R0lGODlhAQABAID/AMDAwAAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw=="></div>
+<pre id="result" hidden></pre>
+<script>
+  function check() {
+    const gaps = [...document.querySelectorAll(".rule")].map(rule =>
+      rule.getBoundingClientRect().top - rule.closest("td").getBoundingClientRect().top);
+    return document.compatMode === "BackCompat" && gaps.every(gap => gap === 10) &&
+      document.getElementById("mixed").getBoundingClientRect().height > 10
+      ? "PASS" : JSON.stringify(gaps);
+  }
+  addEventListener("load", () => {
+    document.getElementById("result").textContent = check();
+  });
+</script>
