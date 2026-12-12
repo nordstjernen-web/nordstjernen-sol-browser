@@ -1,0 +1,26 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>WebGL backend identity</title>
+<pre id="result"></pre>
+<script>
+function probe(type) {
+    const gl = document.createElement("canvas").getContext(type);
+    if (!gl) return null;
+    const beforeEnable = [gl.getParameter(0x9245), gl.getParameter(0x9246)];
+    const errorBeforeEnable = gl.getError();
+    const ext = gl.getExtension("WEBGL_debug_renderer_info");
+    return {
+        beforeEnable,
+        errorBeforeEnable,
+        vendor: gl.getParameter(gl.VENDOR),
+        renderer: gl.getParameter(gl.RENDERER),
+        unmaskedVendor: ext && gl.getParameter(ext.UNMASKED_VENDOR_WEBGL),
+        unmaskedRenderer: ext && gl.getParameter(ext.UNMASKED_RENDERER_WEBGL),
+        error: gl.getError()
+    };
+}
+document.getElementById("result").textContent = JSON.stringify({
+    webgl: probe("webgl"),
+    webgl2: probe("webgl2")
+});
+</script>

@@ -872,22 +872,36 @@ typedef struct settle_ctx {
     ns_browser *b;
     GMainLoop  *loop;
     int         quiet_ticks;
+    int         frame_ticks;
     gint64      deadline_us;
 } settle_ctx;
 
 #define NS_SETTLE_QUIET_TICKS 3
+#define NS_SETTLE_FRAME_TICKS 10
 
 static gboolean
 browser_settle_quiet(ns_browser *b, gint64 deadline_us)
 {
     if (b->dirty) return FALSE;
-    if (b->js && (ns_js_has_pending_animation_frame(b->js) ||
-                  ns_js_has_work_before(b->js, deadline_us))) return FALSE;
+    if (b->js && ns_js_has_work_before(b->js, deadline_us)) return FALSE;
     if (b->images && ns_image_cache_has_pending(b->images)) return FALSE;
     if (b->videos && ns_video_cache_has_pending(b->videos)) return FALSE;
     if (ns_svg_external_pending() > 0) return FALSE;
     if (g_main_context_pending(NULL)) return FALSE;
     return TRUE;
+}
+
+static gboolean
+browser_frame_callbacks_pending(const ns_browser *b)
+{
+    return b->js && ns_js_has_pending_animation_frame(b->js);
+}
+
+static gboolean
+settle_held_by_frame_callbacks(settle_ctx *ctx)
+{
+    if (!browser_frame_callbacks_pending(ctx->b)) return FALSE;
+    return ++ctx->frame_ticks <= NS_SETTLE_FRAME_TICKS;
 }
 
 static gboolean
@@ -933,7 +947,8 @@ settle_tick_cb(gpointer user_data)
         if (browser_relayout_from_mutation(b))
             b->dirty = FALSE;
     }
-    if (browser_settle_quiet(b, ctx->deadline_us)) {
+    if (browser_settle_quiet(b, ctx->deadline_us) &&
+        !settle_held_by_frame_callbacks(ctx)) {
         if (++ctx->quiet_ticks >= NS_SETTLE_QUIET_TICKS) {
             g_main_loop_quit(ctx->loop);
             return G_SOURCE_CONTINUE;
@@ -973,7 +988,8 @@ browser_settle(ns_browser *b, int settle_ms)
         ns_video_cache_note_layout(b->videos, b->layout);
     }
     gint64 deadline_us = g_get_monotonic_time() + (gint64)settle_ms * 1000;
-    if (browser_settle_quiet(b, deadline_us)) return;
+    if (!browser_frame_callbacks_pending(b) &&
+        browser_settle_quiet(b, deadline_us)) return;
     if (browser_settle_drained_quiet(b, deadline_us)) return;
     GMainLoop *loop = g_main_loop_new(NULL, FALSE);
     settle_ctx ctx = {
@@ -2779,6 +2795,12 @@ ns_browser_tick(ns_browser *browser, int budget_ms)
         ns_video_cache_waiting_growth(browser->videos))
         changed = TRUE;
     return changed ? 1 : 0;
+}
+
+void
+ns_browser_set_page_hidden(ns_browser *browser, int hidden)
+{
+    if (browser) ns_js_set_page_hidden(browser->js, hidden != 0);
 }
 
 int

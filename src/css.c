@@ -16620,8 +16620,7 @@ prop_id(const char *name)
         return NS_CSS_BORDER_BOTTOM_RIGHT_RADIUS;
     if (g_ascii_strcasecmp(name, "-webkit-border-bottom-left-radius") == 0)
         return NS_CSS_BORDER_BOTTOM_LEFT_RADIUS;
-    if (g_ascii_strcasecmp(name, "-webkit-appearance") == 0 ||
-        g_ascii_strcasecmp(name, "-moz-appearance") == 0)
+    if (g_ascii_strcasecmp(name, "-webkit-appearance") == 0)
         return NS_CSS_APPEARANCE;
     const char *phys = alias_logical(name);
     if (phys) {
@@ -28709,6 +28708,7 @@ char *
 ns_inline_style_get(const char *style, const char *prop)
 {
     if (!style || !prop) return NULL;
+    if (g_ascii_strcasecmp(prop, "-moz-appearance") == 0) return NULL;
     if (prop[0] == '-' && prop[1] == '-' && strlen(style) > 256) {
         inline_custom_winner *w =
             g_hash_table_lookup(inline_custom_index_for(style), prop);
@@ -34773,6 +34773,28 @@ cascade_drop_quirk_declarations(GArray *matches, const ns_node *node)
 }
 
 static void
+cascade_inherit_missing(ns_style *out, const ns_style *parent_style,
+                        const gboolean *explicit_initial)
+{
+    static gsize ready;
+    static ns_css_prop props[NS_CSS_PROP_COUNT];
+    static guint n_props;
+    if (g_once_init_enter(&ready)) {
+        for (int i = 0; i < NS_CSS_PROP_COUNT; i++)
+            if (prop_inherits((ns_css_prop)i))
+                props[n_props++] = (ns_css_prop)i;
+        g_once_init_leave(&ready, 1);
+    }
+    for (guint j = 0; j < n_props; j++) {
+        ns_css_prop p = props[j];
+        if (out->values[p] || explicit_initial[p] || !parent_style->values[p])
+            continue;
+        out->values[p] = ns_css_value_dup(parent_style->values[p]);
+        out->inherited_bits |= inherited_tracked_bit(p);
+    }
+}
+
+static void
 cascade_for(GArray *matches, ns_style *out, const ns_style *parent_style,
             const ns_style *layout_parent, gboolean is_root, double root_px)
 {
@@ -34811,17 +34833,8 @@ cascade_for(GArray *matches, ns_style *out, const ns_style *parent_style,
             out->values[i] = NULL;
         }
     }
-    if (parent_style) {
-        for (int i = 0; i < NS_CSS_PROP_COUNT; i++) {
-            if (out->values[i]) continue;
-            if (explicit_initial[i]) continue;
-            if (!prop_inherits((ns_css_prop)i)) continue;
-            if (parent_style->values[i]) {
-                out->values[i] = ns_css_value_dup(parent_style->values[i]);
-                out->inherited_bits |= inherited_tracked_bit(i);
-            }
-        }
-    }
+    if (parent_style)
+        cascade_inherit_missing(out, parent_style, explicit_initial);
     border_widths_default_to_medium(out);
     out->scheme_dark = style_uses_dark_scheme(out);
     if (out->scheme_dark) style_resolve_dark_colors(out);
@@ -36256,6 +36269,18 @@ incr_defer_loose_has_subjects(ns_node *changed)
     g_hash_table_add(g_has_subject_docs, doc);
 }
 
+static gboolean
+incr_has_relevant_anchors(void)
+{
+    if (!g_has_anchors || g_has_anchors->len == 0) return FALSE;
+    if (!g_has_mut.active || g_has_mut.all) return TRUE;
+    for (guint i = 0; i < g_has_anchors->len; i++) {
+        const incr_has_anchor *anchor = g_ptr_array_index(g_has_anchors, i);
+        if (incr_has_args_relevant(anchor->args)) return TRUE;
+    }
+    return FALSE;
+}
+
 static void
 incr_mark_has_subjects(ns_node *changed)
 {
@@ -36271,7 +36296,7 @@ incr_mark_has_subjects(ns_node *changed)
                 g_hash_table_add(g_incr_self_dirty, a);
     }
     incr_defer_loose_has_subjects(changed);
-    if (!g_has_anchors || g_has_anchors->len == 0)
+    if (!incr_has_relevant_anchors())
         return;
     for (ns_node *a = changed; a; a = a->parent) {
         if (a->kind == NS_NODE_ELEMENT) incr_has_invalidate_anchors(a);
@@ -36295,12 +36320,19 @@ ns_css_set_render_zoom(double zoom)
 }
 
 void
+ns_css_mark_subtree_dirty(ns_node *root)
+{
+    if (!root) return;
+    if (!g_incr_dirty)
+        g_incr_dirty = g_hash_table_new(g_direct_hash, g_direct_equal);
+    g_hash_table_add(g_incr_dirty, root);
+}
+
+void
 ns_css_mark_restyle_dirty(ns_node *parent)
 {
     if (!parent) return;
-    if (!g_incr_dirty)
-        g_incr_dirty = g_hash_table_new(g_direct_hash, g_direct_equal);
-    g_hash_table_add(g_incr_dirty, parent);
+    ns_css_mark_subtree_dirty(parent);
     incr_mark_has_subjects(parent);
 }
 
@@ -41373,6 +41405,7 @@ ns_css_compute(ns_node *doc,
     g_incr_pass_active = incr_want
         && g_incr_prev_styles != NULL
         && g_incr_prev_doc == doc
+        && (!g_incr_dirty || !g_hash_table_contains(g_incr_dirty, doc))
         && state_supported
         && g_css_fullscreen_node == g_incr_prev_fullscreen;
     guint sheet_marked = 0;

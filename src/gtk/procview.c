@@ -75,7 +75,7 @@ typedef enum {
     REQ_EVAL, REQ_DUMP, REQ_DROPFILES, REQ_SCROLLBAR,
     REQ_PERMISSION, REQ_MEDIA_PREFERENCES, REQ_FAVICON,
     REQ_TICK, REQ_PRINT, REQ_AUDIO_EVENT, REQ_DOWNLOAD, REQ_POPUP, REQ_WEBAUTHN,
-    REQ_SESSION_PULL, REQ_CLEAR_CACHE, REQ_DROP_PARKED, REQ_QUIT
+    REQ_SESSION_PULL, REQ_CLEAR_CACHE, REQ_DROP_PARKED, REQ_VISIBILITY, REQ_QUIT
 } ReqType;
 typedef enum { ACT_HOVER, ACT_NAVIGATE, ACT_CONTEXT } LinkAct;
 
@@ -1620,6 +1620,14 @@ worker_main(gpointer data)
             req_free(req);
             continue;
         }
+        if (req->type == REQ_VISIBILITY) {
+            pv_note_busy(v, req);
+            if (v->proc)
+                ns_rproc_http_set_page_hidden(v->proc, req->kind);
+            pv_note_busy(v, NULL);
+            req_free(req);
+            continue;
+        }
         pv_note_busy(v, req);
         char *carry = NULL;
         PvLeftRenderer left = { 0 };
@@ -2809,10 +2817,30 @@ note_anim(NsProcView *v, gboolean page_animating, int wake_ms)
 }
 
 static void
+pv_send_visibility(NsProcView *v, gboolean hidden)
+{
+    if (v->closed || !v->opened) return;
+    Req *req = g_new0(Req, 1);
+    req->type = REQ_VISIBILITY;
+    req->kind = hidden;
+    push_req(v, req);
+}
+
+static void
 on_area_map(GtkWidget *area, gpointer data)
 {
     (void)area;
-    schedule_anim(data);
+    NsProcView *v = data;
+    pv_send_visibility(v, FALSE);
+    schedule_anim(v);
+    request_tick(v);
+}
+
+static void
+on_area_unmap(GtkWidget *area, gpointer data)
+{
+    (void)area;
+    pv_send_visibility(data, TRUE);
 }
 
 static void start_link(NsProcView *v, int x, int y, LinkAct action);
@@ -4309,6 +4337,7 @@ on_result(gpointer data)
         v->scroll_x = 0;
         v->scroll_y = 0;
         v->opened = TRUE;
+        pv_send_visibility(v, !gtk_widget_get_mapped(v->area));
         configure_adjustments(v);
         if (v->pending_record)
             push_history(v, v->current_url);
@@ -6382,6 +6411,7 @@ ns_proc_view_new(void)
                      G_CALLBACK(on_device_scale_changed), v);
     g_signal_connect(v->area, "realize", G_CALLBACK(on_area_realize), v);
     g_signal_connect(v->area, "map", G_CALLBACK(on_area_map), v);
+    g_signal_connect(v->area, "unmap", G_CALLBACK(on_area_unmap), v);
     g_signal_connect(v->area, "unrealize", G_CALLBACK(on_area_unrealize), v);
 
     GtkWidget *grid = gtk_grid_new();

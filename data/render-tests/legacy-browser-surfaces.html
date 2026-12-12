@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Legacy navigator and CSS aliases</title>
+<pre id="result"></pre>
+<script>
+const style = document.createElement("div").style;
+const supports = {};
+const properties = {};
+for (const name of ["-moz-appearance", "-webkit-appearance", "appearance"]) {
+    supports[name] = CSS.supports(name, "none");
+    style.cssText = name + ": none";
+    properties[name] = style.getPropertyValue(name);
+}
+const result = {
+    taintEnabled: "taintEnabled" in navigator,
+    mozAppearance: "MozAppearance" in style,
+    supports,
+    properties
+};
+document.getElementById("result").textContent = JSON.stringify(result);
+</script>

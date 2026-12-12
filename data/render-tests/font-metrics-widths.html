@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Font heights and widths</title>
+<style>
+  body { font: 24px sans-serif; }
+  #sample { width: 15ch; border: 1px solid; text-decoration: underline; }
+  #sample.changed { font-size: 30px; }
+</style>
+<div id="sample">English Français 日本語 العربية Ελληνικά 中文 한국어</div>
+<output id="result"></output>
+<script>
+  const sample = document.getElementById("sample");
+  const before = sample.offsetHeight;
+  sample.classList.add("changed");
+  const after = sample.offsetHeight;
+  document.getElementById("result").textContent = after > before ? "PASS" : "FAIL";
+</script>
