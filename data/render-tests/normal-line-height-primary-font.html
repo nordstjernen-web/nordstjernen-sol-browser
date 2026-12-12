@@ -1,0 +1,26 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Normal line height uses the primary font</title>
+<script>
+const font = "AAEAAAAOAIAAAwBgSFZBUgAVkL0AAALoAAAAQE9TLzJGTUOzAAABaAAAAGBTVEFUeHBojAAAAygAAAAcY21hcAAMAJQAAAHQAAAANGZ2YXJ88WmSAAADRAAAACRnbHlmEmI22AAAAgwAAAAYZ3ZhcljJvEwAAANoAAAAQGhlYWQvGQEEAAAA7AAAADZoaGVhBcoBawAAASQAAAAkaG10eAOsAAAAAAHIAAAACGxvY2EADAAAAAACBAAAAAZtYXhwAAQABgAAAUgAAAAgbmFtZSNWne8AAAIkAAAAmXBvc3QAKAAAAAACwAAAACYAAQAAAAEAADXI0VJfDzz1AAMD6AAAAADnQ160AAAAAOdDXrQAAAAAAXwCvAAAAAMAAgAAAAAAAAABAAADIP84ASwB9AAAADwBfAABAAAAAAAAAAAAAAAAAAAAAgABAAAAAgAEAAEAAAAAAAIAAAAAAAAAAAAAAAAAAAAAAAMB1gGQAAUABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAD8/Pz8AAABBAEEDIP84ASwDIADIAAAAAAAAAAAAAAAAAAAAIAAAAfQAAAG4AAAAAAACAAAAAwAAABQAAwABAAAAFAAEACAAAAAEAAQAAQAAAEH//wAAAEH////AAAEAAAAAAAAAAAAMAAAAAQAAAAABfAK8AAMAADEhESEBfP6EArwAAAAGAE4AAQAAAAAAAQAMAAAAAQAAAAAAAgAHAAwAAQAAAAABAAAGABMAAwABBAkAAQAYABkAAwABBAkAAgAOADEAAwABBAkBAAAMAD9XZWlnaHQgUHJvYmVSZWd1bGFyV2VpZ2h0AFcAZQBpAGcAaAB0ACAAUAByAG8AYgBlAFIAZQBnAHUAbABhAHIAVwBlAGkAZwBoAHQAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAAAJAAAAAEAAAAAABQAAAAAAAAAAAAAAAAAAQAAAAwAAQAAABwAAQACwADAAAAAAABAAEAAAAIAAQACAAEAAAAAAAGQiAABAAEACAABAAAAFAAAAAAAAAACd2dodAEAAAAAAQAAABAAAgABABQAAAAId2dodABkAAABkAAAA4QAAAAAAQAAAQAAAAEAAAAAABoAAgAAAAAAGgAAAAAAE4ACABAACYAAwAAADKAAQAAAgAGIiIEAiIGHAwIAAgOAQQGQAZCC";
+const style = document.createElement("style");
+style.textContent = `@font-face { font-family: Probe; src: url(data:font/ttf;base64,${font}); }`;
+document.head.appendChild(style);
+</script>
+<style>
+  section { font: 64px Probe; background: #eaf0ff; border-bottom: 2px solid #385cc9; margin-bottom: 8px; width: 220px; }
+  .fixed { line-height: 64px; }
+  .marker { display: inline-block; width: 45px; height: 0; border-top: 2px solid #ed4132; }
+</style>
+<section>AAA</section>
+<section>AAA<span class="marker"></span></section>
+<section class="fixed">AAA<span class="marker"></span></section>
+<script>
+function check() {
+  const values = [...document.querySelectorAll("section")].map(row => {
+    const box = row.getBoundingClientRect();
+    return [box.height, row.firstElementChild ? row.firstElementChild.getBoundingClientRect().bottom - box.top : 0];
+  });
+  return JSON.stringify(values) === "[[85,0],[85,60],[66,51]]" ? "PASS" : JSON.stringify(values);
+}
+</script>
