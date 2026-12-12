@@ -4230,7 +4230,14 @@ static void
 font_vertical_metrics(NsPangoContext *ctx, const NsPangoFontDescription *fd,
                       const char *family, ns_css_font_metrics *out)
 {
+#ifdef NS_USE_WEB_TEXT_LIB
+    NsPangoFont *font = ns_pango_context_load_font(ctx, fd);
+    if (!font) return;
+    NsPangoFontMetrics *fm = ns_pango_font_get_metrics(font, NULL);
+    g_object_unref(font);
+#else
     NsPangoFontMetrics *fm = ns_pango_context_get_metrics(ctx, fd, NULL);
+#endif
     if (!fm) return;
     double raw_ascent = ns_pango_font_metrics_get_ascent(fm) / (double)NS_PANGO_SCALE;
     double raw_descent = ns_pango_font_metrics_get_descent(fm) / (double)NS_PANGO_SCALE;
