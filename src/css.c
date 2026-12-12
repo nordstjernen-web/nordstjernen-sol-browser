@@ -36295,12 +36295,19 @@ ns_css_set_render_zoom(double zoom)
 }
 
 void
+ns_css_mark_subtree_dirty(ns_node *root)
+{
+    if (!root) return;
+    if (!g_incr_dirty)
+        g_incr_dirty = g_hash_table_new(g_direct_hash, g_direct_equal);
+    g_hash_table_add(g_incr_dirty, root);
+}
+
+void
 ns_css_mark_restyle_dirty(ns_node *parent)
 {
     if (!parent) return;
-    if (!g_incr_dirty)
-        g_incr_dirty = g_hash_table_new(g_direct_hash, g_direct_equal);
-    g_hash_table_add(g_incr_dirty, parent);
+    ns_css_mark_subtree_dirty(parent);
     incr_mark_has_subjects(parent);
 }
 
@@ -41373,6 +41380,7 @@ ns_css_compute(ns_node *doc,
     g_incr_pass_active = incr_want
         && g_incr_prev_styles != NULL
         && g_incr_prev_doc == doc
+        && (!g_incr_dirty || !g_hash_table_contains(g_incr_dirty, doc))
         && state_supported
         && g_css_fullscreen_node == g_incr_prev_fullscreen;
     guint sheet_marked = 0;
