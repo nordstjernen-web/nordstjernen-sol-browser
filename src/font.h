@@ -34,6 +34,7 @@ typedef enum ns_font_slant {
 typedef struct ns_font_descriptors {
     int           weight;
     ns_font_slant slant;
+    double        size_adjust;
 } ns_font_descriptors;
 
 void     ns_font_request(const char *family, const char *src_url,

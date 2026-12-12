@@ -1950,12 +1950,29 @@ ns_pango_fc_needs_synthetic_bold (FcPattern *request, FcPattern *font)
          wanted >= FC_WEIGHT_DEMIBOLD && available < FC_WEIGHT_DEMIBOLD;
 }
 
+static void
+ns_pango_fc_adjust_font_size (FcPattern *pattern, double scale)
+{
+  static const char * const sizes[] = { FC_PIXEL_SIZE, FC_SIZE };
+
+  for (guint i = 0; i < G_N_ELEMENTS (sizes); i++)
+    {
+      double size;
+      if (FcPatternGetDouble (pattern, sizes[i], 0, &size) != FcResultMatch)
+        continue;
+      FcPatternDel (pattern, sizes[i]);
+      FcPatternAddDouble (pattern, sizes[i], MIN (size * scale, 65535.0));
+    }
+}
+
 static NsPangoFont *
 ns_pango_fc_fontset_load_next_font (NsPangoFcFontset *fontset)
 {
   FcPattern *pattern, *font_pattern;
   NsPangoFont *font;
   gboolean prepare;
+  double size_adjust;
+  gboolean adjust, embolden;
 
   pattern = ns_pango_fc_patterns_get_pattern (fontset->patterns);
   font_pattern = ns_pango_fc_patterns_get_font_pattern (fontset->patterns,
@@ -1972,17 +1989,20 @@ ns_pango_fc_fontset_load_next_font (NsPangoFcFontset *fontset)
 	return NULL;
     }
 
-  if (ns_pango_fc_needs_synthetic_bold (pattern, font_pattern))
+  adjust = FcPatternGetDouble (font_pattern, NS_PANGO_FC_SIZE_ADJUST, 0,
+                               &size_adjust) == FcResultMatch;
+  embolden = ns_pango_fc_needs_synthetic_bold (pattern, font_pattern);
+  if ((adjust || embolden) && !prepare)
     {
-      if (!prepare)
-        {
-          font_pattern = FcPatternDuplicate (font_pattern);
-          if (G_UNLIKELY (!font_pattern))
-            return NULL;
-          prepare = TRUE;
-        }
-      FcPatternAddBool (font_pattern, FC_EMBOLDEN, FcTrue);
+      font_pattern = FcPatternDuplicate (font_pattern);
+      if (G_UNLIKELY (!font_pattern))
+        return NULL;
+      prepare = TRUE;
     }
+  if (embolden)
+    FcPatternAddBool (font_pattern, FC_EMBOLDEN, FcTrue);
+  if (adjust)
+    ns_pango_fc_adjust_font_size (font_pattern, size_adjust);
 
   font = ns_pango_fc_font_map_new_font (fontset->key->fontmap,
                                      fontset->key,
