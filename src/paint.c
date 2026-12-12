@@ -8361,6 +8361,24 @@ texture_surfaces_for(ns_texture *tex)
 static cairo_surface_t *
 texture_surface_create(ns_texture *tex, int iw, int ih, const char *filter_kw)
 {
+    if (!filter_kw) {
+        static cairo_user_data_key_t pixels_key;
+        gsize stride;
+        GBytes *bytes = ns_texture_ref_bytes(tex, &stride);
+        gpointer pixels = (gpointer)g_bytes_get_data(bytes, NULL);
+        int minimum = cairo_format_stride_for_width(CAIRO_FORMAT_ARGB32, iw);
+        if (minimum >= 0 && stride >= (gsize)minimum && stride <= G_MAXINT &&
+            stride % 4 == 0 && (guintptr)pixels % 4 == 0) {
+            cairo_surface_t *shared = cairo_image_surface_create_for_data(
+                pixels, CAIRO_FORMAT_ARGB32, iw, ih, (int)stride);
+            if (cairo_surface_set_user_data(shared, &pixels_key, bytes,
+                                            (cairo_destroy_func_t)g_bytes_unref) ==
+                CAIRO_STATUS_SUCCESS)
+                return shared;
+            cairo_surface_destroy(shared);
+        }
+        g_bytes_unref(bytes);
+    }
     cairo_surface_t *surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32,
                                                        iw, ih);
     if (cairo_surface_status(surf) != CAIRO_STATUS_SUCCESS) {
