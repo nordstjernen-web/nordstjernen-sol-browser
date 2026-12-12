@@ -8,6 +8,10 @@ Changelog:
   `content-visibility: hidden` slot. Until a page asks, closed disclosures
   build no boxes, and concealed content stays out of lazy image loading,
   video discovery, `IntersectionObserver`, find-in-page and text dumps.
+* Settling: a chain of animation frame callbacks keeps a page load
+  settling for up to ten frames, so content inserted a few frames after
+  load is part of the first render. A loop that re-arms itself forever
+  stops holding the load after those frames.
 * WebGL: `WEBGL_debug_renderer_info` reports the vendor and renderer of
   the active graphics backend instead of fixed strings.
 * Layout: grid column sizing skips intrinsic width measurements that
