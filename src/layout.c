@@ -17010,21 +17010,29 @@ grid_track_min_is_intrinsic(const ns_css_track *t)
 }
 
 static gboolean
+grid_span_uses_intrinsic_width(const ns_css_tracks *cols, int c0, int span)
+{
+    gboolean intrinsic = FALSE;
+    for (int i = 0; i < span; i++) {
+        const ns_css_track *t = &cols->tracks[c0 + i];
+        if (t->kind == NS_CSS_TRACK_FR) return FALSE;
+        intrinsic |= grid_track_min_is_intrinsic(t) ||
+                     grid_track_max_is_intrinsic(t);
+    }
+    return intrinsic;
+}
+
+static void
 grid_span_accommodate(const ns_css_tracks *cols, int c0, int span,
                       const double *gap_after, double avail,
                       double min_contribution, double max_contribution,
                       double *col_min, double *col_content)
 {
     double gaps = 0;
-    for (int i = 0; i < span; i++) {
-        const ns_css_track *t = &cols->tracks[c0 + i];
-        if (t->kind == NS_CSS_TRACK_FR) return FALSE;
-        if (i + 1 < span) gaps += gap_after[c0 + i];
-    }
+    for (int i = 0; i + 1 < span; i++) gaps += gap_after[c0 + i];
     double base[NS_CSS_TRACKS_MAX], limit[NS_CSS_TRACKS_MAX];
     double caps[NS_CSS_TRACKS_MAX];
     gboolean affected[NS_CSS_TRACKS_MAX], beyond[NS_CSS_TRACKS_MAX];
-    gboolean any = FALSE;
     double sum = gaps;
     for (int i = 0; i < span; i++) {
         const ns_css_track *t = &cols->tracks[c0 + i];
@@ -17036,10 +17044,8 @@ grid_span_accommodate(const ns_css_tracks *cols, int c0, int span,
         caps[i] = max_intrinsic ? INFINITY : grid_track_fixed_px(t, avail);
         affected[i] = min_intrinsic;
         beyond[i] = max_intrinsic;
-        any = any || min_intrinsic || max_intrinsic;
         sum += base[i];
     }
-    if (!any) return FALSE;
     if (min_contribution > sum) {
         grid_distribute_extra(base, caps, affected, beyond, span,
                               min_contribution - sum);
@@ -17083,7 +17089,6 @@ grid_span_accommodate(const ns_css_tracks *cols, int c0, int span,
         for (int i = 0; i < span; i++)
             if (affected[i]) col_content[c0 + i] = limit[i];
     }
-    return TRUE;
 }
 
 static void
@@ -18140,7 +18145,7 @@ layout_grid(ns_box *box, double cw,
                 any_auto_content = TRUE;
                 continue;
             }
-            double nw = measure_natural_width(c, ci->inherited);
+            double nw = fr_auto ? 0 : measure_natural_width(c, ci->inherited);
             double mw = min_width_of(c, ci->inherited);
             if (c->style) {
                 ns_edges m = {0}, pd = {0}, bd = {0};
@@ -18165,7 +18170,8 @@ layout_grid(ns_box *box, double cw,
         for (guint k = 0; k < col_items->len; k++) {
             const grid_col_item *ci = &g_array_index(col_items, grid_col_item, k);
             int c0 = ci->col;
-            if (c0 < 0 || ci->span != span || c0 + span > n_cols)
+            if (c0 < 0 || ci->span != span || c0 + span > n_cols ||
+                !grid_span_uses_intrinsic_width(cols, c0, span))
                 continue;
             ns_box *c = ci->box;
             double nw = measure_natural_width(c, ci->inherited);
@@ -18181,9 +18187,9 @@ layout_grid(ns_box *box, double cw,
             mw += ci->extra;
             nw += ci->extra;
             if (nw > avail) nw = avail;
-            if (grid_span_accommodate(cols, c0, span, col_gap_after, avail,
-                                      mw, nw, col_min, col_content))
-                any_auto_content = TRUE;
+            grid_span_accommodate(cols, c0, span, col_gap_after, avail,
+                                  mw, nw, col_min, col_content);
+            any_auto_content = TRUE;
         }
     }
     g_array_free(col_items, TRUE);

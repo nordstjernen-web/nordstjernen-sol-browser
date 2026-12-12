@@ -3,6 +3,8 @@ Changelog:
 
 1.0.57-dev:
 ======
+* Layout: grid column sizing skips intrinsic width measurements that
+  cannot affect the resolved track sizes.
 * GTK shell: a page view holds its own references to its scroll
   adjustments and scrollbars, so a render result that arrives while the
   view is being torn down no longer touches freed objects and prints
