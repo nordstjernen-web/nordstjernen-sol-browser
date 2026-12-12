@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Desktop legacy touch-event exposure</title>
+<pre id="result"></pre>
+<script>
+let legacyTouchEvent;
+try {
+    legacyTouchEvent = document.createEvent("TouchEvent").constructor.name;
+} catch (error) {
+    legacyTouchEvent = error.name;
+}
+document.getElementById("result").textContent = JSON.stringify({
+    maxTouchPoints: navigator.maxTouchPoints,
+    ontouchstart: "ontouchstart" in window,
+    legacyTouchEvent,
+    touchConstructor: typeof TouchEvent,
+    legacyMouseEvent: document.createEvent("MouseEvent").constructor.name
+});
+</script>

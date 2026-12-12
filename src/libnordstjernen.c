@@ -2780,6 +2780,12 @@ ns_browser_tick(ns_browser *browser, int budget_ms)
     return changed ? 1 : 0;
 }
 
+void
+ns_browser_set_page_hidden(ns_browser *browser, int hidden)
+{
+    if (browser) ns_js_set_page_hidden(browser->js, hidden != 0);
+}
+
 int
 ns_browser_animating(ns_browser *browser)
 {

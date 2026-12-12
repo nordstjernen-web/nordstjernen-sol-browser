@@ -22,6 +22,7 @@
 #include "config.h"
 
 #include <math.h>
+#include <string.h>
 #include "pangocairo.h"
 #include "pangocairo-private.h"
 #include "pango-font-private.h"
@@ -693,24 +694,19 @@ typedef struct _PangoCairoFontMetricsInfo
 {
   const char       *sample_str;
   NsPangoFontMetrics *metrics;
+  NsPangoFontMetrics *full_metrics;
 } NsPangoCairoFontMetricsInfo;
 
-NsPangoFontMetrics *
-_ns_pango_cairo_font_get_metrics (NsPangoFont     *font,
-			       NsPangoLanguage *language)
+static NsPangoFontMetrics *
+get_metrics (NsPangoFont     *font,
+             NsPangoLanguage *language,
+             gboolean         need_widths)
 {
   NsPangoCairoFont *cfont = (NsPangoCairoFont *) font;
   NsPangoCairoFontPrivate *cf_priv = NS_PANGO_CAIRO_FONT_PRIVATE (font);
   NsPangoCairoFontMetricsInfo *info = NULL; /* Quiet gcc */
   GSList *tmp_list;
 
-  /* Measuring the approximate widths below lays text out, which asks for
-   * metrics again, so the recursion has to be guarded. The guard must be per
-   * thread: as one process-wide flag, a thread that entered here while another
-   * was already inside skipped the approximate widths altogether, and the font
-   * it was measuring kept those wrong metrics for as long as it lived. Two
-   * threads laying the same paragraph out then broke its lines differently.
-   */
   static GPrivate in_get_metrics_key;
   gboolean in_get_metrics = g_private_get (&in_get_metrics_key) != NULL;
 
@@ -731,12 +727,6 @@ _ns_pango_cairo_font_get_metrics (NsPangoFont     *font,
     {
       NsPangoFontMap *fontmap;
       NsPangoContext *context;
-      cairo_font_options_t *font_options;
-      NsPangoLayout *layout;
-      NsPangoRectangle extents;
-      NsPangoFontDescription *desc;
-      cairo_scaled_font_t *scaled_font;
-      glong sample_str_width;
 
       int height, shift;
 
@@ -752,44 +742,9 @@ _ns_pango_cairo_font_get_metrics (NsPangoFont     *font,
 
       info->sample_str = sample_str;
 
-      scaled_font = _ns_pango_cairo_font_private_get_scaled_font (cf_priv);
-
       context = ns_pango_font_map_create_context (fontmap);
       ns_pango_context_set_language (context, language);
-
-      font_options = cairo_font_options_create ();
-      cairo_scaled_font_get_font_options (scaled_font, font_options);
-      ns_pango_cairo_context_set_font_options (context, font_options);
-      cairo_font_options_destroy (font_options);
-
       info->metrics = (* NS_PANGO_CAIRO_FONT_GET_IFACE (font)->create_base_metrics_for_context) (cfont, context);
-
-      /* Ugly. We need to prevent recursion when we call into
-       * NsPangoLayout to determine approximate char width.
-       */
-      if (!in_get_metrics)
-        {
-          g_private_set (&in_get_metrics_key, GINT_TO_POINTER (1));
-
-          /* Update approximate_*_width now */
-          layout = ns_pango_layout_new (context);
-          desc = ns_pango_font_describe_with_absolute_size (font);
-          ns_pango_layout_set_font_description (layout, desc);
-          ns_pango_font_description_free (desc);
-
-          ns_pango_layout_set_text (layout, sample_str, -1);
-          ns_pango_layout_get_extents (layout, NULL, &extents);
-
-          sample_str_width = ns_pango_utf8_strwidth (sample_str);
-          g_assert (sample_str_width > 0);
-          info->metrics->approximate_char_width = extents.width / sample_str_width;
-
-          ns_pango_layout_set_text (layout, "0123456789", -1);
-          info->metrics->approximate_digit_width = max_glyph_width (layout);
-
-          g_object_unref (layout);
-          g_private_set (&in_get_metrics_key, NULL);
-        }
 
       /* We may actually reuse ascent/descent we got from cairo here.  that's
        * in cf_priv->font_extents.
@@ -823,7 +778,68 @@ _ns_pango_cairo_font_get_metrics (NsPangoFont     *font,
       g_object_unref (fontmap);
     }
 
-  return ns_pango_font_metrics_ref (info->metrics);
+  if (!need_widths)
+    return ns_pango_font_metrics_ref (info->metrics);
+
+  if (!info->full_metrics)
+    {
+      if (in_get_metrics)
+        return ns_pango_font_metrics_ref (info->metrics);
+
+      NsPangoFontMap *fontmap = ns_pango_font_get_font_map (font);
+      if (!fontmap)
+        return ns_pango_font_metrics_ref (info->metrics);
+
+      g_autoptr(NsPangoFontMap) retained_map = g_object_ref (fontmap);
+      g_autoptr(NsPangoContext) context = ns_pango_font_map_create_context (retained_map);
+      ns_pango_context_set_language (context, language);
+      cairo_font_options_t *font_options = cairo_font_options_create ();
+      cairo_scaled_font_get_font_options (_ns_pango_cairo_font_private_get_scaled_font (cf_priv),
+                                          font_options);
+      ns_pango_cairo_context_set_font_options (context, font_options);
+      cairo_font_options_destroy (font_options);
+
+      g_private_set (&in_get_metrics_key, GINT_TO_POINTER (1));
+      g_autoptr(NsPangoLayout) layout = ns_pango_layout_new (context);
+      NsPangoFontDescription *desc = ns_pango_font_describe_with_absolute_size (font);
+      ns_pango_layout_set_font_description (layout, desc);
+      ns_pango_font_description_free (desc);
+
+      NsPangoRectangle extents;
+      ns_pango_layout_set_text (layout, sample_str, -1);
+      ns_pango_layout_get_extents (layout, NULL, &extents);
+      glong sample_str_width = ns_pango_utf8_strwidth (sample_str);
+      g_assert (sample_str_width > 0);
+
+      ns_pango_layout_set_text (layout, "0123456789", -1);
+      int digit_width = max_glyph_width (layout);
+      g_private_set (&in_get_metrics_key, NULL);
+
+      info->full_metrics = ns_pango_font_metrics_new ();
+      memcpy (&info->full_metrics->ascent, &info->metrics->ascent,
+              sizeof (*info->metrics) - G_STRUCT_OFFSET (NsPangoFontMetrics, ascent));
+      info->full_metrics->approximate_char_width = extents.width / sample_str_width;
+      info->full_metrics->approximate_digit_width = digit_width;
+    }
+
+  return ns_pango_font_metrics_ref (info->full_metrics);
+}
+
+NsPangoFontMetrics *
+_ns_pango_cairo_font_get_metrics (NsPangoFont     *font,
+                                NsPangoLanguage *language)
+{
+  return get_metrics (font, language, TRUE);
+}
+
+NsPangoFontMetrics *
+_ns_pango_font_get_base_metrics (NsPangoFont     *font,
+                                NsPangoLanguage *language)
+{
+  if (font && NS_PANGO_IS_CAIRO_FONT (font))
+    return get_metrics (font, language, FALSE);
+
+  return ns_pango_font_get_metrics (font, language);
 }
 
 static NsPangoCairoFontHexBoxInfo *
@@ -1097,6 +1113,7 @@ static void
 free_metrics_info (NsPangoCairoFontMetricsInfo *info)
 {
   ns_pango_font_metrics_unref (info->metrics);
+  ns_pango_font_metrics_unref (info->full_metrics);
   g_slice_free (NsPangoCairoFontMetricsInfo, info);
 }
 

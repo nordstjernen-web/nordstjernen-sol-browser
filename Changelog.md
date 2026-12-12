@@ -3,6 +3,27 @@ Changelog:
 
 1.0.57-dev:
 ======
+* Layout: grid column sizing skips intrinsic width measurements that
+  cannot affect the resolved track sizes.
+* Layout: block children in CSS columns keep their collapsed sibling
+  margins within each column instead of being packed edge to edge.
+* Web compatibility: remove the obsolete `navigator.taintEnabled` and
+  `-moz-appearance` aliases. Standard and WebKit-prefixed `appearance`
+  remain supported.
+* Web compatibility: desktop browsers without touch support reject the
+  legacy `document.createEvent("TouchEvent")` call.
+* User-Agent Client Hints: report the numeric Nordstjernen build version
+  without prerelease labels in `uaFullVersion` and `fullVersionList`.
+* CSS: invalidate styles once per document when restoring large batches
+  of nodes after parser-blocking scripts.
+* Text layout: only shape font metric sample text when approximate
+  character or digit widths are needed.
+* Paint square border joins on tables with collapsed borders.
+* Reuse decoded pixels when painting unfiltered images and video frames.
+* Visit only inherited properties when filling in missing values during the CSS cascade.
+* Skip relational-selector ancestor and sibling scans for unrelated DOM mutations.
+* Desktop renderer: run page tasks independently of host frame ticks;
+  hidden GTK views run animation frame callbacks at a reduced cadence.
 * GTK shell: a page view holds its own references to its scroll
   adjustments and scrollbars, so a render result that arrives while the
   view is being torn down no longer touches freed objects and prints

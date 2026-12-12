@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Collapsed block margins within balanced CSS columns</title>
+<style>
+  body { margin: 12px; }
+  .columns { columns: 2; gap: 20px; width: 220px; border: 1px solid; }
+  .block { height: 25px; margin: 8px 0 12px; background: #2670cf; }
+  .block:first-child { margin-top: 0; }
+</style>
+<div class="columns">
+  <div class="block"></div>
+  <div class="block"></div>
+  <div class="block"></div>
+  <div class="block"></div>
+</div>

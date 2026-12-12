@@ -1775,6 +1775,15 @@ ns_rproc_http_resolve_webgl(ns_rproc_http *r, const char *origin, int allow)
 }
 
 int
+ns_rproc_http_set_page_hidden(ns_rproc_http *r, int hidden)
+{
+    if (!r)
+        return -1;
+    return request_ok(r, "/visibility",
+                      strdup(hidden ? "{\"hidden\":1}" : "{\"hidden\":0}"));
+}
+
+int
 ns_rproc_http_set_media_preferences(ns_rproc_http *r, int dark,
                                     int reduce_motion)
 {
