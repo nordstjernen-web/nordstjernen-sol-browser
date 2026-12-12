@@ -3674,7 +3674,7 @@ static double
 normal_line_height_from_metrics(const ns_style *s, const char *family,
                                 double font_size)
 {
-    ns_css_font_metrics m = { 0 };
+    ns_css_font_metrics m = { .line_px = -1 };
     gboolean italic = s &&
         (keyword_is(s->values[NS_CSS_FONT_STYLE], "italic") ||
          keyword_is(s->values[NS_CSS_FONT_STYLE], "oblique"));
@@ -3723,7 +3723,7 @@ ns_paint_normal_line_height_px(const ns_style *s)
     if (font_size > 0) {
         double line = normal_line_height_from_metrics(
             s, family ? family : "sans-serif", font_size);
-        if (line > 0) return line;
+        if (line >= 0) return line;
     }
     return normal_line_height_fallback(family, font_size);
 }
@@ -4250,7 +4250,7 @@ font_vertical_metrics(NsPangoContext *ctx, const NsPangoFontDescription *fd,
     if (font_has_legacy_mac_ascent(family))
         ascent += floor((ascent + descent) * 0.15 + 0.5);
     double line = ascent + descent + gap;
-    if (!(line > 0)) return;
+    if (line < 0) return;
     out->line_px = line;
     out->ascent_px = ascent;
     out->descent_px = descent;
@@ -4336,6 +4336,7 @@ ns_paint_font_metrics(const char *family, double size_px, int weight,
         .ch_px  = size_px * 0.5,
         .cap_px = size_px * 0.7,
         .ic_px  = size_px,
+        .line_px = -1,
     };
     font_metrics_measure(family, size_px, weight, italic, &m);
 
@@ -5782,7 +5783,7 @@ ns_paint_style_font_metrics(const ns_style *s, ns_css_font_metrics *m)
                       keyword_is(s->values[NS_CSS_FONT_STYLE], "oblique");
     int weight = ns_css_font_weight_number(s->values[NS_CSS_FONT_WEIGHT], 400);
     ns_paint_font_metrics(family, font_size, weight, italic, m);
-    return m->ascent_px + m->descent_px > 0;
+    return m->line_px >= 0;
 }
 
 static gboolean

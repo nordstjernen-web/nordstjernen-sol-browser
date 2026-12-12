@@ -6050,6 +6050,13 @@ build_inline_run_impl(const ns_node *first, const ns_node *last_excl,
         for (gsize k = 0; k <= buf->len; k++)
             if (map[k] >= tail) map[k]--;
     }
+    if (collapsed->len && collapsed->str[collapsed->len - 1] == '\n') {
+        gsize end = collapsed->len;
+        g_string_truncate(collapsed, end - 1);
+        g_string_append(collapsed, "\xe2\x80\xa8");
+        for (gsize k = buf->len + 1; k > 0 && map[k - 1] == end; k--)
+            map[k - 1] += 2;
+    }
 
     for (guint i = 0; i < raw_links->len; i++) {
         ns_link_range *r = &g_array_index(raw_links, ns_link_range, i);
@@ -13216,7 +13223,9 @@ layout_fixed_table_columns(ns_box *box, double cw, guint max_cols,
             if (table_width_from_style(cell->style, cw, &w)) {
                 ns_edges m = {0}, pd = {0}, bd = {0};
                 edges_from_style(cell->style, cw, &m, &pd, &bd);
-                w += m.left + m.right + pd.left + pd.right + bd.left + bd.right;
+                double edges = pd.left + pd.right + bd.left + bd.right;
+                w = (flex_box_is_border_box(cell) ? MAX(w, edges) : w + edges)
+                    + m.left + m.right;
                 apply_fixed_table_width(col_widths, col_fixed, max_cols,
                                         col, span, w);
             }

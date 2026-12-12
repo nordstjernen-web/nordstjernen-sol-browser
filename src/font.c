@@ -147,8 +147,11 @@ static char *
 ns_font_entry_key(const char *family, const char *url,
                   ns_font_descriptors descriptors)
 {
-    return g_strdup_printf("%s\x1f%s\x1f%d\x1f%d", family, url ? url : "",
-                           descriptors.weight, (int)descriptors.slant);
+    char scale[G_ASCII_DTOSTR_BUF_SIZE];
+    g_ascii_dtostr(scale, sizeof(scale), descriptors.size_adjust);
+    return g_strdup_printf("%s\x1f%s\x1f%d\x1f%d\x1f%s", family,
+                           url ? url : "", descriptors.weight,
+                           (int)descriptors.slant, scale);
 }
 
 void
@@ -750,6 +753,11 @@ ns_font_describe_face(FcPattern *pat, const ns_font_entry *face)
         FcPatternAddInteger(pat, FC_SLANT,
                             ns_font_fc_slant(face->descriptors.slant));
     }
+#ifdef NS_USE_WEB_TEXT_LIB
+    if (face->descriptors.size_adjust != 1.0)
+        FcPatternAddDouble(pat, NS_PANGO_FC_SIZE_ADJUST,
+                           face->descriptors.size_adjust);
+#endif
     FcPatternDel(pat, FC_SIZE);
     ns_font_set_order(pat, NS_FONT_FACE_VERSION_BASE + face->declared);
 }

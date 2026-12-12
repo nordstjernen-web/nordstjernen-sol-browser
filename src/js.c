@@ -12923,7 +12923,7 @@ static void ns_js_resolve_when_fonts_loaded(JSContext *ctx, ns_js *js,
 static ns_font_descriptors
 ns_fontface_descriptors(JSContext *ctx, JSValueConst face)
 {
-    ns_font_descriptors d = { 0, NS_FONT_SLANT_AUTO };
+    ns_font_descriptors d = { .size_adjust = 1.0 };
     JSValue weight = JS_GetPropertyStr(ctx, face, "weight");
     const char *w = JS_ToCString(ctx, weight);
     if (w) d.weight = ns_css_font_face_weight(w);
@@ -13079,7 +13079,7 @@ ns_window_fontface_ctor(JSContext *ctx, JSValueConst this_val,
 
     gboolean binary_source = argc >= 2 && !JS_IsString(argv[1]);
     g_autofree char *fam = NULL;
-    ns_font_descriptors desc = { 0, NS_FONT_SLANT_AUTO };
+    ns_font_descriptors desc = { .size_adjust = 1.0 };
     if (binary_source) {
         fam = ns_fontface_family(ctx, f);
         desc = ns_fontface_descriptors(ctx, f);

@@ -209,6 +209,7 @@ typedef void (*NsPangoFcSubstituteFunc) (FcPattern *pattern,
  * Deprecated: 1.56: Use FC_FONT_VARIATIONS
  */
 #define NS_PANGO_FC_FONT_VARIATIONS "fontvariations"
+#define NS_PANGO_FC_SIZE_ADJUST "nsface-size-adjust"
 
 G_DEFINE_AUTOPTR_CLEANUP_FUNC (NsPangoFcFontMap, g_object_unref)
 

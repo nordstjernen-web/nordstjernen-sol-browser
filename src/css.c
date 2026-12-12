@@ -21771,6 +21771,47 @@ font_face_style_descriptor(const char *val)
     return NS_FONT_SLANT_AUTO;
 }
 
+static gboolean
+font_face_size_adjust_math_tokens(GPtrArray *tokens, gboolean *has_percent)
+{
+    for (guint i = 0; i < tokens->len; i++) {
+        const ns_css_component *token = g_ptr_array_index(tokens, i);
+        if (token->type == NS_CSS_COMPONENT_DIMENSION) return FALSE;
+        if (token->type == NS_CSS_COMPONENT_PERCENTAGE) *has_percent = TRUE;
+        if (token->children &&
+            !font_face_size_adjust_math_tokens(token->children, has_percent))
+            return FALSE;
+    }
+    return TRUE;
+}
+
+static void
+font_face_size_adjust_descriptor(const char *val, double *scale)
+{
+    gboolean valid = TRUE;
+    GPtrArray *tokens = ns_css_component_values_parse(val, -1, &valid);
+    if (valid && tokens->len == 1) {
+        const ns_css_component *token = g_ptr_array_index(tokens, 0);
+        if (token->type == NS_CSS_COMPONENT_PERCENTAGE &&
+            isfinite(token->number) && token->number >= 0) {
+            *scale = token->number == 0 ? 0 : token->number / 100.0;
+        } else if (token->type == NS_CSS_COMPONENT_FUNCTION) {
+            gboolean has_percent = FALSE;
+            if (font_face_size_adjust_math_tokens(token->children, &has_percent) &&
+                has_percent) {
+                ns_css_value *v = parse_calc(val);
+                if (v && v->kind == NS_CSS_V_CALC) {
+                    double pct = v->u.calc.fn
+                        ? ns_css_calc_math_fn_px(v, 100.0) : v->u.calc.pct;
+                    *scale = fmax(0, pct) / 100.0;
+                }
+                ns_css_value_free(v);
+            }
+        }
+    }
+    g_ptr_array_free(tokens, TRUE);
+}
+
 int
 ns_css_font_face_weight(const char *val)
 {
@@ -24362,7 +24403,7 @@ parse_rules_until(const char **pp, const char *end,
                     char *family = NULL;
                     char *src_url = NULL;
                     char *unicode_range = NULL;
-                    ns_font_descriptors descriptors = { 0, NS_FONT_SLANT_AUTO };
+                    ns_font_descriptors descriptors = { .size_adjust = 1.0 };
                     const char *decl_p = body_start;
                     while (decl_p < body_end) {
                         char dterm = 0;
@@ -24399,6 +24440,8 @@ parse_rules_until(const char **pp, const char *end,
                             descriptors.weight = font_face_weight_descriptor(val);
                         } else if (g_ascii_strcasecmp(prop, "font-style") == 0) {
                             descriptors.slant = font_face_style_descriptor(val);
+                        } else if (g_ascii_strcasecmp(prop, "size-adjust") == 0) {
+                            font_face_size_adjust_descriptor(val, &descriptors.size_adjust);
                         }
                         g_free(decl);
                         if (!dterm) break;

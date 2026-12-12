@@ -1,0 +1,43 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Font face size adjustment</title>
+<script>
+const font = "AAEAAAAOAIAAAwBgSFZBUgAVkL0AAALoAAAAQE9TLzJGTUOzAAABaAAAAGBTVEFUeHBojAAAAygAAAAcY21hcAAMAJQAAAHQAAAANGZ2YXJ88WmSAAADRAAAACRnbHlmEmI22AAAAgwAAAAYZ3ZhcljJvEwAAANoAAAAQGhlYWQvGQEEAAAA7AAAADZoaGVhBcoBawAAASQAAAAkaG10eAOsAAAAAAHIAAAACGxvY2EADAAAAAACBAAAAAZtYXhwAAQABgAAAUgAAAAgbmFtZSNWne8AAAIkAAAAmXBvc3QAKAAAAAACwAAAACYAAQAAAAEAADXI0VJfDzz1AAMD6AAAAADnQ160AAAAAOdDXrQAAAAAAXwCvAAAAAMAAgAAAAAAAAABAAADIP84ASwB9AAAADwBfAABAAAAAAAAAAAAAAAAAAAAAgABAAAAAgAEAAEAAAAAAAIAAAAAAAAAAAAAAAAAAAAAAAMB1gGQAAUAB" +
+  "A".repeat(48) + "QAAAAAAAAAAAAAAAD8/Pz8AAABBAEEDIP84ASwDIADIAAAAAAAAAAAAAAAAAAAAIAAAAfQAAAG4AAAAAAACAAAAAwAAABQAAwABAAAAFAAEACAAAAAEAAQAAQAAAEH//wAAAEH////AAAEAAAAAAAAAAAAMAAAAAQAAAAABfAK8AAMAADEhESEBfP6EArwAAAAGAE4AAQAAAAAAAQAMAAAAAQAAAAAAAgAHAAwAAQAAAAABAAAGABMAAwABBAkAAQAYABkAAwABBAkAAgAOADEAAwABBAkBAAAMAD9XZWlnaHQgUHJvYmVSZWd1bGFyV2VpZ2h0AFcAZQBpAGcAaAB0ACAAUAByAG8AYgBlAFIAZQBnAHUAbABhAHIAVwBlAGkAZwBoAHQAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAAAJAAAAAEAAAAAABQAAAAAAAAAAAAAAAAAAQAAAAwAAQAAABwAAQACwADAAAAAAABAAEAAAAIAAQACAAEAAAAAAAGQiAABAAEACAABAAAAFAAAAAAAAAACd2dodAEAAAAAAQAAABAAAgABABQAAAAId2dodABkAAABkAAAA4QAAAAAAQAAAQAAAAEAAAAAABoAAgAAAAAAGgAAAAAAE4ACABAACYAAwAAADKAAQAAAgAGIiIEAiIGHAwIAAgOAQQGQAZCC";
+const style = document.createElement("style");
+style.textContent = ["", "size-adjust:50.0%; size-adjust:-1%;", "size-adjust:0%;", "size-adjust:calc(25% * 2);"].map((descriptor, i) => `@font-face {
+  font-family: Probe${i};
+  src: url(data:font/ttf;base64,${font});
+  ${descriptor}
+}`).join("\n");
+document.head.appendChild(style);
+</script>
+<style>
+  section { margin-bottom: 8px; }
+  .sample { display: inline-block; font: 64px Probe0; color: #2448ac; background: #edf1ff; }
+  .adjusted { font-family: Probe1; }
+  .reference { font-size: 32px; }
+  .zero { font-family: Probe2; }
+  .calculated { font-family: Probe3; }
+  .marker { display: inline-block; width: 32px; height: 0; border-top: 2px solid #ed4132; }
+</style>
+<section><span class="sample">AAA<span class="marker"></span></span></section>
+<section><span class="sample adjusted">AAA<span class="marker"></span></span></section>
+<section><span class="sample reference">AAA<span class="marker"></span></span></section>
+<section><span class="sample zero">AAA<span class="marker"></span></span></section>
+<section><span class="sample calculated">AAA<span class="marker"></span></span></section>
+<script>
+function check() {
+  const values = [...document.querySelectorAll(".sample")].map(e => {
+    const r = e.getBoundingClientRect();
+    const marker = e.firstElementChild.getBoundingClientRect();
+    return [r.width, r.height, marker.bottom - r.top, getComputedStyle(e).fontSize];
+  });
+  const [control, adjusted, reference, zero, calculated] = values;
+  return adjusted[3] === "64px" && calculated[3] === "64px" && reference[3] === "32px" &&
+    zero[0] === 32 && zero[1] === 2 && zero[3] === "64px" &&
+    control[0] > adjusted[0] && control[1] > adjusted[1] &&
+    [adjusted, calculated].every(row => row.slice(0, 3).every((n, i) => Math.abs(n - reference[i]) < 1))
+    ? "PASS" : JSON.stringify(values);
+}
+</script>
