@@ -1,0 +1,41 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Geometry of closed disclosure content</title>
+<style>
+  body { margin: 8px; }
+  details { width: 120px; font: 16px sans-serif; }
+  summary { height: 20px; }
+  #content { height: 40px; margin: 12px 0; background: red; }
+  #positioned { position: fixed; inset: 2px auto auto 7px; width: 10px; height: 500px; background: red; }
+  #next { width: 120px; height: 24px; background: red; }
+  #next[data-pass] { background: green; }
+</style>
+<details id="disclosure">
+  <summary>Summary</summary>
+  <div id="content">Measured content</div>
+  <div id="positioned"></div>
+</details>
+<div id="next"></div>
+<script>
+  const disclosure = document.getElementById("disclosure");
+  const content = document.getElementById("content");
+  const positioned = document.getElementById("positioned");
+  const next = document.getElementById("next");
+  function snapshot() {
+    const r = content.getBoundingClientRect();
+    const p = positioned.getBoundingClientRect();
+    return [r.x, r.y, r.width, r.height, p.x, p.y,
+            next.getBoundingClientRect().y, content.checkVisibility(),
+            document.documentElement.scrollHeight];
+  }
+  const closed = snapshot();
+  disclosure.open = true;
+  const open = snapshot();
+  disclosure.open = false;
+  const reclosed = snapshot();
+  if (String(closed.slice(0, 8)) === "8,40,120,40,15,30,28,false" &&
+      String(open.slice(0, 8)) === "8,40,120,40,7,2,92,true" &&
+      String(closed) === String(reclosed) &&
+      closed[8] === document.documentElement.clientHeight)
+    next.setAttribute("data-pass", "");
+</script>

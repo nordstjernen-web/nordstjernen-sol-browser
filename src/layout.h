@@ -315,6 +315,8 @@ int ns_layout_date_picker_hit(const struct ns_box *root, double x, double y,
                               const ns_node *input);
 char *ns_vertical_stack_text(const char *text);
 
+gboolean ns_box_skips_contents(const ns_box *b);
+void ns_layout_set_concealed_content(gboolean build);
 void ns_layout_collect_images(const ns_box *root, GPtrArray *out_boxes);
 void ns_layout_collect_videos(const ns_box *root, GPtrArray *out_boxes);
 

@@ -378,6 +378,7 @@ struct ns_js {
     guint         raf_tick_source;
     gboolean      raf_host_driven;
     gboolean      page_hidden;
+    gboolean      concealed_geometry;
     JSValue       iframe_doc;
     int           iframe_doc_set;
     ns_csp *csp;

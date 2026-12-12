@@ -297,6 +297,7 @@ browser_relayout(ns_browser *b)
     if (b->styles) { g_hash_table_destroy(b->styles); b->styles = NULL; }
     browser_prune_cached_nodes(b);
     ns_layout_set_open_select(b->open_select);
+    ns_layout_set_concealed_content(ns_js_wants_concealed_geometry(b->js));
     {
         const ns_node *fn = b->js ? ns_js_focused_node(b->js) : NULL;
         gboolean dl_open = !b->datalist_suppressed && fn &&
