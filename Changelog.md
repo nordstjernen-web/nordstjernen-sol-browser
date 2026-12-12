@@ -3,6 +3,7 @@ Changelog:
 
 1.0.57-dev:
 ======
+* Preserve fixed-position stacking when root overflow applies to the viewport.
 * Visit only inherited properties when filling in missing values during the CSS cascade.
 * Skip relational-selector ancestor and sibling scans for unrelated DOM mutations.
 * GTK shell: a page view holds its own references to its scroll

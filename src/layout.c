@@ -10163,10 +10163,16 @@ ns_box_overflow_is_viewports(const ns_box *b)
                  box_overflow_goes_to_viewport(b));
 }
 
+static gboolean
+box_has_local_overflow_clip(const ns_box *b)
+{
+    return box_clips_children(b) && !ns_box_overflow_is_viewports(b);
+}
+
 gboolean
 ns_box_clips_out_point(const ns_box *b, double x, double y)
 {
-    return box_clips_children(b) && !box_padding_contains(b, x, y);
+    return box_has_local_overflow_clip(b) && !box_padding_contains(b, x, y);
 }
 
 static gboolean
@@ -10739,8 +10745,7 @@ ns_form_hit_walk(const ns_box *box, double x, double y,
             box, x - box->x, y - box->y, child_inherited);
         if (m) return m;
     }
-    if (!g_form_hit_dropdown_only && box_clips_children(box) &&
-        !box_padding_contains(box, x, y))
+    if (!g_form_hit_dropdown_only && ns_box_clips_out_point(box, x, y))
         return NULL;
     if (ns_paint_3d_registered(box)) return self_hit;
     double cx = x + box->scroll_x;
@@ -21949,7 +21954,8 @@ box_can_host_fixed(const ns_box *anc)
 {
     for (const ns_box *b = anc; b && b->parent; b = b->parent) {
         if (box_has_transform_style(b)) return FALSE;
-        if (box_clips_children(b) && !box_covers_viewport(b)) return FALSE;
+        if (box_has_local_overflow_clip(b) && !box_covers_viewport(b))
+            return FALSE;
     }
     return TRUE;
 }
@@ -23545,7 +23551,7 @@ ns_box_hit_scrollable(ns_box *root, double x, double y)
     if (root->paint_bottom > root->paint_top &&
         (y < root->paint_top - 1.0 || y > root->paint_bottom + 1.0))
         return NULL;
-    gboolean clipped = box_clips_children(root);
+    gboolean clipped = box_has_local_overflow_clip(root);
     if (clipped && !box_padding_contains(root, x, y))
         return NULL;
     double cx = x + root->scroll_x;
@@ -23775,7 +23781,7 @@ ns_box_hit_scrollbar(ns_box *root, double x, double y, double *lx, double *ly)
     if (root->paint_bottom > root->paint_top &&
         (y < root->paint_top - 1.0 || y > root->paint_bottom + 1.0))
         return NULL;
-    gboolean clipped = box_clips_children(root);
+    gboolean clipped = box_has_local_overflow_clip(root);
     if (clipped && !box_padding_contains(root, x, y))
         return NULL;
     double cx = x + root->scroll_x;
@@ -24452,7 +24458,7 @@ box_hit_test_tree(const ns_box *root, double x, double y)
     }
     x = lx;
     y = ly;
-    gboolean clipped = box_clips_children(root);
+    gboolean clipped = box_has_local_overflow_clip(root);
     if (hit_contents_unreachable(root, clipped, x, y))
         return hit_self_test(root, x, y);
     if (ns_paint_3d_registered(root)) return hit_3d_root(root, x, y);
@@ -24814,7 +24820,7 @@ ns_box_hit_link_range(const ns_box *root, double x, double y)
             return NULL;
         }
     }
-    if (box_clips_children(root) && !box_padding_contains(root, x, y))
+    if (ns_box_clips_out_point(root, x, y))
         return NULL;
     double cx = x + root->scroll_x;
     double cy = y + root->scroll_y;
@@ -24897,7 +24903,7 @@ ns_box_hit_inline_dom(const ns_box *root, double x, double y)
             return NULL;
         }
     }
-    if (box_clips_children(root) && !box_padding_contains(root, x, y))
+    if (ns_box_clips_out_point(root, x, y))
         return NULL;
     if (ns_paint_3d_registered(root)) return NULL;
     double cx = x + root->scroll_x;
