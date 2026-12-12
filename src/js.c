@@ -69577,7 +69577,9 @@ ns_document_createEvent(JSContext *ctx, JSValueConst this_val,
         { "storageevent",           "StorageEvent" },
         { "svgevents",              "Event" },
         { "textevent",              "TextEvent" },
+#if defined(__ANDROID__)
         { "touchevent",             "TouchEvent" },
+#endif
         { "uievent",                "UIEvent" },
         { "uievents",               "UIEvent" },
     };
