@@ -7,6 +7,9 @@ Changelog:
   cannot affect the resolved track sizes.
 * Layout: block children in CSS columns keep their collapsed sibling
   margins within each column instead of being packed edge to edge.
+* Web compatibility: remove the obsolete `navigator.taintEnabled` and
+  `-moz-appearance` aliases. Standard and WebKit-prefixed `appearance`
+  remain supported.
 * GTK shell: a page view holds its own references to its scroll
   adjustments and scrollbars, so a render result that arrives while the
   view is being torn down no longer touches freed objects and prints

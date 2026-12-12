@@ -16620,8 +16620,7 @@ prop_id(const char *name)
         return NS_CSS_BORDER_BOTTOM_RIGHT_RADIUS;
     if (g_ascii_strcasecmp(name, "-webkit-border-bottom-left-radius") == 0)
         return NS_CSS_BORDER_BOTTOM_LEFT_RADIUS;
-    if (g_ascii_strcasecmp(name, "-webkit-appearance") == 0 ||
-        g_ascii_strcasecmp(name, "-moz-appearance") == 0)
+    if (g_ascii_strcasecmp(name, "-webkit-appearance") == 0)
         return NS_CSS_APPEARANCE;
     const char *phys = alias_logical(name);
     if (phys) {
@@ -28709,6 +28708,7 @@ char *
 ns_inline_style_get(const char *style, const char *prop)
 {
     if (!style || !prop) return NULL;
+    if (g_ascii_strcasecmp(prop, "-moz-appearance") == 0) return NULL;
     if (prop[0] == '-' && prop[1] == '-' && strlen(style) > 256) {
         inline_custom_winner *w =
             g_hash_table_lookup(inline_custom_index_for(style), prop);
