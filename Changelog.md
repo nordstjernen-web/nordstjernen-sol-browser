@@ -3,6 +3,8 @@ Changelog:
 
 1.0.57-dev:
 ======
+* Fonts: apply `@font-face` `size-adjust` to the selected face's glyphs
+  and metrics without changing the element's computed font size.
 * Layout: out-of-flow placeholders no longer shrink lines with text.
 * GTK on macOS: use Cairo when the main display has only software OpenGL.
 * Layout: the content of a closed `<details>` has geometry once a script
