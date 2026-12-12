@@ -2338,6 +2338,18 @@ cell_hides_empty(const ns_box *b)
     return TRUE;
 }
 
+static gboolean
+box_has_collapsed_table_border(const ns_box *b)
+{
+    if (b->kind == NS_BOX_TABLE_CELL || b->kind == NS_BOX_TABLE_ROW) {
+        do {
+            b = b->parent;
+        } while (b && b->kind != NS_BOX_TABLE);
+    }
+    return b && b->kind == NS_BOX_TABLE && b->style &&
+        ns_css_keyword_is(b->style->values[NS_CSS_BORDER_COLLAPSE], "collapse");
+}
+
 static void
 paint_block_gauge(cairo_t *cr, const ns_box *b, double x, double y, double w,
                   double h, corner_radii radii)
@@ -2551,6 +2563,8 @@ paint_block(cairo_t *cr, const ns_box *b)
     if (s) {
         double uniform_bw = 0;
         rgba uniform_color = {0};
+        corner_radii border_radii = box_has_collapsed_table_border(b)
+            ? (corner_radii){0} : radii;
         gboolean drew_uniform = paint_border_image(cr, b, s, border_x, border_y,
                                                    border_w, border_h);
         if (!drew_uniform && box_paints_native_text_field(b)) {
@@ -2564,7 +2578,7 @@ paint_block(cairo_t *cr, const ns_box *b)
             cairo_stroke(cr);
             drew_uniform = TRUE;
         }
-        if (!drew_uniform && !corner_radii_zero(radii) &&
+        if (!drew_uniform && !corner_radii_zero(border_radii) &&
             style_uniform_solid_border(s, &uniform_bw, &uniform_color)) {
             set_source_rgba(cr, uniform_color);
             cairo_set_line_width(cr, uniform_bw);
@@ -2573,13 +2587,14 @@ paint_block(cairo_t *cr, const ns_box *b)
                               border_y + uniform_bw / 2.0,
                               border_w - uniform_bw,
                               border_h - uniform_bw,
-                              radii);
+                              border_radii);
             cairo_stroke(cr);
             drew_uniform = TRUE;
         }
-        if (!drew_uniform && !corner_radii_zero(radii))
+        if (!drew_uniform && !corner_radii_zero(border_radii))
             drew_uniform = paint_rounded_mixed_border(cr, b, s, border_x, border_y,
-                                                      border_w, border_h, radii);
+                                                      border_w, border_h,
+                                                      border_radii);
         const struct {
             double w;
             const ns_css_value *col;

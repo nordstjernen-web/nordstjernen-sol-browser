@@ -18,6 +18,7 @@ Changelog:
   of nodes after parser-blocking scripts.
 * Text layout: only shape font metric sample text when approximate
   character or digit widths are needed.
+* Paint square border joins on tables with collapsed borders.
 * GTK shell: a page view holds its own references to its scroll
   adjustments and scrollbars, so a render result that arrives while the
   view is being torn down no longer touches freed objects and prints
