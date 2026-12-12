@@ -12,7 +12,7 @@ struct ns_texture {
     int            width;
     int            height;
     gsize          stride;
-    guchar        *bgra;
+    GBytes        *bytes;
     void          *user_data;
     GDestroyNotify user_data_destroy;
 };
@@ -35,8 +35,7 @@ ns_texture_new(int width, int height, ns_texture_format format,
     t->width = width;
     t->height = height;
     t->stride = stride;
-    t->bgra = g_malloc(needed);
-    memcpy(t->bgra, src, needed);
+    t->bytes = g_bytes_ref(bytes);
     return t;
 }
 
@@ -53,7 +52,7 @@ ns_texture_unref(ns_texture *texture)
     if (texture && g_atomic_int_dec_and_test(&texture->ref_count)) {
         if (texture->user_data_destroy && texture->user_data)
             texture->user_data_destroy(texture->user_data);
-        g_free(texture->bgra);
+        g_bytes_unref(texture->bytes);
         g_free(texture);
     }
 }
@@ -79,6 +78,13 @@ ns_texture_get_height(ns_texture *texture)
     return texture ? texture->height : 0;
 }
 
+GBytes *
+ns_texture_ref_bytes(ns_texture *texture, gsize *stride)
+{
+    *stride = texture->stride;
+    return g_bytes_ref(texture->bytes);
+}
+
 void
 ns_texture_download(ns_texture *texture, guchar *dst, gsize dst_stride)
 {
@@ -86,9 +92,10 @@ ns_texture_download(ns_texture *texture, guchar *dst, gsize dst_stride)
     gsize row = (gsize)texture->width * 4;
     if (row > dst_stride) row = dst_stride;
     if (row > texture->stride) row = texture->stride;
+    const guchar *bgra = g_bytes_get_data(texture->bytes, NULL);
     for (int y = 0; y < texture->height; y++)
         memcpy(dst + (gsize)y * dst_stride,
-               texture->bgra + (gsize)y * texture->stride, row);
+               bgra + (gsize)y * texture->stride, row);
 }
 
 void *
