@@ -47,6 +47,7 @@ typedef struct ns_webgl {
     JSValue        js_obj;
     JSValue        canvas_obj;
     JSValue        extensions;
+    gboolean       debug_renderer_info;
     gboolean       lost;
     const ns_node *canvas;
     int            version;
@@ -1652,13 +1653,17 @@ wgl_getParameter(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *
     }
     case GL_VENDOR:
         return JS_NewString(ctx, "WebKit");
-    case NS_UNMASKED_VENDOR_WEBGL:
-        return JS_NewString(ctx, "Google Inc. (Intel)");
     case GL_RENDERER:
         return JS_NewString(ctx, "WebKit WebGL");
-    case NS_UNMASKED_RENDERER_WEBGL:
-        return JS_NewString(ctx,
-            "ANGLE (Intel, Mesa Intel(R) UHD Graphics (CML GT2), OpenGL 4.6)");
+    case NS_UNMASKED_VENDOR_WEBGL:
+    case NS_UNMASKED_RENDERER_WEBGL: {
+        if (g->lost) return JS_NULL;
+        if (!g->debug_renderer_info) return wgl_invalid_enum(g);
+        if (!ns_gl_context_make_current(g->gl)) return JS_NULL;
+        const GLubyte *value = glGetString(pname == NS_UNMASKED_VENDOR_WEBGL
+                                          ? GL_VENDOR : GL_RENDERER);
+        return value ? JS_NewString(ctx, (const char *)value) : JS_NULL;
+    }
     case GL_VERSION:
         return JS_NewString(ctx, g->version >= 2
             ? "WebGL 2.0 (OpenGL ES 3.0 Chromium)"
@@ -2317,6 +2322,7 @@ wgl_getExtension(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *
             e = &wgl_extensions[i];
     JS_FreeCString(ctx, name);
     if (!e) return JS_NULL;
+    if (e->consts == wgl_c_debug_info) g->debug_renderer_info = TRUE;
     if (!JS_IsObject(g->extensions)) g->extensions = JS_NewObject(ctx);
     JSValue ext = JS_GetPropertyStr(ctx, g->extensions, e->name);
     if (JS_IsObject(ext)) return ext;
