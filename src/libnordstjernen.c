@@ -881,7 +881,8 @@ static gboolean
 browser_settle_quiet(ns_browser *b, gint64 deadline_us)
 {
     if (b->dirty) return FALSE;
-    if (b->js && ns_js_has_work_before(b->js, deadline_us)) return FALSE;
+    if (b->js && (ns_js_has_pending_animation_frame(b->js) ||
+                  ns_js_has_work_before(b->js, deadline_us))) return FALSE;
     if (b->images && ns_image_cache_has_pending(b->images)) return FALSE;
     if (b->videos && ns_video_cache_has_pending(b->videos)) return FALSE;
     if (ns_svg_external_pending() > 0) return FALSE;
