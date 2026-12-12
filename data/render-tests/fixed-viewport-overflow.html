@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Fixed stacking with viewport overflow</title>
+<style>
+body { margin: 0; height: 120px; overflow-x: hidden; font: 16px sans-serif; }
+#scope { position: relative; z-index: 3; }
+#fixed, #rival { width: 140px; height: 80px; top: 35px; box-sizing: border-box; padding: 10px; color: white; }
+#fixed { position: fixed; left: 25px; background: #168348; }
+#rival { position: absolute; z-index: 2; left: 100px; background: #b32b2b; }
+#outside { position: fixed; left: 25px; top: 130px; width: 140px; height: 30px; background: #168348; color: white; }
+p { margin: 10px 0 0 25px; }
+</style>
+<p>Green should overlap red</p>
+<div id="scope"><div id="fixed">Fixed</div><div id="outside">Outside body</div></div>
+<div id="rival">Sibling</div>
+<pre id="result" hidden></pre>
+<script>
+const fixed = document.getElementById('fixed');
+const r = fixed.getBoundingClientRect();
+const hit = document.elementFromPoint(125, 75);
+const outside = document.elementFromPoint(50, 140);
+document.getElementById('result').textContent =
+    r.x === 25 && r.y === 35 && hit === fixed && outside?.id === 'outside'
+        ? 'PASS' : `FAIL: ${r.x},${r.y},${hit?.id},${outside?.id}`;
+</script>
