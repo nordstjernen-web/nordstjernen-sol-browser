@@ -3,6 +3,7 @@ Changelog:
 
 1.0.57-dev:
 ======
+* In quirks mode, size image-only lines without a text strut.
 * Preserve fixed-position stacking when root overflow applies to the viewport.
 * Visit only inherited properties when filling in missing values during the CSS cascade.
 * Skip relational-selector ancestor and sibling scans for unrelated DOM mutations.

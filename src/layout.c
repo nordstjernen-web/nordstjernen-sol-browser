@@ -9513,9 +9513,13 @@ inline_layout(ns_box *box, double content_width, const ns_style *parent_style)
     ns_paint_start_align_overflow(layout);
     gboolean want_line_heights =
         g_object_get_data(G_OBJECT(layout), NS_CSS_LINE_HEIGHT_KEY) != NULL;
+    const ns_box *sole_atomic = box->inline_atomics && box->inline_atomics->len == 1
+        ? g_array_index(box->inline_atomics, ns_inline_atomic, 0).box : NULL;
+    gboolean image_only_quirks_line = sole_atomic && sole_atomic->kind == NS_BOX_IMAGE &&
+        strcmp(box->text, "\xef\xbf\xbc") == 0 && inline_box_in_quirks_document(box);
     ns_text_measure measured;
     const int *measured_line_heights =
-        text_measure_lines(layout, &measured, want_line_heights);
+        text_measure_lines(layout, &measured, want_line_heights || image_only_quirks_line);
     NsPangoRectangle measured_px = measured.logical;
     ns_pango_extents_to_pixels(&measured_px, NULL);
     int measured_h = measured_px.height;
@@ -9528,7 +9532,8 @@ inline_layout(ns_box *box, double content_width, const ns_style *parent_style)
     double lh_control = inline_control_line_height(box, lh_default);
     double *line_heights = g_new(double, line_count);
     for (int i = 0; i < line_count; i++) line_heights[i] = lh_control;
-    if (measured_line_heights && lh_control <= lh_default + 0.01) {
+    if (measured_line_heights &&
+        (image_only_quirks_line || lh_control <= lh_default + 0.01)) {
         for (int j = 0; j < line_count; j++)
             line_heights[j] = (double)measured_line_heights[j] / NS_PANGO_SCALE;
     }
