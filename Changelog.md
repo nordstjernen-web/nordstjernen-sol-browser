@@ -3,6 +3,7 @@ Changelog:
 
 1.0.57-dev:
 ======
+* Layout: out-of-flow placeholders no longer shrink lines with text.
 * Layout: the content of a closed `<details>` has geometry once a script
   asks for it (`getBoundingClientRect`, `offsetTop` and the like), as a
   `content-visibility: hidden` slot. Until a page asks, closed disclosures

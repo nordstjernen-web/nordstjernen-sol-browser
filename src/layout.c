@@ -8395,6 +8395,7 @@ typedef enum inline_line_edge {
     INLINE_EDGE_NONE,
     INLINE_EDGE_TOP,
     INLINE_EDGE_BOTTOM,
+    INLINE_EDGE_OUT_OF_FLOW,
 } inline_line_edge;
 
 static inline_line_edge
@@ -8998,9 +8999,9 @@ inline_atomic_line_edge(const ns_box *box, gsize offset,
         const ns_inline_atomic *a =
             &g_array_index(box->inline_atomics, ns_inline_atomic, i);
         if (a->byte_off != offset) continue;
-        if (!a->box || (g_abs_ph_set && g_hash_table_contains(g_abs_ph_set, a->box)))
-            return FALSE;
-        *edge = inline_atomic_edge_of(a->box);
+        if (!a->box) return FALSE;
+        *edge = g_abs_ph_set && g_hash_table_contains(g_abs_ph_set, a->box)
+            ? INLINE_EDGE_OUT_OF_FLOW : inline_atomic_edge_of(a->box);
         return TRUE;
     }
     return TRUE;
@@ -9058,6 +9059,7 @@ inline_line_css_extent(const ns_box *box, NsPangoLayoutLine *line,
                 g_array_free(edge_items, TRUE);
                 return FALSE;
             }
+            if (edge == INLINE_EDGE_OUT_OF_FLOW) continue;
             double y = (double)shape->logical_rect.y / NS_PANGO_SCALE;
             double h = (double)shape->logical_rect.height / NS_PANGO_SCALE;
             if (edge != INLINE_EDGE_NONE) {
