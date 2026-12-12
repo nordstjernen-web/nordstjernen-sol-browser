@@ -3,6 +3,7 @@ Changelog:
 
 1.0.57-dev:
 ======
+* GTK on macOS: use Cairo when the main display has only software OpenGL.
 * Layout: the content of a closed `<details>` has geometry once a script
   asks for it (`getBoundingClientRect`, `offsetTop` and the like), as a
   `content-visibility: hidden` slot. Until a page asks, closed disclosures
