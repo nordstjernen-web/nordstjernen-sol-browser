@@ -36256,6 +36256,18 @@ incr_defer_loose_has_subjects(ns_node *changed)
     g_hash_table_add(g_has_subject_docs, doc);
 }
 
+static gboolean
+incr_has_relevant_anchors(void)
+{
+    if (!g_has_anchors || g_has_anchors->len == 0) return FALSE;
+    if (!g_has_mut.active || g_has_mut.all) return TRUE;
+    for (guint i = 0; i < g_has_anchors->len; i++) {
+        const incr_has_anchor *anchor = g_ptr_array_index(g_has_anchors, i);
+        if (incr_has_args_relevant(anchor->args)) return TRUE;
+    }
+    return FALSE;
+}
+
 static void
 incr_mark_has_subjects(ns_node *changed)
 {
@@ -36271,7 +36283,7 @@ incr_mark_has_subjects(ns_node *changed)
                 g_hash_table_add(g_incr_self_dirty, a);
     }
     incr_defer_loose_has_subjects(changed);
-    if (!g_has_anchors || g_has_anchors->len == 0)
+    if (!incr_has_relevant_anchors())
         return;
     for (ns_node *a = changed; a; a = a->parent) {
         if (a->kind == NS_NODE_ELEMENT) incr_has_invalidate_anchors(a);

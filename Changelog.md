@@ -20,6 +20,7 @@ Changelog:
   character or digit widths are needed.
 * Paint square border joins on tables with collapsed borders.
 * Reuse decoded pixels when painting unfiltered images and video frames.
+* Skip relational-selector ancestor and sibling scans for unrelated DOM mutations.
 * GTK shell: a page view holds its own references to its scroll
   adjustments and scrollbars, so a render result that arrives while the
   view is being torn down no longer touches freed objects and prints

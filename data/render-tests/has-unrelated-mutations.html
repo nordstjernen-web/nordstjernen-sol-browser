@@ -1,0 +1,36 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Relational selectors after unrelated and matching edits</title>
+<style>
+  .card, .marker { color: red; }
+  .card:has(.flag) { color: green; }
+  .anchor:has(+ .neighbor) ~ .marker { color: green; }
+</style>
+<div class="card">descendant</div>
+<div class="anchor"></div>
+<div class="marker">sibling</div>
+<pre id="result"></pre>
+<script>
+  const card = document.querySelector('.card');
+  const anchor = document.querySelector('.anchor');
+  const marker = document.querySelector('.marker');
+  const color = node => getComputedStyle(node).color;
+  const historyColors = [color(card), color(marker)];
+  const inserted = document.createElement('span');
+  inserted.className = 'unrelated';
+  card.append(inserted);
+  historyColors.push(color(card));
+  inserted.className = 'flag';
+  historyColors.push(color(card));
+  inserted.remove();
+  historyColors.push(color(card));
+  const neighbor = document.createElement('div');
+  neighbor.className = 'neighbor';
+  anchor.after(neighbor);
+  historyColors.push(color(marker));
+  neighbor.remove();
+  historyColors.push(color(marker));
+  const red = 'rgb(255, 0, 0)', green = 'rgb(0, 128, 0)';
+  result.textContent = historyColors.join('|') ===
+    [red, red, red, green, red, green, red].join('|') ? 'PASS' : historyColors.join('|');
+</script>
