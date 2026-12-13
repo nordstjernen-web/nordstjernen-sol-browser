@@ -63,6 +63,13 @@ Changelog:
   with `toDataURL()` and drawn back from an `Image` now reads back the
   same pixels through `getImageData()`; before, antialiased edges came
   back one level darker. Frames of animated images are unchanged.
+* Performance: `first-paint` and `first-contentful-paint` entries carry
+  the time the renderer presented the document's first frame that paints
+  more than the default background and its first frame with text, an
+  image, an SVG, a canvas or a video; the content of iframes does not
+  count for the parent. They are delivered to `PerformanceObserver`s for
+  `paint`, including buffered ones. They were fixed at 60 and 65 ms and
+  never reached observers.
 * Layout: a preserved newline at the end of an inline run no longer adds
   an extra empty line to code blocks and other preformatted text.
 * Fonts: apply `@font-face` `size-adjust` to the selected face's glyphs

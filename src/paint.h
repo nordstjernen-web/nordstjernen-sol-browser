@@ -84,6 +84,7 @@ void ns_paint_vp_layer(cairo_t *cr, const ns_box *root,
                        const struct ns_selection *sel);
 gboolean ns_paint_canvas_color(const ns_box *root, double rgba_out[4]);
 void ns_paint_set_js(ns_js *js);
+void ns_paint_take_marks(gboolean *painted, gboolean *contentful);
 void ns_paint_set_anim(struct ns_anim *anim);
 void ns_paint_set_svg_image_clock(gint64 now_us);
 gboolean ns_paint_svg_images_animating(gint64 now_us);

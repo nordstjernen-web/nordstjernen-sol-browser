@@ -262,6 +262,9 @@ static void browser_ensure_images(ns_browser *browser);
 static void browser_schedule_media_events(ns_browser *b);
 static void browser_relayout_scroll_pass(ns_browser *b);
 static void browser_relayout_size_pass(ns_browser *b);
+static void browser_paint_begin(ns_browser *browser);
+static void browser_paint_end(void);
+static void browser_paint_presented(ns_browser *browser);
 
 static void
 browser_relayout(ns_browser *b)
@@ -2998,19 +3001,15 @@ ns_browser_render_rgba(ns_browser *browser, int scroll_x, int scroll_y,
     cairo_scale(cr, scale, scale);
     cairo_translate(cr, -(double)scroll_x, -(double)scroll_y);
 
-
-    ns_paint_set_js(browser->js);
-    ns_paint_set_anim(browser->anim);
-    ns_paint_set_search(browser->search_case, browser->search_active);
+    browser_paint_begin(browser);
     const char *highlight = browser->search_query;
     if (ns_selection_has_range(&browser->selection))
         ns_paint_with_selection(cr, browser->layout, highlight,
                                 &browser->selection);
     else
         ns_paint(cr, browser->layout, highlight);
-    ns_paint_set_search(FALSE, NULL);
-    ns_paint_set_anim(NULL);
-    ns_paint_set_js(NULL);
+    browser_paint_end();
+    browser_paint_presented(browser);
 
     cairo_destroy(cr);
     cairo_surface_flush(surf);
@@ -3126,6 +3125,7 @@ browser_paint_context_done(cairo_t *cr)
 static void
 browser_paint_begin(ns_browser *browser)
 {
+    ns_paint_take_marks(NULL, NULL);
     ns_paint_set_js(browser->js);
     ns_paint_set_anim(browser->anim);
     ns_paint_set_search(browser->search_case, browser->search_active);
@@ -3139,6 +3139,14 @@ browser_paint_end(void)
     ns_paint_set_search(FALSE, NULL);
     ns_paint_set_anim(NULL);
     ns_paint_set_js(NULL);
+}
+
+static void
+browser_paint_presented(ns_browser *browser)
+{
+    gboolean painted, contentful;
+    ns_paint_take_marks(&painted, &contentful);
+    ns_js_note_paint(browser->js, painted, contentful);
 }
 
 static const ns_selection *
@@ -3190,6 +3198,7 @@ ns_browser_render_argb32(ns_browser *browser, int scroll_x, int scroll_y,
                    (double)(g_get_monotonic_time() - paint_t0) / 1000.0,
                    width, height);
     browser_paint_end();
+    browser_paint_presented(browser);
 
     cairo_surface_t *surf = cairo_surface_reference(cairo_get_target(cr));
     browser_paint_context_done(cr);
@@ -3300,6 +3309,7 @@ ns_browser_render_doc_tile(ns_browser *browser,
                                       browser_paint_selection(browser), plan);
     ns_paint_set_video_layer(0, 0);
     browser_paint_end();
+    browser_paint_presented(browser);
     for (int i = 0; i < n_upper; i++)
         if (p.upper[i]) browser_paint_context_done(p.upper[i]);
     g_free(p.upper);
@@ -3428,6 +3438,7 @@ ns_browser_render_vp_layer(ns_browser *browser,
     ns_paint_vp_layer(cr, browser->layout, cap, scroll_x, scroll_y,
                       browser->search_query, browser_paint_selection(browser));
     browser_paint_end();
+    browser_paint_presented(browser);
     browser_paint_context_done(cr);
     return 0;
 }
