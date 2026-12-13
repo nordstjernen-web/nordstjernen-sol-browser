@@ -64,9 +64,9 @@ deletes it again. See [pip/README.md](pip/README.md).
 **Standards.** Behaviour is measured against the spec text, section by
 section, not against another browser. The walk-through of the in-scope WHATWG
 HTML standard (§1–§16) in [docs/HTML-compatibility.md](docs/HTML-compatibility.md)
-records **143 spec rows fully implemented, 29 partial, 0 absent** (November 2026),
+records **145 spec rows fully implemented, 31 partial, 0 absent** (December 2026),
 besides a handful of non-goals by design: `embed`/`object` plugins,
-`frame`/`frameset`, `applet`/`marquee`, telemetry, and AI-style web APIs.
+`frame`/`frameset`, `applet`, telemetry, and AI-style web APIs.
 The shared test suites, run locally:
 
 | Suite | Passing |
