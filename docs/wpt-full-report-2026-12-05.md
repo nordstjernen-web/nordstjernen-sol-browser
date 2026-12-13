@@ -1,7 +1,7 @@
 # Full WPT run — 2026-12-05
 
 The fourth full run, six days after
-[the third](wpt-full-report-2026-11-29.md). The test set and driver are
+the third (2026-11-29; its report is in the git history). The test set and driver are
 unchanged: every testharness.js URL in the WPT `MANIFEST.json` (40,472 URLs,
 all variants), run through the headless `--wpt-batch` driver with
 `scripts/wpt-full.py`.
