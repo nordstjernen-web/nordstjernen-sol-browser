@@ -23261,12 +23261,6 @@ ns_target_make_event(JSContext *ctx, JSValueConst target, const char *type)
     return ev;
 }
 
-JSValue
-ns_js_realm_event(JSContext *ctx, JSValueConst target, const char *type)
-{
-    return ns_target_make_event(ctx, target, type);
-}
-
 typedef struct {
     JSValue  global;
     JSValue  prev;
@@ -32618,6 +32612,26 @@ ns_js_lock_global_prototypes(JSContext *ctx)
     JS_FreeValue(ctx, o);
 }
 
+static void
+ns_js_shape_window_factories(JSContext *ctx)
+{
+    static const char source[] =
+        "(function(G){"
+        "  var gopd = Object.getOwnPropertyDescriptor;"
+        "  ['indexedDB', 'trustedTypes'].forEach(function(k){"
+        "    var d = gopd(G, k);"
+        "    if (!d || !d.configurable || !('value' in d)) return;"
+        "    var getter = { get [k]() { return d.value; } };"
+        "    Object.defineProperty(G, k, { get: gopd(getter, k).get,"
+        "      enumerable: true, configurable: true });"
+        "  });"
+        "})(globalThis)";
+    JSValue r = JS_Eval(ctx, source, sizeof(source) - 1, "<window-factories>",
+                        JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_HIDE_SOURCE);
+    if (JS_IsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
+    JS_FreeValue(ctx, r);
+}
+
 static const char ns_window_global_shape_src[] =
     "(function(G){"
     "  var gp = Object.getPrototypeOf, sp = Object.setPrototypeOf,"
@@ -37169,6 +37183,19 @@ ns_event_init_string(JSContext *ctx, JSValueConst ev, int argc,
     return 0;
 }
 
+static JSValue
+ns_webgl_context_event_ctor(JSContext *ctx, JSValueConst this_val,
+                           int argc, JSValueConst *argv)
+{
+    JSValue ev = ns_event_ctor(ctx, this_val, argc, argv);
+    if (JS_IsException(ev)) return ev;
+    if (ns_event_init_string(ctx, ev, argc, argv, "statusMessage") < 0) {
+        JS_FreeValue(ctx, ev);
+        return JS_EXCEPTION;
+    }
+    return ev;
+}
+
 static int
 ns_event_init_source(JSContext *ctx, JSValueConst ev, int argc,
                      JSValueConst *argv, const char *member)
@@ -39886,6 +39913,18 @@ ns_event_adopt_interface(JSContext *ctx, JSValueConst ev, const char *iface)
     JSValue proto = ns_realm_proto(ctx, iface);
     if (JS_IsObject(proto)) JS_SetPrototype(ctx, ev, proto);
     JS_FreeValue(ctx, proto);
+}
+
+JSValue
+ns_js_webgl_context_event(JSContext *ctx, JSValueConst target, const char *type)
+{
+    JSValue ev = ns_target_make_event(ctx, target, type);
+    if (JS_IsException(ev)) return ev;
+    ns_event_adopt_interface(ctx, ev, "WebGLContextEvent");
+    ns_event_define_readonly(ctx, ev, "statusMessage", JS_NewString(ctx, ""));
+    if (strcmp(type, "webglcontextlost") == 0)
+        JS_SetPropertyStr(ctx, ev, "cancelable", JS_TRUE);
+    return ev;
 }
 
 static gboolean
@@ -57825,39 +57864,6 @@ ns_window_scroll_by(JSContext *ctx, JSValueConst this_val,
 }
 
 static JSValue
-ns_window_scroll_by_vertical(JSContext *ctx, JSValueConst this_val, double dy)
-{
-    JSValue dyv = JS_NewFloat64(ctx, dy);
-    JSValueConst args[2] = { JS_NewInt32(ctx, 0), dyv };
-    JSValue r = ns_window_scroll_by(ctx, this_val, 2, args);
-    JS_FreeValue(ctx, args[0]);
-    JS_FreeValue(ctx, dyv);
-    return r;
-}
-
-static JSValue
-ns_window_scroll_by_lines(JSContext *ctx, JSValueConst this_val,
-                          int argc, JSValueConst *argv)
-{
-    int lines = 0;
-    if (argc >= 1) JS_ToInt32(ctx, &lines, argv[0]);
-    return ns_window_scroll_by_vertical(ctx, this_val, lines * 16.0);
-}
-
-static JSValue
-ns_window_scroll_by_pages(JSContext *ctx, JSValueConst this_val,
-                          int argc, JSValueConst *argv)
-{
-    int pages = 0;
-    if (argc >= 1) JS_ToInt32(ctx, &pages, argv[0]);
-    double vh = 800;
-    JSValue ih = JS_GetPropertyStr(ctx, this_val, "innerHeight");
-    JS_ToFloat64(ctx, &vh, ih);
-    JS_FreeValue(ctx, ih);
-    return ns_window_scroll_by_vertical(ctx, this_val, pages * vh);
-}
-
-static JSValue
 ns_window_focus(JSContext *ctx, JSValueConst this_val,
                 int argc, JSValueConst *argv)
 {
@@ -58470,6 +58476,8 @@ static const char ns_iframe_global_bootstrap[] =
     "        if (pd && platformNames && Object.prototype.hasOwnProperty.call(platformNames, pk)) {"
     "          if ('value' in pd && typeof platformNames[pk] === 'function') pd.value = platformNames[pk];"
     "          if ('value' in pd) pd.value = realmClone(pd.value);"
+    "          if (pd.get && (pk === 'indexedDB' || pk === 'trustedTypes'))"
+    "            pd = { value: realmClone(realWin[pk]), configurable: pd.configurable };"
     "          if (pd.get) pd.get = realmClone(pd.get);"
     "          if (pd.set) pd.set = realmClone(pd.set);"
     "        }"
@@ -59894,6 +59902,7 @@ ns_iframe_make_realm_context(ns_js *js, ns_node *iframe,
         ns_iframe_run_native_scripts(js, fctx);
     } else if (ok) {
         ns_realm_install_singletons(cloner, parent_global, fg);
+        ns_js_shape_window_factories(fctx);
         ns_install_pdf_plugins(fctx);
         ns_js_adopt_frame_window_events(js, fctx, fg);
         ns_js_link_interface_ctors(fctx);
@@ -65425,17 +65434,22 @@ ns_element_on_set(JSContext *ctx, JSValueConst this_val,
 }
 
 static void
-ns_install_event_handler_accessors(JSContext *ctx, JSValueConst proto)
+ns_install_event_handler_accessors(JSContext *ctx, JSValueConst proto,
+                                  gboolean window)
 {
     if (!JS_IsObject(proto)) return;
     for (gsize i = 0; i < G_N_ELEMENTS(ns_event_handler_names); i++) {
-        JSAtom a = JS_NewAtom(ctx, ns_event_handler_names[i]);
+        const char *name = ns_event_handler_names[i];
+        gboolean smil = strcmp(name, "onbegin") == 0 ||
+                        strcmp(name, "onend") == 0 ||
+                        strcmp(name, "onrepeat") == 0;
+        JSAtom a = JS_NewAtom(ctx, name);
         JS_DefinePropertyGetSet(ctx, proto, a,
             JS_NewCFunctionMagic(ctx, ns_element_on_get,
-                ns_event_handler_names[i], 0, JS_CFUNC_generic_magic, (int)i),
+                name, 0, JS_CFUNC_generic_magic, (int)i),
             JS_NewCFunctionMagic(ctx, ns_element_on_set,
-                ns_event_handler_names[i], 1, JS_CFUNC_generic_magic, (int)i),
-            JS_PROP_CONFIGURABLE);
+                name, 1, JS_CFUNC_generic_magic, (int)i),
+            JS_PROP_CONFIGURABLE | (window && !smil ? JS_PROP_ENUMERABLE : 0));
         JS_FreeAtom(ctx, a);
     }
 }
@@ -67626,7 +67640,6 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
     JS_SetPropertyStr(ctx, navigator, "mimeTypes", mime_types);
 
     ns_bind_fn(ctx, navigator, "javaEnabled",       ns_returns_false, 0);
-    ns_bind_fn(ctx, navigator, "getAutoplayPolicy", ns_event_noop, 1);
     ns_bind_fn(ctx, navigator, "getBattery",  ns_navigator_get_battery, 0);
     ns_bind_fn(ctx, navigator, "getGamepads", ns_event_empty_array, 0);
     ns_bind_fn(ctx, navigator, "requestMIDIAccess",            ns_returns_rejected, 1);
@@ -67756,8 +67769,6 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
     ns_bind_fn(ctx, global, "scrollTo", ns_window_scroll_to, 2);
     ns_bind_fn(ctx, global, "scrollBy", ns_window_scroll_by, 2);
     ns_bind_fn(ctx, global, "scroll",   ns_window_scroll_to, 2);
-    ns_bind_fn(ctx, global, "scrollByLines", ns_window_scroll_by_lines, 1);
-    ns_bind_fn(ctx, global, "scrollByPages", ns_window_scroll_by_pages, 1);
     ns_bind_fn(ctx, global, "open",                  ns_window_open_method,            3);
     ns_bind_fn(ctx, global, "confirm",               ns_window_confirm,                1);
     ns_bind_fn(ctx, global, "prompt",                ns_window_prompt,                 2);
@@ -67906,14 +67917,11 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
     ns_bind_ctor(ctx, global, "AudioContext",    ns_audio_context_ctor,          1);
     {
         JSValue ac = JS_GetPropertyStr(ctx, global, "AudioContext");
-        JS_SetPropertyStr(ctx, global, "webkitAudioContext",
-                          JS_DupValue(ctx, ac));
-        JS_FreeValue(ctx, ac);
-        ns_bind_ctor(ctx, global, "OfflineAudioContext",
-                     ns_offline_audio_context_ctor, 3);
-        JS_SetPropertyStr(ctx, global, "webkitOfflineAudioContext",
-                          JS_GetPropertyStr(ctx, global, "OfflineAudioContext"));
+        JS_DefinePropertyValueStr(ctx, global, "webkitAudioContext", ac,
+                                  JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
     }
+    ns_bind_ctor(ctx, global, "OfflineAudioContext",
+                 ns_offline_audio_context_ctor, 3);
     ns_bind_ctor(ctx, global, "DocumentFragment", ns_window_document_fragment_ctor, 0);
     ns_bind_ctor(ctx, global, "Text",            ns_window_text_ctor,            1);
     ns_bind_ctor(ctx, global, "Comment",         ns_window_comment_ctor,         1);
@@ -67968,11 +67976,12 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
         "PromiseRejectionEvent","SecurityPolicyViolationEvent",
         "TextEvent","ToggleEvent","FormDataEvent","TrackEvent","TimeEvent",
         "MediaStreamTrackEvent","CookieChangeEvent",
-        "AnimationPlaybackEvent","OfflineAudioCompletionEvent",
+        "AnimationPlaybackEvent","OfflineAudioCompletionEvent","WebGLContextEvent",
     };
     for (gsize i = 0; i < G_N_ELEMENTS(event_subclasses); i++)
         ns_bind_ctor(ctx, global, event_subclasses[i], ns_event_ctor, 2);
     ns_bind_ctor(ctx, global, "CookieChangeEvent", ns_cookie_change_event_ctor, 2);
+    ns_bind_ctor(ctx, global, "WebGLContextEvent", ns_webgl_context_event_ctor, 1);
     ns_bind_ctor(ctx, global, "FormDataEvent", ns_form_data_event_ctor, 2);
     ns_bind_ctor(ctx, global, "FocusEvent",       ns_focus_event_ctor,       2);
     ns_bind_ctor(ctx, global, "AnimationEvent",   ns_animation_event_ctor,   2);
@@ -72422,10 +72431,10 @@ ns_js_setup_document_interfaces(ns_js *js, JSContext *ctx, JSValueConst global)
         };
         for (gsize i = 0; i < G_N_ELEMENTS(on_targets); i++) {
             JSValue p = ns_proto_of(ctx, global, on_targets[i]);
-            ns_install_event_handler_accessors(ctx, p);
+            ns_install_event_handler_accessors(ctx, p, FALSE);
             JS_FreeValue(ctx, p);
         }
-        ns_install_event_handler_accessors(ctx, global);
+        ns_install_event_handler_accessors(ctx, global, TRUE);
     }
     ns_idb_install(ctx, global);
     ns_net_install_interfaces(ctx, global);
@@ -72519,6 +72528,7 @@ ns_js_setup_realm_scripts(ns_js *js, JSContext *ctx)
     ns_install_pdf_plugins(ctx);
     ns_js_link_interfaces(ctx);
     ns_js_name_engine_members(ctx);
+    ns_js_shape_window_factories(ctx);
     ns_js_shape_window_global(ctx);
     ns_js_link_interface_ctors(ctx);
     ns_js_lock_global_prototypes(ctx);

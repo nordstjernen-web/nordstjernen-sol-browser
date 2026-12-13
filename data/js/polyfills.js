@@ -8184,12 +8184,6 @@
                 });
             } catch (e) {}
         }
-        try {
-            Object.defineProperty(navigator, 'getAutoplayPolicy', {
-                configurable: true, enumerable: true,
-                value: nativeize(function getAutoplayPolicy() { return 'allowed'; })
-            });
-        } catch (e) {}
         if (navigator.mediaDevices) {
             try {
                 Object.defineProperty(navigator.mediaDevices, 'getSupportedConstraints', {
