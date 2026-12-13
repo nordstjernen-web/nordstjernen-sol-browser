@@ -237,6 +237,19 @@ process has its own memory, so a cookie set in one private tab is not seen
 by another private tab; this matches the private-mode root today, which
 is a per-process temporary directory.
 
+When a private tab changes renderer on a site switch, the leaving renderer
+hands its jar to the next one over `/carry`
+(`ns_cookie_store_hand_over()` / `ns_cookie_store_take_over()`): a
+`jar1:` tag and a base64 GVariant array of the unexpired rows, most
+recently used first, with the text columns as byte strings. The snapshot
+stops at 4 MiB of row data, so the carry stays well under the 16 MiB
+control-channel reply limit. An empty jar still carries the tag, and the
+receiving renderer replaces its own jar with the snapshot, so a parked
+renderer resumed after "Remove all cookies" drops the deleted cookies;
+a carry without the tag (outside private mode, or an opaque carry) leaves
+the jar alone. The import skips rows without a partition or domain, clamps
+`samesite` and `source`, and keeps at most 3000 rows per partition.
+
 ## Effect
 
 | | Jar files (before) | Store (now) |

@@ -3,6 +3,19 @@ Changelog:
 
 1.0.57-dev:
 ======
+* Private windows: the cookies of a tab survive the switch to another
+  site's renderer process. Each private renderer keeps its cookies in
+  memory, and the renderer that took over after a site switch started
+  with an empty jar, so a navigation that left a site through a redirect
+  and came back (a sign-in that syncs cookies across domains, for
+  example) arrived without its session cookies. The leaving renderer
+  now hands its jar to the next one together with the referrer and form
+  data it already passes on; outside private mode it writes its pending
+  cookies to disk first, so the next renderer reads them. The hand-over
+  carries at most about 4 MiB of cookies, most recently used first, keeps
+  cookie bytes that are not UTF-8 as they are, and an emptied jar is
+  handed over as empty, so a renderer resumed after "Remove all cookies"
+  drops them too.
 * Layout: a preserved newline at the end of an inline run no longer adds
   an extra empty line to code blocks and other preformatted text.
 * Fonts: apply `@font-face` `size-adjust` to the selected face's glyphs

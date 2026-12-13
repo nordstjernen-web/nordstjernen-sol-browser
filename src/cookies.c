@@ -19,6 +19,10 @@
 #define NS_COOKIE_FLUSH_RETRY_US (5 * G_USEC_PER_SEC)
 #define NS_COOKIE_FLUSH_BATCH 512
 #define NS_COOKIE_ACCESS_PERSIST_US (60 * G_USEC_PER_SEC)
+#define NS_COOKIE_ROW_TYPE "(ayaybayayayxbbiixx)"
+#define NS_COOKIE_HAND_OVER_TAG "jar1:"
+#define NS_COOKIE_HAND_OVER_BYTES (4 * 1024 * 1024)
+#define NS_COOKIE_HAND_OVER_ROW_BYTES 64
 
 enum {
     NS_COOKIE_SAMESITE_DEFAULT = 0,
@@ -1208,6 +1212,140 @@ ns_cookie_store_clear_site(const char *partition)
     }
     g_mutex_unlock(&S.db_lock);
     g_atomic_int_inc(&S.generation);
+    g_mutex_unlock(&S.lock);
+}
+
+static gsize
+hand_over_row_bytes(sqlite3_stmt *st)
+{
+    gsize n = NS_COOKIE_HAND_OVER_ROW_BYTES;
+    static const int text_cols[] = { 0, 1, 3, 4, 5 };
+    for (gsize i = 0; i < G_N_ELEMENTS(text_cols); i++)
+        n += (gsize)sqlite3_column_bytes(st, text_cols[i]);
+    return n;
+}
+
+static void
+hand_over_rows_locked(GVariantBuilder *rows)
+{
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(S.db,
+            "SELECT partition,domain,host_only,path,name,value,expires,secure,"
+            "httponly,samesite,source,created,last_access FROM cookies "
+            "WHERE expires = 0 OR expires >= ? ORDER BY last_access DESC",
+            -1, &st, NULL) != SQLITE_OK) {
+        sqlite3_finalize(st);
+        return;
+    }
+    sqlite3_bind_int64(st, 1, now_s());
+    gsize total = 0;
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        total += hand_over_row_bytes(st);
+        if (total > NS_COOKIE_HAND_OVER_BYTES) break;
+        g_variant_builder_add(rows, "(^ay^ayb^ay^ay^ayxbbiixx)",
+                              column_text(st, 0), column_text(st, 1),
+                              sqlite3_column_int(st, 2) != 0,
+                              column_text(st, 3), column_text(st, 4),
+                              column_text(st, 5),
+                              (gint64)sqlite3_column_int64(st, 6),
+                              sqlite3_column_int(st, 7) != 0,
+                              sqlite3_column_int(st, 8) != 0,
+                              sqlite3_column_int(st, 9),
+                              sqlite3_column_int(st, 10),
+                              (gint64)sqlite3_column_int64(st, 11),
+                              (gint64)sqlite3_column_int64(st, 12));
+    }
+    sqlite3_finalize(st);
+}
+
+char *
+ns_cookie_store_hand_over(void)
+{
+    g_mutex_lock(&S.lock);
+    store_open_locked();
+    while (g_hash_table_size(S.pending) && store_flush_locked())
+        continue;
+    if (!S.in_memory || !S.db) {
+        g_mutex_unlock(&S.lock);
+        return NULL;
+    }
+    GVariantBuilder rows;
+    g_variant_builder_init(&rows, G_VARIANT_TYPE("a" NS_COOKIE_ROW_TYPE));
+    g_mutex_lock(&S.db_lock);
+    hand_over_rows_locked(&rows);
+    g_mutex_unlock(&S.db_lock);
+    g_mutex_unlock(&S.lock);
+    g_autoptr(GVariant) jar = g_variant_ref_sink(g_variant_builder_end(&rows));
+    g_autofree char *data = g_base64_encode(g_variant_get_data(jar),
+                                            g_variant_get_size(jar));
+    return g_strconcat(NS_COOKIE_HAND_OVER_TAG, data, NULL);
+}
+
+static gboolean
+store_insert_row_locked(GVariant *row, GHashTable *per_partition)
+{
+    g_autofree char *partition = NULL, *domain = NULL, *path = NULL;
+    g_autofree char *name = NULL, *value = NULL;
+    ns_cookie c = {0};
+    g_variant_get(row, "(^ay^ayb^ay^ay^ayxbbiixx)", &partition, &domain,
+                  &c.host_only, &path, &name, &value, &c.expires, &c.secure,
+                  &c.httponly, &c.samesite, &c.source, &c.created,
+                  &c.last_access);
+    if (!*partition || !*domain) return TRUE;
+    guint count = GPOINTER_TO_UINT(g_hash_table_lookup(per_partition,
+                                                       partition));
+    if (count >= NS_COOKIES_PER_PARTITION) return TRUE;
+    c.domain = domain;
+    c.path = path;
+    c.name = name;
+    c.value = value;
+    c.samesite = CLAMP(c.samesite, NS_COOKIE_SAMESITE_DEFAULT,
+                       NS_COOKIE_SAMESITE_STRICT);
+    c.source = CLAMP(c.source, NS_COOKIE_SOURCE_HTTP, NS_COOKIE_SOURCE_SCRIPT);
+    ns_cookie_op op = { .partition = partition, .cookie = &c };
+    g_hash_table_replace(per_partition, g_steal_pointer(&partition),
+                         GUINT_TO_POINTER(count + 1));
+    return store_write_op(&op);
+}
+
+static void
+store_insert_rows_locked(GVariant *jar)
+{
+    if (!store_exec_quiet("BEGIN IMMEDIATE")) return;
+    g_autoptr(GHashTable) per_partition =
+        g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+    GVariantIter it;
+    g_variant_iter_init(&it, jar);
+    GVariant *row;
+    gboolean ok = TRUE;
+    while (ok && (row = g_variant_iter_next_value(&it))) {
+        ok = store_insert_row_locked(row, per_partition);
+        g_variant_unref(row);
+    }
+    store_exec_quiet(ok ? "COMMIT" : "ROLLBACK");
+}
+
+void
+ns_cookie_store_take_over(const char *snapshot)
+{
+    if (!snapshot || !g_str_has_prefix(snapshot, NS_COOKIE_HAND_OVER_TAG))
+        return;
+    gsize len = 0;
+    guchar *raw = g_base64_decode(snapshot + strlen(NS_COOKIE_HAND_OVER_TAG),
+                                  &len);
+    g_autoptr(GVariant) jar = g_variant_ref_sink(g_variant_new_from_data(
+        G_VARIANT_TYPE("a" NS_COOKIE_ROW_TYPE), raw, len, FALSE, g_free, raw));
+    g_mutex_lock(&S.lock);
+    store_open_locked();
+    if (S.in_memory && S.db) {
+        g_hash_table_remove_all(S.partitions);
+        pending_drop_partition_locked(NULL);
+        g_mutex_lock(&S.db_lock);
+        store_exec("DELETE FROM cookies");
+        store_insert_rows_locked(jar);
+        g_mutex_unlock(&S.db_lock);
+        g_atomic_int_inc(&S.generation);
+    }
     g_mutex_unlock(&S.lock);
 }
 

@@ -5,6 +5,7 @@
 #include "renderer_serve.h"
 #include "cache.h"
 #include "capability.h"
+#include "cookies.h"
 #include "engine_protocol.h"
 #include "version.h"
 #include "download.h"
@@ -161,12 +162,14 @@ session_carry_serialize(ns_renderer_session *s)
     g_autofree char *referrer = s->cur ? ns_browser_url(s->cur) : NULL;
     g_autofree char *body = s->post_body
         ? g_base64_encode((const guchar *)s->post_body, s->post_len) : NULL;
-    return g_strdup_printf("%s\n%s\n%s\n%s\n%s",
+    g_autofree char *cookie_jar = ns_cookie_store_hand_over();
+    return g_strdup_printf("%s\n%s\n%s\n%s\n%s\n%s",
                            referrer ? referrer : "",
                            s->page_nav ? s->page_nav : "",
                            s->post_url ? s->post_url : "",
                            s->post_ct ? s->post_ct : "",
-                           body ? body : "");
+                           body ? body : "",
+                           cookie_jar ? cookie_jar : "");
 }
 
 static char *
@@ -180,8 +183,9 @@ static void session_clear_post(ns_renderer_session *s);
 static void
 session_carry_load(ns_renderer_session *s, const char *text)
 {
-    g_auto(GStrv) fields = g_strsplit(text ? text : "", "\n", 5);
-    if (g_strv_length(fields) != 5) return;
+    g_auto(GStrv) fields = g_strsplit(text ? text : "", "\n", 6);
+    if (g_strv_length(fields) < 5) return;
+    ns_cookie_store_take_over(fields[5]);
     session_clear_post(s);
     free(s->carried_referrer);
     free(s->page_nav);

@@ -65,9 +65,10 @@ is absent. At launch, the shell passes the same two preferences as
 `NS_COLOR_SCHEME` (`light`/`dark`) and `NS_REDUCED_MOTION` (`0`/`1`).
 
 `/carry` moves the state a tab keeps across a replacement of its renderer
-(the referrer, the pending navigation and a stashed form POST):
-`{"op": "get"}` answers it as text and `{"op": "set", "data": ...}` loads
-it into the new renderer.
+(the referrer, the pending navigation, a stashed form POST and, in a
+private window, the cookie jar): `{"op": "get"}` answers it as text, one
+field per line, and `{"op": "set", "data": ...}` loads it into the new
+renderer. A renderer accepts a carry without the trailing cookie-jar line.
 
 `/render` and `/tick` are the heartbeat: the shell calls them from its frame
 clock and the renderer reports page geometry, animation state and the
