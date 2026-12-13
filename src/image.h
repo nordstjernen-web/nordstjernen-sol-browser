@@ -106,6 +106,8 @@ guint8 *ns_image_wuffs_decode_to_bgra(const guchar *data, gsize len,
 
 gboolean ns_image_wuffs_supports_bytes(const guchar *data, gsize len);
 
+void ns_image_premultiply_rounded(guint8 *pix, int w, int h, gsize stride);
+
 ns_texture *ns_image_decode_webp(const guchar *data, gsize len,
                                  int *out_w, int *out_h);
 
