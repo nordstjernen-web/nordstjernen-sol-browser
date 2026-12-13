@@ -94,8 +94,8 @@ are active. See
 [docs/security-model.md](docs/security-model.md); to report a vulnerability,
 see [SECURITY.md](SECURITY.md).
 
-**Minimalism.** The browser is about 315,000 lines of project C and headers
-(about 293,000 for the engine without the GTK shell) and about 9,000 lines
+**Minimalism.** The browser is about 317,000 lines of project C and headers
+(about 294,000 for the engine without the GTK shell) and about 9,000 lines
 of Rust for the HTML and URL parsers, excluding vendored libraries and
 generated tables — small enough for one person to read and audit end to end.
 [docs/Software-Architecture.md](docs/Software-Architecture.md) maps the whole

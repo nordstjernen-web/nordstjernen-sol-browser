@@ -182,7 +182,8 @@ entire WPT suite — a scale where Chrome scores roughly 6,000,000.
 Since 2026-11 `scripts/wpt-full.py` runs every testharness.js URL of
 the suite in under an hour by keeping batch browsers running
 (`docs/wpt.md`, "Running the whole suite"); the measured result is in
-[wpt-full-report-2026-11-21.md](wpt-full-report-2026-11-21.md) and
+[wpt-full-report-2026-12-05.md](wpt-full-report-2026-12-05.md) (and, through WPT's own runner,
+[wpt-full-report-2026-12-10.md](wpt-full-report-2026-12-10.md)) and
 supersedes the estimates below. Before that a one-process-per-test
 run of all of WPT took days of wall-clock, so the score was estimated
 by sampling: a deterministic random sample of test files drawn from
