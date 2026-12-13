@@ -42,7 +42,7 @@ static JSClassID g_compute_pass_class;
 static JSClassID g_bundle_encoder_class;
 static JSClassID g_bundle_class;
 
-static GHashTable *g_webgpu_ctx_by_node;
+static __thread GHashTable *g_webgpu_ctx_by_node;
 
 #define NS_WG_MAX_COLOR_ATTACHMENTS 8
 
