@@ -75235,9 +75235,10 @@ ns_js_module_loader(JSContext *ctx, const char *module_name, void *opaque,
     }
     if (js) js->module_load_count++;
     GError *err = NULL;
-    const char *top_url = !js ? NULL
-        : (js->worker_host ? js->worker_host->base_url
-                           : ns_js_realm_url_or_current(js, ctx));
+    g_autofree char *top_url = !js ? NULL
+        : g_strdup(js->worker_host ? js->worker_host->base_url
+                                   : ns_js_realm_url_or_current(js, ctx));
+    g_autofree char *document_url = g_strdup(ns_js_realm_document_url(js, ctx));
     gboolean opaque_origin = js && ns_js_realm_origin_is_opaque(js, ctx);
     gboolean cross_origin = !ns_origin_matches(opaque_origin, top_url, module_name);
     const ns_csp *csp = js && !js->worker_host ? ns_js_realm_csp(js, ctx) : NULL;
@@ -75252,7 +75253,7 @@ ns_js_module_loader(JSContext *ctx, const char *module_name, void *opaque,
     }
     ns_perf_resource_info info = {
         .timeline = ctx,
-        .document_url = ns_js_realm_document_url(js, ctx),
+        .document_url = document_url,
         .cors_mode = TRUE,
     };
     const char *const *accept = kind != NS_MODULE_JAVASCRIPT
@@ -75289,6 +75290,7 @@ ns_js_module_loader(JSContext *ctx, const char *module_name, void *opaque,
     }
     const char *final_url = resp->final_url && *resp->final_url
         ? resp->final_url : module_name;
+    csp = js && !js->worker_host ? ns_js_realm_csp(js, ctx) : NULL;
     if ((csp && !ns_csp_allows_with_nonce(csp, NS_CSP_SCRIPT, final_url,
                                           top_url, NULL, FALSE)) ||
         (top_url && g_str_has_prefix(top_url, "https://") &&
