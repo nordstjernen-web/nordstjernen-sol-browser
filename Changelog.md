@@ -7,6 +7,11 @@ Changelog:
   `localhost`, `*.localhost` or a loopback address are secure contexts,
   as the Secure Contexts specification describes; `isSecureContext` was
   true only for `https:` pages.
+* Navigator: `hardwareConcurrency` counts every online CPU core (it
+  reported only the performance cores on Apple silicon), and
+  `deviceMemory` reports the physical memory rounded to the nearest
+  power of two and capped at 8 GiB, as the Device Memory specification
+  describes, instead of a fixed 4.
 
 1.0.57:
 ======
@@ -49,11 +54,6 @@ Changelog:
   drops them too.
 * JavaScript: correct Window event handler and factory property descriptors,
   expose WebGLContextEvent, and remove obsolete compatibility globals.
-* Navigator: `hardwareConcurrency` counts every online CPU core (it
-  reported only the performance cores on Apple silicon), and
-  `deviceMemory` reports the physical memory rounded to the nearest
-  power of two and capped at 8 GiB, as the Device Memory specification
-  describes, instead of a fixed 4.
 * Layout: a preserved newline at the end of an inline run no longer adds
   an extra empty line to code blocks and other preformatted text.
 * Fonts: apply `@font-face` `size-adjust` to the selected face's glyphs
