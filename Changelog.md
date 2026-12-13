@@ -30,6 +30,11 @@ Changelog:
   drops them too.
 * JavaScript: correct Window event handler and factory property descriptors,
   expose WebGLContextEvent, and remove obsolete compatibility globals.
+* Images: semi-transparent pixels of still PNG, GIF, BMP and WebP images
+  (lossless and lossy) are premultiplied with rounding. A canvas exported
+  with `toDataURL()` and drawn back from an `Image` now reads back the
+  same pixels through `getImageData()`; before, antialiased edges came
+  back one level darker. Frames of animated images are unchanged.
 * Layout: a preserved newline at the end of an inline run no longer adds
   an extra empty line to code blocks and other preformatted text.
 * Fonts: apply `@font-face` `size-adjust` to the selected face's glyphs
