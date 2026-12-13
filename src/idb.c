@@ -7,6 +7,7 @@
 
 #include <glib.h>
 #include <glib/gstdio.h>
+#include <gio/gio.h>
 #include <sqlite3.h>
 #include <stdarg.h>
 #include <stdlib.h>
@@ -170,20 +171,38 @@ ns_idb_exec(sqlite3 *db, const char *sql)
 
 #define NS_IDB_MAX_ORIGIN_PAGES (256 * 1024)
 #define NS_IDB_PAGE_BYTES 4096
+#define NS_IDB_SQLITE_MAX_PAGES 4294967294LL
+
+static gint64
+ns_idb_disk_quota_pages(void)
+{
+    const ns_config *cfg = ns_config_get();
+    if (cfg && cfg->private_mode) return NS_IDB_MAX_ORIGIN_PAGES;
+    g_autoptr(GFile) dir = g_vfs_get_file_for_path(g_vfs_get_local(),
+                                                   g_get_user_data_dir());
+    g_autoptr(GFileInfo) info = g_file_query_filesystem_info(
+        dir, G_FILE_ATTRIBUTE_FILESYSTEM_SIZE, NULL, NULL);
+    if (!info) return NS_IDB_MAX_ORIGIN_PAGES;
+    guint64 size = g_file_info_get_attribute_uint64(
+        info, G_FILE_ATTRIBUTE_FILESYSTEM_SIZE);
+    guint64 pages = size / 10 * 6 / NS_IDB_PAGE_BYTES;
+    if (pages < NS_IDB_MAX_ORIGIN_PAGES) return NS_IDB_MAX_ORIGIN_PAGES;
+    return (gint64)MIN(pages, (guint64)NS_IDB_SQLITE_MAX_PAGES);
+}
 
 static gint64
 ns_idb_max_origin_pages(void)
 {
-    static gint64 cached = -1;
-    if (cached < 0) {
-        cached = NS_IDB_MAX_ORIGIN_PAGES;
+    static gsize cached = 0;
+    if (g_once_init_enter(&cached)) {
+        gint64 pages = 0;
         const char *env = g_getenv("NS_IDB_MAX_ORIGIN_PAGES");
-        if (env && *env) {
-            gint64 v = g_ascii_strtoll(env, NULL, 10);
-            if (v > 0) cached = v;
-        }
+        if (env && *env) pages = g_ascii_strtoll(env, NULL, 10);
+        if (pages > NS_IDB_SQLITE_MAX_PAGES) pages = NS_IDB_SQLITE_MAX_PAGES;
+        if (pages <= 0) pages = ns_idb_disk_quota_pages();
+        g_once_init_leave(&cached, (gsize)pages);
     }
-    return cached;
+    return (gint64)cached;
 }
 
 static gboolean

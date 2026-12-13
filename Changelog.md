@@ -30,6 +30,10 @@ Changelog:
   drops them too.
 * JavaScript: correct Window event handler and factory property descriptors,
   expose WebGLContextEvent, and remove obsolete compatibility globals.
+* Storage: the per-origin quota that `navigator.storage.estimate()`
+  reports and IndexedDB enforces is 60% of the size of the disk holding
+  the profile, as in other browsers, instead of a fixed 1 GiB. Private
+  windows keep the 1 GiB limit.
 * Layout: a preserved newline at the end of an inline run no longer adds
   an extra empty line to code blocks and other preformatted text.
 * Fonts: apply `@font-face` `size-adjust` to the selected face's glyphs
