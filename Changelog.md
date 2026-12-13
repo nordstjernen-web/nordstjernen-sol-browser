@@ -30,6 +30,10 @@ Changelog:
   drops them too.
 * JavaScript: correct Window event handler and factory property descriptors,
   expose WebGLContextEvent, and remove obsolete compatibility globals.
+* Secure contexts: pages and workers served over plain HTTP from
+  `localhost`, `*.localhost` or a loopback address are secure contexts,
+  as the Secure Contexts specification describes; `isSecureContext` was
+  true only for `https:` pages.
 * Layout: a preserved newline at the end of an inline run no longer adds
   an extra empty line to code blocks and other preformatted text.
 * Fonts: apply `@font-face` `size-adjust` to the selected face's glyphs
