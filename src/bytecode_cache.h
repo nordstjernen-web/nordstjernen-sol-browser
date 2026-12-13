@@ -10,6 +10,7 @@
 
 G_BEGIN_DECLS
 
+guint64       ns_physical_ram_bytes(void);
 void          ns_bytecode_cache_init(void);
 void          ns_bytecode_cache_shutdown(void);
 

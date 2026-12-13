@@ -45,6 +45,8 @@ JSClassID ns_new_class_id(JSClassID *pclass_id)
 
 #ifdef G_OS_WIN32
 #include <windows.h>
+#else
+#include <unistd.h>
 #endif
 #ifdef __APPLE__
 #include <pthread.h>
@@ -2804,26 +2806,27 @@ ns_drain_mutations(ns_js *js)
 static int
 ns_nav_hardware_concurrency(void)
 {
+#if defined(__APPLE__) && defined(_SC_NPROCESSORS_ONLN)
+    long online = sysconf(_SC_NPROCESSORS_ONLN);
+    int n = online > 0 ? (int)MIN(online, 32L) : (int)g_get_num_processors();
+#else
     int n = (int)g_get_num_processors();
+#endif
     if (n < 1) n = 1;
     if (n > 32) n = 32;
     return n;
 }
 
-static int
+static double
 ns_nav_device_memory(void)
 {
-#ifdef G_OS_WIN32
-    MEMORYSTATUSEX status = {0};
-    status.dwLength = sizeof status;
-    if (GlobalMemoryStatusEx(&status)) {
-        double gib = (double)status.ullTotalPhys / (1024.0 * 1024.0 * 1024.0);
-        int bucket = 1;
-        while ((double)bucket < gib && bucket < 4) bucket *= 2;
-        return bucket;
-    }
-#endif
-    return 4;
+    guint64 mib = ns_physical_ram_bytes() / (1024u * 1024u);
+    if (mib == 0) return 4;
+    guint64 lower = 1;
+    while (lower <= mib / 2) lower <<= 1;
+    guint64 upper = lower << 1;
+    guint64 nearest = mib - lower <= upper - mib ? lower : upper;
+    return MIN((double)nearest / 1024.0, 8.0);
 }
 
 static void
@@ -33116,7 +33119,7 @@ ns_worker_js_new(ns_worker_host *host)
                       JS_NewString(ctx, ns_net_navigator_platform()));
     JS_SetPropertyStr(ctx, navigator, "product", JS_NewString(ctx, "Gecko"));
     JS_SetPropertyStr(ctx, navigator, "deviceMemory",
-                      JS_NewInt32(ctx, ns_nav_device_memory()));
+                      JS_NewFloat64(ctx, ns_nav_device_memory()));
     ns_navigator_set_languages(ctx, navigator);
     JS_SetPropertyStr(ctx, navigator, "onLine", JS_TRUE);
     JS_SetPropertyStr(ctx, navigator, "hardwareConcurrency",
@@ -67541,7 +67544,7 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
                       JS_NewInt32(ctx, 0));
 
     JS_SetPropertyStr(ctx, navigator, "deviceMemory",
-                      JS_NewInt32(ctx, ns_nav_device_memory()));
+                      JS_NewFloat64(ctx, ns_nav_device_memory()));
     JS_SetPropertyStr(ctx, navigator, "pdfViewerEnabled", JS_TRUE);
     JS_SetPropertyStr(ctx, navigator, "webdriver", JS_FALSE);
 
