@@ -33173,7 +33173,7 @@ ns_worker_js_new(ns_worker_host *host)
     const char *secure_url = host->url && g_str_has_prefix(host->url, "blob:")
         ? host->base_url : host->url;
     JS_SetPropertyStr(ctx, global, "isSecureContext",
-                      secure_url && g_str_has_prefix(secure_url, "https:") ? JS_TRUE : JS_FALSE);
+                      JS_NewBool(ctx, ns_url_is_potentially_trustworthy(secure_url)));
     ns_worker_install_location(ctx, global, host->url);
 
     if (host->is_service_worker)
@@ -68460,7 +68460,7 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
     JS_SetPropertyStr(ctx, global, "screenLeft",  JS_NewInt32(ctx, 0));
     JS_SetPropertyStr(ctx, global, "screenTop",   JS_NewInt32(ctx, 0));
     JS_SetPropertyStr(ctx, global, "isSecureContext",
-                      js->current_url && g_str_has_prefix(js->current_url, "https:") ? JS_TRUE : JS_FALSE);
+                      JS_NewBool(ctx, ns_url_is_potentially_trustworthy(js->current_url)));
     JS_SetPropertyStr(ctx, global, "origin",
                       JS_NewString(ctx, js->current_url ? js->current_url : ""));
     JS_SetPropertyStr(ctx, global, "name",   JS_NewString(ctx, ""));
@@ -72687,9 +72687,8 @@ ns_js_install_document(ns_js *js, ns_node *doc, const char *base_url)
         JS_SetPropertyStr(ctx, global, "origin",
                           JS_NewString(ctx, origin ? origin : ""));
         JS_SetPropertyStr(ctx, global, "isSecureContext",
-                          js->current_url &&
-                          g_str_has_prefix(js->current_url, "https:")
-                              ? JS_TRUE : JS_FALSE);
+                          JS_NewBool(ctx, ns_url_is_potentially_trustworthy(
+                                              js->current_url)));
         g_free(origin);
     }
     {

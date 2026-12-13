@@ -3,6 +3,10 @@ Changelog:
 
 1.0.58-dev:
 ======
+* Secure contexts: pages and workers served over plain HTTP from
+  `localhost`, `*.localhost` or a loopback address are secure contexts,
+  as the Secure Contexts specification describes; `isSecureContext` was
+  true only for `https:` pages.
 
 1.0.57:
 ======
