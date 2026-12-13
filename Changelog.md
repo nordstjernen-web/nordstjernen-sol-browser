@@ -16,6 +16,8 @@ Changelog:
   cookie bytes that are not UTF-8 as they are, and an emptied jar is
   handed over as empty, so a renderer resumed after "Remove all cookies"
   drops them too.
+* JavaScript: correct Window event handler and factory property descriptors,
+  expose WebGLContextEvent, and remove obsolete compatibility globals.
 * Layout: a preserved newline at the end of an inline run no longer adds
   an extra empty line to code blocks and other preformatted text.
 * Fonts: apply `@font-face` `size-adjust` to the selected face's glyphs
@@ -60,6 +62,12 @@ Changelog:
 * Skip relational-selector ancestor and sibling scans for unrelated DOM mutations.
 * Desktop renderer: run page tasks independently of host frame ticks;
   hidden GTK views run animation frame callbacks at a reduced cadence.
+* JavaScript: a module import no longer reads freed memory when the page
+  changes its URL with `history.replaceState` while the module is being
+  fetched. The loader checked CORS against that freed URL, so x.com's
+  transaction-id module failed with "cross-origin module ... is not shared
+  with this document" and the site sent the error text in its
+  `x-client-transaction-id` header (#1460).
 * GTK shell: a page view holds its own references to its scroll
   adjustments and scrollbars, so a render result that arrives while the
   view is being torn down no longer touches freed objects and prints
