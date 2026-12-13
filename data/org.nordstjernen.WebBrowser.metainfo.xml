@@ -60,6 +60,18 @@
   </branding>
 
   <releases>
+    <release version="1.0.57" date="2026-12-13">
+      <description>
+        <p>Layout, fonts and performance release.</p>
+        <ul>
+          <li>Layout fixes for line height, tables, grids, CSS columns, closed details elements and fixed-position stacking.</li>
+          <li>Fonts: the size-adjust descriptor of web fonts, and single-weight descriptors of variable fonts.</li>
+          <li>Faster styling and painting: fewer selector scans after DOM changes, and decoded image and video pixels are reused.</li>
+          <li>Page tasks run independently of the window's frame ticks, and a crash on module import is fixed.</li>
+          <li>Private windows keep a tab's cookies when switching tabs, and macOS falls back to Cairo on software OpenGL.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.56" date="2026-12-10">
       <description>
         <p>Security, memory and web-platform-tests release.</p>

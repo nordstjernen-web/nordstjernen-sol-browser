@@ -47,7 +47,7 @@ Every request is `POST <path>` with an `application/json` body. The reply is
 
 | Area | Paths |
 |------|-------|
-| Lifecycle | `/hello`, `/quit`, `/viewport`, `/colorscheme`, `/clear-cache`, `/policy`, `/carry` |
+| Lifecycle | `/hello`, `/quit`, `/viewport`, `/visibility`, `/colorscheme`, `/clear-cache`, `/policy`, `/carry` |
 | Navigation and rendering | `/open`, `/render`, `/tick`, `/favicon`, `/dump`, `/export`, `/print`, `/screenshot`, `/pdf` |
 | Pointer and keyboard | `/click`, `/hover`, `/scroll`, `/scrollbar-press`, `/scrollbar-drag`, `/scrollbar-release`, `/release`, `/key`, `/select`, `/link`, `/dropfiles`, `/contextmenu` |
 | Editing | `/focused-editable`, `/focused-editable-state`, `/focused-editable-selection`, `/clipboard`, `/find` |
@@ -57,6 +57,11 @@ Every request is `POST <path>` with an `application/json` body. The reply is
 | Web Authentication | `/webauthn-poll`, `/webauthn-deliver` (see [webauthn.md](webauthn.md)) |
 | Storage | `/session-storage`, `/cookies` |
 | Media | `/media`, `/audio-event` |
+| Extensions | `/ext-action` |
+
+`/visibility` takes `{"hidden":0|1}` and tells the page whether its tab is
+shown. `/ext-action` takes `{"id":"<extension id>"}` and activates that
+extension's toolbar action on the current page.
 
 `/colorscheme` takes `{"dark":0|1}` and, optionally, `"reduce_motion":0|1`.
 These drive the `prefers-color-scheme` and `prefers-reduced-motion` media

@@ -14,7 +14,7 @@ reporting in [SECURITY.md](../SECURITY.md), the threat model and defences in
 
 - [Controls.md](Controls.md) — keyboard, mouse, and touch controls.
 - [printing.md](printing.md) — printing to paper or PDF, and the CSS that paginates it (`@page`, `@media print`, `break-*`).
-- [media.md](media.md) — how `<video>`/`<audio>` play (MPEG-1, WebM via FFmpeg, the audio and video helper processes, WebVTT `<track>` captions).
+- [media.md](media.md) — how `<video>`/`<audio>` play (MPEG-1, WebM via FFmpeg, H.264/AAC through the operating system's decoders, MSE, the audio helper process, WebVTT `<track>` captions).
 - [Proxy.md](Proxy.md) — proxies and VPNs.
 - [privacy-policy.md](privacy-policy.md) — what the browser does and does not collect.
 - [remote-control.md](remote-control.md) — let a local agent such as Claude Code drive the browser through the built-in MCP server (`nordstjernen --mcp`).
@@ -53,7 +53,7 @@ reporting in [SECURITY.md](../SECURITY.md), the threat model and defences in
 - [webgl.md](webgl.md) — WebGL 1/2 over OpenGL ES, enabled by default.
 - [webgpu.md](webgpu.md) — experimental WebGPU over wgpu-native, on at runtime by default.
 - [webassembly.md](webassembly.md) — the WebAssembly JS API over WAMR.
-- [extensions.md](extensions.md) — the scoped WebExtensions support (content scripts and a slice of `browser.*`).
+- [extensions.md](extensions.md) — WebExtensions support: content scripts, background scripts, popups and options pages, content blocking with `declarativeNetRequest` and filter lists, and the supported part of `browser.*`.
 - [games.md](games.md) — which well-known browser games play, which do not, the engine bugs behind them, and how to re-check with `scripts/games-check.sh`.
 - [ublock-origin-lite.md](ublock-origin-lite.md) — how to install uBlock Origin Lite and check that it blocks, with a screenshot (`ublock-origin-lite.png`).
 - [webauthn.md](webauthn.md) — Web Authentication (passkeys and security keys).

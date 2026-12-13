@@ -1,8 +1,27 @@
 Changelog:
 ==Significant changes in each release:
 
-1.0.57-dev:
+1.0.58-dev:
 ======
+* Secure contexts: pages and workers served over plain HTTP from
+  `localhost`, `*.localhost` or a loopback address are secure contexts,
+  as the Secure Contexts specification describes; `isSecureContext` was
+  true only for `https:` pages.
+
+1.0.57:
+======
+* docs: `docs/engine-protocol.md` lists the `/visibility` and
+  `/ext-action` requests, the introduction of `docs/extensions.md`
+  describes what the extension support covers today, and a removed
+  message name is gone from `docs/HTML-compatibility.md`.
+* docs: `docs/CSS-compatibility.md` and `docs/HTML-compatibility.md` were
+  checked against the source and a headless probe. Corrected rows include
+  scroll-driven animations and `animation-composition` (implemented),
+  container `style()` queries and `:state()` (not implemented), selector
+  serialization and constructed stylesheets in the CSSOM, top-level XHTML
+  parsing and XML entities, per-frame realms for `postMessage`, the
+  DevTools tabs and `marquee`. The HTML tally is now 145 implemented,
+  31 partial.
 * docs: the README line counts are current, and the docs index lists the
   two full WPT runs through wptrunner. Removed `docs/Ubuntu.md`, which
   described a snap recipe that was never written, and the three November
