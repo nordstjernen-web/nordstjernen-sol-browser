@@ -89,6 +89,7 @@ typedef struct {
     uint8_t                   *workbuf;
     uint64_t                   workbuf_len;
     uint32_t                   w, h;
+    gboolean                   unpremultiplied;
 } ns_wuffs_session;
 
 static void
@@ -103,7 +104,8 @@ ns_wuffs_session_close(ns_wuffs_session *s)
 }
 
 static gboolean
-ns_wuffs_session_open(ns_wuffs_session *s, const guchar *data, gsize len)
+ns_wuffs_session_open(ns_wuffs_session *s, const guchar *data, gsize len,
+                      gboolean round_alpha)
 {
     memset(s, 0, sizeof *s);
     s->dec = ns_wuffs_pick_decoder(data, len);
@@ -127,8 +129,13 @@ ns_wuffs_session_open(ns_wuffs_session *s, const guchar *data, gsize len)
         (uint64_t)s->w * (uint64_t)s->h > (uint64_t)NS_WUFFS_MAX_PIXELS)
         goto fail;
 
-    wuffs_base__pixel_config__set(&ic.pixcfg,
-        WUFFS_BASE__PIXEL_FORMAT__BGRA_PREMUL,
+    uint32_t pixel_format = WUFFS_BASE__PIXEL_FORMAT__BGRA_PREMUL;
+    if (round_alpha && ns_wuffs_detect(data, len) != NS_WUFFS_JPEG &&
+        !wuffs_base__image_config__first_frame_is_opaque(&ic)) {
+        pixel_format = WUFFS_BASE__PIXEL_FORMAT__BGRA_NONPREMUL;
+        s->unpremultiplied = TRUE;
+    }
+    wuffs_base__pixel_config__set(&ic.pixcfg, pixel_format,
         WUFFS_BASE__PIXEL_SUBSAMPLING__NONE, s->w, s->h);
 
     s->pix_len = wuffs_base__pixel_config__pixbuf_len(&ic.pixcfg);
@@ -162,6 +169,22 @@ ns_image_wuffs_supports_bytes(const guchar *data, gsize len)
     return ns_wuffs_detect(data, len) != NS_WUFFS_NONE;
 }
 
+void
+ns_image_premultiply_rounded(guint8 *pix, int w, int h, gsize stride)
+{
+    for (int y = 0; y < h; y++) {
+        guint8 *p = pix + (gsize)y * stride;
+        for (int x = 0; x < w; x++, p += 4) {
+            uint32_t a = p[3];
+            if (a == 255) continue;
+            for (int c = 0; c < 3; c++) {
+                uint32_t prod = (uint32_t)p[c] * a + 128;
+                p[c] = (uint8_t)((prod + (prod >> 8)) >> 8);
+            }
+        }
+    }
+}
+
 guint8 *
 ns_image_wuffs_decode_to_bgra(const guchar *data, gsize len,
                               int *out_w, int *out_h,
@@ -169,7 +192,7 @@ ns_image_wuffs_decode_to_bgra(const guchar *data, gsize len,
 {
     ns_wuffs_format kind = ns_wuffs_detect(data, len);
     ns_wuffs_session s;
-    if (!ns_wuffs_session_open(&s, data, len)) return NULL;
+    if (!ns_wuffs_session_open(&s, data, len, TRUE)) return NULL;
 
     wuffs_base__status st = wuffs_base__image_decoder__decode_frame(
         s.dec, &s.pb, &s.src, WUFFS_BASE__PIXEL_BLEND__SRC,
@@ -179,6 +202,7 @@ ns_image_wuffs_decode_to_bgra(const guchar *data, gsize len,
     uint8_t *pix = s.pix;
     uint64_t pix_len64 = s.pix_len;
     uint32_t w = s.w, h = s.h;
+    gboolean unpremultiplied = s.unpremultiplied;
     wuffs_base__table_u8 tab = wuffs_base__pixel_buffer__plane(&s.pb, 0);
     s.pix = NULL;
     ns_wuffs_session_close(&s);
@@ -196,6 +220,9 @@ ns_image_wuffs_decode_to_bgra(const guchar *data, gsize len,
         g_free(pix);
         return NULL;
     }
+
+    if (unpremultiplied)
+        ns_image_premultiply_rounded(pix, (int)w, (int)h, (gsize)tab.stride);
 
     if (out_w) *out_w = (int)w;
     if (out_h) *out_h = (int)h;
@@ -236,7 +263,7 @@ ns_image_decode_wuffs_anim_to_pixels(const guchar *data, gsize len,
         return NULL;
 
     ns_wuffs_session s;
-    if (!ns_wuffs_session_open(&s, data, len)) return NULL;
+    if (!ns_wuffs_session_open(&s, data, len, FALSE)) return NULL;
     uint32_t h = s.h;
     uint8_t *pix = s.pix;
     wuffs_base__status st;

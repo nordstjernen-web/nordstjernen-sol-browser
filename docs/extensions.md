@@ -1,11 +1,13 @@
-# Browser extensions (WebExtensions, initial support)
+# Browser extensions (WebExtensions)
 
-Nordstjernen has initial, deliberately scoped support for the
-cross-browser **WebExtensions** API used by Firefox and Chromium. The
-goal is source-compatibility with simple, page-facing extensions —
-*content scripts* that modify pages plus a small slice of the `browser.*`
-(a.k.a. `chrome.*`) JavaScript API — not full parity. The implementation
-lives in `src/ext.c` and is wired into the engine from `src/js.c`.
+Nordstjernen supports a deliberate subset of the cross-browser
+**WebExtensions** API used by Firefox and Chromium, for Manifest V2 and
+V3 extensions: content scripts, background scripts and service workers,
+toolbar popups and options pages, content blocking through
+`declarativeNetRequest` and filter lists, and part of the `browser.*`
+(a.k.a. `chrome.*`) JavaScript API. It is not full parity; see
+[Current limitations](#current-limitations). The implementation lives in
+`src/ext.c` and is wired into the engine from `src/js.c`.
 
 ## Installing an extension
 

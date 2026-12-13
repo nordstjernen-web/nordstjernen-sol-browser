@@ -45,7 +45,12 @@ ns_image_webp_decode_still_premultiplied(const guchar *data, gsize len,
         g_free(pix);
         return NULL;
     }
-    config.output.colorspace = MODE_bgrA;
+    if (WebPGetFeatures(data, len, &config.input) != VP8_STATUS_OK) {
+        g_free(pix);
+        return NULL;
+    }
+    gboolean has_alpha = config.input.has_alpha != 0;
+    config.output.colorspace = has_alpha ? MODE_BGRA : MODE_bgrA;
     config.output.is_external_memory = 1;
     config.output.u.RGBA.rgba = pix;
     config.output.u.RGBA.stride = (int)stride;
@@ -54,6 +59,7 @@ ns_image_webp_decode_still_premultiplied(const guchar *data, gsize len,
         g_free(pix);
         return NULL;
     }
+    if (has_alpha) ns_image_premultiply_rounded(pix, w, h, stride);
     if (out_w) *out_w = w;
     if (out_h) *out_h = h;
     if (out_stride) *out_stride = stride;

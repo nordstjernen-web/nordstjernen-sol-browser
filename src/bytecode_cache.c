@@ -28,8 +28,8 @@ static GMutex      g_lock;
 static guint64     g_mem_bytes;
 static guint64     g_budget_bytes;
 
-static guint64
-physical_ram_bytes(void)
+guint64
+ns_physical_ram_bytes(void)
 {
 #if defined(G_OS_WIN32)
     MEMORYSTATUSEX m = { .dwLength = sizeof m };
@@ -66,7 +66,7 @@ ns_bytecode_cache_entry_free(gpointer data)
 void
 ns_bytecode_cache_init(void)
 {
-    guint64 budget = budget_for_ram(physical_ram_bytes());
+    guint64 budget = budget_for_ram(ns_physical_ram_bytes());
     g_mutex_lock(&g_lock);
     if (!g_mem)
         g_mem = g_hash_table_new_full(g_str_hash, g_str_equal,
