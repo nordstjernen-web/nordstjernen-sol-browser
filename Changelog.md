@@ -12,6 +12,10 @@ Changelog:
   `deviceMemory` reports the physical memory rounded to the nearest
   power of two and capped at 8 GiB, as the Device Memory specification
   describes, instead of a fixed 4.
+* Storage: the per-origin quota that `navigator.storage.estimate()`
+  reports and IndexedDB enforces is 60% of the size of the disk holding
+  the profile, as in other browsers, instead of a fixed 1 GiB. Private
+  windows keep the 1 GiB limit.
 
 1.0.57:
 ======
