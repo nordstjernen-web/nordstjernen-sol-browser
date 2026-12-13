@@ -1,0 +1,57 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Window global surface</title>
+<h1>Window global surface</h1>
+<pre id="result">Checking…</pre>
+<script>
+(() => {
+    const keys = Object.keys(window);
+    const names = Object.getOwnPropertyNames(window);
+    const descriptor = name => Object.getOwnPropertyDescriptor(window, name);
+    const rows = [];
+    function check(label, passed) {
+        rows.push(`${passed ? "PASS" : "FAIL"}  ${label}`);
+    }
+    for (const name of ["onclick", "onload", "onpointerdown"]) {
+        const d = descriptor(name);
+        check(`${name} is an enumerable event handler`,
+            keys.includes(name) && d.configurable &&
+            typeof d.get === "function" && typeof d.set === "function");
+    }
+    let event;
+    const click = new Event("click");
+    window.onclick = value => { event = value; };
+    window.dispatchEvent(click);
+    window.onclick = null;
+    check("onclick receives the dispatched event", event === click && window.onclick === null);
+    for (const name of ["indexedDB", "trustedTypes"]) {
+        const d = descriptor(name);
+        check(`${name} is an enumerable, readonly singleton`,
+            keys.includes(name) && d.configurable && typeof d.get === "function" &&
+            d.set === undefined && d.get.call(window) === window[name] && !!window[name]);
+    }
+    const frame = document.body.appendChild(document.createElement("iframe"));
+    for (const name of ["indexedDB", "trustedTypes"]) {
+        const child = frame.contentWindow;
+        const d = Object.getOwnPropertyDescriptor(child, name);
+        check(`${name} remains distinct in a same-origin iframe`,
+            d.enumerable && typeof d.get === "function" && d.set === undefined &&
+            child[name] !== window[name] && child[name] === child[name]);
+    }
+    frame.remove();
+    for (const name of ["Intl", "Event", "WebGLContextEvent"]) {
+        const d = descriptor(name);
+        check(`${name} is non-enumerable`, names.includes(name) &&
+            !keys.includes(name) && d.configurable && d.writable);
+    }
+    const C = window.WebGLContextEvent;
+    check("WebGLContextEvent carries the supplied status message",
+        typeof C === "function" && new C("webglcontextlost") instanceof Event &&
+        new C("webglcontextlost").statusMessage === "" &&
+        new C("webglcontextlost", {statusMessage: "lost"}).statusMessage === "lost");
+    check("Unsupported compatibility methods are absent",
+        !("scrollByLines" in window) && !("scrollByPages" in window) &&
+        !("webkitOfflineAudioContext" in window) && !("getAutoplayPolicy" in navigator));
+    document.getElementById("result").textContent = rows.join("\n");
+})();
+</script>

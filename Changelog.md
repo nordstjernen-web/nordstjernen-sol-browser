@@ -3,6 +3,8 @@ Changelog:
 
 1.0.57-dev:
 ======
+* JavaScript: correct Window event handler and factory property descriptors,
+  expose WebGLContextEvent, and remove obsolete compatibility globals.
 * Layout: a preserved newline at the end of an inline run no longer adds
   an extra empty line to code blocks and other preformatted text.
 * Fonts: apply `@font-face` `size-adjust` to the selected face's glyphs
