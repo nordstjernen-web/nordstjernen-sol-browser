@@ -3,6 +3,10 @@ Changelog:
 
 1.0.57-dev:
 ======
+* docs: `docs/engine-protocol.md` lists the `/visibility` and
+  `/ext-action` requests, the introduction of `docs/extensions.md`
+  describes what the extension support covers today, and a removed
+  message name is gone from `docs/HTML-compatibility.md`.
 * docs: `docs/CSS-compatibility.md` and `docs/HTML-compatibility.md` were
   checked against the source and a headless probe. Corrected rows include
   scroll-driven animations and `animation-composition` (implemented),
