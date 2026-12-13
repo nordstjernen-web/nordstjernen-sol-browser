@@ -4,8 +4,7 @@
 # Runs all of the fixed web-platform-tests slice tracked in
 # docs/wpt-scores.md, or just the given parts of it, through
 # scripts/wpt-run.sh. Results merge into docs/wpt-subtests.tsv (the
-# canonical per-subtest state; untouched areas carry over), a full
-# per-file snapshot is written to docs/wpt-runs/DATE-REV.tsv, and the
+# canonical per-subtest state; untouched areas carry over), and the
 # history row plus per-area table for docs/wpt-scores.md are printed.
 #
 # Usage: scripts/wpt-score.sh --wpt-root=DIR [PATH...]
@@ -84,14 +83,13 @@ done
 
 "$ROOT/scripts/wpt-run.sh" --results="$jsonl" "${OPTS[@]}" "${PATHS[@]}" >&2 || true
 
-mkdir -p "$ROOT/docs/wpt-runs"
 python3 - "$ROOT/docs/wpt-subtests.tsv" "$jsonl" \
-    "$ROOT/docs/wpt-runs/$date-$ns_rev.tsv" "$ROOT/docs/wpt-scores.md" \
+    "$ROOT/docs/wpt-scores.md" \
     "$date" "$ns_rev" "$wpt_rev" "$note" "${prefixes#,}" "${SLICES[@]}" <<'EOF'
 import json, os, sys
 
-subtsv, jsonl, filetsv, doc, date, ns_rev, wpt_rev, note, prefixes = sys.argv[1:10]
-areas = sys.argv[10:]
+subtsv, jsonl, doc, date, ns_rev, wpt_rev, note, prefixes = sys.argv[1:9]
+areas = sys.argv[9:]
 prefixes = [p for p in prefixes.split(',') if p]
 
 def read_doc(path):
@@ -144,16 +142,6 @@ for test, sub, status in merged:
     else:
         e[status] = e.get(status, 0) + 1
 
-with open(filetsv, 'w', encoding='utf-8') as f:
-    f.write("test\tharness\ttotal\tpass\tfail\ttimeout\tnotrun\tprecondition_failed\n")
-    for test in sorted(files):
-        e = files[test]
-        total = sum(e[k] for k in ('PASS', 'FAIL', 'TIMEOUT', 'NOTRUN',
-                                   'PRECONDITION_FAILED'))
-        f.write('\t'.join(str(x) for x in (test, e['harness'], total,
-                e['PASS'], e['FAIL'], e['TIMEOUT'], e['NOTRUN'],
-                e['PRECONDITION_FAILED'])) + '\n')
-
 def area_of(test):
     for a in areas:
         if test.startswith('/' + a + '/'):
@@ -188,8 +176,6 @@ hist_row = "| %s | %s | %s | %d/%d (%d%%) | %d/%d (%d%%) | %s |" % (
 
 section = [
     "## Per-area results — %s" % date,
-    "",
-    "Per-file detail for this run: `docs/wpt-runs/%s-%s.tsv`." % (date, ns_rev),
     "",
     "| Area | Files ok | Subtests passing | Fail | Timeout | Notrun | Precondition failed |",
     "|------|----------|------------------|------|---------|--------|---------------------|",
@@ -267,5 +253,4 @@ with open(doc, 'w', encoding='utf-8') as f:
 print(hist_row)
 print("updated: %s" % doc)
 EOF
-echo "per-file snapshot: $ROOT/docs/wpt-runs/$date-$ns_rev.tsv" >&2
 echo "per-subtest state: $ROOT/docs/wpt-subtests.tsv" >&2

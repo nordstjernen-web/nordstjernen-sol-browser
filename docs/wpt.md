@@ -174,8 +174,7 @@ looks right, set the repository variable `WPT_FYI_UPLOAD` to
 
 - `scripts/wpt-score.sh --wpt-root=DIR [PATH...]` — runs the tracked
   slice (or part of it) through `wpt-run.sh` and updates
-  [wpt-scores.md](wpt-scores.md), `wpt-subtests.tsv`, and a snapshot in
-  `wpt-runs/`.
+  [wpt-scores.md](wpt-scores.md) and `wpt-subtests.tsv`.
 - `scripts/wpt-fast.sh [--fast-root=DIR] [--jobs=N] [PATH...]` — runs
   the [wpt-fast](https://github.com/nordstjernen-web/wpt-fast) checkout
   in parallel, writes a `wptreport.json` (`--out=FILE`) and prints the

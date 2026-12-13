@@ -7,6 +7,9 @@ Changelog:
   two full WPT runs through wptrunner. Removed `docs/Ubuntu.md`, which
   described a snap recipe that was never written, and the three November
   full-run WPT reports that the December ones supersede.
+* docs: removed the per-run WPT snapshots in `docs/wpt-runs/` (June and
+  July 2026); `scripts/wpt-score.sh` no longer writes them, and
+  `docs/wpt-subtests.tsv` remains the per-subtest record.
 * Workers: when a worker that created an `OffscreenCanvas` exits, the
   canvas's node is freed on the worker's thread. That free no longer walks
   the page thread's video caches and WebGPU canvas table: both are now

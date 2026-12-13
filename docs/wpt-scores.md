@@ -97,8 +97,6 @@ touch.
 
 ## Per-area results — 2026-07-13
 
-Per-file detail for this run: `docs/wpt-runs/2026-07-13-14fcea1.tsv`.
-
 | Area | Files ok | Subtests passing | Fail | Timeout | Notrun | Precondition failed |
 |------|----------|------------------|------|---------|--------|---------------------|
 | `dom/nodes` | 171/278 | 12734/12965 | 206 | 10 | 9 | 6 |
@@ -260,12 +258,7 @@ Fresh results replace the matching rows in `docs/wpt-subtests.tsv`;
 everything not rerun carries over from the previous run, and the
 regenerated tables always cover the whole slice.
 
-## Data files
-
-`docs/wpt-runs/DATE-REV.tsv` is the per-test-file snapshot of each
-run — one row per test file with the harness status and subtest
-pass/fail/timeout/notrun/precondition_failed counts. Diffing two of
-them shows which test files regressed or improved between revisions.
+## Data file
 
 `docs/wpt-subtests.tsv` is the canonical per-subtest state — one row
 per individual subtest (test file, subtest name, status), plus a
@@ -284,7 +277,7 @@ The loop, drivable end-to-end by a Claude session:
    find the individual test files with the most failing subtests:
 
    ```sh
-   sort -t$'\t' -k5 -rn docs/wpt-runs/2026-06-27-e92c9b1.tsv | head -20
+   awk -F'\t' '$2 != "<harness>" && $3 != "PASS" { n[$1]++ } END { for (t in n) print n[t], t }' docs/wpt-subtests.tsv | sort -rn | head -20
    ```
 
 2. List the failing subtests by name, and the files whose harness
