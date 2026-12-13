@@ -1,7 +1,7 @@
 Changelog:
 ==Significant changes in each release:
 
-1.0.57-dev:
+1.0.57:
 ======
 * docs: `docs/engine-protocol.md` lists the `/visibility` and
   `/ext-action` requests, the introduction of `docs/extensions.md`
