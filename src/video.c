@@ -590,7 +590,7 @@ ns_video_free(gpointer p)
     g_free(v);
 }
 
-static GPtrArray *g_video_caches;
+static __thread GPtrArray *g_video_caches;
 
 ns_video_cache *
 ns_video_cache_new(void)

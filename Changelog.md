@@ -3,6 +3,11 @@ Changelog:
 
 1.0.57-dev:
 ======
+* Workers: when a worker that created an `OffscreenCanvas` exits, the
+  canvas's node is freed on the worker's thread. That free no longer walks
+  the page thread's video caches and WebGPU canvas table: both are now
+  per-thread, as the WebGL and SMIL tables already were, so the worker can
+  no longer read them while the page thread is resizing them.
 * Private windows: the cookies of a tab survive the switch to another
   site's renderer process. Each private renderer keeps its cookies in
   memory, and the renderer that took over after a site switch started
