@@ -21,11 +21,13 @@ WebGPU, audio, JavaScript-engine, CSS-animation, `color-mix()`,
 `@property` and `--act` notes were re-checked against the 1.0.31-dev
 source. The renderer-architecture section and the `iframe`, `video`,
 `audio`, `embed`/`object`, module-script, canvas, `OffscreenCanvas`,
-origin, worker and IndexedDB rows were updated for 1.0.51-dev; the other
-rows carry forward.
+origin, worker and IndexedDB rows were updated for 1.0.51-dev. For
+1.0.57-dev (2026-12-13) the partial and by-design rows, the XML section
+and the gap lists were checked again, with a headless probe page and
+against the source; the other rows carry forward.
 
-§1–§16 row tally (counted across the section tables below): **143 ✅
-implemented · 29 🟡 partial · 0 ❌ absent · 7 🚫 absent by design**.
+§1–§16 row tally (counted across the section tables below): **145 ✅
+implemented · 31 🟡 partial · 0 ❌ absent · 6 🚫 absent by design**.
 
 **Legend:** ✅ implemented · 🟡 partial / stubbed · ❌ absent ·
 🚫 absent by design (a project non-goal — see
@@ -82,7 +84,7 @@ features layered on top by the GTK shell are tracked here:
 | Per-page zoom | ✅ | renderer-side `scale` |
 | Find-in-page | ✅ | Ctrl+F search bar (live match count, next/prev with wrap) over a `/find` request → `ns_browser_find`, reusing the engine's `ns_box_*_match*` primitives with all matches painted and the active one emphasized |
 | Context menu (right-click) | ✅ | open/copy link, back/forward/reload, copy page address, select-all/copy selection, save as PDF/image |
-| DevTools / console | ✅ | F12 / Ctrl+Shift+J panel: streams `console.log`/`warn`/`error`/`info`/`debug` (`/console` poll) and evaluates JS in the live page (`/eval` → `ns_browser_eval`). No DOM/network inspector |
+| DevTools / console | ✅ | F12 / Ctrl+Shift+J panel: streams `console.log`/`warn`/`error`/`info`/`debug` (`/console` poll) and evaluates JS in the live page (`/eval` → `ns_browser_eval`), with Network, Performance, Layout and Elements tabs beside the Console |
 | Save / print / PDF export | ✅ | full-page PDF or PNG (context menu / Ctrl+P / Ctrl+S) via an `/export` request → `ns_browser_render_image`; the sandboxed renderer writes to its runtime dir and the shell copies to the chosen path. Printing paginates for paper, and `--export=pdf:FILE` saves a paged PDF from the command line ([printing.md](printing.md)) |
 | External audio/video player handoff | ✅ | clicking a `<video>`/`<audio>` in an undecodable format resolves the media URL (`/media` → `ns_browser_media_at`) and reports it over the renderer protocol, for an embedder to hand to a player of its own; the GTK shell launches nothing |
 | App menu · About | ✅ | toolbar menu button with About, Settings, and bookmarks (it links the engine's config/bookmarks store: `ns_config_get`, `ns_bookmarks_load`/`_add`) |
@@ -174,8 +176,8 @@ elements (`head title meta link style script noscript template`) to
 |-------|:--:|------|
 | `a href` navigation | ✅ | link ranges tracked in layout; navigation dispatched from `src/libnordstjernen.c` |
 | `target` | ✅ | stored on the link range |
-| `rel` (`noopener`/`noreferrer`/`nofollow`) | 🟡 | parsed; `noreferrer` interacts with Referrer-Policy; `noopener` semantics limited (single browsing context) |
-| `download` | 🟡 | recognised; save flow limited |
+| `rel` (`noopener`/`noreferrer`/`nofollow`) | 🟡 | parsed, and `relList.supports()` answers for them; `noreferrer` interacts with Referrer-Policy; a `window.open()` popup opened with the `noopener` or `noreferrer` feature gets no `opener` (`ns_popup_features_noopener` in `src/js.c`) |
+| `download` | 🟡 | activating a link that has the attribute hands the resolved URL and the suggested file name to the shell's download flow (`ns_js_set_download_cb`) instead of navigating |
 | `HTMLHyperlinkElementUtils` (`href`/`protocol`/`host`/`hostname`/`port`/`pathname`/`search`/`hash`/`origin`) | ✅ | typed URL decomposition via `ns_element_anchor_part_get` / `ns_element_anchor_href_set` (`src/js.c`); `href` resolves to absolute on read, parses on write |
 | `a.text` (descendant text content) | ✅ | per-spec dispatch in `ns_element_get_text` |
 | `ins` / `del` | ✅ | full HTMLModElement: styled by UA CSS (`ins` green underline, `del` red strike-through), and the element's only two IDL attributes are reflected per spec — `cite` as a **URL** (resolved to an absolute URL on read via the shared URL-reflection path in `ns_element_attr_getter`, `src/js.c`; `getAttribute` still returns the literal) and `dateTime` as a plain string. `ins`/`del` define no further behaviour in the spec |
@@ -366,7 +368,7 @@ surface).
 | `navigator.sendBeacon(url, body?)` | ✅ | fire-and-forget HTTP POST through the regular fetch pipeline (`ns_navigator_sendBeacon` in `src/js.c`); body type is inferred and the Content-Type chosen accordingly — string → `text/plain;charset=UTF-8`, `Blob`/`File` → `blob.type`, `URLSearchParams` → urlencoded, `FormData` → multipart with CSPRNG boundary, `ArrayBuffer`/typed array → raw bytes. Same-origin policy and the rest of the fetch security pipeline apply. Returns `false` on non-string URL or non-`http(s)` scheme; otherwise `true` |
 | `navigator.clipboard.writeText(text)` | 🟡 | in a windowed context, writes through the GTK clipboard (`gdk_clipboard_set_text`) and resolves; in headless / no-clipboard contexts rejects with `NotAllowedError`. Other clipboard methods (`readText`/`read`/`write`) still reject — read access is intentionally not exposed |
 | Cookie Store API | 🟡 | `cookieStore` exposes promise-based `get`/`getAll`/`set`/`delete` over the cookie store (`src/cookies.c`) with each cookie's real `domain`, `path`, `expires`, `secure` and `sameSite`; `set`/`delete` apply the API defaults (path `/`, `SameSite=Strict`, `Secure` in a secure context) and fire `change` events with `changed`/`deleted` lists; changes made by HTTP responses or `document.cookie` do not fire events and the service-worker exposure is not implemented |
-| `navigator.*` device APIs (geolocation, sensors, …) | 🚫 | by design |
+| `navigator.*` device APIs (geolocation, sensors, …) | 🚫 | by design. `navigator.geolocation` exists so that feature checks pass, and every request fails with "User denied Geolocation"; there are no sensor, Bluetooth, USB, serial or HID interfaces. Camera and microphone capture (`getUserMedia`) is supported behind a per-site permission prompt |
 
 ## §9 Communication
 
@@ -374,7 +376,7 @@ surface).
 |-----|:--:|------|
 | `MessageEvent` | ✅ | |
 | `WebSocket` (`ws://`/`wss://`) | ✅ | libcurl's native WebSocket API (`curl_ws_send`/`curl_ws_recv`: text/binary, fragmentation, ping/pong, close, subprotocol negotiation). `meson setup` requires libcurl ≥ 8.11 built with the `ws`/`wss` protocols (Ubuntu 25.04+, Debian 13); should the runtime libcurl still lack them, the `WebSocket` constructor throws instead of failing silently |
-| Cross-document `postMessage` | ✅ | `window.postMessage` `structuredClone`s the payload and delivers it asynchronously (task) as a fully-formed `MessageEvent` — `data` (the clone), `origin` (sender origin), `source` (sender `WindowProxy`), `lastEventId` `""`, empty `ports` — to both `onmessage` and `addEventListener('message')`. `targetOrigin` is honoured (`"*"`/`"/"`/exact-origin match, else dropped). The `MessageEvent` constructor itself now reflects every dictionary member (`data`/`origin`/`lastEventId`/`source`/`ports`) with spec defaults (`ns_message_event_ctor` in `src/js.c`). Delivery between *separate* browsing contexts is bounded by the shared single-runtime model (one window object per tab), so messaging is realised within a browsing context rather than isolated per child frame |
+| Cross-document `postMessage` | ✅ | `window.postMessage` `structuredClone`s the payload and delivers it asynchronously (task) as a fully-formed `MessageEvent` — `data` (the clone), `origin` (sender origin), `source` (sender `WindowProxy`), `lastEventId` `""`, empty `ports` — to both `onmessage` and `addEventListener('message')`. `targetOrigin` is honoured (`"*"`/`"/"`/exact-origin match, else dropped). The `MessageEvent` constructor itself now reflects every dictionary member (`data`/`origin`/`lastEventId`/`source`/`ports`) with spec defaults (`ns_message_event_ctor` in `src/js.c`). Each frame has its own realm and `Window`, so a message between a page and its frame crosses realms |
 | `MessageChannel` / `MessagePort` | ✅ | `new MessageChannel()` entangles `port1`/`port2` (both chain to the real `MessageChannel`/`MessagePort` prototypes, so `instanceof` works). `postMessage` `structuredClone`s the payload and delivers it asynchronously (microtask) to the entangled port as a `MessageEvent`; the port message queue starts disabled, so messages are buffered until the receiving port is enabled — assigning `onmessage` enables it (and flushes the backlog) and `start()` enables it explicitly, matching the spec rule that `addEventListener('message')` without `start()` receives nothing. `close()` detaches the port. Cross-agent port *transfer* is out of scope under the shared single-runtime model |
 | Server-sent events (`EventSource`) | ✅ | libcurl-backed streaming client (`src/eventsource.c`): `onopen`/`onmessage`/`onerror`, named events via `addEventListener`, multi-line `data`, `id` → `lastEventId`, `retry`, automatic reconnection with `Last-Event-ID`, and `close()`; HTTPS pages refuse `http:` streams and `connect-src` CSP is enforced |
 
@@ -514,12 +516,15 @@ and self-closing tags. This drives two paths:
   well-formedness is enforced — a malformed XHTML frame falls back to a
   parse-error page.
 
-Still partial: the top-level *navigation* path for a page served as
-`application/xhtml+xml` is still handled by the HTML parser (only
-embedded frames and `DOMParser` use the XML path); XML `Name`
-validation is ASCII-pragmatic rather than the full Unicode production;
-and only the five predefined entities (plus `&nbsp;`) and numeric
-references are recognised — DTD-declared entity sets are not.
+A page served as `application/xhtml+xml` is parsed the same way at the
+top level (`ns_xhtml_parse_document` in `src/html_parser.c`).
+
+Still partial: XML `Name` validation is ASCII-pragmatic rather than the
+full Unicode production. Entities declared in the internal DTD subset
+are expanded, within depth and size limits, and a `DOCTYPE` naming one
+of the XHTML or MathML DTDs makes the HTML named entities available;
+external DTDs are never fetched, so any other entity reference is a
+well-formedness error. There is no `XSLTProcessor`.
 
 ## §15 Rendering
 
@@ -552,7 +557,7 @@ CSS support (abridged):
   and `Q`.
 - ✅ Typography, CSS Color 4 `rgb()`/`hsl()`/`hwb()` space/slash syntax
   plus `lab()`/`lch()`/`oklab()`/`oklch()` conversion to sRGB, and
-  CSS Color 5 `color-mix()` (`srgb` and `oklab`/`oklch` interpolation),
+  CSS Color 5 `color-mix()` (every interpolation space),
   backgrounds (incl. linear/radial/conic gradients and external
   stylesheet-relative `url(...)` resources),
   transforms (2D/3D), transitions/animations (any property whose values
@@ -709,7 +714,7 @@ path in `src/layout.h`.
 |---------|:--:|------|
 | `frame` / `frameset` | 🚫 | `display:none`; not rendered |
 | `applet` | 🚫 | no Java; `display:none` |
-| `marquee` | 🚫 | `display:none`; not rendered |
+| `marquee` | 🟡 | an `HTMLMarqueeElement` laid out as an `inline-block` with `overflow: hidden`; its contents are shown but do not scroll |
 | `blink` | 🟡 | an `HTMLUnknownElement` laid out inline; its contents do not blink (the built-in animation was removed in 1.0.47) |
 | `basefont` `noembed` `isindex` | 🚫 | `display:none` / inert |
 | Presentational attributes (`align`, `bgcolor`, `<font>`) | 🟡 | a subset mapped to CSS where common (`presentational_hints_css` in `src/css.c`): `bgcolor`/`text`/`<font color/face/size>`, `width`/`height`, `hspace`/`vspace`, `<hr align/color/size/noshade>` (`color` drives the rule's `background-color`, `noshade` renders a solid grey bar), `<img align>` (left/right float plus top/middle/bottom `vertical-align`), `<textarea wrap=off>`→`white-space: pre`, `<table frame/rules>` (see §4.9), and the table family — `cellspacing`→`border-spacing`, `cellpadding`→cell `padding`, `<td/th align/valign/nowrap>`, `<table align=left/right>`→`float` and `align=center`→auto side margins (centred by `layout_table`), and **`<table border=N>`** maps the legacy grid: an outer table border plus a `1px solid` border on every `td`/`th` (the classic `border="1"` grid), while `border="0"` stays gridless. The legacy **list attributes** are honoured in `src/paint.c`: `<ol start>`/`<ol reversed>`/`<li value>` drive ordinal numbering (`list_item_ordinal` — start seeds the first number, reversed counts down, a `value` resets the running count), and `<ol type>`/`<ul type>`/`<li type>` map to `list-style-type` as a presentational hint (`presentational_hints_css` in `src/css.c`, applied at `NS_CSS_ORIGIN_PRESENTATIONAL` so it overrides the UA default but loses to author CSS): ol/li `1`/`a`/`A`/`i`/`I` → decimal / lower- and upper-alpha / lower- and upper-roman (case-sensitive), ul/li `disc`/`circle`/`square` (case-insensitive) |

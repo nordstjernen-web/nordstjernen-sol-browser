@@ -22,7 +22,10 @@ the 1.0.31-dev source. The `env()`, flow-relative property, sticky,
 after a check against CSS Snapshot 2026 (see
 [Checked against CSS Snapshot 2026](#checked-against-css-snapshot-2026)).
 The `grid-template-areas`, constructable-stylesheet and View Transitions
-rows were updated for 1.0.51-dev.
+rows were updated for 1.0.51-dev. For 1.0.57-dev (2026-12-13) the rows
+marked partial or absent, the CSSOM table and the gap lists were checked
+again, with a headless probe page and against the source: the animation,
+`filter`, flex baseline, container-query, selector and CSSOM rows changed.
 
 **Legend:** ✅ implemented · 🟡 partial / approximated · ❌ absent ·
 🚫 absent by design (a project non-goal — see
@@ -69,7 +72,7 @@ rows were updated for 1.0.51-dev.
 | Font-relative `cap`, `ic`, `ch`, `ex` | ✅ | font-measured at cascade time (`resolve_em_units` in `src/css.c` via a Pango metrics callback in `src/paint.c`): `ch` is the advance of `0`, `ex` the x-height of `x`, `cap` the cap-height of `H`, `ic` the advance of `水`, all measured for the element's computed family/size/weight/style; they respond to the actual font (e.g. `1ch` differs between monospace, serif, and bold). Falls back to the old `0.5/0.7/1.0em` factors if no metrics provider is registered, and `calc()`/`background-size`/box-shadow keep the factor-based approximation |
 | Absolute `Q`, `pt`, `cm`, `mm`, `in`, `pc` | ✅ | exact CSS ratios from `1in = 96px = 2.54cm` (`pt = 96/72`, `cm = 96/2.54`, `mm = 96/25.4`, `Q = 96/101.6`) |
 | `calc()` | ✅ | percentage + px mix; nested. Specified values serialize per the Values 4 "serialize a math function" rules (`css.c`'s typed math sum): terms of the same type are summed, absolute lengths/angles/times/frequencies/resolutions fold to their canonical unit (`px`/`deg`/`s`/`hz`/`dppx`), products and quotients by a number distribute, and a sum that cannot reduce to one term serializes sorted — number, then percentage, then dimensions in ASCII-alphabetical unit order — so `calc(1px + 1%)` is `calc(1% + 1px)`, `calc(1px + 2em + 3rem + 4%)` is `calc(4% + 2em + 1px + 3rem)`, and `calc(2 * (1px + 1em))` is `calc(2em + 2px)`. A single-argument `min()`/`max()` reduces to `calc()`; a comparison that needs layout (`min(20px, 10%)`) stays as authored |
-| Math `round()` / `mod()` / `rem()` / `abs()` / `min()` / `max()` / `clamp()` | ✅ | the Values 4 length-math subset |
+| Math `round()` / `mod()` / `rem()` / `abs()` / `sign()` / `min()` / `max()` / `clamp()`, `sin()` and the other trigonometric functions, `pow()`, `sibling-index()` | ✅ | resolved in computed values (`calc(sin(90deg) * 10px)` is `10px`). `calc-size()` and `if()` are not parsed |
 
 ## Box model & sizing (Box 3, Sizing 3, Overflow 3)
 
@@ -117,7 +120,7 @@ rows were updated for 1.0.51-dev.
 | `flex-wrap` | ✅ | each line honours the reversed main axis the same way a non-wrapping row does |
 | `flex-grow` / `flex-shrink` / `flex-basis` / `flex` shorthand | ✅ | a row item with a definite flex base size takes the main size the container assigned rather than its own `width`, so shrinking works; verified against hand-computed values for shrink weights, `flex-basis` over `width`, `box-sizing: border-box`, min/max clamping and percentages |
 | `justify-content` (start/end/center/space-between/around/evenly) | ✅ | |
-| `align-items` / `align-self` (start/end/center/stretch/baseline) | ✅ | baseline approximated |
+| `align-items` / `align-self` (start/end/center/stretch/baseline) | ✅ | `baseline` aligns the items' first baselines (`flex_item_baseline` in `src/layout.c`); an item without one, or in a vertical writing mode, uses a synthesized baseline |
 | `align-content` for wrapped lines | ✅ | verified: center/flex-end/space-*/stretch pack the cross-axis line group when the container has spare cross size (`layout_flex_row_wrap` in `src/layout.c`) |
 | `gap` / `row-gap` / `column-gap` | ✅ | |
 | `order` | ✅ | |
@@ -240,7 +243,7 @@ rows were updated for 1.0.51-dev.
 | View Transitions (`view-transition-name`, `::view-transition-*`) | 🟡 | `document.startViewTransition()` cross-fades the whole page from a snapshot of the old state to the new one over 250 ms. Named elements are not captured or animated separately, the pseudo-elements are not rendered or styleable, and cross-document transitions are not supported |
 | 2D/3D `transform` (translate/scale/rotate/skew/matrix), `transform-origin` | ✅ | `getComputedStyle().transform` returns the CSSOM **resolved value** — the function list is composed into a single `matrix(...)` (2D) or `matrix3d(...)` (3D, column-order) via `ns_css_transform_to_mat4`, with translate percentages resolved against the border box (`ns_computed_transform_matrix` in `src/js.c`); `none` when no transform |
 | `transition` | ✅ | `src/anim.c`; any animatable property whose start and end values interpolate (`ns_css_value_interpolate`), with `visibility` animating discretely; respects `prefers-reduced-motion` |
-| `@keyframes` + `animation` | 🟡 | any property the keyframes set, interpolated the same way (values that cannot interpolate flip at the midpoint), with per-keyframe timing functions; `animation-direction` (normal/reverse/alternate/alternate-reverse) and `animation-fill-mode` (none/forwards/backwards/both) honoured. `animation-composition` and `animation-timeline` (scroll-driven animations) are not applied |
+| `@keyframes` + `animation` | 🟡 | any property the keyframes set, interpolated the same way (values that cannot interpolate flip at the midpoint), with per-keyframe timing functions; `animation-direction` (normal/reverse/alternate/alternate-reverse), `animation-fill-mode` (none/forwards/backwards/both) and `animation-composition` honoured. Scroll-driven animations: `animation-timeline: scroll(...)` and a named `scroll-timeline` drive the animation from the scroller's offset. `view()` and named view timelines are parsed but run on the document clock, and there is no `ScrollTimeline` / `ViewTimeline` interface |
 | Easing (`linear`/`ease`/`ease-in`/`-out`/`-in-out`, `steps()`, `step-start`/`step-end`, `cubic-bezier()`) | ✅ | steps() jump terms and a Newton-Raphson cubic-bezier solver in `src/anim.c` |
 
 ## Visual effects (Filter Effects 1, Compositing 1, Masking 1)
@@ -248,7 +251,7 @@ rows were updated for 1.0.51-dev.
 | Topic | Status | Notes |
 |-------|:--:|------|
 | `opacity` | ✅ | |
-| `filter` (grayscale/sepia/invert/brightness/contrast/saturate/blur/drop-shadow) | ✅ | on images; `blur()` is a separable box blur; `drop-shadow()` uses the image alpha mask, CSS lengths, and parsed colors/currentColor |
+| `filter` (grayscale/sepia/invert/brightness/contrast/saturate/blur/drop-shadow) · `backdrop-filter` | ✅ | on images and on whole elements, which are painted to a layer and filtered; `blur()` is a separable box blur; `drop-shadow()` uses the alpha mask, CSS lengths, and parsed colors/currentColor |
 | `mix-blend-mode` | ✅ | |
 | `background-blend-mode` | ✅ | per-layer, isolated to the element's own background |
 | `clip-path` (basic shapes) | 🟡 | `circle()`, `ellipse()`, `inset()`, `rect()`, `xywh()`, `polygon()`, `path()`, `shape()` with geometry boxes; canonical specified and computed serialization; interpolation and `add` composition; `path()` and `shape()` are parsed and serialized but not yet painted |
@@ -260,16 +263,18 @@ rows were updated for 1.0.51-dev.
 
 ## Selectors (Selectors 4)
 
+| Group | Status | Notes |
+|-------|:--:|------|
 | `::highlight(name)` with `Highlight` / `CSS.highlights` | 🟡 | paints `color` and `background-color` over registered ranges, inherited from ancestors; matching rules apply in document order (specificity, layers and `!important` are not weighed), text-decoration and shadows are not painted, and a range changed after registration is picked up at the next registry or `Highlight` change |
-| Group | Status |
-|-------|:--:|
-| Type / `*` / `.class` / `#id` / `[attr]` (all matchers, `i` flag) | ✅ |
+| Type / `*` / `.class` / `#id` / `[attr]` (all matchers, `i` and `s` flags) | ✅ |
 | Combinators (descendant, `>`, `+`, `~`) | ✅ |
 | Structural (`:first/last/only-child`, `:first/last/only-of-type`, `:nth-child`/`:nth-of-type`/`-last-*`, `:nth-child(… of S)`, `:empty`, `:root`) | ✅ | `:empty` follows Selectors 4: comments and document whitespace do not block a match; element children and non-whitespace text do |
 | Logical `:is()` / `:where()` / `:not()` / `:has()` | ✅ (bounded) |
 | Links/state `:link`/`:visited`/`:any-link`/`:hover`/`:active`/`:focus`/`:focus-within`/`:focus-visible`/`:target`/`:target-within` | ✅ | `:hover` and `:active` are live in the GUI: hover tracks the pointer, and `:active` matches the pressed element and its ancestors between the primary-button press (`ns_browser_click`) and release (`ns_browser_release`); restyles only run when the page has `:hover`/`:active` rules |
 | Forms `:checked`/`:default`/`:indeterminate`/`:disabled`/`:enabled`/`:required`/`:optional`/`:valid`/`:invalid`/`:in-range`/`:out-of-range`/`:read-only`/`:read-write`/`:placeholder-shown`/`:blank` | ✅ | `:checked` matches an `option` by its live selectedness — including the implicitly selected first option of a non-`multiple` select — not just the `selected` content attribute |
 | `:lang()` / `:dir()` / `:defined` / `:open` / `:popover-open` / `:modal` / `:scope` | ✅ |
+| Shadow DOM `:host` / `:host()` / `:host-context()` / `::slotted()` / `::part()` | ✅ |
+| `:state()` | ❌ | the selector is not parsed; `ElementInternals.states` is a plain set that matches nothing |
 | Pseudo-elements `::before`/`::after`/`::first-letter`/`::first-line`/`::marker`/`::placeholder`/`::selection`/`::backdrop` | ✅ (`::backdrop` partial) |
 
 ## At-rules & queries (Conditional 3/4, MQ 4/5, Containment 3, `@scope`)
@@ -283,7 +288,7 @@ rows were updated for 1.0.51-dev.
 | `@keyframes` | 🟡 | see animation |
 | `@property` | ✅ | `initial-value` + `inherits` honoured; `syntax` parsed and enforced (see Syntax & cascade) |
 | `@scope` | ✅ | roots/limits, `:scope`, proximity |
-| `@container` + `container-type`/`container-name` | ✅ | container query units resolve |
+| `@container` + `container-type`/`container-name` | 🟡 | size queries, and container query units resolve. `style()` and `scroll-state()` conditions parse but never match, and `container-type: scroll-state` is rejected |
 | `@layer` | ✅ | layers are ordered as a tree (`css_layer_ranks_finalize` in `src/css.c`): sublayers sort within their parent in first-declaration order, a layer's own un-sublayered declarations act as its implicit final sublayer, and nested anonymous layers stay nested |
 | `@page` | ✅ | sheet size from a name (`A4`, `letter`, `legal`, `ledger`, the A/B series), from one or two lengths, or from `portrait`/`landscape`, plus its margins (`src/print.c`) |
 | `@media print` | ✅ | the media type is the one being laid out for, so a print stylesheet applies while paginating |
@@ -314,8 +319,8 @@ same task.
 | `insertRule` / `deleteRule` (sheet + grouping) | ✅ | index validation (`IndexSizeError`), parse errors (`SyntaxError`), `@import`/`@namespace` constraints; mutates the live `CSSRuleList` in place |
 | `CSSGroupingRule` / `CSSMediaRule` / `CSSSupportsRule` | ✅ | nested `cssRules`; `CSSMediaRule` serializes its media query list (lower-cased types/features, leading `all and` dropped), and `media.appendMedium` / `deleteMedium` / assignment change the rule's condition |
 | `CSSStyleDeclaration` (`el.style`) | ✅ | `getPropertyValue` / `setProperty` / `removeProperty` / `getPropertyPriority`, indexed `item()` + `length`, `Symbol.iterator`, `cssText` round-trip |
-| `new CSSStyleSheet()` + `adoptedStyleSheets` | 🟡 | `replace` / `replaceSync` apply styles and `adoptedStyleSheets` works on documents and shadow roots; a CSS module script (`import sheet from "./x.css" with { type: "css" }`) yields such a sheet; rule introspection on a *constructed* sheet is limited |
-| Full selector serialization | ❌ | the CSSOM "serialize a group of selectors" canonicalisation (e.g. `*\|div` → `div`, `:after` → `::after`) is not implemented |
+| `new CSSStyleSheet()` + `adoptedStyleSheets` | ✅ | `replace` / `replaceSync` apply styles and `adoptedStyleSheets` works on documents and shadow roots; a CSS module script (`import sheet from "./x.css" with { type: "css" }`) yields such a sheet; `cssRules`, `insertRule` and `deleteRule` work on a constructed sheet |
+| Selector serialization | 🟡 | `selectorText` canonicalises `*\|div` → `div`, `:after` → `::after`, combinator spacing and `an+b`; it keeps the authored case of pseudo-classes and pseudo-elements (`:HOVER`, `::BEFORE`) and the authored spacing inside attribute selectors and `:is()` argument lists |
 
 ---
 
@@ -334,7 +339,7 @@ pass. What that check found and is still open:
 | `column-span: all` | ❌ | parsed, the element stays in its column |
 | `offset-path` (Motion Path 1) | ❌ | parsed, the box is not moved |
 | Ruby layout | ❌ | `<rt>` renders inline after its base |
-| `:state()` | ❌ | `ElementInternals.states` is a stub |
+| `:state()` | ❌ | the selector is not parsed; `ElementInternals.states` holds the names but nothing matches them |
 | Parsed without effect | ❌ | `text-emphasis`, `box-decoration-break`, `text-combine-upright`, `mask-border`, `font-palette`, `font-size-adjust`, `font-synthesis`, `font-optical-sizing`, `hyphenate-character`, `line-break`, `image-orientation`, `margin-trim`, `display: run-in`, `view-transition-name` |
 | View Transitions 1 | 🟡 | `document.startViewTransition()` cross-fades the whole page over 250 ms; elements with `view-transition-name` are not animated separately and the `::view-transition-*` pseudo-elements cannot be styled |
 
@@ -353,16 +358,18 @@ Ordered by how often they block ordinary browsing:
 
 1. `writing-mode` / full bidi — partial (no orthogonal-flow layout or
    full bidi override); affects CJK and some RTL layouts.
-2. `scrollWidth` / `scrollHeight` on inline-level boxes (`inline-block`,
-   `inline-flex`, `inline-grid`) do not match `clientWidth`/`clientHeight`
-   when there is no overflow.
-3. `attr()` substitutes when generated content is rendered but not when
-   `getComputedStyle().content` is serialized, so the resolved value
-   still reads `attr(...)`.
+2. Container `style()` queries never match, so a rule inside one is
+   never applied.
+3. `column-span: all` — the element stays in its column.
+4. `:state()` — custom elements that style themselves by custom state
+   get none of those rules.
+5. View timelines (`animation-timeline: view()`), which run on the
+   document clock instead of following the element through the viewport.
 
 (`border-image`, `border-collapse` shared-edge de-duplication, exact
-absolute units and single-text-run multi-column fragmentation have since
-been implemented.)
+absolute units, single-text-run multi-column fragmentation, `attr()` in
+the resolved `content` value and `scrollWidth` / `scrollHeight` on
+inline-level boxes have since been implemented.)
 
 ## How to re-check this document
 
