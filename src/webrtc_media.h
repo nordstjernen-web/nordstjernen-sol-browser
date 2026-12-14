@@ -10,6 +10,7 @@ G_BEGIN_DECLS
 typedef struct ns_rtc_media ns_rtc_media;
 
 typedef struct ns_rtc_audio_stats {
+    guint ssrc_received;
     guint packets_received;
     guint bytes_received;
     int   level_received;

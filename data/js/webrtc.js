@@ -276,14 +276,53 @@
     }
     eventTarget(RTCSctpTransport, ['statechange']);
 
-    function remoteTrack(pc, kind) {
+    function remoteTrack(pc, kind, source) {
         var track = Object.create(MediaStreamTrack.prototype);
         MediaStreamTrack.call(track);
+        source = source || { pc: pc, video: null, muted: true, tracks: [] };
+        source.tracks.push(track);
         track.kind = kind;
         track.label = 'remote ' + kind;
-        track.muted = true;
-        track._ndPc = pc;
+        track.muted = source.muted;
+        track._ndRemote = source;
+        Object.defineProperty(track, '_ndPc', {
+            get: function () { return source.pc; }, configurable: true
+        });
+        Object.defineProperty(track, '_ndRtcVideo', {
+            get: function () { return source.video; }, configurable: true
+        });
+        track.clone = function () {
+            var copy = remoteTrack(pc, kind, source);
+            copy.enabled = this.enabled;
+            copy.contentHint = this.contentHint;
+            if (this.readyState === 'ended') copy.readyState = 'ended';
+            return copy;
+        };
         return track;
+    }
+
+    function remoteTracks(track) {
+        return track._ndRemote.tracks.filter(function (t) {
+            return t.readyState !== 'ended';
+        });
+    }
+
+    function remoteMuted(track, muted) {
+        var source = track._ndRemote;
+        if (source.muted === muted) return;
+        source.muted = muted;
+        remoteTracks(track).forEach(function (t) {
+            t.muted = muted;
+            t.dispatchEvent(new global.Event(muted ? 'mute' : 'unmute'));
+        });
+    }
+
+    function remoteVideo(track, token) {
+        var source = track._ndRemote;
+        if (source.video === token) return;
+        source.video = token;
+        if (typeof global.__nd_stream_changed !== 'function') return;
+        remoteTracks(track).forEach(function (t) { global.__nd_stream_changed(t); });
     }
 
     function RTCRtpSender(pc, kind, track) {
@@ -367,7 +406,8 @@
         this._track = 0;
         this._ssrc = randomSsrc();
         this._rtxSsrc = randomSsrc();
-        this._fired = false;
+        this._receiving = false;
+        this._remoteStreamId = null;
         if (Array.isArray(init.streams)) this.sender._streams = init.streams.slice();
         if (Array.isArray(init.sendEncodings) && init.sendEncodings.length)
             this.sender._encodings = init.sendEncodings.map(function (e) {
@@ -633,6 +673,7 @@
         this._transceivers = [];
         this._tracks = {};
         this._nextMid = 0;
+        this._sent = {};
         this._cname = randomId(16);
         this._local = null;
         this._remote = null;
@@ -962,10 +1003,7 @@
             var direction = t.currentDirection || '';
             if (/recv/.test(direction)) {
                 receivePayload = payload;
-                if (t.receiver.track.muted) {
-                    t.receiver.track.muted = false;
-                    t.receiver.track.dispatchEvent(new global.Event('unmute'));
-                }
+                remoteMuted(t.receiver.track, false);
             }
             if (sending || !/send/.test(direction)) return;
             var track = t.sender.track;
@@ -975,6 +1013,7 @@
                       native.audioSend(this._id, true, t._track,
                                        ssrc > 0 ? ssrc : t._ssrc, payload,
                                        sectionNumber(theirs, AUDIO_LEVEL_EXT));
+            if (sending) this._sent.audio = { ssrc: ssrc > 0 ? ssrc : t._ssrc, mid: t.mid };
         }, this);
         if (!sending) native.audioSend(this._id, false);
         if (receivePayload >= 0) native.audioReceive(this._id, receivePayload);
@@ -1004,17 +1043,9 @@
                     var token = native.videoReceive(this._id, String(t.mid), payload,
                                                     ssrcs, t._open ? t._track : null,
                                                     sectionNumber(theirs, MID_EXT));
-                    var track = t.receiver.track;
-                    if (token && track._ndRtcVideo !== token) {
-                        track._ndRtcVideo = token;
-                        if (typeof global.__nd_stream_changed === 'function')
-                            global.__nd_stream_changed(track);
-                    }
+                    if (token) remoteVideo(t.receiver.track, token);
                 }
-                if (t.receiver.track.muted && t.receiver.track._ndRtcVideo) {
-                    t.receiver.track.muted = false;
-                    t.receiver.track.dispatchEvent(new global.Event('unmute'));
-                }
+                if (t.receiver.track._ndRtcVideo) remoteMuted(t.receiver.track, false);
             }
             if (sending || !/send/.test(direction)) return;
             var source = t.sender.track;
@@ -1023,6 +1054,7 @@
                       source.readyState !== 'ended' && t._open &&
                       native.videoSend(this._id, true, t._track,
                                        ssrc > 0 ? ssrc : t._ssrc, payload);
+            if (sending) this._sent.video = { ssrc: ssrc > 0 ? ssrc : t._ssrc, mid: t.mid };
         }, this);
         if (!sending) native.videoSend(this._id, false);
     };
@@ -1039,25 +1071,43 @@
         sdpSections(this._remote && this._remote.sdp).forEach(function (s) {
             if (s.mid !== null) remote[s.mid] = s;
         });
+        var known = this._remoteStreams || (this._remoteStreams = {});
         this._transceivers.forEach(function (transceiver) {
             var theirs = remote[transceiver.mid];
-            if (!theirs || theirs.rejected || transceiver.stopped || transceiver._fired ||
-                !/send/.test(theirs.direction) || !/recv/.test(transceiver._direction))
-                return;
-            transceiver._fired = true;
-            var streams = [];
-            if (theirs.msid && theirs.msid[0] && theirs.msid[0] !== '-') {
-                var stream = new MediaStream();
-                stream.id = theirs.msid[0];
-                stream.addTrack(transceiver.receiver.track);
-                streams.push(stream);
+            var track = transceiver.receiver.track;
+            var receiving = !!theirs && !theirs.rejected && !transceiver.stopped &&
+                            /send/.test(theirs.direction) &&
+                            /recv/.test(transceiver._direction);
+            var id = receiving && theirs.msid && theirs.msid[0] !== '-'
+                ? theirs.msid[0] : null;
+            var previous = transceiver._remoteStreamId;
+            if (previous !== id && previous !== null && known[previous]) {
+                known[previous].removeTrack(track);
+                if (!known[previous].getTracks().length) delete known[previous];
             }
+            var streams = [];
+            if (id) {
+                if (!known[id]) {
+                    known[id] = new MediaStream();
+                    known[id].id = id;
+                }
+                if (previous !== id) known[id].addTrack(track);
+                streams.push(known[id]);
+            }
+            transceiver._remoteStreamId = id;
+            var was = transceiver._receiving;
+            transceiver._receiving = receiving;
+            if (receiving === was) return;
             later(function () {
                 if (self._closed) return;
-                self.dispatchEvent(makeEvent('track', {
-                    receiver: transceiver.receiver, track: transceiver.receiver.track,
-                    streams: streams, transceiver: transceiver
-                }));
+                if (receiving) {
+                    self.dispatchEvent(makeEvent('track', {
+                        receiver: transceiver.receiver, track: track,
+                        streams: streams, transceiver: transceiver
+                    }));
+                } else {
+                    remoteMuted(track, true);
+                }
             });
         });
     };
@@ -1216,26 +1266,48 @@
                 priority: remote.priority
             });
         }
+        var self = this;
+        function received(kind, ssrc) {
+            var found = { ssrc: ssrc, mid: undefined, trackIdentifier: undefined };
+            sdpSections(self._remote && self._remote.sdp).forEach(function (section) {
+                if (section.kind !== kind || sectionSsrcs(section).indexOf(ssrc) < 0) return;
+                found.mid = section.mid;
+            });
+            self._transceivers.forEach(function (t) {
+                if (t._kind !== kind || t.stopped) return;
+                if (found.mid === undefined ? t._receiving : t.mid === found.mid) {
+                    found.mid = t.mid;
+                    found.trackIdentifier = t.receiver.track.id;
+                }
+            });
+            return found;
+        }
         var audio = this._closed ? null : native.audioStats(this._id);
-        if (audio && audio.packetsReceived)
+        var from = audio && audio.packetsReceived ? received('audio', audio.ssrcReceived) : null;
+        if (from)
             report.set('IA01', {
                 id: 'IA01', type: 'inbound-rtp', kind: 'audio', mediaType: 'audio',
-                timestamp: now, transportId: 'T01',
+                timestamp: now, transportId: 'T01', ssrc: from.ssrc, mid: from.mid,
+                trackIdentifier: from.trackIdentifier,
                 packetsReceived: audio.packetsReceived,
                 bytesReceived: audio.bytesReceived, packetsLost: 0, jitter: 0,
                 audioLevel: Math.pow(10, -audio.levelReceived / 20)
             });
-        if (audio && audio.packetsSent)
+        if (audio && audio.packetsSent && this._sent.audio)
             report.set('OA01', {
                 id: 'OA01', type: 'outbound-rtp', kind: 'audio', mediaType: 'audio',
-                timestamp: now, transportId: 'T01',
+                timestamp: now, transportId: 'T01', ssrc: this._sent.audio.ssrc,
+                mid: this._sent.audio.mid,
                 packetsSent: audio.packetsSent, bytesSent: audio.bytesSent
             });
         var video = this._closed ? null : native.videoStats(this._id);
-        if (video && video.packetsReceived)
+        from = video && video.packetsReceived ? received('video', video.ssrcReceived) : null;
+        if (from)
             report.set('IV01', {
                 id: 'IV01', type: 'inbound-rtp', kind: 'video', mediaType: 'video',
-                timestamp: now, transportId: 'T01',
+                timestamp: now, transportId: 'T01', ssrc: from.ssrc, mid: from.mid,
+                trackIdentifier: from.trackIdentifier,
+                framesReceived: video.framesDecoded,
                 packetsReceived: video.packetsReceived,
                 bytesReceived: video.bytesReceived, packetsLost: video.packetsLost,
                 framesDecoded: video.framesDecoded,
@@ -1243,10 +1315,11 @@
                 frameWidth: video.widthReceived, frameHeight: video.heightReceived,
                 jitter: 0
             });
-        if (video && video.packetsSent)
+        if (video && video.packetsSent && this._sent.video)
             report.set('OV01', {
                 id: 'OV01', type: 'outbound-rtp', kind: 'video', mediaType: 'video',
-                timestamp: now, transportId: 'T01',
+                timestamp: now, transportId: 'T01', ssrc: this._sent.video.ssrc,
+                mid: this._sent.video.mid,
                 packetsSent: video.packetsSent, bytesSent: video.bytesSent,
                 framesEncoded: video.framesEncoded,
                 keyFramesEncoded: video.keyFramesEncoded,
@@ -1266,7 +1339,9 @@
         this._transceivers.forEach(function (t) {
             t.stopped = true;
             t.currentDirection = 'stopped';
-            t.receiver.track.readyState = 'ended';
+            t.receiver.track._ndRemote.tracks.forEach(function (track) {
+                track.readyState = 'ended';
+            });
         });
         this._closed = true;
         this._channels = {};

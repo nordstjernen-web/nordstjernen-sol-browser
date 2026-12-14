@@ -85,8 +85,15 @@ run time.
   on a sender and the page holds the camera permission. A remote video
   track shows in any `<video>` whose `srcObject` stream contains it,
   with `videoWidth`, `videoHeight` and the loading events following the
-  decoded frames. `getStats()` reports video `inbound-rtp` and
-  `outbound-rtp` entries.
+  decoded frames, also while the element is `display: none`. A clone of
+  a remote track shows the same video. `getStats()` reports video
+  `inbound-rtp` and `outbound-rtp` entries; every RTP entry names its
+  `ssrc` and `mid`, and inbound ones their `trackIdentifier`.
+
+- `track` fires each time a receive slot starts receiving, including
+  when a later description reactivates a slot that went inactive, and
+  the track mutes when the slot stops. Tracks that share a stream id in
+  the remote description share one `MediaStream`.
 
 Not there yet: retransmission (NACK/RTX) and simulcast, codecs other
 than VP8 and Opus, echo cancellation and noise suppression (use a

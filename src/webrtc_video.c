@@ -90,6 +90,7 @@ struct ns_rtc_video {
     gint        target_kbps;
     char        cname[32];
 
+    gint        ssrc_received;
     gint        packets_received;
     gint        bytes_received;
     gint        frames_decoded;
@@ -490,6 +491,7 @@ ns_rtc_video_rtp(ns_rtc_video *v, const guint8 *data, int size)
     ns_rtc_video_sink *sink = ns_rtc_video_sink_for(v, ssrc, pt, mid, mid_len);
     if (sink && sink->payload_type == pt && end > offset) {
         sink->media_ssrc = ssrc;
+        g_atomic_int_set(&v->ssrc_received, (gint)ssrc);
         g_atomic_int_inc(&v->packets_received);
         g_atomic_int_add(&v->bytes_received, end - offset);
         ns_rtc_video_packet_in(v, sink, seq, timestamp, marker, data + offset,
@@ -555,11 +557,25 @@ ns_rtc_video_receive(ns_rtc_video *v, const char *mid, int payload_type,
         }
     }
     if (sink) {
+        int count = MIN(n_ssrcs, NS_RTC_VIDEO_SSRCS);
+        gboolean moved = count > 0 &&
+            (count != sink->n_ssrcs ||
+             memcmp(sink->ssrcs, ssrcs, (gsize)count * sizeof *ssrcs) != 0);
         sink->payload_type = payload_type;
         sink->track = track;
-        if (n_ssrcs > 0) {
-            sink->n_ssrcs = MIN(n_ssrcs, NS_RTC_VIDEO_SSRCS);
-            memcpy(sink->ssrcs, ssrcs, (gsize)sink->n_ssrcs * sizeof *ssrcs);
+        if (moved) {
+            sink->n_ssrcs = count;
+            memcpy(sink->ssrcs, ssrcs, (gsize)count * sizeof *ssrcs);
+            for (int i = 0; i < sink->n_pending; i++) g_free(sink->pending[i].data);
+            sink->n_pending = 0;
+            sink->have_seq = FALSE;
+            sink->frame_open = FALSE;
+            sink->need_key = TRUE;
+            sink->media_ssrc = 0;
+            sink->received = 0;
+            sink->report_expected = 0;
+            sink->report_received = 0;
+            sink->seq_cycles = 0;
         }
     }
     v->mid_ext = mid_ext;
@@ -863,6 +879,7 @@ ns_rtc_video_stats_get(ns_rtc_video *v, ns_rtc_video_stats *out)
 {
     memset(out, 0, sizeof *out);
     if (!v) return;
+    out->ssrc_received = (guint)g_atomic_int_get(&v->ssrc_received);
     out->packets_received = (guint)g_atomic_int_get(&v->packets_received);
     out->bytes_received = (guint)g_atomic_int_get(&v->bytes_received);
     out->frames_decoded = (guint)g_atomic_int_get(&v->frames_decoded);

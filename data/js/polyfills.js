@@ -8680,7 +8680,7 @@
     if (mediaProto) {
         try {
             Object.defineProperty(mediaProto, 'requestPictureInPicture', {
-                configurable: true, enumerable: true,
+                configurable: true, enumerable: true, writable: true,
                 value: function () {
                     if (typeof document !== 'undefined') {
                         try {
@@ -8774,7 +8774,7 @@
     if (actualMediaProto && actualMediaProto !== mediaProto) {
         try {
             Object.defineProperty(actualMediaProto, 'requestPictureInPicture', {
-                configurable: true, enumerable: true,
+                configurable: true, enumerable: true, writable: true,
                 value: function () {
                     if (typeof document !== 'undefined') {
                         try {

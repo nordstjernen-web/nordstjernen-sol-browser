@@ -2490,6 +2490,32 @@ ns_video_track_source(ns_video_cache *cache, const ns_node *node,
     }
 }
 
+static ns_video *
+ns_video_live_track(ns_video_cache *cache, const ns_node *node)
+{
+    const char *stream = ns_element_get_attr(node, NS_MEDIA_STREAM_ATTR);
+    gboolean live = stream && (g_strcmp0(stream, "camera") == 0 ||
+                               g_str_has_prefix(stream, "rtc:"));
+    char *key = g_strdup_printf("camera:%p", (const void *)node);
+    ns_video *v = g_hash_table_lookup(cache->by_url, key);
+    if (!v && live) {
+        v = g_new0(ns_video, 1);
+        v->is_live = TRUE;
+        v->dom_node = node;
+        v->playing = TRUE;
+        g_hash_table_insert(cache->by_url, g_strdup(key), v);
+    }
+    g_free(key);
+    if (!v) return NULL;
+    if (g_strcmp0(v->live_source, live ? stream : NULL) != 0) {
+        g_free(v->live_source);
+        v->live_source = live ? g_strdup(stream) : NULL;
+        v->live_serial = 0;
+        v->meta_sent = FALSE;
+    }
+    return live ? v : NULL;
+}
+
 static void
 ns_video_discover_element(ns_video_cache *cache, const ns_node *node)
 {
@@ -2497,6 +2523,7 @@ ns_video_discover_element(ns_video_cache *cache, const ns_node *node)
         !(ns_node_is_tag(node, NS_TAG_VIDEO) ||
           ns_node_is_tag(node, NS_TAG_AUDIO)))
         return;
+    if (ns_video_live_track(cache, node)) return;
     const char *src = ns_element_get_attr(node, NS_MEDIA_SRC_ATTR);
     if (!src || !*src) src = ns_media_select_source(node);
     if (!src || !*src) return;
@@ -2566,25 +2593,9 @@ ns_video_cache_discover(ns_video_cache *cache, const ns_box *root,
     for (guint i = 0; i < vids->len; i++) {
         ns_box *box = g_ptr_array_index(vids, i);
         if (!box->media || !box->dom) continue;
-        const char *stream = ns_element_get_attr(box->dom, NS_MEDIA_STREAM_ATTR);
-        if (stream && (g_strcmp0(stream, "camera") == 0 ||
-                       g_str_has_prefix(stream, "rtc:"))) {
-            char *ckey = g_strdup_printf("camera:%p", (const void *)box->dom);
-            ns_video *cv = g_hash_table_lookup(cache->by_url, ckey);
-            if (!cv) {
-                cv = g_new0(ns_video, 1);
-                cv->is_live = TRUE;
-                cv->dom_node = box->dom;
-                cv->playing = TRUE;
-                g_hash_table_insert(cache->by_url, g_strdup(ckey), cv);
-            }
-            if (g_strcmp0(cv->live_source, stream) != 0) {
-                g_free(cv->live_source);
-                cv->live_source = g_strdup(stream);
-                cv->live_serial = 0;
-            }
+        ns_video *cv = ns_video_live_track(cache, box->dom);
+        if (cv) {
             box->media->video = cv;
-            g_free(ckey);
             continue;
         }
         const char *src = ns_element_get_attr(box->dom, "src");

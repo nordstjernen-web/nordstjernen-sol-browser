@@ -12,6 +12,7 @@ G_BEGIN_DECLS
 typedef struct ns_rtc_video ns_rtc_video;
 
 typedef struct ns_rtc_video_stats {
+    guint ssrc_received;
     guint packets_received;
     guint bytes_received;
     guint frames_decoded;
