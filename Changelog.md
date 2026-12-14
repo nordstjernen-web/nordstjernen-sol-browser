@@ -3,6 +3,14 @@ Changelog:
 
 1.0.58-dev:
 ======
+* WebRTC: `RTCPeerConnection` is real. Offer/answer negotiation, trickle
+  ICE with STUN and TURN, DTLS and SCTP data channels (text and binary,
+  reliable or not, negotiated ids) run over the external libdatachannel
+  library, with audio and video sections negotiated as Opus and VP8.
+  Google Meet now reaches its lobby and joins a call instead of failing
+  with "we encountered a problem joining this video call". The library is
+  optional and auto-detected (`-Dwebrtc`, `-Ddatachannel_root`); a build
+  without it keeps the inert placeholder. See `docs/webrtc.md`.
 * HTTPS-First: a site that does not answer over HTTPS opens over plain
   HTTP directly, as in Firefox. The "This site does not support a secure
   connection" warning page is gone, so sites such as

@@ -267,6 +267,7 @@ struct ns_js {
     GHashTable    *media_grant_origins;
     int            mic_holds;
     int            camera_holds;
+    struct ns_rtc_host *webrtc;
     GHashTable   *canvas_states;
     GPtrArray    *linked_canvases;
     guint         present_idle;
@@ -504,6 +505,10 @@ typedef struct ns_draw_path_ud {
 double ns_arg_d(JSContext *ctx, JSValueConst v);
 void ns_bind_fn(JSContext *ctx, JSValueConst obj, const char *name, JSCFunction *fn, int argc);
 void ns_js_microtask_checkpoint(ns_js *js);
+gboolean ns_js_call_task(ns_js *js, JSValueConst fn, int argc, JSValueConst *argv,
+                         const char *what);
+gboolean ns_js_value_bytes(JSContext *ctx, JSValueConst value, const uint8_t **out_data,
+                           size_t *out_len, JSValue *out_holder);
 void ns_js_webauthn_install(JSContext *ctx, JSValueConst global);
 void ns_js_webauthn_reset(ns_js *js);
 const ns_box *ns_box_find_by_dom(const ns_box *root, const ns_node *target);

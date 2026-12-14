@@ -32,5 +32,9 @@ option('webgpu', type: 'feature', value: 'auto',
        description: 'Build the WebGPU API (navigator.gpu) over the external wgpu-native library. Auto: required on glibc Linux, macOS and Windows (x86_64/aarch64), where the pinned release is fetched by a meson wrap when neither pkg-config wgpu_native nor -Dwgpu_native_root provides it; optional elsewhere. -Dwebgpu=enabled hard-requires it everywhere, -Dwebgpu=disabled never builds it. When built, WebGPU is on at runtime by default; Settings can turn it off, and --enable-webgpu (or NS_WEBGPU_ALLOW=1) overrides that.')
 option('wgpu_native_root', type: 'string', value: '',
        description: 'Root of an extracted wgpu-native release (expects include/webgpu/webgpu.h and lib/libwgpu_native.{so,a}). Used only when -Dwebgpu is enabled and pkg-config cannot find wgpu_native.')
+option('webrtc', type: 'feature', value: 'auto',
+       description: 'Build WebRTC (RTCPeerConnection, data channels, audio and video calls) over the external libdatachannel library. Auto: built when libdatachannel is found through pkg-config, CMake or -Ddatachannel_root; without it RTCPeerConnection stays an inert placeholder. -Dwebrtc=enabled requires it, -Dwebrtc=disabled never builds it.')
+option('datachannel_root', type: 'string', value: '',
+       description: 'Install prefix of libdatachannel (expects include/rtc/rtc.h and lib/libdatachannel.*). Used when neither pkg-config nor CMake finds it.')
 option('web-text-lib', type: 'feature', value: 'auto',
        description: 'Shape text through web-text-lib, the in-tree Pango fork under src/web-text-lib/, which caches finished glyph strings across layouts. Auto: used on desktop, never on Android, where the fork has no fontconfig. Disabled links the system Pango instead, with src/ns_pango_names.h mapping the renamed API back -- the same path the Android build takes.')

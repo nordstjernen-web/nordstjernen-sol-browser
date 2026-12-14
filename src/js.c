@@ -85,6 +85,10 @@ JSClassID ns_new_class_id(JSClassID *pclass_id)
 #include "webgl.h"
 #ifdef ND_HAVE_WEBGPU
 #include "webgpu.h"
+#ifdef NS_HAVE_WEBRTC
+#include "webrtc.h"
+#include "rtcjs.h"
+#endif
 #endif
 #include "ws.h"
 
@@ -579,6 +583,9 @@ typedef struct {
 static ns_engine_bundle ns_polyfills_bundle = NS_ENGINE_BUNDLE(polyfills);
 static ns_engine_bundle ns_streaming_bundle = NS_ENGINE_BUNDLE(streaming);
 static ns_engine_bundle ns_typedom_bundle = NS_ENGINE_BUNDLE(typedom);
+#ifdef NS_HAVE_WEBRTC
+static ns_engine_bundle ns_webrtc_bundle = NS_ENGINE_BUNDLE(rtcjs);
+#endif
 
 static void ns_js_eval_engine_bundle(ns_js *js, ns_engine_bundle *bundle,
                                      const char *origin);
@@ -2652,6 +2659,48 @@ ns_js_run_in_realm(ns_js *js, JSContext *realm, void (*fn)(gpointer),
     ns_js_realm_scope_enter(js, realm, &scope);
     if (scope.active || realm == js->ctx) fn(data);
     ns_js_realm_scope_leave(js, &scope);
+}
+
+gboolean
+ns_js_value_bytes(JSContext *ctx, JSValueConst value, const uint8_t **out_data,
+                  size_t *out_len, JSValue *out_holder)
+{
+    return ns_js_bytes_view(ctx, value, out_data, out_len, out_holder);
+}
+
+static JSContext *ns_function_realm(JSContext *ctx, JSValueConst fn);
+
+gboolean
+ns_js_call_task(ns_js *js, JSValueConst fn, int argc, JSValueConst *argv,
+                const char *what)
+{
+    if (!js || !js->ctx || js->halted || js->in_pump) return FALSE;
+    JSContext *ctx = js->ctx;
+    if (!JS_IsFunction(ctx, fn)) return FALSE;
+    ns_budget_guard bg = {0};
+    ns_js_budget_push(js, &bg);
+    ns_realm_scope scope;
+    ns_js_realm_scope_enter(js, ns_function_realm(ctx, fn), &scope);
+    js->callback_depth++;
+    JSValue r = JS_Call(ctx, fn, JS_UNDEFINED, argc, argv);
+    js->callback_depth--;
+    if (JS_IsException(r)) {
+        JSValue ex = JS_GetException(ctx);
+        const char *msg = JS_ToCString(ctx, ex);
+        if (msg && js->log_cb) {
+            char *line = g_strdup_printf("JS error in %s: %s",
+                                         what ? what : "task", msg);
+            js->log_cb(line, js->log_user_data);
+            g_free(line);
+        }
+        if (msg) JS_FreeCString(ctx, msg);
+        JS_FreeValue(ctx, ex);
+    }
+    JS_FreeValue(ctx, r);
+    ns_js_realm_scope_leave(js, &scope);
+    ns_js_microtask_checkpoint(js);
+    ns_js_budget_pop(js, &bg);
+    return TRUE;
 }
 
 void
@@ -68536,6 +68585,9 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
                           "getTransceivers", ns_event_empty_array, 0);
     ns_bind_ctor_proto_fn(ctx, global, "RTCPeerConnection",
                           "close", ns_rtc_peer_connection_close, 0);
+#ifdef NS_HAVE_WEBRTC
+    ns_webrtc_install(ctx, global);
+#endif
     ns_bind_ctor(ctx, global, "Notification",   ns_window_notification,      2);
     ns_worker_install_constructor(ctx, global);
     ns_new_class_id(&ns_ws_class_id);
@@ -72521,6 +72573,9 @@ ns_js_setup_realm_scripts(ns_js *js, JSContext *ctx)
     ns_js_eval_engine_bundle(js, &ns_polyfills_bundle, "<polyfills>");
     ns_js_eval_engine_bundle(js, &ns_streaming_bundle, "<streaming>");
     ns_js_eval_engine_bundle(js, &ns_typedom_bundle, "<typed-om>");
+#ifdef NS_HAVE_WEBRTC
+    ns_js_eval_engine_bundle(js, &ns_webrtc_bundle, "<webrtc>");
+#endif
     ns_drain_microtasks(js);
     {
         JSValue g = JS_GetGlobalObject(ctx);
@@ -72732,6 +72787,9 @@ ns_js_free(ns_js *js)
     ns_js_highlights_clear(js);
     js->view_transition_overlay = NULL;
     g_clear_pointer(&js->view_transition_snapshot, g_free);
+#ifdef NS_HAVE_WEBRTC
+    ns_webrtc_free(js);
+#endif
     for (; js->mic_holds > 0; js->mic_holds--) ns_mic_release();
     for (; js->camera_holds > 0; js->camera_holds--) ns_camera_release();
     if (js->media_grant_origins) {
@@ -77444,6 +77502,9 @@ ns_js_realm_has_pending_work(ns_js *js, JSContext *realm)
         ns_worker_host *host = g_ptr_array_index(js->workers, i);
         if (host && host->owner_ctx == realm) return TRUE;
     }
+#ifdef NS_HAVE_WEBRTC
+    if (ns_webrtc_realm_busy(js, realm)) return TRUE;
+#endif
     return ns_perf_realm_observed(js, realm);
 }
 
