@@ -175,7 +175,7 @@ if have_webgpu
 endif
 
 if have_webrtc
-  nordstjernen_engine_sources += files('webrtc.c')
+  nordstjernen_engine_sources += files('webrtc.c', 'webrtc_media.c')
 endif
 
 nordstjernen_engine_sources += media_os_sources

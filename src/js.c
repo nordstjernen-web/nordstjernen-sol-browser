@@ -2661,6 +2661,14 @@ ns_js_run_in_realm(ns_js *js, JSContext *realm, void (*fn)(gpointer),
     ns_js_realm_scope_leave(js, &scope);
 }
 
+static gboolean ns_media_origin_granted(ns_js *js, JSContext *ctx);
+
+gboolean
+ns_js_mic_granted(ns_js *js, JSContext *ctx)
+{
+    return js && js->mic_holds > 0 && ns_media_origin_granted(js, ctx);
+}
+
 gboolean
 ns_js_value_bytes(JSContext *ctx, JSValueConst value, const uint8_t **out_data,
                   size_t *out_len, JSValue *out_holder)

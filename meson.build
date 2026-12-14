@@ -446,17 +446,18 @@ if not webrtc_feature.disabled() and not is_mobile
       )
     endif
   endif
-  if datachannel_lib.found() and cc.has_function('rtcCreateOffer',
-                                                 prefix: '#include <rtc/rtc.h>',
-                                                 dependencies: datachannel_lib)
-    webrtc_dep = datachannel_lib
+  opus_lib = dependency('opus', required: false)
+  if datachannel_lib.found() and opus_lib.found() and cc.has_function(
+       'rtcSetMediaInterceptorCallback', prefix: '#include <rtc/rtc.h>',
+       dependencies: datachannel_lib)
+    webrtc_dep = declare_dependency(dependencies: [datachannel_lib, opus_lib])
     add_project_arguments('-DNS_HAVE_WEBRTC=1', language: 'c')
     have_webrtc = true
   elif webrtc_feature.enabled()
-    error('WebRTC needs libdatachannel 0.22 or newer: install it, pass ' +
-          '-Ddatachannel_root=/its/prefix, or -Dwebrtc=disabled')
+    error('WebRTC needs libdatachannel 0.22 or newer and libopus: install ' +
+          'them, pass -Ddatachannel_root=/its/prefix, or -Dwebrtc=disabled')
   else
-    message('WebRTC: not built (libdatachannel not found; ' +
+    message('WebRTC: not built (libdatachannel or libopus not found; ' +
             'pass -Ddatachannel_root to enable)')
   endif
 endif

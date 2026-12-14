@@ -3,6 +3,16 @@ Changelog:
 
 1.0.58-dev:
 ======
+* WebRTC: calls carry audio. The microphone is encoded as Opus and sent
+  over RTP, and each remote participant is decoded and played through
+  its own SDL stream, with loss concealment and `inbound-rtp` /
+  `outbound-rtp` statistics in `getStats()`. In Google Meet the
+  microphone stays on and two participants hear each other. WebRTC now
+  needs the system libopus next to libdatachannel.
+* `MediaStreamTrack.clone()` returns a track that holds the capture
+  device itself. A clone used to share nothing with the device, so a
+  page that cloned the microphone track and stopped the original (Google
+  Meet does) lost the microphone.
 * Media devices: `getUserMedia({video})` captures the webcam on Windows
   and macOS, through SDL's camera API; capture was Linux-only (V4L2).
   `enumerateDevices()` lists microphones and speakers as well as
