@@ -1,4 +1,4 @@
-/* Nordstjernen — webcam capture (V4L2) and per-site camera permission. */
+/* Nordstjernen — webcam capture (V4L2 on Linux, SDL elsewhere) and per-site camera permission. */
 
 #include "camera.h"
 
@@ -424,6 +424,149 @@ ns_camera_enumerate(void)
         g_ptr_array_add(out, info);
     }
     return out;
+}
+
+#elif defined(NS_HAVE_SDL)
+
+#define SDL_MAIN_HANDLED
+#include <SDL3/SDL.h>
+
+#include "mic.h"
+
+#define NS_CAMERA_MAX_SIDE 8192
+
+typedef struct {
+    SDL_InitFlags (SDLCALL *was_init)(SDL_InitFlags flags);
+    bool (SDLCALL *init_sub_system)(SDL_InitFlags flags);
+    SDL_CameraID *(SDLCALL *get_cameras)(int *count);
+    const char *(SDLCALL *get_camera_name)(SDL_CameraID id);
+    SDL_Camera *(SDLCALL *open_camera)(SDL_CameraID id, const SDL_CameraSpec *spec);
+    SDL_Surface *(SDLCALL *acquire_frame)(SDL_Camera *camera, Uint64 *timestamp);
+    void (SDLCALL *release_frame)(SDL_Camera *camera, SDL_Surface *frame);
+    void (SDLCALL *close_camera)(SDL_Camera *camera);
+    SDL_Surface *(SDLCALL *convert_surface)(SDL_Surface *surface,
+                                            SDL_PixelFormat format);
+    void (SDLCALL *destroy_surface)(SDL_Surface *surface);
+    void (SDLCALL *release)(void *mem);
+} ns_camera_sdl;
+
+struct ns_camera {
+    SDL_Camera *handle;
+    char       *device;
+};
+
+static ns_camera_sdl g_cam_sdl;
+static int g_cam_sdl_state;
+
+static gboolean
+ns_camera_sdl_ready(void)
+{
+    if (g_cam_sdl_state) return g_cam_sdl_state > 0;
+    g_cam_sdl_state = -1;
+    const struct { const char *name; gpointer *slot; } syms[] = {
+        { "SDL_WasInit", (gpointer *)&g_cam_sdl.was_init },
+        { "SDL_InitSubSystem", (gpointer *)&g_cam_sdl.init_sub_system },
+        { "SDL_GetCameras", (gpointer *)&g_cam_sdl.get_cameras },
+        { "SDL_GetCameraName", (gpointer *)&g_cam_sdl.get_camera_name },
+        { "SDL_OpenCamera", (gpointer *)&g_cam_sdl.open_camera },
+        { "SDL_AcquireCameraFrame", (gpointer *)&g_cam_sdl.acquire_frame },
+        { "SDL_ReleaseCameraFrame", (gpointer *)&g_cam_sdl.release_frame },
+        { "SDL_CloseCamera", (gpointer *)&g_cam_sdl.close_camera },
+        { "SDL_ConvertSurface", (gpointer *)&g_cam_sdl.convert_surface },
+        { "SDL_DestroySurface", (gpointer *)&g_cam_sdl.destroy_surface },
+        { "SDL_free", (gpointer *)&g_cam_sdl.release },
+    };
+    for (gsize i = 0; i < G_N_ELEMENTS(syms); i++) {
+        *syms[i].slot = ns_mic_sdl_symbol(syms[i].name);
+        if (!*syms[i].slot) return FALSE;
+    }
+    if (!(g_cam_sdl.was_init(SDL_INIT_CAMERA) & SDL_INIT_CAMERA) &&
+        !g_cam_sdl.init_sub_system(SDL_INIT_CAMERA))
+        return FALSE;
+    g_cam_sdl_state = 1;
+    return TRUE;
+}
+
+GPtrArray *
+ns_camera_enumerate(void)
+{
+    GPtrArray *out = g_ptr_array_new();
+    if (!ns_camera_sdl_ready()) return out;
+    int count = 0;
+    SDL_CameraID *ids = g_cam_sdl.get_cameras(&count);
+    for (int i = 0; ids && i < count && i < 64; i++) {
+        const char *name = g_cam_sdl.get_camera_name(ids[i]);
+        ns_camera_info *info = g_new0(ns_camera_info, 1);
+        info->device = g_strdup_printf("camera-%d", i);
+        info->label = g_strdup(name && *name ? name : "Camera");
+        g_ptr_array_add(out, info);
+    }
+    if (ids) g_cam_sdl.release(ids);
+    return out;
+}
+
+static ns_camera *
+ns_camera_open(const char *device)
+{
+    (void)device;
+    if (!ns_camera_sdl_ready()) return NULL;
+    int count = 0;
+    SDL_CameraID *ids = g_cam_sdl.get_cameras(&count);
+    SDL_Camera *handle = NULL;
+    if (ids && count > 0) {
+        SDL_CameraSpec spec = { SDL_PIXELFORMAT_BGRA32, SDL_COLORSPACE_SRGB,
+                                640, 480, 30, 1 };
+        handle = g_cam_sdl.open_camera(ids[0], &spec);
+    }
+    if (ids) g_cam_sdl.release(ids);
+    if (!handle) return NULL;
+    ns_camera *cam = g_new0(ns_camera, 1);
+    cam->handle = handle;
+    cam->device = g_strdup("camera-0");
+    return cam;
+}
+
+ns_texture *
+ns_camera_next_frame(ns_camera *cam)
+{
+    if (!cam || !cam->handle) return NULL;
+    Uint64 timestamp = 0;
+    SDL_Surface *frame = g_cam_sdl.acquire_frame(cam->handle, &timestamp);
+    if (!frame) return NULL;
+    SDL_Surface *bgra = frame->format == SDL_PIXELFORMAT_BGRA32
+        ? frame : g_cam_sdl.convert_surface(frame, SDL_PIXELFORMAT_BGRA32);
+    ns_texture *tex = NULL;
+    if (bgra && bgra->pixels && bgra->w > 0 && bgra->h > 0 &&
+        bgra->w <= NS_CAMERA_MAX_SIDE && bgra->h <= NS_CAMERA_MAX_SIDE &&
+        bgra->pitch >= bgra->w * 4) {
+        gsize stride = (gsize)bgra->w * 4;
+        gsize len = stride * (gsize)bgra->h;
+        guint8 *pixels = g_malloc(len);
+        for (int y = 0; y < bgra->h; y++) {
+            guint8 *row = pixels + (gsize)y * stride;
+            memcpy(row, (const guint8 *)bgra->pixels + (gsize)y * (gsize)bgra->pitch,
+                   stride);
+            for (int x = 0; x < bgra->w; x++) row[(gsize)x * 4 + 3] = 255;
+        }
+        GBytes *bytes = g_bytes_new_take(pixels, len);
+        tex = ns_texture_new(bgra->w, bgra->h, NS_TEXTURE_BGRA_PREMULTIPLIED,
+                             bytes, stride);
+        g_bytes_unref(bytes);
+    }
+    if (bgra && bgra != frame) g_cam_sdl.destroy_surface(bgra);
+    g_cam_sdl.release_frame(cam->handle, frame);
+    return tex;
+}
+
+const char *ns_camera_device(const ns_camera *cam) { return cam ? cam->device : NULL; }
+
+static void
+ns_camera_close(ns_camera *cam)
+{
+    if (!cam) return;
+    if (cam->handle) g_cam_sdl.close_camera(cam->handle);
+    g_free(cam->device);
+    g_free(cam);
 }
 
 #else

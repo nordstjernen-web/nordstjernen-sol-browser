@@ -13340,14 +13340,34 @@ ns_cam_label(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv
 }
 
 static JSValue
-ns_cam_device_info(JSContext *ctx, const char *id, const char *label)
+ns_media_device_info(JSContext *ctx, const char *kind, const char *id,
+                     const char *label)
 {
     JSValue dev = JS_NewObject(ctx);
     JS_SetPropertyStr(ctx, dev, "deviceId", JS_NewString(ctx, id));
     JS_SetPropertyStr(ctx, dev, "groupId", JS_NewString(ctx, id));
-    JS_SetPropertyStr(ctx, dev, "kind", JS_NewString(ctx, "videoinput"));
+    JS_SetPropertyStr(ctx, dev, "kind", JS_NewString(ctx, kind));
     JS_SetPropertyStr(ctx, dev, "label", JS_NewString(ctx, label));
     return dev;
+}
+
+static void
+ns_media_append_audio_devices(JSContext *ctx, JSValueConst arr, uint32_t *n,
+                              gboolean playback, gboolean granted)
+{
+    const char *kind = playback ? "audiooutput" : "audioinput";
+    GPtrArray *labels = ns_mic_device_labels(playback);
+    if (!granted && labels->len > 0)
+        JS_SetPropertyUint32(ctx, arr, (*n)++,
+                             ns_media_device_info(ctx, kind, "", ""));
+    for (guint i = 0; granted && i < labels->len; i++) {
+        g_autofree char *id = i == 0 ? g_strdup("default")
+                                     : g_strdup_printf("%s-%u", kind, i);
+        JS_SetPropertyUint32(ctx, arr, (*n)++,
+                             ns_media_device_info(ctx, kind, id,
+                                                  g_ptr_array_index(labels, i)));
+    }
+    g_ptr_array_free(labels, TRUE);
 }
 
 static JSValue
@@ -13357,19 +13377,25 @@ ns_cam_enumerate(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *
     ns_js *js = js_from_ctx(ctx);
     gboolean granted = js && ns_js_feature_allowed(js, ctx, "camera") &&
                        ns_media_origin_granted(js, ctx);
+    gboolean mic_granted = js && ns_js_feature_allowed(js, ctx, "microphone") &&
+                           ns_media_origin_granted(js, ctx);
     GPtrArray *list = ns_camera_enumerate();
     JSValue arr = JS_NewArray(ctx);
-    if (!granted && list->len > 0)
-        JS_SetPropertyUint32(ctx, arr, 0, ns_cam_device_info(ctx, "", ""));
     uint32_t n = 0;
+    ns_media_append_audio_devices(ctx, arr, &n, FALSE, mic_granted);
+    if (!granted && list->len > 0)
+        JS_SetPropertyUint32(ctx, arr, n++,
+                             ns_media_device_info(ctx, "videoinput", "", ""));
     for (guint i = 0; i < list->len; i++) {
         ns_camera_info *info = g_ptr_array_index(list, i);
         if (granted)
             JS_SetPropertyUint32(ctx, arr, n++,
-                                 ns_cam_device_info(ctx, info->device, info->label));
+                                 ns_media_device_info(ctx, "videoinput",
+                                                      info->device, info->label));
         ns_camera_info_free(info);
     }
     g_ptr_array_free(list, TRUE);
+    ns_media_append_audio_devices(ctx, arr, &n, TRUE, mic_granted);
     return arr;
 }
 

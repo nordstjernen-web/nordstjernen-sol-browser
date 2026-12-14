@@ -1,4 +1,4 @@
-/* Nordstjernen — webcam capture (V4L2) and per-site camera permission. */
+/* Nordstjernen — webcam capture (V4L2 on Linux, SDL elsewhere) and per-site camera permission. */
 
 #ifndef NS_CAMERA_H
 #define NS_CAMERA_H
