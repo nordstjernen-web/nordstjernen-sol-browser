@@ -67,4 +67,6 @@ WAMR and PDF.js tarballs ahead of time with
 | Enchant | `-Denchant` | spell checking of editable text |
 | pdfjs-dist | `-Dpdfjs` (fetched by a meson wrap, installed to `share/nordstjernen/pdfjs`) | the PDF viewer |
 | libdatachannel | `-Dwebrtc` (pkg-config, CMake package or `-Ddatachannel_root`) | WebRTC peer connections and data channels (`docs/webrtc.md`) |
+| libopus | with `-Dwebrtc` (pkg-config `opus`) | Opus encode and decode for WebRTC call audio |
+| libvpx | optional with `-Dwebrtc` (pkg-config `vpx`) | VP8 encode and decode for WebRTC call video |
 | wgpu-native | `-Dwebgpu` (the BSDs, musl, Windows on Arm) | WebGPU where wgpu-native publishes no release; not built for Android |

@@ -2661,6 +2661,20 @@ ns_js_run_in_realm(ns_js *js, JSContext *realm, void (*fn)(gpointer),
     ns_js_realm_scope_leave(js, &scope);
 }
 
+static gboolean ns_media_origin_granted(ns_js *js, JSContext *ctx);
+
+gboolean
+ns_js_mic_granted(ns_js *js, JSContext *ctx)
+{
+    return js && js->mic_holds > 0 && ns_media_origin_granted(js, ctx);
+}
+
+gboolean
+ns_js_camera_granted(ns_js *js, JSContext *ctx)
+{
+    return js && js->camera_holds > 0 && ns_media_origin_granted(js, ctx);
+}
+
 gboolean
 ns_js_value_bytes(JSContext *ctx, JSValueConst value, const uint8_t **out_data,
                   size_t *out_len, JSValue *out_holder)
@@ -57343,27 +57357,71 @@ ns_media_get_srcObject(JSContext *ctx, JSValueConst this_val)
     return v;
 }
 
+static char *
+ns_media_stream_source(JSContext *ctx, JSValueConst element)
+{
+    char *source = NULL;
+    JSValue stream = JS_GetPropertyStr(ctx, element, "_nd_srcObject");
+    if (JS_IsObject(stream)) {
+        JSValue value = JS_GetPropertyStr(ctx, stream, "_nd_source");
+        if (JS_IsException(value)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else if (JS_IsString(value)) {
+            const char *text = JS_ToCString(ctx, value);
+            if (text) source = g_strdup(text);
+            JS_FreeCString(ctx, text);
+        }
+        JS_FreeValue(ctx, value);
+    }
+    JS_FreeValue(ctx, stream);
+    return source;
+}
+
+static void
+ns_media_apply_stream(JSContext *ctx, JSValueConst element)
+{
+    ns_node *el = ns_unwrap_element_mut(element);
+    ns_js *js = js_from_ctx(ctx);
+    if (!el) return;
+    char *source = ns_media_stream_source(ctx, element);
+    gboolean allowed = FALSE;
+    if (source && strcmp(source, "camera") == 0)
+        allowed = js && js->camera_holds > 0 && ns_media_origin_granted(js, ctx);
+    else if (source && g_str_has_prefix(source, "rtc:"))
+        allowed = strlen(source) <= 48;
+    const char *want = allowed ? source : "";
+    const char *have = ns_element_get_attr(el, NS_MEDIA_STREAM_ATTR);
+    if (g_strcmp0(have ? have : "", want) != 0 || !have) {
+        ns_element_set_attr(el, NS_MEDIA_STREAM_ATTR, want);
+        if (js) js->mutated = TRUE;
+    }
+    g_free(source);
+}
+
 static JSValue
 ns_media_set_srcObject(JSContext *ctx, JSValueConst this_val, JSValueConst val)
 {
     JS_SetPropertyStr(ctx, this_val, "_nd_srcObject", JS_DupValue(ctx, val));
-    ns_node *el = ns_unwrap_element_mut(this_val);
-    ns_js *js = js_from_ctx(ctx);
-    gboolean is_cam = FALSE;
-    if (JS_IsObject(val)) {
-        JSValue m = JS_GetPropertyStr(ctx, val, "_nd_camera");
-        is_cam = JS_ToBool(ctx, m);
-        JS_FreeValue(ctx, m);
+    JSValue global = JS_GetGlobalObject(ctx);
+    JSValue bind = JS_GetPropertyStr(ctx, global, "__nd_stream_bind");
+    if (JS_IsFunction(ctx, bind)) {
+        JSValueConst args[2] = { this_val, val };
+        JSValue r = JS_Call(ctx, bind, global, 2, args);
+        if (JS_IsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, r);
     }
-    if (is_cam && !(js && js->camera_holds > 0 &&
-                    ns_media_origin_granted(js, ctx)))
-        is_cam = FALSE;
-    if (el) {
-        ns_element_set_attr(el, NS_MEDIA_STREAM_ATTR, is_cam ? "camera" : "");
-        if (js) js->mutated = TRUE;
-    }
-    if (el && js && is_cam)
-        ns_js_dispatch_event(js, el, "loadedmetadata", NULL);
+    JS_FreeValue(ctx, bind);
+    JS_FreeValue(ctx, global);
+    ns_media_apply_stream(ctx, this_val);
+    return JS_UNDEFINED;
+}
+
+static JSValue
+ns_media_stream_sync(JSContext *ctx, JSValueConst this_val,
+                     int argc, JSValueConst *argv)
+{
+    (void)this_val;
+    if (argc >= 1 && JS_IsObject(argv[0])) ns_media_apply_stream(ctx, argv[0]);
     return JS_UNDEFINED;
 }
 
@@ -67675,6 +67733,7 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
 
     ns_bind_fn(ctx, global, "__nd_camera_request",   ns_cam_request,   2);
     ns_bind_fn(ctx, global, "__nd_camera_release",   ns_cam_release,   0);
+    ns_bind_fn(ctx, global, "__nd_media_stream_sync", ns_media_stream_sync, 1);
     ns_bind_fn(ctx, global, "__nd_mic_release",      ns_mic_release_js, 0);
     ns_bind_fn(ctx, global, "__nd_camera_label",     ns_cam_label,     0);
     ns_bind_fn(ctx, global, "__nd_camera_enumerate", ns_cam_enumerate, 0);

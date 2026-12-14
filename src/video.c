@@ -14,6 +14,9 @@
 #include <string.h>
 
 #include "camera.h"
+#ifdef NS_HAVE_WEBRTC
+#include "webrtc_video.h"
+#endif
 #include "dom.h"
 #include "image.h"
 #include "layout.h"
@@ -587,6 +590,7 @@ ns_video_free(gpointer p)
     g_free(v->cross_origin_landing);
     ns_texture_unref(v->frame_texture);
     ns_video_player_free(v->player);
+    g_free(v->live_source);
     g_free(v);
 }
 
@@ -1008,7 +1012,7 @@ ns_video_cache_find_by_node(ns_video_cache *cache, const void *dom_node)
     g_hash_table_iter_init(&it, cache->by_url);
     while (g_hash_table_iter_next(&it, &key, &val)) {
         ns_video *cand = val;
-        if (cand->dom_node != dom_node || cand->is_camera) continue;
+        if (cand->dom_node != dom_node || cand->is_live) continue;
         if (!best || cand->seq > best->seq) best = cand;
     }
     return best;
@@ -1047,7 +1051,7 @@ ns_video_cache_find_mse_rollover(ns_video_cache *cache)
     g_hash_table_iter_init(&it, cache->by_url);
     while (g_hash_table_iter_next(&it, &key, &val)) {
         ns_video *cand = val;
-        if (!cand->mse_id || !cand->playing || cand->is_camera) continue;
+        if (!cand->mse_id || !cand->playing || cand->is_live) continue;
         if (!best || cand->seq > best->seq) best = cand;
     }
     return best;
@@ -1141,7 +1145,7 @@ ns_video_cache_seek_node(ns_video_cache *cache, const void *dom_node,
 {
     if (!cache || !dom_node) return FALSE;
     ns_video *v = ns_video_cache_find_by_node(cache, dom_node);
-    if (v && v->is_camera) return FALSE;
+    if (v && v->is_live) return FALSE;
     if (!v || !v->player) {
         if (v) {
             v->cur_time = seconds < 0.0 ? 0.0 : seconds;
@@ -1196,7 +1200,7 @@ ns_video_cache_set_node_playing(ns_video_cache *cache, const void *dom_node,
 {
     if (!cache || !dom_node) return FALSE;
     ns_video *v = ns_video_cache_find_by_node(cache, dom_node);
-    if (v && v->is_camera) return FALSE;
+    if (v && v->is_live) return FALSE;
     if (!v) {
         ns_node_media_state *st = ns_video_node_state(cache, dom_node);
         st->has_playing = TRUE;
@@ -1502,7 +1506,7 @@ static void
 ns_video_note_stream_version(ns_video_cache *cache, ns_video *v,
                              const ns_node *dom, const char *abs_url)
 {
-    if (!v || v->is_camera || !abs_url) return;
+    if (!v || v->is_live || !abs_url) return;
     if (v->url && strcmp(v->url, abs_url) == 0) return;
     if (g_hash_table_contains(cache->requested, abs_url)) return;
     g_hash_table_add(cache->requested, g_strdup(abs_url));
@@ -2533,7 +2537,7 @@ ns_video_release_removed(ns_video_cache *cache)
     g_hash_table_iter_init(&it, cache->by_url);
     while (g_hash_table_iter_next(&it, &key, &val)) {
         ns_video *v = val;
-        if (v->is_camera || v->seen_gen == cache->discover_gen ||
+        if (v->is_live || v->seen_gen == cache->discover_gen ||
             v->seen_gen == NS_DETACHED_VIDEO_ELEMENT)
             continue;
         if (!v->playing && !v->audio_opened) continue;
@@ -2563,15 +2567,21 @@ ns_video_cache_discover(ns_video_cache *cache, const ns_box *root,
         ns_box *box = g_ptr_array_index(vids, i);
         if (!box->media || !box->dom) continue;
         const char *stream = ns_element_get_attr(box->dom, NS_MEDIA_STREAM_ATTR);
-        if (stream && g_strcmp0(stream, "camera") == 0) {
+        if (stream && (g_strcmp0(stream, "camera") == 0 ||
+                       g_str_has_prefix(stream, "rtc:"))) {
             char *ckey = g_strdup_printf("camera:%p", (const void *)box->dom);
             ns_video *cv = g_hash_table_lookup(cache->by_url, ckey);
             if (!cv) {
                 cv = g_new0(ns_video, 1);
-                cv->is_camera = TRUE;
+                cv->is_live = TRUE;
                 cv->dom_node = box->dom;
                 cv->playing = TRUE;
                 g_hash_table_insert(cache->by_url, g_strdup(ckey), cv);
+            }
+            if (g_strcmp0(cv->live_source, stream) != 0) {
+                g_free(cv->live_source);
+                cv->live_source = g_strdup(stream);
+                cv->live_serial = 0;
             }
             box->media->video = cv;
             g_free(ckey);
@@ -2654,6 +2664,27 @@ ns_video_queue_presented(GArray *q, ns_video *v)
         v->dropped_frames += dropped;
         ns_video_queue_emit(q, v, "dropped", (double)v->dropped_frames);
     }
+}
+
+static ns_texture *
+ns_video_live_frame(ns_video *v)
+{
+    if (!v->live_source) return NULL;
+    if (strcmp(v->live_source, "camera") == 0)
+        return ns_camera_current_frame(&v->live_serial);
+#ifdef NS_HAVE_WEBRTC
+    if (g_str_has_prefix(v->live_source, "rtc:"))
+        return ns_rtc_video_frame(v->live_source + 4, &v->live_serial);
+#endif
+    return NULL;
+}
+
+static gboolean
+ns_video_live_active(const ns_video *v)
+{
+    if (!v->live_source) return FALSE;
+    if (strcmp(v->live_source, "camera") == 0) return ns_camera_active() != NULL;
+    return TRUE;
 }
 
 static void
@@ -2776,17 +2807,24 @@ ns_video_cache_tick(ns_video_cache *cache, gint64 now_us)
             opened_count--;
             continue;
         }
-        if (v->is_camera) {
-            ns_camera *cam = ns_camera_active();
-            if (cam) {
-                ns_texture *frame = ns_camera_next_frame(cam);
-                if (frame) {
-                    ns_texture_unref(v->frame_texture);
-                    v->frame_texture = frame;
-                    v->natural_width  = ns_texture_get_width(frame);
-                    v->natural_height = ns_texture_get_height(frame);
-                    changed = TRUE;
+        if (v->is_live) {
+            ns_texture *frame = ns_video_live_frame(v);
+            if (frame) {
+                ns_texture_unref(v->frame_texture);
+                v->frame_texture = frame;
+                int w = ns_texture_get_width(frame);
+                int h = ns_texture_get_height(frame);
+                if (w != v->natural_width || h != v->natural_height) {
+                    v->natural_width = w;
+                    v->natural_height = h;
+                    ns_video_queue_emit(emits, v, "vwidth", (double)w);
+                    ns_video_queue_emit(emits, v, "vheight", (double)h);
                 }
+                if (!v->meta_sent) {
+                    v->meta_sent = TRUE;
+                    ns_video_queue_emit(emits, v, "meta", (double)INFINITY);
+                }
+                changed = TRUE;
             }
             continue;
         }
@@ -3048,7 +3086,7 @@ ns_video_cache_animating(const ns_video_cache *cache)
     g_hash_table_iter_init(&it, cache->by_url);
     while (g_hash_table_iter_next(&it, &key, &val)) {
         ns_video *v = val;
-        if (v->is_camera && ns_camera_active()) return TRUE;
+        if (v->is_live && ns_video_live_active(v)) return TRUE;
         if (v->player && v->playing) return TRUE;
     }
     return FALSE;

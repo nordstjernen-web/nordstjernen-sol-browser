@@ -505,6 +505,8 @@ typedef struct ns_draw_path_ud {
 double ns_arg_d(JSContext *ctx, JSValueConst v);
 void ns_bind_fn(JSContext *ctx, JSValueConst obj, const char *name, JSCFunction *fn, int argc);
 void ns_js_microtask_checkpoint(ns_js *js);
+gboolean ns_js_mic_granted(ns_js *js, JSContext *ctx);
+gboolean ns_js_camera_granted(ns_js *js, JSContext *ctx);
 gboolean ns_js_call_task(ns_js *js, JSValueConst fn, int argc, JSValueConst *argv,
                          const char *what);
 gboolean ns_js_value_bytes(JSContext *ctx, JSValueConst value, const uint8_t **out_data,

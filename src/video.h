@@ -28,7 +28,9 @@ typedef struct ns_video {
 
     void        *player;
     const void  *dom_node;
-    gboolean     is_camera;
+    gboolean     is_live;
+    char        *live_source;
+    guint        live_serial;
     gboolean     autoplay;
     gboolean     loop;
     gboolean     muted;

@@ -1623,6 +1623,36 @@
             return false;
         }
     });
+    Object.defineProperty(MediaStream.prototype, '_nd_source', {
+        configurable: true,
+        get: function () {
+            var tracks = this.getVideoTracks();
+            for (var i = 0; i < tracks.length; i++) {
+                var track = tracks[i];
+                if (track.readyState === 'ended') continue;
+                if (track._ndCamera) return 'camera';
+                if (track._ndRtcVideo) return 'rtc:' + track._ndRtcVideo;
+            }
+            return '';
+        }
+    });
+
+    var ndBoundStreams = [];
+    global.__nd_stream_bind = function (element, stream) {
+        for (var i = ndBoundStreams.length - 1; i >= 0; i--)
+            if (ndBoundStreams[i].element === element) ndBoundStreams.splice(i, 1);
+        if (!stream || typeof stream.getTracks !== 'function') return;
+        ndBoundStreams.push({ element: element, stream: stream });
+        if (ndBoundStreams.length > 128) ndBoundStreams.shift();
+    };
+    global.__nd_stream_changed = function (changed) {
+        if (typeof global.__nd_media_stream_sync !== 'function') return;
+        ndBoundStreams.slice().forEach(function (entry) {
+            if (entry.stream === changed ||
+                entry.stream.getTracks().indexOf(changed) >= 0)
+                global.__nd_media_stream_sync(entry.element);
+        });
+    };
     MediaStream.prototype.getTracks = function () {
         return this._tracks.slice();
     };
@@ -1641,12 +1671,14 @@
     MediaStream.prototype.addTrack = function (track) {
         if (this._tracks.indexOf(track) >= 0) return;
         this._tracks.push(track);
+        global.__nd_stream_changed(this);
         ndFireEvent(this, 'addtrack');
     };
     MediaStream.prototype.removeTrack = function (track) {
         var i = this._tracks.indexOf(track);
         if (i < 0) return;
         this._tracks.splice(i, 1);
+        global.__nd_stream_changed(this);
         ndFireEvent(this, 'removetrack');
     };
     MediaStream.prototype.clone = function () {
@@ -8222,6 +8254,7 @@
                         id: 'track-' + kind + '-' + rnd(),
                         label: label || (kind === 'video' ? 'Camera' : 'Microphone'),
                         enabled: true, muted: false, readyState: 'live', contentHint: '',
+                        _ndCamera: kind === 'video',
                         onended: null, onmute: null, onunmute: null,
                         getSettings: function () {
                             return kind === 'video'
@@ -8233,7 +8266,20 @@
                         getCapabilities: function () { return {}; },
                         getConstraints: function () { return {}; },
                         applyConstraints: function () { return Promise.resolve(); },
-                        clone: function () { return makeTrack(kind, label); },
+                        clone: function () {
+                            var copy = makeTrack(kind, label);
+                            copy.enabled = track.enabled;
+                            var held = track.readyState === 'live' &&
+                                typeof globalThis.__nd_camera_request === 'function' &&
+                                globalThis.__nd_camera_request(kind === 'video',
+                                                               kind === 'audio') === 'granted';
+                            if (!held) {
+                                copy.readyState = 'ended';
+                                var at = live.indexOf(copy);
+                                if (at >= 0) live.splice(at, 1);
+                            }
+                            return copy;
+                        },
                         addEventListener: function (t, f) {
                             if (typeof f === 'function') (L[t] = L[t] || []).push(f);
                         },
@@ -8261,6 +8307,7 @@
                             if (kind === 'audio' &&
                                 typeof globalThis.__nd_mic_release === 'function')
                                 globalThis.__nd_mic_release();
+                            globalThis.__nd_stream_changed(track);
                             track.dispatchEvent({ type: 'ended' });
                         }
                     };
@@ -8275,7 +8322,7 @@
                             ? globalThis.__ndMediaStream.prototype : null,
                         _tracks: tracks,
                         id: 'stream-' + rnd(),
-                        active: true, _nd_camera: true,
+                        active: true,
                         onaddtrack: null, onremovetrack: null,
                         getTracks: function () { return tracks.slice(); },
                         getVideoTracks: function () {
@@ -8289,9 +8336,16 @@
                                 if (tracks[i].id === id) return tracks[i];
                             return null;
                         },
-                        addTrack: function (t) { if (tracks.indexOf(t) < 0) tracks.push(t); },
+                        addTrack: function (t) {
+                            if (tracks.indexOf(t) >= 0) return;
+                            tracks.push(t);
+                            globalThis.__nd_stream_changed(stream);
+                        },
                         removeTrack: function (t) {
-                            var i = tracks.indexOf(t); if (i >= 0) tracks.splice(i, 1);
+                            var i = tracks.indexOf(t);
+                            if (i < 0) return;
+                            tracks.splice(i, 1);
+                            globalThis.__nd_stream_changed(stream);
                         },
                         clone: function () {
                             return makeStream(tracks.map(function (t) { return t.clone(); }));
