@@ -8233,7 +8233,20 @@
                         getCapabilities: function () { return {}; },
                         getConstraints: function () { return {}; },
                         applyConstraints: function () { return Promise.resolve(); },
-                        clone: function () { return makeTrack(kind, label); },
+                        clone: function () {
+                            var copy = makeTrack(kind, label);
+                            copy.enabled = track.enabled;
+                            var held = track.readyState === 'live' &&
+                                typeof globalThis.__nd_camera_request === 'function' &&
+                                globalThis.__nd_camera_request(kind === 'video',
+                                                               kind === 'audio') === 'granted';
+                            if (!held) {
+                                copy.readyState = 'ended';
+                                var at = live.indexOf(copy);
+                                if (at >= 0) live.splice(at, 1);
+                            }
+                            return copy;
+                        },
                         addEventListener: function (t, f) {
                             if (typeof f === 'function') (L[t] = L[t] || []).push(f);
                         },
