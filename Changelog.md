@@ -3,6 +3,12 @@ Changelog:
 
 1.0.58-dev:
 ======
+* Security: turning a plug-in back on from Settings now asks for
+  confirmation in the browser window, as installing and removing one
+  already did. Before, the settings renderer could switch a turned-off
+  plug-in on without the user seeing a dialog, which went against the
+  rule that every non-cosmetic settings change is confirmed. Turning a
+  plug-in off still happens at once.
 * WebRTC: remote video shows up in Google Meet calls. `getStats()` now
   names the `ssrc`, `mid` and `trackIdentifier` of every RTP stream (Meet
   treated a stream without an `ssrc` as never received), a remote slot
