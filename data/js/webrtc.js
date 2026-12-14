@@ -276,13 +276,13 @@
     }
     eventTarget(RTCSctpTransport, ['statechange']);
 
-    function remoteTrack(kind) {
+    function remoteTrack(pc, kind) {
         var track = Object.create(MediaStreamTrack.prototype);
         MediaStreamTrack.call(track);
         track.kind = kind;
         track.label = 'remote ' + kind;
         track.muted = true;
-        track._ndRemote = true;
+        track._ndPc = pc;
         return track;
     }
 
@@ -330,7 +330,7 @@
     RTCRtpSender.getCapabilities = capabilities;
 
     function RTCRtpReceiver(pc, kind) {
-        this.track = remoteTrack(kind);
+        this.track = remoteTrack(pc, kind);
         this.transport = pc ? pc._dtls : null;
         this.jitterBufferTarget = null;
         this.playoutDelayHint = null;
@@ -447,10 +447,12 @@
         String(sdp || '').split(/\r?\n/).forEach(function (line) {
             if (line.indexOf('m=') === 0) {
                 current = { kind: line.slice(2).split(' ')[0], mid: null,
-                            direction: 'sendrecv', msid: null, rejected: false };
+                            direction: 'sendrecv', msid: null, rejected: false,
+                            lines: [] };
                 current.rejected = line.split(' ')[1] === '0';
                 out.push(current);
             } else if (current) {
+                current.lines.push(line);
                 if (line.indexOf('a=mid:') === 0) current.mid = line.slice(6).trim();
                 else if (/^a=(sendrecv|sendonly|recvonly|inactive)$/.test(line))
                     current.direction = line.slice(2);
@@ -459,6 +461,59 @@
             }
         });
         return out;
+    }
+
+    function sectionsByMid(sdp) {
+        var out = {};
+        sdpSections(sdp).forEach(function (s) { if (s.mid !== null) out[s.mid] = s; });
+        return out;
+    }
+
+    function sectionNumber(section, pattern) {
+        for (var i = 0; section && i < section.lines.length; i++) {
+            var match = pattern.exec(section.lines[i]);
+            if (match) return Number(match[1]);
+        }
+        return -1;
+    }
+
+    var AUDIO_LEVEL_EXT = /^a=extmap:(\d+)(?:\/\w+)? urn:ietf:params:rtp-hdrext:ssrc-audio-level/;
+    var playingElements = [];
+
+    function playsAudioOf(pc) {
+        for (var i = 0; i < playingElements.length; i++) {
+            var entry = playingElements[i];
+            if (entry.element.muted) continue;
+            var tracks = entry.stream.getAudioTracks();
+            for (var k = 0; k < tracks.length; k++)
+                if (tracks[k]._ndPc === pc && tracks[k].enabled !== false) return true;
+        }
+        return false;
+    }
+
+    var watchingSrcObject = false;
+
+    function watchSrcObject() {
+        if (watchingSrcObject) return;
+        var proto = global.HTMLMediaElement && global.HTMLMediaElement.prototype;
+        var desc = proto && Object.getOwnPropertyDescriptor(proto, 'srcObject');
+        if (!desc || !desc.set) return;
+        watchingSrcObject = true;
+        Object.defineProperty(proto, 'srcObject', {
+            get: desc.get,
+            set: function (stream) {
+                desc.set.call(this, stream);
+                for (var i = playingElements.length - 1; i >= 0; i--)
+                    if (playingElements[i].element === this) playingElements.splice(i, 1);
+                if (!stream || typeof stream.getAudioTracks !== 'function') return;
+                playingElements.push({ element: this, stream: stream });
+                if (playingElements.length > 64) playingElements.shift();
+                stream.getAudioTracks().forEach(function (t) {
+                    if (t._ndPc) t._ndPc._syncMedia();
+                });
+            },
+            enumerable: desc.enumerable, configurable: true
+        });
     }
 
     function RTCDataChannel() {
@@ -560,6 +615,7 @@
         if (!(this instanceof RTCPeerConnection))
             throw new TypeError("Failed to construct 'RTCPeerConnection'");
         var self = this;
+        watchSrcObject();
         config = config || {};
         this._config = config;
         this._closed = false;
@@ -654,6 +710,11 @@
 
     pcProto._attach = function (transceiver) {
         if (transceiver._track || transceiver.stopped) return;
+        var used = sectionsByMid(native.local(this._id));
+        this._transceivers.forEach(function (t) {
+            if (t.mid !== null) used[t.mid] = true;
+        });
+        while (used[String(this._nextMid)]) this._nextMid++;
         transceiver.mid = String(this._nextMid++);
         transceiver._track = native.trackAdd(this._id, mediaSection(this, transceiver));
         this._tracks[transceiver._track] = transceiver;
@@ -721,6 +782,11 @@
             }, this);
             break;
         case 'open':
+            if (this._tracks[id]) {
+                this._tracks[id]._open = true;
+                this._syncMedia();
+                return;
+            }
             channel = this._channels[id];
             if (!channel || channel.readyState !== 'connecting') return;
             channel.readyState = 'open';
@@ -872,6 +938,45 @@
         return legacy ? settle(promise, a, b) : promise;
     };
 
+    pcProto._syncMedia = function () {
+        if (this._closed) return;
+        var remote = sectionsByMid(this._remote && this._remote.sdp);
+        var local = sectionsByMid(this._local && this._local.sdp);
+        var sending = false;
+        var receivePayload = -1;
+        this._transceivers.forEach(function (t) {
+            var theirs = remote[t.mid];
+            if (t._kind !== 'audio' || !theirs || !t._track || t.stopped) return;
+            var payload = sectionNumber(theirs, /^a=rtpmap:(\d+) opus\//i);
+            if (payload < 0) return;
+            var direction = t.currentDirection || '';
+            if (/recv/.test(direction)) {
+                receivePayload = payload;
+                if (t.receiver.track.muted) {
+                    t.receiver.track.muted = false;
+                    t.receiver.track.dispatchEvent(new global.Event('unmute'));
+                }
+            }
+            if (sending || !/send/.test(direction)) return;
+            var track = t.sender.track;
+            var ssrc = sectionNumber(local[t.mid], /^a=ssrc:(\d+) /);
+            sending = !!track && track.enabled !== false &&
+                      track.readyState !== 'ended' && t._open &&
+                      native.audioSend(this._id, true, t._track,
+                                       ssrc > 0 ? ssrc : t._ssrc, payload,
+                                       sectionNumber(theirs, AUDIO_LEVEL_EXT));
+        }, this);
+        if (!sending) native.audioSend(this._id, false);
+        if (receivePayload >= 0) native.audioReceive(this._id, receivePayload);
+        native.audioPlay(this._id, receivePayload >= 0 && playsAudioOf(this));
+        if (!this._mediaTimer) {
+            var self = this;
+            this._mediaTimer = global.setInterval(function () {
+                self._syncMedia();
+            }, 250);
+        }
+    };
+
     pcProto._signaling = function (state) {
         if (this.signalingState === state) return;
         this.signalingState = state;
@@ -949,6 +1054,7 @@
             } else {
                 this._applyDirections();
                 this._signaling('stable');
+                this._syncMedia();
             }
             return undefined;
         });
@@ -991,6 +1097,7 @@
             } else {
                 this._applyDirections();
                 this._signaling('stable');
+                this._syncMedia();
             }
             return undefined;
         });
@@ -1059,12 +1166,28 @@
                 priority: remote.priority
             });
         }
+        var audio = this._closed ? null : native.audioStats(this._id);
+        if (audio && audio.packetsReceived)
+            report.set('IA01', {
+                id: 'IA01', type: 'inbound-rtp', kind: 'audio', mediaType: 'audio',
+                timestamp: now, transportId: 'T01',
+                packetsReceived: audio.packetsReceived,
+                bytesReceived: audio.bytesReceived, packetsLost: 0, jitter: 0,
+                audioLevel: Math.pow(10, -audio.levelReceived / 20)
+            });
+        if (audio && audio.packetsSent)
+            report.set('OA01', {
+                id: 'OA01', type: 'outbound-rtp', kind: 'audio', mediaType: 'audio',
+                timestamp: now, transportId: 'T01',
+                packetsSent: audio.packetsSent, bytesSent: audio.bytesSent
+            });
         return Promise.resolve(report);
     };
 
     pcProto.close = function () {
         if (this._closed) return;
         var id = this._id;
+        if (this._mediaTimer) global.clearInterval(this._mediaTimer);
         Object.keys(this._channels).forEach(function (key) {
             this._channels[key].readyState = 'closed';
         }, this);

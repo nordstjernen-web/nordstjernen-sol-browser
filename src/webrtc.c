@@ -1,7 +1,8 @@
-/* Nordstjernen — WebRTC peer connections, data channels and media tracks over libdatachannel. */
+/* Nordstjernen — WebRTC peer connections and data channels over libdatachannel. */
 
 #include "webrtc.h"
 #include "js_internal.h"
+#include "webrtc_media.h"
 
 #include <string.h>
 #include <rtc/rtc.h>
@@ -39,6 +40,7 @@ typedef struct ns_rtc_peer {
     JSContext   *ctx;
     JSValue      callback;
     GHashTable  *channels;
+    ns_rtc_media *media;
     gboolean     closed;
 } ns_rtc_peer;
 
@@ -253,6 +255,15 @@ ns_rtc_on_track(int pc, int tr, void *ptr)
     ns_rtc_emit(ptr, NS_RTC_EV_TRACK, tr, 0, mid, NULL);
 }
 
+static void *RTC_API
+ns_rtc_on_media(int pc, const char *message, int size, void *ptr)
+{
+    ns_rtc_peer *peer = ptr;
+    (void)pc;
+    return ns_rtc_media_incoming(peer->media, (const guint8 *)message, size)
+        ? NULL : (void *)message;
+}
+
 static ns_rtc_host *
 ns_rtc_host_for(ns_js *js, gboolean create)
 {
@@ -282,6 +293,7 @@ ns_rtc_peer_close(ns_rtc_peer *peer)
     while (g_hash_table_iter_next(&it, &key, NULL))
         rtcDelete(GPOINTER_TO_INT(key));
     g_hash_table_remove_all(peer->channels);
+    ns_rtc_media_stop(peer->media);
     rtcDeletePeerConnection(peer->pc);
 }
 
@@ -289,6 +301,7 @@ static void
 ns_rtc_peer_free(ns_rtc_peer *peer)
 {
     ns_rtc_peer_close(peer);
+    ns_rtc_media_free(peer->media);
     JS_FreeValue(peer->ctx, peer->callback);
     g_hash_table_destroy(peer->channels);
     g_free(peer);
@@ -423,6 +436,7 @@ ns_rtc_create(JSContext *ctx, JSValueConst this_val, int argc,
     peer->ctx = ctx;
     peer->callback = JS_DupValue(ctx, argv[2]);
     peer->channels = g_hash_table_new(g_direct_hash, g_direct_equal);
+    peer->media = ns_rtc_media_new();
     g_hash_table_insert(host->peers, GINT_TO_POINTER(pc), peer);
 
     rtcSetUserPointer(pc, peer);
@@ -433,6 +447,7 @@ ns_rtc_create(JSContext *ctx, JSValueConst this_val, int argc,
     rtcSetLocalCandidateCallback(pc, ns_rtc_on_candidate);
     rtcSetDataChannelCallback(pc, ns_rtc_on_datachannel);
     rtcSetTrackCallback(pc, ns_rtc_on_track);
+    rtcSetMediaInterceptorCallback(pc, ns_rtc_on_media);
     return JS_NewInt32(ctx, pc);
 }
 
@@ -737,6 +752,71 @@ ns_rtc_pair(JSContext *ctx, JSValueConst this_val, int argc,
     return out;
 }
 
+static JSValue
+ns_rtc_audio_receive(JSContext *ctx, JSValueConst this_val, int argc,
+                     JSValueConst *argv)
+{
+    (void)this_val;
+    ns_rtc_peer *peer = argc > 1 ? ns_rtc_peer_arg(ctx, argv[0]) : NULL;
+    int32_t pt = -1;
+    if (peer && !JS_ToInt32(ctx, &pt, argv[1]) && pt >= 0 && pt < 128)
+        ns_rtc_media_receive_audio(peer->media, pt);
+    return JS_UNDEFINED;
+}
+
+static JSValue
+ns_rtc_audio_play(JSContext *ctx, JSValueConst this_val, int argc,
+                  JSValueConst *argv)
+{
+    (void)this_val;
+    ns_rtc_peer *peer = argc > 1 ? ns_rtc_peer_arg(ctx, argv[0]) : NULL;
+    if (peer) ns_rtc_media_play_audio(peer->media, JS_ToBool(ctx, argv[1]) > 0);
+    return JS_UNDEFINED;
+}
+
+static JSValue
+ns_rtc_audio_send(JSContext *ctx, JSValueConst this_val, int argc,
+                  JSValueConst *argv)
+{
+    (void)this_val;
+    ns_rtc_peer *peer = argc > 1 ? ns_rtc_peer_arg(ctx, argv[0]) : NULL;
+    if (!peer) return JS_FALSE;
+    int track = 0;
+    uint32_t ssrc = 0;
+    int32_t pt = -1, ext = 0;
+    gboolean on = JS_ToBool(ctx, argv[1]) > 0 && argc > 5 &&
+                  ns_rtc_channel_arg(ctx, argv[0], argv[2], &track) &&
+                  !JS_ToUint32(ctx, &ssrc, argv[3]) &&
+                  !JS_ToInt32(ctx, &pt, argv[4]) &&
+                  !JS_ToInt32(ctx, &ext, argv[5]) && pt >= 0 && pt < 128 &&
+                  ns_js_mic_granted(js_from_ctx(ctx), ctx);
+    ns_rtc_media_send_audio(peer->media, on, track, ssrc, pt, ext);
+    return JS_NewBool(ctx, on);
+}
+
+static JSValue
+ns_rtc_audio_stats_js(JSContext *ctx, JSValueConst this_val, int argc,
+                      JSValueConst *argv)
+{
+    (void)this_val;
+    ns_rtc_peer *peer = argc > 0 ? ns_rtc_peer_arg(ctx, argv[0]) : NULL;
+    if (!peer) return JS_NULL;
+    ns_rtc_audio_stats stats;
+    ns_rtc_media_audio_stats(peer->media, &stats);
+    JSValue out = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, out, "packetsReceived",
+                      JS_NewUint32(ctx, stats.packets_received));
+    JS_SetPropertyStr(ctx, out, "bytesReceived",
+                      JS_NewUint32(ctx, stats.bytes_received));
+    JS_SetPropertyStr(ctx, out, "levelReceived",
+                      JS_NewInt32(ctx, stats.level_received));
+    JS_SetPropertyStr(ctx, out, "packetsSent",
+                      JS_NewUint32(ctx, stats.packets_sent));
+    JS_SetPropertyStr(ctx, out, "bytesSent", JS_NewUint32(ctx, stats.bytes_sent));
+    JS_SetPropertyStr(ctx, out, "levelSent", JS_NewInt32(ctx, stats.level_sent));
+    return out;
+}
+
 void
 ns_webrtc_install(JSContext *ctx, JSValueConst global)
 {
@@ -757,6 +837,10 @@ ns_webrtc_install(JSContext *ctx, JSValueConst global)
     ns_bind_fn(ctx, api, "channelBuffered", ns_rtc_channel_buffered, 3);
     ns_bind_fn(ctx, api, "trackAdd",        ns_rtc_track_add,        2);
     ns_bind_fn(ctx, api, "pair",            ns_rtc_pair,             1);
+    ns_bind_fn(ctx, api, "audioReceive",    ns_rtc_audio_receive,    2);
+    ns_bind_fn(ctx, api, "audioPlay",       ns_rtc_audio_play,       2);
+    ns_bind_fn(ctx, api, "audioSend",       ns_rtc_audio_send,       6);
+    ns_bind_fn(ctx, api, "audioStats",      ns_rtc_audio_stats_js,   1);
     JSAtom atom = JS_NewAtom(ctx, "__nd_rtc");
     JS_DefinePropertyValue(ctx, global, atom, api,
                            JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);

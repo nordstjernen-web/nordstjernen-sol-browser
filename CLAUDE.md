@@ -44,10 +44,12 @@ Update Changelog.md
 - **WebRTC** (`RTCPeerConnection`, data channels) layers `src/webrtc.c`
   and the engine script `data/js/webrtc.js` over the external
   [libdatachannel](https://github.com/paullouisageneau/libdatachannel)
-  library (ICE, DTLS, SRTP, SCTP). It is optional and auto-detected
-  (`-Dwebrtc`, `-Ddatachannel_root`), a system dependency that is never
-  vendored or committed; without it the inert placeholder stays. See
-  `docs/webrtc.md`.
+  library (ICE, DTLS, SRTP, SCTP). Call audio (`src/webrtc_media.c`) is
+  Opus over RTP through the system libopus, captured and played through
+  SDL. It is optional and auto-detected (`-Dwebrtc`,
+  `-Ddatachannel_root`); both libraries are system dependencies that are
+  never vendored or committed, and without them the inert placeholder
+  stays. See `docs/webrtc.md`.
 - The **one vendored, in-tree** video codec is MPEG-1, decoded by the
   vendored MIT-licensed [pl_mpeg](https://github.com/phoboslab/pl_mpeg)
   single-file decoder (`subprojects/plmpeg/`, wrapped by
