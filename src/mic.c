@@ -89,6 +89,40 @@ ns_mic_load_sdl(void)
     return TRUE;
 }
 
+gpointer
+ns_mic_sdl_symbol(const char *name)
+{
+    static GModule *module;
+    gpointer symbol = NULL;
+    if (!ns_mic_load_sdl()) return NULL;
+    if (!module) module = ns_mic_open_sdl();
+    if (!module || !g_module_symbol(module, name, &symbol)) return NULL;
+    return symbol;
+}
+
+GPtrArray *
+ns_mic_device_labels(gboolean playback)
+{
+    GPtrArray *out = g_ptr_array_new_with_free_func(g_free);
+    SDL_AudioDeviceID *(SDLCALL *list)(int *count) = ns_mic_sdl_symbol(
+        playback ? "SDL_GetAudioPlaybackDevices" : "SDL_GetAudioRecordingDevices");
+    const char *(SDLCALL *name_of)(SDL_AudioDeviceID id) =
+        ns_mic_sdl_symbol("SDL_GetAudioDeviceName");
+    void (SDLCALL *release)(void *mem) = ns_mic_sdl_symbol("SDL_free");
+    if (!list || !name_of || !release) return out;
+    if (!(g_sdl.was_init(SDL_INIT_AUDIO) & SDL_INIT_AUDIO) &&
+        !g_sdl.init_sub_system(SDL_INIT_AUDIO))
+        return out;
+    int count = 0;
+    SDL_AudioDeviceID *ids = list(&count);
+    for (int i = 0; ids && i < count && i < 32; i++) {
+        const char *name = name_of(ids[i]);
+        g_ptr_array_add(out, g_strdup(name && *name ? name : "Audio device"));
+    }
+    if (ids) release(ids);
+    return out;
+}
+
 static SDL_AudioStream *g_mic_dev;
 static int g_mic_refs;
 static float g_mic_ring[NS_MIC_RING];
@@ -201,6 +235,11 @@ ns_mic_fill_frequency(guint8 *out, int n)
 #else
 
 void     ns_mic_preload(void) {}
+gpointer ns_mic_sdl_symbol(const char *name) { (void)name; return NULL; }
+GPtrArray *ns_mic_device_labels(gboolean playback) {
+    (void)playback;
+    return g_ptr_array_new_with_free_func(g_free);
+}
 gboolean ns_mic_acquire(void) { return FALSE; }
 void     ns_mic_release(void) {}
 void ns_mic_fill_time_domain(guint8 *out, int n) {

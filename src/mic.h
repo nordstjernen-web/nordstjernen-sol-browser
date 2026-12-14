@@ -8,6 +8,8 @@
 G_BEGIN_DECLS
 
 void     ns_mic_preload(void);
+gpointer ns_mic_sdl_symbol(const char *name);
+GPtrArray *ns_mic_device_labels(gboolean playback);
 gboolean ns_mic_acquire(void);
 void     ns_mic_release(void);
 

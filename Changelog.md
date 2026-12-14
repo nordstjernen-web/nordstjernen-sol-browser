@@ -3,6 +3,12 @@ Changelog:
 
 1.0.58-dev:
 ======
+* Media devices: `getUserMedia({video})` captures the webcam on Windows
+  and macOS, through SDL's camera API; capture was Linux-only (V4L2).
+  `enumerateDevices()` lists microphones and speakers as well as
+  cameras, with labels once the site has been granted access, so a
+  conferencing page no longer reports "Microphone not found" and
+  "Speaker not found".
 * WebRTC: `RTCPeerConnection` is real. Offer/answer negotiation, trickle
   ICE with STUN and TURN, DTLS and SCTP data channels (text and binary,
   reliable or not, negotiated ids) run over the external libdatachannel
