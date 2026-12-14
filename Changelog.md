@@ -3,6 +3,14 @@ Changelog:
 
 1.0.58-dev:
 ======
+* HTTPS-First: a site that does not answer over HTTPS opens over plain
+  HTTP directly, as in Firefox. The "This site does not support a secure
+  connection" warning page is gone, so sites such as
+  `http://acid3.acidtests.org/` open without a prompt.
+* Safe Browsing: the warning page's "Visit this unsafe site" and "Back
+  to safety" buttons work again in the browser window. The window had
+  refused both links since it began validating the addresses a page
+  may navigate to, so a click did nothing.
 * Secure contexts: pages and workers served over plain HTTP from
   `localhost`, `*.localhost` or a loopback address are secure contexts,
   as the Secure Contexts specification describes; `isSecureContext` was

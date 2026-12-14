@@ -545,8 +545,8 @@ Networking is built on **libcurl** (`src/net.c`, ~7,000 lines):
 - **HSTS** and an **HTTPS-first** upgrade path (on by default, the
   `https_first` config key). Loopback hosts and URLs with an explicit
   non-default port are not upgraded, as in other browsers' HTTPS-First
-  modes. When the HTTPS attempt fails, a warning page
-  asks before the plain-HTTP fallback (`ns_net_http_fallback_needs_consent`).
+  modes. When the HTTPS attempt fails, the navigation falls back to
+  plain HTTP without a warning page, as Firefox does.
 - **HTTP cache**: a **SQLite-indexed** cache with on-disk bodies
   (`src/cache.c`), honouring ETag/Last-Modified.
 - **Cookies** partitioned per top-level site in one SQLite database

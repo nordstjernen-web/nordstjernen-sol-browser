@@ -14,6 +14,7 @@
 #include "about_page.h"
 #include "history.h"
 #include "netutil.h"
+#include "safebrowsing.h"
 #include "print_setup.h"
 #include "rproc_http.h"
 #include "config.h"
@@ -1450,6 +1451,31 @@ pv_renderer_nav_allowed(const char *from_url, const char *to_url)
         return from_url && g_ascii_strncasecmp(from_url, "about:", 6) == 0 &&
                g_ascii_strcasecmp(from_url, "about:blank") != 0;
     return FALSE;
+}
+
+static gboolean
+pv_warning_page_nav_allowed(NsProcView *v, const char *to_url)
+{
+    if (v->security != NS_SEC_DANGEROUS || !to_url || !v->current_url)
+        return FALSE;
+    if (g_ascii_strcasecmp(to_url, NS_SB_BACK_URL) == 0)
+        return TRUE;
+    if (!g_str_has_prefix(to_url, NS_UNSAFE_CONTINUE_SCHEME))
+        return FALSE;
+    const char *target = to_url + strlen(NS_UNSAFE_CONTINUE_SCHEME);
+    if (!pv_url_is_web(target))
+        return FALSE;
+    g_autofree char *target_host = ns_proc_url_host(target);
+    g_autofree char *page_host = ns_proc_url_host(v->current_url);
+    return target_host && page_host && *target_host &&
+           g_ascii_strcasecmp(target_host, page_host) == 0;
+}
+
+static gboolean
+pv_activated_nav_allowed(NsProcView *v, const char *to_url)
+{
+    return pv_renderer_nav_allowed(v->current_url, to_url) ||
+           pv_warning_page_nav_allowed(v, to_url);
 }
 
 static void
@@ -4539,7 +4565,7 @@ on_result(gpointer data)
         if (res->seq != v->key_seq)
             goto done;
         if (res->kind == 0 && res->href && *res->href &&
-            pv_renderer_nav_allowed(v->current_url, res->href)) {
+            pv_activated_nav_allowed(v, res->href)) {
             post_emit(v, NS_PROC_EVT_STATUS, res->href);
             ns_proc_view_load(v, res->href);
         } else {
@@ -4551,7 +4577,7 @@ on_result(gpointer data)
         if (res->seq != v->click_seq)
             goto done;
         if (res->href && *res->href &&
-            pv_renderer_nav_allowed(v->current_url, res->href)) {
+            pv_activated_nav_allowed(v, res->href)) {
             post_emit(v, NS_PROC_EVT_STATUS, res->href);
             ns_proc_view_load(v, res->href);
         } else {
@@ -4581,7 +4607,7 @@ on_result(gpointer data)
             if (!v->busy_cursor)
                 pv_set_named_cursor(area, res->cursor ? res->cursor : "pointer");
             if (res->action == ACT_NAVIGATE &&
-                pv_renderer_nav_allowed(v->current_url, res->href)) {
+                pv_activated_nav_allowed(v, res->href)) {
                 navigated = TRUE;
                 ns_proc_view_load(v, res->href);
             }
@@ -4662,7 +4688,7 @@ on_result(gpointer data)
             if (res->ok)
                 request_render(v);
         } else if (res->href && *res->href &&
-                   pv_renderer_nav_allowed(v->current_url, res->href)) {
+                   pv_activated_nav_allowed(v, res->href)) {
             post_emit(v, NS_PROC_EVT_STATUS, res->href);
             ns_proc_view_load(v, res->href);
         } else if (res->ok) {
