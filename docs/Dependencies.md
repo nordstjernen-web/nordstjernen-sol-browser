@@ -66,4 +66,5 @@ WAMR and PDF.js tarballs ahead of time with
 | libjxl | `-Djxl` | JPEG XL images |
 | Enchant | `-Denchant` | spell checking of editable text |
 | pdfjs-dist | `-Dpdfjs` (fetched by a meson wrap, installed to `share/nordstjernen/pdfjs`) | the PDF viewer |
+| libdatachannel | `-Dwebrtc` (pkg-config, CMake package or `-Ddatachannel_root`) | WebRTC peer connections and data channels (`docs/webrtc.md`) |
 | wgpu-native | `-Dwebgpu` (the BSDs, musl, Windows on Arm) | WebGPU where wgpu-native publishes no release; not built for Android |

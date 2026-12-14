@@ -8,7 +8,8 @@ engine_bytecode = not meson.is_cross_build()
 engine_bundles = {}
 foreach name, src : {'polyfills': '../data/js/polyfills.js',
                      'streaming': '../data/js/streaming.js',
-                     'typedom': '../data/js/typed-om.js'}
+                     'typedom': '../data/js/typed-om.js',
+                     'rtcjs': '../data/js/webrtc.js'}
   embed_input = src
   embed_args = ['ns_js_' + name + '_src']
   if engine_bytecode
@@ -30,6 +31,7 @@ endforeach
 polyfills_h = engine_bundles['polyfills']
 streaming_h = engine_bundles['streaming']
 typedom_h = engine_bundles['typedom']
+webrtc_h = engine_bundles['rtcjs']
 
 sb_key_h = custom_target(
   'ns_sb_key.h',
@@ -172,6 +174,10 @@ if have_webgpu
   nordstjernen_engine_sources += files('webgpu.c')
 endif
 
+if have_webrtc
+  nordstjernen_engine_sources += files('webrtc.c')
+endif
+
 nordstjernen_engine_sources += media_os_sources
 nordstjernen_engine_sources += [sb_key_h]
 nordstjernen_engine_sources += pdf_viewer_headers
@@ -301,7 +307,7 @@ if sdl3_dep.found()
                                             default_value: ''))]
 endif
 
-nordstjernen_deps += [webgpu_dep]
+nordstjernen_deps += [webgpu_dep, webrtc_dep]
 
 nordstjernen_link_args = []
 if host_machine.system() == 'windows'
@@ -348,7 +354,7 @@ endif
 nordstjernen_embed_sources = nordstjernen_engine_sources + files(
   'embed_shim.c',
   'libnordstjernen.c',
-) + [polyfills_h, streaming_h, typedom_h, remote_page_h, webdriver_page_h]
+) + [polyfills_h, streaming_h, typedom_h, webrtc_h, remote_page_h, webdriver_page_h]
 
 if is_android
   nordstjernen_embed_sources += files(

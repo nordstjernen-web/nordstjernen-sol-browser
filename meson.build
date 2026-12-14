@@ -421,6 +421,46 @@ if not webgpu_feature.disabled() and not is_mobile
   endif
 endif
 
+# WebRTC layers src/webrtc.c over the external libdatachannel library (ICE,
+# DTLS, SRTP and SCTP data channels). It is a system package or a prefix
+# named with -Ddatachannel_root, never vendored and never fetched.
+have_webrtc = false
+webrtc_dep = declare_dependency()
+webrtc_feature = get_option('webrtc')
+if not webrtc_feature.disabled() and not is_mobile
+  datachannel_lib = dependency('libdatachannel', required: false)
+  if not datachannel_lib.found()
+    datachannel_lib = dependency('LibDataChannel', method: 'cmake',
+                                 modules: ['LibDataChannel::LibDataChannel'],
+                                 required: false)
+  endif
+  datachannel_root = get_option('datachannel_root')
+  if not datachannel_lib.found() and datachannel_root != ''
+    datachannel_bin = cc.find_library('datachannel',
+                                      dirs: [datachannel_root / 'lib'],
+                                      required: false)
+    if datachannel_bin.found()
+      datachannel_lib = declare_dependency(
+        dependencies: datachannel_bin,
+        include_directories: include_directories(datachannel_root / 'include'),
+      )
+    endif
+  endif
+  if datachannel_lib.found() and cc.has_function('rtcCreateOffer',
+                                                 prefix: '#include <rtc/rtc.h>',
+                                                 dependencies: datachannel_lib)
+    webrtc_dep = datachannel_lib
+    add_project_arguments('-DNS_HAVE_WEBRTC=1', language: 'c')
+    have_webrtc = true
+  elif webrtc_feature.enabled()
+    error('WebRTC needs libdatachannel 0.22 or newer: install it, pass ' +
+          '-Ddatachannel_root=/its/prefix, or -Dwebrtc=disabled')
+  else
+    message('WebRTC: not built (libdatachannel not found; ' +
+            'pass -Ddatachannel_root to enable)')
+  endif
+endif
+
 pdfjs_sub = subproject('pdfjs-dist', required: get_option('pdfjs'))
 have_pdfjs = pdfjs_sub.found()
 if have_pdfjs
@@ -680,6 +720,7 @@ summary({
   'WebAssembly SIMD (SIMDe)': have_wasm_simd,
   'WebGL (glslang shader validator)': have_glslang,
   'WebGPU (wgpu-native)': have_webgpu,
+  'WebRTC (libdatachannel)': have_webrtc,
   'WebM video (FFmpeg libav*)': have_libav,
   'H.264/AAC OS decoders': media_os_backend,
   'AVIF images (libavif)': have_avif,
