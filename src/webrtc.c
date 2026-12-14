@@ -864,6 +864,7 @@ ns_rtc_video_stats_js(JSContext *ctx, JSValueConst this_val, int argc,
     ns_rtc_video_stats stats;
     ns_rtc_video_stats_get(peer->video, &stats);
     const struct { const char *name; double value; } fields[] = {
+        { "ssrcReceived", stats.ssrc_received },
         { "packetsReceived", stats.packets_received },
         { "bytesReceived", stats.bytes_received },
         { "framesDecoded", stats.frames_decoded },
@@ -897,6 +898,8 @@ ns_rtc_audio_stats_js(JSContext *ctx, JSValueConst this_val, int argc,
     ns_rtc_audio_stats stats;
     ns_rtc_media_audio_stats(peer->media, &stats);
     JSValue out = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, out, "ssrcReceived",
+                      JS_NewUint32(ctx, stats.ssrc_received));
     JS_SetPropertyStr(ctx, out, "packetsReceived",
                       JS_NewUint32(ctx, stats.packets_received));
     JS_SetPropertyStr(ctx, out, "bytesReceived",

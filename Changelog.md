@@ -3,6 +3,18 @@ Changelog:
 
 1.0.58-dev:
 ======
+* WebRTC: remote video shows up in Google Meet calls. `getStats()` now
+  names the `ssrc`, `mid` and `trackIdentifier` of every RTP stream (Meet
+  treated a stream without an `ssrc` as never received), a remote slot
+  fires `track` again each time it starts receiving and mutes when it
+  stops, tracks of one remote stream share a `MediaStream`, clones of a
+  remote track carry its video, and a receive slot that is handed a new
+  sender starts from a clean key frame.
+* A `<video>` playing a camera or call stream gets its frames, size and
+  `loadedmetadata` while it is `display: none`, so a page that reveals
+  the element only once it has data no longer waits forever.
+* `HTMLMediaElement.requestPictureInPicture` is a writable method, as
+  WebIDL operations are; assigning to it used to throw in strict mode.
 * WebRTC: calls carry video. The camera is encoded as VP8 with the
   system libvpx and sent over RTP; remote VP8 video is reassembled,
   decoded and painted in the `<video>` that holds the remote track, with

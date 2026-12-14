@@ -59,6 +59,7 @@ struct ns_rtc_media {
     int         send_level_ext;
     char        cname[32];
 
+    gint        recv_ssrc;
     gint        recv_packets;
     gint        recv_bytes;
     gint        recv_level;
@@ -262,6 +263,7 @@ ns_rtc_media_incoming(ns_rtc_media *m, const guint8 *data, int size)
         int level = in ? ns_rtc_audio_in_packet(in, seq, data + offset, end - offset)
                        : -1;
         if (level >= 0) {
+            g_atomic_int_set(&m->recv_ssrc, (gint)ssrc);
             g_atomic_int_inc(&m->recv_packets);
             g_atomic_int_add(&m->recv_bytes, end - offset);
             g_atomic_int_set(&m->recv_level, level);
@@ -391,6 +393,7 @@ ns_rtc_send_audio_thread(gpointer data)
 void
 ns_rtc_media_audio_stats(ns_rtc_media *m, ns_rtc_audio_stats *out)
 {
+    out->ssrc_received = (guint)g_atomic_int_get(&m->recv_ssrc);
     out->packets_received = (guint)g_atomic_int_get(&m->recv_packets);
     out->bytes_received = (guint)g_atomic_int_get(&m->recv_bytes);
     out->level_received = g_atomic_int_get(&m->recv_level);
