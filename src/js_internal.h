@@ -400,6 +400,8 @@ struct ns_js {
     GPtrArray    *perf_entries;
     GPtrArray    *perf_observers;
     gboolean      perf_drain_scheduled;
+    gboolean      first_paint_noted;
+    gboolean      first_contentful_paint_noted;
     GPtrArray    *node_iters;
     GHashTable   *console_counts;
     GHashTable   *console_timers;

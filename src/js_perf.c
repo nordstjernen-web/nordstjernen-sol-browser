@@ -436,19 +436,20 @@ ns_perf_build_navigation_entry(JSContext *ctx, ns_js *js)
     return o;
 }
 
-static JSValue
-ns_perf_build_paint_entry(JSContext *ctx, const char *name, double start)
-{
-    JSValue o = JS_NewObject(ctx);
-    JS_SetPropertyStr(ctx, o, "name", JS_NewString(ctx, name));
-    JS_SetPropertyStr(ctx, o, "entryType", JS_NewString(ctx, "paint"));
-    JS_SetPropertyStr(ctx, o, "startTime", JS_NewFloat64(ctx, start));
-    JS_SetPropertyStr(ctx, o, "duration", JS_NewFloat64(ctx, 0));
-    ns_bind_fn(ctx, o, "toJSON", ns_own_data_props_toJSON, 0);
-    return o;
-}
-
 static void ns_perf_observer_queue(ns_js *js, const ns_perf_entry *entry);
+
+static void
+ns_perf_make_room(ns_js *js)
+{
+    if (js->perf_entries->len < NS_PERF_ENTRY_CAP) return;
+    for (guint i = 0; i < js->perf_entries->len; i++) {
+        const ns_perf_entry *e = g_ptr_array_index(js->perf_entries, i);
+        if (!e || g_strcmp0(e->type, "paint") != 0) {
+            g_ptr_array_remove_index(js->perf_entries, i);
+            return;
+        }
+    }
+}
 
 static gboolean
 ns_perf_timing_allowed(const char *document_url, const char *url,
@@ -577,8 +578,7 @@ ns_perf_add_resource_timed(ns_js *js, const ns_perf_resource_info *info,
     if (!js || !js->perf_entries || !url ||
         ns_perf_resource_skipped(js, info, url))
         return;
-    if (js->perf_entries->len >= NS_PERF_ENTRY_CAP)
-        g_ptr_array_remove_index(js->perf_entries, 0);
+    ns_perf_make_room(js);
     ns_perf_entry *e = g_new0(ns_perf_entry, 1);
     e->realm = ns_perf_realm_key(js, info->timeline);
     gint64 origin = ns_js_time_origin_us(js, e->realm);
@@ -1147,8 +1147,7 @@ ns_perf_push(ns_js *js, gconstpointer realm, const char *type,
              const char *name, double start_time, double duration)
 {
     if (!js || !js->perf_entries) return;
-    if (js->perf_entries->len >= NS_PERF_ENTRY_CAP)
-        g_ptr_array_remove_index(js->perf_entries, 0);
+    ns_perf_make_room(js);
     ns_perf_entry *e = g_new0(ns_perf_entry, 1);
     e->realm      = realm;
     e->name       = g_strdup(name ? name : "");
@@ -1157,6 +1156,26 @@ ns_perf_push(ns_js *js, gconstpointer realm, const char *type,
     e->duration   = duration;
     g_ptr_array_add(js->perf_entries, e);
     ns_perf_observer_queue(js, e);
+}
+
+void
+ns_js_note_paint(ns_js *js, gboolean painted, gboolean contentful)
+{
+    if (!js || js->worker_host || !js->perf_entries ||
+        js->first_contentful_paint_noted)
+        return;
+    if (!painted && !contentful) return;
+    if (js->first_paint_noted && !contentful) return;
+    double t = ns_perf_relative_ms(g_get_monotonic_time(),
+                                   ns_js_time_origin_us(js, NULL));
+    if (!js->first_paint_noted) {
+        js->first_paint_noted = TRUE;
+        ns_perf_push(js, NULL, "paint", "first-paint", t, 0.0);
+    }
+    if (contentful) {
+        js->first_contentful_paint_noted = TRUE;
+        ns_perf_push(js, NULL, "paint", "first-contentful-paint", t, 0.0);
+    }
 }
 
 #define NS_PERF_LONG_TASK_US (50 * 1000)
@@ -1325,10 +1344,6 @@ ns_window_performance_getEntries(JSContext *ctx, JSValueConst this_val,
     uint32_t out = 0;
     JS_SetPropertyUint32(ctx, arr, out++,
                          ns_perf_build_navigation_entry(ctx, js));
-    JS_SetPropertyUint32(ctx, arr, out++,
-                         ns_perf_build_paint_entry(ctx, "first-paint", 60));
-    JS_SetPropertyUint32(ctx, arr, out++,
-        ns_perf_build_paint_entry(ctx, "first-contentful-paint", 65));
     if (js->perf_entries)
         for (guint i = 0; i < js->perf_entries->len; i++) {
             const ns_perf_entry *e = g_ptr_array_index(js->perf_entries, i);
@@ -1373,15 +1388,9 @@ ns_window_performance_getEntriesByType(JSContext *ctx, JSValueConst this_val,
     gconstpointer realm = ns_perf_this_realm(js, this_val);
     const char *type = JS_ToCString(ctx, argv[0]);
     uint32_t out = 0;
-    if (type && strcmp(type, "navigation") == 0) {
+    if (type && strcmp(type, "navigation") == 0)
         JS_SetPropertyUint32(ctx, arr, out++,
                              ns_perf_build_navigation_entry(ctx, js));
-    } else if (type && strcmp(type, "paint") == 0) {
-        JS_SetPropertyUint32(ctx, arr, out++,
-                             ns_perf_build_paint_entry(ctx, "first-paint", 60));
-        JS_SetPropertyUint32(ctx, arr, out++,
-            ns_perf_build_paint_entry(ctx, "first-contentful-paint", 65));
-    }
     if (js->perf_entries)
         for (guint i = 0; i < js->perf_entries->len; i++) {
             const ns_perf_entry *e = g_ptr_array_index(js->perf_entries, i);

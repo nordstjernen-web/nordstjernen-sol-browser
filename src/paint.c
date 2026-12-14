@@ -42,6 +42,10 @@ static GPtrArray     *g_paint_deferred_list;
 static int            g_paint_defer_depth;
 static const ns_box  *g_paint_flush_box;
 static ns_js         *g_paint_js;
+static gboolean       g_paint_painted;
+static gboolean       g_paint_contentful;
+static gboolean       g_paint_in_frame;
+static const ns_box  *g_paint_walk_box;
 static ns_anim       *g_paint_anim;
 static gboolean       g_search_case_sensitive;
 static const ns_box  *g_search_active_box;
@@ -262,6 +266,57 @@ void
 ns_paint_set_js(ns_js *js)
 {
     g_paint_js = js;
+}
+
+void
+ns_paint_take_marks(gboolean *painted, gboolean *contentful)
+{
+    if (painted) *painted = g_paint_painted;
+    if (contentful) *contentful = g_paint_contentful;
+    g_paint_painted = FALSE;
+    g_paint_contentful = FALSE;
+}
+
+static void
+paint_mark(gboolean contentful)
+{
+    if (g_paint_in_frame) return;
+    g_paint_painted = TRUE;
+    if (contentful) g_paint_contentful = TRUE;
+}
+
+static void
+paint_mark_text(const char *text)
+{
+    for (const char *p = text; p && *p; p = g_utf8_next_char(p)) {
+        gunichar c = g_utf8_get_char(p);
+        if (c != 0xFFFC && !g_unichar_isspace(c)) {
+            paint_mark(TRUE);
+            return;
+        }
+    }
+}
+
+static gboolean
+node_is_frame_document(const ns_node *n)
+{
+    return n && n->kind == NS_NODE_DOCUMENT && n->parent;
+}
+
+static gboolean
+box_starts_frame_document(const ns_box *b)
+{
+    return b->dom && (node_is_frame_document(b->dom) ||
+                      node_is_frame_document(b->dom->parent));
+}
+
+static gboolean
+box_in_frame_document(const ns_box *b)
+{
+    while (b && !b->dom) b = b->parent;
+    for (const ns_node *n = b ? b->dom : NULL; n; n = n->parent)
+        if (n->kind == NS_NODE_DOCUMENT) return node_is_frame_document(n);
+    return FALSE;
 }
 
 void
@@ -819,6 +874,15 @@ style_side_visible(const ns_style *s, ns_css_prop wp, ns_css_prop sp)
 }
 
 static gboolean
+style_has_visible_border(const ns_style *s)
+{
+    return style_side_visible(s, NS_CSS_BORDER_TOP_WIDTH, NS_CSS_BORDER_TOP_STYLE) ||
+           style_side_visible(s, NS_CSS_BORDER_RIGHT_WIDTH, NS_CSS_BORDER_RIGHT_STYLE) ||
+           style_side_visible(s, NS_CSS_BORDER_BOTTOM_WIDTH, NS_CSS_BORDER_BOTTOM_STYLE) ||
+           style_side_visible(s, NS_CSS_BORDER_LEFT_WIDTH, NS_CSS_BORDER_LEFT_STYLE);
+}
+
+static gboolean
 style_has_inline_box_paint(const ns_style *s)
 {
     if (!s) return FALSE;
@@ -833,12 +897,7 @@ style_has_inline_box_paint(const ns_style *s)
         (s->values[NS_CSS_BACKGROUND_IMAGE]->kind == NS_CSS_V_URL ||
          s->values[NS_CSS_BACKGROUND_IMAGE]->kind == NS_CSS_V_GRADIENT))
         return TRUE;
-    if (style_side_visible(s, NS_CSS_BORDER_TOP_WIDTH, NS_CSS_BORDER_TOP_STYLE) ||
-        style_side_visible(s, NS_CSS_BORDER_RIGHT_WIDTH, NS_CSS_BORDER_RIGHT_STYLE) ||
-        style_side_visible(s, NS_CSS_BORDER_BOTTOM_WIDTH, NS_CSS_BORDER_BOTTOM_STYLE) ||
-        style_side_visible(s, NS_CSS_BORDER_LEFT_WIDTH, NS_CSS_BORDER_LEFT_STYLE))
-        return TRUE;
-    return FALSE;
+    return style_has_visible_border(s);
 }
 
 static corner_radii
@@ -1336,7 +1395,7 @@ style_pixelated(const ns_style *s)
             strcmp(ir->u.keyword, "crisp-edges") == 0);
 }
 
-static void
+static gboolean
 paint_bg_image_core(cairo_t *cr, ns_image *img,
                     const ns_css_value *rep_v, const ns_css_value *sz,
                     const ns_css_value *px, const ns_css_value *py,
@@ -1345,10 +1404,10 @@ paint_bg_image_core(cairo_t *cr, ns_image *img,
                     double clip_x, double clip_y, double clip_w, double clip_h,
                     corner_radii radii)
 {
-    if (!img || !img->loaded || !img->texture) return;
+    if (!img || !img->loaded || !img->texture) return FALSE;
     int iw = ns_texture_get_width(img->texture);
     int ih = ns_texture_get_height(img->texture);
-    if (iw <= 0 || ih <= 0) return;
+    if (iw <= 0 || ih <= 0) return FALSE;
     gboolean tile_x = TRUE, tile_y = TRUE;
     const char *repeat = (rep_v && rep_v->kind == NS_CSS_V_KEYWORD)
                          ? rep_v->u.keyword : NULL;
@@ -1418,7 +1477,7 @@ paint_bg_image_core(cairo_t *cr, ns_image *img,
     } else {
         surf = texture_surface_cached(img->texture, NULL);
     }
-    if (!surf) return;
+    if (!surf) return FALSE;
     cairo_save(cr);
     rounded_rect_path(cr, clip_x, clip_y, clip_w, clip_h, radii);
     cairo_clip(cr);
@@ -1447,6 +1506,7 @@ paint_bg_image_core(cairo_t *cr, ns_image *img,
     }
     cairo_pattern_destroy(pat);
     cairo_restore(cr);
+    return TRUE;
 }
 
 static void
@@ -1884,6 +1944,7 @@ paint_inline_background_image(cairo_t *cr, const ns_inline_attr *r,
     for (int li = ns_css_value_layer_count(head) - 1; li >= 0; li--) {
         const ns_css_value *lv = ns_css_value_layer(head, li);
         if (lv->kind != NS_CSS_V_GRADIENT) continue;
+        paint_mark(FALSE);
         paint_bg_gradient_layer(cr, lv->u.gradient,
             ns_css_value_layer(s->values[NS_CSS_BACKGROUND_REPEAT], li),
             ns_css_value_layer(s->values[NS_CSS_BACKGROUND_SIZE], li),
@@ -1893,13 +1954,14 @@ paint_inline_background_image(cairo_t *cr, const ns_inline_attr *r,
     }
     ns_image *img = r && r->bg_image ? r->bg_image : NULL;
     if (!img) return;
-    paint_bg_image_core(cr, img,
-        s ? s->values[NS_CSS_BACKGROUND_REPEAT] : NULL,
-        s ? s->values[NS_CSS_BACKGROUND_SIZE] : NULL,
-        s ? s->values[NS_CSS_BACKGROUND_POSITION_X] : NULL,
-        s ? s->values[NS_CSS_BACKGROUND_POSITION_Y] : NULL,
-        style_pixelated(s),
-        x, y, w, h, x, y, w, h, radii);
+    if (paint_bg_image_core(cr, img,
+            s ? s->values[NS_CSS_BACKGROUND_REPEAT] : NULL,
+            s ? s->values[NS_CSS_BACKGROUND_SIZE] : NULL,
+            s ? s->values[NS_CSS_BACKGROUND_POSITION_X] : NULL,
+            s ? s->values[NS_CSS_BACKGROUND_POSITION_Y] : NULL,
+            style_pixelated(s),
+            x, y, w, h, x, y, w, h, radii))
+        paint_mark(TRUE);
 }
 
 static gboolean
@@ -1916,6 +1978,7 @@ paint_outline(cairo_t *cr, const ns_style *s, double x, double y,
               double w, double h, corner_radii radii)
 {
     if (!style_outline_visible(s)) return;
+    paint_mark(FALSE);
     double ow = length_or(s->values[NS_CSS_OUTLINE_WIDTH], 0);
     double off = length_or(s->values[NS_CSS_OUTLINE_OFFSET], 0);
     rgba oc = rgba_of(s->values[NS_CSS_OUTLINE_COLOR], 0, 0, 0, 1);
@@ -1955,6 +2018,7 @@ paint_inline_css_chrome(cairo_t *cr, const ns_inline_attr *r, double x, double y
 {
     const ns_style *s = r ? r->style : NULL;
     if (!style_has_inline_box_paint(s) || w <= 0 || h <= 0) return;
+    paint_mark(FALSE);
     corner_radii radii = style_border_radii(s, w, h);
     cairo_save(cr);
     paint_inline_box_shadow(cr, s, x, y, w, h, radii);
@@ -2461,6 +2525,7 @@ paint_block(cairo_t *cr, const ns_box *b)
                         s ? s->values[NS_CSS_BACKGROUND_COLOR] : NULL,
                         0, 0, 0, 0);
     if (bg.a > 0 && !box_color_is_on_canvas(b, bg)) {
+        paint_mark(FALSE);
         set_source_rgba(cr, bg);
         rounded_rect_path(cr, clip_x, clip_y, clip_w, clip_h, radii);
         cairo_fill(cr);
@@ -2470,7 +2535,7 @@ paint_block(cairo_t *cr, const ns_box *b)
     for (const ns_css_value *l = bg_head; l; l = l->next_layer)
         if (l->kind == NS_CSS_V_URL) { bg_has_url = TRUE; break; }
 
-    if (b->media && b->media->bg_image && !bg_has_url) {
+    if (b->media && b->media->bg_image && !bg_has_url &&
         paint_bg_image_core(cr, b->media->bg_image,
             s ? s->values[NS_CSS_BACKGROUND_REPEAT] : NULL,
             s ? s->values[NS_CSS_BACKGROUND_SIZE] : NULL,
@@ -2478,8 +2543,8 @@ paint_block(cairo_t *cr, const ns_box *b)
             s ? s->values[NS_CSS_BACKGROUND_POSITION_Y] : NULL,
             style_pixelated(s),
             pos_x, pos_y, pos_w, pos_h,
-            clip_x, clip_y, clip_w, clip_h, radii);
-    }
+            clip_x, clip_y, clip_w, clip_h, radii))
+        paint_mark(TRUE);
 
     for (int li = n_bg_layers - 1; li >= 0; li--) {
         const ns_css_value *lv = ns_css_value_layer(bg_head, li);
@@ -2491,6 +2556,7 @@ paint_block(cairo_t *cr, const ns_box *b)
                              &lpos_x, &lpos_y, &lpos_w, &lpos_h);
         cairo_operator_t blend = bg_layer_blend_operator(s, li);
         if (lv->kind == NS_CSS_V_GRADIENT) {
+            paint_mark(FALSE);
             bg_layer_blend_begin(cr, blend);
             paint_bg_gradient_layer(cr, lv->u.gradient,
                 ns_css_value_layer(s->values[NS_CSS_BACKGROUND_REPEAT], li),
@@ -2511,14 +2577,15 @@ paint_block(cairo_t *cr, const ns_box *b)
             img = b->media->bg_image;
         if (!img) continue;
         bg_layer_blend_begin(cr, blend);
-        paint_bg_image_core(cr, img,
-            ns_css_value_layer(s->values[NS_CSS_BACKGROUND_REPEAT], li),
-            ns_css_value_layer(s->values[NS_CSS_BACKGROUND_SIZE], li),
-            ns_css_value_layer(s->values[NS_CSS_BACKGROUND_POSITION_X], li),
-            ns_css_value_layer(s->values[NS_CSS_BACKGROUND_POSITION_Y], li),
-            style_pixelated(s),
-            lpos_x, lpos_y, lpos_w, lpos_h,
-            lclip_x, lclip_y, lclip_w, lclip_h, radii);
+        if (paint_bg_image_core(cr, img,
+                ns_css_value_layer(s->values[NS_CSS_BACKGROUND_REPEAT], li),
+                ns_css_value_layer(s->values[NS_CSS_BACKGROUND_SIZE], li),
+                ns_css_value_layer(s->values[NS_CSS_BACKGROUND_POSITION_X], li),
+                ns_css_value_layer(s->values[NS_CSS_BACKGROUND_POSITION_Y], li),
+                style_pixelated(s),
+                lpos_x, lpos_y, lpos_w, lpos_h,
+                lclip_x, lclip_y, lclip_w, lclip_h, radii))
+            paint_mark(TRUE);
         bg_layer_blend_end(cr, blend);
     }
     if (clip_to_text) {
@@ -2561,6 +2628,7 @@ paint_block(cairo_t *cr, const ns_box *b)
         cairo_set_fill_rule(cr, CAIRO_FILL_RULE_WINDING);
     }
     if (s) {
+        if (style_has_visible_border(s)) paint_mark(FALSE);
         double uniform_bw = 0;
         rgba uniform_color = {0};
         corner_radii border_radii = box_has_collapsed_table_border(b)
@@ -6195,6 +6263,7 @@ static void
 paint_inline_text(cairo_t *cr, const ns_box *b, const inline_text_src *src,
                   double text_x, double y_origin, rgba color)
 {
+    paint_mark_text(ns_pango_layout_get_text(src->layout));
     cairo_save(cr);
     set_source_rgba(cr, color);
     if (src->layers) {
@@ -6581,6 +6650,7 @@ paint_inline(cairo_t *cr, const ns_box *b, const char *highlight)
     rgba color = paint_inline_color(b, s);
 
     if (b->vertical_wm) {
+        paint_mark_text(b->text);
         if (b->text_orient == 1) {
             char *stacked = ns_vertical_stack_text(b->text);
             NsPangoLayout *layout = paint_inline_make_layout(b, s, highlight);
@@ -8652,6 +8722,7 @@ paint_texture(cairo_t *cr, const ns_box *b, ns_texture *tex, GBytes *svg)
     int ih = ns_texture_get_height(tex);
     if (iw <= 0 || ih <= 0) return FALSE;
     if (b->content_width <= 0 || b->content_height <= 0) return FALSE;
+    paint_mark(TRUE);
     const ns_style *st = b->style;
     const char *filter_kw = NULL;
     if (st && st->values[NS_CSS_FILTER] &&
@@ -8906,6 +8977,7 @@ paint_svg(cairo_t *cr, const ns_box *b)
     double w = b->content_width;
     double h = b->content_height;
     if (w <= 0 || h <= 0) return;
+    paint_mark(TRUE);
     double x = b->x + b->margin.left + b->border.left + b->padding.left;
     double y = b->y + b->margin.top  + b->border.top  + b->padding.top;
     cairo_save(cr);
@@ -9108,6 +9180,7 @@ paint_video(cairo_t *cr, const ns_box *b)
     cairo_save(cr);
     gboolean layered = tex && tex == v->frame_texture &&
                        paint_video_layer_hole(cr, b, v, tex);
+    if (layered) paint_mark(TRUE);
     if (tex) {
         if (!layered) paint_texture(cr, b, tex, NULL);
     } else if (!bg_painted && b->dom &&
@@ -11089,10 +11162,14 @@ paint_quad3(cairo_t *cr, const ns_quad3 *q, const char *highlight)
         g_paint_tex_root = q->box;
         g_paint_flush_box = q->box;
         g_paint_no_cull++;
-        if (q->own_only)
+        gboolean saved_in_frame = g_paint_in_frame;
+        if (q->own_only) {
+            g_paint_in_frame = box_in_frame_document(q->box);
             paint_block(tcr, q->box);
-        else
+        } else {
             paint_walk(tcr, q->box, highlight);
+        }
+        g_paint_in_frame = saved_in_frame;
         g_paint_no_cull--;
         g_paint_tex_root = saved_root;
         g_paint_flush_box = saved_flush;
@@ -12429,9 +12506,8 @@ paint_escaped_abs_box(cairo_t *cr, const ns_box *b, const char *highlight)
 }
 
 static void
-paint_walk(cairo_t *cr, const ns_box *b, const char *highlight)
+paint_walk_box(cairo_t *cr, const ns_box *b, const char *highlight)
 {
-    if (!b) return;
     if (g_paint_collect_stats) g_paint_stats.boxes_seen++;
     if (box_hides_subtree(b)) {
         if (g_paint_collect_stats) g_paint_stats.hidden++;
@@ -12698,6 +12774,7 @@ paint_walk(cairo_t *cr, const ns_box *b, const char *highlight)
             int sw = cairo_image_surface_get_width(surf);
             int sh = cairo_image_surface_get_height(surf);
             if (sw > 0 && sh > 0) {
+                paint_mark(TRUE);
                 double dx = b->x + b->margin.left + b->border.left + b->padding.left;
                 double dy = b->y + b->margin.top  + b->border.top  + b->padding.top;
                 double dw = b->content_width > 0 ? b->content_width : sw;
@@ -12961,6 +13038,22 @@ paint_walk(cairo_t *cr, const ns_box *b, const char *highlight)
     }
 }
 
+static void
+paint_walk(cairo_t *cr, const ns_box *b, const char *highlight)
+{
+    if (!b) return;
+    const ns_box *saved_box = g_paint_walk_box;
+    gboolean saved_in_frame = g_paint_in_frame;
+    if (b->parent && b->parent == saved_box)
+        g_paint_in_frame = saved_in_frame || box_starts_frame_document(b);
+    else if (b != saved_box)
+        g_paint_in_frame = box_in_frame_document(b);
+    g_paint_walk_box = b;
+    paint_walk_box(cr, b, highlight);
+    g_paint_walk_box = saved_box;
+    g_paint_in_frame = saved_in_frame;
+}
+
 static const ns_box *
 find_element_box_named(const ns_box *b, const char *name)
 {
@@ -13102,7 +13195,7 @@ paint_document(cairo_t *cr, const ns_box *root, const char *highlight_query,
 {
     ns_paint_list_ordinals_begin();
     rgba bg = canvas_default_color(root);
-    canvas_background_of(root, &bg);
+    if (canvas_background_of(root, &bg)) paint_mark(FALSE);
     cairo_save(cr);
     set_source_rgba(cr, bg);
     cairo_paint(cr);
