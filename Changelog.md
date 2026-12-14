@@ -3,6 +3,17 @@ Changelog:
 
 1.0.58-dev:
 ======
+* WebRTC: calls carry video. The camera is encoded as VP8 with the
+  system libvpx and sent over RTP; remote VP8 video is reassembled,
+  decoded and painted in the `<video>` that holds the remote track, with
+  key-frame requests on loss and video entries in `getStats()`. libvpx
+  is optional: without it calls carry audio only.
+* Camera and remote video show in a `<video>` whatever stream object
+  carries the track: `new MediaStream([track])`, a clone, or a stream
+  that gets its track after it was assigned to `srcObject`. Only the
+  stream `getUserMedia` itself returned used to work. Such a video now
+  reports the real `videoWidth` and `videoHeight`, reaches `readyState`
+  4 and fires `loadedmetadata`, `canplay` and `resize` from its frames.
 * WebRTC: calls carry audio. The microphone is encoded as Opus and sent
   over RTP, and each remote participant is decoded and played through
   its own SDL stream, with loss concealment and `inbound-rtp` /

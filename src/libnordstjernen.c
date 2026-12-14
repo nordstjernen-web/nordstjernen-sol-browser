@@ -4610,7 +4610,7 @@ ns_browser_media_at(ns_browser *browser, int x, int y, int *out_is_video,
 
     if (media->media && media->media->video) {
         ns_video *iv = media->media->video;
-        if (iv->is_camera)
+        if (iv->is_live)
             return NULL;
         if (iv->player) {
             ns_video_cache_toggle(browser->videos, iv, g_get_monotonic_time());
@@ -5502,7 +5502,7 @@ browser_video_click_toggle(ns_browser *browser, int x, int y)
     for (const ns_box *b = hit; b; b = b->parent) {
         if (!b->media || !b->media->video) continue;
         ns_video *iv = b->media->video;
-        if (iv->is_camera || !iv->player) return;
+        if (iv->is_live || !iv->player) return;
         if (browser->js && b->dom &&
             ns_js_node_has_click_handler(browser->js, b->dom))
             return;

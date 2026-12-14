@@ -140,13 +140,33 @@ ns_camera_acquire(void)
     return g_active_camera;
 }
 
+static ns_texture *g_camera_frame;
+static guint g_camera_frame_serial;
+
 void
 ns_camera_release(void)
 {
     if (g_active_camera_refs > 0 && --g_active_camera_refs == 0) {
         ns_camera_close(g_active_camera);
         g_active_camera = NULL;
+        ns_texture_clear(&g_camera_frame);
     }
+}
+
+ns_texture *
+ns_camera_current_frame(guint *serial)
+{
+    if (!g_active_camera) return NULL;
+    ns_texture *next = ns_camera_next_frame(g_active_camera);
+    if (next) {
+        ns_texture_unref(g_camera_frame);
+        g_camera_frame = next;
+        g_camera_frame_serial++;
+    }
+    if (!g_camera_frame || (serial && *serial == g_camera_frame_serial))
+        return NULL;
+    if (serial) *serial = g_camera_frame_serial;
+    return ns_texture_ref(g_camera_frame);
 }
 
 ns_camera *

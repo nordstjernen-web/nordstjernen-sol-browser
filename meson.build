@@ -450,7 +450,14 @@ if not webrtc_feature.disabled() and not is_mobile
   if datachannel_lib.found() and opus_lib.found() and cc.has_function(
        'rtcSetMediaInterceptorCallback', prefix: '#include <rtc/rtc.h>',
        dependencies: datachannel_lib)
-    webrtc_dep = declare_dependency(dependencies: [datachannel_lib, opus_lib])
+    vpx_lib = dependency('vpx', required: false)
+    if vpx_lib.found()
+      add_project_arguments('-DNS_HAVE_VPX=1', language: 'c')
+    else
+      message('WebRTC: no libvpx, calls carry audio only')
+    endif
+    webrtc_dep = declare_dependency(
+      dependencies: [datachannel_lib, opus_lib, vpx_lib])
     add_project_arguments('-DNS_HAVE_WEBRTC=1', language: 'c')
     have_webrtc = true
   elif webrtc_feature.enabled()

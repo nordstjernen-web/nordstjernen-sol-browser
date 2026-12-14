@@ -478,6 +478,16 @@
     }
 
     var AUDIO_LEVEL_EXT = /^a=extmap:(\d+)(?:\/\w+)? urn:ietf:params:rtp-hdrext:ssrc-audio-level/;
+    var MID_EXT = /^a=extmap:(\d+)(?:\/\w+)? urn:ietf:params:rtp-hdrext:sdes:mid/;
+
+    function sectionSsrcs(section) {
+        var out = [];
+        for (var i = 0; section && i < section.lines.length && out.length < 8; i++) {
+            var match = /^a=ssrc:(\d+) /.exec(section.lines[i]);
+            if (match && out.indexOf(Number(match[1])) < 0) out.push(Number(match[1]));
+        }
+        return out;
+    }
     var playingElements = [];
 
     function playsAudioOf(pc) {
@@ -968,6 +978,7 @@
         }, this);
         if (!sending) native.audioSend(this._id, false);
         if (receivePayload >= 0) native.audioReceive(this._id, receivePayload);
+        this._syncVideo(remote, local);
         native.audioPlay(this._id, receivePayload >= 0 && playsAudioOf(this));
         if (!this._mediaTimer) {
             var self = this;
@@ -975,6 +986,45 @@
                 self._syncMedia();
             }, 250);
         }
+    };
+
+    pcProto._syncVideo = function (remote, local) {
+        var sending = false;
+        this._transceivers.forEach(function (t) {
+            var theirs = remote[t.mid];
+            if (t._kind !== 'video' || !theirs || !t._track || t.stopped) return;
+            var payload = sectionNumber(theirs, /^a=rtpmap:(\d+) VP8\//i);
+            if (payload < 0) return;
+            var direction = t.currentDirection || '';
+            if (/recv/.test(direction)) {
+                var ssrcs = sectionSsrcs(theirs);
+                var key = [payload, t._open ? t._track : -1].concat(ssrcs).join(',');
+                if (t._videoKey !== key) {
+                    t._videoKey = key;
+                    var token = native.videoReceive(this._id, String(t.mid), payload,
+                                                    ssrcs, t._open ? t._track : null,
+                                                    sectionNumber(theirs, MID_EXT));
+                    var track = t.receiver.track;
+                    if (token && track._ndRtcVideo !== token) {
+                        track._ndRtcVideo = token;
+                        if (typeof global.__nd_stream_changed === 'function')
+                            global.__nd_stream_changed(track);
+                    }
+                }
+                if (t.receiver.track.muted && t.receiver.track._ndRtcVideo) {
+                    t.receiver.track.muted = false;
+                    t.receiver.track.dispatchEvent(new global.Event('unmute'));
+                }
+            }
+            if (sending || !/send/.test(direction)) return;
+            var source = t.sender.track;
+            var ssrc = sectionNumber(local[t.mid], /^a=ssrc:(\d+) /);
+            sending = !!source && !!source._ndCamera && source.enabled !== false &&
+                      source.readyState !== 'ended' && t._open &&
+                      native.videoSend(this._id, true, t._track,
+                                       ssrc > 0 ? ssrc : t._ssrc, payload);
+        }, this);
+        if (!sending) native.videoSend(this._id, false);
     };
 
     pcProto._signaling = function (state) {
@@ -1180,6 +1230,28 @@
                 id: 'OA01', type: 'outbound-rtp', kind: 'audio', mediaType: 'audio',
                 timestamp: now, transportId: 'T01',
                 packetsSent: audio.packetsSent, bytesSent: audio.bytesSent
+            });
+        var video = this._closed ? null : native.videoStats(this._id);
+        if (video && video.packetsReceived)
+            report.set('IV01', {
+                id: 'IV01', type: 'inbound-rtp', kind: 'video', mediaType: 'video',
+                timestamp: now, transportId: 'T01',
+                packetsReceived: video.packetsReceived,
+                bytesReceived: video.bytesReceived, packetsLost: video.packetsLost,
+                framesDecoded: video.framesDecoded,
+                keyFramesDecoded: video.keyFramesDecoded, pliCount: video.pliSent,
+                frameWidth: video.widthReceived, frameHeight: video.heightReceived,
+                jitter: 0
+            });
+        if (video && video.packetsSent)
+            report.set('OV01', {
+                id: 'OV01', type: 'outbound-rtp', kind: 'video', mediaType: 'video',
+                timestamp: now, transportId: 'T01',
+                packetsSent: video.packetsSent, bytesSent: video.bytesSent,
+                framesEncoded: video.framesEncoded,
+                keyFramesEncoded: video.keyFramesEncoded,
+                pliCount: video.pliReceived,
+                frameWidth: video.widthSent, frameHeight: video.heightSent
             });
         return Promise.resolve(report);
     };
