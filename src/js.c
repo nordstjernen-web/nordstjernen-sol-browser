@@ -11018,13 +11018,17 @@ ns_fetch_credentials_same_origin(JSContext *ctx, int argc, JSValueConst *argv)
 }
 
 static char **
-ns_strv_with_cors_marker(char **headers, gboolean omit_credentials)
+ns_strv_with_cors_marker(char **headers, gboolean omit_credentials,
+                         gboolean same_origin_credentials)
 {
     guint n = headers ? g_strv_length(headers) : 0;
     char **out = g_new0(char *, n + 3);
     for (guint i = 0; i < n; i++) out[i] = g_strdup(headers[i]);
     out[n] = g_strdup("X-ND-CORS: 1");
-    if (omit_credentials) out[n + 1] = g_strdup("X-ND-Credentials: omit");
+    if (omit_credentials)
+        out[n + 1] = g_strdup("X-ND-Credentials: omit");
+    else if (same_origin_credentials)
+        out[n + 1] = g_strdup("X-ND-Credentials: same-origin");
     return out;
 }
 
@@ -12195,8 +12199,9 @@ ns_js_fetch(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
             memcpy(st->fb_body, body, body_len);
             st->fb_body_len = body_len;
         }
-        st->fb_headers = ns_strv_with_cors_marker((char **)extras->pdata,
-                                                  omit_credentials);
+        st->fb_headers = ns_strv_with_cors_marker(
+            (char **)extras->pdata, omit_credentials,
+            ns_fetch_credentials_same_origin(ctx, argc, argv));
         g_auto(GStrv) page_headers =
             ns_strv_without_markers((char **)extras->pdata);
         ns_sw_post_fetch_request(sw, st->id, send_url, use_method,
