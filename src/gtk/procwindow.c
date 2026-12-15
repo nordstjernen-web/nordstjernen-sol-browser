@@ -1127,6 +1127,19 @@ typedef struct {
     gint64      size;
 } NsDownload;
 
+static GPtrArray *active_downloads;
+
+static gboolean
+view_is_downloading(const NsProcView *v)
+{
+    for (guint i = 0; active_downloads && i < active_downloads->len; i++) {
+        const NsDownload *d = g_ptr_array_index(active_downloads, i);
+        if (d->view == v)
+            return TRUE;
+    }
+    return FALSE;
+}
+
 #define NS_DOWNLOAD_POLL_MS 250
 
 static void show_downloads_window(ProcWindow *pw);
@@ -1217,6 +1230,8 @@ download_pulse(gpointer ud)
 static void
 download_finish(NsDownload *d, const char *why)
 {
+    if (active_downloads)
+        g_ptr_array_remove_fast(active_downloads, d);
     if (d->pulse) { g_source_remove(d->pulse); d->pulse = 0; }
     if (d->poll) { g_source_remove(d->poll); d->poll = 0; }
     gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(d->progress),
@@ -1403,6 +1418,9 @@ on_download_started(const char *text, gpointer ud)
 static void
 download_begin(NsDownload *d)
 {
+    if (!active_downloads)
+        active_downloads = g_ptr_array_new();
+    g_ptr_array_add(active_downloads, d);
     ns_proc_view_download_start(d->view, d->url, on_download_started, d);
 }
 
@@ -3980,23 +3998,29 @@ act_about(GSimpleAction *action, GVariant *parameter, gpointer user_data)
 }
 
 static void
+open_settings(ProcWindow *pw, const char *url)
+{
+    NsProcView *v = current_view(pw);
+    if (!v)
+        return;
+    if (view_is_downloading(v))
+        proc_window_add_tab(pw, url, TRUE);
+    else
+        ns_proc_view_load(v, url);
+}
+
+static void
 act_plugins(GSimpleAction *action, GVariant *parameter, gpointer user_data)
 {
     (void)action; (void)parameter;
-    ProcWindow *pw = user_data;
-    NsProcView *v = current_view(pw);
-    if (v)
-        ns_proc_view_load(v, "about:settings#plugins");
+    open_settings(user_data, "about:settings#plugins");
 }
 
 static void
 act_settings(GSimpleAction *action, GVariant *parameter, gpointer user_data)
 {
     (void)action; (void)parameter;
-    ProcWindow *pw = user_data;
-    NsProcView *v = current_view(pw);
-    if (v)
-        ns_proc_view_load(v, "about:settings");
+    open_settings(user_data, "about:settings");
 }
 
 static void
