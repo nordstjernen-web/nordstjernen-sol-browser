@@ -227,6 +227,10 @@ const char *const *ns_net_accept_headers_for(ns_fetch_destination dest);
 const char *ns_net_fetch_priority_hint(const char *fetchpriority);
 char **ns_net_headers_with_fetch_priority(const char *const *headers,
                                         const char *hint);
+char **ns_net_image_request_headers(const char *url, const char *doc_url,
+                                    const char *priority_hint,
+                                    gboolean anonymous);
+gboolean ns_net_crossorigin_is_anonymous(const char *crossorigin);
 
 gboolean ns_net_request_shared(const char        *url,
                                const char        *top_url,

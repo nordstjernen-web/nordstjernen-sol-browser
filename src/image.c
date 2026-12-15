@@ -746,6 +746,7 @@ ns_image_cache_start_request(ns_image_cache *cache,
                              const char *url,
                              const char *top_url,
                              const char *priority_hint,
+                             gboolean anonymous,
                              ns_image_ready_cb cb,
                              gpointer user_data)
 {
@@ -758,13 +759,25 @@ ns_image_cache_start_request(ns_image_cache *cache,
     img->attempts++;
     img->request_us = g_get_monotonic_time();
     img->response_us = 0;
-    const char *const *headers = ns_net_accept_headers_for(NS_FETCH_DEST_IMAGE);
-    g_auto(GStrv) hinted =
-        ns_net_headers_with_fetch_priority(headers, priority_hint);
+    img->anonymous_fetch = anonymous;
+    g_auto(GStrv) headers =
+        ns_net_image_request_headers(url, top_url, priority_hint, anonymous);
     ns_net_request_async(
         url, top_url, "GET", NULL, 0, NULL,
-        hinted ? (const char *const *)hinted : headers, NULL,
+        (const char *const *)headers, NULL,
         on_image_fetched, pending);
+}
+
+static gboolean
+ns_image_needs_anonymous_refetch(ns_image_cache *cache, ns_image *img,
+                                 const char *top_url, gboolean anonymous)
+{
+    const char *fetched = img->final_url ? img->final_url : img->url;
+    return anonymous && !img->anonymous_fetch &&
+           (img->loaded || img->failed) &&
+           !ns_image_has_pending(cache, img) && fetched &&
+           g_ascii_strncasecmp(fetched, "http", 4) == 0 &&
+           !ns_url_same_origin(fetched, top_url);
 }
 
 static gboolean
@@ -780,6 +793,7 @@ ns_image_cache_get_for_doc(ns_image_cache *cache,
                            const char *top_url,
                            const void *doc,
                            const char *priority_hint,
+                           gboolean anonymous,
                            ns_image_ready_cb cb,
                            gpointer user_data)
 {
@@ -793,7 +807,9 @@ ns_image_cache_get_for_doc(ns_image_cache *cache,
                 cb(cached, user_data);
             return cached;
         }
-        if (ns_image_stale_for_doc(cache, cached, doc)) {
+        if (ns_image_stale_for_doc(cache, cached, doc) ||
+            ns_image_needs_anonymous_refetch(cache, cached, top_url,
+                                             anonymous)) {
             cached->owner_doc = doc;
             cached->loaded = FALSE;
             cached->failed = FALSE;
@@ -801,13 +817,15 @@ ns_image_cache_get_for_doc(ns_image_cache *cache,
             cached->failed_at_us = 0;
             g_clear_pointer(&cached->error, g_free);
             ns_image_cache_start_request(cache, cached, url, top_url,
-                                         priority_hint, cb, user_data);
+                                         priority_hint, anonymous, cb,
+                                         user_data);
             return cached;
         }
         if (cached->purged && !ns_image_has_pending(cache, cached)) {
             cached->purged = FALSE;
             ns_image_cache_start_request(cache, cached, url, top_url,
-                                         priority_hint, cb, user_data);
+                                         priority_hint, anonymous, cb,
+                                         user_data);
             return cached;
         }
         if (ns_image_should_retry(cached, g_get_monotonic_time())) {
@@ -816,7 +834,8 @@ ns_image_cache_get_for_doc(ns_image_cache *cache,
             cached->failed_at_us = 0;
             g_clear_pointer(&cached->error, g_free);
             ns_image_cache_start_request(cache, cached, url, top_url,
-                                         priority_hint, cb, user_data);
+                                         priority_hint, anonymous, cb,
+                                         user_data);
             return cached;
         }
         if (cached->loaded || cached->failed) {
@@ -854,8 +873,8 @@ ns_image_cache_get_for_doc(ns_image_cache *cache,
         return img;
     }
 
-    ns_image_cache_start_request(cache, img, url, top_url, priority_hint, cb,
-                                 user_data);
+    ns_image_cache_start_request(cache, img, url, top_url, priority_hint,
+                                 anonymous, cb, user_data);
     return img;
 }
 

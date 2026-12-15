@@ -55312,6 +55312,8 @@ ns_js_start_image_load(ns_js *js, ns_node *el, const char *src)
                                         base ? base : abs_url, owner_doc,
                                         ns_net_fetch_priority_hint(
                                             ns_element_get_attr(el, "fetchpriority")),
+                                        ns_net_crossorigin_is_anonymous(
+                                            ns_element_get_attr(el, "crossorigin")),
                                         ns_js_on_image_ready, r);
     if (r->img && (r->img->loaded || r->img->failed) && !r->ready_idle)
         r->ready_idle = ns_js_attach_timeout(js, 0, ns_js_image_ready_idle, r);
