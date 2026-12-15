@@ -75,9 +75,12 @@ kept for `NS_PROC_PARKED_TTL_S` (two minutes) so that going back to that
 site resumes it. A tab keeps at most one such renderer; the task manager
 lists it under the tab as "Previous site", and clearing the cache or
 ending it there closes it. A tab whose renderer is streaming a download
-does not change renderer until the download ends, and `--single-process`
-closes the old renderer instead of keeping it. `NS_SITE_ISOLATION=0`
-turns the switch off, for debugging.
+does not change renderer between web sites until the download ends.
+Entering or leaving `about:settings` and `about:config` always changes it
+and ends the download, so the menu opens Settings in a new tab while one
+is running. `--single-process` closes the old renderer instead of keeping
+it. `NS_SITE_ISOLATION=0` turns the switch off, for debugging; a renderer
+that has shown another page then cannot change settings.
 
 This keeps the documents of different sites in different processes when
 they follow each other in a tab. It does not yet confine what a

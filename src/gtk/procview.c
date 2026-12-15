@@ -1430,9 +1430,12 @@ pv_downloads_running(const NsProcView *v)
 static gboolean
 pv_needs_site_switch(const NsProcView *v, const char *site)
 {
-    return v->proc && !v->closed && site && v->proc_site &&
-           strcmp(site, v->proc_site) != 0 && !pv_downloads_running(v) &&
-           pv_site_isolation();
+    if (!v->proc || v->closed || !site || !v->proc_site ||
+        strcmp(site, v->proc_site) == 0 || !pv_site_isolation())
+        return FALSE;
+    if (pv_url_is_settings(site) || pv_url_is_settings(v->proc_site))
+        return TRUE;
+    return !pv_downloads_running(v);
 }
 
 static gboolean
@@ -1481,9 +1484,11 @@ pv_activated_nav_allowed(NsProcView *v, const char *to_url)
 static void
 pv_set_proc_site(NsProcView *v, char *site)
 {
+    gboolean was_non_settings = v->proc_site && !pv_url_is_settings(v->proc_site);
     g_free(v->proc_site);
     v->proc_site = site;
-    g_atomic_int_set(&v->proc_is_settings, pv_url_is_settings(site));
+    g_atomic_int_set(&v->proc_is_settings,
+                     !was_non_settings && pv_url_is_settings(site));
 }
 
 static char *
@@ -1665,8 +1670,16 @@ worker_main(gpointer data)
                 carry = pv_retire_renderer(v);
                 handed_over = TRUE;
             } else if (pv_needs_site_switch(v, site)) {
+                gboolean must_switch = !pv_url_is_web(req->url) ||
+                                       pv_url_is_settings(site) ||
+                                       pv_url_is_settings(v->proc_site);
                 carry = pv_leave_site(v, &left);
-                handed_over = carry != NULL;
+                if (!carry && must_switch) {
+                    ns_rproc_http_close(pv_swap_proc(v, NULL));
+                    handed_over = TRUE;
+                } else {
+                    handed_over = carry != NULL;
+                }
             }
             v->spawn_capture = req->capture;
             if (!v->proc && !v->closed)
