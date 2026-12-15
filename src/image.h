@@ -35,6 +35,7 @@ struct ns_image {
     char        *final_url;
     char        *cors_allow_origin;
     gboolean     cors_allow_credentials;
+    gboolean     anonymous_fetch;
     ns_texture  *texture;
     void        *render_surface;
     GBytes      *svg_source;
@@ -74,6 +75,7 @@ ns_image       *ns_image_cache_get_for_doc(ns_image_cache *cache,
                                            const char     *top_url,
                                            const void     *doc,
                                            const char     *priority_hint,
+                                           gboolean        anonymous,
                                            ns_image_ready_cb cb,
                                            gpointer        user_data);
 

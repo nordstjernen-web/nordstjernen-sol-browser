@@ -8,6 +8,11 @@ Changelog:
   the main thread without atomic operations, so an update could be
   lost and the view freed while it was still on screen. The count is
   now atomic.
+* Security: an image with `crossorigin="anonymous"` is now requested
+  without cookies when it is cross-origin, and one fetched with cookies is
+  never treated as an anonymous response. A credentialed image answered
+  with `Access-Control-Allow-Origin: *` used to leave a canvas origin-clean,
+  so its pixels could be read back.
 * Security: `EventSource` parses a response body only once the stream has
   opened, so the body of a 3xx response that is not followed no longer
   reaches the page as message events without a CORS check.

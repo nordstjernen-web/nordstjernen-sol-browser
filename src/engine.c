@@ -2338,6 +2338,7 @@ typedef struct {
 typedef struct {
     imgs_fetch_state *st;
     char             *abs;
+    gboolean          anonymous;
 } img_fetch_item;
 
 static void
@@ -2354,6 +2355,7 @@ on_image_fetch_done(GObject *src, GAsyncResult *result, gpointer user_data)
         if (img && !img->final_url) {
             img->final_url = g_strdup(resp->final_url);
             img->cors_allow_origin = g_strdup(resp->cors_allow_origin);
+            img->anonymous_fetch = it->anonymous;
         }
     }
     if (resp) ns_response_free(resp);
@@ -2429,21 +2431,22 @@ engine_image_is_lazy(const ns_box *box)
 
 static void
 engine_request_image(const char *url, const char *document_url,
-                     const char *priority_hint, GAsyncReadyCallback done,
-                     gpointer user_data)
+                     const char *priority_hint, gboolean anonymous,
+                     GAsyncReadyCallback done, gpointer user_data)
 {
-    const char *const *headers = ns_net_accept_headers_for(NS_FETCH_DEST_IMAGE);
-    g_auto(GStrv) hinted =
-        ns_net_headers_with_fetch_priority(headers, priority_hint);
+    g_auto(GStrv) headers =
+        ns_net_image_request_headers(url, document_url, priority_hint,
+                                     anonymous);
     ns_net_request_async(url, document_url, "GET", NULL, 0, NULL,
-                         hinted ? (const char *const *)hinted : headers, NULL,
+                         (const char *const *)headers, NULL,
                          done, user_data);
 }
 
 static GHashTable *
 engine_collect_wanted_images(ns_box *root, const char *base_url,
                              ns_image_cache *cache, double scroll_y,
-                             double viewport_h, gboolean *deferred_any)
+                             double viewport_h, gboolean *deferred_any,
+                             GHashTable *anonymous)
 {
     GPtrArray *imgs = g_ptr_array_new();
     const ns_config *cfg = ns_config_get();
@@ -2507,6 +2510,10 @@ engine_collect_wanted_images(ns_box *root, const char *base_url,
                       ns_element_get_attr(box->dom, "fetchpriority"))
                 : NULL;
             g_hash_table_insert(wanted, abs, (gpointer)hint);
+            if (src == box->media->image_src && box->dom &&
+                ns_net_crossorigin_is_anonymous(
+                    ns_element_get_attr(box->dom, "crossorigin")))
+                g_hash_table_add(anonymous, g_strdup(abs));
         }
         g_ptr_array_free(srcs, TRUE);
     }
@@ -2533,6 +2540,7 @@ img_session_unref(ns_engine_img_session *s)
 typedef struct img_async_item {
     ns_engine_img_session *session;
     char                  *abs;
+    gboolean               anonymous;
 } img_async_item;
 
 static void
@@ -2552,6 +2560,7 @@ on_image_fetch_async_done(GObject *src, GAsyncResult *result,
         if (img && !img->final_url) {
             img->final_url = g_strdup(resp->final_url);
             img->cors_allow_origin = g_strdup(resp->cors_allow_origin);
+            img->anonymous_fetch = it->anonymous;
         }
     }
     if (resp) ns_response_free(resp);
@@ -2575,9 +2584,11 @@ ns_engine_fetch_images_start(ns_box *root, const char *base_url,
                              gpointer user_data)
 {
     if (!root || !base_url || !document_url || !cache) return NULL;
+    GHashTable *anonymous = g_hash_table_new_full(g_str_hash, g_str_equal,
+                                                  g_free, NULL);
     GHashTable *wanted = engine_collect_wanted_images(root, base_url, cache,
                                                       scroll_y, viewport_h,
-                                                      deferred_any);
+                                                      deferred_any, anonymous);
     if (requested) {
         GHashTableIter rit;
         gpointer rkey;
@@ -2592,6 +2603,7 @@ ns_engine_fetch_images_start(ns_box *root, const char *base_url,
     guint n = g_hash_table_size(wanted);
     if (n == 0) {
         g_hash_table_destroy(wanted);
+        g_hash_table_destroy(anonymous);
         return NULL;
     }
 
@@ -2610,11 +2622,13 @@ ns_engine_fetch_images_start(ns_box *root, const char *base_url,
         img_async_item *item = g_new0(img_async_item, 1);
         item->session = s;
         item->abs = g_strdup(key);
+        item->anonymous = g_hash_table_contains(anonymous, key);
         s->refs++;
-        engine_request_image(item->abs, document_url, hint,
+        engine_request_image(item->abs, document_url, hint, item->anonymous,
                              on_image_fetch_async_done, item);
     }
     g_hash_table_destroy(wanted);
+    g_hash_table_destroy(anonymous);
     return s;
 }
 
@@ -2638,12 +2652,16 @@ ns_engine_fetch_images(ns_box *root, const char *base_url,
                        ns_image_cache *cache)
 {
     if (!root || !base_url || !cache) return;
+    GHashTable *anonymous = g_hash_table_new_full(g_str_hash, g_str_equal,
+                                                  g_free, NULL);
     GHashTable *wanted = engine_collect_wanted_images(root, base_url, cache,
-                                                      0.0, 0.0, NULL);
+                                                      0.0, 0.0, NULL,
+                                                      anonymous);
 
     guint n = g_hash_table_size(wanted);
     if (n == 0) {
         g_hash_table_destroy(wanted);
+        g_hash_table_destroy(anonymous);
         return;
     }
 
@@ -2660,12 +2678,14 @@ ns_engine_fetch_images(ns_box *root, const char *base_url,
         img_fetch_item *item = g_new0(img_fetch_item, 1);
         item->st = &st;
         item->abs = g_strdup(key);
-        engine_request_image(item->abs, base_url, hint, on_image_fetch_done,
-                             item);
+        item->anonymous = g_hash_table_contains(anonymous, key);
+        engine_request_image(item->abs, base_url, hint, item->anonymous,
+                             on_image_fetch_done, item);
     }
     engine_blocking_wait(st.loop);
     g_main_loop_unref(st.loop);
     g_hash_table_destroy(wanted);
+    g_hash_table_destroy(anonymous);
 }
 
 #define NS_ENGINE_PNG_MAX_SIDE 30000
