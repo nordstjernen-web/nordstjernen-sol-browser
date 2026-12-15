@@ -41,6 +41,10 @@ Changelog:
   created them, and closing one no longer leaves libdatachannel callbacks
   or send threads with a freed connection, also when it is closed from
   its own event handler or still has channels the page never took.
+* Build: the audio helper's sandboxing and sound-device handling are
+  chosen per platform at build time, one source file per strategy, so the
+  helper's main code no longer carries platform `#ifdef`s and each
+  platform's process layout can be read and changed in one place.
 * Media: music services that stream through Media Source Extensions play
   reliably. Resuming a track no longer pins the renderer at full CPU, and
   long hi-res tracks keep playing when the page frees already-played audio
