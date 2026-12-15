@@ -2355,7 +2355,7 @@ on_image_fetch_done(GObject *src, GAsyncResult *result, gpointer user_data)
         if (img && !img->final_url) {
             img->final_url = g_strdup(resp->final_url);
             img->cors_allow_origin = g_strdup(resp->cors_allow_origin);
-            img->anonymous_fetch = it->anonymous;
+            img->anonymous_fetch = it->anonymous && img->loaded;
         }
     }
     if (resp) ns_response_free(resp);
@@ -2560,7 +2560,7 @@ on_image_fetch_async_done(GObject *src, GAsyncResult *result,
         if (img && !img->final_url) {
             img->final_url = g_strdup(resp->final_url);
             img->cors_allow_origin = g_strdup(resp->cors_allow_origin);
-            img->anonymous_fetch = it->anonymous;
+            img->anonymous_fetch = it->anonymous && img->loaded;
         }
     }
     if (resp) ns_response_free(resp);
