@@ -32,6 +32,11 @@ Changelog:
   load stayed in the web page's renderer, which then counted as the
   settings page. Opening Settings or Plug-ins from the menu while the tab
   is downloading uses a new tab, so the download goes on.
+* Cookies: a cookie set while the store is being written to disk is no
+  longer missing from a page that loads its cookies at that moment, and
+  clearing cookies during such a write cannot bring them back. A `Max-Age`
+  too large for a 64-bit time no longer expires the cookie at once;
+  lifetimes are capped at 400 days, as RFC 6265bis asks.
 * WebRTC: remote video shows up in Google Meet calls. `getStats()` now
   names the `ssrc`, `mid` and `trackIdentifier` of every RTP stream (Meet
   treated a stream without an `ssrc` as never received), a remote slot
