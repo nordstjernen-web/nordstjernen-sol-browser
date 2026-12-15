@@ -3,6 +3,11 @@ Changelog:
 
 1.0.58-dev:
 ======
+* Security: a renderer that reports ending on another site than the one
+  it was asked to load is no longer trusted with that site for long. The
+  next navigation starts a fresh renderer, and until then a stored
+  "allow" for a capability is asked again instead of applied, since the
+  shell cannot check the redirect the renderer claims to have followed.
 * Security: an image with `crossorigin="anonymous"` is now requested
   without cookies when it is cross-origin, and one fetched with cookies is
   never treated as an anonymous response. A credentialed image answered

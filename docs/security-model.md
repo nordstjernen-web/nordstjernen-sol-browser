@@ -338,7 +338,11 @@ Both bind loopback only.
   built.
 - An HTTP redirect to another site is followed inside the renderer that
   made the request, so that renderer then shows a page of the second
-  site; the shell moves its lock to the site it ended on. A form POST over
+  site; the shell moves its lock to the site it ended on. The shell cannot
+  check that redirect, so it treats the renderer as unverified: the next
+  navigation starts a fresh renderer (unless a download is running in it),
+  and a stored "allow" for a capability is asked again meanwhile. The
+  address bar and passkey requests still use the reported address. A form POST over
   16 MB to another site likewise loads in the renderer that sent it.
 - The shell has no seccomp filter (see "Linux sandbox" above).
 - Extensions have no permission model (content scripts are injected by
