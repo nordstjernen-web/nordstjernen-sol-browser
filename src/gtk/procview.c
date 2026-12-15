@@ -242,6 +242,7 @@ struct NsProcView {
     char       *proc_site;
     gint        proc_is_settings;
     gint        proc_site_reported;
+    guint       reported_confirmed;
     GArray     *proc_downloads;
     ns_rproc_http *parked;
     char       *parked_site;
@@ -4074,13 +4075,23 @@ pv_perm_resolve(NsProcView *v, gboolean allow)
         v->download_declined = !allow;
     }
     if (allow) {
+        gboolean stored = ns_perm_get(origin, kind) == NS_PERM_ALLOW;
+        v->reported_confirmed |= 1u << kind;
         ns_perm_set(origin, kind, NS_PERM_ALLOW);
-        pv_capture_upgrade(v, kind, NS_PERM_ALLOW, origin);
+        if (!pv_capture_upgrade(v, kind, NS_PERM_ALLOW, origin) && stored)
+            pv_send_permission(v, origin, kind, NS_PERM_ALLOW);
     } else {
         pv_send_permission(v, origin, kind, NS_PERM_DENY);
     }
     pv_release_held(v, kind, allow);
     g_free(origin);
+}
+
+gboolean
+ns_proc_view_grant_trusted(NsProcView *v, ns_capability kind)
+{
+    return !v || !pv_site_is_reported(v) ||
+           (v->reported_confirmed & (1u << kind)) != 0;
 }
 
 NsProcDownloadGate
@@ -4159,7 +4170,7 @@ pv_capability_requested(NsProcView *v, ns_perm_kind kind, const char *origin)
         pv_perm_bar_show(v, kind, origin);
     else if (pv_capture_upgrade(v, kind, st, origin))
         return;
-    else if (st == NS_PERM_ALLOW && pv_site_is_reported(v))
+    else if (st == NS_PERM_ALLOW && !ns_proc_view_grant_trusted(v, kind))
         pv_perm_bar_show(v, kind, origin);
     else
         pv_send_permission(v, origin, kind, st);
@@ -4415,6 +4426,7 @@ on_result(gpointer data)
             pv_set_entry_url(v, v->current_url);
         pv_set_entry_title(v, v->current_title);
         pv_apply_restore_scroll(v);
+        v->reported_confirmed = 0;
         pv_push_page_permissions(v);
         for (int k = 0; k < NS_CAP_COUNT; k++) {
             char *origin = v->capability_deferred[k];

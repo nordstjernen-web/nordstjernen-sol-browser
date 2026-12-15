@@ -122,6 +122,7 @@ typedef enum {
 } NsProcDownloadGate;
 
 NsProcDownloadGate ns_proc_view_download_gate(NsProcView *view);
+gboolean ns_proc_view_grant_trusted(NsProcView *view, ns_capability kind);
 void     ns_proc_view_download_poll(NsProcView *view, long id,
                                     NsProcViewTextFn cb, gpointer user_data);
 void     ns_proc_view_remote_console(NsProcView *view, NsProcViewTextFn cb,
