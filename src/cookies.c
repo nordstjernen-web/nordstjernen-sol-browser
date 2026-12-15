@@ -4,6 +4,7 @@
 #include "db.h"
 
 #include <curl/curl.h>
+#include <errno.h>
 #include <gio/gio.h>
 #include <glib/gstdio.h>
 #include <libpsl.h>
@@ -13,6 +14,7 @@
 #define NS_COOKIES_SCHEMA_VERSION 1
 #define NS_COOKIE_MAX_PAIR_BYTES 4096
 #define NS_COOKIE_MAX_ATTR_BYTES 1024
+#define NS_COOKIE_MAX_AGE_S (400LL * 24 * 60 * 60)
 #define NS_COOKIES_PER_DOMAIN 180
 #define NS_COOKIES_PER_PARTITION 3000
 #define NS_COOKIE_FLUSH_DELAY_US (G_USEC_PER_SEC / 2)
@@ -85,6 +87,7 @@ typedef struct ns_cookie_store {
     GCond         cond;
     GHashTable   *partitions;
     GHashTable   *pending;
+    GHashTable   *flushing;
     GThread      *flusher;
     sqlite3      *db;
     sqlite3_stmt *st_load;
@@ -94,6 +97,7 @@ typedef struct ns_cookie_store {
     sqlite3_stmt *st_expire;
     char         *dir;
     gint64        first_pending_us;
+    guint64       clear_gen;
     gint          generation;
     guint         epoch;
     int           data_version;
@@ -348,7 +352,9 @@ static void
 store_check_external_writes_locked(void)
 {
     if (!S.db || S.in_memory) return;
+    g_mutex_lock(&S.db_lock);
     int v = store_read_data_version();
+    g_mutex_unlock(&S.db_lock);
     if (v == S.data_version) return;
     S.data_version = v;
     S.epoch++;
@@ -365,6 +371,7 @@ column_text(sqlite3_stmt *st, int col)
 static void
 partition_load_rows_locked(ns_cookie_partition *p)
 {
+    g_mutex_lock(&S.db_lock);
     sqlite3_reset(S.st_load);
     sqlite3_bind_text(S.st_load, 1, p->name, -1, SQLITE_TRANSIENT);
     while (sqlite3_step(S.st_load) == SQLITE_ROW) {
@@ -386,14 +393,16 @@ partition_load_rows_locked(ns_cookie_partition *p)
         g_hash_table_replace(p->cookies, c->key, c);
     }
     sqlite3_reset(S.st_load);
+    g_mutex_unlock(&S.db_lock);
 }
 
 static void
-partition_overlay_pending_locked(ns_cookie_partition *p)
+partition_overlay_ops_locked(ns_cookie_partition *p, GHashTable *ops)
 {
+    if (!ops) return;
     GHashTableIter it;
     gpointer v;
-    g_hash_table_iter_init(&it, S.pending);
+    g_hash_table_iter_init(&it, ops);
     while (g_hash_table_iter_next(&it, NULL, &v)) {
         ns_cookie_op *op = v;
         if (strcmp(op->partition, p->name) != 0) continue;
@@ -404,6 +413,13 @@ partition_overlay_pending_locked(ns_cookie_partition *p)
             g_hash_table_replace(p->cookies, c->key, c);
         }
     }
+}
+
+static void
+partition_overlay_pending_locked(ns_cookie_partition *p)
+{
+    partition_overlay_ops_locked(p, S.flushing);
+    partition_overlay_ops_locked(p, S.pending);
 }
 
 static ns_cookie_partition *
@@ -519,14 +535,17 @@ store_flush_locked(void)
     GHashTable *ops = S.pending;
     S.pending = pending_table_new();
     gboolean has_db = S.db != NULL;
+    guint64 gen = S.clear_gen;
     g_mutex_lock(&S.db_lock);
+    S.flushing = ops;
     g_mutex_unlock(&S.lock);
     gboolean ok = !has_db || store_write_ops(ops);
     g_mutex_unlock(&S.db_lock);
     g_mutex_lock(&S.lock);
-    if (ok) {
+    if (S.flushing == ops) S.flushing = NULL;
+    if (ok || S.clear_gen != gen) {
         g_hash_table_destroy(ops);
-        return TRUE;
+        return ok;
     }
     GHashTableIter it;
     gpointer k, v;
@@ -539,6 +558,20 @@ store_flush_locked(void)
     g_hash_table_destroy(ops);
     S.first_pending_us = g_get_monotonic_time();
     return FALSE;
+}
+
+static void
+store_drain_flush_locked(void)
+{
+    for (;;) {
+        if (S.pending && g_hash_table_size(S.pending)) {
+            if (!store_flush_locked()) break;
+            continue;
+        }
+        g_mutex_lock(&S.db_lock);
+        g_mutex_unlock(&S.db_lock);
+        if (!S.pending || !g_hash_table_size(S.pending)) break;
+    }
 }
 
 static gpointer
@@ -584,7 +617,7 @@ ns_cookie_store_flush(void)
 {
     g_mutex_lock(&S.lock);
     store_tables_ensure();
-    store_flush_locked();
+    store_drain_flush_locked();
     g_mutex_unlock(&S.lock);
 }
 
@@ -612,7 +645,8 @@ ns_cookie_store_shutdown(void)
 
     g_mutex_lock(&S.lock);
     store_tables_ensure();
-    store_flush_locked();
+    store_drain_flush_locked();
+    S.clear_gen++;
     g_hash_table_remove_all(S.partitions);
     g_hash_table_remove_all(S.pending);
     g_mutex_lock(&S.db_lock);
@@ -760,11 +794,19 @@ line_apply_attribute(ns_cookie_line *line, const char *k, gsize klen,
         if (!vlen || (!g_ascii_isdigit(v[0]) && v[0] != '-')) return;
         g_autofree char *tmp = g_strndup(v, vlen);
         char *end = NULL;
+        errno = 0;
         gint64 max_age = g_ascii_strtoll(tmp, &end, 10);
         if (!end || *end) return;
         *has_max_age = TRUE;
-        line->expired = max_age <= 0;
-        line->expires = max_age > 0 ? now + max_age : 0;
+        if (max_age <= 0) {
+            line->expired = TRUE;
+            line->expires = 0;
+        } else {
+            if (errno == ERANGE || max_age > NS_COOKIE_MAX_AGE_S)
+                max_age = NS_COOKIE_MAX_AGE_S;
+            line->expired = FALSE;
+            line->expires = now + max_age;
+        }
     } else if (klen == 7 && g_ascii_strncasecmp(k, "expires", 7) == 0) {
         if (*has_max_age || !vlen) return;
         g_autofree char *tmp = g_strndup(v, vlen);
@@ -774,8 +816,9 @@ line_apply_attribute(ns_cookie_line *line, const char *k, gsize klen,
             line->expired = TRUE;
             line->expires = 0;
         } else {
+            gint64 limit = now + NS_COOKIE_MAX_AGE_S;
             line->expired = FALSE;
-            line->expires = (gint64)t;
+            line->expires = (gint64)t > limit ? limit : (gint64)t;
         }
     } else if (klen == 6 && g_ascii_strncasecmp(k, "domain", 6) == 0) {
         if (vlen && v[0] == '.') { v++; vlen--; }
@@ -1181,6 +1224,7 @@ ns_cookie_store_clear(void)
 {
     g_mutex_lock(&S.lock);
     store_open_locked();
+    S.clear_gen++;
     g_hash_table_remove_all(S.partitions);
     pending_drop_partition_locked(NULL);
     S.kick = FALSE;
@@ -1198,6 +1242,7 @@ ns_cookie_store_clear_site(const char *partition)
     g_autofree char *name = partition_normalize(partition);
     g_mutex_lock(&S.lock);
     store_open_locked();
+    S.clear_gen++;
     g_hash_table_remove(S.partitions, name);
     pending_drop_partition_locked(name);
     g_mutex_lock(&S.db_lock);
@@ -1263,8 +1308,7 @@ ns_cookie_store_hand_over(void)
 {
     g_mutex_lock(&S.lock);
     store_open_locked();
-    while (g_hash_table_size(S.pending) && store_flush_locked())
-        continue;
+    store_drain_flush_locked();
     if (!S.in_memory || !S.db) {
         g_mutex_unlock(&S.lock);
         return NULL;
@@ -1338,6 +1382,7 @@ ns_cookie_store_take_over(const char *snapshot)
     g_mutex_lock(&S.lock);
     store_open_locked();
     if (S.in_memory && S.db) {
+        S.clear_gen++;
         g_hash_table_remove_all(S.partitions);
         pending_drop_partition_locked(NULL);
         g_mutex_lock(&S.db_lock);
@@ -1389,11 +1434,13 @@ json_append_cookie(GString *out, const ns_cookie *c)
     g_string_append_printf(out, ",\"hostOnly\":%s,\"path\":",
                            c->host_only ? "true" : "false");
     json_append_string(out, c->path);
-    if (c->expires)
-        g_string_append_printf(out, ",\"expires\":%" G_GINT64_FORMAT,
-                               c->expires * 1000);
-    else
+    if (c->expires > 0) {
+        gint64 exp_ms = c->expires > G_MAXINT64 / 1000
+            ? G_MAXINT64 : c->expires * 1000;
+        g_string_append_printf(out, ",\"expires\":%" G_GINT64_FORMAT, exp_ms);
+    } else {
         g_string_append(out, ",\"expires\":null");
+    }
     g_string_append_printf(out, ",\"secure\":%s,\"httpOnly\":%s,"
                            "\"sameSite\":\"%s\",\"source\":\"%s\"}",
                            c->secure ? "true" : "false",
