@@ -9,6 +9,12 @@ Changelog:
   plug-in on without the user seeing a dialog, which went against the
   rule that every non-cosmetic settings change is confirmed. Turning a
   plug-in off still happens at once.
+* Security: on Linux the renderer's system call filter no longer allows
+  inotify or reading extended attributes. Landlock does not cover
+  either, so a compromised renderer could watch a folder it cannot open,
+  such as Downloads, for the names of new files, and read the source
+  address the browser stores on every finished download in the
+  `user.xdg.origin.url` attribute.
 * WebRTC: remote video shows up in Google Meet calls. `getStats()` now
   names the `ssrc`, `mid` and `trackIdentifier` of every RTP stream (Meet
   treated a stream without an `ssrc` as never received), a remote slot

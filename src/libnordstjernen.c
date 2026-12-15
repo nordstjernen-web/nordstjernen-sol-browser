@@ -1362,6 +1362,7 @@ ns_browser_sandbox(const char *self_exe)
         ns_gl_prepare_for_sandbox();
     ns_security_seccomp_deny_unix_sockets();
     ns_security_seccomp_deny_sysv_ipc();
+    ns_security_seccomp_deny_inotify_xattr();
     if (!gpu_apis) {
         ns_mic_preload();
         ns_spell_init();
