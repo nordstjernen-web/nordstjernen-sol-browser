@@ -7,6 +7,7 @@
 #define NS_AUDIO_CHUNK_FRAMES 1024
 
 static SDL_AudioStream *g_dev;
+static int              g_rate = NS_AUDIO_DEFAULT_RATE;
 
 static void SDLCALL
 device_pull(void *userdata, SDL_AudioStream *stream, int additional_amount,
@@ -25,19 +26,43 @@ device_pull(void *userdata, SDL_AudioStream *stream, int additional_amount,
     }
 }
 
+static SDL_AudioStream *
+device_open(int rate)
+{
+    SDL_AudioSpec spec = { SDL_AUDIO_F32, 2, rate };
+    SDL_AudioStream *dev = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,
+                                                     &spec, device_pull, NULL);
+    if (dev) SDL_ResumeAudioStreamDevice(dev);
+    return dev;
+}
+
 int
-ns_audio_output_init(void)
+ns_audio_output_init(int rate)
 {
     SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "1024");
     SDL_Init(SDL_INIT_AUDIO);
-    SDL_AudioSpec spec = { SDL_AUDIO_F32, 2, NS_AUDIO_DEVICE_RATE };
-    g_dev = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec,
-                                      device_pull, NULL);
-    if (g_dev) {
-        SDL_ResumeAudioStreamDevice(g_dev);
+    g_rate = rate;
+    g_dev = device_open(rate);
+    return g_dev ? 1 : ns_audio_null_start(NULL, rate);
+}
+
+int
+ns_audio_output_set_rate(int rate)
+{
+    if (!g_dev) {
+        ns_audio_null_set_rate(rate);
+        g_rate = rate;
         return 1;
     }
-    return ns_audio_null_start(NULL);
+    SDL_DestroyAudioStream(g_dev);
+    g_dev = device_open(rate);
+    if (g_dev) {
+        g_rate = rate;
+        return 1;
+    }
+    g_dev = device_open(g_rate);
+    if (!g_dev) ns_audio_null_start(NULL, g_rate);
+    return 0;
 }
 
 void

@@ -42,13 +42,13 @@
 /* A streamed (container) player keeps only this much decoded audio behind
  * the play cursor; once twice as much has piled up it is dropped from the
  * front, so long videos do not grow the helper by ~21 MB per minute. */
-#define NS_AUDIO_KEEP_BEHIND ((size_t)NS_AUDIO_DEVICE_RATE * 30u)
+#define NS_AUDIO_KEEP_BEHIND ((size_t)g_dev_rate * 30u)
 #define NS_AUDIO_MAX_BYTES   (256u * 1024u * 1024u)
 #define NS_AUDIO_MAX_FLOATS  ((size_t)200u * 1024u * 1024u)
 #define NS_AUDIO_MAX_STREAMS 8
-#define NS_AUDIO_STREAM_FRAMES (NS_AUDIO_DEVICE_RATE * 2)
-#define NS_AUDIO_STREAM_HIGH   (NS_AUDIO_DEVICE_RATE / 2)
-#define NS_AUDIO_STREAM_KEEP   (NS_AUDIO_DEVICE_RATE / 5)
+#define NS_AUDIO_STREAM_FRAMES ((size_t)g_dev_rate * 2u)
+#define NS_AUDIO_STREAM_HIGH   ((size_t)g_dev_rate / 2u)
+#define NS_AUDIO_STREAM_KEEP   ((size_t)g_dev_rate / 5u)
 
 typedef struct {
     char    token[64];
@@ -107,6 +107,7 @@ typedef struct {
 } ns_audio_stream;
 
 static int               g_output_ok;
+static int               g_dev_rate = NS_AUDIO_DEFAULT_RATE;
 static ns_audio_stream   g_streams[NS_AUDIO_MAX_STREAMS];
 static ns_audio_player   g_players[NS_AUDIO_MAX_PLAYERS];
 
@@ -140,7 +141,7 @@ static void
 audio_apply_pending_seek(ns_audio_player *p)
 {
     if (!p || !p->seek_pending) return;
-    size_t target = (size_t)(p->seek_target * NS_AUDIO_DEVICE_RATE);
+    size_t target = (size_t)(p->seek_target * g_dev_rate);
     p->cursor = target < p->frames ? target : p->frames;
     if (target <= p->frames) {
         p->seek_pending = 0;
@@ -254,11 +255,42 @@ ns_audio_mix(float *out, int nframes)
     }
 }
 
+int
+ns_audio_rate_followable(int rate)
+{
+    static const int rates[] = { 44100, 48000, 88200, 96000, 176400, 192000 };
+    for (size_t i = 0; i < sizeof rates / sizeof rates[0]; i++)
+        if (rate == rates[i]) return 1;
+    return 0;
+}
+
+static int
+device_idle_except(const ns_audio_player *p)
+{
+    for (int i = 0; i < NS_AUDIO_MAX_PLAYERS; i++)
+        if (g_players[i].used && &g_players[i] != p) return 0;
+    for (int i = 0; i < NS_AUDIO_MAX_STREAMS; i++)
+        if (g_streams[i].used) return 0;
+    return 1;
+}
+
+static void
+device_rate_follow(const ns_audio_player *p, int rate)
+{
+    if (rate == g_dev_rate || !ns_audio_rate_followable(rate)) return;
+    if (!device_idle_except(p)) return;
+    if (!ns_audio_output_set_rate(rate)) return;
+    ns_audio_output_lock();
+    g_dev_rate = rate;
+    ns_audio_output_unlock();
+    emit("rate %d", rate);
+}
+
 static SDL_AudioStream *
 audio_converter_new(SDL_AudioFormat format, int channels, int rate)
 {
     SDL_AudioSpec src = { format, channels, rate };
-    SDL_AudioSpec dst = { SDL_AUDIO_F32, 2, NS_AUDIO_DEVICE_RATE };
+    SDL_AudioSpec dst = { SDL_AUDIO_F32, 2, g_dev_rate };
     return SDL_CreateAudioStream(&src, &dst);
 }
 
@@ -713,7 +745,7 @@ pcm_append(ns_audio_player *p, const float *stereo, size_t nframes)
         return 0;
     }
     if (need > p->pcm_cap) {
-        size_t cap = p->pcm_cap ? p->pcm_cap : (size_t)NS_AUDIO_DEVICE_RATE * 2u * 8u;
+        size_t cap = p->pcm_cap ? p->pcm_cap : (size_t)g_dev_rate * 2u * 8u;
         while (cap < need) {
             if (cap > SIZE_MAX / 2) { cap = need; break; }
             cap *= 2;
@@ -762,6 +794,8 @@ ain_drain_stream(ns_audio_player *p)
 static int
 ain_open_finish(ns_audio_player *p, const char *path)
 {
+    if (p->frames == 0 && p->base == 0)
+        device_rate_follow(p, p->in_rate);
     p->in_pkt = av_packet_alloc();
     p->in_frame = av_frame_alloc();
     p->in_stream = audio_converter_new(SDL_AUDIO_F32, p->in_ch, p->in_rate);
@@ -787,7 +821,7 @@ ain_os_put(ns_audio_player *p, double pkt_time)
         p->in_resume_pending = 0;
         double ahead = p->in_resume_target - pkt_time;
         p->in_discard_frames = ahead > 0
-            ? (size_t)(ahead * NS_AUDIO_DEVICE_RATE) : 0;
+            ? (size_t)(ahead * g_dev_rate) : 0;
     }
     if (rate != p->in_rate || ch != p->in_ch) {
         ain_drain_stream(p);
@@ -880,7 +914,7 @@ ain_reopen_resume(ns_audio_player *p)
     snprintf(path, sizeof path, "%s", p->in_path);
     ain_drain_stream(p);
     double origin = p->in_origin;
-    double decoded_end = (double)p->frames / NS_AUDIO_DEVICE_RATE;
+    double decoded_end = (double)p->frames / g_dev_rate;
     if (!ain_open(p, path)) return 0;
     p->in_origin = origin;
     if (decoded_end > 0.05) {
@@ -935,7 +969,7 @@ ain_pump(ns_audio_player *p)
                     : p->in_resume_target;
                 double ahead = p->in_resume_target - t0;
                 p->in_discard_frames = ahead > 0
-                    ? (size_t)(ahead * NS_AUDIO_DEVICE_RATE) : 0;
+                    ? (size_t)(ahead * g_dev_rate) : 0;
             }
             if (p->in_frame->ch_layout.nb_channels != p->in_ch ||
                 p->in_frame->format != p->in_sfmt) {
@@ -1020,6 +1054,7 @@ load_audio(ns_audio_player *p, const char *path)
     free(bytes);
     if (!ok) return 0;
 
+    device_rate_follow(p, src_rate);
     float *dev = NULL;
     size_t dev_frames = 0;
     ok = resample_to_device(src, src_frames, src_rate, src_ch, &dev, &dev_frames);
@@ -1174,7 +1209,7 @@ cmd_open(const char *token, const char *url)
     if (file_is_container(path) && ain_open(p, path)) {
         ain_pump(p);
         emit("meta %s %.3f", token,
-             (double)p->frames / NS_AUDIO_DEVICE_RATE);
+             (double)p->frames / g_dev_rate);
         return;
     }
 #endif
@@ -1187,7 +1222,7 @@ cmd_open(const char *token, const char *url)
         return;
     }
 
-    double len = (double)p->frames / NS_AUDIO_DEVICE_RATE;
+    double len = (double)p->frames / g_dev_rate;
     emit("meta %s %.3f", token, len);
 }
 
@@ -1209,7 +1244,7 @@ cmd_reload(const char *token, const char *url)
         if (p->frames != before) {
             resume_if_grown(p);
             emit("meta %s %.3f", token,
-                 (double)p->frames / NS_AUDIO_DEVICE_RATE);
+                 (double)p->frames / g_dev_rate);
         }
         return;
     }
@@ -1255,7 +1290,7 @@ cmd_reload(const char *token, const char *url)
         free(old_pcm);
         if (old_tmp) { unlink(old_tmp); free(old_tmp); }
         emit("meta %s %.3f", token,
-             (double)p->frames / NS_AUDIO_DEVICE_RATE);
+             (double)p->frames / g_dev_rate);
         return;
     }
 #endif
@@ -1263,7 +1298,7 @@ cmd_reload(const char *token, const char *url)
     struct stat st;
     long size_now = stat(path, &st) == 0 ? (long)st.st_size : -1;
     Uint32 now = (Uint32)SDL_GetTicks();
-    int behind = p->reached_end || p->cursor + NS_AUDIO_DEVICE_RATE >= p->frames;
+    int behind = p->reached_end || p->cursor + g_dev_rate >= p->frames;
     Uint32 min_gap = behind ? 1500 : 6000;
     if (size_now >= 0 && size_now == p->reload_size &&
         p->reload_ticks && now - p->reload_ticks < 30000) {
@@ -1303,7 +1338,7 @@ cmd_reload(const char *token, const char *url)
     free(old_pcm);
     if (old_tmp) { unlink(old_tmp); free(old_tmp); }
 
-    double len = (double)p->frames / NS_AUDIO_DEVICE_RATE;
+    double len = (double)p->frames / g_dev_rate;
     emit("meta %s %.3f", token, len);
 }
 
@@ -1404,7 +1439,7 @@ cmd_seek(const char *token, double seconds, unsigned serial)
     seconds -= p->timeline_offset;
     if (!(seconds > 0)) seconds = 0;
     if (seconds > NS_AUDIO_MAX_SECONDS) seconds = NS_AUDIO_MAX_SECONDS;
-    size_t frame = (size_t)(seconds * NS_AUDIO_DEVICE_RATE);
+    size_t frame = (size_t)(seconds * g_dev_rate);
 #ifdef NS_HAVE_LIBAV
     if (frame < p->base && p->in_fmt) {
         ain_restart_at(p, seconds, frame);
@@ -1621,7 +1656,7 @@ poll_players(void)
             memcpy(snap[m].token, p->token, sizeof snap[m].token);
             snap[m].pos = p->timeline_offset +
                           (p->seek_pending ? p->seek_target
-                           : (double)p->cursor / NS_AUDIO_DEVICE_RATE);
+                           : (double)p->cursor / g_dev_rate);
             snap[m].serial = p->seek_serial;
             snap[m].ended = p->reached_end && !p->incomplete;
             snap[m].active = p->playing;
@@ -1661,7 +1696,7 @@ main(void)
 #endif
     SDL_SetMainReady();
     ns_audio_set_metadata();
-    g_output_ok = ns_audio_output_init();
+    g_output_ok = ns_audio_output_init(g_dev_rate);
     curl_global_init(CURL_GLOBAL_DEFAULT);
     emit("ready %s", g_output_ok ? "1" : "0");
 
