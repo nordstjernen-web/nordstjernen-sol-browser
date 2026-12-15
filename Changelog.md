@@ -26,6 +26,21 @@ Changelog:
   first preferred language of the system settings on macOS (so an app
   started from the Dock no longer always sends `en-US`; `LC_ALL`, when
   set, takes precedence as on Linux), and the user locale on Windows.
+* Security: a tab always gets a fresh renderer when it enters or leaves
+  `about:settings` and `about:config`, also while a download is running
+  or when the old renderer does not hand over its state. Before, such a
+  load stayed in the web page's renderer, which then counted as the
+  settings page. Opening Settings or Plug-ins from the menu while the tab
+  is downloading uses a new tab, so the download goes on.
+* Cookies: a cookie set while the store is being written to disk is no
+  longer missing from a page that loads its cookies at that moment, and
+  clearing cookies during such a write cannot bring them back. A `Max-Age`
+  too large for a 64-bit time no longer expires the cookie at once;
+  lifetimes are capped at 400 days, as RFC 6265bis asks.
+* Security: WebRTC peer connections can only be used by the frame that
+  created them, and closing one no longer leaves libdatachannel callbacks
+  or send threads with a freed connection, also when it is closed from
+  its own event handler or still has channels the page never took.
 * Media: music services that stream through Media Source Extensions play
   reliably. Resuming a track no longer pins the renderer at full CPU, and
   long hi-res tracks keep playing when the page frees already-played audio
