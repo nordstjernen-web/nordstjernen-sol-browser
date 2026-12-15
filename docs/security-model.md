@@ -344,6 +344,8 @@ Both bind loopback only.
 - The settings page is rendered by the renderer. The shell writes the
   config and shows every non-cosmetic change in a confirmation dialog,
   but that dialog is the only barrier against a compromised renderer.
+  Turning a plug-in off is not confirmed, so a compromised settings
+  renderer can switch off a content blocker without the user noticing.
 - The shell loads its built-in history page for any `about:history`
   navigation, including one a renderer asks for.
 - Under `--headless` a document loaded through the certificate override

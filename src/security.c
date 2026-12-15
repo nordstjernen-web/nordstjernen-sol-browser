@@ -241,6 +241,7 @@ static gboolean ns_seccomp_unix_sockets = TRUE;
 static gboolean ns_seccomp_sysv_ipc_denied;
 static gboolean ns_seccomp_exec_memory_denied;
 static gboolean ns_seccomp_memfd_denied;
+static gboolean ns_seccomp_inotify_xattr_denied;
 #endif
 
 void
@@ -256,6 +257,14 @@ ns_security_seccomp_deny_memfd(void)
 {
 #ifdef NS_SECCOMP_FILTER_ARGS
     ns_seccomp_memfd_denied = TRUE;
+#endif
+}
+
+void
+ns_security_seccomp_deny_inotify_xattr(void)
+{
+#ifdef NS_SECCOMP_FILTER_ARGS
+    ns_seccomp_inotify_xattr_denied = TRUE;
 #endif
 }
 
@@ -1107,6 +1116,19 @@ ns_seccomp_is_exec_memory_call(const char *name)
 }
 
 static gboolean
+ns_seccomp_is_inotify_xattr_call(const char *name)
+{
+    static const char *const calls[] = {
+        "inotify_add_watch", "inotify_init", "inotify_init1",
+        "inotify_rm_watch", "getxattr", "lgetxattr", "listxattr",
+        "llistxattr",
+    };
+    for (gsize i = 0; i < G_N_ELEMENTS(calls); i++)
+        if (strcmp(name, calls[i]) == 0) return TRUE;
+    return FALSE;
+}
+
+static gboolean
 ns_seccomp_is_memfd_call(const char *name)
 {
     return strcmp(name, "memfd_create") == 0 ||
@@ -1247,7 +1269,9 @@ ns_seccomp_call_denied(const char *name)
     return (ns_seccomp_exec_memory_denied &&
             ns_seccomp_is_exec_memory_call(name)) ||
            (ns_seccomp_sysv_ipc_denied && ns_seccomp_is_sysv_ipc_call(name)) ||
-           (ns_seccomp_memfd_denied && ns_seccomp_is_memfd_call(name));
+           (ns_seccomp_memfd_denied && ns_seccomp_is_memfd_call(name)) ||
+           (ns_seccomp_inotify_xattr_denied &&
+            ns_seccomp_is_inotify_xattr_call(name));
 }
 
 static void
