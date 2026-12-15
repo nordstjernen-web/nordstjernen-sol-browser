@@ -41,6 +41,7 @@ typedef struct ns_rtc_peer {
     JSContext   *ctx;
     JSValue      callback;
     GHashTable  *channels;
+    GHashTable  *pending_channels;
     ns_rtc_media *media;
     ns_rtc_video *video;
     gboolean     closed;
@@ -65,7 +66,7 @@ struct ns_rtc_host {
     gboolean      wake_pending;
     gboolean      dead;
     GHashTable   *peers;
-    guint         retry_source;
+    GSource      *retry_source;
 };
 
 static void
@@ -132,6 +133,7 @@ static void
 ns_rtc_emit(ns_rtc_peer *peer, ns_rtc_event_kind kind, int id, int number,
             const char *text, const char *extra)
 {
+    if (!peer) return;
     ns_rtc_event *ev = ns_rtc_event_new(kind, peer->pc, id);
     ev->number = number;
     ev->text = g_strdup(text);
@@ -218,6 +220,7 @@ static void RTC_API
 ns_rtc_on_message(int id, const char *message, int size, void *ptr)
 {
     ns_rtc_peer *peer = ptr;
+    if (!peer) return;
     ns_rtc_event *ev = ns_rtc_event_new(NS_RTC_EV_MESSAGE, peer->pc, id);
     if (size < 0)
         ev->text = g_strdup(message ? message : "");
@@ -237,24 +240,46 @@ ns_rtc_channel_listen(ns_rtc_peer *peer, int id)
     rtcSetBufferedAmountLowCallback(id, ns_rtc_on_low);
 }
 
+static gboolean
+ns_rtc_peer_track_pending(ns_rtc_peer *peer, int id)
+{
+    g_mutex_lock(&peer->host->lock);
+    gboolean live = !peer->closed && !peer->host->dead;
+    if (live) g_hash_table_add(peer->pending_channels, GINT_TO_POINTER(id));
+    g_mutex_unlock(&peer->host->lock);
+    return live;
+}
+
 static void RTC_API
 ns_rtc_on_datachannel(int pc, int dc, void *ptr)
 {
+    ns_rtc_peer *peer = ptr;
     (void)pc;
-    ns_rtc_channel_listen(ptr, dc);
-    ns_rtc_emit(ptr, NS_RTC_EV_DATACHANNEL, dc, 0, NULL, NULL);
+    if (!peer || !ns_rtc_peer_track_pending(peer, dc)) {
+        rtcSetUserPointer(dc, NULL);
+        rtcDelete(dc);
+        return;
+    }
+    ns_rtc_channel_listen(peer, dc);
+    ns_rtc_emit(peer, NS_RTC_EV_DATACHANNEL, dc, 0, NULL, NULL);
 }
 
 static void RTC_API
 ns_rtc_on_track(int pc, int tr, void *ptr)
 {
+    ns_rtc_peer *peer = ptr;
     char mid[64] = "";
     (void)pc;
-    rtcSetUserPointer(tr, ptr);
+    if (!peer || !ns_rtc_peer_track_pending(peer, tr)) {
+        rtcSetUserPointer(tr, NULL);
+        rtcDelete(tr);
+        return;
+    }
+    rtcSetUserPointer(tr, peer);
     rtcSetOpenCallback(tr, ns_rtc_on_open);
     rtcSetClosedCallback(tr, ns_rtc_on_closed);
     rtcGetTrackMid(tr, mid, sizeof mid);
-    ns_rtc_emit(ptr, NS_RTC_EV_TRACK, tr, 0, mid, NULL);
+    ns_rtc_emit(peer, NS_RTC_EV_TRACK, tr, 0, mid, NULL);
 }
 
 static void *RTC_API
@@ -262,6 +287,7 @@ ns_rtc_on_media(int pc, const char *message, int size, void *ptr)
 {
     ns_rtc_peer *peer = ptr;
     (void)pc;
+    if (!peer) return (void *)message;
     const guint8 *data = (const guint8 *)message;
     if (size >= 2 && data[1] >= 192 && data[1] <= 223)
         ns_rtc_video_rtcp(peer->video, data, size);
@@ -291,16 +317,40 @@ ns_rtc_host_for(ns_js *js, gboolean create)
 static void
 ns_rtc_peer_close(ns_rtc_peer *peer)
 {
-    if (peer->closed) return;
+    g_mutex_lock(&peer->host->lock);
+    if (peer->closed) {
+        g_mutex_unlock(&peer->host->lock);
+        return;
+    }
     peer->closed = TRUE;
+    GHashTable *pending = peer->pending_channels;
+    peer->pending_channels = g_hash_table_new(g_direct_hash, g_direct_equal);
+    g_mutex_unlock(&peer->host->lock);
+
+    ns_rtc_media_stop(peer->media);
+    ns_rtc_video_stop(peer->video);
+
+    rtcSetMediaInterceptorCallback(peer->pc, NULL);
+    rtcSetUserPointer(peer->pc, NULL);
+
     GHashTableIter it;
     gpointer key;
     g_hash_table_iter_init(&it, peer->channels);
-    while (g_hash_table_iter_next(&it, &key, NULL))
-        rtcDelete(GPOINTER_TO_INT(key));
+    while (g_hash_table_iter_next(&it, &key, NULL)) {
+        int id = GPOINTER_TO_INT(key);
+        rtcSetUserPointer(id, NULL);
+        rtcDelete(id);
+    }
     g_hash_table_remove_all(peer->channels);
-    ns_rtc_media_stop(peer->media);
-    ns_rtc_video_stop(peer->video);
+
+    g_hash_table_iter_init(&it, pending);
+    while (g_hash_table_iter_next(&it, &key, NULL)) {
+        int id = GPOINTER_TO_INT(key);
+        rtcSetUserPointer(id, NULL);
+        rtcDelete(id);
+    }
+    g_hash_table_destroy(pending);
+
     rtcDeletePeerConnection(peer->pc);
 }
 
@@ -312,6 +362,7 @@ ns_rtc_peer_free(ns_rtc_peer *peer)
     ns_rtc_video_free(peer->video);
     JS_FreeValue(peer->ctx, peer->callback);
     g_hash_table_destroy(peer->channels);
+    g_hash_table_destroy(peer->pending_channels);
     g_free(peer);
 }
 
@@ -331,7 +382,10 @@ static gboolean
 ns_rtc_host_retry(gpointer data)
 {
     ns_rtc_host *host = data;
-    host->retry_source = 0;
+    if (host->retry_source) {
+        g_source_unref(host->retry_source);
+        host->retry_source = NULL;
+    }
     ns_rtc_host_drain(host);
     return G_SOURCE_REMOVE;
 }
@@ -342,8 +396,13 @@ ns_rtc_host_drain(gpointer data)
     ns_rtc_host *host = data;
     if (host->dead || !host->js) return G_SOURCE_REMOVE;
     if (ns_js_page_busy(host->js)) {
-        if (!host->retry_source)
-            host->retry_source = g_timeout_add(5, ns_rtc_host_retry, host);
+        if (!host->retry_source) {
+            GSource *src = g_timeout_source_new(5);
+            g_source_set_callback(src, ns_rtc_host_retry,
+                                  ns_rtc_host_ref(host), ns_rtc_host_unref);
+            g_source_attach(src, host->context);
+            host->retry_source = src;
+        }
         return G_SOURCE_REMOVE;
     }
     for (;;) {
@@ -356,14 +415,16 @@ ns_rtc_host_drain(gpointer data)
                                                 GINT_TO_POINTER(ev->pc));
         if (peer && !JS_IsUndefined(peer->callback)) {
             JSContext *ctx = peer->ctx;
+            JSValue cb = JS_DupValue(ctx, peer->callback);
             JSValue args[4] = {
                 JS_NewString(ctx, ns_rtc_event_names[ev->kind]),
                 JS_NewInt32(ctx, ev->id),
                 ns_rtc_event_payload(ctx, ev),
                 ev->extra ? JS_NewString(ctx, ev->extra) : JS_NULL,
             };
-            ns_js_call_task(host->js, peer->callback, 4, args, "WebRTC event");
+            ns_js_call_task(host->js, cb, 4, args, "WebRTC event");
             for (int i = 0; i < 4; i++) JS_FreeValue(ctx, args[i]);
+            JS_FreeValue(ctx, cb);
         }
         ns_rtc_event_free(ev);
         if (host->dead) break;
@@ -388,7 +449,7 @@ ns_rtc_peer_arg(JSContext *ctx, JSValueConst v)
     int32_t id = 0;
     if (!host || JS_ToInt32(ctx, &id, v)) return NULL;
     ns_rtc_peer *peer = g_hash_table_lookup(host->peers, GINT_TO_POINTER(id));
-    return peer && !peer->closed ? peer : NULL;
+    return peer && !peer->closed && peer->ctx == ctx ? peer : NULL;
 }
 
 static ns_rtc_peer *
@@ -444,6 +505,7 @@ ns_rtc_create(JSContext *ctx, JSValueConst this_val, int argc,
     peer->ctx = ctx;
     peer->callback = JS_DupValue(ctx, argv[2]);
     peer->channels = g_hash_table_new(g_direct_hash, g_direct_equal);
+    peer->pending_channels = g_hash_table_new(g_direct_hash, g_direct_equal);
     peer->media = ns_rtc_media_new();
     peer->video = ns_rtc_video_new();
     g_hash_table_insert(host->peers, GINT_TO_POINTER(pc), peer);
@@ -641,9 +703,15 @@ ns_rtc_channel_adopt(JSContext *ctx, JSValueConst this_val, int argc,
     (void)this_val;
     ns_rtc_peer *peer = argc > 1 ? ns_rtc_peer_arg(ctx, argv[0]) : NULL;
     int32_t id = 0;
-    if (!peer || JS_ToInt32(ctx, &id, argv[1]) || id <= 0 ||
+    if (!peer || JS_ToInt32(ctx, &id, argv[1]) || id <= 0 || id == peer->pc ||
         rtcGetUserPointer(id) != peer)
         return JS_NULL;
+    if (!g_hash_table_contains(peer->channels, GINT_TO_POINTER(id)) &&
+        g_hash_table_size(peer->channels) >= NS_RTC_MAX_CHANNELS)
+        return JS_NULL;
+    g_mutex_lock(&peer->host->lock);
+    g_hash_table_remove(peer->pending_channels, GINT_TO_POINTER(id));
+    g_mutex_unlock(&peer->host->lock);
     g_hash_table_add(peer->channels, GINT_TO_POINTER(id));
 
     char label[256] = "", protocol[256] = "", mid[64] = "";
@@ -974,7 +1042,11 @@ ns_webrtc_free(ns_js *js)
         ns_rtc_peer_free(value);
     g_hash_table_destroy(host->peers);
     host->peers = NULL;
-    if (host->retry_source) g_source_remove(host->retry_source);
+    if (host->retry_source) {
+        g_source_destroy(host->retry_source);
+        g_source_unref(host->retry_source);
+        host->retry_source = NULL;
+    }
     host->js = NULL;
     js->webrtc = NULL;
     ns_rtc_host_unref(host);
