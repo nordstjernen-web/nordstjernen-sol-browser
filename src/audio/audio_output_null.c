@@ -10,6 +10,7 @@ static SDL_Mutex        *g_lock;
 static SDL_Thread       *g_thread;
 static SDL_AtomicInt     g_quit;
 static ns_audio_feed_fn  g_feed;
+static int               g_rate = NS_AUDIO_DEFAULT_RATE;
 
 static int SDLCALL
 null_thread(void *arg)
@@ -24,9 +25,10 @@ null_thread(void *arg)
     while (!SDL_GetAtomicInt(&g_quit)) {
         SDL_LockMutex(g_lock);
         ns_audio_mix(buf, NS_AUDIO_NULL_FRAMES);
+        int rate = g_rate;
         SDL_UnlockMutex(g_lock);
         total_frames += NS_AUDIO_NULL_FRAMES;
-        Uint64 target = start + total_frames * 1000u / NS_AUDIO_DEVICE_RATE;
+        Uint64 target = start + total_frames * 1000u / (Uint64)rate;
         Uint64 now = SDL_GetTicks();
         if (target > now) {
             SDL_Delay((Uint32)(target - now));
@@ -39,11 +41,12 @@ null_thread(void *arg)
 }
 
 int
-ns_audio_null_start(ns_audio_feed_fn feed)
+ns_audio_null_start(ns_audio_feed_fn feed, int rate)
 {
     g_lock = SDL_CreateMutex();
     if (!g_lock) return 0;
     g_feed = feed;
+    g_rate = rate;
     SDL_SetAtomicInt(&g_quit, 0);
     g_thread = SDL_CreateThread(null_thread, "ns-null-audio", NULL);
     if (!g_thread) {
@@ -52,6 +55,14 @@ ns_audio_null_start(ns_audio_feed_fn feed)
         return 0;
     }
     return 1;
+}
+
+void
+ns_audio_null_set_rate(int rate)
+{
+    ns_audio_null_lock();
+    g_rate = rate;
+    ns_audio_null_unlock();
 }
 
 void

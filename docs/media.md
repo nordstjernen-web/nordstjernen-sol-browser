@@ -186,7 +186,31 @@ for standalone `.mp3` files, libav for Opus/Vorbis (WebM/Ogg), and the
 operating system's AAC decoder for MP4 audio — and plays it
 through [SDL3](https://www.libsdl.org/)'s audio device (WASAPI on Windows,
 CoreAudio on macOS, ALSA/PulseAudio on Linux), mixing and resampling the streams
-itself. The inline player drives the helper — `open`/`play`/`pause`/`seek`/
+itself.
+
+The device runs at the sample rate of the content. When a stream opens with a
+standard rate of 44.1 kHz or more (44.1, 48, 88.2, 96, 176.4 or 192 kHz) and no
+other player or PCM stream is active, the helper switches to that rate, so a
+96 kHz FLAC reaches the sound server at 96 kHz instead of being resampled to a
+fixed rate; anything opened while other audio is active is resampled to the
+current rate.
+
+The sandboxed output, used on Linux, cannot
+reopen the device from its output process, since that needs a new
+sound-server socket, so the decode process asks a small launcher, forked
+before any sandboxing, for a fresh output process at the new rate and
+receives its PCM pipe over a socketpair. The old output process is
+closed and reaped before the new one opens the device: PipeWire changes a
+sink's rate only while nothing else runs on it, and whether it does is its
+policy (`default.clock.allowed-rates`).
+
+The inline output, used on macOS and Windows where the helper is not
+sandboxed, switches by closing its device and opening it again at the new
+rate, falling back to the old rate if that fails. It closes first because SDL
+attaches a stream opened next to a running one to the device already open, at
+that device's rate.
+
+The inline player drives the helper — `open`/`play`/`pause`/`seek`/
 `stop`/`loop`/`volume` commands ride the render response's `X-Audio`
 side-channel to the shell, which spawns and pumps the helper
 (`src/gtk/procview.c`), and looping re-syncs the audio at each wrap.

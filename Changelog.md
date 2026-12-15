@@ -41,6 +41,10 @@ Changelog:
   created them, and closing one no longer leaves libdatachannel callbacks
   or send threads with a freed connection, also when it is closed from
   its own event handler or still has channels the page never took.
+* Audio: the sound device follows the sample rate of what is playing
+  instead of always running at 44.1 kHz, so hi-res music reaches the
+  sound system at its own rate and 48 kHz video is no longer resampled
+  twice.
 * Build: the audio helper's sandboxing and sound-device handling are
   chosen per platform at build time, one source file per strategy, so the
   helper's main code no longer carries platform `#ifdef`s and each
