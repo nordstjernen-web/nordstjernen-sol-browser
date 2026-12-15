@@ -2112,7 +2112,8 @@ ns_video_cache_mse_remove(ns_video_cache *cache, guint stream_id, char kind,
             ns_mse_chunk chunk = g_array_index(chunks, ns_mse_chunk, i);
             gboolean known = isfinite(chunk.start) && isfinite(chunk.end);
             gboolean drop = clears_all ||
-                (known && chunk.start < end && chunk.end > start);
+                (known && chunk.start < end && chunk.end > start &&
+                 chunk.end <= end + 0.001);
             if (drop) {
                 removed = TRUE;
                 continue;
@@ -2153,12 +2154,16 @@ ns_video_cache_mse_remove(ns_video_cache *cache, guint stream_id, char kind,
         *buffered_end = retained_end;
     ns_video *v = ns_video_for_mse_id(cache, stream_id);
     if (kind == 'a') {
+        gboolean covers_playhead = clears_all ||
+            (v && start <= v->cur_time + 0.001 && v->cur_time < end);
         s->audio_gen++;
         s->audio_gen_start = retained_start;
         s->audio_dirty = kept_bytes->len > 0;
-        s->audio_rebased = TRUE;
         s->audio_flush_us = 0;
-        if (v) ns_video_audio_stop(cache, v);
+        if (covers_playhead) {
+            s->audio_rebased = TRUE;
+            if (v) ns_video_audio_stop(cache, v);
+        }
     } else {
         gint64 now = g_get_monotonic_time();
         if (v && v->playing && v->base_us > 0)

@@ -1008,13 +1008,73 @@
         });
     }
 
+    function ndMp4FragmentSpan(u8, scales) {
+        var span = null;
+        ndMp4EachBox(u8, 0, u8.length, function (type, b, e) {
+            if (type !== 'moof') return;
+            ndMp4EachBox(u8, b, e, function (type, b, e) {
+                if (type !== 'traf') return;
+                var id = 0, defaultDuration = 0, time = -1, duration = 0;
+                ndMp4EachBox(u8, b, e, function (type, b, e) {
+                    if (type === 'tfhd' && e - b >= 8) {
+                        var flags = ndMp4ReadU32(u8, b) & 0xffffff, p = b + 8;
+                        id = ndMp4ReadU32(u8, b + 4);
+                        if (flags & 1) p += 8;
+                        if (flags & 2) p += 4;
+                        if ((flags & 8) && p + 4 <= e) defaultDuration = ndMp4ReadU32(u8, p);
+                    } else if (type === 'tfdt' && e - b >= 8) {
+                        time = u8[b] === 1 && e - b >= 12
+                            ? ndMp4ReadU32(u8, b + 4) * 4294967296 + ndMp4ReadU32(u8, b + 8)
+                            : ndMp4ReadU32(u8, b + 4);
+                    } else if (type === 'trun' && e - b >= 8) {
+                        var tflags = ndMp4ReadU32(u8, b) & 0xffffff;
+                        var count = ndMp4ReadU32(u8, b + 4), q = b + 8;
+                        if (tflags & 1) q += 4;
+                        if (tflags & 4) q += 4;
+                        var stride = 4 * (((tflags >> 8) & 1) + ((tflags >> 9) & 1) +
+                                          ((tflags >> 10) & 1) + ((tflags >> 11) & 1));
+                        if (!(tflags & 0x100)) { duration += count * defaultDuration; return; }
+                        for (var i = 0; i < count && q + 4 <= e; i++, q += stride)
+                            duration += ndMp4ReadU32(u8, q);
+                    }
+                });
+                if (time < 0 || !scales[id]) return;
+                var start = time / scales[id], end = (time + duration) / scales[id];
+                if (!span) span = { start: start, end: end };
+                span.start = Math.min(span.start, start);
+                span.end = Math.max(span.end, end);
+            });
+        });
+        return span;
+    }
+
+    function ndSourceBufferPlaceSegment(s, copy) {
+        var span = ndMp4FragmentSpan(copy, s.trackTimescales);
+        if (!span) return;
+        if (s.mode !== 'sequence') {
+            s.groupEnd = Math.max(s.groupEnd, span.end + s.timestampOffset);
+            return;
+        }
+        var lastEnd = s.sequenceRawEnd;
+        if (s.groupStart !== null) {
+            s.timestampOffset = s.groupStart - span.start;
+            s.groupStart = null;
+        } else if (lastEnd !== null && Math.abs(span.start - lastEnd) > 0.1) {
+            s.timestampOffset = s.groupEnd - span.start;
+        }
+        s.sequenceRawEnd = span.end;
+        s.groupEnd = span.end + s.timestampOffset;
+    }
+
     function ndSourceBufferApplyOffset(s, copy) {
         var scales = ndMp4TrackTimescales(copy);
         if (scales) {
             s.trackTimescales = scales;
             return;
         }
-        if (s.timestampOffset && s.trackTimescales)
+        if (!s.trackTimescales) return;
+        ndSourceBufferPlaceSegment(s, copy);
+        if (s.timestampOffset)
             ndMp4ShiftFragment(copy, s.trackTimescales, s.timestampOffset);
     }
 
@@ -1317,6 +1377,7 @@
         var buffer = Object.create(proto || SourceBuffer.prototype);
         sourceBuffers.set(buffer, idlHandlerState({
             updating: false, mode: 'segments', timestampOffset: 0,
+            groupStart: null, groupEnd: 0, sequenceRawEnd: null,
             appendWindowStart: 0, appendWindowEnd: Infinity,
             mediaSource: mediaSource, type: type.split(';')[0].trim().toLowerCase(),
             fullType: type, parts: [], removed: false, bytes: 0,
@@ -1378,6 +1439,7 @@
             if (value !== 'segments' && value !== 'sequence') return;
             assertSourceBufferMutable(s);
             mediaSourceReopen(s.mediaSource);
+            if (value === 'sequence') s.groupStart = s.groupEnd;
             s.mode = value;
         }
         get updating() { return sourceBufferOf(this).updating; }
@@ -1412,6 +1474,7 @@
             assertSourceBufferMutable(s);
             mediaSourceReopen(s.mediaSource);
             s.timestampOffset = value;
+            if (s.mode === 'sequence') s.groupStart = value;
         }
         get appendWindowStart() { return sourceBufferOf(this).appendWindowStart; }
         set appendWindowStart(value) {
@@ -1491,6 +1554,8 @@
             if (s.removed || !ms || ms.readyState !== 'open')
                 throw ndDomError('InvalidStateError', "Failed to execute 'abort' on 'SourceBuffer': This SourceBuffer is not attached to an open MediaSource.");
             abortSourceBufferUpdate(this);
+            s.sequenceRawEnd = null;
+            if (s.mode === 'sequence') s.groupStart = s.groupEnd;
             s.appendWindowStart = 0;
             s.appendWindowEnd = Infinity;
         }

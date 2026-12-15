@@ -41,6 +41,10 @@ Changelog:
   created them, and closing one no longer leaves libdatachannel callbacks
   or send threads with a freed connection, also when it is closed from
   its own event handler or still has channels the page never took.
+* Media: music services that stream through Media Source Extensions play
+  reliably. Resuming a track no longer pins the renderer at full CPU, and
+  long hi-res tracks keep playing when the page frees already-played audio
+  to make room for more.
 * WebRTC: remote video shows up in Google Meet calls. `getStats()` now
   names the `ssrc`, `mid` and `trackIdentifier` of every RTP stream (Meet
   treated a stream without an `ssrc` as never received), a remote slot
