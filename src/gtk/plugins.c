@@ -283,6 +283,8 @@ on_plugin_confirmed(GObject *src, GAsyncResult *res, gpointer data)
         gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(src), res, NULL) == 1;
     if (g_str_equal(r->op, "remove")) {
         if (yes) plugin_remove(r->name);
+    } else if (g_str_equal(r->op, "enable")) {
+        if (yes) plugin_switch(r->name, TRUE);
     } else if (yes) {
         plugin_install_copy(r);
     }
@@ -293,22 +295,26 @@ static void
 plugin_confirm(GtkWindow *parent, PluginRequest *r)
 {
     gboolean removing = g_str_equal(r->op, "remove");
-    GtkAlertDialog *dialog = gtk_alert_dialog_new(
-        "%s", removing ? ns_i18n("Remove this plug-in?")
-                       : ns_i18n("Install this plug-in?"));
+    gboolean enabling = g_str_equal(r->op, "enable");
+    const char *title = removing   ? ns_i18n("Remove this plug-in?")
+                        : enabling ? ns_i18n("Turn on this plug-in?")
+                                   : ns_i18n("Install this plug-in?");
+    const char *accept = removing   ? ns_i18n("Remove")
+                         : enabling ? ns_i18n("Turn On")
+                                    : ns_i18n("Install");
+    g_autofree char *shown = enabling
+        ? g_strndup(r->name, strlen(r->name) - strlen(PLUGIN_DISABLED_SUFFIX))
+        : g_strdup(r->name);
+    GtkAlertDialog *dialog = gtk_alert_dialog_new("%s", title);
     g_autofree char *detail = g_strconcat(
-        r->name, "\n\n",
+        shown, "\n\n",
         removing
             ? ns_i18n("Its files are deleted from this computer.")
             : ns_i18n("A plug-in can read and change the pages you visit. "
                       "It becomes active in newly opened tabs."),
         r->digest ? "\n\nSHA-256: " : NULL, r->digest, NULL);
     gtk_alert_dialog_set_detail(dialog, detail);
-    const char *buttons[] = {
-        ns_i18n("Cancel"),
-        removing ? ns_i18n("Remove") : ns_i18n("Install"),
-        NULL
-    };
+    const char *buttons[] = { ns_i18n("Cancel"), accept, NULL };
     gtk_alert_dialog_set_buttons(dialog, buttons);
     gtk_alert_dialog_set_cancel_button(dialog, 0);
     gtk_alert_dialog_set_default_button(dialog, 0);
@@ -363,9 +369,11 @@ ns_plugins_handle_request(GtkWindow *parent, const char *request)
         return;
     }
     if (!plugin_name_ok(name)) return;
-    if (g_str_equal(op, "enable") || g_str_equal(op, "disable")) {
-        plugin_switch(name, g_str_equal(op, "enable"));
-    } else if (g_str_equal(op, "remove") ||
+    if (g_str_equal(op, "disable")) {
+        plugin_switch(name, FALSE);
+    } else if ((g_str_equal(op, "enable") &&
+                g_str_has_suffix(name, PLUGIN_DISABLED_SUFFIX)) ||
+               g_str_equal(op, "remove") ||
                (g_str_equal(op, "staged") && plugin_is_package_name(name))) {
         PluginRequest *r = g_new0(PluginRequest, 1);
         r->op = g_strdup(op);
