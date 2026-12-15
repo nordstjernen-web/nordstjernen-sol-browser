@@ -3,6 +3,9 @@ Changelog:
 
 1.0.58-dev:
 ======
+* Security: `EventSource` parses a response body only once the stream has
+  opened, so the body of a 3xx response that is not followed no longer
+  reaches the page as message events without a CORS check.
 * Security: a `fetch()` or `XMLHttpRequest` in the default `same-origin`
   credentials mode no longer sends cookies after a redirect takes it to
   another origin. The redirected request used to carry the jar's cookies
