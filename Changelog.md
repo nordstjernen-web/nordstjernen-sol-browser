@@ -3,6 +3,12 @@ Changelog:
 
 1.0.58-dev:
 ======
+* Security: turning a plug-in back on from Settings now asks for
+  confirmation in the browser window, as installing and removing one
+  already did. Before, the settings renderer could switch a turned-off
+  plug-in on without the user seeing a dialog, which went against the
+  rule that every non-cosmetic settings change is confirmed. Turning a
+  plug-in off still happens at once.
 * Security: on Linux the renderer's system call filter no longer allows
   inotify or reading extended attributes. Landlock does not cover
   either, so a compromised renderer could watch a folder it cannot open,
@@ -77,6 +83,11 @@ Changelog:
   reports and IndexedDB enforces is 60% of the size of the disk holding
   the profile, as in other browsers, instead of a fixed 1 GiB. Private
   windows keep the 1 GiB limit.
+* Build: on Alpine, `scripts/ensure-rust.sh` installs Rust 1.100 from the
+  Alpine 3.25 release instead of edge. Edge's `rust` now links an LLVM
+  built against libxml2 2.15, which cannot be installed next to the
+  libxml2 2.13 that Alpine 3.24's FFmpeg, GStreamer and Wayland
+  packages need, so the musl CI job stopped before building.
 
 1.0.57:
 ======
