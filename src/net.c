@@ -6279,6 +6279,20 @@ ns_fetch_has_user_activation(GPtrArray *extra_headers)
 }
 
 static gboolean
+ns_fetch_credentials_same_origin(GPtrArray *extra_headers)
+{
+    for (guint i = 0; extra_headers && i < extra_headers->len; i++) {
+        const char *h = g_ptr_array_index(extra_headers, i);
+        if (h && g_ascii_strncasecmp(h, "X-ND-Credentials:", 17) == 0) {
+            const char *v = h + 17;
+            while (*v == ' ' || *v == '\t') v++;
+            if (g_ascii_strncasecmp(v, "same-origin", 11) == 0) return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static gboolean
 ns_fetch_omits_credentials(GPtrArray *extra_headers)
 {
     for (guint i = 0; extra_headers && i < extra_headers->len; i++) {
@@ -8422,6 +8436,10 @@ ns_fetch_sync_checked(const char *url, const char *top_url, const char *method,
             char *to_origin = ns_url_origin_from(next);
             if (g_strcmp0(from_origin, to_origin) != 0) {
                 ns_headers_strip_sensitive(hop_headers);
+                if (ns_fetch_credentials_same_origin(hop_headers) &&
+                    !ns_fetch_omits_credentials(hop_headers))
+                    g_ptr_array_add(hop_headers,
+                                    (gpointer)"X-ND-Credentials: omit");
                 g_autofree char *request_origin =
                     cur_top ? ns_url_origin_from(cur_top) : NULL;
                 gboolean redirected_by_request_origin =

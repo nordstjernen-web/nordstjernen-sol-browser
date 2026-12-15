@@ -8,6 +8,11 @@ Changelog:
   the main thread without atomic operations, so an update could be
   lost and the view freed while it was still on screen. The count is
   now atomic.
+* Security: a `fetch()` or `XMLHttpRequest` in the default `same-origin`
+  credentials mode no longer sends cookies after a redirect takes it to
+  another origin. The redirected request used to carry the jar's cookies
+  while the CORS check still treated it as uncredentialed, so a response
+  with `Access-Control-Allow-Origin: *` was readable.
 * Security: turning a plug-in back on from Settings now asks for
   confirmation in the browser window, as installing and removing one
   already did. Before, the settings renderer could switch a turned-off

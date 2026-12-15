@@ -11010,6 +11010,13 @@ ns_fetch_omits_credentials(JSContext *ctx, int argc, JSValueConst *argv,
     return !ns_origin_matches(opaque, top, send_url);
 }
 
+static gboolean
+ns_fetch_credentials_same_origin(JSContext *ctx, int argc, JSValueConst *argv)
+{
+    g_autofree char *mode = ns_fetch_credentials_mode(ctx, argc, argv);
+    return !mode || (strcmp(mode, "include") != 0 && strcmp(mode, "omit") != 0);
+}
+
 static char **
 ns_strv_with_cors_marker(char **headers, gboolean omit_credentials)
 {
@@ -12207,6 +12214,8 @@ ns_js_fetch(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
         g_ptr_array_add(extras, g_strdup("X-ND-Opaque-Origin: 1"));
     if (omit_credentials)
         g_ptr_array_add(extras, g_strdup("X-ND-Credentials: omit"));
+    else if (ns_fetch_credentials_same_origin(ctx, argc, argv))
+        g_ptr_array_add(extras, g_strdup("X-ND-Credentials: same-origin"));
     g_ptr_array_add(extras, NULL);
     gboolean stream_body = !st->no_cors && st->js &&
         !(!body && !st->cancellable &&
@@ -24839,9 +24848,12 @@ ns_xhr_send(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
     g_ptr_array_add(hdr_terminated, (gpointer)"X-ND-CORS: 1");
     if (st->opaque_origin)
         g_ptr_array_add(hdr_terminated, (gpointer)"X-ND-Opaque-Origin: 1");
-    if (!ns_xhr_with_credentials(ctx, this_val) &&
-        !ns_origin_matches(st->opaque_origin, st->origin_url, st->url))
-        g_ptr_array_add(hdr_terminated, (gpointer)"X-ND-Credentials: omit");
+    if (!ns_xhr_with_credentials(ctx, this_val))
+        g_ptr_array_add(hdr_terminated,
+                        ns_origin_matches(st->opaque_origin, st->origin_url,
+                                          st->url)
+                            ? (gpointer)"X-ND-Credentials: same-origin"
+                            : (gpointer)"X-ND-Credentials: omit");
     g_autofree char *top_level_marker = ns_js_top_level_marker(st->js);
     if (top_level_marker) g_ptr_array_add(hdr_terminated, top_level_marker);
     g_ptr_array_add(hdr_terminated, NULL);
