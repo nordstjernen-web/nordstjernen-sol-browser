@@ -15,6 +15,17 @@ Changelog:
   such as Downloads, for the names of new files, and read the source
   address the browser stores on every finished download in the
   `user.xdg.origin.url` attribute.
+* `Accept-Language`, `navigator.languages` and the default `Intl` locale
+  come from one list built the way Chrome does it, on every platform:
+  the primary locale is resolved to the UI locale Chrome would use
+  (`de_AT` and `de` both give `de`, `en_AU` gives `en-GB`, `es_MX` gives
+  `es-419`, `zh_HK` gives `zh-TW`) and that locale's Chrome list is sent,
+  with `q` values dropping by 0.1 per position. A language Chrome has no
+  UI locale for gets `<locale>,<language>,en-US,en`. The primary locale is
+  the first non-C/POSIX entry of the locale environment on Linux, the
+  first preferred language of the system settings on macOS (so an app
+  started from the Dock no longer always sends `en-US`; `LC_ALL`, when
+  set, takes precedence as on Linux), and the user locale on Windows.
 * WebRTC: remote video shows up in Google Meet calls. `getStats()` now
   names the `ssrc`, `mid` and `trackIdentifier` of every RTP stream (Meet
   treated a stream without an `ssrc` as never received), a remote slot
