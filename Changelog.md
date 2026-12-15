@@ -3,6 +3,11 @@ Changelog:
 
 1.0.58-dev:
 ======
+* Fixed a crash that could hit a tab after hours of use. The page
+  view's reference count was changed from its worker thread and from
+  the main thread without atomic operations, so an update could be
+  lost and the view freed while it was still on screen. The count is
+  now atomic.
 * Security: turning a plug-in back on from Settings now asks for
   confirmation in the browser window, as installing and removing one
   already did. Before, the settings renderer could switch a turned-off

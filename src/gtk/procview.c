@@ -215,7 +215,7 @@ struct NsProcView {
     gboolean         popup_poll_pending;
     gboolean         webauthn_poll_pending;
     NsWebAuthn      *webauthn;
-    grefcount   rc;
+    gatomicrefcount rc;
 
     GtkWidget     *root;
     GtkWidget     *area;
@@ -402,7 +402,7 @@ enum {
     NS_PV_ZOOM_MAX_PERMILLE = (int)(NS_PROC_ZOOM_MAX * 1000.0 + 0.5)
 };
 
-static NsProcView *pv_ref(NsProcView *v) { g_ref_count_inc(&v->rc); return v; }
+static NsProcView *pv_ref(NsProcView *v) { g_atomic_ref_count_inc(&v->rc); return v; }
 
 static void
 set_accessible_label(GtkWidget *w, const char *label)
@@ -713,7 +713,7 @@ pv_free(NsProcView *v)
 static void pv_set_proc_site(NsProcView *v, char *site);
 static gboolean pv_url_is_settings(const char *url);
 
-static void pv_unref(NsProcView *v) { if (g_ref_count_dec(&v->rc)) pv_free(v); }
+static void pv_unref(NsProcView *v) { if (g_atomic_ref_count_dec(&v->rc)) pv_free(v); }
 
 static ns_rproc_http *
 pv_swap_proc(NsProcView *v, ns_rproc_http *newp)
@@ -6421,7 +6421,7 @@ NsProcView *
 ns_proc_view_new(void)
 {
     NsProcView *v = g_new0(NsProcView, 1);
-    g_ref_count_init(&v->rc);
+    g_atomic_ref_count_init(&v->rc);
     g_mutex_init(&v->proc_lock);
     v->renderer_path = ns_proc_renderer_path();
     v->queue = g_async_queue_new();
