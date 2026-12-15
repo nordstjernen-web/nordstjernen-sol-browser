@@ -3,6 +3,12 @@ Changelog:
 
 1.0.58-dev:
 ======
+* Security: a tab always gets a fresh renderer when it enters or leaves
+  `about:settings` and `about:config`, also while a download is running
+  or when the old renderer does not hand over its state. Before, such a
+  load stayed in the web page's renderer, which then counted as the
+  settings page. Opening Settings or Plug-ins from the menu while the tab
+  is downloading uses a new tab, so the download goes on.
 * WebRTC: remote video shows up in Google Meet calls. `getStats()` now
   names the `ssrc`, `mid` and `trackIdentifier` of every RTP stream (Meet
   treated a stream without an `ssrc` as never received), a remote slot
