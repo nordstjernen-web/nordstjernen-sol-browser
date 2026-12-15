@@ -297,7 +297,7 @@ audio_converter_new(SDL_AudioFormat format, int channels, int rate)
 static unsigned char *
 read_file(const char *path, size_t *out_len)
 {
-    FILE *f = fopen(path, "rb");
+    FILE *f = g_fopen(path, "rb");
     if (!f) return NULL;
     if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return NULL; }
     long n = ftell(f);
@@ -710,15 +710,15 @@ done:
 static int64_t
 file_size_of(const char *path)
 {
-    struct stat st;
-    return stat(path, &st) == 0 ? (int64_t)st.st_size : -1;
+    GStatBuf st;
+    return g_stat(path, &st) == 0 ? (int64_t)st.st_size : -1;
 }
 
 static int
 file_is_container(const char *path)
 {
     unsigned char head[12];
-    FILE *f = fopen(path, "rb");
+    FILE *f = g_fopen(path, "rb");
     if (!f) return 0;
     size_t n = fread(head, 1, sizeof head, f);
     fclose(f);
@@ -1238,7 +1238,7 @@ cmd_reload(const char *token, const char *url)
 
 #ifdef NS_HAVE_LIBAV
     if (p->in_fmt && strcmp(path, p->in_path) == 0) {
-        if (tmp) { unlink(tmp); free(tmp); }
+        if (tmp) { g_unlink(tmp); free(tmp); }
         size_t before = p->frames;
         ain_pump(p);
         if (p->frames != before) {
@@ -1253,7 +1253,7 @@ cmd_reload(const char *token, const char *url)
         memset(&fresh, 0, sizeof fresh);
         if (!ain_open(&fresh, path)) {
             emit("error %s decode-failed", token);
-            if (tmp) { unlink(tmp); free(tmp); }
+            if (tmp) { g_unlink(tmp); free(tmp); }
             return;
         }
         ain_pump(&fresh);
@@ -1288,25 +1288,25 @@ cmd_reload(const char *token, const char *url)
         p->tmp_path = tmp;
         ns_audio_output_unlock();
         free(old_pcm);
-        if (old_tmp) { unlink(old_tmp); free(old_tmp); }
+        if (old_tmp) { g_unlink(old_tmp); free(old_tmp); }
         emit("meta %s %.3f", token,
              (double)p->frames / g_dev_rate);
         return;
     }
 #endif
 
-    struct stat st;
-    long size_now = stat(path, &st) == 0 ? (long)st.st_size : -1;
+    GStatBuf st;
+    long size_now = g_stat(path, &st) == 0 ? (long)st.st_size : -1;
     Uint32 now = (Uint32)SDL_GetTicks();
     int behind = p->reached_end || p->cursor + g_dev_rate >= p->frames;
     Uint32 min_gap = behind ? 1500 : 6000;
     if (size_now >= 0 && size_now == p->reload_size &&
         p->reload_ticks && now - p->reload_ticks < 30000) {
-        if (tmp) { unlink(tmp); free(tmp); }
+        if (tmp) { g_unlink(tmp); free(tmp); }
         return;
     }
     if (p->reload_ticks && now - p->reload_ticks < min_gap) {
-        if (tmp) { unlink(tmp); free(tmp); }
+        if (tmp) { g_unlink(tmp); free(tmp); }
         return;
     }
 
@@ -1314,7 +1314,7 @@ cmd_reload(const char *token, const char *url)
     memset(&fresh, 0, sizeof fresh);
     if (!load_audio(&fresh, path)) {
         emit("error %s decode-failed", token);
-        if (tmp) { unlink(tmp); free(tmp); }
+        if (tmp) { g_unlink(tmp); free(tmp); }
         return;
     }
 
@@ -1336,7 +1336,7 @@ cmd_reload(const char *token, const char *url)
     p->reload_ticks = now;
     ns_audio_output_unlock();
     free(old_pcm);
-    if (old_tmp) { unlink(old_tmp); free(old_tmp); }
+    if (old_tmp) { g_unlink(old_tmp); free(old_tmp); }
 
     double len = (double)p->frames / g_dev_rate;
     emit("meta %s %.3f", token, len);

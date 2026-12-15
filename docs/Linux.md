@@ -44,8 +44,8 @@ Debian/Ubuntu and `rust` on Fedora, openSUSE, Arch, Alpine and FreeBSD.
 Where the distribution's `rustc` is older than that, `scripts/ensure-rust.sh`
 installs the stable toolchain with rustup into `~/.cargo/bin`; put that
 directory first on `PATH` before running `meson setup`. On Alpine it
-installs the `rust` package from edge instead: rustup's musl toolchain
-builds a browser whose renderer fails at startup.
+installs the `rust` package from the Alpine 3.25 release instead:
+rustup's musl toolchain builds a browser whose renderer fails at startup.
 
 On Arch Linux (packaging and the AUR: `Arch.md`):
 
