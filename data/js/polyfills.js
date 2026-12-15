@@ -1048,9 +1048,13 @@
         return span;
     }
 
-    function ndSourceBufferSequenceOffset(s, copy) {
+    function ndSourceBufferPlaceSegment(s, copy) {
         var span = ndMp4FragmentSpan(copy, s.trackTimescales);
         if (!span) return;
+        if (s.mode !== 'sequence') {
+            s.groupEnd = Math.max(s.groupEnd, span.end + s.timestampOffset);
+            return;
+        }
         var lastEnd = s.sequenceRawEnd;
         if (s.groupStart !== null) {
             s.timestampOffset = s.groupStart - span.start;
@@ -1069,7 +1073,7 @@
             return;
         }
         if (!s.trackTimescales) return;
-        if (s.mode === 'sequence') ndSourceBufferSequenceOffset(s, copy);
+        ndSourceBufferPlaceSegment(s, copy);
         if (s.timestampOffset)
             ndMp4ShiftFragment(copy, s.trackTimescales, s.timestampOffset);
     }
@@ -1551,6 +1555,7 @@
                 throw ndDomError('InvalidStateError', "Failed to execute 'abort' on 'SourceBuffer': This SourceBuffer is not attached to an open MediaSource.");
             abortSourceBufferUpdate(this);
             s.sequenceRawEnd = null;
+            if (s.mode === 'sequence') s.groupStart = s.groupEnd;
             s.appendWindowStart = 0;
             s.appendWindowEnd = Infinity;
         }
