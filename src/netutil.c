@@ -12,6 +12,9 @@
 #ifdef G_OS_WIN32
 #include <windows.h>
 #endif
+#ifdef __APPLE__
+#include <CoreFoundation/CoreFoundation.h>
+#endif
 
 gboolean
 ns_host_is_loopback(const char *host)
@@ -93,8 +96,193 @@ ns_url_process_site(const char *url)
     return site;
 }
 
+static const struct {
+    const char *locale;
+    const char *list;
+} chrome_languages[] = {
+    { "af", "en-US,en" },
+    { "am", "am,en-GB,en" },
+    { "ar", "ar,en-US,en" },
+    { "bg", "bg-BG,bg" },
+    { "bn", "bn-IN,bn,en-US,en" },
+    { "ca", "ca-ES,ca" },
+    { "cs", "cs-CZ,cs" },
+    { "da", "da-DK,da,en-US,en" },
+    { "de", "de-DE,de,en-US,en" },
+    { "el", "el-GR,el" },
+    { "en-GB", "en-GB,en-US,en" },
+    { "en-US", "en-US,en" },
+    { "es", "es-ES,es" },
+    { "es-419", "es-419,es" },
+    { "et", "et-EE,et,en-US,en" },
+    { "fa", "fa,en-US,en" },
+    { "fi", "fi-FI,fi,en-US,en" },
+    { "fil", "fil,fil-PH,tl,en-US,en" },
+    { "fr", "fr-FR,fr,en-US,en" },
+    { "gu", "gu-IN,gu,hi-IN,hi,en-US,en" },
+    { "he", "he-IL,he,en-US,en" },
+    { "hi", "hi-IN,hi,en-US,en" },
+    { "hr", "hr-HR,hr,en-US,en" },
+    { "hu", "hu-HU,hu,en-US,en" },
+    { "id", "id-ID,id,en-US,en" },
+    { "it", "it-IT,it,en-US,en" },
+    { "ja", "ja,en-US,en" },
+    { "kn", "kn-IN,kn,en-US,en" },
+    { "ko", "ko-KR,ko,en-US,en" },
+    { "lt", "lt,en-US,en,ru,pl" },
+    { "lv", "lv-LV,lv,en-US,en" },
+    { "ml", "ml-IN,ml,en-US,en" },
+    { "mr", "mr-IN,mr,hi-IN,hi,en-US,en" },
+    { "ms", "en-US,en" },
+    { "nb", "nb-NO,nb,no,nn,en-US,en" },
+    { "nl", "nl-NL,nl,en-US,en" },
+    { "pl", "pl-PL,pl,en-US,en" },
+    { "pt-BR", "pt-BR,pt,en-US,en" },
+    { "pt-PT", "pt-PT,pt,en-US,en" },
+    { "ro", "ro-RO,ro,en-US,en" },
+    { "ru", "ru-RU,ru,en-US,en" },
+    { "sk", "sk-SK,sk,cs,en-US,en" },
+    { "sl", "sl-SI,sl,en-GB,en" },
+    { "sr", "sr-RS,sr,en-US,en" },
+    { "sv", "sv-SE,sv,en-US,en" },
+    { "sw", "sw,en-GB,en" },
+    { "ta", "ta-IN,ta,en-US,en" },
+    { "te", "te-IN,te,hi-IN,hi,en-US,en" },
+    { "th", "th-TH,th" },
+    { "tr", "tr-TR,tr,en-US,en" },
+    { "uk", "uk-UA,uk,en-US,en" },
+    { "ur", "en-US,en" },
+    { "vi", "vi-VN,vi,fr-FR,fr,en-US,en" },
+    { "zh-CN", "zh-CN,zh" },
+    { "zh-TW", "zh-TW,zh,en-US,en" },
+};
+
+static const char *
+chrome_list_for(const char *locale)
+{
+    for (gsize i = 0; i < G_N_ELEMENTS(chrome_languages); i++)
+        if (g_ascii_strcasecmp(chrome_languages[i].locale, locale) == 0)
+            return chrome_languages[i].list;
+    return NULL;
+}
+
+static const char *
+chrome_ui_list(const char *locale)
+{
+    const char *list = chrome_list_for(locale);
+    if (list) return list;
+    const char *dash = strchr(locale, '-');
+    g_autofree char *lang = g_strndup(locale, strcspn(locale, "-"));
+    if (dash) {
+        const char *region = dash + 1;
+        const char *mapped = lang;
+        if (g_ascii_strcasecmp(lang, "es") == 0)
+            mapped = g_ascii_strcasecmp(region, "es") == 0 ? "es" : "es-419";
+        else if (g_ascii_strcasecmp(lang, "pt") == 0)
+            mapped = "pt-PT";
+        else if (g_ascii_strcasecmp(lang, "zh") == 0)
+            mapped = g_ascii_strcasecmp(region, "hk") == 0 ||
+                     g_ascii_strcasecmp(region, "mo") == 0 ? "zh-TW" : "zh-CN";
+        else if (g_ascii_strcasecmp(lang, "en") == 0)
+            mapped = g_ascii_strcasecmp(region, "lr") == 0 ||
+                     g_ascii_strcasecmp(region, "ph") == 0 ? "en-US" : "en-GB";
+        if ((list = chrome_list_for(mapped))) return list;
+    }
+    static const struct { const char *lang; const char *ui; } aliases[] = {
+        { "en", "en-US" }, { "iw", "he" }, { "nn", "nb" }, { "no", "nb" },
+        { "pt", "pt-BR" }, { "tl", "fil" }, { "zh", "zh-CN" },
+    };
+    for (gsize i = 0; i < G_N_ELEMENTS(aliases); i++)
+        if (g_ascii_strcasecmp(lang, aliases[i].lang) == 0)
+            return chrome_list_for(aliases[i].ui);
+    return chrome_list_for(lang);
+}
+
+static void
+add_language(GPtrArray *tags, const char *tag)
+{
+    for (guint i = 0; i < tags->len; i++)
+        if (g_ascii_strcasecmp(g_ptr_array_index(tags, i), tag) == 0) return;
+    g_ptr_array_add(tags, g_strdup(tag));
+}
+
 static char *
-build_accept_language_from_locales(void)
+chrome_accept_language(const char *locale)
+{
+    const char *list = chrome_ui_list(locale);
+    g_autofree char *generic = NULL;
+    if (!list) {
+        generic = g_strdup_printf("%s,%.*s,en-US,en", locale,
+                                  (int)strcspn(locale, "-"), locale);
+        list = generic;
+    }
+    GPtrArray *tags = g_ptr_array_new_with_free_func(g_free);
+    g_auto(GStrv) parts = g_strsplit(list, ",", -1);
+    for (int i = 0; parts[i]; i++) add_language(tags, parts[i]);
+    GString *out = g_string_new(NULL);
+    for (guint i = 0; i < tags->len; i++) {
+        if (i == 0) {
+            g_string_append(out, g_ptr_array_index(tags, 0));
+        } else {
+            int q = 10 - (int)i;
+            g_string_append_printf(out, ",%s;q=0.%d",
+                                   (char *)g_ptr_array_index(tags, i),
+                                   q < 1 ? 1 : q);
+        }
+    }
+    g_ptr_array_free(tags, TRUE);
+    return g_string_free(out, FALSE);
+}
+
+static char *
+env_locale(void)
+{
+    const char *const *langs = g_get_language_names();
+    for (int i = 0; langs && langs[i]; i++) {
+        char *tag = g_strdup(langs[i]);
+        tag[strcspn(tag, ".@")] = '\0';
+        for (char *p = tag; *p; p++) if (*p == '_') *p = '-';
+        if (*tag && g_ascii_strcasecmp(tag, "C") != 0 &&
+            g_ascii_strcasecmp(tag, "POSIX") != 0)
+            return tag;
+        g_free(tag);
+    }
+    return NULL;
+}
+
+#ifdef __APPLE__
+static char *
+system_preferred_locale(void)
+{
+    CFArrayRef preferred = CFLocaleCopyPreferredLanguages();
+    if (!preferred) return NULL;
+    char *tag = NULL;
+    if (CFArrayGetCount(preferred) > 0) {
+        char buf[64];
+        CFStringRef first = CFArrayGetValueAtIndex(preferred, 0);
+        if (CFStringGetCString(first, buf, sizeof buf,
+                               kCFStringEncodingUTF8) && *buf)
+            tag = g_strdup(buf);
+    }
+    CFRelease(preferred);
+    char *script = tag ? strchr(tag, '-') : NULL;
+    if (script && strspn(script + 1, "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+                         "abcdefghijklmnopqrstuvwxyz") == 4 &&
+        (script[5] == '-' || script[5] == '\0')) {
+        gboolean zh = g_ascii_strncasecmp(tag, "zh-", 3) == 0;
+        gboolean hant = g_ascii_strncasecmp(script + 1, "Hant", 4) == 0;
+        if (zh) {
+            g_free(tag);
+            return g_strdup(hant ? "zh-TW" : "zh-CN");
+        }
+        memmove(script, script + 5, strlen(script + 5) + 1);
+    }
+    return tag;
+}
+#endif
+
+static char *
+primary_locale(void)
 {
 #ifdef G_OS_WIN32
     WCHAR locale_name[LOCALE_NAME_MAX_LENGTH];
@@ -102,70 +290,27 @@ build_accept_language_from_locales(void)
         char *locale = g_utf16_to_utf8((const gunichar2 *)locale_name,
                                        -1, NULL, NULL, NULL);
         if (locale && *locale) {
-            char *dash = strchr(locale, '-');
-            char *base = dash ? g_strndup(locale, dash - locale) : NULL;
-            GString *windows_languages = g_string_new(locale);
-            if (base && g_ascii_strcasecmp(base, locale) != 0)
-                g_string_append_printf(windows_languages, ",%s;q=0.9", base);
-            if (base && g_ascii_strcasecmp(base, "nb") == 0)
-                g_string_append(windows_languages, ",no;q=0.8,nn;q=0.7");
-            else if (base && g_ascii_strcasecmp(base, "nn") == 0)
-                g_string_append(windows_languages, ",no;q=0.8,nb;q=0.7");
-            else if (base && g_ascii_strcasecmp(base, "no") == 0)
-                g_string_append(windows_languages, ",nb;q=0.8,nn;q=0.7");
-            if (g_ascii_strncasecmp(locale, "en", 2) != 0)
-                g_string_append(windows_languages,
-                    base && (g_ascii_strcasecmp(base, "nb") == 0 ||
-                             g_ascii_strcasecmp(base, "nn") == 0 ||
-                             g_ascii_strcasecmp(base, "no") == 0)
-                        ? ",en-US;q=0.6,en;q=0.5"
-                        : ",en-US;q=0.8,en;q=0.7");
-            g_free(base);
-            g_free(locale);
-            return g_string_free(windows_languages, FALSE);
+            locale[strcspn(locale, "_")] = '\0';
+            return locale;
         }
         g_free(locale);
     }
 #endif
-    const char *const *langs = g_get_language_names();
-    if (!langs || !langs[0]) return NULL;
-    GString *out = g_string_new(NULL);
-    GHashTable *seen = g_hash_table_new_full(g_str_hash, g_str_equal,
-                                             g_free, NULL);
-    int n = 0;
-    for (int i = 0; langs[i] && n < 6; i++) {
-        char *tag = g_strdup(langs[i]);
-        char *dot = strchr(tag, '.');
-        if (dot) *dot = '\0';
-        char *at = strchr(tag, '@');
-        if (at) *at = '\0';
-        for (char *p = tag; *p; p++) if (*p == '_') *p = '-';
-        if (!*tag ||
-            g_ascii_strcasecmp(tag, "C") == 0 ||
-            g_ascii_strcasecmp(tag, "POSIX") == 0) {
-            g_free(tag); continue;
-        }
-        char *lower = g_ascii_strdown(tag, -1);
-        if (g_hash_table_contains(seen, lower)) {
-            g_free(tag); g_free(lower); continue;
-        }
-        g_hash_table_insert(seen, lower, NULL);
-        if (n == 0) {
-            g_string_append(out, tag);
-        } else {
-            double q = 1.0 - (double)n * 0.1;
-            if (q < 0.1) q = 0.1;
-            g_string_append_printf(out, ",%s;q=%.1f", tag, q);
-        }
-        n++;
-        g_free(tag);
+#ifdef __APPLE__
+    const char *lc_all = g_getenv("LC_ALL");
+    if (!lc_all || !*lc_all) {
+        char *tag = system_preferred_locale();
+        if (tag) return tag;
     }
-    g_hash_table_destroy(seen);
-    if (n == 0) {
-        g_string_free(out, TRUE);
-        return NULL;
-    }
-    return g_string_free(out, FALSE);
+#endif
+    return env_locale();
+}
+
+static char *
+build_accept_language_from_locales(void)
+{
+    g_autofree char *locale = primary_locale();
+    return locale ? chrome_accept_language(locale) : NULL;
 }
 
 const char *
