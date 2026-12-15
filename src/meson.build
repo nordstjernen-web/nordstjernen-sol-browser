@@ -426,7 +426,7 @@ if not is_mobile
       install: false,
     )
 
-    audio_deps = [libcurl, sdl3_dep, libplmpeg, libm, ns_win_system_libs]
+    audio_deps = [libcurl, sdl3_dep, glib, libplmpeg, libm, ns_win_system_libs]
     if have_libav
       audio_deps += [libavformat, libavcodec, libavutil, libswresample]
     endif
@@ -434,18 +434,20 @@ if not is_mobile
     # On Linux the helper confines itself with the same Landlock + seccomp
     # profile as the renderer once its audio device and network stack are up,
     # so attacker-controlled codec bytes are decoded inside the sandbox.
-    audio_sandbox_sources = []
+    audio_output_sources = files('audio/audio_output_null.c')
     if host_machine.system() == 'linux'
-      audio_sandbox_sources += files('security.c')
-      audio_deps += [glib]
+      audio_output_sources += files('audio/audio_output_sandbox.c',
+                                    'audio/audio_sandbox_linux.c', 'security.c')
       if have_seccomp
         audio_deps += [libseccomp]
       endif
+    else
+      audio_output_sources += files('audio/audio_output_inline.c')
     endif
 
     executable(
       'nordstjernen-audio',
-      files('audio/main.c') + audio_sandbox_sources + media_os_sources,
+      files('audio/main.c') + audio_output_sources + media_os_sources,
       include_directories: include_directories('audio', '.'),
       link_with: libminimp3,
       dependencies: audio_deps + media_os_deps,

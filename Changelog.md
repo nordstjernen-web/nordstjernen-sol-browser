@@ -3,6 +3,10 @@ Changelog:
 
 1.0.58-dev:
 ======
+* Build: the audio helper's sandboxing and sound-device handling are
+  chosen per platform at build time, one source file per strategy, so the
+  helper's main code no longer carries platform `#ifdef`s and each
+  platform's process layout can be read and changed in one place.
 * Media: music services that stream through Media Source Extensions play
   reliably. Resuming a track no longer pins the renderer at full CPU, and
   long hi-res tracks keep playing when the page frees already-played audio

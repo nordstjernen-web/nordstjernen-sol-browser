@@ -643,9 +643,17 @@ renderer emits on the `X-Audio` side-channel (see [media.md](media.md)):
 - **`nordstjernen-audio`** (`src/audio/main.c`) decodes to PCM — pl_mpeg
   (MPEG-1/MP2), minimp3 (MP3), libav (Opus/Vorbis) and the operating
   system's AAC decoder — and plays through SDL3. It speaks a
-  one-command-per-line text protocol over stdin/stdout. On Linux it runs
-  under the renderer's sandbox, split into a decoding process and a
-  process that owns the sound device.
+  one-command-per-line text protocol over stdin/stdout. Its `main` only
+  initialises the output and then the decoder, through one
+  implementation of `src/audio/audio_output.h` chosen at build time by
+  platform, which decides what processes exist and how they are
+  confined: on Linux `audio_output_sandbox.c` splits
+  the helper into a decoding process and a process that owns the sound
+  device, both under the renderer's sandbox (`audio_sandbox_linux.c`);
+  elsewhere, where the helper is not sandboxed, `audio_output_inline.c`
+  opens the device inside the helper. Either falls back to
+  `audio_output_null.c`, which paces the mixer on a timer when no sound
+  device opens.
 
 The always-on, in-tree codecs are **pl_mpeg** (MPEG-1) and **minimp3**
 (MP3). **WebM (VP9/VP8 + Opus/Vorbis)** is the one FFmpeg-backed
