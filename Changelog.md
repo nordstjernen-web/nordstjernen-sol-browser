@@ -3,6 +3,29 @@ Changelog:
 
 1.0.58-dev:
 ======
+* Security: turning a plug-in back on from Settings now asks for
+  confirmation in the browser window, as installing and removing one
+  already did. Before, the settings renderer could switch a turned-off
+  plug-in on without the user seeing a dialog, which went against the
+  rule that every non-cosmetic settings change is confirmed. Turning a
+  plug-in off still happens at once.
+* Security: on Linux the renderer's system call filter no longer allows
+  inotify or reading extended attributes. Landlock does not cover
+  either, so a compromised renderer could watch a folder it cannot open,
+  such as Downloads, for the names of new files, and read the source
+  address the browser stores on every finished download in the
+  `user.xdg.origin.url` attribute.
+* `Accept-Language`, `navigator.languages` and the default `Intl` locale
+  come from one list built the way Chrome does it, on every platform:
+  the primary locale is resolved to the UI locale Chrome would use
+  (`de_AT` and `de` both give `de`, `en_AU` gives `en-GB`, `es_MX` gives
+  `es-419`, `zh_HK` gives `zh-TW`) and that locale's Chrome list is sent,
+  with `q` values dropping by 0.1 per position. A language Chrome has no
+  UI locale for gets `<locale>,<language>,en-US,en`. The primary locale is
+  the first non-C/POSIX entry of the locale environment on Linux, the
+  first preferred language of the system settings on macOS (so an app
+  started from the Dock no longer always sends `en-US`; `LC_ALL`, when
+  set, takes precedence as on Linux), and the user locale on Windows.
 * Security: WebRTC peer connections can only be used by the frame that
   created them, and closing one no longer leaves libdatachannel callbacks
   or send threads with a freed connection, also when it is closed from
