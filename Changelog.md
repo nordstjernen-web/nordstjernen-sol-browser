@@ -26,6 +26,12 @@ Changelog:
   first preferred language of the system settings on macOS (so an app
   started from the Dock no longer always sends `en-US`; `LC_ALL`, when
   set, takes precedence as on Linux), and the user locale on Windows.
+* Security: a tab always gets a fresh renderer when it enters or leaves
+  `about:settings` and `about:config`, also while a download is running
+  or when the old renderer does not hand over its state. Before, such a
+  load stayed in the web page's renderer, which then counted as the
+  settings page. Opening Settings or Plug-ins from the menu while the tab
+  is downloading uses a new tab, so the download goes on.
 * Cookies: a cookie set while the store is being written to disk is no
   longer missing from a page that loads its cookies at that moment, and
   clearing cookies during such a write cannot bring them back. A `Max-Age`
