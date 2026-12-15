@@ -75,6 +75,11 @@ Changelog:
   reports and IndexedDB enforces is 60% of the size of the disk holding
   the profile, as in other browsers, instead of a fixed 1 GiB. Private
   windows keep the 1 GiB limit.
+* Build: on Alpine, `scripts/ensure-rust.sh` installs Rust 1.100 from the
+  Alpine 3.25 release instead of edge. Edge's `rust` now links an LLVM
+  built against libxml2 2.15, which cannot be installed next to the
+  libxml2 2.13 that Alpine 3.24's FFmpeg, GStreamer and Wayland
+  packages need, so the musl CI job stopped before building.
 
 1.0.57:
 ======
