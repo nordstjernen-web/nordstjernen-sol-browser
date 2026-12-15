@@ -8,6 +8,9 @@ Changelog:
   the main thread without atomic operations, so an update could be
   lost and the view freed while it was still on screen. The count is
   now atomic.
+* Security: `EventSource` parses a response body only once the stream has
+  opened, so the body of a 3xx response that is not followed no longer
+  reaches the page as message events without a CORS check.
 * Security: a `fetch()` or `XMLHttpRequest` in the default `same-origin`
   credentials mode no longer sends cookies after a redirect takes it to
   another origin. The redirected request used to carry the jar's cookies
