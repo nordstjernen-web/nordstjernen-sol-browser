@@ -97,7 +97,6 @@ typedef struct ns_cookie_store {
     sqlite3_stmt *st_expire;
     char         *dir;
     gint64        first_pending_us;
-    guint64       clear_gen;
     gint          generation;
     guint         epoch;
     int           data_version;
@@ -527,25 +526,32 @@ store_write_ops(GHashTable *ops)
     return ok;
 }
 
+static void
+store_wait_flush_locked(void)
+{
+    while (S.flushing) g_cond_wait(&S.cond, &S.lock);
+}
+
 static gboolean
 store_flush_locked(void)
 {
+    store_wait_flush_locked();
     S.kick = FALSE;
     if (!S.pending || !g_hash_table_size(S.pending)) return TRUE;
     GHashTable *ops = S.pending;
     S.pending = pending_table_new();
     gboolean has_db = S.db != NULL;
-    guint64 gen = S.clear_gen;
     g_mutex_lock(&S.db_lock);
     S.flushing = ops;
     g_mutex_unlock(&S.lock);
     gboolean ok = !has_db || store_write_ops(ops);
     g_mutex_unlock(&S.db_lock);
     g_mutex_lock(&S.lock);
-    if (S.flushing == ops) S.flushing = NULL;
-    if (ok || S.clear_gen != gen) {
+    S.flushing = NULL;
+    g_cond_broadcast(&S.cond);
+    if (ok) {
         g_hash_table_destroy(ops);
-        return ok;
+        return TRUE;
     }
     GHashTableIter it;
     gpointer k, v;
@@ -563,15 +569,9 @@ store_flush_locked(void)
 static void
 store_drain_flush_locked(void)
 {
-    for (;;) {
-        if (S.pending && g_hash_table_size(S.pending)) {
-            if (!store_flush_locked()) break;
-            continue;
-        }
-        g_mutex_lock(&S.db_lock);
-        g_mutex_unlock(&S.db_lock);
-        if (!S.pending || !g_hash_table_size(S.pending)) break;
-    }
+    store_wait_flush_locked();
+    while (g_hash_table_size(S.pending) && store_flush_locked())
+        store_wait_flush_locked();
 }
 
 static gpointer
@@ -646,7 +646,6 @@ ns_cookie_store_shutdown(void)
     g_mutex_lock(&S.lock);
     store_tables_ensure();
     store_drain_flush_locked();
-    S.clear_gen++;
     g_hash_table_remove_all(S.partitions);
     g_hash_table_remove_all(S.pending);
     g_mutex_lock(&S.db_lock);
@@ -1207,11 +1206,12 @@ ns_cookie_store_generation(void)
 }
 
 static void
-pending_drop_partition_locked(const char *name)
+ops_drop_partition(GHashTable *ops, const char *name)
 {
+    if (!ops) return;
     GHashTableIter it;
     gpointer v;
-    g_hash_table_iter_init(&it, S.pending);
+    g_hash_table_iter_init(&it, ops);
     while (g_hash_table_iter_next(&it, NULL, &v)) {
         ns_cookie_op *op = v;
         if (!name || strcmp(op->partition, name) == 0)
@@ -1219,16 +1219,22 @@ pending_drop_partition_locked(const char *name)
     }
 }
 
+static void
+queued_drop_partition_locked(const char *name)
+{
+    ops_drop_partition(S.pending, name);
+    ops_drop_partition(S.flushing, name);
+}
+
 void
 ns_cookie_store_clear(void)
 {
     g_mutex_lock(&S.lock);
     store_open_locked();
-    S.clear_gen++;
     g_hash_table_remove_all(S.partitions);
-    pending_drop_partition_locked(NULL);
     S.kick = FALSE;
     g_mutex_lock(&S.db_lock);
+    queued_drop_partition_locked(NULL);
     if (S.db) store_exec("DELETE FROM cookies");
     g_mutex_unlock(&S.db_lock);
     g_atomic_int_inc(&S.generation);
@@ -1242,10 +1248,9 @@ ns_cookie_store_clear_site(const char *partition)
     g_autofree char *name = partition_normalize(partition);
     g_mutex_lock(&S.lock);
     store_open_locked();
-    S.clear_gen++;
     g_hash_table_remove(S.partitions, name);
-    pending_drop_partition_locked(name);
     g_mutex_lock(&S.db_lock);
+    queued_drop_partition_locked(name);
     if (S.db) {
         sqlite3_stmt *st = NULL;
         if (sqlite3_prepare_v2(S.db, "DELETE FROM cookies WHERE partition=?",
@@ -1382,10 +1387,9 @@ ns_cookie_store_take_over(const char *snapshot)
     g_mutex_lock(&S.lock);
     store_open_locked();
     if (S.in_memory && S.db) {
-        S.clear_gen++;
         g_hash_table_remove_all(S.partitions);
-        pending_drop_partition_locked(NULL);
         g_mutex_lock(&S.db_lock);
+        queued_drop_partition_locked(NULL);
         store_exec("DELETE FROM cookies");
         store_insert_rows_locked(jar);
         g_mutex_unlock(&S.db_lock);
