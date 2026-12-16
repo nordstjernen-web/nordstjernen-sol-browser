@@ -349,7 +349,13 @@ AVIF decoding; it drags in a full AV1 decoder for a format that is rare
 on the web, so `-Davif=disabled` drops it. `libjxl-dev` is optional in the
 same way and adds JPEG XL decoding (`src/image_jxl.c`: stills and
 animations, `image/jxl` in `<picture>` and the image `Accept` header);
-`-Djxl=disabled` drops it.
+`-Djxl=disabled` drops it. `systemtap-sdt-dev` (Fedora
+`systemtap-sdt-devel`) is optional and turns the trace probes of
+`src/ns_trace.h` into USDT probes for perf (`-Dusdt`); without it
+they are empty. Profiling, and how to add a probe, is in `docs/Profiling.md`.
+Trace spans added while investigating performance stay in the code and go
+upstream with the change; don't add throwaway timing code instead, and
+don't strip spans before committing.
 
 The FFmpeg libav\* dev packages in the command above (MSYS2
 `mingw-w64-ucrt-x86_64-ffmpeg`, or the LGPL build from

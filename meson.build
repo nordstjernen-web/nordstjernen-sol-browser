@@ -637,6 +637,17 @@ if have_seccomp
   add_project_arguments('-DNS_HAVE_SECCOMP=1', language: 'c')
 endif
 
+have_usdt = false
+if host_machine.system() == 'linux' and not is_mobile and not get_option('usdt').disabled()
+  have_usdt = cc.has_header('sys/sdt.h')
+endif
+if get_option('usdt').enabled() and not have_usdt
+  error('-Dusdt=enabled needs sys/sdt.h on Linux (Debian/Ubuntu systemtap-sdt-dev, Fedora systemtap-sdt-devel)')
+endif
+if have_usdt
+  add_project_arguments('-DNS_HAVE_USDT=1', language: 'c')
+endif
+
 libwuffs = dependency('wuffs', fallback: ['wuffs', 'wuffs_dep'])
 libplmpeg = dependency('plmpeg', fallback: ['plmpeg', 'plmpeg_dep'])
 zlib = dependency('zlib')
@@ -733,6 +744,7 @@ summary({
   'H.264/AAC OS decoders': media_os_backend,
   'AVIF images (libavif)': have_avif,
   'JPEG XL images (libjxl)': have_jxl,
+  'USDT trace probes (sys/sdt.h)': have_usdt,
   'PDF viewer (PDF.js)': have_pdfjs,
   'Spell-checking (Enchant)': have_enchant,
 }, section: 'Features', bool_yn: true)

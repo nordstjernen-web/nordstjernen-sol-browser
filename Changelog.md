@@ -355,6 +355,23 @@ Changelog:
   `min-height` and `max-height` of images, canvases, videos and inline
   SVG. Their padding and border were added on top, so an avatar with a
   border or a padded logo came out larger than in other browsers.
+* Profiling: the engine carries trace spans with named integer fields.
+  `src/ns_trace.h` defines BEGIN/END/MARK macros per category (render, js,
+  net, media) shaped to fit the platform tracers; on
+  Linux with `sys/sdt.h` (`-Dusdt`, auto) they become USDT probes that
+  perf attaches to in every browser process at once, with
+  arguments computed only while a tracer listens, and elsewhere they compile
+  to nothing. The first span replaces the `NS_PROFILE` restyle print in
+  `ns_engine_restyle`, which read the clock on every restyle even when
+  untraced. The Linux page also shows perf's function probes,
+  which record any function's arguments, strings included, with no code
+  change.
+  `docs/Profiling.md` describes an investigation run by a coding agent on
+  a single-user developer machine for every platform, and how to add a
+  span; `docs/Profiling-Linux.md` gives the Linux commands, where a person
+  gives perf its capabilities once, as root, and the agent then records
+  and analyses trace spans on its own, adding CPU samples once the
+  question is why a phase is slow.
 * WebRTC: remote video shows up in Google Meet calls. `getStats()` now
   names the `ssrc`, `mid` and `trackIdentifier` of every RTP stream (Meet
   treated a stream without an `ssrc` as never received), a remote slot
