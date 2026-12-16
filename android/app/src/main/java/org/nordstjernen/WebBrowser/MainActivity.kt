@@ -716,6 +716,11 @@ class MainActivity : AppCompatActivity() {
     /** Hand an audio/video URL the engine cannot play inline to another app. */
     private fun openMedia(url: String, isVideo: Boolean) {
         val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return
+        val scheme = uri.scheme ?: ""
+        if (!(scheme.equals("http", true) || scheme.equals("https", true))) {
+            Toast.makeText(this, R.string.media_no_handler, Toast.LENGTH_SHORT).show()
+            return
+        }
         val view = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, if (isVideo) "video/*" else "audio/*")
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

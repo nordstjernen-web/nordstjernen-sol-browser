@@ -4658,8 +4658,9 @@ ns_browser_media_at(ns_browser *browser, int x, int y, int *out_is_video,
         abs = browser->base_url ? g_strdup(browser->base_url) : NULL;
     }
     if (!abs) return NULL;
-    if (g_str_has_prefix(abs, "file://") &&
-        (!browser->base_url || !g_str_has_prefix(browser->base_url, "file://"))) {
+    if (g_ascii_strncasecmp(abs, "file:", 5) == 0 &&
+        (!browser->base_url ||
+         g_ascii_strncasecmp(browser->base_url, "file:", 5) != 0)) {
         g_free(abs);
         return NULL;
     }
