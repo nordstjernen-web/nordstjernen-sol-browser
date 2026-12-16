@@ -33592,7 +33592,7 @@ ns_worker_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *ar
     host->inline_script = inline_script;
     host->inline_script_len = inline_script_len;
     host->is_module = is_module;
-    host->opaque_origin = owner_opaque;
+    host->opaque_origin = opaque || owner_opaque;
     host->cross_origin_isolated =
         js->cross_origin_isolated && !opaque && !owner_opaque;
     host->origin = opaque || owner_opaque ? g_strdup("null")
@@ -33652,15 +33652,20 @@ static ns_worker_host *
 ns_shared_worker_host(ns_js *js, const char *abs_url, const char *name,
                       const char *base_url, gboolean is_module)
 {
-    g_autofree char *origin = g_str_has_prefix(abs_url, "data:")
+    gboolean is_data = g_str_has_prefix(abs_url, "data:");
+    g_autofree char *origin = is_data
         ? g_strdup("null") : ns_url_origin_from(base_url);
     if (!origin) origin = g_strdup("");
-    g_autofree char *key = g_strdup_printf("%s\n%s\n%s", origin, abs_url, name);
-    if (!js->shared_workers)
-        js->shared_workers = g_hash_table_new_full(g_str_hash, g_str_equal,
-                                                   g_free, NULL);
-    ns_worker_host *host = g_hash_table_lookup(js->shared_workers, key);
-    if (host && !g_atomic_int_get(&host->closing)) return host;
+    g_autofree char *key = NULL;
+    ns_worker_host *host = NULL;
+    if (!is_data) {
+        key = g_strdup_printf("%s\n%s\n%s", origin, abs_url, name);
+        if (!js->shared_workers)
+            js->shared_workers = g_hash_table_new_full(g_str_hash, g_str_equal,
+                                                       g_free, NULL);
+        host = g_hash_table_lookup(js->shared_workers, key);
+        if (host && !g_atomic_int_get(&host->closing)) return host;
+    }
 
     host = g_new0(ns_worker_host, 1);
     g_atomic_int_set(&host->ref_count, 1);
@@ -33668,6 +33673,7 @@ ns_shared_worker_host(ns_js *js, const char *abs_url, const char *name,
     g_mutex_init(&host->lock);
     host->is_shared = TRUE;
     host->is_module = is_module;
+    host->opaque_origin = is_data;
     host->owner = js;
     host->owner_ctx = js->ctx;
     host->owner_obj = JS_NewObjectClass(js->ctx, ns_worker_class_id);
@@ -33681,7 +33687,7 @@ ns_shared_worker_host(ns_js *js, const char *abs_url, const char *name,
     host->origin = g_steal_pointer(&origin);
     host->log_cb = js->log_cb;
     host->log_user_data = js->log_user_data;
-    if (g_str_has_prefix(abs_url, "data:")) {
+    if (is_data) {
         gsize raw_len = 0;
         g_autofree char *raw_script = ns_js_decode_data_url(abs_url, &raw_len);
         host->inline_script = raw_script
@@ -33691,7 +33697,8 @@ ns_shared_worker_host(ns_js *js, const char *abs_url, const char *name,
     }
     if (!js->workers) js->workers = g_ptr_array_new();
     g_ptr_array_add(js->workers, host);
-    g_hash_table_replace(js->shared_workers, g_steal_pointer(&key), host);
+    if (!is_data)
+        g_hash_table_replace(js->shared_workers, g_steal_pointer(&key), host);
     host->thread = ns_worker_thread_start(host, "nd-js-shared-worker");
     return host;
 }
@@ -33762,7 +33769,7 @@ ns_shared_worker_ctor(JSContext *ctx, JSValueConst this_val, int argc,
     if (!g_str_has_prefix(abs_url, "data:")) {
         char *policy_error = NULL;
         ns_worker_host tmp = {0};
-        tmp.base_url = js->current_url;
+        tmp.base_url = (char *)ns_js_realm_url_or_current(js, ctx);
         if (!ns_worker_script_url_allowed(&tmp, abs_url, FALSE, &policy_error))
             fails = TRUE;
         g_free(policy_error);
