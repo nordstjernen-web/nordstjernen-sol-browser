@@ -1122,6 +1122,18 @@ dnr_parse_transform(JSContext *ctx, JSValueConst t, dnr_transform *out)
 }
 
 static gboolean
+dnr_header_name_valid(const char *s)
+{
+    if (!s || !*s) return FALSE;
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+        if (g_ascii_isalnum(*p)) continue;
+        if (strchr("!#$%&'*+-.^_`|~", (char)*p)) continue;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static gboolean
 dnr_parse_headers(ns_dnr_ruleset *rs, JSContext *ctx, JSValueConst action,
                   const char *key, GPtrArray **out)
 {
@@ -1142,7 +1154,7 @@ dnr_parse_headers(ns_dnr_ruleset *rs, JSContext *ctx, JSValueConst action,
             g_autofree char *value = JS_IsObject(item)
                 ? dnr_js_string(ctx, item, "value") : NULL;
             JS_FreeValue(ctx, item);
-            if (!name || !*name || !op) { ok = FALSE; break; }
+            if (!dnr_header_name_valid(name) || !op) { ok = FALSE; break; }
             ns_dnr_header_op *h = g_new0(ns_dnr_header_op, 1);
             g_autofree char *low = g_ascii_strdown(name, -1);
             h->name = dnr_intern(rs, low);
