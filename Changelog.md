@@ -8,6 +8,26 @@ Changelog:
   the main thread without atomic operations, so an update could be
   lost and the view freed while it was still on screen. The count is
   now atomic.
+* Security: a renderer that reports ending on another site than the one
+  it was asked to load is no longer trusted with that site for long. The
+  next navigation starts a fresh renderer, and until then a stored
+  "allow" for the camera is asked again instead of applied, since the
+  shell cannot check the redirect the renderer claims to have followed.
+  Capabilities that every site has by default, such as downloads and
+  pop-ups, are not asked again.
+* Security: an image with `crossorigin="anonymous"` is now requested
+  without cookies when it is cross-origin, and one fetched with cookies is
+  never treated as an anonymous response. A credentialed image answered
+  with `Access-Control-Allow-Origin: *` used to leave a canvas origin-clean,
+  so its pixels could be read back.
+* Security: `EventSource` parses a response body only once the stream has
+  opened, so the body of a 3xx response that is not followed no longer
+  reaches the page as message events without a CORS check.
+* Security: a `fetch()` or `XMLHttpRequest` in the default `same-origin`
+  credentials mode no longer sends cookies after a redirect takes it to
+  another origin. The redirected request used to carry the jar's cookies
+  while the CORS check still treated it as uncredentialed, so a response
+  with `Access-Control-Allow-Origin: *` was readable.
 * Security: turning a plug-in back on from Settings now asks for
   confirmation in the browser window, as installing and removing one
   already did. Before, the settings renderer could switch a turned-off

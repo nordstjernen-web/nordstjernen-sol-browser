@@ -11010,14 +11010,25 @@ ns_fetch_omits_credentials(JSContext *ctx, int argc, JSValueConst *argv,
     return !ns_origin_matches(opaque, top, send_url);
 }
 
+static gboolean
+ns_fetch_credentials_same_origin(JSContext *ctx, int argc, JSValueConst *argv)
+{
+    g_autofree char *mode = ns_fetch_credentials_mode(ctx, argc, argv);
+    return !mode || (strcmp(mode, "include") != 0 && strcmp(mode, "omit") != 0);
+}
+
 static char **
-ns_strv_with_cors_marker(char **headers, gboolean omit_credentials)
+ns_strv_with_cors_marker(char **headers, gboolean omit_credentials,
+                         gboolean same_origin_credentials)
 {
     guint n = headers ? g_strv_length(headers) : 0;
     char **out = g_new0(char *, n + 3);
     for (guint i = 0; i < n; i++) out[i] = g_strdup(headers[i]);
     out[n] = g_strdup("X-ND-CORS: 1");
-    if (omit_credentials) out[n + 1] = g_strdup("X-ND-Credentials: omit");
+    if (omit_credentials)
+        out[n + 1] = g_strdup("X-ND-Credentials: omit");
+    else if (same_origin_credentials)
+        out[n + 1] = g_strdup("X-ND-Credentials: same-origin");
     return out;
 }
 
@@ -12188,8 +12199,9 @@ ns_js_fetch(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
             memcpy(st->fb_body, body, body_len);
             st->fb_body_len = body_len;
         }
-        st->fb_headers = ns_strv_with_cors_marker((char **)extras->pdata,
-                                                  omit_credentials);
+        st->fb_headers = ns_strv_with_cors_marker(
+            (char **)extras->pdata, omit_credentials,
+            ns_fetch_credentials_same_origin(ctx, argc, argv));
         g_auto(GStrv) page_headers =
             ns_strv_without_markers((char **)extras->pdata);
         ns_sw_post_fetch_request(sw, st->id, send_url, use_method,
@@ -12207,6 +12219,8 @@ ns_js_fetch(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
         g_ptr_array_add(extras, g_strdup("X-ND-Opaque-Origin: 1"));
     if (omit_credentials)
         g_ptr_array_add(extras, g_strdup("X-ND-Credentials: omit"));
+    else if (ns_fetch_credentials_same_origin(ctx, argc, argv))
+        g_ptr_array_add(extras, g_strdup("X-ND-Credentials: same-origin"));
     g_ptr_array_add(extras, NULL);
     gboolean stream_body = !st->no_cors && st->js &&
         !(!body && !st->cancellable &&
@@ -24839,9 +24853,12 @@ ns_xhr_send(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
     g_ptr_array_add(hdr_terminated, (gpointer)"X-ND-CORS: 1");
     if (st->opaque_origin)
         g_ptr_array_add(hdr_terminated, (gpointer)"X-ND-Opaque-Origin: 1");
-    if (!ns_xhr_with_credentials(ctx, this_val) &&
-        !ns_origin_matches(st->opaque_origin, st->origin_url, st->url))
-        g_ptr_array_add(hdr_terminated, (gpointer)"X-ND-Credentials: omit");
+    if (!ns_xhr_with_credentials(ctx, this_val))
+        g_ptr_array_add(hdr_terminated,
+                        ns_origin_matches(st->opaque_origin, st->origin_url,
+                                          st->url)
+                            ? (gpointer)"X-ND-Credentials: same-origin"
+                            : (gpointer)"X-ND-Credentials: omit");
     g_autofree char *top_level_marker = ns_js_top_level_marker(st->js);
     if (top_level_marker) g_ptr_array_add(hdr_terminated, top_level_marker);
     g_ptr_array_add(hdr_terminated, NULL);
@@ -55307,6 +55324,8 @@ ns_js_start_image_load(ns_js *js, ns_node *el, const char *src)
                                         base ? base : abs_url, owner_doc,
                                         ns_net_fetch_priority_hint(
                                             ns_element_get_attr(el, "fetchpriority")),
+                                        ns_net_crossorigin_is_anonymous(
+                                            ns_element_get_attr(el, "crossorigin")),
                                         ns_js_on_image_ready, r);
     if (r->img && (r->img->loaded || r->img->failed) && !r->ready_idle)
         r->ready_idle = ns_js_attach_timeout(js, 0, ns_js_image_ready_idle, r);

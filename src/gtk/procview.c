@@ -241,6 +241,8 @@ struct NsProcView {
     gboolean    proc_capture;
     char       *proc_site;
     gint        proc_is_settings;
+    gint        proc_site_reported;
+    guint       reported_confirmed;
     GArray     *proc_downloads;
     ns_rproc_http *parked;
     char       *parked_site;
@@ -733,6 +735,7 @@ pv_swap_proc(NsProcView *v, ns_rproc_http *newp)
     v->proc = newp;
     g_mutex_unlock(&v->proc_lock);
     pv_set_proc_site(v, NULL);
+    g_atomic_int_set(&v->proc_site_reported, FALSE);
     if (v->proc_downloads)
         g_array_set_size(v->proc_downloads, 0);
     return old;
@@ -1491,6 +1494,28 @@ pv_set_proc_site(NsProcView *v, char *site)
                      !was_non_settings && pv_url_is_settings(site));
 }
 
+static gboolean
+pv_site_is_reported(NsProcView *v)
+{
+    return g_atomic_int_get(&v->proc_site_reported) && pv_site_isolation();
+}
+
+static void
+pv_note_reported_site(NsProcView *v, const char *requested,
+                      const char *reported)
+{
+    g_autofree char *asked = ns_url_process_site(requested);
+    g_autofree char *got = ns_url_process_site(reported);
+    if (g_strcmp0(asked, got) != 0)
+        g_atomic_int_set(&v->proc_site_reported, TRUE);
+}
+
+static gboolean
+pv_reported_site_expires(NsProcView *v)
+{
+    return pv_site_is_reported(v) && !pv_downloads_running(v);
+}
+
 static char *
 pv_opaque_site(const char *url)
 {
@@ -1666,7 +1691,9 @@ worker_main(gpointer data)
         gboolean handed_over = FALSE;
         if (req->type == REQ_LOAD) {
             char *site = ns_url_process_site(req->url);
-            if (v->proc && !v->closed && v->proc_capture != req->capture) {
+            if (v->proc && !v->closed &&
+                (v->proc_capture != req->capture ||
+                 pv_reported_site_expires(v))) {
                 carry = pv_retire_renderer(v);
                 handed_over = TRUE;
             } else if (pv_needs_site_switch(v, site)) {
@@ -1726,6 +1753,7 @@ worker_main(gpointer data)
                     pv_reported_url_plausible(req->url, pg.url) ? pg.url
                                                                 : req->url);
                 pv_lock_site(v, res->url);
+                pv_note_reported_site(v, req->url, res->url);
                 res->nav = pg.nav ? g_strdup(pg.nav) : NULL;
                 res->security = pg.security;
                 res->remote_ip = pg.remote_ip ? g_strdup(pg.remote_ip) : NULL;
@@ -3980,6 +4008,42 @@ pv_capture_upgrade(NsProcView *v, ns_perm_kind kind, ns_perm_state state,
 #endif
 }
 
+static gboolean
+pv_cap_allowed_by_default(ns_capability kind)
+{
+    const ns_capability_info *info = ns_capability_info_get(kind);
+    return info && info->default_state == NS_CAP_ALLOW;
+}
+
+static gboolean
+pv_grant_trusted(NsProcView *v, ns_capability kind)
+{
+    if (pv_cap_allowed_by_default(kind))
+        return TRUE;
+    return !pv_site_is_reported(v) ||
+           (v->reported_confirmed & (1u << kind)) != 0;
+}
+
+static char *
+pv_page_permission_lines(NsProcView *v, const char *origin)
+{
+    if (!pv_site_is_reported(v))
+        return ns_perm_serialize_origin(origin);
+    GString *out = g_string_new(NULL);
+    for (int k = 0; origin && *origin && k < NS_PERM_N_KINDS; k++) {
+        const ns_capability_info *info = ns_capability_info_get(k);
+        ns_perm_state fallback = info ? info->default_state : NS_PERM_ASK;
+        ns_perm_state st = ns_perm_get(origin, (ns_perm_kind)k);
+        if (st == fallback ||
+            (st == NS_PERM_ALLOW && !pv_grant_trusted(v, k)))
+            continue;
+        char *line = ns_perm_entry_line(origin, (ns_perm_kind)k, st);
+        g_string_append(out, line);
+        g_free(line);
+    }
+    return g_string_free(out, FALSE);
+}
+
 static void
 pv_push_page_permissions(NsProcView *v)
 {
@@ -3987,7 +4051,7 @@ pv_push_page_permissions(NsProcView *v)
     char *origin = ns_proc_url_origin(v->current_url);
     Req *req = g_new0(Req, 1);
     req->type = REQ_PERMISSION;
-    req->query = ns_perm_serialize_origin(origin);
+    req->query = pv_page_permission_lines(v, origin);
     req->mods = 1;
     push_req(v, req);
     g_free(origin);
@@ -4012,10 +4076,11 @@ pv_on_permission_changed(const char *origin, ns_perm_kind kind,
     if (v->closed || !pv_current_origin_is(v, origin)) return;
     gboolean asked_here = v->perm_pending && v->perm_kind == kind &&
                           g_strcmp0(v->perm_origin, origin) == 0;
-    if (!asked_here || !pv_capture_upgrade(v, kind, state, origin))
+    gboolean withheld = state == NS_PERM_ALLOW && !pv_grant_trusted(v, kind);
+    if (!withheld &&
+        (!asked_here || !pv_capture_upgrade(v, kind, state, origin)))
         pv_send_permission(v, origin, kind, state);
-    if (v->perm_pending && v->perm_kind == kind &&
-        g_strcmp0(v->perm_origin, origin) == 0 && state != NS_PERM_ASK) {
+    if (!withheld && asked_here && state != NS_PERM_ASK) {
         v->perm_pending = FALSE;
         g_clear_pointer(&v->perm_origin, g_free);
         if (v->perm_revealer)
@@ -4047,8 +4112,12 @@ pv_perm_resolve(NsProcView *v, gboolean allow)
         v->download_declined = !allow;
     }
     if (allow) {
+        gboolean stored = ns_perm_get(origin, kind) == NS_PERM_ALLOW;
+        v->reported_confirmed |= 1u << kind;
         ns_perm_set(origin, kind, NS_PERM_ALLOW);
-        pv_capture_upgrade(v, kind, NS_PERM_ALLOW, origin);
+        if (!pv_capture_upgrade(v, kind, NS_PERM_ALLOW, origin) && stored &&
+            !pv_cap_allowed_by_default(kind))
+            pv_send_permission(v, origin, kind, NS_PERM_ALLOW);
     } else {
         pv_send_permission(v, origin, kind, NS_PERM_DENY);
     }
@@ -4130,7 +4199,11 @@ pv_capability_requested(NsProcView *v, ns_perm_kind kind, const char *origin)
     ns_perm_state st = ns_perm_get(origin, kind);
     if (st == NS_PERM_ASK)
         pv_perm_bar_show(v, kind, origin);
-    else if (!pv_capture_upgrade(v, kind, st, origin))
+    else if (pv_capture_upgrade(v, kind, st, origin))
+        return;
+    else if (st == NS_PERM_ALLOW && !pv_grant_trusted(v, kind))
+        pv_perm_bar_show(v, kind, origin);
+    else
         pv_send_permission(v, origin, kind, st);
 }
 
@@ -4384,6 +4457,7 @@ on_result(gpointer data)
             pv_set_entry_url(v, v->current_url);
         pv_set_entry_title(v, v->current_title);
         pv_apply_restore_scroll(v);
+        v->reported_confirmed = 0;
         pv_push_page_permissions(v);
         for (int k = 0; k < NS_CAP_COUNT; k++) {
             char *origin = v->capability_deferred[k];

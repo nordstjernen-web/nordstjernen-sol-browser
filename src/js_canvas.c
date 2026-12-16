@@ -2606,6 +2606,7 @@ ns_ctx_drawimage_source(JSContext *ctx, JSValueConst src, int *out_w, int *out_h
                     source_url = im->final_url ? im->final_url : im->url;
                     cors_allow_origin = im->cors_allow_origin;
                     cors_allow_credentials = im->cors_allow_credentials;
+                    if (!im->anonymous_fetch) credentials_sent = TRUE;
                 }
             } else if (ns_node_is_tag(n, NS_TAG_VIDEO) && b->media->video) {
                 const ns_video *v = (const ns_video *)b->media->video;
@@ -2633,6 +2634,7 @@ ns_ctx_drawimage_source(JSContext *ctx, JSValueConst src, int *out_w, int *out_h
             source_url = im->final_url ? im->final_url : im->url;
             cors_allow_origin = im->cors_allow_origin;
             cors_allow_credentials = im->cors_allow_credentials;
+            if (!im->anonymous_fetch) credentials_sent = TRUE;
             if (!im->anim_frames) im_cache = (ns_image *)im;
         }
     }

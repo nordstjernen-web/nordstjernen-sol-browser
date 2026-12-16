@@ -6279,6 +6279,20 @@ ns_fetch_has_user_activation(GPtrArray *extra_headers)
 }
 
 static gboolean
+ns_fetch_credentials_same_origin(GPtrArray *extra_headers)
+{
+    for (guint i = 0; extra_headers && i < extra_headers->len; i++) {
+        const char *h = g_ptr_array_index(extra_headers, i);
+        if (h && g_ascii_strncasecmp(h, "X-ND-Credentials:", 17) == 0) {
+            const char *v = h + 17;
+            while (*v == ' ' || *v == '\t') v++;
+            if (g_ascii_strncasecmp(v, "same-origin", 11) == 0) return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static gboolean
 ns_fetch_omits_credentials(GPtrArray *extra_headers)
 {
     for (guint i = 0; extra_headers && i < extra_headers->len; i++) {
@@ -6710,6 +6724,32 @@ ns_net_headers_with_fetch_priority(const char *const *headers, const char *hint)
     g_ptr_array_add(out, g_strdup_printf("X-ND-Fetch-Priority: %s", hint));
     g_ptr_array_add(out, NULL);
     return (char **)g_ptr_array_free(out, FALSE);
+}
+
+char **
+ns_net_image_request_headers(const char *url, const char *doc_url,
+                             const char *priority_hint, gboolean anonymous)
+{
+    const char *const *headers = ns_net_accept_headers_for(NS_FETCH_DEST_IMAGE);
+    GPtrArray *out = g_ptr_array_new();
+    for (int i = 0; headers && headers[i]; i++)
+        g_ptr_array_add(out, g_strdup(headers[i]));
+    if (priority_hint)
+        g_ptr_array_add(out, g_strdup_printf("X-ND-Fetch-Priority: %s",
+                                             priority_hint));
+    if (anonymous)
+        g_ptr_array_add(out, g_strdup(ns_url_same_origin(url, doc_url)
+                                          ? "X-ND-Credentials: same-origin"
+                                          : "X-ND-Credentials: omit"));
+    g_ptr_array_add(out, NULL);
+    return (char **)g_ptr_array_free(out, FALSE);
+}
+
+gboolean
+ns_net_crossorigin_is_anonymous(const char *crossorigin)
+{
+    return crossorigin &&
+           g_ascii_strcasecmp(crossorigin, "use-credentials") != 0;
 }
 
 static void
@@ -8422,6 +8462,10 @@ ns_fetch_sync_checked(const char *url, const char *top_url, const char *method,
             char *to_origin = ns_url_origin_from(next);
             if (g_strcmp0(from_origin, to_origin) != 0) {
                 ns_headers_strip_sensitive(hop_headers);
+                if (ns_fetch_credentials_same_origin(hop_headers) &&
+                    !ns_fetch_omits_credentials(hop_headers))
+                    g_ptr_array_add(hop_headers,
+                                    (gpointer)"X-ND-Credentials: omit");
                 g_autofree char *request_origin =
                     cur_top ? ns_url_origin_from(cur_top) : NULL;
                 gboolean redirected_by_request_origin =
