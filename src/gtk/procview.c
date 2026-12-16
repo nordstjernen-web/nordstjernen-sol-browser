@@ -4087,10 +4087,13 @@ pv_perm_resolve(NsProcView *v, gboolean allow)
     g_free(origin);
 }
 
-gboolean
-ns_proc_view_grant_trusted(NsProcView *v, ns_capability kind)
+static gboolean
+pv_grant_trusted(NsProcView *v, ns_capability kind)
 {
-    return !v || !pv_site_is_reported(v) ||
+    const ns_capability_info *info = ns_capability_info_get(kind);
+    if (info && info->default_state == NS_CAP_ALLOW)
+        return TRUE;
+    return !pv_site_is_reported(v) ||
            (v->reported_confirmed & (1u << kind)) != 0;
 }
 
@@ -4170,7 +4173,7 @@ pv_capability_requested(NsProcView *v, ns_perm_kind kind, const char *origin)
         pv_perm_bar_show(v, kind, origin);
     else if (pv_capture_upgrade(v, kind, st, origin))
         return;
-    else if (st == NS_PERM_ALLOW && !ns_proc_view_grant_trusted(v, kind))
+    else if (st == NS_PERM_ALLOW && !pv_grant_trusted(v, kind))
         pv_perm_bar_show(v, kind, origin);
     else
         pv_send_permission(v, origin, kind, st);

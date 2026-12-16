@@ -341,7 +341,8 @@ Both bind loopback only.
   site; the shell moves its lock to the site it ended on. The shell cannot
   check that redirect, so it treats the renderer as unverified: the next
   navigation starts a fresh renderer (unless a download is running in it),
-  and a stored "allow" for a capability is asked again meanwhile. The
+  and a stored "allow" for a capability that is not granted by default
+  (the camera) is asked again meanwhile. The
   address bar and passkey requests still use the reported address. A form POST over
   16 MB to another site likewise loads in the renderer that sent it.
 - The shell has no seccomp filter (see "Linux sandbox" above).

@@ -2100,9 +2100,6 @@ on_view_notify(NsProcView *v, NsProcEvent evt, const char *text,
             ns_perm_state allowed = origin && *origin
                 ? ns_perm_get(origin, NS_CAP_DOWNLOADS) : NS_PERM_ALLOW;
             if (allowed == NS_PERM_DENY) break;
-            if (allowed == NS_PERM_ALLOW &&
-                !ns_proc_view_grant_trusted(v, NS_CAP_DOWNLOADS))
-                allowed = NS_PERM_ASK;
             NsProcDownloadGate gate = allowed == NS_PERM_ASK
                 ? NS_PROC_DOWNLOAD_ASK : ns_proc_view_download_gate(v);
             if (gate == NS_PROC_DOWNLOAD_DROP ||
@@ -2454,9 +2451,6 @@ pw_popup_open(ProcWindow *pw, NsProcView *v, const RjValue *op)
     ns_perm_state allowed = page_origin && *page_origin
         ? ns_perm_get(page_origin, NS_CAP_POPUPS) : NS_PERM_ALLOW;
     if (allowed == NS_PERM_DENY) return;
-    if (allowed == NS_PERM_ALLOW &&
-        !ns_proc_view_grant_trusted(v, NS_CAP_POPUPS))
-        allowed = NS_PERM_ASK;
     if (allowed == NS_PERM_ASK) {
         GString *held = g_string_new("[");
         rj_write(held, op);
