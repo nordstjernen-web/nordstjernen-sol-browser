@@ -3,6 +3,10 @@ Changelog:
 
 1.0.58-dev:
 ======
+* `document.getAnimations()` now returns the running CSS and Web
+  Animations again. It had been replaced by an empty stub, so scripts and
+  tests that wait for all animations on the page to start or finish saw
+  none and stalled.
 * Fixed a crash that could hit a tab after hours of use. The page
   view's reference count was changed from its worker thread and from
   the main thread without atomic operations, so an update could be
