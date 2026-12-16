@@ -4008,6 +4008,42 @@ pv_capture_upgrade(NsProcView *v, ns_perm_kind kind, ns_perm_state state,
 #endif
 }
 
+static gboolean
+pv_cap_allowed_by_default(ns_capability kind)
+{
+    const ns_capability_info *info = ns_capability_info_get(kind);
+    return info && info->default_state == NS_CAP_ALLOW;
+}
+
+static gboolean
+pv_grant_trusted(NsProcView *v, ns_capability kind)
+{
+    if (pv_cap_allowed_by_default(kind))
+        return TRUE;
+    return !pv_site_is_reported(v) ||
+           (v->reported_confirmed & (1u << kind)) != 0;
+}
+
+static char *
+pv_page_permission_lines(NsProcView *v, const char *origin)
+{
+    if (!pv_site_is_reported(v))
+        return ns_perm_serialize_origin(origin);
+    GString *out = g_string_new(NULL);
+    for (int k = 0; origin && *origin && k < NS_PERM_N_KINDS; k++) {
+        const ns_capability_info *info = ns_capability_info_get(k);
+        ns_perm_state fallback = info ? info->default_state : NS_PERM_ASK;
+        ns_perm_state st = ns_perm_get(origin, (ns_perm_kind)k);
+        if (st == fallback ||
+            (st == NS_PERM_ALLOW && !pv_grant_trusted(v, k)))
+            continue;
+        char *line = ns_perm_entry_line(origin, (ns_perm_kind)k, st);
+        g_string_append(out, line);
+        g_free(line);
+    }
+    return g_string_free(out, FALSE);
+}
+
 static void
 pv_push_page_permissions(NsProcView *v)
 {
@@ -4015,7 +4051,7 @@ pv_push_page_permissions(NsProcView *v)
     char *origin = ns_proc_url_origin(v->current_url);
     Req *req = g_new0(Req, 1);
     req->type = REQ_PERMISSION;
-    req->query = ns_perm_serialize_origin(origin);
+    req->query = pv_page_permission_lines(v, origin);
     req->mods = 1;
     push_req(v, req);
     g_free(origin);
@@ -4078,23 +4114,14 @@ pv_perm_resolve(NsProcView *v, gboolean allow)
         gboolean stored = ns_perm_get(origin, kind) == NS_PERM_ALLOW;
         v->reported_confirmed |= 1u << kind;
         ns_perm_set(origin, kind, NS_PERM_ALLOW);
-        if (!pv_capture_upgrade(v, kind, NS_PERM_ALLOW, origin) && stored)
+        if (!pv_capture_upgrade(v, kind, NS_PERM_ALLOW, origin) && stored &&
+            !pv_cap_allowed_by_default(kind))
             pv_send_permission(v, origin, kind, NS_PERM_ALLOW);
     } else {
         pv_send_permission(v, origin, kind, NS_PERM_DENY);
     }
     pv_release_held(v, kind, allow);
     g_free(origin);
-}
-
-static gboolean
-pv_grant_trusted(NsProcView *v, ns_capability kind)
-{
-    const ns_capability_info *info = ns_capability_info_get(kind);
-    if (info && info->default_state == NS_CAP_ALLOW)
-        return TRUE;
-    return !pv_site_is_reported(v) ||
-           (v->reported_confirmed & (1u << kind)) != 0;
 }
 
 NsProcDownloadGate
