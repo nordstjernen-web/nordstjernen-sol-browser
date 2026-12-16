@@ -4076,10 +4076,11 @@ pv_on_permission_changed(const char *origin, ns_perm_kind kind,
     if (v->closed || !pv_current_origin_is(v, origin)) return;
     gboolean asked_here = v->perm_pending && v->perm_kind == kind &&
                           g_strcmp0(v->perm_origin, origin) == 0;
-    if (!asked_here || !pv_capture_upgrade(v, kind, state, origin))
+    gboolean withheld = state == NS_PERM_ALLOW && !pv_grant_trusted(v, kind);
+    if (!withheld &&
+        (!asked_here || !pv_capture_upgrade(v, kind, state, origin)))
         pv_send_permission(v, origin, kind, state);
-    if (v->perm_pending && v->perm_kind == kind &&
-        g_strcmp0(v->perm_origin, origin) == 0 && state != NS_PERM_ASK) {
+    if (!withheld && asked_here && state != NS_PERM_ASK) {
         v->perm_pending = FALSE;
         g_clear_pointer(&v->perm_origin, g_free);
         if (v->perm_revealer)
