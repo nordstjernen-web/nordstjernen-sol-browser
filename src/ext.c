@@ -868,6 +868,23 @@ ns_ext_parse_pages(ns_ext *e, JSContext *ctx, JSValueConst manifest)
         e->options_page = ns_ext_js_string(ctx, manifest, "options_page");
 }
 
+typedef struct {
+    GPtrArray *resources;
+    GPtrArray *matches;
+} ns_ext_war;
+
+static void
+ns_ext_war_free(gpointer p)
+{
+    ns_ext_war *w = p;
+    if (!w) return;
+    if (w->resources) g_ptr_array_free(w->resources, TRUE);
+    if (w->matches) g_ptr_array_free(w->matches, TRUE);
+    g_free(w);
+}
+
+static gboolean ns_ext_patterns_match(const GPtrArray *patterns, const char *url);
+
 static void
 ns_ext_parse_web_accessible(ns_ext *e, JSContext *ctx, JSValueConst manifest)
 {
@@ -881,12 +898,24 @@ ns_ext_parse_web_accessible(ns_ext *e, JSContext *ctx, JSValueConst manifest)
             JSValue item = JS_GetPropertyUint32(ctx, arr, i);
             if (JS_IsString(item)) {
                 const char *s = JS_ToCString(ctx, item);
-                if (s) g_ptr_array_add(e->web_accessible, g_strdup(s));
+                if (s) {
+                    ns_ext_war *w = g_new0(ns_ext_war, 1);
+                    w->resources = g_ptr_array_new_with_free_func(g_free);
+                    g_ptr_array_add(w->resources, g_strdup(s));
+                    g_ptr_array_add(e->web_accessible, w);
+                }
                 JS_FreeCString(ctx, s);
             } else if (JS_IsObject(item)) {
+                ns_ext_war *w = g_new0(ns_ext_war, 1);
+                w->resources = g_ptr_array_new_with_free_func(g_free);
+                w->matches = g_ptr_array_new_with_free_func(g_free);
                 JSValue res = JS_GetPropertyStr(ctx, item, "resources");
-                ns_ext_collect_strings(ctx, res, e->web_accessible);
+                ns_ext_collect_strings(ctx, res, w->resources);
                 JS_FreeValue(ctx, res);
+                JSValue matches = JS_GetPropertyStr(ctx, item, "matches");
+                ns_ext_collect_strings(ctx, matches, w->matches);
+                JS_FreeValue(ctx, matches);
+                g_ptr_array_add(e->web_accessible, w);
             }
             JS_FreeValue(ctx, item);
         }
@@ -895,12 +924,19 @@ ns_ext_parse_web_accessible(ns_ext *e, JSContext *ctx, JSValueConst manifest)
 }
 
 static gboolean
-ns_ext_web_accessible(const ns_ext *e, const char *path)
+ns_ext_web_accessible(const ns_ext *e, const char *path, const char *initiator)
 {
     for (guint i = 0; i < e->web_accessible->len; i++) {
-        const char *pattern = g_ptr_array_index(e->web_accessible, i);
-        while (*pattern == '/') pattern++;
-        if (ns_ext_wildcard(pattern, path)) return TRUE;
+        const ns_ext_war *w = g_ptr_array_index(e->web_accessible, i);
+        if (w->matches &&
+            (!initiator || !*initiator ||
+             !ns_ext_patterns_match(w->matches, initiator)))
+            continue;
+        for (guint j = 0; j < w->resources->len; j++) {
+            const char *pattern = g_ptr_array_index(w->resources, j);
+            while (*pattern == '/') pattern++;
+            if (ns_ext_wildcard(pattern, path)) return TRUE;
+        }
     }
     return FALSE;
 }
@@ -1026,7 +1062,7 @@ ns_ext_load_one(const char *path, JSContext *ctx)
     e->host = g_strconcat(id_hash, NS_EXT_HOST_SUFFIX, NULL);
     e->origin = g_strconcat("https://", e->host, NULL);
     e->content_scripts = g_ptr_array_new_with_free_func(ns_ext_cs_free);
-    e->web_accessible = g_ptr_array_new_with_free_func(g_free);
+    e->web_accessible = g_ptr_array_new_with_free_func(ns_ext_war_free);
     e->background_scripts = g_ptr_array_new_with_free_func(g_free);
     e->static_rulesets =
         g_ptr_array_new_with_free_func(ns_ext_static_ruleset_free);
@@ -1357,7 +1393,7 @@ ns_ext_serve(const ns_ext *e, const char *path, const char *initiator,
         (!initiator || !*initiator ||
          g_str_has_prefix(initiator, "about:settings") ||
          g_str_has_prefix(initiator, "about:nordstjernen"));
-    GBytes *body = (own || typed || ns_ext_web_accessible(e, path))
+    GBytes *body = (own || typed || ns_ext_web_accessible(e, path, initiator))
         ? ns_ext_read(e, path) : NULL;
     if (!body) {
         out->outcome = NS_EXT_BLOCK;
