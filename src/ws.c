@@ -50,6 +50,7 @@ struct ns_ws {
     volatile gint     exit_requested;
     volatile gint     detached;
     volatile gint     pending;
+    gsize             flushed_bytes;
 
     GThread          *thread;
 
@@ -211,9 +212,33 @@ ns_ws_invoke_error(ns_ws *ws, gpointer payload)
 }
 
 static void
+ns_ws_invoke_flushed(ns_ws *ws, gpointer payload)
+{
+    (void)payload;
+    g_mutex_lock(&ws->lock);
+    gsize bytes = ws->flushed_bytes;
+    ws->flushed_bytes = 0;
+    g_mutex_unlock(&ws->lock);
+    if (bytes && ws->cbs.on_flushed)
+        ws->cbs.on_flushed(bytes, ws->user_data);
+}
+
+static void
+ns_ws_dispatch_flushed(ns_ws *ws, gsize bytes)
+{
+    g_mutex_lock(&ws->lock);
+    gboolean first = ws->flushed_bytes == 0;
+    ws->flushed_bytes += bytes;
+    g_mutex_unlock(&ws->lock);
+    if (first && bytes)
+        ns_ws_post(ws, ns_ws_invoke_flushed, NULL, NULL, FALSE);
+}
+
+static void
 ns_ws_dispatch_open(ns_ws *ws)
 {
-    g_atomic_int_set(&ws->state, NS_WS_STATE_OPEN);
+    g_atomic_int_compare_and_exchange(&ws->state, NS_WS_STATE_CONNECTING,
+                                      NS_WS_STATE_OPEN);
     ns_ws_post(ws, ns_ws_invoke_open, NULL, NULL, FALSE);
 }
 
@@ -318,9 +343,11 @@ ns_ws_drain_outgoing(ns_ws *ws, CURL *curl, gboolean *want_close,
         switch (m->kind) {
         case NS_WS_OUT_TEXT:
             ns_ws_send_curl(ws, curl, m->data, m->len, CURLWS_TEXT);
+            ns_ws_dispatch_flushed(ws, m->len);
             break;
         case NS_WS_OUT_BINARY:
             ns_ws_send_curl(ws, curl, m->data, m->len, CURLWS_BINARY);
+            ns_ws_dispatch_flushed(ws, m->len);
             break;
         case NS_WS_OUT_CLOSE:
             *want_close = TRUE;
@@ -537,7 +564,7 @@ ns_ws_worker_curl(gpointer data)
             : rc != CURLE_OK
             ? (errbuf[0] ? errbuf : curl_easy_strerror(rc))
             : "aborted";
-        if (rc != CURLE_OK) ns_ws_dispatch_error(ws, msg);
+        ns_ws_dispatch_error(ws, msg);
         ns_ws_dispatch_close(ws, 1006, msg, FALSE);
         if (headers) curl_slist_free_all(headers);
         curl_easy_cleanup(curl);
@@ -583,6 +610,7 @@ ns_ws_worker_curl(gpointer data)
         if (want_close) {
             g_atomic_int_set(&ws->state, NS_WS_STATE_CLOSING);
             ns_ws_send_close_frame(curl, close_code, close_reason);
+            if (close_code <= 0) close_code = 1005;
             clean_close = TRUE;
             break;
         }
@@ -637,6 +665,8 @@ ns_ws_worker_curl(gpointer data)
         }
     }
 
+    if (g_atomic_int_get(&ws->exit_requested) && !want_close && !clean_close)
+        ns_ws_dispatch_error(ws, "aborted");
     ns_ws_dispatch_close(ws, close_code,
                          close_reason ? close_reason
                                       : (peer_reason ? peer_reason : ""),
@@ -739,14 +769,17 @@ ns_ws_send_binary(ns_ws *ws, const guint8 *data, gsize len)
 }
 
 void
-ns_ws_close(ns_ws *ws, int code, const char *reason)
+ns_ws_close(ns_ws *ws, int code, const char *reason, gsize reason_len)
 {
     if (!ws) return;
     int s = g_atomic_int_get(&ws->state);
     if (s == NS_WS_STATE_CLOSING || s == NS_WS_STATE_CLOSED) return;
-    if (code <= 0) code = 1000;
-    gsize rlen = reason ? strlen(reason) : 0;
-    ns_ws_enqueue(ws, NS_WS_OUT_CLOSE, (const guint8 *)reason, rlen, code);
+    if (s == NS_WS_STATE_CONNECTING) {
+        g_atomic_int_set(&ws->state, NS_WS_STATE_CLOSING);
+        g_atomic_int_set(&ws->exit_requested, 1);
+        return;
+    }
+    ns_ws_enqueue(ws, NS_WS_OUT_CLOSE, (const guint8 *)reason, reason ? reason_len : 0, code);
     g_atomic_int_set(&ws->state, NS_WS_STATE_CLOSING);
 }
 

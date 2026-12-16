@@ -504,6 +504,7 @@ typedef enum ns_ho_kind {
     NS_HO_MESSAGE_PORT,
     NS_HO_TEXT_ENCODER,
     NS_HO_TEXT_DECODER,
+    NS_HO_WEBSOCKET,
     NS_HO_XHR,
     NS_HO_XHR_UPLOAD,
     NS_HO_KIND_COUNT
@@ -12291,6 +12292,7 @@ static const char *const ns_ho_iface_names[NS_HO_KIND_COUNT] = {
     [NS_HO_MESSAGE_PORT] = "MessagePort",
     [NS_HO_TEXT_ENCODER] = "TextEncoder",
     [NS_HO_TEXT_DECODER] = "TextDecoder",
+    [NS_HO_WEBSOCKET] = "WebSocket",
     [NS_HO_XHR] = "XMLHttpRequest",
     [NS_HO_XHR_UPLOAD] = "XMLHttpRequestUpload",
 };
@@ -12491,6 +12493,15 @@ static const ns_ho_attr ns_ho_attrs[] = {
     { "TextDecoder", NS_HO_BIT(NS_HO_TEXT_DECODER), "encoding", NS_HA_STRING, FALSE },
     { "TextDecoder", NS_HO_BIT(NS_HO_TEXT_DECODER), "fatal", NS_HA_BOOL, FALSE },
     { "TextDecoder", NS_HO_BIT(NS_HO_TEXT_DECODER), "ignoreBOM", NS_HA_BOOL, FALSE },
+    { "WebSocket", NS_HO_BIT(NS_HO_WEBSOCKET), "url", NS_HA_STRING, FALSE },
+    { "WebSocket", NS_HO_BIT(NS_HO_WEBSOCKET), "readyState", NS_HA_NUMBER, FALSE },
+    { "WebSocket", NS_HO_BIT(NS_HO_WEBSOCKET), "bufferedAmount", NS_HA_NUMBER, FALSE },
+    { "WebSocket", NS_HO_BIT(NS_HO_WEBSOCKET), "onopen", NS_HA_HANDLER, TRUE },
+    { "WebSocket", NS_HO_BIT(NS_HO_WEBSOCKET), "onerror", NS_HA_HANDLER, TRUE },
+    { "WebSocket", NS_HO_BIT(NS_HO_WEBSOCKET), "onclose", NS_HA_HANDLER, TRUE },
+    { "WebSocket", NS_HO_BIT(NS_HO_WEBSOCKET), "extensions", NS_HA_STRING, FALSE },
+    { "WebSocket", NS_HO_BIT(NS_HO_WEBSOCKET), "protocol", NS_HA_STRING, FALSE },
+    { "WebSocket", NS_HO_BIT(NS_HO_WEBSOCKET), "onmessage", NS_HA_HANDLER, TRUE },
     { "XMLHttpRequestEventTarget", NS_HO_XHR_EVENT_TARGETS, "onabort", NS_HA_HANDLER, TRUE },
     { "XMLHttpRequestEventTarget", NS_HO_XHR_EVENT_TARGETS, "onerror", NS_HA_HANDLER, TRUE },
     { "XMLHttpRequestEventTarget", NS_HO_XHR_EVENT_TARGETS, "onload", NS_HA_HANDLER, TRUE },
@@ -27881,26 +27892,9 @@ typedef struct ns_js_ws {
     JSContext *ctx;
     JSValue    wrapper;
     ns_ws     *ws;
+    char      *origin;
     gboolean   wrapper_pinned;
 } ns_js_ws;
-
-static JSClassID ns_ws_class_id;
-
-static void
-ns_ws_class_finalizer(JSRuntime *rt, JSValue val)
-{
-    ns_js_ws *s = JS_GetOpaque(val, ns_ws_class_id);
-    if (!s) return;
-    ns_js *js = JS_GetRuntimeOpaque(rt);
-    if (js && js->pending_ws) g_ptr_array_remove_fast(js->pending_ws, s);
-    if (s->ws) { ns_ws_free(s->ws); s->ws = NULL; }
-    g_free(s);
-}
-
-static JSClassDef ns_ws_class = {
-    "WebSocket",
-    .finalizer = ns_ws_class_finalizer,
-};
 
 static void
 ns_js_ws_log_exception(JSContext *ctx, const char *type)
@@ -28000,6 +27994,92 @@ ns_js_ws_event(JSContext *ctx, const char *type)
     return ev;
 }
 
+static void
+ns_js_ws_free_storage(ns_js_ws *s)
+{
+    g_free(s->origin);
+    g_free(s);
+}
+
+static void
+ns_js_ws_free_native(JSRuntime *rt, gpointer native)
+{
+    ns_js_ws *s = native;
+    ns_js *js = JS_GetRuntimeOpaque(rt);
+    if (js && js->pending_ws) g_ptr_array_remove_fast(js->pending_ws, s);
+    if (s->ws) { ns_ws_free(s->ws); s->ws = NULL; }
+    ns_js_ws_free_storage(s);
+}
+
+static ns_js_ws *
+ns_js_ws_of(JSValueConst v)
+{
+    ns_hostobj *d = ns_ho_of(v, NS_HO_WEBSOCKET);
+    return d ? d->native : NULL;
+}
+
+static JSValueConst
+ns_js_ws_state_obj(ns_js_ws *s)
+{
+    ns_hostobj *d = ns_ho_data(s->wrapper);
+    return d ? d->state : JS_UNDEFINED;
+}
+
+static int
+ns_js_ws_ready_state(ns_js_ws *s)
+{
+    JSValue v = JS_GetPropertyStr(s->ctx, ns_js_ws_state_obj(s), "readyState");
+    int32_t state = 0;
+    JS_ToInt32(s->ctx, &state, v);
+    JS_FreeValue(s->ctx, v);
+    return state;
+}
+
+static void
+ns_js_ws_set_ready_state(ns_js_ws *s, int state)
+{
+    JS_SetPropertyStr(s->ctx, ns_js_ws_state_obj(s), "readyState",
+                      JS_NewInt32(s->ctx, state));
+}
+
+static void
+ns_js_ws_buffered_add(ns_js_ws *s, double delta)
+{
+    JSValue v = JS_GetPropertyStr(s->ctx, ns_js_ws_state_obj(s), "bufferedAmount");
+    double amount = 0;
+    JS_ToFloat64(s->ctx, &amount, v);
+    JS_FreeValue(s->ctx, v);
+    amount += delta;
+    JS_SetPropertyStr(s->ctx, ns_js_ws_state_obj(s), "bufferedAmount",
+                      JS_NewFloat64(s->ctx, amount < 0 ? 0 : amount));
+}
+
+static JSValue
+ns_js_ws_new_event(ns_js_ws *s, const char *type, const char *iface)
+{
+    JSValue ev = ns_target_make_event(s->ctx, s->wrapper, type);
+    if (iface) ns_event_adopt_interface(s->ctx, ev, iface);
+    return ev;
+}
+
+static void
+ns_js_ws_fire(ns_js_ws *s, const char *type, JSValue ev)
+{
+    ns_target_dispatch_with_event(s->ctx, s->wrapper, type, ev);
+    JS_FreeValue(s->ctx, ev);
+}
+
+static JSValue
+ns_js_ws_message_event(ns_js_ws *s, JSValue data)
+{
+    JSValue ev = ns_js_ws_new_event(s, "message", "MessageEvent");
+    JS_SetPropertyStr(s->ctx, ev, "data", data);
+    JS_SetPropertyStr(s->ctx, ev, "origin",
+                      JS_NewString(s->ctx, s->origin ? s->origin : ""));
+    JS_SetPropertyStr(s->ctx, ev, "lastEventId", JS_NewString(s->ctx, ""));
+    return ev;
+}
+
 static gboolean
 ns_js_ws_busy(gpointer user_data)
 {
@@ -28011,14 +28091,14 @@ static void
 ns_js_ws_on_open(gpointer user_data)
 {
     ns_js_ws *s = user_data;
-    if (!s || !s->ctx) return;
-    JSContext *ctx = s->ctx;
+    if (!s || !s->ctx || ns_js_ws_ready_state(s) != NS_WS_STATE_CONNECTING)
+        return;
     ns_budget_guard bg = {0};
     ns_js_budget_push(s->js, &bg);
-    JS_SetPropertyStr(ctx, s->wrapper, "readyState", JS_NewInt32(ctx, 1));
-    JS_SetPropertyStr(ctx, s->wrapper, "protocol",
-                      JS_NewString(ctx, ns_ws_protocol(s->ws)));
-    ns_js_ws_dispatch(ctx, s->wrapper, "onopen", ns_js_ws_event(ctx, "open"));
+    ns_js_ws_set_ready_state(s, 1);
+    JS_SetPropertyStr(s->ctx, ns_js_ws_state_obj(s), "protocol",
+                      JS_NewString(s->ctx, ns_ws_protocol(s->ws)));
+    ns_js_ws_fire(s, "open", ns_js_ws_new_event(s, "open", NULL));
     ns_js_budget_pop(s->js, &bg);
 }
 
@@ -28027,17 +28107,33 @@ ns_js_ws_on_text(const char *text, gsize len, gpointer user_data)
 {
     ns_js_ws *s = user_data;
     if (!s || !s->ctx) return;
-    JSContext *ctx = s->ctx;
     ns_budget_guard bg = {0};
     ns_js_budget_push(s->js, &bg);
-    JSValue ev = ns_js_ws_event(ctx, "message");
-    JS_SetPropertyStr(ctx, ev, "data", JS_NewStringLen(ctx, text, len));
-    JS_SetPropertyStr(ctx, ev, "origin",
-                      JS_NewString(ctx, s->js && s->js->current_url
-                                          ? s->js->current_url : ""));
-    JS_SetPropertyStr(ctx, ev, "lastEventId", JS_NewString(ctx, ""));
-    ns_js_ws_dispatch(ctx, s->wrapper, "onmessage", ev);
+    ns_js_ws_fire(s, "message",
+                  ns_js_ws_message_event(s, JS_NewStringLen(s->ctx, text, len)));
     ns_js_budget_pop(s->js, &bg);
+}
+
+static JSValue
+ns_js_ws_blob_from_bytes(JSContext *ctx, const guint8 *data, gsize len)
+{
+    JSValue global = JS_GetGlobalObject(ctx);
+    JSValue blob_ctor = JS_GetPropertyStr(ctx, global, "Blob");
+    JS_FreeValue(ctx, global);
+    JSValue result = JS_NewArrayBufferCopy(ctx, data, len);
+    if (JS_IsConstructor(ctx, blob_ctor)) {
+        JSValue parts = JS_NewArray(ctx);
+        JS_SetPropertyUint32(ctx, parts, 0, result);
+        JSValueConst args[1] = { parts };
+        result = JS_CallConstructor(ctx, blob_ctor, 1, args);
+        JS_FreeValue(ctx, parts);
+        if (JS_IsException(result)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            result = JS_NewArrayBufferCopy(ctx, data, len);
+        }
+    }
+    JS_FreeValue(ctx, blob_ctor);
+    return result;
 }
 
 static void
@@ -28048,41 +28144,23 @@ ns_js_ws_on_binary(const guint8 *data, gsize len, gpointer user_data)
     JSContext *ctx = s->ctx;
     ns_budget_guard bg = {0};
     ns_js_budget_push(s->js, &bg);
-    JSValue ev = ns_js_ws_event(ctx, "message");
-    JSValue bt = JS_GetPropertyStr(ctx, s->wrapper, "binaryType");
+    JSValue bt = JS_GetPropertyStr(ctx, ns_js_ws_state_obj(s), "binaryType");
     const char *bts = JS_ToCString(ctx, bt);
-    JSValue data_v;
-    if (bts && strcmp(bts, "arraybuffer") == 0) {
-        data_v = JS_NewArrayBufferCopy(ctx, data, len);
-    } else {
-        JSValue global = JS_GetGlobalObject(ctx);
-        JSValue blob_ctor = JS_GetPropertyStr(ctx, global, "Blob");
-        JS_FreeValue(ctx, global);
-        if (JS_IsConstructor(ctx, blob_ctor)) {
-            JSValue ab = JS_NewArrayBufferCopy(ctx, data, len);
-            JSValue parts = JS_NewArray(ctx);
-            JS_SetPropertyUint32(ctx, parts, 0, ab);
-            JSValueConst args[1] = { parts };
-            data_v = JS_CallConstructor(ctx, blob_ctor, 1, args);
-            JS_FreeValue(ctx, parts);
-            if (JS_IsException(data_v)) {
-                JS_FreeValue(ctx, JS_GetException(ctx));
-                data_v = JS_NewArrayBufferCopy(ctx, data, len);
-            }
-        } else {
-            data_v = JS_NewArrayBufferCopy(ctx, data, len);
-        }
-        JS_FreeValue(ctx, blob_ctor);
-    }
+    gboolean as_buffer = bts && strcmp(bts, "arraybuffer") == 0;
     if (bts) JS_FreeCString(ctx, bts);
     JS_FreeValue(ctx, bt);
-    JS_SetPropertyStr(ctx, ev, "data", data_v);
-    JS_SetPropertyStr(ctx, ev, "origin",
-                      JS_NewString(ctx, s->js && s->js->current_url
-                                          ? s->js->current_url : ""));
-    JS_SetPropertyStr(ctx, ev, "lastEventId", JS_NewString(ctx, ""));
-    ns_js_ws_dispatch(ctx, s->wrapper, "onmessage", ev);
+    JSValue data_v = as_buffer ? JS_NewArrayBufferCopy(ctx, data, len)
+                               : ns_js_ws_blob_from_bytes(ctx, data, len);
+    ns_js_ws_fire(s, "message", ns_js_ws_message_event(s, data_v));
     ns_js_budget_pop(s->js, &bg);
+}
+
+static void
+ns_js_ws_on_flushed(gsize bytes, gpointer user_data)
+{
+    ns_js_ws *s = user_data;
+    if (!s || !s->ctx) return;
+    ns_js_ws_buffered_add(s, -(double)bytes);
 }
 
 static void
@@ -28094,13 +28172,12 @@ ns_js_ws_on_close(int code, const char *reason, gboolean clean,
     JSContext *ctx = s->ctx;
     ns_budget_guard bg = {0};
     ns_js_budget_push(s->js, &bg);
-    JS_SetPropertyStr(ctx, s->wrapper, "readyState", JS_NewInt32(ctx, 3));
-    JSValue ev = ns_js_ws_event(ctx, "close");
-    ns_event_adopt_interface(ctx, ev, "CloseEvent");
+    ns_js_ws_set_ready_state(s, 3);
+    JSValue ev = ns_js_ws_new_event(s, "close", "CloseEvent");
     JS_SetPropertyStr(ctx, ev, "code",     JS_NewInt32(ctx, code));
     JS_SetPropertyStr(ctx, ev, "reason",   JS_NewString(ctx, reason ? reason : ""));
     JS_SetPropertyStr(ctx, ev, "wasClean", JS_NewBool(ctx, clean));
-    ns_js_ws_dispatch(ctx, s->wrapper, "onclose", ev);
+    ns_js_ws_fire(s, "close", ev);
     ns_js_budget_pop(s->js, &bg);
     if (s->wrapper_pinned) {
         s->wrapper_pinned = FALSE;
@@ -28111,74 +28188,125 @@ ns_js_ws_on_close(int code, const char *reason, gboolean clean,
 static void
 ns_js_ws_on_error(const char *message, gpointer user_data)
 {
+    (void)message;
     ns_js_ws *s = user_data;
     if (!s || !s->ctx) return;
-    JSContext *ctx = s->ctx;
     ns_budget_guard bg = {0};
     ns_js_budget_push(s->js, &bg);
-    JSValue ev = ns_js_ws_event(ctx, "error");
-    JS_SetPropertyStr(ctx, ev, "message",
-                      JS_NewString(ctx, message ? message : ""));
-    ns_js_ws_dispatch(ctx, s->wrapper, "onerror", ev);
+    ns_js_ws_set_ready_state(s, 3);
+    ns_js_ws_fire(s, "error", ns_js_ws_new_event(s, "error", "Event"));
     ns_js_budget_pop(s->js, &bg);
 }
 
-static JSValue
-ns_js_ws_send(JSContext *ctx, JSValueConst this_val,
-              int argc, JSValueConst *argv)
-{
-    ns_js_ws *s = JS_GetOpaque(this_val, ns_ws_class_id);
-    if (!s || !s->ws || argc < 1) return JS_UNDEFINED;
-    int cur = ns_ws_state_get(s->ws);
-    if (cur == NS_WS_STATE_CONNECTING)
-        return ns_throw_dom_exception(ctx, "InvalidStateError", 11,
-            "WebSocket.send: still in CONNECTING state");
-    if (cur != NS_WS_STATE_OPEN) return JS_UNDEFINED;
+typedef struct ns_js_ws_payload {
+    const guint8 *data;
+    gsize         len;
+    gboolean      text;
+    gpointer      owned;
+} ns_js_ws_payload;
 
+static gboolean
+ns_js_ws_text_payload(JSContext *ctx, JSValueConst v, ns_js_ws_payload *p)
+{
+    size_t slen = 0;
+    const char *str = JS_ToCStringLen(ctx, &slen, v);
+    if (!str) return FALSE;
+    gsize fixed_len = 0;
+    char *fixed = ns_utf8_replace_lone_surrogates(str, slen, &fixed_len);
+    char *copy;
+    if (fixed) {
+        copy = g_realloc(fixed, fixed_len + 1);
+        slen = fixed_len;
+    } else {
+        copy = g_memdup2(str, slen + 1);
+    }
+    copy[slen] = '\0';
+    JS_FreeCString(ctx, str);
+    p->owned = copy;
+    p->data = (const guint8 *)copy;
+    p->len = slen;
+    p->text = TRUE;
+    return TRUE;
+}
+
+static gboolean
+ns_js_ws_payload_from(JSContext *ctx, JSValueConst v, ns_js_ws_payload *p)
+{
     size_t bsize = 0;
-    uint8_t *bdata = JS_GetArrayBuffer(ctx, &bsize, argv[0]);
+    uint8_t *bdata = JS_GetArrayBuffer(ctx, &bsize, v);
     if (bdata) {
-        ns_ws_send_binary(s->ws, bdata, bsize);
-        return JS_UNDEFINED;
+        p->data = bdata;
+        p->len = bsize;
+        return TRUE;
     }
     JS_FreeValue(ctx, JS_GetException(ctx));
 
     size_t byte_offset = 0, byte_len = 0;
-    JSValue arrbuf = JS_GetArrayBufferViewBuffer(ctx, argv[0],
-                                                 &byte_offset, &byte_len);
+    JSValue arrbuf = JS_GetArrayBufferViewBuffer(ctx, v, &byte_offset, &byte_len);
     if (!JS_IsException(arrbuf)) {
         bdata = JS_GetArrayBuffer(ctx, &bsize, arrbuf);
-        if (bdata && byte_offset + byte_len <= bsize)
-            ns_ws_send_binary(s->ws, bdata + byte_offset, byte_len);
+        if (bdata && byte_offset + byte_len <= bsize) {
+            p->data = bdata + byte_offset;
+            p->len = byte_len;
+        }
         JS_FreeValue(ctx, arrbuf);
-        return JS_UNDEFINED;
+        return TRUE;
     }
-    JSValue ex = JS_GetException(ctx);
-    JS_FreeValue(ctx, ex);
+    JS_FreeValue(ctx, JS_GetException(ctx));
 
-    if (JS_IsObject(argv[0])) {
-        JSValue b = JS_GetPropertyStr(ctx, argv[0], "__ndBlobBytes");
+    if (JS_IsObject(v)) {
+        JSValue b = JS_GetPropertyStr(ctx, v, "__ndBlobBytes");
         gboolean is_blob = !JS_IsException(b) &&
                            !JS_IsUndefined(b) && !JS_IsNull(b);
         if (JS_IsException(b)) JS_FreeValue(ctx, JS_GetException(ctx));
         JS_FreeValue(ctx, b);
         if (is_blob) {
             gsize blen = 0;
-            char *bytes = ns_blob_bytes_as_string(ctx, argv[0], &blen);
-            if (bytes) {
-                ns_ws_send_binary(s->ws, (const uint8_t *)bytes, blen);
-                g_free(bytes);
-            }
-            return JS_UNDEFINED;
+            char *bytes = ns_blob_bytes_as_string(ctx, v, &blen);
+            p->owned = bytes;
+            p->data = (const guint8 *)bytes;
+            p->len = bytes ? blen : 0;
+            return TRUE;
         }
     }
+    return ns_js_ws_text_payload(ctx, v, p);
+}
 
-    size_t slen = 0;
-    const char *str = JS_ToCStringLen(ctx, &slen, argv[0]);
-    if (str) {
-        ns_ws_send_text(s->ws, str, slen);
-        JS_FreeCString(ctx, str);
+static JSValue
+ns_js_ws_send(JSContext *ctx, JSValueConst this_val,
+              int argc, JSValueConst *argv)
+{
+    ns_js_ws *s = ns_js_ws_of(this_val);
+    if (!s) return ns_ho_illegal(ctx);
+    if (argc < 1)
+        return JS_ThrowTypeError(ctx,
+            "Failed to execute 'send' on 'WebSocket': 1 argument required");
+    int ready = ns_js_ws_ready_state(s);
+    if (ready == NS_WS_STATE_CONNECTING)
+        return ns_throw_dom_exception(ctx, "InvalidStateError", 11,
+            "WebSocket.send: still in CONNECTING state");
+    ns_js_ws_payload p = {0};
+    if (!ns_js_ws_payload_from(ctx, argv[0], &p)) return JS_EXCEPTION;
+    ns_js_ws_buffered_add(s, (double)p.len);
+    if (ready == NS_WS_STATE_OPEN && s->ws) {
+        gboolean queued = p.text ? ns_ws_send_text(s->ws, (const char *)p.data, p.len)
+                                 : ns_ws_send_binary(s->ws, p.data, p.len);
+        if (!queued) ns_js_ws_buffered_add(s, -(double)p.len);
     }
+    g_free(p.owned);
+    return JS_UNDEFINED;
+}
+
+static JSValue
+ns_js_ws_close_code(JSContext *ctx, JSValueConst arg, int *code)
+{
+    double c = 0;
+    if (JS_ToFloat64(ctx, &c, arg) < 0) return JS_EXCEPTION;
+    c = isnan(c) ? 0 : rint(c < 0 ? 0 : c > 65535 ? 65535 : c);
+    *code = (int)c;
+    if (*code != 1000 && (*code < 3000 || *code > 4999))
+        return ns_throw_dom_exception(ctx, "InvalidAccessError", 15,
+            "WebSocket.close: code must be 1000 or in 3000..4999");
     return JS_UNDEFINED;
 }
 
@@ -28186,208 +28314,276 @@ static JSValue
 ns_js_ws_close_method(JSContext *ctx, JSValueConst this_val,
                       int argc, JSValueConst *argv)
 {
-    ns_js_ws *s = JS_GetOpaque(this_val, ns_ws_class_id);
-    if (!s || !s->ws) return JS_UNDEFINED;
-    int cur = ns_ws_state_get(s->ws);
-    if (cur == NS_WS_STATE_CLOSED || cur == NS_WS_STATE_CLOSING)
-        return JS_UNDEFINED;
-    int code = 1000;
-    const char *reason = NULL;
+    ns_js_ws *s = ns_js_ws_of(this_val);
+    if (!s) return ns_ho_illegal(ctx);
+    int code = 0;
     if (argc >= 1 && !JS_IsUndefined(argv[0])) {
-        int32_t c = 0;
-        if (JS_ToInt32(ctx, &c, argv[0]) == 0) code = c;
-        if (code != 1000 && (code < 3000 || code > 4999)) {
-            if (reason) JS_FreeCString(ctx, reason);
-            return ns_throw_dom_exception(ctx, "InvalidAccessError", 15,
-                "WebSocket.close: code must be 1000 or in 3000..4999");
+        JSValue r = ns_js_ws_close_code(ctx, argv[0], &code);
+        if (JS_IsException(r)) return r;
+    }
+    ns_js_ws_payload reason = {0};
+    if (argc >= 2 && !JS_IsUndefined(argv[1])) {
+        if (!ns_js_ws_text_payload(ctx, argv[1], &reason)) return JS_EXCEPTION;
+        if (reason.len > 123) {
+            g_free(reason.owned);
+            return ns_throw_dom_exception(ctx, "SyntaxError", 12,
+                "WebSocket.close: reason must be <= 123 UTF-8 bytes");
         }
     }
-    if (argc >= 2 && JS_IsString(argv[1]))
-        reason = JS_ToCString(ctx, argv[1]);
-    if (reason && strlen(reason) > 123) {
-        JS_FreeCString(ctx, reason);
-        return ns_throw_dom_exception(ctx, "SyntaxError", 12,
-            "WebSocket.close: reason must be <= 123 UTF-8 bytes");
+    int ready = ns_js_ws_ready_state(s);
+    if (ready != NS_WS_STATE_CLOSING && ready != NS_WS_STATE_CLOSED && s->ws) {
+        ns_js_ws_set_ready_state(s, NS_WS_STATE_CLOSING);
+        ns_ws_close(s->ws, code, (const char *)reason.owned, reason.len);
     }
-    JS_SetPropertyStr(ctx, this_val, "readyState", JS_NewInt32(ctx, 2));
-    ns_ws_close(s->ws, code, reason);
-    if (reason) JS_FreeCString(ctx, reason);
+    g_free(reason.owned);
     return JS_UNDEFINED;
 }
 
 static JSValue
-ns_window_websocket_ctor(JSContext *ctx, JSValueConst this_val,
-                        int argc, JSValueConst *argv)
+ns_js_ws_binary_type_get(JSContext *ctx, JSValueConst this_val,
+                         int argc, JSValueConst *argv)
 {
-    (void)this_val;
-    if (argc < 1)
-        return JS_ThrowTypeError(ctx, "WebSocket requires a URL");
+    (void)argc; (void)argv;
+    ns_hostobj *d = ns_ho_of(this_val, NS_HO_WEBSOCKET);
+    if (!d) return ns_ho_illegal(ctx);
+    return JS_GetPropertyStr(ctx, d->state, "binaryType");
+}
+
+static JSValue
+ns_js_ws_binary_type_set(JSContext *ctx, JSValueConst this_val,
+                         int argc, JSValueConst *argv)
+{
+    ns_hostobj *d = ns_ho_of(this_val, NS_HO_WEBSOCKET);
+    if (!d) return ns_ho_illegal(ctx);
+    const char *v = JS_ToCString(ctx, argc > 0 ? argv[0] : JS_UNDEFINED);
+    if (!v) return JS_EXCEPTION;
+    if (strcmp(v, "blob") == 0 || strcmp(v, "arraybuffer") == 0)
+        JS_SetPropertyStr(ctx, d->state, "binaryType", JS_NewString(ctx, v));
+    JS_FreeCString(ctx, v);
+    return JS_UNDEFINED;
+}
+
+static JSValue
+ns_js_ws_add_protocol(JSContext *ctx, GPtrArray *protocols, JSValueConst v)
+{
+    size_t len = 0;
+    const char *p = JS_ToCStringLen(ctx, &len, v);
+    if (!p) return JS_EXCEPTION;
+    gboolean ok = strlen(p) == len && ns_header_name_is_token(p);
+    for (guint i = 0; ok && i < protocols->len; i++)
+        if (g_ascii_strcasecmp(g_ptr_array_index(protocols, i), p) == 0)
+            ok = FALSE;
+    if (ok) g_ptr_array_add(protocols, g_strdup(p));
+    JS_FreeCString(ctx, p);
+    return ok ? JS_UNDEFINED
+              : ns_throw_dom_exception(ctx, "SyntaxError", 12,
+                    "WebSocket subprotocol must be a unique token (RFC 6455)");
+}
+
+static JSValue
+ns_js_ws_collect_protocols(JSContext *ctx, JSValueConst arg,
+                           GPtrArray *protocols)
+{
+    JSValue bag = JS_UNDEFINED;
+    JSValueConst source = arg;
+    if (JS_IsObject(arg) && !JS_IsArray(arg)) {
+        bag = JS_GetPropertyStr(ctx, arg, "protocols");
+        if (JS_IsException(bag)) return bag;
+        source = bag;
+    }
+    JSValue r = JS_UNDEFINED;
+    if (JS_IsArray(source)) {
+        uint32_t len = ns_js_array_length(ctx, source);
+        for (uint32_t i = 0; i < len && !JS_IsException(r); i++) {
+            JSValue v = JS_GetPropertyUint32(ctx, source, i);
+            r = ns_js_ws_add_protocol(ctx, protocols, v);
+            JS_FreeValue(ctx, v);
+        }
+    } else if (!JS_IsUndefined(source)) {
+        r = ns_js_ws_add_protocol(ctx, protocols, source);
+    }
+    JS_FreeValue(ctx, bag);
+    return r;
+}
+
+static char *
+ns_js_ws_origin_of(const char *ws_url)
+{
+    gboolean secure = g_ascii_strncasecmp(ws_url, "wss:", 4) == 0;
+    char *http_url = g_strconcat(secure ? "https" : "http",
+                                 ws_url + (secure ? 3 : 2), NULL);
+    char *origin = ns_url_origin_from(http_url);
+    g_free(http_url);
+    if (!origin || !strchr(origin, ':')) {
+        g_free(origin);
+        return NULL;
+    }
+    char *ws_origin = g_strconcat(secure ? "wss" : "ws", strchr(origin, ':'),
+                                  NULL);
+    g_free(origin);
+    return ws_origin;
+}
+
+static char *
+ns_js_ws_document_origin(ns_js *js, JSContext *ctx)
+{
+    char *origin = NULL;
+    const char *doc_url = ns_js_calling_document_url(js, ctx);
+    if (doc_url && !ns_js_realm_origin_is_opaque(js, ctx) &&
+        (g_ascii_strncasecmp(doc_url, "http://",  7) == 0 ||
+         g_ascii_strncasecmp(doc_url, "https://", 8) == 0))
+        origin = ns_url_origin_from(doc_url);
+    if (!origin || !*origin) {
+        g_free(origin);
+        origin = g_strdup("null");
+    }
+    return origin;
+}
+
+static JSValue
+ns_js_ws_resolve_target(JSContext *ctx, JSValueConst url_arg, char **target)
+{
     ns_js *js = js_from_ctx(ctx);
-    if (ns_js_realm_is_retired(js, ctx))
-        return ns_throw_dom_exception(ctx, "SecurityError", 18,
-            "WebSocket: the document that made this call is gone");
-    const char *url_raw = JS_ToCString(ctx, argv[0]);
+    size_t url_len = 0;
+    const char *url_raw = JS_ToCStringLen(ctx, &url_len, url_arg);
     if (!url_raw) return JS_EXCEPTION;
-    char *resolved = NULL;
-    const char *ws_base = js ? ns_js_calling_document_url(js, ctx) : NULL;
-    if (ws_base)
-        resolved = ns_url_resolve(ws_base, url_raw);
-    char *target = g_strdup(resolved ? resolved : url_raw);
+    const char *base = js ? ns_js_calling_document_url(js, ctx) : NULL;
+    char *resolved = ns_url_resolve_len(base, url_raw, url_len);
     JS_FreeCString(ctx, url_raw);
-    g_free(resolved);
-
-    if (g_ascii_strncasecmp(target, "http://", 7) == 0) {
-        char *remapped = g_strconcat("ws://", target + 7, NULL);
-        g_free(target);
-        target = remapped;
-    } else if (g_ascii_strncasecmp(target, "https://", 8) == 0) {
-        char *remapped = g_strconcat("wss://", target + 8, NULL);
-        g_free(target);
-        target = remapped;
+    if (!resolved)
+        return ns_throw_dom_exception(ctx, "SyntaxError", 12,
+            "WebSocket URL is not valid");
+    if (g_ascii_strncasecmp(resolved, "http://", 7) == 0) {
+        *target = g_strconcat("ws://", resolved + 7, NULL);
+        g_free(resolved);
+    } else if (g_ascii_strncasecmp(resolved, "https://", 8) == 0) {
+        *target = g_strconcat("wss://", resolved + 8, NULL);
+        g_free(resolved);
+    } else {
+        *target = resolved;
     }
-    char *secure_target = ns_js_realm_upgrade_insecure(js, ctx, target);
+    return JS_UNDEFINED;
+}
+
+static JSValue
+ns_js_ws_check_target(JSContext *ctx, char **target)
+{
+    ns_js *js = js_from_ctx(ctx);
+    char *secure_target = ns_js_realm_upgrade_insecure(js, ctx, *target);
     if (secure_target) {
-        g_free(target);
-        target = secure_target;
+        g_free(*target);
+        *target = secure_target;
     }
-
-    if (g_ascii_strncasecmp(target, "ws://",  5) != 0 &&
-        g_ascii_strncasecmp(target, "wss://", 6) != 0) {
-        g_free(target);
+    if (g_ascii_strncasecmp(*target, "ws://",  5) != 0 &&
+        g_ascii_strncasecmp(*target, "wss://", 6) != 0)
         return ns_throw_dom_exception(ctx, "SyntaxError", 12,
             "WebSocket URL must use ws: or wss:");
-    }
-    if (strchr(target, '#')) {
-        g_free(target);
+    if (strchr(*target, '#'))
         return ns_throw_dom_exception(ctx, "SyntaxError", 12,
             "WebSocket URL must not contain a fragment");
-    }
 
-    if (g_ascii_strncasecmp(target, "ws://", 5) == 0) {
-        char *host = ns_url_host_from(target);
+    if (g_ascii_strncasecmp(*target, "ws://", 5) == 0) {
+        char *host = ns_url_host_from(*target);
         if (host && ns_net_hsts_should_upgrade(host)) {
-            char *upgraded = g_strconcat("wss://", target + 5, NULL);
-            g_free(target);
-            target = upgraded;
+            char *upgraded = g_strconcat("wss://", *target + 5, NULL);
+            g_free(*target);
+            *target = upgraded;
         }
         g_free(host);
     }
 
     if (js && js->current_url &&
         g_ascii_strncasecmp(js->current_url, "https://", 8) == 0 &&
-        g_ascii_strncasecmp(target, "ws://", 5) == 0) {
-        g_free(target);
+        g_ascii_strncasecmp(*target, "ws://", 5) == 0)
         return JS_ThrowTypeError(ctx,
             "WebSocket: mixed content (ws:// not allowed from https://)");
-    }
 
     if (js && ns_js_realm_csp(js, ctx) &&
-        !ns_csp_allows(ns_js_realm_csp(js, ctx), NS_CSP_CONNECT, target,
-                       ns_js_realm_url_or_current(js, ctx))) {
-        g_free(target);
+        !ns_csp_allows(ns_js_realm_csp(js, ctx), NS_CSP_CONNECT, *target,
+                       ns_js_realm_url_or_current(js, ctx)))
         return JS_ThrowTypeError(ctx,
             "WebSocket: blocked by Content-Security-Policy connect-src");
-    }
 
-    if (!ns_ws_available()) {
-        g_free(target);
+    if (!ns_ws_available())
         return JS_ThrowTypeError(ctx,
             "WebSocket unsupported: libcurl built without websocket protocol");
-    }
+    return JS_UNDEFINED;
+}
 
-    GPtrArray *protos_terminated = NULL;
-    if (argc >= 2 && !JS_IsUndefined(argv[1])) {
-        protos_terminated = g_ptr_array_new_with_free_func(g_free);
-        gboolean proto_invalid = FALSE;
-        if (JS_IsString(argv[1])) {
-            const char *p = JS_ToCString(ctx, argv[1]);
-            if (p) {
-                if (ns_header_name_is_token(p))
-                    g_ptr_array_add(protos_terminated, g_strdup(p));
-                else
-                    proto_invalid = TRUE;
-                JS_FreeCString(ctx, p);
-            }
-        } else if (JS_IsArray(argv[1])) {
-            uint32_t len = ns_js_array_length(ctx, argv[1]);
-            for (uint32_t i = 0; i < len && !proto_invalid; i++) {
-                JSValue v = JS_GetPropertyUint32(ctx, argv[1], i);
-                const char *p = JS_ToCString(ctx, v);
-                if (p) {
-                    if (ns_header_name_is_token(p))
-                        g_ptr_array_add(protos_terminated, g_strdup(p));
-                    else
-                        proto_invalid = TRUE;
-                    JS_FreeCString(ctx, p);
-                }
-                JS_FreeValue(ctx, v);
-            }
-        }
-        if (proto_invalid) {
-            g_ptr_array_free(protos_terminated, TRUE);
-            g_free(target);
-            return JS_ThrowTypeError(ctx,
-                "WebSocket subprotocol must be a token (RFC 6455)");
-        }
-        g_ptr_array_add(protos_terminated, NULL);
-    }
-
-    JSValue obj = JS_NewObjectClass(ctx, ns_ws_class_id);
-
-    ns_js_ws *s = g_new0(ns_js_ws, 1);
-    s->js = js;
-    s->ctx = ctx;
-    s->wrapper = obj;
-    JS_SetOpaque(obj, s);
-
-    JS_SetPropertyStr(ctx, obj, "url",            JS_NewString(ctx, target));
+static void
+ns_js_ws_init_state(JSContext *ctx, JSValueConst obj, const char *url)
+{
+    JS_SetPropertyStr(ctx, obj, "url",            JS_NewString(ctx, url));
     JS_SetPropertyStr(ctx, obj, "readyState",     JS_NewInt32(ctx, 0));
     JS_SetPropertyStr(ctx, obj, "bufferedAmount", JS_NewInt32(ctx, 0));
     JS_SetPropertyStr(ctx, obj, "protocol",       JS_NewString(ctx, ""));
     JS_SetPropertyStr(ctx, obj, "extensions",     JS_NewString(ctx, ""));
     JS_SetPropertyStr(ctx, obj, "binaryType",     JS_NewString(ctx, "blob"));
-    JS_SetPropertyStr(ctx, obj, "CONNECTING",     JS_NewInt32(ctx, 0));
-    JS_SetPropertyStr(ctx, obj, "OPEN",           JS_NewInt32(ctx, 1));
-    JS_SetPropertyStr(ctx, obj, "CLOSING",        JS_NewInt32(ctx, 2));
-    JS_SetPropertyStr(ctx, obj, "CLOSED",         JS_NewInt32(ctx, 3));
-    ns_bind_fn(ctx, obj, "send",  ns_js_ws_send,         1);
-    ns_bind_fn(ctx, obj, "close", ns_js_ws_close_method, 2);
-    JS_SetPropertyStr(ctx, obj, "_listeners", JS_NewArray(ctx));
-    ns_bind_event_target_listeners(ctx, obj);
-    ns_bind_fn(ctx, obj, "dispatchEvent",       ns_target_dispatchEvent, 1);
+}
+
+static JSValue
+ns_window_websocket_ctor(JSContext *ctx, JSValueConst this_val,
+                        int argc, JSValueConst *argv)
+{
+    if (!JS_IsObject(this_val))
+        return JS_ThrowTypeError(ctx,
+            "Failed to construct 'WebSocket': Please use the 'new' operator, "
+            "this DOM object constructor cannot be called as a function.");
+    if (argc < 1)
+        return JS_ThrowTypeError(ctx,
+            "Failed to construct 'WebSocket': 1 argument required");
+    ns_js *js = js_from_ctx(ctx);
+    if (ns_js_realm_is_retired(js, ctx))
+        return ns_throw_dom_exception(ctx, "SecurityError", 18,
+            "WebSocket: the document that made this call is gone");
+
+    char *target = NULL;
+    JSValue r = ns_js_ws_resolve_target(ctx, argv[0], &target);
+    if (!JS_IsException(r)) r = ns_js_ws_check_target(ctx, &target);
+    GPtrArray *protocols = g_ptr_array_new_with_free_func(g_free);
+    if (!JS_IsException(r) && argc >= 2)
+        r = ns_js_ws_collect_protocols(ctx, argv[1], protocols);
+    JSValue obj = JS_IsException(r) ? r : ns_ho_construct(ctx, this_val,
+                                                          NS_HO_WEBSOCKET);
+    if (JS_IsException(obj)) {
+        g_ptr_array_free(protocols, TRUE);
+        g_free(target);
+        return obj;
+    }
+
+    ns_js_ws_init_state(ctx, obj, target);
+    ns_js_ws *s = g_new0(ns_js_ws, 1);
+    s->js = js;
+    s->ctx = ctx;
+    s->wrapper = obj;
+    s->origin = ns_js_ws_origin_of(target);
 
     ns_ws_callbacks cbs = {
-        .on_open   = ns_js_ws_on_open,
-        .on_text   = ns_js_ws_on_text,
-        .on_binary = ns_js_ws_on_binary,
-        .on_close  = ns_js_ws_on_close,
-        .on_error  = ns_js_ws_on_error,
-        .busy      = ns_js_ws_busy,
+        .on_open    = ns_js_ws_on_open,
+        .on_text    = ns_js_ws_on_text,
+        .on_binary  = ns_js_ws_on_binary,
+        .on_close   = ns_js_ws_on_close,
+        .on_error   = ns_js_ws_on_error,
+        .on_flushed = ns_js_ws_on_flushed,
+        .busy       = ns_js_ws_busy,
     };
-    char *origin = NULL;
-    const char *ws_doc_url = ns_js_calling_document_url(js, ctx);
-    if (ws_doc_url && !ns_js_realm_origin_is_opaque(js, ctx) &&
-        (g_ascii_strncasecmp(ws_doc_url, "http://",  7) == 0 ||
-         g_ascii_strncasecmp(ws_doc_url, "https://", 8) == 0))
-        origin = ns_url_origin_from(ws_doc_url);
-    if (!origin || !*origin) {
-        g_free(origin);
-        origin = g_strdup("null");
-    }
-    const char *const *protov = protos_terminated
-        ? (const char *const *)protos_terminated->pdata : NULL;
-    s->ws = ns_ws_new(target, origin, ns_js_top_url(js), protov, &cbs, s);
+    char *origin = ns_js_ws_document_origin(js, ctx);
+    g_ptr_array_add(protocols, NULL);
+    s->ws = ns_ws_new(target, origin, ns_js_top_url(js),
+                      (const char *const *)protocols->pdata, &cbs, s);
     g_free(origin);
-    if (protos_terminated) g_ptr_array_free(protos_terminated, TRUE);
+    g_ptr_array_free(protocols, TRUE);
     g_free(target);
 
     if (!s->ws) {
-        JS_SetOpaque(obj, NULL);
-        g_free(s);
+        ns_js_ws_free_storage(s);
         JS_FreeValue(ctx, obj);
         return JS_ThrowTypeError(ctx, "WebSocket: failed to start");
     }
 
+    ns_hostobj *d = ns_ho_data(obj);
+    d->native = s;
+    d->free_native = ns_js_ws_free_native;
     s->wrapper_pinned = TRUE;
     JS_DupValue(ctx, obj);
     if (js && js->pending_ws) g_ptr_array_add(js->pending_ws, s);
@@ -32587,7 +32783,7 @@ ns_net_link_event_targets(JSContext *ctx, JSValueConst global)
 {
     static const char *const ifaces[] = {
         "AbortSignal", "BroadcastChannel", "FileReader", "MessagePort",
-        "XMLHttpRequestEventTarget",
+        "WebSocket", "XMLHttpRequestEventTarget",
     };
     for (gsize i = 0; i < G_N_ELEMENTS(ifaces); i++) {
         ns_ho_link_iface(ctx, global, ifaces[i], "EventTarget");
@@ -68701,26 +68897,31 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
 #endif
     ns_bind_ctor(ctx, global, "Notification",   ns_window_notification,      2);
     ns_worker_install_constructor(ctx, global);
-    ns_new_class_id(&ns_ws_class_id);
-    JS_NewClass(js->rt, ns_ws_class_id, &ns_ws_class);
-    ns_bind_ctor(ctx, global, "WebSocket",      ns_window_websocket_ctor,    2);
+    ns_bind_ctor(ctx, global, "WebSocket",      ns_window_websocket_ctor,    1);
     {
         JSValue ws = JS_GetPropertyStr(ctx, global, "WebSocket");
-        if (JS_IsObject(ws)) {
-            static const struct { const char *n; int v; } ws_consts[] = {
-                { "CONNECTING", 0 }, { "OPEN", 1 },
-                { "CLOSING", 2 }, { "CLOSED", 3 },
-            };
-            JSValue proto = JS_GetPropertyStr(ctx, ws, "prototype");
-            for (gsize i = 0; i < G_N_ELEMENTS(ws_consts); i++) {
-                JS_DefinePropertyValueStr(ctx, ws, ws_consts[i].n,
-                    JS_NewInt32(ctx, ws_consts[i].v), 0);
-                if (JS_IsObject(proto))
-                    JS_DefinePropertyValueStr(ctx, proto, ws_consts[i].n,
-                        JS_NewInt32(ctx, ws_consts[i].v), 0);
-            }
-            JS_FreeValue(ctx, proto);
+        JSValue proto = JS_GetPropertyStr(ctx, ws, "prototype");
+        static const struct { const char *n; int v; } ws_consts[] = {
+            { "CONNECTING", 0 }, { "OPEN", 1 },
+            { "CLOSING", 2 }, { "CLOSED", 3 },
+        };
+        for (gsize i = 0; i < G_N_ELEMENTS(ws_consts); i++) {
+            JS_DefinePropertyValueStr(ctx, ws, ws_consts[i].n,
+                JS_NewInt32(ctx, ws_consts[i].v), JS_PROP_ENUMERABLE);
+            JS_DefinePropertyValueStr(ctx, proto, ws_consts[i].n,
+                JS_NewInt32(ctx, ws_consts[i].v), JS_PROP_ENUMERABLE);
         }
+        ns_bind_fn(ctx, proto, "send",  ns_js_ws_send,         1);
+        ns_bind_fn(ctx, proto, "close", ns_js_ws_close_method, 0);
+        JSAtom binary_type = JS_NewAtom(ctx, "binaryType");
+        JS_DefinePropertyGetSet(ctx, proto, binary_type,
+            JS_NewCFunction2(ctx, ns_js_ws_binary_type_get, "get binaryType",
+                             0, JS_CFUNC_generic, 0),
+            JS_NewCFunction2(ctx, ns_js_ws_binary_type_set, "set binaryType",
+                             1, JS_CFUNC_generic, 0),
+            JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        JS_FreeAtom(ctx, binary_type);
+        JS_FreeValue(ctx, proto);
         JS_FreeValue(ctx, ws);
     }
     ns_new_class_id(&ns_es_class_id);
@@ -73115,8 +73316,9 @@ ns_js_free(ns_js *js)
             s->wrapper_pinned = FALSE;
             s->ctx = NULL;
             s->js  = NULL;
-            JS_SetOpaque(wrapper, NULL);
-            g_free(s);
+            ns_hostobj *host_data = ns_ho_data(wrapper);
+            if (host_data) host_data->native = NULL;
+            ns_js_ws_free_storage(s);
             if (pinned)
                 JS_FreeValue(js->ctx, wrapper);
         }
