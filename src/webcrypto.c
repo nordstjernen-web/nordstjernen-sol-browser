@@ -241,17 +241,21 @@ ns_crypto_generate_keypair(const char *algo, const char *hash, const char *curve
     }
 
     int bits = EVP_PKEY_get_bits(pkey);
+    unsigned char *pub_der = NULL;
+    int pub_len = i2d_PUBKEY(pkey, &pub_der);
+    const unsigned char *p = pub_der;
+    EVP_PKEY *pub_only = pub_len > 0 ? d2i_PUBKEY(NULL, &p, pub_len) : NULL;
+    OPENSSL_free(pub_der);
+    if (!pub_only) {
+        EVP_PKEY_free(pkey);
+        return ns_crypto_err(err, "OperationError: public key extraction"), FALSE;
+    }
     ns_crypto_key *pk = ns_crypto_key_new(NS_CK_PUBLIC, algo, hash, curve, bits,
                                           TRUE, usages);
     ns_crypto_key *sk = ns_crypto_key_new(NS_CK_PRIVATE, algo, hash, curve, bits,
                                           extractable, usages);
-    pk->pkey = pkey;
-    sk->pkey = EVP_PKEY_dup(pkey);
-    if (!sk->pkey) {
-        ns_crypto_key_unref(pk);
-        ns_crypto_key_unref(sk);
-        return ns_crypto_err(err, "OperationError: key duplication"), FALSE;
-    }
+    pk->pkey = pub_only;
+    sk->pkey = pkey;
     *pub = pk;
     *priv = sk;
     return TRUE;
@@ -559,6 +563,10 @@ ns_crypto_export_raw(const char *format, const ns_crypto_key *k, gsize *out_len,
     if (!k->pkey) { if (err) *err = g_strdup("NotSupportedError: export"); return NULL; }
 
     if (!g_strcmp0(format, "raw") && ns_crypto_okp_name(k->algo)) {
+        if (k->type != NS_CK_PUBLIC) {
+            if (err) *err = g_strdup("InvalidAccessError: raw export requires a public key");
+            return NULL;
+        }
         size_t n = 0;
         if (EVP_PKEY_get_raw_public_key(k->pkey, NULL, &n) <= 0 || !n)
             return ns_crypto_err(err, "OperationError: raw export");
@@ -572,6 +580,10 @@ ns_crypto_export_raw(const char *format, const ns_crypto_key *k, gsize *out_len,
     }
     if (!g_strcmp0(format, "raw") &&
         (!g_strcmp0(k->algo, "ECDSA") || !g_strcmp0(k->algo, "ECDH"))) {
+        if (k->type != NS_CK_PUBLIC) {
+            if (err) *err = g_strdup("InvalidAccessError: raw export requires a public key");
+            return NULL;
+        }
         guint8 *buf = NULL;
         gsize n = EVP_PKEY_get1_encoded_public_key(k->pkey, &buf);
         if (!n) return ns_crypto_err(err, "OperationError: raw export");
@@ -581,6 +593,10 @@ ns_crypto_export_raw(const char *format, const ns_crypto_key *k, gsize *out_len,
         return out;
     }
     if (!g_strcmp0(format, "spki")) {
+        if (k->type != NS_CK_PUBLIC) {
+            if (err) *err = g_strdup("InvalidAccessError: spki export requires a public key");
+            return NULL;
+        }
         unsigned char *der = NULL;
         int n = i2d_PUBKEY(k->pkey, &der);
         if (n <= 0) return ns_crypto_err(err, "OperationError: spki export");
@@ -590,6 +606,10 @@ ns_crypto_export_raw(const char *format, const ns_crypto_key *k, gsize *out_len,
         return out;
     }
     if (!g_strcmp0(format, "pkcs8")) {
+        if (k->type != NS_CK_PRIVATE) {
+            if (err) *err = g_strdup("InvalidAccessError: pkcs8 export requires a private key");
+            return NULL;
+        }
         PKCS8_PRIV_KEY_INFO *p8 = EVP_PKEY2PKCS8(k->pkey);
         if (!p8) return ns_crypto_err(err, "OperationError: pkcs8 export");
         unsigned char *der = NULL;
