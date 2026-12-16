@@ -1915,8 +1915,7 @@ static const UnitPatternEntry *find_unit_pattern(const char *locale, const char 
 static JSValue nf_finish_with_digits(JSContext *ctx, DynBuf *db, int numberingSystem)
 {
     char *new_buf;
-    int i, j;
-    int len;
+    size_t i, j, len;
     JSValue ret;
 
     if (dbuf_error(db)) {
@@ -1930,8 +1929,12 @@ static JSValue nf_finish_with_digits(JSContext *ctx, DynBuf *db, int numberingSy
         return ret;
     }
 
-    len = (int)db->size - 1; /* exclude '\0' */
-    new_buf = js_malloc(ctx, (size_t)(len * 4 + 1));
+    if (db->size == 0 || db->size - 1 > (SIZE_MAX - 1) / 4) {
+        dbuf_free(db);
+        return JS_ThrowOutOfMemory(ctx);
+    }
+    len = db->size - 1;
+    new_buf = js_malloc(ctx, len * 4 + 1);
     if (!new_buf) {
         dbuf_free(db);
         return JS_EXCEPTION;
@@ -1943,7 +1946,7 @@ static JSValue nf_finish_with_digits(JSContext *ctx, DynBuf *db, int numberingSy
         if (c >= '0' && c <= '9') {
             uint32_t cp = nf_get_digit(numberingSystem, c - '0');
             if (cp != 0) {
-                j += unicode_to_utf8((uint8_t *)new_buf + j, cp);
+                j += (size_t)unicode_to_utf8((uint8_t *)new_buf + j, cp);
             } else {
                 new_buf[j++] = (char)c;
             }
@@ -1953,7 +1956,7 @@ static JSValue nf_finish_with_digits(JSContext *ctx, DynBuf *db, int numberingSy
     }
     new_buf[j] = '\0';
     dbuf_free(db);
-    ret = JS_NewString(ctx, new_buf);
+    ret = JS_NewStringLen(ctx, new_buf, j);
     js_free(ctx, new_buf);
     return ret;
 }
@@ -2257,6 +2260,11 @@ static JSValue intl_mv_format_standard(JSContext *ctx, IntlMV *mv, JSNumberForma
             dbuf_putstr(&group_db, int_str);
         }
         dbuf_putc(&group_db, '\0');
+        if (dbuf_error(&group_db)) {
+            dbuf_free(&group_db);
+            int_str = ungrouped_int_str;
+            goto fail;
+        }
         /* Don't free int_str; keep ungrouped copy for parts */
         int_str = (char *)group_db.buf;
         int_len = (int)group_db.size - 1;
