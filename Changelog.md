@@ -3,6 +3,14 @@ Changelog:
 
 1.0.58-dev:
 ======
+* `document.queryCommandIndeterm()` now exists and answers false, and
+  `queryCommandValue()` answers a string instead of `undefined`, so editor
+  scripts that refresh a toolbar no longer throw or compare against
+  `undefined`. `execCommand()` now accepts `styleWithCSS`, `useCSS` and
+  `defaultParagraphSeparator` while an editing host has focus, and
+  `queryCommandState("styleWithCSS")` and
+  `queryCommandValue("defaultParagraphSeparator")` report what was set for
+  the document.
 * Fixed a crash that could hit a tab after hours of use. The page
   view's reference count was changed from its worker thread and from
   the main thread without atomic operations, so an update could be

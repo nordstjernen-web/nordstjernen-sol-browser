@@ -15143,7 +15143,42 @@ ns_clipboard_install_write(JSContext *ctx, JSValueConst clipboard)
 }
 
 static gboolean
-ns_document_command_run(ns_js *js, const char *cmd)
+ns_document_command_is_setting(const char *cmd)
+{
+    return cmd && (g_ascii_strcasecmp(cmd, "styleWithCSS") == 0 ||
+                   g_ascii_strcasecmp(cmd, "useCSS") == 0 ||
+                   g_ascii_strcasecmp(cmd, "defaultParagraphSeparator") == 0);
+}
+
+static gboolean
+ns_command_value_is(const char *value, size_t len, const char *literal)
+{
+    return value && len == strlen(literal) && g_ascii_strcasecmp(value, literal) == 0;
+}
+
+static ns_node *
+ns_document_command_target(JSValueConst this_val)
+{
+    ns_node *doc = (ns_node *)ns_unwrap_element(this_val);
+    return doc && doc->kind == NS_NODE_DOCUMENT ? doc : NULL;
+}
+
+static gboolean
+ns_document_has_editing_host(const ns_js *js, const ns_node *doc)
+{
+    const ns_node *top = js ? js->focused_node : NULL;
+    gboolean editable = FALSE;
+    for (const ns_node *cur = top; cur; cur = cur->parent) {
+        if (cur->kind == NS_NODE_DOCUMENT)
+            return editable && cur == doc;
+        if (ns_node_is_contenteditable_host(cur)) editable = TRUE;
+    }
+    return FALSE;
+}
+
+static gboolean
+ns_document_command_run(ns_js *js, ns_node *doc, const char *cmd,
+                        const char *value, size_t value_len)
 {
     if (!js || !cmd) return FALSE;
     if (g_ascii_strcasecmp(cmd, "copy") == 0 ||
@@ -15161,7 +15196,27 @@ ns_document_command_run(ns_js *js, const char *cmd)
     if (g_ascii_strcasecmp(cmd, "unselect") == 0)
         return js->selection_cmd_cb &&
                js->selection_cmd_cb("unselect", js->selection_cmd_user_data);
-    return FALSE;
+    if (!ns_document_command_is_setting(cmd) || !doc ||
+        !ns_document_has_editing_host(js, doc))
+        return FALSE;
+    gboolean is_false = ns_command_value_is(value, value_len, "false");
+    if (g_ascii_strcasecmp(cmd, "styleWithCSS") == 0) {
+        if (is_false) doc->flags &= ~NS_NODE_CMD_CSS_STYLING;
+        else doc->flags |= NS_NODE_CMD_CSS_STYLING;
+        return TRUE;
+    }
+    if (g_ascii_strcasecmp(cmd, "useCSS") == 0) {
+        if (is_false) doc->flags |= NS_NODE_CMD_CSS_STYLING;
+        else doc->flags &= ~NS_NODE_CMD_CSS_STYLING;
+        return TRUE;
+    }
+    if (ns_command_value_is(value, value_len, "p"))
+        doc->flags |= NS_NODE_CMD_PARAGRAPH_P;
+    else if (ns_command_value_is(value, value_len, "div"))
+        doc->flags &= ~NS_NODE_CMD_PARAGRAPH_P;
+    else
+        return FALSE;
+    return TRUE;
 }
 
 static gboolean
@@ -15170,16 +15225,31 @@ ns_document_command_known(const char *cmd)
     return cmd && (g_ascii_strcasecmp(cmd, "copy") == 0 ||
                    g_ascii_strcasecmp(cmd, "cut") == 0 ||
                    g_ascii_strcasecmp(cmd, "selectall") == 0 ||
-                   g_ascii_strcasecmp(cmd, "unselect") == 0);
+                   g_ascii_strcasecmp(cmd, "unselect") == 0 ||
+                   ns_document_command_is_setting(cmd));
 }
 
 static JSValue
 ns_document_execCommand(JSContext *ctx, JSValueConst this_val,
                         int argc, JSValueConst *argv)
 {
-    (void)this_val;
-    const char *cmd = argc > 0 ? JS_ToCString(ctx, argv[0]) : NULL;
-    gboolean ok = ns_document_command_run(js_from_ctx(ctx), cmd);
+    const char *cmd = NULL, *value = NULL;
+    size_t value_len = 0;
+    if (argc > 0) {
+        cmd = JS_ToCString(ctx, argv[0]);
+        if (!cmd) return JS_EXCEPTION;
+    }
+    if (argc > 2) {
+        value = JS_ToCStringLen(ctx, &value_len, argv[2]);
+        if (!value) {
+            if (cmd) JS_FreeCString(ctx, cmd);
+            return JS_EXCEPTION;
+        }
+    }
+    gboolean ok = ns_document_command_run(js_from_ctx(ctx),
+                                          ns_document_command_target(this_val),
+                                          cmd, value, value_len);
+    if (value) JS_FreeCString(ctx, value);
     if (cmd) JS_FreeCString(ctx, cmd);
     return ok ? JS_TRUE : JS_FALSE;
 }
@@ -15199,19 +15269,46 @@ static JSValue
 ns_document_queryCommandEnabled(JSContext *ctx, JSValueConst this_val,
                                 int argc, JSValueConst *argv)
 {
-    (void)this_val;
     ns_js *js = js_from_ctx(ctx);
+    ns_node *doc = ns_document_command_target(this_val);
     const char *cmd = argc > 0 ? JS_ToCString(ctx, argv[0]) : NULL;
     gboolean ok = FALSE;
-    if (ns_document_command_known(cmd) && js) {
-        if (g_ascii_strcasecmp(cmd, "copy") == 0 ||
-            g_ascii_strcasecmp(cmd, "cut") == 0)
+    if (ns_document_command_known(cmd) && js && doc) {
+        if (ns_document_command_is_setting(cmd))
+            ok = ns_document_has_editing_host(js, doc);
+        else if (g_ascii_strcasecmp(cmd, "copy") == 0 ||
+                 g_ascii_strcasecmp(cmd, "cut") == 0)
             ok = js->selection_has_range && js->clipboard_write_cb != NULL;
         else
             ok = js->selection_cmd_cb != NULL;
     }
     if (cmd) JS_FreeCString(ctx, cmd);
     return ok ? JS_TRUE : JS_FALSE;
+}
+
+static JSValue
+ns_document_queryCommandState(JSContext *ctx, JSValueConst this_val,
+                              int argc, JSValueConst *argv)
+{
+    const ns_node *doc = ns_document_command_target(this_val);
+    const char *cmd = argc > 0 ? JS_ToCString(ctx, argv[0]) : NULL;
+    gboolean on = doc && cmd && g_ascii_strcasecmp(cmd, "styleWithCSS") == 0 &&
+                  (doc->flags & NS_NODE_CMD_CSS_STYLING);
+    if (cmd) JS_FreeCString(ctx, cmd);
+    return on ? JS_TRUE : JS_FALSE;
+}
+
+static JSValue
+ns_document_queryCommandValue(JSContext *ctx, JSValueConst this_val,
+                              int argc, JSValueConst *argv)
+{
+    const ns_node *doc = ns_document_command_target(this_val);
+    const char *cmd = argc > 0 ? JS_ToCString(ctx, argv[0]) : NULL;
+    const char *value = "";
+    if (doc && cmd && g_ascii_strcasecmp(cmd, "defaultParagraphSeparator") == 0)
+        value = (doc->flags & NS_NODE_CMD_PARAGRAPH_P) ? "p" : "div";
+    if (cmd) JS_FreeCString(ctx, cmd);
+    return JS_NewString(ctx, value);
 }
 
 static JSValue
@@ -71697,8 +71794,9 @@ static const JSCFunctionListEntry ns_document_funcs[] = {
     JS_CFUNC_DEF("exitPointerLock", 0, ns_document_exitPointerLock),
     JS_CFUNC_DEF("queryCommandSupported", 1, ns_document_queryCommandSupported),
     JS_CFUNC_DEF("queryCommandEnabled",   1, ns_document_queryCommandEnabled),
-    JS_CFUNC_DEF("queryCommandState",     1, ns_event_false),
-    JS_CFUNC_DEF("queryCommandValue",     1, ns_event_noop),
+    JS_CFUNC_DEF("queryCommandIndeterm",  1, ns_event_false),
+    JS_CFUNC_DEF("queryCommandState",     1, ns_document_queryCommandState),
+    JS_CFUNC_DEF("queryCommandValue",     1, ns_document_queryCommandValue),
     JS_CGETSET_DEF("currentScript",      ns_document_get_currentScript, NULL),
     JS_CGETSET_DEF("rootElement",        ns_document_get_documentElement, NULL),
     JS_CGETSET_DEF("fullscreenElement",  ns_document_get_fullscreen_element, NULL),
