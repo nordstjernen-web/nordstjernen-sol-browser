@@ -3,6 +3,10 @@ Changelog:
 
 1.0.58-dev:
 ======
+* A page served as `application/xml` or `text/xml` whose root element is
+  in the XHTML or SVG namespace now renders as a page, with its styles and
+  scripts running, instead of showing as a source listing. Feeds such as RSS
+  and Atom, other XML, and malformed XML keep the listing.
 * Fixed a crash that could hit a tab after hours of use. The page
   view's reference count was changed from its worker thread and from
   the main thread without atomic operations, so an update could be
