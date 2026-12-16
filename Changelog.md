@@ -3,6 +3,16 @@ Changelog:
 
 1.0.58-dev:
 ======
+* Security: `crypto.subtle.generateKey` no longer leaves the private key
+  inside the `publicKey` of a key pair, and `exportKey` checks the key
+  type: `spki` and `raw` need a public key, `pkcs8` a private one.
+  Before, `exportKey("pkcs8", keyPair.publicKey)` returned the private
+  key, even for a pair generated as not extractable.
+* Security: `Intl.RelativeTimeFormat.formatToParts` no longer reads a
+  byte or two past the end of the formatted number when the locale's
+  group or decimal separator is longer than one byte, and
+  `Intl.NumberFormat` now reports an allocation failure while grouping
+  digits instead of reading an unfinished buffer.
 * Fixed a crash that could hit a tab after hours of use. The page
   view's reference count was changed from its worker thread and from
   the main thread without atomic operations, so an update could be
