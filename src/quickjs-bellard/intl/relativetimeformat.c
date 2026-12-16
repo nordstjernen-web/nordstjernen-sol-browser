@@ -733,7 +733,7 @@ static int rtf_add_number_parts(JSContext *ctx, JSValue arr, int *pidx, const ch
     int in_fraction = 0;
 
     while (*p) {
-        if (group_len > 0 && !memcmp(p, group_sep, (size_t)group_len)) {
+        if (group_len > 0 && !strncmp(p, group_sep, (size_t)group_len)) {
             JSValue part = JS_NewObject(ctx);
             if (JS_IsException(part)) return -1;
             JS_SetPropertyStr(ctx, part, "type", JS_NewString(ctx, "group"));
@@ -741,7 +741,7 @@ static int rtf_add_number_parts(JSContext *ctx, JSValue arr, int *pidx, const ch
             JS_SetPropertyStr(ctx, part, "unit", JS_NewString(ctx, unit_name));
             JS_DefinePropertyValueUint32(ctx, arr, (uint32_t)(*pidx)++, part, JS_PROP_C_W_E);
             p += group_len;
-        } else if (decimal_len > 0 && !memcmp(p, decimal_sep, (size_t)decimal_len)) {
+        } else if (decimal_len > 0 && !strncmp(p, decimal_sep, (size_t)decimal_len)) {
             JSValue part = JS_NewObject(ctx);
             if (JS_IsException(part)) return -1;
             JS_SetPropertyStr(ctx, part, "type", JS_NewString(ctx, "decimal"));
