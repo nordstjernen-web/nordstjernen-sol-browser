@@ -953,6 +953,7 @@ typedef struct ns_css_selector {
     char *highlight_name;
 
     int spec_a, spec_b, spec_c;
+    gboolean inner_context;
 
     guint32 ancestor_hashes[4];
     guint   n_ancestor_hashes;

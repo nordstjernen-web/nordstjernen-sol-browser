@@ -1,0 +1,20 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>SVG background without width and height</title>
+<style>
+  body { background: #345; margin: 10px; }
+  .icon { display: inline-block; width: 20px; height: 40px; margin: 0 12px; background-repeat: no-repeat;
+          background-position: center; outline: 1px solid #f66; vertical-align: top;
+          background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 14' fill='white'><path d='M0 0v2h20v-2h-20zm0 8h20v-2h-20v2zm0 6h20v-2h-20v2z'/></svg>"); }
+  .wide { width: 80px; }
+  .len { background-size: 10px; }
+  .h { background-size: auto 7px; }
+  .contain { width: 60px; background-size: contain; }
+  .cover { width: 60px; background-size: cover; }
+</style>
+<span class="icon"></span>
+<span class="icon wide"></span>
+<span class="icon len"></span>
+<span class="icon h"></span>
+<span class="icon contain"></span>
+<span class="icon cover"></span>
