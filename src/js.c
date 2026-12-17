@@ -22206,11 +22206,15 @@ ns_linked_css_text(JSContext *ctx, JSValueConst this_val,
                    int argc, JSValueConst *argv)
 {
     (void)this_val;
-    if (argc < 1) return JS_NewString(ctx, "");
+    ns_js *js = js_from_ctx(ctx);
+    if (!js || ns_js_realm_is_retired(js, ctx) || argc < 1)
+        return JS_NewString(ctx, "");
     const char *url = JS_ToCString(ctx, argv[0]);
     if (!url) return JS_NewString(ctx, "");
-    const char *doc_url = ns_js_current_url(js_from_ctx(ctx));
-    char *text = ns_url_same_origin(doc_url, url) || g_str_has_prefix(url, "data:")
+    const char *doc_url = ns_js_realm_url_or_current(js, ctx);
+    gboolean opaque = ns_js_realm_origin_is_opaque(js, ctx);
+    char *text = (ns_origin_matches(opaque, doc_url, url) ||
+                  g_str_has_prefix(url, "data:"))
                  ? ns_engine_linked_css_text(url) : NULL;
     JS_FreeCString(ctx, url);
     JSValue r = JS_NewString(ctx, text ? text : "");
