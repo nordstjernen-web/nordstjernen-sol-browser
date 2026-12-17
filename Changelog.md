@@ -159,6 +159,28 @@ Changelog:
 * An empty block inside an inline element no longer widens the inline's
   `getBoundingClientRect()` to the full block width: empty fragments are
   left out of the union, as in Chrome.
+* Security: `XMLHttpRequest` from a frame now sends its request as that
+  frame's document, as `fetch()` does. It used the top document's URL, so
+  the `Origin` header, CORS and same-site checks of a subframe's request
+  were those of its parent.
+* Security: the libav demuxer in the renderer refuses to open further
+  files and is limited to Matroska/WebM, Ogg and MP4, as the audio helper
+  already was. Media Source chunks reached it with every demuxer allowed.
+* Security: the WebAuthn request sent to the browser window is written by
+  the engine itself, so a page-defined `Object.prototype.toJSON` can no
+  longer replace it.
+* Security: `Intl` no longer crashes on a `cnr` locale tag with an
+  extension or private-use part, such as `cnr-x-abcd`, and `sh` tags no
+  longer take a script from inside an extension.
+* Security: a basic-shape `clip-path` on an SVG element counts against
+  the SVG node budget, so nested `<g>` and `<use>` elements cannot make
+  its bounding-box pass run for minutes.
+* Security: SVG images decode on the main thread again and the SVG paint
+  callbacks are per thread, so a background image decode cannot race with
+  painting.
+* Security: `about:start` and `about:nordstjernen` fill their templates
+  in one pass, so a page title or URL holding a placeholder name is no
+  longer expanded into markup.
 * Security: turning a plug-in back on from Settings now asks for
   confirmation in the browser window, as installing and removing one
   already did. Before, the settings renderer could switch a turned-off
