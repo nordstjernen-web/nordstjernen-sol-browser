@@ -2958,10 +2958,10 @@ svg_is_hidden(svg_ctx *ctx, const ns_node *n)
     return d && g_ascii_strcasecmp(d, "none") == 0;
 }
 
-static ns_svg_image_resolver g_image_resolver;
-static void *g_image_resolver_data;
-static ns_svg_foreign_painter g_foreign_painter;
-static void *g_foreign_painter_data;
+static __thread ns_svg_image_resolver g_image_resolver;
+static __thread void *g_image_resolver_data;
+static __thread ns_svg_foreign_painter g_foreign_painter;
+static __thread void *g_foreign_painter_data;
 
 void
 ns_svg_set_foreign_painter(ns_svg_foreign_painter painter, void *user_data)

@@ -8976,8 +8976,8 @@ paint_image_fallback(cairo_t *cr, const ns_box *b, const ns_image *img)
     if (has_alt) paint_image_alt_text(cr, b, alt, cx, cy, indent);
 }
 
-static const ns_box *g_svg_foreign_owner;
-static cairo_matrix_t g_svg_foreign_base;
+static __thread const ns_box *g_svg_foreign_owner;
+static __thread cairo_matrix_t g_svg_foreign_base;
 
 static void
 record_svg_foreign_xform(const ns_box *svg_box, guint index, cairo_t *cr)
