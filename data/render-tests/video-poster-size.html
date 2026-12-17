@@ -1,0 +1,18 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>A video without data takes its size from the poster</title>
+<style> body { margin: 10px; } .frame { width: 300px; margin-bottom: 8px; } video { display: block; background: #ddd; } </style>
+<div class="frame"><video id="a" poster="assets/wiki-thumb.png" preload="none"></video></div>
+<div class="frame"><video id="b" poster="assets/wiki-thumb.png" preload="none" style="width: 100%"></video></div>
+<div class="frame"><video id="c" poster="assets/wiki-thumb.png" preload="none" style="height: 60px"></video></div>
+<div class="frame"><video id="d" preload="none" style="width: 100%"></video></div>
+<script>
+function check() {
+  const poster = new Image(); poster.src = "assets/wiki-thumb.png";
+  const pw = poster.naturalWidth, ph = poster.naturalHeight;
+  const size = id => { const r = document.getElementById(id).getBoundingClientRect(); return Math.round(r.width) + "x" + Math.round(r.height); };
+  const want = [pw + "x" + ph, "300x" + Math.round(300 * ph / pw), Math.round(60 * pw / ph) + "x60", "300x150"].join(" ");
+  const got = ["a", "b", "c", "d"].map(size).join(" ");
+  return got === want ? "PASS" : got + " (want " + want + ")";
+}
+</script>

@@ -84,6 +84,11 @@ Changelog:
   another origin. The redirected request used to carry the jar's cookies
   while the CORS check still treated it as uncredentialed, so a response
   with `Access-Control-Allow-Origin: *` was readable.
+* A `<video>` that has no video data yet takes its size from its poster,
+  as HTML specifies, and the poster is loaded and drawn like an image even
+  when the video has no source to play. It was 300x150 with the poster
+  shrunk inside: Zoom's home page showed its "My Notes" video as a
+  thumbnail.
 * Security: turning a plug-in back on from Settings now asks for
   confirmation in the browser window, as installing and removing one
   already did. Before, the settings renderer could switch a turned-off
