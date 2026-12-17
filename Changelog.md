@@ -134,6 +134,12 @@ Changelog:
   reliably. Resuming a track no longer pins the renderer at full CPU, and
   long hi-res tracks keep playing when the page frees already-played audio
   to make room for more.
+* Images no longer load from `data-src`, `data-original`, `data-lazy-src`,
+  `data-srcset` or `data-lazy-srcset`. These belong to lazy-loading
+  scripts, which copy them into `src` when an image comes into view;
+  reading them ahead of the script loaded images the page did not ask
+  for, gave empty placeholders a size, and preferred `data-src` over a
+  real `src`.
 * WebRTC: remote video shows up in Google Meet calls. `getStats()` now
   names the `ssrc`, `mid` and `trackIdentifier` of every RTP stream (Meet
   treated a stream without an `ssrc` as never received), a remote slot

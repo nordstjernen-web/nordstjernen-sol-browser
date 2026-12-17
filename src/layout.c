@@ -6420,17 +6420,6 @@ ns_layout_select_srcset(const char *srcset, const char *sizes)
 }
 
 static gboolean
-srcset_has_width_descriptor(const char *srcset)
-{
-    GArray *cands = srcset_parse(srcset);
-    gboolean any = FALSE;
-    for (guint i = 0; i < cands->len && !any; i++)
-        any = g_array_index(cands, srcset_candidate, i).width > 0;
-    srcset_candidates_free(cands);
-    return any;
-}
-
-static gboolean
 ns_pixbuf_likely_supports(const char *mime)
 {
     if (!mime || !*mime) return TRUE;
@@ -6453,22 +6442,18 @@ pick_picture_source_url(const ns_node *picture, const ns_node *img,
         const char *media = ns_element_get_attr(c, "media");
         if (media && *media && !ns_css_media_query_matches(media)) continue;
         const char *sizes = ns_element_get_attr(c, "sizes");
-        const char *sets[2] = { ns_element_get_attr(c, "data-srcset"),
-                                ns_element_get_attr(c, "srcset") };
-        for (int i = 0; i < 2; i++) {
-            double d = 1.0;
-            char *u = srcset_select(sets[i], sizes, NULL, &d);
-            if (u && !g_str_has_prefix(u, "data:")) {
-                g_free(data_fallback);
-                *density = d;
-                return u;
-            }
-            if (u && !data_fallback) {
-                data_fallback = u;
-                data_density = d;
-            } else {
-                g_free(u);
-            }
+        double d = 1.0;
+        char *u = srcset_select(ns_element_get_attr(c, "srcset"), sizes, NULL, &d);
+        if (u && !g_str_has_prefix(u, "data:")) {
+            g_free(data_fallback);
+            *density = d;
+            return u;
+        }
+        if (u && !data_fallback) {
+            data_fallback = u;
+            data_density = d;
+        } else {
+            g_free(u);
         }
         const char *s = ns_element_get_attr(c, "src");
         if (s && *s) {
@@ -6493,23 +6478,11 @@ pick_img_url(const ns_node *n, double *density)
     if (!n) return NULL;
     const char *src    = ns_element_get_attr(n, "src");
     const char *srcset = ns_element_get_attr(n, "srcset");
-    const char *dsrc   = ns_element_get_attr(n, "data-src");
-    if (!dsrc || !*dsrc) dsrc = ns_element_get_attr(n, "data-original");
-    if (!dsrc || !*dsrc) dsrc = ns_element_get_attr(n, "data-lazy-src");
-    const char *dsset  = ns_element_get_attr(n, "data-srcset");
-    if (!dsset || !*dsset) dsset = ns_element_get_attr(n, "data-lazy-srcset");
     const char *sizes  = ns_element_get_attr(n, "sizes");
 
     *density = 1.0;
-    char *u = srcset_select(dsset, sizes, NULL, density);
-    if (u && (srcset_has_width_descriptor(dsset) || !dsrc || !*dsrc))
-        return u;
-    g_free(u);
-    *density = 1.0;
-    if (dsrc && *dsrc) return g_strdup(dsrc);
-
     gboolean placeholder = src && g_str_has_prefix(src, "data:");
-    u = srcset_select(srcset, sizes, placeholder ? NULL : src, density);
+    char *u = srcset_select(srcset, sizes, placeholder ? NULL : src, density);
     if (u) return u;
     *density = 1.0;
     if (src && *src) return g_strdup(src);
