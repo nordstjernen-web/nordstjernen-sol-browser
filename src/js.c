@@ -2904,6 +2904,17 @@ ns_nav_screen_metrics(int *width, int *height,
     *avail_height = 1040;
     *avail_left = 0;
     *avail_top = 0;
+    const char *shell_screen = g_getenv("NS_SCREEN_SIZE");
+    int shell_width = 0, shell_height = 0;
+    if (shell_screen &&
+        sscanf(shell_screen, "%dx%d", &shell_width, &shell_height) == 2 &&
+        shell_width > 0 && shell_width <= 32767 &&
+        shell_height > 0 && shell_height <= 32767) {
+        *width = shell_width;
+        *height = shell_height;
+        *avail_width = shell_width;
+        *avail_height = shell_height;
+    }
 #ifdef G_OS_WIN32
     int screen_width = GetSystemMetrics(SM_CXSCREEN);
     int screen_height = GetSystemMetrics(SM_CYSCREEN);

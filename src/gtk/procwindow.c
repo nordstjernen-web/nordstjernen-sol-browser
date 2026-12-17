@@ -972,6 +972,29 @@ env_changed(const char *name, const char *want)
     return TRUE;
 }
 
+static GdkMonitor *
+window_monitor(GtkWidget *window)
+{
+    GdkDisplay *display = gtk_widget_get_display(window);
+    GdkSurface *surface = gtk_native_get_surface(GTK_NATIVE(window));
+    if (surface)
+        return g_object_ref(gdk_display_get_monitor_at_surface(display, surface));
+    return g_list_model_get_item(gdk_display_get_monitors(display), 0);
+}
+
+static void
+publish_screen_size(ProcWindow *pw)
+{
+    g_autoptr(GdkMonitor) monitor = window_monitor(pw->window);
+    if (!monitor) return;
+    GdkRectangle geometry;
+    gdk_monitor_get_geometry(monitor, &geometry);
+    if (geometry.width <= 0 || geometry.height <= 0) return;
+    g_autofree char *size = g_strdup_printf("%dx%d", geometry.width,
+                                            geometry.height);
+    env_changed("NS_SCREEN_SIZE", size);
+}
+
 static void
 apply_media_preferences(ProcWindow *pw)
 {
@@ -4233,6 +4256,7 @@ on_proc_activate(GtkApplication *app, gpointer user_data)
     install_chrome_css();
     ProcWindow *pw = proc_window_new(app);
     gtk_window_present(GTK_WINDOW(pw->window));
+    publish_screen_size(pw);
     apply_media_preferences(pw);
 
     gboolean crashed = ns_crashmark_open();

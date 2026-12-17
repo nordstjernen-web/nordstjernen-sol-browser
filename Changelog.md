@@ -3,6 +3,10 @@ Changelog:
 
 1.0.58-dev:
 ======
+* `screen.width` and `screen.height` now give the size of the monitor
+  the window is on, on Linux and macOS too. They always said 1920×1080
+  there, so pages that size themselves from the screen, and the
+  `device-width` media queries, were wrong on every other display.
 * `getComputedStyle()` reports `transform-origin` and
   `perspective-origin` in pixels against the border box, as Chrome does,
   instead of an internal `translate(…)` form. An element that is not
