@@ -215,6 +215,8 @@ ns_set_active_js(ns_js *js)
 #define NS_WPT_DRAG_THRESHOLD_PX 3.0
 #define NS_LAZY_FRAME_ATTR "data-nd-frame-lazy"
 #define NS_MOUSE_POINTER_ID 1
+#define NS_TOUCH_POINTER_ID_BASE 2
+#define NS_TOUCH_POINTS_MAX 10
 
 static void
 ns_js_note_user_activation(ns_js *js)
@@ -2891,6 +2893,14 @@ ns_nav_device_memory(void)
     guint64 upper = lower << 1;
     guint64 nearest = mib - lower <= upper - mib ? lower : upper;
     return MIN((double)nearest / 1024.0, 8.0);
+}
+
+static int
+ns_nav_max_touch_points(void)
+{
+    const char *shell_points = g_getenv("NS_TOUCH_POINTS");
+    int points = shell_points ? atoi(shell_points) : 0;
+    return CLAMP(points, 0, NS_TOUCH_POINTS_MAX);
 }
 
 static void
@@ -38085,8 +38095,14 @@ ns_touch_event_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSValueCons
                                              "changedTouches" };
         JSValue arr = argc >= 2 && JS_IsObject(argv[1])
             ? JS_GetPropertyStr(ctx, argv[1], lists[i]) : JS_UNDEFINED;
-        if (!JS_IsObject(arr)) { JS_FreeValue(ctx, arr); arr = JS_NewArray(ctx); }
-        JS_SetPropertyStr(ctx, ev, lists[i], arr);
+        JSValue list = JS_NewArray(ctx);
+        ns_set_instance_proto(ctx, list, "TouchList");
+        uint32_t n = JS_IsArray(arr) ? ns_js_array_length(ctx, arr) : 0;
+        for (uint32_t t = 0; t < n; t++)
+            JS_SetPropertyUint32(ctx, list, t,
+                                 JS_GetPropertyUint32(ctx, arr, t));
+        JS_FreeValue(ctx, arr);
+        JS_SetPropertyStr(ctx, ev, lists[i], list);
     }
     ns_event_apply_modifier_init(ctx, ev, argc >= 2 ? argv[1] : JS_UNDEFINED);
     return ev;
@@ -40833,9 +40849,12 @@ ns_js_build_mouse_event(ns_js *js, const ns_node *target, const char *type,
                           strcmp(type, "auxclick") == 0 ||
                           strcmp(type, "contextmenu") == 0;
     if (is_pointer || click_like) {
+        gboolean from_touch = js->touch_compat && click_like;
         ns_event_put(ctx, event, "pointerId",
-                     JS_NewInt32(ctx, NS_MOUSE_POINTER_ID));
-        ns_event_put(ctx, event, "pointerType", JS_NewString(ctx, "mouse"));
+                     JS_NewInt32(ctx, from_touch ? NS_TOUCH_POINTER_ID_BASE
+                                                 : NS_MOUSE_POINTER_ID));
+        ns_event_put(ctx, event, "pointerType",
+                     JS_NewString(ctx, from_touch ? "touch" : "mouse"));
         ns_event_put(ctx, event, "isPrimary",   is_pointer ? JS_TRUE : JS_FALSE);
         ns_event_put(ctx, event, "pressure",
                           JS_NewFloat64(ctx, is_pointer && buttons ? 0.5 : 0.0));
@@ -40901,6 +40920,264 @@ ns_js_dispatch_mouse_event(ns_js *js, const ns_node *target, const char *type,
                                              client_y, page_x, page_y, button,
                                              buttons, -1, shift, ctrl, alt,
                                              meta, related, default_prevented);
+}
+
+static JSValue
+ns_touch_active_list(JSContext *ctx)
+{
+    JSValue global = JS_GetGlobalObject(ctx);
+    JSValue list = JS_GetPropertyStr(ctx, global, "\xfftouches");
+    if (!JS_IsArray(list)) {
+        JS_FreeValue(ctx, list);
+        list = JS_NewArray(ctx);
+        JS_DefinePropertyValueStr(ctx, global, "\xfftouches",
+                                  JS_DupValue(ctx, list),
+                                  JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
+    }
+    JS_FreeValue(ctx, global);
+    return list;
+}
+
+static void
+ns_touch_store_active_list(JSContext *ctx, JSValue list)
+{
+    JSValue global = JS_GetGlobalObject(ctx);
+    JS_DefinePropertyValueStr(ctx, global, "\xfftouches", list,
+                              JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
+    JS_FreeValue(ctx, global);
+}
+
+static int
+ns_touch_identifier(JSContext *ctx, JSValueConst touch)
+{
+    int32_t id = -1;
+    JSValue v = JS_GetPropertyStr(ctx, touch, "identifier");
+    if (JS_ToInt32(ctx, &id, v)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        id = -1;
+    }
+    JS_FreeValue(ctx, v);
+    return id;
+}
+
+static const ns_node *
+ns_touch_target_node(JSContext *ctx, JSValueConst touch)
+{
+    JSValue v = JS_GetPropertyStr(ctx, touch, "target");
+    const ns_node *node = ns_unwrap_element(v);
+    JS_FreeValue(ctx, v);
+    return node;
+}
+
+static JSValue
+ns_touch_list_new(JSContext *ctx)
+{
+    JSValue list = JS_NewArray(ctx);
+    ns_set_instance_proto(ctx, list, "TouchList");
+    return list;
+}
+
+static JSValue
+ns_touch_new(JSContext *ctx, int id, const ns_node *target,
+             JSValueConst pointer_event, gboolean pressed)
+{
+    static const char *const coords[] = {
+        "clientX", "clientY", "pageX", "pageY", "screenX", "screenY",
+    };
+    JSValue touch = JS_NewObject(ctx);
+    ns_set_instance_proto(ctx, touch, "Touch");
+    ns_event_put(ctx, touch, "identifier", JS_NewInt32(ctx, id));
+    ns_event_put(ctx, touch, "target", ns_make_element(ctx, target));
+    for (gsize i = 0; i < G_N_ELEMENTS(coords); i++)
+        ns_event_put(ctx, touch, coords[i],
+                     JS_GetPropertyStr(ctx, pointer_event, coords[i]));
+    ns_event_put(ctx, touch, "radiusX", JS_NewInt32(ctx, 1));
+    ns_event_put(ctx, touch, "radiusY", JS_NewInt32(ctx, 1));
+    ns_event_put(ctx, touch, "rotationAngle", JS_NewInt32(ctx, 0));
+    ns_event_put(ctx, touch, "force", JS_NewFloat64(ctx, pressed ? 1.0 : 0.0));
+    return touch;
+}
+
+static JSValue
+ns_touch_pointer_event(ns_js *js, const ns_node *target, const char *type,
+                       int id, gboolean primary, gboolean pressed,
+                       double client_x, double client_y,
+                       double page_x, double page_y, JSContext **out_ctx)
+{
+    JSValue event = ns_js_build_mouse_event(js, target, type, client_x,
+                                            client_y, page_x, page_y, 0,
+                                            pressed ? 1 : 0, FALSE, FALSE,
+                                            FALSE, FALSE, NULL, out_ctx);
+    JSContext *ctx = *out_ctx;
+    ns_event_put(ctx, event, "pointerId",
+                 JS_NewInt32(ctx, NS_TOUCH_POINTER_ID_BASE + id));
+    ns_event_put(ctx, event, "pointerType", JS_NewString(ctx, "touch"));
+    ns_event_put(ctx, event, "isPrimary", primary ? JS_TRUE : JS_FALSE);
+    ns_event_put(ctx, event, "pressure",
+                 JS_NewFloat64(ctx, pressed ? 0.5 : 0.0));
+    ns_event_put(ctx, event, "movementX", JS_NewInt32(ctx, 0));
+    ns_event_put(ctx, event, "movementY", JS_NewInt32(ctx, 0));
+    if (strcmp(type, "pointercancel") == 0)
+        ns_event_put(ctx, event, "cancelable", JS_FALSE);
+    return event;
+}
+
+static void
+ns_touch_fire_pointer(ns_js *js, const ns_node *target, const char *type,
+                      int id, gboolean primary, gboolean pressed,
+                      double client_x, double client_y,
+                      double page_x, double page_y)
+{
+    JSContext *ctx = NULL;
+    JSValue event = ns_touch_pointer_event(js, target, type, id, primary,
+                                           pressed, client_x, client_y,
+                                           page_x, page_y, &ctx);
+    ns_js_dispatch_built_event(js, target, type, event, NULL);
+}
+
+static JSValue
+ns_touch_event_new(JSContext *ctx, JSContext *state_ctx, JSValueConst active,
+                   const ns_node *target, const char *type,
+                   JSValueConst changed)
+{
+    JSValue event = ns_make_event(ctx, type, target);
+    JSValue touches = ns_touch_list_new(ctx);
+    JSValue target_touches = ns_touch_list_new(ctx);
+    JSValue changed_touches = ns_touch_list_new(ctx);
+    uint32_t n = ns_js_array_length(state_ctx, active);
+    uint32_t n_target = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        JSValue touch = JS_GetPropertyUint32(state_ctx, active, i);
+        if (ns_touch_target_node(state_ctx, touch) == target)
+            JS_SetPropertyUint32(ctx, target_touches, n_target++,
+                                 JS_DupValue(ctx, touch));
+        JS_SetPropertyUint32(ctx, touches, i, touch);
+    }
+    JS_SetPropertyUint32(ctx, changed_touches, 0, JS_DupValue(ctx, changed));
+    ns_event_put(ctx, event, "bubbles", JS_TRUE);
+    ns_event_put(ctx, event, "composed", JS_TRUE);
+    ns_event_put(ctx, event, "cancelable",
+                 strcmp(type, "touchcancel") == 0 ? JS_FALSE : JS_TRUE);
+    ns_event_put(ctx, event, "touches", touches);
+    ns_event_put(ctx, event, "targetTouches", target_touches);
+    ns_event_put(ctx, event, "changedTouches", changed_touches);
+    ns_event_put(ctx, event, "altKey", JS_FALSE);
+    ns_event_put(ctx, event, "ctrlKey", JS_FALSE);
+    ns_event_put(ctx, event, "metaKey", JS_FALSE);
+    ns_event_put(ctx, event, "shiftKey", JS_FALSE);
+    ns_event_put(ctx, event, "detail", JS_NewInt32(ctx, 0));
+    ns_event_put(ctx, event, "view", JS_GetGlobalObject(ctx));
+    ns_event_put(ctx, event, "timeStamp",
+                 JS_NewFloat64(ctx, ns_perf_realm_now_ms(ctx)));
+    return event;
+}
+
+static JSValue
+ns_touch_list_after(JSContext *ctx, JSValueConst active, int index,
+                    ns_js_touch_phase phase, JSValueConst touch)
+{
+    JSValue next = JS_NewArray(ctx);
+    uint32_t n = ns_js_array_length(ctx, active);
+    uint32_t out = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        if ((int)i != index) {
+            JS_SetPropertyUint32(ctx, next, out++,
+                                 JS_GetPropertyUint32(ctx, active, i));
+        } else if (phase == NS_JS_TOUCH_MOVE) {
+            JS_SetPropertyUint32(ctx, next, out++, JS_DupValue(ctx, touch));
+        }
+    }
+    if (phase == NS_JS_TOUCH_START)
+        JS_SetPropertyUint32(ctx, next, out, JS_DupValue(ctx, touch));
+    return next;
+}
+
+gboolean
+ns_js_dispatch_touch(ns_js *js, ns_js_touch_phase phase, int id,
+                     const ns_node *hit, double client_x, double client_y,
+                     double page_x, double page_y,
+                     gboolean *default_prevented)
+{
+    static const char *const pointer_types[] = {
+        "pointerdown", "pointermove", "pointerup", "pointercancel",
+    };
+    static const char *const touch_types[] = {
+        "touchstart", "touchmove", "touchend", "touchcancel",
+    };
+    if (default_prevented) *default_prevented = FALSE;
+    if (!js || !js->ctx || js->halted || js->in_pump) return FALSE;
+    if (id < 0 || id >= NS_TOUCH_POINTS_MAX) return FALSE;
+    if (phase < NS_JS_TOUCH_START || phase > NS_JS_TOUCH_CANCEL) return FALSE;
+    JSContext *state_ctx = js->main_realm_ctx ? js->main_realm_ctx : js->ctx;
+    JSValue active = ns_touch_active_list(state_ctx);
+    uint32_t n_active = ns_js_array_length(state_ctx, active);
+    int index = -1;
+    const ns_node *target = NULL;
+    for (uint32_t i = 0; i < n_active && index < 0; i++) {
+        JSValue touch = JS_GetPropertyUint32(state_ctx, active, i);
+        if (ns_touch_identifier(state_ctx, touch) == id) {
+            index = (int)i;
+            target = ns_touch_target_node(state_ctx, touch);
+        }
+        JS_FreeValue(state_ctx, touch);
+    }
+    gboolean starting = phase == NS_JS_TOUCH_START;
+    if (starting) target = index < 0 ? hit : NULL;
+    if (!target) {
+        if (index >= 0)
+            ns_touch_store_active_list(state_ctx,
+                ns_touch_list_after(state_ctx, active, index,
+                                    NS_JS_TOUCH_END, JS_UNDEFINED));
+        JS_FreeValue(state_ctx, active);
+        return FALSE;
+    }
+    if (starting && n_active == 0) js->touch_primary = id + 1;
+    gboolean primary = js->touch_primary == id + 1;
+    gboolean pressed = phase == NS_JS_TOUCH_START || phase == NS_JS_TOUCH_MOVE;
+    gboolean ending = phase == NS_JS_TOUCH_END || phase == NS_JS_TOUCH_CANCEL;
+    if (starting) {
+        ns_touch_fire_pointer(js, target, "pointerover", id, primary, FALSE,
+                              client_x, client_y, page_x, page_y);
+        ns_touch_fire_pointer(js, target, "pointerenter", id, primary, FALSE,
+                              client_x, client_y, page_x, page_y);
+    }
+    if (phase != NS_JS_TOUCH_MOVE && phase != NS_JS_TOUCH_CANCEL)
+        ns_js_note_user_activation(js);
+    JSContext *ctx = NULL;
+    JSValue pointer_event = ns_touch_pointer_event(js, target,
+                                                   pointer_types[phase], id,
+                                                   primary, pressed, client_x,
+                                                   client_y, page_x, page_y,
+                                                   &ctx);
+    JSValue touch = ns_touch_new(ctx, id, target, pointer_event, pressed);
+    if (phase == NS_JS_TOUCH_START || phase == NS_JS_TOUCH_END) {
+        ns_js_popover_light_dismiss(js, target, phase == NS_JS_TOUCH_END);
+        ns_js_dialog_light_dismiss(js, target, phase == NS_JS_TOUCH_END);
+    }
+    ns_js_dispatch_built_event(js, target, pointer_types[phase],
+                               pointer_event, NULL);
+    if (ending) {
+        ns_touch_fire_pointer(js, target, "pointerout", id, primary, FALSE,
+                              client_x, client_y, page_x, page_y);
+        ns_touch_fire_pointer(js, target, "pointerleave", id, primary, FALSE,
+                              client_x, client_y, page_x, page_y);
+        if (primary) js->touch_primary = 0;
+    }
+    JSValue next = ns_touch_list_after(state_ctx, active, index, phase, touch);
+    JS_FreeValue(state_ctx, active);
+    ns_touch_store_active_list(state_ctx, JS_DupValue(state_ctx, next));
+    JSValue touch_event = ns_touch_event_new(ctx, state_ctx, next, target,
+                                             touch_types[phase], touch);
+    JS_FreeValue(state_ctx, next);
+    JS_FreeValue(ctx, touch);
+    return ns_js_dispatch_built_event(js, target, touch_types[phase],
+                                      touch_event, default_prevented);
+}
+
+void
+ns_js_set_touch_compat(ns_js *js, gboolean compat)
+{
+    if (js) js->touch_compat = compat;
 }
 
 static void
@@ -65905,13 +66182,21 @@ static const char *const ns_event_handler_names[] = {
     "onwebkitanimationiteration", "onwebkitanimationstart",
     "onwebkittransitionend", "onwheel",
     "onbegin", "onend", "onrepeat",
+    "ontouchcancel", "ontouchend", "ontouchmove", "ontouchstart",
 };
+
+static gboolean
+ns_event_handler_name_exposed(const char *name)
+{
+    return !g_str_has_prefix(name, "ontouch") || ns_nav_max_touch_points() > 0;
+}
 
 static void
 ns_install_event_handler_props(JSContext *ctx, JSValueConst target)
 {
     for (gsize i = 0; i < G_N_ELEMENTS(ns_event_handler_names); i++)
-        ns_set_if_missing(ctx, target, ns_event_handler_names[i], JS_NULL);
+        if (ns_event_handler_name_exposed(ns_event_handler_names[i]))
+            ns_set_if_missing(ctx, target, ns_event_handler_names[i], JS_NULL);
 }
 
 static void
@@ -65992,6 +66277,7 @@ ns_install_event_handler_accessors(JSContext *ctx, JSValueConst proto,
     if (!JS_IsObject(proto)) return;
     for (gsize i = 0; i < G_N_ELEMENTS(ns_event_handler_names); i++) {
         const char *name = ns_event_handler_names[i];
+        if (!ns_event_handler_name_exposed(name)) continue;
         gboolean smil = strcmp(name, "onbegin") == 0 ||
                         strcmp(name, "onend") == 0 ||
                         strcmp(name, "onrepeat") == 0;
@@ -66740,6 +67026,7 @@ ns_install_node_shapes(JSContext *ctx)
     "onseeked onseeking onselect onselectionchange onselectstart " \
     "onslotchange onstalled onsubmit onsuspend ontimeupdate ontoggle " \
     "ontransitioncancel ontransitionend ontransitionrun " \
+    "ontouchcancel ontouchend ontouchmove ontouchstart " \
     "ontransitionstart onvolumechange onwaiting onwebkitanimationend " \
     "onwebkitanimationiteration onwebkitanimationstart " \
     "onwebkittransitionend onwheel "
@@ -68090,7 +68377,7 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
                           JS_NewString(ctx, "20181001000000"));
     }
     JS_SetPropertyStr(ctx, navigator, "maxTouchPoints",
-                      JS_NewInt32(ctx, 0));
+                      JS_NewInt32(ctx, ns_nav_max_touch_points()));
 
     JS_SetPropertyStr(ctx, navigator, "deviceMemory",
                       JS_NewFloat64(ctx, ns_nav_device_memory()));

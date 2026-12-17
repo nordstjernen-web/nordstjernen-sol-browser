@@ -996,6 +996,16 @@ publish_screen_size(ProcWindow *pw)
 }
 
 static void
+publish_touch_points(ProcWindow *pw)
+{
+    GdkSeat *seat = gdk_display_get_default_seat(
+        gtk_widget_get_display(pw->window));
+    gboolean touch = seat && (gdk_seat_get_capabilities(seat) &
+                              GDK_SEAT_CAPABILITY_TOUCH);
+    env_changed("NS_TOUCH_POINTS", touch ? "10" : "0");
+}
+
+static void
 apply_media_preferences(ProcWindow *pw)
 {
     const ns_config *cfg = ns_config_get();
@@ -4257,6 +4267,7 @@ on_proc_activate(GtkApplication *app, gpointer user_data)
     ProcWindow *pw = proc_window_new(app);
     gtk_window_present(GTK_WINDOW(pw->window));
     publish_screen_size(pw);
+    publish_touch_points(pw);
     apply_media_preferences(pw);
 
     gboolean crashed = ns_crashmark_open();

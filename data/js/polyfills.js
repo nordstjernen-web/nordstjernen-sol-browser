@@ -2177,6 +2177,41 @@
         defineCtor('NodeFilter', NF);
     }
 
+    if (typeof global.Touch !== 'function') {
+        var touchMembers = ['clientX', 'clientY', 'pageX', 'pageY', 'screenX', 'screenY',
+                            'radiusX', 'radiusY', 'rotationAngle', 'force'];
+        var Touch = function Touch(init) {
+            if (!new.target) throw new TypeError("Failed to construct 'Touch': Please use the 'new' operator");
+            if (init === null || typeof init !== 'object')
+                throw new TypeError("Failed to construct 'Touch': 1 argument required");
+            if (init.identifier === undefined || init.target === undefined)
+                throw new TypeError("Failed to construct 'Touch': required member is undefined");
+            if (!(init.target instanceof global.EventTarget))
+                throw new TypeError("Failed to construct 'Touch': member target is not of type EventTarget");
+            var define = function (self, name, value) {
+                Object.defineProperty(self, name, {
+                    value: value, writable: true, enumerable: true, configurable: true
+                });
+            };
+            define(this, 'identifier', init.identifier | 0);
+            define(this, 'target', init.target);
+            for (var i = 0; i < touchMembers.length; i++) {
+                var v = init[touchMembers[i]];
+                v = v === undefined ? 0 : Number(v);
+                if (!isFinite(v)) throw new TypeError("Failed to construct 'Touch': The provided value is non-finite");
+                define(this, touchMembers[i], v);
+            }
+        };
+        defineCtor('Touch', Touch);
+        var TouchList = function TouchList() { throw new TypeError('Illegal constructor'); };
+        TouchList.prototype.item = function item(index) {
+            var touch = this[index >>> 0];
+            return touch === undefined ? null : touch;
+        };
+        TouchList.prototype[Symbol.iterator] = Array.prototype[Symbol.iterator];
+        defineCtor('TouchList', TouchList);
+    }
+
     try {
         var doc = global.document;
         if (doc && doc.createElement) {
@@ -2196,7 +2231,6 @@
                     'webkittransitionend',
                     'pointerdown','pointerup','pointermove','pointerenter',
                     'pointerleave','pointerover','pointerout','pointercancel',
-                    'touchstart','touchend','touchmove','touchcancel',
                     'drag','dragstart','dragend','dragenter','dragleave','dragover','drop',
                     'scroll','resize',
                     'copy','cut','paste',

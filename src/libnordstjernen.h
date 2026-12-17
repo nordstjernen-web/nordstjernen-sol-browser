@@ -170,6 +170,9 @@ enum {
 };
 int ns_browser_contextmenu_full(ns_browser *browser, int x, int y,
                                 int *out_edit);
+int ns_browser_touch(ns_browser *browser, int phase, int id, int x, int y);
+int ns_browser_touch_blocks_mouse(const ns_browser *browser);
+void ns_browser_set_touch_compat(ns_browser *browser, int compat);
 
 int ns_browser_find(ns_browser *browser, const char *query, int case_sensitive,
                     int direction, int from_y, int *out_total,
