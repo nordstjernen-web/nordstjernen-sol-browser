@@ -161,6 +161,10 @@ Changelog:
   load stayed in the web page's renderer, which then counted as the
   settings page. Opening Settings or Plug-ins from the menu while the tab
   is downloading uses a new tab, so the download goes on.
+* A module script URL is fetched and evaluated once per document, as
+  the module map requires. Each `<script type="module" src>` with the
+  same URL ran the module again: Microsoft's home page has 226 module
+  script tags for 32 URLs.
 * Cookies: a cookie set while the store is being written to disk is no
   longer missing from a page that loads its cookies at that moment, and
   clearing cookies during such a write cannot bring them back. A `Max-Age`
