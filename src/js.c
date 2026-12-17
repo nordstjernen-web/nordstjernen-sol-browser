@@ -11201,11 +11201,11 @@ ns_fetch_response_object(ns_js_fetch_state *st, const ns_response *resp,
     JS_SetPropertyStr(st->ctx, r, "url",
         JS_NewString(st->ctx, allow && resp->final_url
                               ? resp->final_url : ""));
+    gboolean same_origin = ns_origin_matches(st->opaque_origin, origin_url,
+                                             resp->final_url);
     JS_SetPropertyStr(st->ctx, r, "type",
         JS_NewString(st->ctx, !allow ? "opaque"
-            : ns_origin_matches(st->opaque_origin, origin_url,
-                                resp->final_url)
-                ? "basic" : "cors"));
+            : same_origin ? "basic" : "cors"));
     JS_SetPropertyStr(st->ctx, r, "redirected",
         JS_NewBool(st->ctx, allow && resp->redirect_count > 0));
     JS_SetPropertyStr(st->ctx, r, "redirectCount",
@@ -11213,8 +11213,6 @@ ns_fetch_response_object(ns_js_fetch_state *st, const ns_response *resp,
     JS_SetPropertyStr(st->ctx, r, "bodyUsed", JS_FALSE);
     JSValue header_init = JS_NewObject(st->ctx);
     if (allow) {
-        gboolean same_origin = ns_url_same_origin(
-            st->js ? st->js->current_url : NULL, resp->final_url);
         g_autofree char *exposed = same_origin ? NULL
             : ns_cors_exposed_raw_headers(resp->raw_headers);
         g_autofree char *expose = same_origin ? NULL
