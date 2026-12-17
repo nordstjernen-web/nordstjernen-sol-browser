@@ -76226,6 +76226,15 @@ ns_js_script_realm(ns_js *js, const ns_node *script)
 }
 
 static gboolean
+ns_js_module_already_loaded(ns_js *js, ns_node *script, const char *url)
+{
+    JSContext *realm = ns_js_script_realm(js, script);
+    if (!realm || realm == js->ctx)
+        realm = js->module_ctx ? js->module_ctx : js->ctx;
+    return JS_FindLoadedModule(realm, url) != NULL;
+}
+
+static gboolean
 ns_js_eval_script_source(ns_js *js, ns_node *script, const char *source,
                          gsize length, const char *origin,
                          gboolean is_module)
@@ -76413,6 +76422,11 @@ ns_js_run_script_element(ns_js *js, ns_node *n, const char *origin)
             }
             g_free(abs_url);
             ns_js_dispatch_resource_event(js, n, "error");
+            return;
+        }
+        if (is_module && ns_js_module_already_loaded(js, n, abs_url)) {
+            g_free(abs_url);
+            ns_js_dispatch_resource_event(js, n, "load");
             return;
         }
         GError *err = NULL;
