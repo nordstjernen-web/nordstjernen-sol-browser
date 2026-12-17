@@ -9362,11 +9362,20 @@ box_last_baseline(const ns_box *b, double *out)
 }
 
 static gboolean
-first_childless_item_bottom_edge(const ns_box *container, double *out)
+first_item_synthesized_baseline(const ns_box *container, double *out,
+                                int depth)
 {
     for (const ns_box *c = container->first_child; c; c = c->next_sibling) {
         if (style_is_absolute_or_fixed(c->style)) continue;
-        if (c->first_child || c->kind == NS_BOX_INLINE) return FALSE;
+        if (c->kind == NS_BOX_INLINE) return FALSE;
+        double inner;
+        if (depth < NS_LAYOUT_MAX_DEPTH &&
+            (box_is_flex_container(c) || box_is_grid_container(c)) &&
+            !style_has_layout_containment(c->style) &&
+            first_item_synthesized_baseline(c, &inner, depth + 1)) {
+            *out = (c->y - container->y) + inner;
+            return TRUE;
+        }
         *out = (c->y - container->y) + c->margin.top + c->border.top +
                c->padding.top + c->content_height + c->padding.bottom +
                c->border.bottom;
@@ -9391,7 +9400,7 @@ inline_atomic_baseline(const ns_box *ab, double *out)
     if (box_first_baseline(ab, out)) return TRUE;
     return (box_is_flex_container(ab) || box_is_grid_container(ab)) &&
            !style_has_layout_containment(ab->style) &&
-           first_childless_item_bottom_edge(ab, out);
+           first_item_synthesized_baseline(ab, out, 0);
 }
 
 static const char *
@@ -11460,9 +11469,10 @@ layout_image(ns_box *box, double parent_content_width)
     box->has_flex_main = FALSE;
     if (svg_flex_main)
         w = box->flex_main_size > 0 ? box->flex_main_size : 0;
-    else if (wv && (wv->kind == NS_CSS_V_LENGTH || wv->kind == NS_CSS_V_CALC))
+    else if (wv && (wv->kind == NS_CSS_V_LENGTH || wv->kind == NS_CSS_V_CALC)) {
         w = length_resolve(wv, pct_width_base, -1);
-    else if (height_keyword_stretches(wv)) {
+        if (w >= 0) w = MAX(w - image_border_box_extras(box), 0);
+    } else if (height_keyword_stretches(wv)) {
         w = parent_content_width
           - box->margin.left - box->margin.right
           - box->padding.left - box->padding.right
@@ -11480,6 +11490,9 @@ layout_image(ns_box *box, double parent_content_width)
         } else {
             h = resolve_used_height(box, hv, parent_content_width, -1);
         }
+        if (h >= 0 && flex_box_is_border_box(box))
+            h = MAX(h - box->padding.top - box->padding.bottom -
+                    box->border.top - box->border.bottom, 0);
     } else if (height_keyword_stretches(hv)) {
         double cb_h = containing_block_definite_height(box);
         if (cb_h >= 0) {
@@ -11571,10 +11584,16 @@ layout_image(ns_box *box, double parent_content_width)
         w = h * (nat_w / nat_h);
 
     double bs_extras = image_border_box_extras(box);
+    double bs_vextras = flex_box_is_border_box(box)
+        ? box->padding.top + box->padding.bottom +
+          box->border.top + box->border.bottom
+        : 0;
     double max_w = image_content_limit(mxw, pct_width_base, bs_extras);
     double max_h = resolve_used_height(box, mxh, parent_content_width, -1);
     double min_w = image_content_limit(mnw, pct_width_base, bs_extras);
     double min_h = resolve_used_height(box, mnh, parent_content_width, -1);
+    if (max_h >= 0) max_h = MAX(max_h - bs_vextras, 0);
+    if (min_h >= 0) min_h = MAX(min_h - bs_vextras, 0);
     double keyword_w = intrinsic_ratio > 0 && h_specified ? h * intrinsic_ratio : nat_w;
     if (max_w < 0 && replaced_size_keyword(mxw) && keyword_w >= 0) max_w = keyword_w;
     if (min_w < 0 && replaced_size_keyword(mnw) && keyword_w >= 0) min_w = keyword_w;

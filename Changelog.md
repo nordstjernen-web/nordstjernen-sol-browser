@@ -117,6 +117,12 @@ Changelog:
   host or one of its ancestors matches X. It matched every host, so
   right-to-left and dark-theme rules applied everywhere: Reddit's search
   field put its placeholder at the right edge.
+* An inline flex or grid container whose first item has no text, such as
+  an icon button, now takes its baseline from the bottom of that item,
+  looking into nested flex and grid items, as CSS Flexbox synthesizes
+  it. It fell back to its own bottom edge, so a line holding a 32px icon
+  button grew to 36px: every post on Reddit was 4px taller than in
+  Chrome.
 * Security: turning a plug-in back on from Settings now asks for
   confirmation in the browser window, as installing and removing one
   already did. Before, the settings renderer could switch a turned-off
@@ -198,6 +204,10 @@ Changelog:
   reading them ahead of the script loaded images the page did not ask
   for, gave empty placeholders a size, and preferred `data-src` over a
   real `src`.
+* `box-sizing: border-box` now applies to the `width`, `height`,
+  `min-height` and `max-height` of images, canvases, videos and inline
+  SVG. Their padding and border were added on top, so an avatar with a
+  border or a padded logo came out larger than in other browsers.
 * WebRTC: remote video shows up in Google Meet calls. `getStats()` now
   names the `ssrc`, `mid` and `trackIdentifier` of every RTP stream (Meet
   treated a stream without an `ssrc` as never received), a remote slot
