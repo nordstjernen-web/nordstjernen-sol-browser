@@ -39048,6 +39048,17 @@ ns_js_dispatch_window_only_event(ns_js *js, const ns_node *target_doc,
     ns_event_dispatch_finish(js, event, default_prevented, &bg);
 }
 
+static const ns_node *
+ns_event_path_parent(const ns_node *n)
+{
+    if ((n->kind == NS_NODE_ELEMENT || n->kind == NS_NODE_TEXT) &&
+        !ns_node_is_shadow_root(n)) {
+        const ns_node *slot = ns_node_assigned_slot_node(n);
+        if (slot) return slot;
+    }
+    return n->parent;
+}
+
 static gboolean
 ns_js_dispatch_built_event(ns_js *js, const ns_node *target, const char *type,
                            JSValue event, gboolean *default_prevented)
@@ -39088,7 +39099,7 @@ ns_js_dispatch_built_event(ns_js *js, const ns_node *target, const char *type,
 
     ns_smil_dom_event(target, type);
     GPtrArray *path = g_ptr_array_new();
-    for (const ns_node *cur = target; cur; cur = cur->parent) {
+    for (const ns_node *cur = target; cur; cur = ns_event_path_parent(cur)) {
         g_ptr_array_add(path, (gpointer)cur);
         if (cur->kind == NS_NODE_DOCUMENT) break;
     }
@@ -39206,7 +39217,8 @@ ns_path_has_active_listener(ns_js *js, const ns_node *target, const char *type)
         if (!l->type || strcmp(l->type, type) != 0) continue;
         if (ns_listener_signal_aborted(js, l)) continue;
         if (l->window_level) found = TRUE;
-        for (const ns_node *cur = target; !found && cur; cur = cur->parent)
+        for (const ns_node *cur = target; !found && cur;
+             cur = ns_event_path_parent(cur))
             if (l->target == cur) found = TRUE;
     }
     js->listener_snapshots--;
@@ -40878,7 +40890,8 @@ ns_path_has_listener(ns_js *js, const ns_node *target, const char *type)
             strcmp(l->type, type) != 0)
             continue;
         if (l->window_level) found = TRUE;
-        for (const ns_node *cur = target; !found && cur; cur = cur->parent)
+        for (const ns_node *cur = target; !found && cur;
+             cur = ns_event_path_parent(cur))
             if (l->target == cur) found = TRUE;
     }
     js->listener_snapshots--;

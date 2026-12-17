@@ -56,6 +56,11 @@ Changelog:
   `align-content` left the content at the top instead of spreading it
   over the box. Quasar pages (`q-page flex flex-center`) are centred
   again.
+* Events from a slotted node now pass through its slot and the shadow
+  tree around it, so listeners on a `<slot>` or inside the shadow root
+  run and `composedPath()` lists them. Reddit's cookie dialog, whose
+  card takes its look from a listener on the dialog's slot, showed its
+  buttons stacked and its corners square.
 * Security: a renderer that reports ending on another site than the one
   it was asked to load is no longer trusted with that site for long. The
   next navigation starts a fresh renderer, and until then a stored
