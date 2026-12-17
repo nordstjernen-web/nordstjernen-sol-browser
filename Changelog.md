@@ -40,6 +40,14 @@ Changelog:
   the window is on, on Linux and macOS too. They always said 1920×1080
   there, so pages that size themselves from the screen, and the
   `device-width` media queries, were wrong on every other display.
+* `WebSocket` and `CloseEvent` now exist in workers (dedicated, shared
+  and service). `new WebSocket()` there used to throw `ReferenceError`.
+  Worker sockets deliver `open`, `message`, `error` and `close` on the
+  worker's own thread and resolve relative URLs against the worker
+  script. The handshake carries the worker owner's origin and cookies,
+  also in blob workers and while `importScripts()` runs a script from
+  another origin, and the mixed-content and `connect-src` checks use the
+  same owner URL.
 * `getComputedStyle()` reports `transform-origin` and
   `perspective-origin` in pixels against the border box, as Chrome does,
   instead of an internal `translate(…)` form. An element that is not
