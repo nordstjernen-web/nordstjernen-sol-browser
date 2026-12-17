@@ -84,6 +84,10 @@ Changelog:
   another origin. The redirected request used to carry the jar's cookies
   while the CORS check still treated it as uncredentialed, so a response
   with `Access-Control-Allow-Origin: *` was readable.
+* `:host-context(X)` in a shadow tree's styles now matches only when the
+  host or one of its ancestors matches X. It matched every host, so
+  right-to-left and dark-theme rules applied everywhere: Reddit's search
+  field put its placeholder at the right edge.
 * Security: turning a plug-in back on from Settings now asks for
   confirmation in the browser window, as installing and removing one
   already did. Before, the settings renderer could switch a turned-off

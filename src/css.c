@@ -40381,15 +40381,19 @@ rewrite_host_selectors(const char *css, const char *host_id)
         if (p[0] == ':' && g_ascii_strncasecmp(p, ":host", 5) == 0) {
             const char *after = p + 5;
             if (g_ascii_strncasecmp(after, "-context(", 9) == 0) {
-                const char *q = after + 9;
+                const char *inner = after + 9;
+                const char *q = inner;
                 int depth = 1;
                 while (*q && depth) {
                     if (*q == '(') depth++;
-                    else if (*q == ')') depth--;
+                    else if (*q == ')') { depth--; if (!depth) break; }
                     q++;
                 }
+                int inner_len = (int)(q - inner);
                 g_string_append(out, marker);
-                p = q;
+                g_string_append_printf(out, ":is(:is(%.*s), :is(%.*s) *)",
+                                       inner_len, inner, inner_len, inner);
+                p = (*q == ')') ? q + 1 : q;
                 continue;
             }
             if (*after == '(') {
