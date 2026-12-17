@@ -83,6 +83,10 @@ Changelog:
   also in blob workers and while `importScripts()` runs a script from
   another origin, and the mixed-content and `connect-src` checks use the
   same owner URL.
+* A `<track default>` inside a `<video>` or `<audio>` that a script
+  created with `document.createElement()` now loads its WebVTT file and
+  fires `load`. The hook that watches for such tracks was being
+  discarded, so they never loaded and cue parsing tests timed out.
 * `getComputedStyle()` reports `transform-origin` and
   `perspective-origin` in pixels against the border box, as Chrome does,
   instead of an internal `translate(…)` form. An element that is not
