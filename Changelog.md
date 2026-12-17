@@ -190,6 +190,9 @@ Changelog:
   created them, and closing one no longer leaves libdatachannel callbacks
   or send threads with a freed connection, also when it is closed from
   its own event handler or still has channels the page never took.
+* `::part()` rules from outside a shadow tree now beat the tree's own
+  rules for the part element whatever their specificity, and the tree's
+  `!important` rules beat outside `!important` ones.
 * Rules from outside a shadow tree now beat its `:host` and `::slotted()`
   rules for the same element whatever their specificity, and an inner
   `!important` beats an outer one, as the CSS cascade orders shadow
