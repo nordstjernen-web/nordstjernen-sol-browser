@@ -27,6 +27,12 @@ Changelog:
   the main thread without atomic operations, so an update could be
   lost and the view freed while it was still on screen. The count is
   now atomic.
+* Fixed `min-height` on a wrapping flex container. A `display: flex;
+  flex-wrap: wrap` box whose height came from `min-height` laid its
+  lines out against the content height, so `align-items: center` or
+  `align-content` left the content at the top instead of spreading it
+  over the box. Quasar pages (`q-page flex flex-center`) are centred
+  again.
 * Security: a renderer that reports ending on another site than the one
   it was asked to load is no longer trusted with that site for long. The
   next navigation starts a fresh renderer, and until then a stored
