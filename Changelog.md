@@ -84,6 +84,12 @@ Changelog:
   another origin. The redirected request used to carry the jar's cookies
   while the CORS check still treated it as uncredentialed, so a response
   with `Access-Control-Allow-Origin: *` was readable.
+* An inline flex or grid container whose first item has no text, such as
+  an icon button, now takes its baseline from the bottom of that item,
+  looking into nested flex and grid items, as CSS Flexbox synthesizes
+  it. It fell back to its own bottom edge, so a line holding a 32px icon
+  button grew to 36px: every post on Reddit was 4px taller than in
+  Chrome.
 * Security: turning a plug-in back on from Settings now asks for
   confirmation in the browser window, as installing and removing one
   already did. Before, the settings renderer could switch a turned-off

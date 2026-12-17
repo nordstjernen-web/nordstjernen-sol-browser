@@ -9376,11 +9376,20 @@ box_last_baseline(const ns_box *b, double *out)
 }
 
 static gboolean
-first_childless_item_bottom_edge(const ns_box *container, double *out)
+first_item_synthesized_baseline(const ns_box *container, double *out,
+                                int depth)
 {
     for (const ns_box *c = container->first_child; c; c = c->next_sibling) {
         if (style_is_absolute_or_fixed(c->style)) continue;
-        if (c->first_child || c->kind == NS_BOX_INLINE) return FALSE;
+        if (c->kind == NS_BOX_INLINE) return FALSE;
+        double inner;
+        if (depth < NS_LAYOUT_MAX_DEPTH &&
+            (box_is_flex_container(c) || box_is_grid_container(c)) &&
+            !style_has_layout_containment(c->style) &&
+            first_item_synthesized_baseline(c, &inner, depth + 1)) {
+            *out = (c->y - container->y) + inner;
+            return TRUE;
+        }
         *out = (c->y - container->y) + c->margin.top + c->border.top +
                c->padding.top + c->content_height + c->padding.bottom +
                c->border.bottom;
@@ -9405,7 +9414,7 @@ inline_atomic_baseline(const ns_box *ab, double *out)
     if (box_first_baseline(ab, out)) return TRUE;
     return (box_is_flex_container(ab) || box_is_grid_container(ab)) &&
            !style_has_layout_containment(ab->style) &&
-           first_childless_item_bottom_edge(ab, out);
+           first_item_synthesized_baseline(ab, out, 0);
 }
 
 static const char *
