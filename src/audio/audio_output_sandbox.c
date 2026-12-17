@@ -302,13 +302,14 @@ ns_audio_output_init(int rate)
     }
     g_rate = rate;
     SDL_Init(SDL_INIT_AUDIO);
-    return ns_audio_null_start(g_pcm_fd >= 0 ? pcm_pipe_feed : NULL, rate);
+    return 1;
 }
 
 void
 ns_audio_decoder_init(const char *tmp_dir)
 {
     ns_audio_sandbox_decoder(tmp_dir);
+    (void)ns_audio_null_start(g_pcm_fd >= 0 ? pcm_pipe_feed : NULL, g_rate);
 }
 
 int
