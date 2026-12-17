@@ -2796,10 +2796,23 @@ parse_pseudo_keyword(const char *name, gsize n,
         return TRUE;
     }
     if (arg && n == 11 && g_ascii_strncasecmp(name, "-nd-slotted", 11) == 0) {
-        char *host_id = css_trim_dup_range(arg, arg + alen);
+        const char *comma = memchr(arg, ',', alen);
+        const char *id_end = comma ? comma : arg + alen;
+        char *host_id = css_trim_dup_range(arg, id_end);
         if (!host_id || !*host_id) {
             g_free(host_id);
             return FALSE;
+        }
+        if (comma) {
+            const char *ss = css_skip_ws_comments(comma + 1, arg + alen);
+            GPtrArray *group = parse_selector_group(ss, (gsize)(arg + alen - ss),
+                                                    depth + 1);
+            if (!group || group->len == 0) {
+                if (group) g_ptr_array_free(group, TRUE);
+                g_free(host_id);
+                return FALSE;
+            }
+            out->of_group = group;
         }
         out->kind = NS_CSS_PC_ND_SLOTTED;
         out->arg = host_id;
@@ -26787,7 +26800,8 @@ css_word_list_has(const char *list, const char *word)
 }
 
 static gboolean
-css_slotted_into_host(const ns_node *el, const char *host_id)
+css_slotted_into_host(const ns_node *el, const char *host_id,
+                      const GPtrArray *slot_group)
 {
     if (!host_id) return FALSE;
     const ns_node *cur = el;
@@ -26796,10 +26810,12 @@ css_slotted_into_host(const ns_node *el, const char *host_id)
         if (!host || host->kind != NS_NODE_ELEMENT) return FALSE;
         const char *id = ns_element_get_attr(host, NS_HOST_SCOPE_ATTR);
         gboolean host_matches = css_word_list_has(id, host_id);
-        if (level == 0 && host_matches) return TRUE;
+        if (level == 0 && host_matches && !slot_group) return TRUE;
         const ns_node *slot = css_assigned_slot(cur);
         if (!slot) return FALSE;
-        if (host_matches) return TRUE;
+        if (host_matches)
+            return !slot_group ||
+                   selector_group_matches_element(slot_group, slot);
         cur = slot;
     }
     return FALSE;
@@ -27465,7 +27481,7 @@ match_simple(const ns_css_simple *sel, const ns_node *el)
                     return FALSE;
                 break;
             case NS_CSS_PC_ND_SLOTTED:
-                if (!css_slotted_into_host(el, pc->arg)) return FALSE;
+                if (!css_slotted_into_host(el, pc->arg, pc->of_group)) return FALSE;
                 break;
             case NS_CSS_PC_OPEN:
                 if ((!ns_node_is_tag(el, NS_TAG_DETAILS) &&
@@ -40361,6 +40377,19 @@ rewrite_slotted_compound_end(char c)
 }
 
 static char *
+slotted_slot_selector(const char *prefix)
+{
+    const char *start = prefix;
+    while (*start && g_ascii_isspace((guchar)*start)) start++;
+    if (!*start) return NULL;
+    gsize len = strlen(start);
+    char last = start[len - 1];
+    gboolean open = g_ascii_isspace((guchar)last) || last == '>' ||
+                    last == '+' || last == '~';
+    return open ? g_strconcat(start, "*", NULL) : g_strdup(start);
+}
+
+static char *
 rewrite_host_selectors(const char *css, const char *host_id)
 {
     GString *out = g_string_new(NULL);
@@ -40390,8 +40419,15 @@ rewrite_host_selectors(const char *css, const char *host_id)
                 g_string_append(out, " > ");
                 g_string_append_len(out, inner, (gssize)(q - inner));
             } else {
+                char *slot_sel = slotted_slot_selector(out->str);
+                g_string_truncate(out, 0);
                 g_string_append_len(out, inner, (gssize)inner_len);
-                g_string_append_printf(out, ":-nd-slotted(%s)", host_id);
+                if (slot_sel)
+                    g_string_append_printf(out, ":-nd-slotted(%s, %s)",
+                                           host_id, slot_sel);
+                else
+                    g_string_append_printf(out, ":-nd-slotted(%s)", host_id);
+                g_free(slot_sel);
             }
             p = after;
             continue;

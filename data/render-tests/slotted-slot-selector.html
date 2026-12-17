@@ -1,0 +1,28 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>::slotted() after a selector for the slot</title>
+<x-lay config="one"><div class="col">A</div><div class="col" slot="side">B</div></x-lay>
+<script>
+customElements.define("x-lay", class extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" }).innerHTML = `<style>
+      .base { display: flex; width: 400px; }
+      .base ::slotted(.col) { flex: 0 0 100%; color: red; }
+      :host([config=one]) .base ::slotted(div) { background: yellow; }
+      aside > ::slotted(.col) { color: blue; }
+      slot[name=side]::slotted(*) { font-weight: bold; }
+      .nomatch ::slotted(.col) { text-decoration: underline; }
+      ::slotted(.col) { font-style: italic; }
+    </style><div class="base"><slot></slot></div><aside><slot name="side"></slot></aside>`;
+  }
+});
+function check() {
+  const got = [...document.querySelectorAll(".col")].map(e => {
+    const cs = getComputedStyle(e);
+    return [cs.flexBasis, cs.color, cs.backgroundColor, cs.fontWeight, cs.textDecorationLine, cs.fontStyle].join(" ");
+  }).join(" | ");
+  const want = "100% rgb(255, 0, 0) rgb(255, 255, 0) 400 none italic | auto rgb(0, 0, 255) rgba(0, 0, 0, 0) 700 none italic";
+  return got === want ? "PASS" : got;
+}
+</script>
