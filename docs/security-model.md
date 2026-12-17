@@ -104,10 +104,14 @@ to quit (default) or continue. `NS_ALLOW_ROOT=1` overrides both.
 ### Linux sandbox (`src/security.c`)
 
 Renderers and the audio helper set `no_new_privs` and install two
-default-deny layers before touching untrusted bytes. Both are mandatory:
-a process that cannot enforce Landlock exits with code 78 (so the browser
-needs Linux 5.13+ with Landlock enabled), one that cannot load seccomp
-exits with 70. The shell runs under a wider Landlock and no seccomp,
+default-deny layers before touching untrusted bytes. Seccomp is mandatory:
+a process that cannot load it exits with 70. Landlock needs Linux 5.13+
+with `CONFIG_SECURITY_LANDLOCK=y` and `landlock` in the `lsm=` boot
+parameter. On a kernel without it the browser still starts, with seccomp
+only: the shell prints a warning at startup and `about:start` shows one on
+every new tab. Setting `NS_REQUIRE_SANDBOX=1` restores the refusal (exit
+code 78), and a kernel that has Landlock but fails to enforce the ruleset
+always exits with 78. The shell runs under a wider Landlock and no seccomp,
 because it must spawn renderers and drive the GPU for the window: its
 ruleset also makes the renderer's directory executable and leaves
 `/dev/shm` writable, for the shared-memory framebuffer where
@@ -177,8 +181,7 @@ the state directory and the runtime directory are not, and the state
 directory (which holds `remote-control.json`) cannot be read; renderers
 are also denied `exec` and AppleEvents. Other reads and network stay
 open, and there is no syscall filter. If the profile is rejected the
-process exits with status 78 rather than run unconfined, as on Linux
-when Landlock is missing. The App Sandbox is not used because it
+process exits with status 78 rather than run unconfined. The App Sandbox is not used because it
 forbids spawning the renderer executables (`docs/macOS.md`).
 
 ### Windows process mitigations

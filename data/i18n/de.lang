@@ -70,3 +70,4 @@ On=Ein
 Off=Aus
 Not built=Nicht enthalten
 Nordstjernen crashed the last time it ran.=Nordstjernen ist beim letzten Mal abgestürzt.
+Warning: this Linux kernel has no Landlock support, so web pages run without the filesystem sandbox. Use a kernel built with CONFIG_SECURITY_LANDLOCK that lists landlock among its lsm boot modules.=Warnung: Dieser Linux-Kernel unterstützt Landlock nicht, daher laufen Webseiten ohne Dateisystem-Sandbox. Verwenden Sie einen mit CONFIG_SECURITY_LANDLOCK gebauten Kernel, der landlock unter seinen lsm-Bootmodulen aufführt.
