@@ -67,6 +67,9 @@ Changelog:
   for" list, so a proxy no longer needs the command line, environment
   variables or the config file. The browser asks for confirmation in
   its own dialog before a proxy change is stored.
+* Background images are placed on whole device pixels, as in Chrome. A
+  centred icon in a box of odd size landed half a pixel off and its
+  edges were smeared over two pixel rows.
 * The "Cannot read that file" page on Linux now says why a local file
   under the home folder cannot be opened (the sandbox keeps pages away
   from personal files) and how to view it through a local web server,
