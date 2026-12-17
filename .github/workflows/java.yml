@@ -47,7 +47,7 @@ jobs:
 
       - name: Install engine build dependencies
         run: |
-          sudo apt-get update -qq
+          sh scripts/ci-apt-update.sh -qq
           sudo apt-get install -y -qq \
             ccache clang make pkg-config meson ninja-build \
             libgtk-4-dev libepoxy-dev libcurl4-openssl-dev libssl-dev libuchardet-dev \

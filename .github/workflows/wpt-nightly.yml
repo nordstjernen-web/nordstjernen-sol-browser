@@ -115,6 +115,8 @@ jobs:
       # Mesa's llvmpipe and lavapipe give WebGL and WebGPU a software GPU.
       - name: Install runtime packages
         run: |
+          grep -l 'packages\.microsoft\.com' /etc/apt/sources.list.d/* 2>/dev/null |
+            xargs -r sudo rm -f
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
             libegl1 libegl-mesa0 libgl1-mesa-dri mesa-vulkan-drivers \

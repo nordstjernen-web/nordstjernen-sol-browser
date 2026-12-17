@@ -79,7 +79,7 @@ jobs:
 
       - name: Cross-compile engine
         run: |
-          sudo apt-get update -qq
+          sh scripts/ci-apt-update.sh -qq
           sudo apt-get install -y -qq meson ninja-build pkg-config
           sh scripts/ensure-rust.sh
           rustup target add aarch64-linux-android x86_64-linux-android

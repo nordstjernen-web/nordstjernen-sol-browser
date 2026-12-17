@@ -70,7 +70,7 @@ jobs:
             libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev"
           download() {
-            sudo apt-get update &&
+            sh scripts/ci-apt-update.sh &&
               timeout 420 sudo apt-get install -y --download-only $packages
           }
           if ! download; then
