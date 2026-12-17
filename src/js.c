@@ -20153,6 +20153,43 @@ ns_computed_box_edge_px(const ns_box *b, const char *name)
 }
 
 static char *
+ns_computed_origin(const ns_style *s, const ns_box *b, gboolean rendered,
+                   ns_css_prop prop)
+{
+    const ns_css_value *v = s ? s->values[prop] : NULL;
+    double x = 50, y = 50, z = 0;
+    gboolean xp = TRUE, yp = TRUE;
+    if (v) {
+        if (v->kind != NS_CSS_V_TRANSFORM || v->u.transform->n_ops == 0)
+            return NULL;
+        const ns_css_transform_op *o = &v->u.transform->ops[0];
+        x = o->a;
+        y = o->b;
+        z = o->c;
+        xp = o->a_is_percent;
+        yp = o->b_is_percent;
+    }
+    GString *out = g_string_new(NULL);
+    if (!b && !rendered) {
+        g_string_append_printf(out, xp ? "%g%%" : "%gpx", x);
+        g_string_append_printf(out, yp ? " %g%%" : " %gpx", y);
+    } else {
+        double w = 0, h = 0;
+        if (b && b->kind != NS_BOX_INLINE) {
+            w = b->content_width + b->padding.left + b->padding.right +
+                b->border.left + b->border.right;
+            h = b->content_height + b->padding.top + b->padding.bottom +
+                b->border.top + b->border.bottom;
+        }
+        g_string_append_printf(out, "%gpx %gpx", xp ? x * w / 100.0 : x,
+                               yp ? y * h / 100.0 : y);
+    }
+    if (prop == NS_CSS_TRANSFORM_ORIGIN && z != 0)
+        g_string_append_printf(out, " %gpx", z);
+    return g_string_free(out, FALSE);
+}
+
+static char *
 ns_computed_transform_matrix(const ns_style *s, const ns_box *b)
 {
     const ns_css_value *tv = s ? s->values[NS_CSS_TRANSFORM] : NULL;
@@ -21145,6 +21182,19 @@ ns_computed_lookup(JSContext *ctx, const ns_node *n, const char *name)
 
     if (strcmp(name, "transform") == 0)
         return ns_computed_transform_matrix(computed, lbox);
+
+    if (strcmp(name, "transform-origin") == 0 ||
+        strcmp(name, "perspective-origin") == 0) {
+        gboolean rendered = TRUE;
+        for (const ns_node *a = n; a && js && js->style_table; a = a->parent)
+            if (ns_display_is_none(ns_css_display_of(
+                    g_hash_table_lookup(js->style_table, a))))
+                rendered = FALSE;
+        char *origin = ns_computed_origin(computed, lbox, rendered,
+            name[0] == 't' ? NS_CSS_TRANSFORM_ORIGIN
+                           : NS_CSS_PERSPECTIVE_ORIGIN);
+        if (origin) return origin;
+    }
 
     if (strcmp(name, "direction") == 0) {
         if (computed && computed->values[NS_CSS_DIRECTION])
