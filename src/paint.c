@@ -8277,23 +8277,13 @@ clip_path_reference_boxes(const ns_box *b, double boxes[NS_CLIP_BOX_COUNT][4])
     memcpy(boxes, rects, sizeof rects);
 }
 
-static void
-clip_shape_path(cairo_t *cr, const ns_box *b, const ns_clip_shape *s)
+void
+ns_paint_clip_shape_path(cairo_t *cr, const ns_clip_shape *s)
 {
     switch (s->kind) {
-    case NS_CLIP_SHAPE_BOX: {
-        corner_radii r = box_border_radii(b);
-        if (s->box == NS_CLIP_BOX_PADDING)
-            r = corner_radii_inset(r, b->border.top, b->border.right,
-                                   b->border.bottom, b->border.left);
-        else if (s->box == NS_CLIP_BOX_CONTENT)
-            r = corner_radii_inset(r, b->border.top + b->padding.top,
-                                   b->border.right + b->padding.right,
-                                   b->border.bottom + b->padding.bottom,
-                                   b->border.left + b->padding.left);
-        rounded_rect_path(cr, s->x, s->y, s->w, s->h, r);
+    case NS_CLIP_SHAPE_BOX:
+        cairo_rectangle(cr, s->x, s->y, s->w, s->h);
         break;
-    }
     case NS_CLIP_SHAPE_INSET: {
         corner_radii r = { s->rh[0], s->rh[1], s->rh[2], s->rh[3],
                            s->rv[0], s->rv[1], s->rv[2], s->rv[3] };
@@ -8323,7 +8313,34 @@ clip_shape_path(cairo_t *cr, const ns_box *b, const ns_clip_shape *s)
         }
         cairo_close_path(cr);
         break;
+    case NS_CLIP_SHAPE_PATH:
+        cairo_set_fill_rule(cr, s->evenodd ? CAIRO_FILL_RULE_EVEN_ODD
+                                           : CAIRO_FILL_RULE_WINDING);
+        cairo_save(cr);
+        cairo_translate(cr, s->x, s->y);
+        ns_svg_path_append(cr, s->path_d);
+        cairo_restore(cr);
+        break;
     }
+}
+
+static void
+clip_shape_path(cairo_t *cr, const ns_box *b, const ns_clip_shape *s)
+{
+    if (s->kind != NS_CLIP_SHAPE_BOX) {
+        ns_paint_clip_shape_path(cr, s);
+        return;
+    }
+    corner_radii r = box_border_radii(b);
+    if (s->box == NS_CLIP_BOX_PADDING)
+        r = corner_radii_inset(r, b->border.top, b->border.right,
+                               b->border.bottom, b->border.left);
+    else if (s->box == NS_CLIP_BOX_CONTENT)
+        r = corner_radii_inset(r, b->border.top + b->padding.top,
+                               b->border.right + b->padding.right,
+                               b->border.bottom + b->padding.bottom,
+                               b->border.left + b->padding.left);
+    rounded_rect_path(cr, s->x, s->y, s->w, s->h, r);
 }
 
 static gboolean

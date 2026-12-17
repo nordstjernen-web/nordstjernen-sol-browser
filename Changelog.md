@@ -50,6 +50,11 @@ Changelog:
   the main thread without atomic operations, so an update could be
   lost and the view freed while it was still on screen. The count is
   now atomic.
+* `clip-path: path()` now clips boxes; it was parsed but painted
+  unclipped. SVG elements also take `path()` and the basic shapes
+  (`circle()`, `inset()`, `polygon()` ...), measured against their
+  bounding box, so Google's sign-in button shows its "G" instead of a
+  colour square.
 * Fixed `min-height` on a wrapping flex container. A `display: flex;
   flex-wrap: wrap` box whose height came from `min-height` laid its
   lines out against the content height, so `align-items: center` or
