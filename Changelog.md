@@ -12,6 +12,19 @@ Changelog:
   unpaired surrogates in a sent string become U+FFFD, `close()` with no
   code reports 1005, and closing a socket that is still connecting ends
   it with an `error` and a `close` event.
+* `document.queryCommandIndeterm()` now exists and answers false, and
+  `queryCommandValue()` answers a string instead of `undefined`, so editor
+  scripts that refresh a toolbar no longer throw or compare against
+  `undefined`. `execCommand()` now accepts `styleWithCSS`, `useCSS` and
+  `defaultParagraphSeparator` while an editing host has focus, and
+  `queryCommandState("styleWithCSS")` and
+  `queryCommandValue("defaultParagraphSeparator")` report what was set for
+  the document.
+* Fixed pages with very long addresses sending their whole address as
+  the Referer. When the referring page's address is longer than 4096
+  bytes, the Referer header, and document.referrer in frames, now
+  carries only the page's origin, as the Fetch standard requires and
+  other browsers do.
 * Fixed a crash that could hit a tab after hours of use. The page
   view's reference count was changed from its worker thread and from
   the main thread without atomic operations, so an update could be
