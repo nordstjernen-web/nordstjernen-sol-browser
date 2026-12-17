@@ -68,6 +68,10 @@ These drive the `prefers-color-scheme` and `prefers-reduced-motion` media
 features. A renderer leaves the motion preference unchanged when the field
 is absent. At launch, the shell passes the same two preferences as
 `NS_COLOR_SCHEME` (`light`/`dark`) and `NS_REDUCED_MOTION` (`0`/`1`).
+It also passes the size of the monitor the window is on, in CSS pixels, as
+`NS_SCREEN_SIZE` (`1366x768`), which `screen.width` / `screen.height` and
+the `device-width` media features report. Without it a renderer reports
+1920×1080.
 
 `/carry` moves the state a tab keeps across a replacement of its renderer
 (the referrer, the pending navigation, a stashed form POST and, in a
