@@ -31301,6 +31301,8 @@ typedef enum ns_css_origin {
     NS_CSS_ORIGIN_AUTHOR,
 } ns_css_origin;
 
+static __thread int g_gather_tree_context;
+
 typedef struct match_entry {
     int          origin;
     int          spec_a, spec_b, spec_c;
@@ -31310,7 +31312,7 @@ typedef struct match_entry {
     int          source_order;
     int          decl_order;
     gboolean     important;
-    gboolean     inner_context;
+    int          tree_context;
     gboolean     inline_style;
     const ns_css_rule *rule;
     ns_css_value *value;
@@ -31321,7 +31323,7 @@ typedef struct match_entry {
 
 typedef struct var_match {
     int origin;
-    gboolean inner_context;
+    int tree_context;
     int spec_a, spec_b, spec_c;
     int sheet_index;
     int layer_order;
@@ -31337,7 +31339,7 @@ typedef struct var_match {
 
 typedef struct pending_match {
     int origin;
-    gboolean inner_context;
+    int tree_context;
     int spec_a, spec_b, spec_c;
     int sheet_index;
     int layer_order;
@@ -31493,8 +31495,8 @@ match_cmp(gconstpointer a_, gconstpointer b_)
     if (a->origin    != b->origin)
         return a->important ? (a->origin > b->origin ? -1 : 1)
                             : (a->origin < b->origin ? -1 : 1);
-    if (a->inner_context != b->inner_context)
-        return a->inner_context == a->important ? 1 : -1;
+    if (a->tree_context != b->tree_context)
+        return (a->tree_context < b->tree_context) != a->important ? 1 : -1;
     if (a->inline_style != b->inline_style) return a->inline_style ? 1 : -1;
     int layer_cmp = css_layer_cmp(a->layer_order, b->layer_order, a->important);
     if (layer_cmp != 0) return layer_cmp;
@@ -31520,7 +31522,7 @@ typedef struct css_rule_match_accum {
     int spec_b[CSS_GATHER_DESTS_MAX];
     int spec_c[CSS_GATHER_DESTS_MAX];
     int scope_order[CSS_GATHER_DESTS_MAX];
-    gboolean inner[CSS_GATHER_DESTS_MAX];
+    int tree_context[CSS_GATHER_DESTS_MAX];
 } css_rule_match_accum;
 
 static __thread css_candidate *g_cand_pool = NULL;
@@ -31957,7 +31959,7 @@ gather_matches_multi(const ns_css_stylesheet *sheet, int origin,
                 acc->spec_b[dd] = sel->spec_b;
                 acc->spec_c[dd] = sel->spec_c;
                 acc->scope_order[dd] = scope_order;
-                acc->inner[dd] = sel->inner_context;
+                acc->tree_context[dd] = sel->inner_context ? 1 : g_gather_tree_context;
             } else if (sel->spec_a == acc->spec_a[dd] &&
                        sel->spec_b == acc->spec_b[dd] &&
                        sel->spec_c == acc->spec_c[dd] &&
@@ -31987,7 +31989,7 @@ gather_matches_multi(const ns_css_stylesheet *sheet, int origin,
                     .sheet_index = sheet_index,
                     .layer_order = acc->layer_order,
                     .scope_order = acc->scope_order[dd],
-                    .inner_context = acc->inner[dd],
+                    .tree_context = acc->tree_context[dd],
                     .source_order = r->source_order,
                     .decl_order = css_decl_slot(di),
                     .important = d->important,
@@ -32013,7 +32015,7 @@ gather_matches_multi(const ns_css_stylesheet *sheet, int origin,
                         .sheet_index = sheet_index,
                         .layer_order = acc->layer_order,
                         .scope_order = acc->scope_order[dd],
-                        .inner_context = acc->inner[dd],
+                        .tree_context = acc->tree_context[dd],
                         .source_order = r->source_order,
                         .decl_order = decl_i++,
                         .important = r->var_important &&
@@ -32037,7 +32039,7 @@ gather_matches_multi(const ns_css_stylesheet *sheet, int origin,
                         .sheet_index = sheet_index,
                         .layer_order = acc->layer_order,
                         .scope_order = acc->scope_order[dd],
-                        .inner_context = acc->inner[dd],
+                        .tree_context = acc->tree_context[dd],
                         .source_order = r->source_order,
                         .decl_order_base = css_pending_decl_slot(pd),
                         .rule = r,
@@ -32060,8 +32062,8 @@ var_match_cmp(gconstpointer a_, gconstpointer b_)
     if (a->origin    != b->origin)
         return a->important ? (a->origin > b->origin ? -1 : 1)
                             : (a->origin < b->origin ? -1 : 1);
-    if (a->inner_context != b->inner_context)
-        return a->inner_context == a->important ? 1 : -1;
+    if (a->tree_context != b->tree_context)
+        return (a->tree_context < b->tree_context) != a->important ? 1 : -1;
     if (a->inline_style != b->inline_style) return a->inline_style ? 1 : -1;
     int layer_cmp = css_layer_cmp(a->layer_order, b->layer_order, a->important);
     if (layer_cmp != 0) return layer_cmp;
@@ -32136,8 +32138,8 @@ pending_match_cmp(gconstpointer a_, gconstpointer b_)
     if (a->origin    != b->origin)
         return ai ? (a->origin > b->origin ? -1 : 1)
                   : (a->origin < b->origin ? -1 : 1);
-    if (a->inner_context != b->inner_context)
-        return a->inner_context == ai ? 1 : -1;
+    if (a->tree_context != b->tree_context)
+        return (a->tree_context < b->tree_context) != ai ? 1 : -1;
     if (a->inline_style != b->inline_style) return a->inline_style ? 1 : -1;
     int layer_cmp = css_layer_cmp(a->layer_order, b->layer_order, ai);
     if (layer_cmp != 0) return layer_cmp;
@@ -33338,7 +33340,7 @@ append_pending_decls(const pending_match *pm, const char *value_text,
             .sheet_index = pm->sheet_index,
             .layer_order = pm->layer_order,
             .scope_order = pm->scope_order,
-            .inner_context = pm->inner_context,
+            .tree_context = pm->tree_context,
             .source_order = pm->source_order,
             .decl_order = pm->decl_order_base,
             .important = pm->pd->important || d->important,
@@ -39933,12 +39935,14 @@ cascade_walk(ns_node *node,
                                  (guint)n_pe + 1, layer_ranks);
         guint n_reslot = reslot_sheets ? reslot_sheets->len : 0;
         if (reslot_sheets) g_ptr_array_free(reslot_sheets, TRUE);
+        g_gather_tree_context = -1;
         for (gsize i = 0; i < g_part_scope.n; i++)
             if (g_part_scope.sheets[i] && g_part_scope.sheets[i]->part_sheet)
                 gather_matches_multi(g_part_scope.sheets[i]->part_sheet,
                                      NS_CSS_ORIGIN_AUTHOR,
                                      (int)(n_author + n_reslot + i + 1), node,
                                      dests, (guint)n_pe + 1, layer_ranks);
+        g_gather_tree_context = 0;
 
         char *pres_css = presentational_hints_css(node);
         const ns_css_stylesheet *pres_sheet = NULL;
