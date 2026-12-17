@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>A module script URL is fetched and evaluated once per document</title>
+<script type="module" src="assets/count-module.js"></script>
+<script type="module" src="assets/count-module.js"></script>
+<div><script type="module" src="./assets/count-module.js"></script></div>
+<script type="module">import "./assets/count-module.js";</script>
+<script>
+let loads = 0;
+for (const s of document.querySelectorAll("script[src]")) s.addEventListener("load", () => loads++);
+function check() {
+  return window.moduleEvaluations === 1 && loads === 3 ? "PASS"
+    : "evaluations " + window.moduleEvaluations + ", load events " + loads;
+}
+</script>

@@ -1419,6 +1419,24 @@ style_pixelated(const ns_style *s)
             strcmp(ir->u.keyword, "crisp-edges") == 0);
 }
 
+static void
+snap_tile_to_device(cairo_t *cr, double *pos, double *size, gboolean snap_size,
+                    gboolean horizontal)
+{
+    cairo_matrix_t m;
+    cairo_get_matrix(cr, &m);
+    if (m.xy != 0 || m.yx != 0) return;
+    double scale = horizontal ? m.xx : m.yy;
+    double offset = horizontal ? m.x0 : m.y0;
+    if (!(fabs(scale) > 1e-6)) return;
+    double d0 = *pos * scale + offset, d1 = (*pos + *size) * scale + offset;
+    double s0 = round(d0);
+    double s1 = snap_size && fabs(round(d1) - s0) >= 1 ? round(d1)
+                                                      : s0 + (d1 - d0);
+    *pos = (s0 - offset) / scale;
+    *size = (s1 - s0) / scale;
+}
+
 static gboolean
 paint_bg_image_core(cairo_t *cr, ns_image *img,
                     const ns_css_value *rep_v, const ns_css_value *sz,
@@ -1440,32 +1458,31 @@ paint_bg_image_core(cairo_t *cr, ns_image *img,
         else if (strcmp(repeat, "repeat-x") == 0) { tile_y = FALSE; }
         else if (strcmp(repeat, "repeat-y") == 0) { tile_x = FALSE; }
     }
+    double ratio = img->natural_ratio_only > 0 ? img->natural_ratio_only
+                                               : (double)iw / (double)ih;
     double draw_w = iw, draw_h = ih;
+    if (img->natural_ratio_only > 0) {
+        draw_w = MIN(w, h * ratio);
+        draw_h = draw_w / ratio;
+    }
     if (sz && sz->kind == NS_CSS_V_KEYWORD && sz->u.keyword) {
         if (strcmp(sz->u.keyword, "cover") == 0) {
-            double sx = w / (double)iw;
-            double sy = h / (double)ih;
-            double sc = sx > sy ? sx : sy;
-            draw_w = iw * sc;
-            draw_h = ih * sc;
+            draw_w = MAX(w, h * ratio);
+            draw_h = draw_w / ratio;
         } else if (strcmp(sz->u.keyword, "contain") == 0) {
-            double sx = w / (double)iw;
-            double sy = h / (double)ih;
-            double sc = sx < sy ? sx : sy;
-            draw_w = iw * sc;
-            draw_h = ih * sc;
+            draw_w = MIN(w, h * ratio);
+            draw_h = draw_w / ratio;
         }
     } else if (sz && sz->kind == NS_CSS_V_LENGTH) {
         draw_w = bg_size_px(sz->u.length.v, sz->u.length.unit, w);
-        draw_h = draw_w * ((double)ih / (double)iw);
+        draw_h = draw_w / ratio;
     } else if (sz && sz->kind == NS_CSS_V_SIZE) {
         gboolean wa = sz->u.size.w_auto;
         gboolean ha = sz->u.size.h_auto;
         if (!wa) draw_w = bg_size_px(sz->u.size.w, sz->u.size.w_unit, w);
         if (!ha) draw_h = bg_size_px(sz->u.size.h, sz->u.size.h_unit, h);
-        if (wa && !ha) draw_w = draw_h * ((double)iw / (double)ih);
-        else if (!wa && ha) draw_h = draw_w * ((double)ih / (double)iw);
-        else if (wa && ha) { draw_w = iw; draw_h = ih; }
+        if (wa && !ha) draw_w = draw_h * ratio;
+        else if (!wa && ha) draw_h = draw_w / ratio;
     }
     if (draw_w < 1) draw_w = 1;
     if (draw_h < 1) draw_h = 1;
@@ -1486,6 +1503,11 @@ paint_bg_image_core(cairo_t *cr, ns_image *img,
     } else if (py && py->kind == NS_CSS_V_CALC) {
         off_y = (h - draw_h) * (py->u.calc.pct / 100.0) + py->u.calc.px;
     }
+    double tile_x0 = x + off_x, tile_y0 = y + off_y;
+    snap_tile_to_device(cr, &tile_x0, &draw_w, !tile_x, TRUE);
+    snap_tile_to_device(cr, &tile_y0, &draw_h, !tile_y, FALSE);
+    off_x = tile_x0 - x;
+    off_y = tile_y0 - y;
     int pw = 0, ph = 0;
     cairo_surface_t *surf =
         img->svg_source &&
@@ -8277,23 +8299,13 @@ clip_path_reference_boxes(const ns_box *b, double boxes[NS_CLIP_BOX_COUNT][4])
     memcpy(boxes, rects, sizeof rects);
 }
 
-static void
-clip_shape_path(cairo_t *cr, const ns_box *b, const ns_clip_shape *s)
+void
+ns_paint_clip_shape_path(cairo_t *cr, const ns_clip_shape *s)
 {
     switch (s->kind) {
-    case NS_CLIP_SHAPE_BOX: {
-        corner_radii r = box_border_radii(b);
-        if (s->box == NS_CLIP_BOX_PADDING)
-            r = corner_radii_inset(r, b->border.top, b->border.right,
-                                   b->border.bottom, b->border.left);
-        else if (s->box == NS_CLIP_BOX_CONTENT)
-            r = corner_radii_inset(r, b->border.top + b->padding.top,
-                                   b->border.right + b->padding.right,
-                                   b->border.bottom + b->padding.bottom,
-                                   b->border.left + b->padding.left);
-        rounded_rect_path(cr, s->x, s->y, s->w, s->h, r);
+    case NS_CLIP_SHAPE_BOX:
+        cairo_rectangle(cr, s->x, s->y, s->w, s->h);
         break;
-    }
     case NS_CLIP_SHAPE_INSET: {
         corner_radii r = { s->rh[0], s->rh[1], s->rh[2], s->rh[3],
                            s->rv[0], s->rv[1], s->rv[2], s->rv[3] };
@@ -8323,7 +8335,34 @@ clip_shape_path(cairo_t *cr, const ns_box *b, const ns_clip_shape *s)
         }
         cairo_close_path(cr);
         break;
+    case NS_CLIP_SHAPE_PATH:
+        cairo_set_fill_rule(cr, s->evenodd ? CAIRO_FILL_RULE_EVEN_ODD
+                                           : CAIRO_FILL_RULE_WINDING);
+        cairo_save(cr);
+        cairo_translate(cr, s->x, s->y);
+        ns_svg_path_append(cr, s->path_d);
+        cairo_restore(cr);
+        break;
     }
+}
+
+static void
+clip_shape_path(cairo_t *cr, const ns_box *b, const ns_clip_shape *s)
+{
+    if (s->kind != NS_CLIP_SHAPE_BOX) {
+        ns_paint_clip_shape_path(cr, s);
+        return;
+    }
+    corner_radii r = box_border_radii(b);
+    if (s->box == NS_CLIP_BOX_PADDING)
+        r = corner_radii_inset(r, b->border.top, b->border.right,
+                               b->border.bottom, b->border.left);
+    else if (s->box == NS_CLIP_BOX_CONTENT)
+        r = corner_radii_inset(r, b->border.top + b->padding.top,
+                               b->border.right + b->padding.right,
+                               b->border.bottom + b->padding.bottom,
+                               b->border.left + b->padding.left);
+    rounded_rect_path(cr, s->x, s->y, s->w, s->h, r);
 }
 
 static gboolean

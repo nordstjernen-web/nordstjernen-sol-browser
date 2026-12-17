@@ -1,0 +1,22 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Only the first slot of a name takes the assigned nodes</title>
+<style> body { font: 16px sans-serif; margin: 10px; } </style>
+<div><x-two><b>child</b><i slot="a">named</i></x-two></div>
+<div><span id="ref">[1:<b>child</b>] [2:fallback] [a1:<i>named</i>] [a2:fallback]</span></div>
+<script>
+customElements.define("x-two", class extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" }).innerHTML =
+      '[1:<slot></slot>] [2:<slot>fallback</slot>] [a1:<slot name="a"></slot>] [a2:<slot name="a">fallback</slot>]';
+  }
+});
+function check() {
+  const counts = [...document.querySelector("x-two").shadowRoot.querySelectorAll("slot")]
+    .map(s => s.assignedNodes().length).join(" ");
+  const host = document.querySelector("x-two").getBoundingClientRect().width;
+  const ref = document.getElementById("ref").getBoundingClientRect().width;
+  return counts === "1 0 1 0" && Math.abs(host - ref) < 1 ? "PASS" : counts + " / " + host + " vs " + ref;
+}
+</script>

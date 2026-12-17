@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Escapes inside url()</title>
+<style>
+  body { margin: 10px; font: 14px sans-serif; }
+  .box { display: inline-block; width: 32px; height: 32px; margin-right: 8px; background-repeat: no-repeat; outline: 1px solid #ccc; }
+  .six { background-image: url("data:image/svg+xml,\00003csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'\00003e\00003crect width='32' height='32' fill='%23c22'/\00003e\00003c/svg\00003e"); }
+  .short { background-image: url('data:image/svg+xml,\3csvg xmlns="http://www.w3.org/2000/svg" width="32" height="32"\3e\3c circle cx="16" cy="16" r="14" fill="%2322c"/\3e\3c/svg\3e'); }
+  .plain { background-image: url("data:image/svg+xml,\<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32'\>\<rect x='8' y='8' width='16' height='16' fill='%232a2'/\>\</svg\>"); }
+</style>
+<span class="box six"></span><span class="box short"></span><span class="box plain"></span>
+<script>
+function check() {
+  const urls = [...document.querySelectorAll(".box")].map(b => getComputedStyle(b).backgroundImage);
+  return urls.every(u => u.startsWith('url("data:image/svg+xml,<svg')) ? "PASS" : urls.map(u => u.slice(0, 40)).join(" | ");
+}
+</script>
