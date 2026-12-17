@@ -136,6 +136,8 @@ struct ns_browser {
     const ns_node  *aux_press_node;
     int             aux_press_button;
     int             aux_press_mods;
+    gboolean        touch_compat;
+    gboolean        touch_blocked;
     gboolean        keydown_prevented;
     gboolean        key_text_suppressed;
     char           *search_query;
@@ -3982,6 +3984,7 @@ browser_mouse_dispatch(ns_browser *b, const ns_node *target, const char *type,
                        int x, int y, int button, int detail, int mods,
                        const ns_node *related, gboolean *prevented)
 {
+    if (b->touch_compat && g_str_has_prefix(type, "pointer")) return;
     ns_js_dispatch_mouse_event_detail(b->js, target, type,
                                       (double)x - b->cur_scroll_x,
                                       (double)y - b->cur_scroll_y,
@@ -4543,6 +4546,46 @@ browser_context_field(ns_browser *browser, int x, int y)
         browser->sel_anchor_byte = browser->caret_byte;
     }
     return browser_field_edit_state(browser, field);
+}
+
+int
+ns_browser_touch(ns_browser *browser, int phase, int id, int x, int y)
+{
+    if (!browser || !browser->layout || !browser->js) return 0;
+    if (phase < NS_JS_TOUCH_START || phase > NS_JS_TOUCH_CANCEL) return 0;
+    ns_js_note_pointer_input(browser->js, TRUE);
+    const ns_node *hit = phase == NS_JS_TOUCH_START
+        ? browser_hit_node(browser, x, y) : NULL;
+    gboolean prevented = FALSE;
+    gboolean primary_start = phase == NS_JS_TOUCH_START && id == 0;
+    if (primary_start) browser->touch_blocked = FALSE;
+    ns_js_dispatch_touch(browser->js, (ns_js_touch_phase)phase, id, hit,
+                         (double)x - browser->cur_scroll_x,
+                         (double)y - browser->cur_scroll_y,
+                         (double)x, (double)y, &prevented);
+    if (prevented && id == 0) browser->touch_blocked = TRUE;
+    if (ns_js_consume_mutated(browser->js)) browser->dirty = TRUE;
+    if (ns_js_run_animation_frame(browser->js)) browser->dirty = TRUE;
+    if (ns_js_consume_mutated(browser->js)) browser->dirty = TRUE;
+    if (browser->dirty) {
+        browser_relayout(browser);
+        browser->dirty = FALSE;
+    }
+    return prevented ? 1 : 0;
+}
+
+int
+ns_browser_touch_blocks_mouse(const ns_browser *browser)
+{
+    return browser && browser->touch_blocked;
+}
+
+void
+ns_browser_set_touch_compat(ns_browser *browser, int compat)
+{
+    if (!browser) return;
+    browser->touch_compat = compat != 0;
+    ns_js_set_touch_compat(browser->js, compat != 0);
 }
 
 int

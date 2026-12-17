@@ -3,6 +3,16 @@ Changelog:
 
 1.0.58-dev:
 ======
+* Touchscreens now work as touch input. A finger on the page fires
+  `touchstart`, `touchmove`, `touchend` and `touchcancel` with real
+  `Touch` and `TouchList` objects for every finger that is down, and
+  pointer events whose `pointerType` is `"touch"`. A tap is followed by
+  the usual mouse events and `click` unless the page cancels the touch,
+  and dragging a finger scrolls the page instead of selecting text. On a
+  display with a touchscreen `navigator.maxTouchPoints` is 10,
+  `ontouchstart` and its siblings exist on windows, documents and
+  elements, and `(any-pointer: coarse)` matches; without one they stay
+  as before. `new Touch(…)` works as well.
 * `navigator.getBattery()` is gone, as in Firefox and Safari. It always
   answered a full, charging battery whatever the machine's state, and a
   real answer would give sites one more way to tell users apart.

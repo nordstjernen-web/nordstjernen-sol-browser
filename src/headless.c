@@ -621,6 +621,40 @@ rdrv_run_actions(ns_rproc_http *r, const char *spec, int vw, int vh,
             if (kind == 4 || kind == 7)
                 fprintf(stdout, "act-select: %s\n", text ? text : "");
             g_free(text);
+        } else if (g_str_has_prefix(a, "touchstart ") ||
+                   g_str_has_prefix(a, "touchmove ") ||
+                   g_str_has_prefix(a, "touchend ") ||
+                   g_str_has_prefix(a, "touchcancel ")) {
+            static const char *const phases[] = {
+                "touchstart ", "touchmove ", "touchend ", "touchcancel ",
+            };
+            int phase = 0;
+            while (!g_str_has_prefix(a, phases[phase])) phase++;
+            int id = 0;
+            double x = 0, y = 0;
+            if (sscanf(a + strlen(phases[phase]), "%d %lf , %lf", &id, &x,
+                       &y) != 3)
+                continue;
+            int prevented = ns_rproc_http_touch(r, phase, id, (int)x, (int)y);
+            fprintf(stderr, "[headless] %s%d %g,%g prevented=%d\n",
+                    phases[phase], id, x, y, prevented);
+        } else if (g_str_has_prefix(a, "tap ")) {
+            double x = 0, y = 0;
+            if (sscanf(a + 4, "%lf , %lf", &x, &y) != 2) continue;
+            fprintf(stderr, "[headless] tap %g,%g\n", x, y);
+            ns_rproc_http_touch(r, 0, 0, (int)x, (int)y);
+            ns_rproc_http_touch(r, 2, 0, (int)x, (int)y);
+            ns_rproc_http_set_touch_source(r, 1);
+            char *h = ns_rproc_http_press(r, (int)x, (int)y, 0, 0, 1);
+            g_free(h);
+            int changed = 0, newtab = 0;
+            char *href = ns_rproc_http_release_button(r, (int)x, (int)y, 0, 1,
+                                                      &changed, &newtab);
+            ns_rproc_http_set_touch_source(r, 0);
+            if (href && *href)
+                rdrv_follow_nav(r, href, vw, vh, settle_ms);
+            else
+                g_free(href);
         } else if (g_str_has_prefix(a, "rightclick ")) {
             double x = 0, y = 0;
             if (sscanf(a + 11, "%lf , %lf", &x, &y) != 2) continue;

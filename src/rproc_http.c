@@ -144,6 +144,7 @@ struct ns_rproc_http {
     pid_t          pid;
 #endif
     int            inproc;
+    int            touch_source;
     int            sock;
     int            wfd;
     http_conn      conn;
@@ -1305,10 +1306,11 @@ ns_rproc_http_press(ns_rproc_http *r, int x, int y, int mods, int button,
 {
     if (!r)
         return NULL;
-    char json[112];
+    char json[128];
     snprintf(json, sizeof json,
-             "{\"x\":%d,\"y\":%d,\"mods\":%d,\"button\":%d,\"clicks\":%d}",
-             x, y, mods, button, clicks);
+             "{\"x\":%d,\"y\":%d,\"mods\":%d,\"button\":%d,\"clicks\":%d,"
+             "\"touch\":%d}",
+             x, y, mods, button, clicks, r->touch_source);
     char *body = request(r, "/click", json);
     if (!body)
         return NULL;
@@ -1385,10 +1387,10 @@ ns_rproc_http_release_button(ns_rproc_http *r, int x, int y, int button,
     if (out_newtab) *out_newtab = 0;
     if (!r)
         return NULL;
-    char json[96];
+    char json[112];
     snprintf(json, sizeof json,
-             "{\"x\":%d,\"y\":%d,\"button\":%d,\"clicks\":%d}", x, y,
-             button, clicks);
+             "{\"x\":%d,\"y\":%d,\"button\":%d,\"clicks\":%d,\"touch\":%d}",
+             x, y, button, clicks, r->touch_source);
     char *body = request(r, "/release", json);
     if (!body)
         return NULL;
@@ -2090,6 +2092,30 @@ ns_rproc_http_media_at(ns_rproc_http *r, int x, int y, int *out_is_video,
         url = NULL;
     }
     return url;
+}
+
+int
+ns_rproc_http_touch(ns_rproc_http *r, int phase, int id, int x, int y)
+{
+    if (!r)
+        return 0;
+    char json[96];
+    snprintf(json, sizeof json,
+             "{\"phase\":%d,\"id\":%d,\"x\":%d,\"y\":%d}", phase, id, x, y);
+    char *body = request(r, "/touch", json);
+    if (!body)
+        return 0;
+    long prevented = 0;
+    json_get_long(body, "prevented", &prevented);
+    free(body);
+    return prevented != 0;
+}
+
+void
+ns_rproc_http_set_touch_source(ns_rproc_http *r, int touch)
+{
+    if (r)
+        r->touch_source = touch != 0;
 }
 
 void

@@ -259,6 +259,8 @@ struct ns_js {
     int            locked_move_y;
     const ns_node *pointer_capture_element;
     int            mouse_buttons;
+    int            touch_primary;
+    gboolean       touch_compat;
     double         last_mouse_x[2];
     double         last_mouse_y[2];
     gboolean       has_last_mouse[2];

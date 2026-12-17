@@ -1194,8 +1194,15 @@ ns_renderer_session_handle(ns_renderer_session *s, const http_head *head,
         }
         s->frame_valid = 0;
         if (s->cur && strcmp(head->path, "/click") == 0) {
-            href = ns_browser_press_full(s->cur, (int)x, (int)y, (int)mods,
-                                         (int)button, (int)clicks);
+            long touch = 0;
+            json_get_long(body, "touch", &touch);
+            if (!touch || !ns_browser_touch_blocks_mouse(s->cur)) {
+                ns_browser_set_touch_compat(s->cur, touch != 0);
+                href = ns_browser_press_full(s->cur, (int)x, (int)y,
+                                             (int)mods, (int)button,
+                                             (int)clicks);
+                ns_browser_set_touch_compat(s->cur, 0);
+            }
             session_stash_post(s, href);
         } else if (s->cur)
             href = ns_browser_select(s->cur, (int)kind, (int)x, (int)y);
@@ -1249,13 +1256,19 @@ ns_renderer_session_handle(ns_renderer_session *s, const http_head *head,
         long x = 0, y = 0, button = 0, clicks = 1;
         gboolean at = json_get_long(body, "x", &x) == 0 &&
                       json_get_long(body, "y", &y) == 0;
+        long touch = 0;
         json_get_long(body, "button", &button);
         json_get_long(body, "clicks", &clicks);
-        char *href = !s->cur ? NULL
+        json_get_long(body, "touch", &touch);
+        gboolean blocked = touch && s->cur &&
+                           ns_browser_touch_blocks_mouse(s->cur);
+        if (s->cur) ns_browser_set_touch_compat(s->cur, touch != 0);
+        char *href = !s->cur || blocked ? NULL
                    : at ? ns_browser_release_full(s->cur, (int)x, (int)y,
                                                   (int)button, (int)clicks,
                                                   &changed, &newtab)
                         : ns_browser_release_click(s->cur, &changed);
+        if (s->cur) ns_browser_set_touch_compat(s->cur, 0);
         if (!newtab)
             session_stash_post(s, href);
         reply_href_changed(ctrl_w, href, changed > 0, newtab);
@@ -1684,6 +1697,23 @@ ns_renderer_session_handle(ns_renderer_session *s, const http_head *head,
         free(json);
         free(e);
         free(url);
+        return 0;
+    }
+
+    if (strcmp(head->path, "/touch") == 0) {
+        long phase = 0, id = 0, x = 0, y = 0;
+        json_get_long(body, "phase", &phase);
+        json_get_long(body, "id", &id);
+        json_get_long(body, "x", &x);
+        json_get_long(body, "y", &y);
+        int prevented = s->cur
+            ? ns_browser_touch(s->cur, (int)phase, (int)id, (int)x, (int)y)
+            : 0;
+        s->frame_valid = 0;
+        char json[32];
+        int n = snprintf(json, sizeof json, "{\"prevented\":%d}", prevented);
+        http_write_response(ctrl_w, 200, "application/json", NULL, json,
+                            (size_t)n);
         return 0;
     }
 
