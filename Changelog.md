@@ -84,6 +84,10 @@ Changelog:
   another origin. The redirected request used to carry the jar's cookies
   while the CORS check still treated it as uncredentialed, so a response
   with `Access-Control-Allow-Origin: *` was readable.
+* `getComputedStyle()` reports `min-width` and `min-height: auto` as
+  `auto` for flex and grid items reached through `display: contents`
+  parents, and as `0px` for a `display: contents` element itself. It
+  looked only at the DOM parent.
 * Security: turning a plug-in back on from Settings now asks for
   confirmation in the browser window, as installing and removing one
   already did. Before, the settings renderer could switch a turned-off
