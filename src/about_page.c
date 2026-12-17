@@ -149,13 +149,35 @@ ns_about_fill(const char *template_text, const char *const *keys,
               char **values, gsize n)
 {
     char *page = ns_about_localize(template_text);
-    for (gsize i = 0; i < n; i++) {
-        char *next = ns_about_substitute(page, keys[i], values[i]);
-        g_free(page);
-        g_free(values[i]);
-        page = next;
+    GString *out = g_string_sized_new(strlen(page));
+    const char *p = page;
+    while (*p) {
+        const char *best = NULL;
+        gsize best_idx = 0;
+        gsize best_len = 0;
+        for (gsize i = 0; i < n; i++) {
+            if (!keys[i] || !*keys[i]) continue;
+            const char *hit = strstr(p, keys[i]);
+            if (hit && (!best || hit < best)) {
+                best = hit;
+                best_idx = i;
+                best_len = strlen(keys[i]);
+                if (best == p) break;
+            }
+        }
+        if (!best) {
+            g_string_append(out, p);
+            break;
+        }
+        g_string_append_len(out, p, (gssize)(best - p));
+        if (values[best_idx])
+            g_string_append(out, values[best_idx]);
+        p = best + best_len;
     }
-    return page;
+    g_free(page);
+    for (gsize i = 0; i < n; i++)
+        g_free(values[i]);
+    return g_string_free(out, FALSE);
 }
 
 char *
