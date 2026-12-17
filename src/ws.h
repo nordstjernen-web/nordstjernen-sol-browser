@@ -25,6 +25,7 @@ typedef struct ns_ws_callbacks {
     void (*on_binary) (const guint8 *data, gsize len, gpointer user_data);
     void (*on_close)  (int code, const char *reason, gboolean clean, gpointer user_data);
     void (*on_error)  (const char *message, gpointer user_data);
+    void (*on_flushed)(gsize bytes, gpointer user_data);
     gboolean (*busy)  (gpointer user_data);
 } ns_ws_callbacks;
 
@@ -40,7 +41,7 @@ ns_ws *ns_ws_new(const char        *url,
 gboolean ns_ws_send_text(ns_ws *ws, const char *text, gsize len);
 gboolean ns_ws_send_binary(ns_ws *ws, const guint8 *data, gsize len);
 
-void     ns_ws_close(ns_ws *ws, int code, const char *reason);
+void     ns_ws_close(ns_ws *ws, int code, const char *reason, gsize reason_len);
 
 int      ns_ws_state_get(ns_ws *ws);
 

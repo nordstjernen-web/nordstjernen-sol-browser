@@ -3,6 +3,15 @@ Changelog:
 
 1.0.58-dev:
 ======
+* `WebSocket` now behaves like the standard interface. Its attributes,
+  `send()` and `close()` live on the prototype, so `instanceof
+  WebSocket` and subclassing work, and the `on*` handlers start as
+  `null`. A bad subprotocol, a duplicate one or an invalid URL throws
+  `SyntaxError`, and the option bag with `protocols` is accepted.
+  `bufferedAmount` grows on `send()` and drops once the data is written,
+  unpaired surrogates in a sent string become U+FFFD, `close()` with no
+  code reports 1005, and closing a socket that is still connecting ends
+  it with an `error` and a `close` event.
 * A page served as `application/xml` or `text/xml` whose root element is
   in the XHTML or SVG namespace now renders as a page, with its styles and
   scripts running, instead of showing as a source listing. Feeds such as RSS
