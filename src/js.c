@@ -20965,8 +20965,42 @@ ns_computed_lookup(JSContext *ctx, const ns_node *n, const char *name)
         return out;
     }
     if (strcmp(name, "outline") == 0)
-        return ns_computed_join3(ctx, n, "outline-color", "outline-style",
-                                 "outline-width");
+        return ns_computed_join3(ctx, n, "outline-width", "outline-style",
+                                 "outline-color");
+    if (strcmp(name, "text-decoration") == 0) {
+        static const char *const line_order[] = {
+            "underline", "overline", "line-through", "blink",
+        };
+        char *line = ns_computed_lookup(ctx, n, "text-decoration-line");
+        char *dstyle = ns_computed_lookup(ctx, n, "text-decoration-style");
+        char *color = ns_computed_lookup(ctx, n, "text-decoration-color");
+        char *thick = ns_computed_lookup(ctx, n, "text-decoration-thickness");
+        GString *out = g_string_new(NULL);
+        for (gsize i = 0; line && i < G_N_ELEMENTS(line_order); i++) {
+            gchar **words = g_strsplit(line, " ", -1);
+            gboolean has = FALSE;
+            for (int k = 0; words[k] && !has; k++)
+                has = strcmp(words[k], line_order[i]) == 0;
+            g_strfreev(words);
+            if (!has) continue;
+            if (out->len) g_string_append_c(out, ' ');
+            g_string_append(out, line_order[i]);
+        }
+        if (!out->len) g_string_append(out, "none");
+        const ns_style *st = js_from_ctx(ctx) && js_from_ctx(ctx)->style_table
+            ? g_hash_table_lookup(js_from_ctx(ctx)->style_table, n) : NULL;
+        const ns_css_value *cv = st ? st->values[NS_CSS_TEXT_DECORATION_COLOR] : NULL;
+        gboolean current = !cv || ns_css_keyword_is(cv, "currentcolor") ||
+            ns_style_prop_from_currentcolor(st, NS_CSS_TEXT_DECORATION_COLOR);
+        if (dstyle && *dstyle && strcmp(dstyle, "solid") != 0)
+            g_string_append_printf(out, " %s", dstyle);
+        if (!current && color && *color)
+            g_string_append_printf(out, " %s", color);
+        if (thick && *thick && strcmp(thick, "auto") != 0)
+            g_string_append_printf(out, " %s", thick);
+        g_free(line); g_free(dstyle); g_free(color); g_free(thick);
+        return g_string_free(out, FALSE);
+    }
     if (strcmp(name, "border-image") == 0) {
         char *source = ns_computed_lookup(ctx, n, "border-image-source");
         char *slice = ns_computed_lookup(ctx, n, "border-image-slice");

@@ -20704,10 +20704,12 @@ parse_declaration_block(const char **pp, const char *end,
             char *tokens[8] = {0};
             int n = split_ws(vtext, tokens);
             GString *lines = g_string_new(NULL);
+            gboolean saw_style = FALSE, saw_color = FALSE, saw_thickness = FALSE;
             for (int i = 0; i < n; i++) {
                 const char *tk = tokens[i];
                 if (!tk) continue;
                 guint8 cr, cg, cb, ca;
+                ns_css_value *thickness = NULL;
                 if (g_ascii_strcasecmp(tk, "underline") == 0 ||
                     g_ascii_strcasecmp(tk, "overline")  == 0 ||
                     g_ascii_strcasecmp(tk, "line-through") == 0 ||
@@ -20730,6 +20732,7 @@ parse_declaration_block(const char **pp, const char *end,
                         .value = v, .important = important
                     };
                     g_array_append_val(decls_out, d);
+                    saw_style = TRUE;
                 } else if (parse_color(tk, &cr, &cg, &cb, &ca)) {
                     ns_css_value *v = ns_css_value_new(NS_CSS_V_COLOR);
                     v->u.color.r = cr; v->u.color.g = cg;
@@ -20738,6 +20741,30 @@ parse_declaration_block(const char **pp, const char *end,
                         .prop = NS_CSS_TEXT_DECORATION_COLOR,
                         .value = v, .important = important
                     };
+                    g_array_append_val(decls_out, d);
+                    saw_color = TRUE;
+                } else if ((thickness = parse_value_for(
+                                NS_CSS_TEXT_DECORATION_THICKNESS, tk))) {
+                    ns_css_decl d = {
+                        .prop = NS_CSS_TEXT_DECORATION_THICKNESS,
+                        .value = thickness, .important = important
+                    };
+                    g_array_append_val(decls_out, d);
+                    saw_thickness = TRUE;
+                }
+            }
+            if (!line_only) {
+                const struct { ns_css_prop prop; const char *def; gboolean seen; } rest[] = {
+                    { NS_CSS_TEXT_DECORATION_STYLE, "solid", saw_style },
+                    { NS_CSS_TEXT_DECORATION_COLOR, "currentcolor", saw_color },
+                    { NS_CSS_TEXT_DECORATION_THICKNESS, "auto", saw_thickness },
+                };
+                for (gsize k = 0; k < G_N_ELEMENTS(rest); k++) {
+                    if (rest[k].seen) continue;
+                    ns_css_value *v = parse_value_for(rest[k].prop, rest[k].def);
+                    if (!v) continue;
+                    ns_css_decl d = { .prop = rest[k].prop, .value = v,
+                                      .important = important };
                     g_array_append_val(decls_out, d);
                 }
             }

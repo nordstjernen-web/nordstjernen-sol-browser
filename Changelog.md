@@ -7,6 +7,12 @@ Changelog:
   `perspective-origin` in pixels against the border box, as Chrome does,
   instead of an internal `translate(…)` form. An element that is not
   rendered keeps the percentages, and an inline box resolves against 0.
+* The `text-decoration` shorthand now sets `text-decoration-thickness`
+  and resets the style, colour and thickness it leaves out, so
+  `text-decoration: underline` after `text-decoration-color: red` draws a
+  plain underline. `getComputedStyle()` reports `text-decoration` as
+  Chrome does, leaving out default parts, and `outline` as width, style,
+  colour.
 * `WebSocket` now behaves like the standard interface. Its attributes,
   `send()` and `close()` live on the prototype, so `instanceof
   WebSocket` and subclassing work, and the `on*` handlers start as
