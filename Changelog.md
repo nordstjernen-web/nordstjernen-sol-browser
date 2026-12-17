@@ -145,6 +145,11 @@ Changelog:
   `auto` for flex and grid items reached through `display: contents`
   parents, and as `0px` for a `display: contents` element itself. It
   looked only at the DOM parent.
+* A `calc()` that comes out negative once `em`, `rem` or viewport units
+  are known now computes to 0 on properties that cannot be negative, such
+  as border widths, `min-*` and `max-*` sizes, `flex-basis`, `line-height`
+  and `outline-width`. A negative border shifted the content out of its
+  box, and a negative `max-width` was ignored.
 * Security: turning a plug-in back on from Settings now asks for
   confirmation in the browser window, as installing and removing one
   already did. Before, the settings renderer could switch a turned-off
