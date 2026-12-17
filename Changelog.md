@@ -122,6 +122,12 @@ Changelog:
   created them, and closing one no longer leaves libdatachannel callbacks
   or send threads with a freed connection, also when it is closed from
   its own event handler or still has channels the page never took.
+* Rules from outside a shadow tree now beat its `:host` and `::slotted()`
+  rules for the same element whatever their specificity, and an inner
+  `!important` beats an outer one, as the CSS cascade orders shadow
+  contexts. Specificity decided before: an outer `x-el { color: green }`
+  lost to the component's `:host { color: red }`, and Reddit's search
+  chip took its selected colour.
 * Audio: the sound device follows the sample rate of what is playing
   instead of always running at 44.1 kHz, so hi-res music reaches the
   sound system at its own rate and 48 kHz video is no longer resampled
