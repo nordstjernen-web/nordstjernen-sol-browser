@@ -28670,9 +28670,12 @@ ns_js_ws_check_target(JSContext *ctx, char **target)
         g_free(host);
     }
 
-    if (js && js->current_url &&
-        g_ascii_strncasecmp(js->current_url, "https://", 8) == 0 &&
-        g_ascii_strncasecmp(*target, "ws://", 5) == 0)
+    const char *ws_caller = js ? ns_js_calling_document_url(js, ctx) : NULL;
+    gboolean ws_secure_ctx =
+        (ws_caller && g_ascii_strncasecmp(ws_caller, "https://", 8) == 0) ||
+        (js && js->current_url &&
+         g_ascii_strncasecmp(js->current_url, "https://", 8) == 0);
+    if (ws_secure_ctx && g_ascii_strncasecmp(*target, "ws://", 5) == 0)
         return JS_ThrowTypeError(ctx,
             "WebSocket: mixed content (ws:// not allowed from https://)");
 
@@ -28915,9 +28918,12 @@ ns_window_eventsource_ctor(JSContext *ctx, JSValueConst this_val,
         g_free(target);
         return JS_ThrowTypeError(ctx, "EventSource URL must use http: or https:");
     }
-    if (js && js->current_url &&
-        g_ascii_strncasecmp(js->current_url, "https://", 8) == 0 &&
-        g_ascii_strncasecmp(target, "http://", 7) == 0) {
+    const char *es_caller = js ? ns_js_calling_document_url(js, ctx) : NULL;
+    gboolean es_secure_ctx =
+        (es_caller && g_ascii_strncasecmp(es_caller, "https://", 8) == 0) ||
+        (js && js->current_url &&
+         g_ascii_strncasecmp(js->current_url, "https://", 8) == 0);
+    if (es_secure_ctx && g_ascii_strncasecmp(target, "http://", 7) == 0) {
         g_free(target);
         return JS_ThrowTypeError(ctx,
             "EventSource: mixed content (http:// not allowed from https://)");
