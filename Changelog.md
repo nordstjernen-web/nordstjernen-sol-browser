@@ -84,6 +84,11 @@ Changelog:
   another origin. The redirected request used to carry the jar's cookies
   while the CORS check still treated it as uncredentialed, so a response
   with `Access-Control-Allow-Origin: *` was readable.
+* A `calc()` that comes out negative once `em`, `rem` or viewport units
+  are known now computes to 0 on properties that cannot be negative, such
+  as border widths, `min-*` and `max-*` sizes, `flex-basis`, `line-height`
+  and `outline-width`. A negative border shifted the content out of its
+  box, and a negative `max-width` was ignored.
 * Security: turning a plug-in back on from Settings now asks for
   confirmation in the browser window, as installing and removing one
   already did. Before, the settings renderer could switch a turned-off

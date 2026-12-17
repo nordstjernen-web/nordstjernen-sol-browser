@@ -34358,6 +34358,13 @@ resolve_em_units(ns_style *out, const ns_style *parent_style, double root_px)
             v->u.calc.vmin = 0;
             v->u.calc.vmax = 0;
             if (line_pct) calc_fold_percent(v, my_font_px);
+            if (prop_requires_nonnegative((ns_css_prop)i) && !v->u.calc.fn &&
+                v->u.calc.pct == 0 && v->u.calc.px < 0) {
+                v->kind = NS_CSS_V_LENGTH;
+                v->u.length.unit = NS_CSS_UNIT_PX;
+                v->u.length.v = 0;
+                continue;
+            }
             if (length_beyond_layout_limit(v)) style_saturate_length(out, i);
             continue;
         }
