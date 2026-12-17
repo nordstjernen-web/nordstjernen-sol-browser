@@ -2308,6 +2308,7 @@ svg_blur_source(cairo_t *cr, double sigma)
 static void
 svg_bbox_add(svg_ctx *ctx, const ns_node *n, const svg_state *st)
 {
+    if (++ctx->nodes > NS_SVG_MAX_NODES) return;
     cairo_t *cr = ctx->cr;
     if (ns_node_is_tag(n, NS_TAG_G) || ns_node_is_tag(n, NS_TAG_A)) {
         if (ctx->depth >= NS_SVG_MAX_DEPTH) return;
