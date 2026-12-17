@@ -445,18 +445,31 @@ ns_security_landlock_abi(void)
 }
 
 #ifndef __ANDROID__
-static void
-ns_landlock_missing_message(int err)
+static gboolean
+ns_landlock_errno_means_missing(int err)
 {
-    if (err != ENOSYS && err != EOPNOTSUPP) {
+    return err == ENOSYS || err == EOPNOTSUPP;
+}
+
+static void
+ns_landlock_refusal_message(int err)
+{
+    if (!ns_landlock_errno_means_missing(err)) {
         g_printerr("nordstjernen: refusing to run: the Landlock filesystem "
                    "sandbox could not be enforced: %s.\n", g_strerror(err));
         return;
     }
+    g_printerr("nordstjernen: refusing to run: the Landlock filesystem "
+               "sandbox is missing and NS_REQUIRE_SANDBOX is set.\n");
+}
+
+static void
+ns_landlock_missing_warning(int err)
+{
     g_printerr(
-        "nordstjernen: refusing to run: the Landlock filesystem sandbox is %s.\n"
-        "  Nordstjernen confines every process that handles web content with\n"
-        "  Landlock (Linux 5.13 or newer).\n"
+        "nordstjernen: warning: the Landlock filesystem sandbox is %s.\n"
+        "  Web content runs without filesystem confinement; the seccomp\n"
+        "  syscall filter still applies. Landlock needs Linux 5.13 or newer.\n"
         "  %s\n"
         "  The active security modules are listed in /sys/kernel/security/lsm.\n",
         err == EOPNOTSUPP ? "disabled in this kernel"
@@ -480,9 +493,22 @@ ns_security_require_landlock(void)
         return TRUE;
     }
     if (ns_security_landlock_abi() > 0) return TRUE;
-    ns_landlock_missing_message(errno);
-    return FALSE;
+    int err = errno;
+    if (!ns_landlock_errno_means_missing(err) ||
+        ns_security_env_flag("NS_REQUIRE_SANDBOX")) {
+        ns_landlock_refusal_message(err);
+        return FALSE;
+    }
+    ns_status.landlock_missing = TRUE;
+    ns_landlock_missing_warning(err);
+    return TRUE;
 #endif
+}
+
+gboolean
+ns_security_landlock_missing(void)
+{
+    return ns_status.landlock_missing;
 }
 
 static void
@@ -571,8 +597,13 @@ static void
 ns_landlock_unavailable(const char *what, int err)
 {
 #ifndef __ANDROID__
-    (void)what;
-    ns_landlock_missing_message(err);
+    if (ns_landlock_errno_means_missing(err) &&
+        !ns_security_env_flag("NS_REQUIRE_SANDBOX")) {
+        ns_status.landlock_missing = TRUE;
+        g_info("landlock: %s; continuing without filesystem confinement", what);
+        return;
+    }
+    ns_landlock_refusal_message(err);
     _exit(78);
 #else
     (void)err;
@@ -1491,6 +1522,12 @@ gboolean
 ns_security_require_landlock(void)
 {
     return TRUE;
+}
+
+gboolean
+ns_security_landlock_missing(void)
+{
+    return FALSE;
 }
 #endif
 

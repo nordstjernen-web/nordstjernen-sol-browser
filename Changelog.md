@@ -12,6 +12,10 @@ Changelog:
   unpaired surrogates in a sent string become U+FFFD, `close()` with no
   code reports 1005, and closing a socket that is still connecting ends
   it with an `error` and a `close` event.
+* A page served as `application/xml` or `text/xml` whose root element is
+  in the XHTML or SVG namespace now renders as a page, with its styles and
+  scripts running, instead of showing as a source listing. Feeds such as RSS
+  and Atom, other XML, and malformed XML keep the listing.
 * `document.queryCommandIndeterm()` now exists and answers false, and
   `queryCommandValue()` answers a string instead of `undefined`, so editor
   scripts that refresh a toolbar no longer throw or compare against
@@ -20,16 +24,38 @@ Changelog:
   `queryCommandState("styleWithCSS")` and
   `queryCommandValue("defaultParagraphSeparator")` report what was set for
   the document.
+* The browser now starts on Linux kernels without Landlock (a kernel
+  built without CONFIG_SECURITY_LANDLOCK, or without "landlock" in its
+  lsm= boot parameter) instead of refusing to run. Web content is then
+  confined by the seccomp syscall filter only, and the start page and
+  the terminal show a warning that the filesystem sandbox is missing.
+  NS_REQUIRE_SANDBOX=1 keeps the old refusal.
 * Fixed pages with very long addresses sending their whole address as
   the Referer. When the referring page's address is longer than 4096
   bytes, the Referer header, and document.referrer in frames, now
   carries only the page's origin, as the Fetch standard requires and
   other browsers do.
+* Page text on Linux and the BSDs follows the system fontconfig
+  antialiasing settings. The engine forced grayscale antialiasing, so an
+  `rgba` (subpixel) setting in /etc/fonts/conf.d was ignored and text
+  looked softer than in other applications; text over an opaque
+  background is now drawn with subpixel antialiasing when fontconfig
+  asks for it. Text in translucent layers, canvases and headless output
+  stays grayscale.
+* A fontconfig rule that binds a family to the generic `serif` or
+  `sans-serif` with a strong or same binding now wins over the built-in
+  Times New Roman / Arial defaults (docs/Linux.md).
 * Fixed a crash that could hit a tab after hours of use. The page
   view's reference count was changed from its worker thread and from
   the main thread without atomic operations, so an update could be
   lost and the view freed while it was still on screen. The count is
   now atomic.
+* Fixed `min-height` on a wrapping flex container. A `display: flex;
+  flex-wrap: wrap` box whose height came from `min-height` laid its
+  lines out against the content height, so `align-items: center` or
+  `align-content` left the content at the top instead of spreading it
+  over the box. Quasar pages (`q-page flex flex-center`) are centred
+  again.
 * Security: a renderer that reports ending on another site than the one
   it was asked to load is no longer trusted with that site for long. The
   next navigation starts a fresh renderer, and until then a stored
@@ -37,6 +63,14 @@ Changelog:
   shell cannot check the redirect the renderer claims to have followed.
   Capabilities that every site has by default, such as downloads and
   pop-ups, are not asked again.
+* Settings has a Network section with a proxy address and a "No proxy
+  for" list, so a proxy no longer needs the command line, environment
+  variables or the config file. The browser asks for confirmation in
+  its own dialog before a proxy change is stored.
+* The "Cannot read that file" page on Linux now says why a local file
+  under the home folder cannot be opened (the sandbox keeps pages away
+  from personal files) and how to view it through a local web server,
+  instead of blaming the account's permissions.
 * Security: an image with `crossorigin="anonymous"` is now requested
   without cookies when it is cross-origin, and one fetched with cookies is
   never treated as an anonymous response. A credentialed image answered

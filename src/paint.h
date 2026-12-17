@@ -89,6 +89,7 @@ void ns_paint_set_anim(struct ns_anim *anim);
 void ns_paint_set_svg_image_clock(gint64 now_us);
 gboolean ns_paint_svg_images_animating(gint64 now_us);
 void ns_paint_set_caret_visible(gboolean visible);
+void ns_paint_set_system_text_antialias(gboolean follow);
 void ns_paint_set_video_layer(guint gen, double tile_y);
 
 void ns_paint_3d_invalidate(void);

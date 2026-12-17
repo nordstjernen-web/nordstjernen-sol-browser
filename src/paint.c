@@ -114,6 +114,27 @@ static void ns_paint_font_metrics(const char *family, double size_px,
                                   int weight, gboolean italic,
                                   ns_css_font_metrics *out);
 
+#if defined(NS_HAVE_FONTCONFIG) && !defined(__APPLE__) && \
+    !defined(G_OS_WIN32) && !defined(__ANDROID__)
+#define NS_PAINT_FONTCONFIG_ANTIALIAS TRUE
+#else
+#define NS_PAINT_FONTCONFIG_ANTIALIAS FALSE
+#endif
+
+static gboolean g_paint_system_text_antialias;
+
+void
+ns_paint_set_system_text_antialias(gboolean follow)
+{
+    g_paint_system_text_antialias = follow;
+}
+
+static gboolean
+paint_text_follows_system_antialias(void)
+{
+    return NS_PAINT_FONTCONFIG_ANTIALIAS && g_paint_system_text_antialias;
+}
+
 NsPangoContext *
 ns_paint_text_context(void)
 {
@@ -125,8 +146,11 @@ ns_paint_text_context(void)
         const cairo_font_options_t *base =
             ns_pango_cairo_context_get_font_options(cached_ctx);
         if (base) cairo_font_options_merge(fo, base);
-        cairo_font_options_set_antialias(fo, CAIRO_ANTIALIAS_GRAY);
-        cairo_font_options_set_subpixel_order(fo, CAIRO_SUBPIXEL_ORDER_DEFAULT);
+        if (!paint_text_follows_system_antialias()) {
+            cairo_font_options_set_antialias(fo, CAIRO_ANTIALIAS_GRAY);
+            cairo_font_options_set_subpixel_order(fo,
+                                                  CAIRO_SUBPIXEL_ORDER_DEFAULT);
+        }
         cairo_font_options_set_hint_metrics(fo, CAIRO_HINT_METRICS_OFF);
 #ifdef __APPLE__
         cairo_font_options_set_hint_style(fo, CAIRO_HINT_STYLE_NONE);
@@ -4431,6 +4455,7 @@ ns_paint_register_font_oracle(void)
 {
     ns_css_set_font_available_cb(ns_paint_text_family_available);
     ns_css_set_font_alias_cb(ns_paint_font_alias);
+    ns_css_set_font_generic_bound_cb(ns_font_generic_is_bound);
     ns_css_set_font_family_name_cb(ns_font_family_for_text);
     ns_css_set_font_generation_cb(ns_paint_font_generation);
     ns_css_set_font_metrics_cb(ns_paint_font_metrics);

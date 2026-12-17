@@ -16,7 +16,9 @@ to a corporate forward proxy.
 
 ## Configuring a proxy
 
-Three ways, in priority order (highest wins):
+Four ways. The command line and the environment win over the stored
+setting; the Settings page and the config file edit the same stored
+keys:
 
 1. **Command line** (one-shot, doesn't touch the config file):
 
@@ -37,7 +39,13 @@ Three ways, in priority order (highest wins):
    plain `http://`. If only `NS_HTTP_PROXY` is set, it is used for
    both schemes.
 
-3. **Config file** at `~/.config/nordstjernen/nordstjernen.conf`
+3. **Settings** (`about:settings`, section *Network*): *Proxy address*
+   sets `http_proxy` and `https_proxy` together, *No proxy for* sets
+   `no_proxy`. The browser asks for confirmation in a dialog of its own
+   before a proxy change is stored, because a page process cannot be
+   allowed to redirect traffic silently. New pages use the new value.
+
+4. **Config file** at `~/.config/nordstjernen/nordstjernen.conf`
    (Linux and macOS — the path comes from GLib's user-config dir,
    which is `$XDG_CONFIG_HOME` or `~/.config`), or under the local
    AppData directory on Windows
