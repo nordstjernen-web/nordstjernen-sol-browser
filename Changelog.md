@@ -150,6 +150,9 @@ Changelog:
   as border widths, `min-*` and `max-*` sizes, `flex-basis`, `line-height`
   and `outline-width`. A negative border shifted the content out of its
   box, and a negative `max-width` was ignored.
+* An empty block inside an inline element no longer widens the inline's
+  `getBoundingClientRect()` to the full block width: empty fragments are
+  left out of the union, as in Chrome.
 * Security: turning a plug-in back on from Settings now asks for
   confirmation in the browser window, as installing and removing one
   already did. Before, the settings renderer could switch a turned-off

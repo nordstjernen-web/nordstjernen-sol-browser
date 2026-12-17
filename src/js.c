@@ -45864,6 +45864,7 @@ ns_rect_union_add(double rx, double ry, double rw, double rh,
                   double *x0, double *y0, double *x1, double *y1,
                   gboolean *any)
 {
+    if (!(rw > 0) || !(rh > 0)) return;
     if (!*any) {
         *x0 = rx; *y0 = ry; *x1 = rx + rw; *y1 = ry + rh;
         *any = TRUE;
