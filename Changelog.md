@@ -128,6 +128,11 @@ Changelog:
   hydrates, and these flushes took about 1.4 s of main-thread time in a
   9 s load of its home page. `getAnimations()` now orders script
   animations by creation across elements, not by a per-element counter.
+* A `<video>` that has no video data yet takes its size from its poster,
+  as HTML specifies, and the poster is loaded and drawn like an image even
+  when the video has no source to play. It was 300x150 with the poster
+  shrunk inside: Zoom's home page showed its "My Notes" video as a
+  thumbnail.
 * Security: turning a plug-in back on from Settings now asks for
   confirmation in the browser window, as installing and removing one
   already did. Before, the settings renderer could switch a turned-off

@@ -9228,6 +9228,8 @@ paint_video(cairo_t *cr, const ns_box *b)
     ns_texture *tex = v ? (v->frame_texture ? v->frame_texture
                                             : v->poster_texture)
                         : NULL;
+    const ns_image *poster = b->media ? b->media->image : NULL;
+    if (!tex && poster && poster->loaded) tex = poster->texture;
     if (v && g_layers.mode == PAINT_LAYERS_OFF)
         ns_video_note_painted(v);
     ns_image *bgimg = b->media ? b->media->bg_image : NULL;
@@ -9242,7 +9244,7 @@ paint_video(cairo_t *cr, const ns_box *b)
         }
     }
     cairo_save(cr);
-    gboolean layered = tex && tex == v->frame_texture &&
+    gboolean layered = tex && v && tex == v->frame_texture &&
                        paint_video_layer_hole(cr, b, v, tex);
     if (layered) paint_mark(TRUE);
     if (tex) {

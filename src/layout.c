@@ -6702,7 +6702,19 @@ build_video_box(const ns_node *n)
         poster = data_poster;
     if ((!poster || !*poster) && fallback_poster && *fallback_poster)
         poster = fallback_poster;
-    if (poster && *poster) m->video_poster = g_strdup(poster);
+    if (poster && *poster) {
+        m->video_poster = g_strdup(poster);
+        m->image_src = g_strdup(poster);
+        if (g_image_cache_for_layout) {
+            char *abs = g_base_url_for_layout
+                ? ns_url_resolve(g_base_url_for_layout, poster) : NULL;
+            const char *key = abs ? abs : poster;
+            m->image = decode_data_image_for_layout(poster, key);
+            if (!m->image)
+                m->image = ns_image_cache_peek(g_image_cache_for_layout, key);
+            g_free(abs);
+        }
+    }
     const char *ws = ns_element_get_attr(n, "width");
     const char *hs = ns_element_get_attr(n, "height");
     gboolean metadata = node_has_media_metadata(n);
@@ -23408,7 +23420,9 @@ static void
 collect_images_walk(const ns_box *b, GPtrArray *out)
 {
     if (!b) return;
-    if (b->kind == NS_BOX_IMAGE) g_ptr_array_add(out, (gpointer)b);
+    if (b->kind == NS_BOX_IMAGE ||
+        (b->kind == NS_BOX_VIDEO && b->media && b->media->image_src))
+        g_ptr_array_add(out, (gpointer)b);
     if (b->media && (b->media->bg_image_src || b->media->marker_image_src ||
                      b->media->border_image_src || b->media->mask_image_src ||
                      b->media->svg_image_srcs))
