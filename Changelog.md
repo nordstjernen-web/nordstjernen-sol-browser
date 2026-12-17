@@ -123,6 +123,11 @@ Changelog:
   it. It fell back to its own bottom edge, so a line holding a 32px icon
   button grew to 36px: every post on Reddit was 4px taller than in
   Chrome.
+* `Element.animate()` no longer recomputes style for the whole document
+  before it starts the animation. Reddit calls it for most components it
+  hydrates, and these flushes took about 1.4 s of main-thread time in a
+  9 s load of its home page. `getAnimations()` now orders script
+  animations by creation across elements, not by a per-element counter.
 * Security: turning a plug-in back on from Settings now asks for
   confirmation in the browser window, as installing and removing one
   already did. Before, the settings renderer could switch a turned-off
