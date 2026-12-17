@@ -11,6 +11,12 @@ Changelog:
   `queryCommandState("styleWithCSS")` and
   `queryCommandValue("defaultParagraphSeparator")` report what was set for
   the document.
+* The browser now starts on Linux kernels without Landlock (a kernel
+  built without CONFIG_SECURITY_LANDLOCK, or without "landlock" in its
+  lsm= boot parameter) instead of refusing to run. Web content is then
+  confined by the seccomp syscall filter only, and the start page and
+  the terminal show a warning that the filesystem sandbox is missing.
+  NS_REQUIRE_SANDBOX=1 keeps the old refusal.
 * Fixed pages with very long addresses sending their whole address as
   the Referer. When the referring page's address is longer than 4096
   bytes, the Referer header, and document.referrer in frames, now

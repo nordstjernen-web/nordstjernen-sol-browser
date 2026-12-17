@@ -19,11 +19,13 @@ void ns_security_deny_capture_devices(void);
 gboolean ns_security_capture_devices_allowed(void);
 gboolean ns_security_refuse_root(void);
 gboolean ns_security_require_landlock(void);
+gboolean ns_security_landlock_missing(void);
 
 typedef struct {
     int      landlock_abi;
     gboolean landlock_enforced;
     gboolean landlock_all_threads;
+    gboolean landlock_missing;
     gboolean seccomp_enforced;
     gboolean seccomp_disabled;
     gboolean no_new_privs;

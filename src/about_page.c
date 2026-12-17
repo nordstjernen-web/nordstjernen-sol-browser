@@ -10,6 +10,7 @@
 #include "history.h"
 #include "i18n.h"
 #include "netutil.h"
+#include "security.h"
 
 #include <string.h>
 
@@ -183,6 +184,7 @@ static const char k_about_start_template[] =
     ".note{margin:22px 0 0;padding:6px 16px;border-radius:999px;"
     "background:var(--field);color:var(--muted);font-size:13.5px;"
     "text-align:center}\n"
+    ".note.warn{border-radius:14px;border:1px solid #c9820a;color:var(--text)}\n"
     ".search{display:flex;align-items:center;gap:12px;width:100%;"
     "height:56px;margin-top:28px;padding:0 7px 0 22px;border-radius:999px;"
     "background:var(--card);border:1px solid var(--line);"
@@ -330,11 +332,17 @@ ns_about_start_html(gboolean private_window)
     char *hint = engine
         ? ns_about_format(ns_i18n("Press Enter to search with %s"), engine)
         : g_strdup(ns_i18n("Press Enter to search"));
-    char *note = private_window
-        ? g_strdup_printf("<p class=\"note\">%s</p>",
-                          ns_i18n("Private window: pages you visit here are "
-                                  "not added to your history"))
-        : g_strdup("");
+    GString *note = g_string_new(NULL);
+    if (ns_security_landlock_missing())
+        g_string_append_printf(note, "<p class=\"note warn\">%s</p>",
+            ns_i18n("Warning: this Linux kernel has no Landlock support, so "
+                    "web pages run without the filesystem sandbox. Use a "
+                    "kernel built with CONFIG_SECURITY_LANDLOCK that lists "
+                    "landlock among its lsm boot modules."));
+    if (private_window)
+        g_string_append_printf(note, "<p class=\"note\">%s</p>",
+            ns_i18n("Private window: pages you visit here are "
+                    "not added to your history"));
     static const char *const keys[] = {
         "__ND_LOGO_MARK__", "__ND_SEARCH_PLACEHOLDER__", "__ND_SEARCH_HINT__",
         "__ND_SEARCH_URL__", "__ND_NOTE__", "__ND_TOP_SITES__",
@@ -345,7 +353,7 @@ ns_about_start_html(gboolean private_window)
         g_markup_escape_text(placeholder, -1),
         about_js_escape(hint),
         about_search_url_js(),
-        note,
+        g_string_free(note, FALSE),
         private_window ? g_strdup("") : ns_history_top_sites_html(8),
         ns_history_bookmark_tiles_html(8),
     };

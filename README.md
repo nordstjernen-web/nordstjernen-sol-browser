@@ -76,8 +76,9 @@ The shared test suites, run locally:
 
 **Security.** Each tab's engine runs in its own renderer process behind an
 IPC and shared-memory boundary. On Linux the renderer and the audio helper
-are sandboxed with seccomp and Landlock (the UI shell with Landlock), and the
-browser does not start without Landlock; on macOS the shell and every
+are sandboxed with seccomp and Landlock (the UI shell with Landlock); on a
+kernel without Landlock the browser starts with seccomp only and warns on
+the start page; on macOS the shell and every
 renderer run under a Seatbelt profile that denies file writes outside the
 browser's own data, cache and temporary directories (the shell may also
 write to Downloads), and renderers can neither start programs nor send

@@ -70,3 +70,4 @@ On=Увімк.
 Off=Вимк.
 Not built=Не зібрано
 Nordstjernen crashed the last time it ran.=Під час останнього запуску Nordstjernen аварійно завершив роботу.
+Warning: this Linux kernel has no Landlock support, so web pages run without the filesystem sandbox. Use a kernel built with CONFIG_SECURITY_LANDLOCK that lists landlock among its lsm boot modules.=Увага: це ядро Linux не підтримує Landlock, тому вебсторінки працюють без файлової пісочниці. Використовуйте ядро, зібране з CONFIG_SECURITY_LANDLOCK, у якому landlock вказано серед завантажувальних модулів lsm.
