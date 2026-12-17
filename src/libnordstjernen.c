@@ -1537,6 +1537,12 @@ browser_register_referrer_policy(const ns_node *doc, const char *url)
 }
 
 
+void
+ns_browser_set_system_text_antialias(int follow)
+{
+    ns_paint_set_system_text_antialias(follow != 0);
+}
+
 static ns_browser *
 browser_build_from_doc(ns_node *doc, char *base, int viewport_width,
                        double viewport_height, int settle_ms,

@@ -213,6 +213,7 @@ int   ns_session_storage_load(ns_session_storage *storage, const char *text);
 
 void ns_browser_set_color_scheme(int dark);
 void ns_browser_set_reduced_motion(int reduce);
+void ns_browser_set_system_text_antialias(int follow);
 
 int ns_browser_security(ns_browser *browser, const char **out_ip);
 

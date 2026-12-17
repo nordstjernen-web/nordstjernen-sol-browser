@@ -427,6 +427,33 @@ ns_font_metric_alias(const char *family)
 #endif
 }
 
+gboolean
+ns_font_generic_is_bound(const char *generic)
+{
+#ifdef NS_HAVE_FONTCONFIG
+    if (!generic || !*generic) return FALSE;
+    FcPattern *pat = FcPatternCreate();
+    if (!pat) return FALSE;
+    FcPatternAddString(pat, FC_FAMILY, (const FcChar8 *)generic);
+    FcConfigSubstitute(NULL, pat, FcMatchPattern);
+    FcValue value;
+    FcValueBinding binding;
+    gboolean bound = FALSE;
+    for (int i = 0; FcPatternGetWithBinding(pat, FC_FAMILY, i, &value,
+                                            &binding) == FcResultMatch; i++) {
+        if (binding == FcValueBindingWeak || value.type != FcTypeString)
+            continue;
+        bound = FcStrCmpIgnoreCase(value.u.s, (const FcChar8 *)generic) != 0;
+        break;
+    }
+    FcPatternDestroy(pat);
+    return bound;
+#else
+    (void)generic;
+    return FALSE;
+#endif
+}
+
 guint
 ns_font_generation(void)
 {
