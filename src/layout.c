@@ -5260,12 +5260,12 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
     append_inline_spacer(ctx, ml);
     gsize elem_start = ctx->out->len;
     append_inline_spacer(ctx, pl);
-    gboolean bold   = tag_is_bold(n->name);
-    gboolean italic = tag_is_italic(n->name);
+    gboolean bold   = !s && tag_is_bold(n->name);
+    gboolean italic = !s && tag_is_italic(n->name);
     gboolean mono   = tag_is_monospace(n->name);
-    gboolean uline  = tag_is_underline(n->name);
+    gboolean uline  = !s && tag_is_underline(n->name);
     gboolean oline  = FALSE;
-    gboolean strike = tag_is_strike(n->name);
+    gboolean strike = !s && tag_is_strike(n->name);
     const ns_css_value *fw = s ? s->values[NS_CSS_FONT_WEIGHT] : NULL;
     int font_weight_self = ns_css_font_weight_number(fw, -1);
     gboolean font_weight_active = font_weight_self > 0;
