@@ -9327,7 +9327,8 @@ static gboolean
 box_first_baseline(const ns_box *b, double *out)
 {
     if (!b) return FALSE;
-    if (b->kind == NS_BOX_INLINE) {
+    if (b->kind == NS_BOX_INLINE ||
+        (b->kind == NS_BOX_IMAGE && b->first_baseline > 0)) {
         if (b->first_baseline <= 0) return FALSE;
         *out = b->margin.top + b->border.top + b->padding.top +
                b->first_baseline;
@@ -11445,12 +11446,78 @@ img_shows_broken_icon(const ns_box *box, const ns_image *img)
            !ns_element_get_attr(box->dom, "alt");
 }
 
+static gboolean
+img_alt_fallback_size(ns_box *box, double parent_content_width)
+{
+    if (box->kind != NS_BOX_IMAGE || !box->style ||
+        !ns_node_is_tag(box->dom, NS_TAG_IMG))
+        return FALSE;
+    const ns_image *img = box->media ? (const ns_image *)box->media->image : NULL;
+    if (img && img->loaded) return FALSE;
+    if (!(img && img->failed) && img_has_source(box->dom)) return FALSE;
+    const char *alt = ns_element_get_attr(box->dom, "alt");
+    if (!alt || !*alt) return FALSE;
+    double edges = box->margin.left + box->margin.right +
+                   box->padding.left + box->padding.right +
+                   box->border.left + box->border.right;
+    double avail = MAX(parent_content_width - edges, 0);
+    double w = -1, h = -1;
+    gboolean block_level = keyword_is(box->style->values[NS_CSS_DISPLAY], "block") &&
+                           !(box->parent && (box_is_flex_container(box->parent) ||
+                                             box_is_grid_container(box->parent)));
+    if (block_level) {
+        gboolean border_box = flex_box_is_border_box(box);
+        const ns_css_value *wv = box->style->values[NS_CSS_WIDTH];
+        if (wv && (wv->kind == NS_CSS_V_LENGTH || wv->kind == NS_CSS_V_CALC)) {
+            w = length_resolve(wv, parent_content_width, -1);
+            if (w >= 0 && border_box) w = MAX(w - image_border_box_extras(box), 0);
+        }
+        if (w < 0) w = avail;
+        const ns_css_value *hv = box->style->values[NS_CSS_HEIGHT];
+        if (hv && (hv->kind == NS_CSS_V_LENGTH || hv->kind == NS_CSS_V_CALC)) {
+            h = resolve_used_height(box, hv, parent_content_width, -1);
+            if (h >= 0 && border_box)
+                h = MAX(h - box->padding.top - box->padding.bottom -
+                        box->border.top - box->border.bottom, 0);
+        }
+    }
+    GString *text = g_string_new(NULL);
+    for (const char *p = alt; *p; p++) {
+        gboolean space = *p == ' ' || *p == '\t' || *p == '\n' || *p == '\r';
+        if (!space) g_string_append_c(text, *p);
+        else if (text->len && text->str[text->len - 1] != ' ')
+            g_string_append_c(text, ' ');
+    }
+    NsPangoLayout *l = make_pango_layout(box->style);
+    ns_pango_layout_set_text(l, text->str, -1);
+    ns_text_measure m;
+    text_measure(l, &m);
+    double natural = NS_BROKEN_IMAGE_ICON_SIZE +
+                     ceil((double)m.logical.width / NS_PANGO_SCALE);
+    if (w < 0) w = natural > avail && avail > 0 ? avail : natural;
+    if (natural > w) {
+        ns_pango_layout_set_indent(l, (int)(NS_BROKEN_IMAGE_ICON_SIZE * NS_PANGO_SCALE));
+        ns_pango_layout_set_width(l, (int)(w * NS_PANGO_SCALE));
+        text_measure(l, &m);
+    }
+    box->content_width = ns_css_length_saturate(w);
+    box->content_height = ns_css_length_saturate(
+        h >= 0 ? h : MAX(ceil((double)m.logical.height / NS_PANGO_SCALE),
+                         NS_BROKEN_IMAGE_ICON_SIZE));
+    box->first_baseline = (double)m.baseline / NS_PANGO_SCALE;
+    g_object_unref(l);
+    g_string_free(text, TRUE);
+    return TRUE;
+}
+
 static void
 layout_image(ns_box *box, double parent_content_width)
 {
     double cb_basis = box_cb_basis(box, parent_content_width);
     edges_from_style(box->style, cb_basis,
                      &box->margin, &box->padding, &box->border);
+    box->first_baseline = 0;
+    if (img_alt_fallback_size(box, parent_content_width)) return;
     const ns_css_value *wv  = box->style ? box->style->values[NS_CSS_WIDTH]      : NULL;
     const ns_css_value *hv  = box->style ? box->style->values[NS_CSS_HEIGHT]     : NULL;
     const ns_css_value *mxw = box->style ? box->style->values[NS_CSS_MAX_WIDTH]  : NULL;

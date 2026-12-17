@@ -84,6 +84,10 @@ Changelog:
   another origin. The redirected request used to carry the jar's cookies
   while the CORS check still treated it as uncredentialed, so a response
   with `Access-Control-Allow-Origin: *` was readable.
+* An `<img>` with alt text and no picture (no `src`, or one that failed)
+  is sized to a broken-image icon and its alt text and sits on the text
+  baseline, as in Chrome. It was 0x0, or kept its `width` and `height`.
+  A block-level one keeps its width and wraps the text.
 * Security: turning a plug-in back on from Settings now asks for
   confirmation in the browser window, as installing and removing one
   already did. Before, the settings renderer could switch a turned-off

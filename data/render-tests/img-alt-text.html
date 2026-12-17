@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>An image without a picture shows its alt text</title>
+<style> body { font: 16px Arial, sans-serif; margin: 10px; } </style>
+<p>[<img id="a" alt="no source">] [<img id="b" alt="broken" src="assets/does-not-exist.png">] [<img id="c" alt="sized" width="200" height="50">]</p>
+<div><img id="d" alt="block with a width" style="display: block; width: 200px"></div>
+<p>[<img id="e" alt="a long alternative text that wraps in a narrow block" style="display: block; width: 120px">]</p>
+<div style="display: flex"><img id="f" alt="flex item"></div>
+<p>[<img id="g" alt="">] [<img id="h" src="assets/marker-dot.png" alt="loaded">]</p>
+<script>
+function check() {
+  const box = id => document.getElementById(id).getBoundingClientRect();
+  const text = (s, f) => { const c = document.createElement("canvas").getContext("2d"); c.font = f || "16px Arial, sans-serif"; return c.measureText(s).width; };
+  const fails = [];
+  for (const [id, alt] of [["a", "no source"], ["b", "broken"], ["c", "sized"], ["f", "flex item"]]) {
+    const r = box(id), want = 16 + text(alt);
+    if (Math.abs(r.width - want) > 2 || r.height < 16 || r.height > 20) fails.push(id + " " + r.width + "x" + r.height);
+  }
+  if (box("d").width !== 200) fails.push("d " + box("d").width);
+  if (box("e").width !== 120 || box("e").height < 60) fails.push("e " + box("e").width + "x" + box("e").height);
+  if (box("g").width !== 0) fails.push("g " + box("g").width);
+  if (box("h").width !== 12) fails.push("h " + box("h").width);
+  return fails.length ? fails.join(", ") : "PASS";
+}
+</script>
