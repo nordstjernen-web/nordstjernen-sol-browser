@@ -1419,6 +1419,24 @@ style_pixelated(const ns_style *s)
             strcmp(ir->u.keyword, "crisp-edges") == 0);
 }
 
+static void
+snap_tile_to_device(cairo_t *cr, double *pos, double *size, gboolean snap_size,
+                    gboolean horizontal)
+{
+    cairo_matrix_t m;
+    cairo_get_matrix(cr, &m);
+    if (m.xy != 0 || m.yx != 0) return;
+    double scale = horizontal ? m.xx : m.yy;
+    double offset = horizontal ? m.x0 : m.y0;
+    if (!(fabs(scale) > 1e-6)) return;
+    double d0 = *pos * scale + offset, d1 = (*pos + *size) * scale + offset;
+    double s0 = round(d0);
+    double s1 = snap_size && fabs(round(d1) - s0) >= 1 ? round(d1)
+                                                      : s0 + (d1 - d0);
+    *pos = (s0 - offset) / scale;
+    *size = (s1 - s0) / scale;
+}
+
 static gboolean
 paint_bg_image_core(cairo_t *cr, ns_image *img,
                     const ns_css_value *rep_v, const ns_css_value *sz,
@@ -1485,6 +1503,11 @@ paint_bg_image_core(cairo_t *cr, ns_image *img,
     } else if (py && py->kind == NS_CSS_V_CALC) {
         off_y = (h - draw_h) * (py->u.calc.pct / 100.0) + py->u.calc.px;
     }
+    double tile_x0 = x + off_x, tile_y0 = y + off_y;
+    snap_tile_to_device(cr, &tile_x0, &draw_w, !tile_x, TRUE);
+    snap_tile_to_device(cr, &tile_y0, &draw_h, !tile_y, FALSE);
+    off_x = tile_x0 - x;
+    off_y = tile_y0 - y;
     int pw = 0, ph = 0;
     cairo_surface_t *surf =
         img->svg_source &&
