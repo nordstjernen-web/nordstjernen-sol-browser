@@ -25007,7 +25007,7 @@ ns_xhr_send(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 
     if (ns_xhr_is_sync(ctx, this_val)) {
         ns_net_request_async(st->url,
-                             st->js ? st->js->current_url : NULL,
+                             st->origin_url,
                              st->method ? st->method : "GET",
                              body, body_len,
                              effective_ct,
@@ -25016,7 +25016,7 @@ ns_xhr_send(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
     } else {
         st->cancellable = g_cancellable_new();
         ns_net_request_async_streaming(st->url,
-                                       st->js ? st->js->current_url : NULL,
+                                       st->origin_url,
                                        st->method ? st->method : "GET",
                                        body, body_len,
                                        effective_ct,
