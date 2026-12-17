@@ -40,6 +40,7 @@ typedef struct ns_svg_path_pt {
 } ns_svg_path_pt;
 
 GArray *ns_svg_path_polyline(const char *d);
+void ns_svg_path_append(cairo_t *cr, const char *d);
 
 
 const ns_node *ns_svg_document_root(const ns_node *doc);

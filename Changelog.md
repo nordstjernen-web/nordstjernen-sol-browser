@@ -50,12 +50,22 @@ Changelog:
   the main thread without atomic operations, so an update could be
   lost and the view freed while it was still on screen. The count is
   now atomic.
+* `clip-path: path()` now clips boxes; it was parsed but painted
+  unclipped. SVG elements also take `path()` and the basic shapes
+  (`circle()`, `inset()`, `polygon()` ...), measured against their
+  bounding box, so Google's sign-in button shows its "G" instead of a
+  colour square.
 * Fixed `min-height` on a wrapping flex container. A `display: flex;
   flex-wrap: wrap` box whose height came from `min-height` laid its
   lines out against the content height, so `align-items: center` or
   `align-content` left the content at the top instead of spreading it
   over the box. Quasar pages (`q-page flex flex-center`) are centred
   again.
+* Events from a slotted node now pass through its slot and the shadow
+  tree around it, so listeners on a `<slot>` or inside the shadow root
+  run and `composedPath()` lists them. Reddit's cookie dialog, whose
+  card takes its look from a listener on the dialog's slot, showed its
+  buttons stacked and its corners square.
 * Security: a renderer that reports ending on another site than the one
   it was asked to load is no longer trusted with that site for long. The
   next navigation starts a fresh renderer, and until then a stored
@@ -63,10 +73,17 @@ Changelog:
   shell cannot check the redirect the renderer claims to have followed.
   Capabilities that every site has by default, such as downloads and
   pop-ups, are not asked again.
+* An SVG background image that has a `viewBox` but no `width` or
+  `height` is now sized like `contain` when `background-size` is `auto`,
+  as CSS requires. It was drawn at 300 by 150 pixels, so Bing's menu
+  button showed a white block instead of three lines.
 * Settings has a Network section with a proxy address and a "No proxy
   for" list, so a proxy no longer needs the command line, environment
   variables or the config file. The browser asks for confirmation in
   its own dialog before a proxy change is stored.
+* Background images are placed on whole device pixels, as in Chrome. A
+  centred icon in a box of odd size landed half a pixel off and its
+  edges were smeared over two pixel rows.
 * The "Cannot read that file" page on Linux now says why a local file
   under the home folder cannot be opened (the sandbox keeps pages away
   from personal files) and how to view it through a local web server,
@@ -76,26 +93,64 @@ Changelog:
   never treated as an anonymous response. A credentialed image answered
   with `Access-Control-Allow-Origin: *` used to leave a canvas origin-clean,
   so its pixels could be read back.
+* `<em>`, `<i>`, `<cite>`, `<dfn>`, `<b>`, `<strong>`, `<u>`, `<ins>`,
+  `<s>` and `<del>` now take italics, bold, underline and line-through
+  from their computed style only. Text styled `font-style: inherit` (or
+  `all: revert` followed by `inherit`) under a parent without a set value
+  stayed italic or bold, which made Reddit's post previews italic.
+  `getComputedStyle` reports the UA underline and line-through for these
+  elements.
 * Security: `EventSource` parses a response body only once the stream has
   opened, so the body of a 3xx response that is not followed no longer
   reaches the page as message events without a CORS check.
+* `Intl.NumberFormat` with `style: "unit"` keeps the unit under
+  scientific, engineering and compact notation ("1E4 bits", "10KB"), and
+  knows the English names of all 45 sanctioned units, singular and
+  plural. Reddit tests for exactly this before formatting counts, and
+  fell back to its own "4.4k" instead of "4.4K".
 * Security: a `fetch()` or `XMLHttpRequest` in the default `same-origin`
   credentials mode no longer sends cookies after a redirect takes it to
   another origin. The redirected request used to carry the jar's cookies
   while the CORS check still treated it as uncredentialed, so a response
   with `Access-Control-Allow-Origin: *` was readable.
+* `:host-context(X)` in a shadow tree's styles now matches only when the
+  host or one of its ancestors matches X. It matched every host, so
+  right-to-left and dark-theme rules applied everywhere: Reddit's search
+  field put its placeholder at the right edge.
+* An inline flex or grid container whose first item has no text, such as
+  an icon button, now takes its baseline from the bottom of that item,
+  looking into nested flex and grid items, as CSS Flexbox synthesizes
+  it. It fell back to its own bottom edge, so a line holding a 32px icon
+  button grew to 36px: every post on Reddit was 4px taller than in
+  Chrome.
+* `Element.animate()` no longer recomputes style for the whole document
+  before it starts the animation. Reddit calls it for most components it
+  hydrates, and these flushes took about 1.4 s of main-thread time in a
+  9 s load of its home page. `getAnimations()` now orders script
+  animations by creation across elements, not by a per-element counter.
 * Security: turning a plug-in back on from Settings now asks for
   confirmation in the browser window, as installing and removing one
   already did. Before, the settings renderer could switch a turned-off
   plug-in on without the user seeing a dialog, which went against the
   rule that every non-cosmetic settings change is confirmed. Turning a
   plug-in off still happens at once.
+* Escapes inside `url()` are decoded as CSS requires: `\00003c` is `<`.
+  Only the backslash was dropped, so data URLs written with hex escapes
+  failed to decode and their images were missing, such as the icons on
+  Google's cookie consent page. `@import` and `@font-face` URLs are
+  decoded the same way.
 * Security: on Linux the renderer's system call filter no longer allows
   inotify or reading extended attributes. Landlock does not cover
   either, so a compromised renderer could watch a folder it cannot open,
   such as Downloads, for the names of new files, and read the source
   address the browser stores on every finished download in the
   `user.xdg.origin.url` attribute.
+* `::slotted()` after a selector for its slot, such as
+  `.base ::slotted(.col)` or `slot[name=side]::slotted(*)`, now matches
+  the elements assigned to slots that selector picks out. The part
+  before `::slotted` was applied to the slotted element's own ancestors,
+  so such rules never matched: Microsoft's home page laid out its
+  columns at content width.
 * `Accept-Language`, `navigator.languages` and the default `Intl` locale
   come from one list built the way Chrome does it, on every platform:
   the primary locale is resolved to the UI locale Chrome would use
@@ -107,12 +162,20 @@ Changelog:
   first preferred language of the system settings on macOS (so an app
   started from the Dock no longer always sends `en-US`; `LC_ALL`, when
   set, takes precedence as on Linux), and the user locale on Windows.
+* A shadow tree with two slots of the same name now renders the assigned
+  elements only in the first one, and the others show their fallback
+  content, as the DOM standard assigns them. The elements were drawn in
+  every such slot: Microsoft's home page showed each tab twice.
 * Security: a tab always gets a fresh renderer when it enters or leaves
   `about:settings` and `about:config`, also while a download is running
   or when the old renderer does not hand over its state. Before, such a
   load stayed in the web page's renderer, which then counted as the
   settings page. Opening Settings or Plug-ins from the menu while the tab
   is downloading uses a new tab, so the download goes on.
+* A module script URL is fetched and evaluated once per document, as
+  the module map requires. Each `<script type="module" src>` with the
+  same URL ran the module again: Microsoft's home page has 226 module
+  script tags for 32 URLs.
 * Cookies: a cookie set while the store is being written to disk is no
   longer missing from a page that loads its cookies at that moment, and
   clearing cookies during such a write cannot bring them back. A `Max-Age`
@@ -143,6 +206,16 @@ Changelog:
   reliably. Resuming a track no longer pins the renderer at full CPU, and
   long hi-res tracks keep playing when the page frees already-played audio
   to make room for more.
+* Images no longer load from `data-src`, `data-original`, `data-lazy-src`,
+  `data-srcset` or `data-lazy-srcset`. These belong to lazy-loading
+  scripts, which copy them into `src` when an image comes into view;
+  reading them ahead of the script loaded images the page did not ask
+  for, gave empty placeholders a size, and preferred `data-src` over a
+  real `src`.
+* `box-sizing: border-box` now applies to the `width`, `height`,
+  `min-height` and `max-height` of images, canvases, videos and inline
+  SVG. Their padding and border were added on top, so an avatar with a
+  border or a padded logo came out larger than in other browsers.
 * WebRTC: remote video shows up in Google Meet calls. `getStats()` now
   names the `ssrc`, `mid` and `trackIdentifier` of every RTP stream (Meet
   treated a stream without an `ssrc` as never received), a remote slot

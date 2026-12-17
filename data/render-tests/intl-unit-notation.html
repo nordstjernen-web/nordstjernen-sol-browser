@@ -1,0 +1,24 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Intl.NumberFormat units with scientific and compact notation</title>
+<pre id="out"></pre>
+<script>
+const cases = [
+  [{ style: "unit", unit: "bit", unitDisplay: "long", notation: "scientific" }, 1e4, "1E4 bits"],
+  [{ style: "unit", unit: "bit", unitDisplay: "long" }, 1e4, "10,000 bits"],
+  [{ style: "unit", unit: "byte", unitDisplay: "narrow", notation: "compact" }, 1e4, "10KB"],
+  [{ style: "unit", unit: "byte", unitDisplay: "long", notation: "compact" }, 1e4, "10K bytes"],
+  [{ style: "unit", unit: "meter", notation: "engineering" }, 1e4, "10E3 m"],
+  [{ style: "unit", unit: "fahrenheit", unitDisplay: "narrow" }, 72, "72°"],
+  [{ style: "unit", unit: "gigabyte" }, 1.5, "1.5 GB"],
+  [{ style: "unit", unit: "mile", unitDisplay: "long" }, 1, "1 mile"],
+];
+const lines = cases.map(([o, n, want]) => {
+  const got = new Intl.NumberFormat("en", o).format(n);
+  return (got === want ? "ok   " : "FAIL ") + JSON.stringify(o) + " " + n + " -> " + got;
+});
+document.getElementById("out").textContent = lines.join("\n");
+function check() {
+  return lines.every(l => l.startsWith("ok")) ? "PASS" : lines.filter(l => !l.startsWith("ok")).join("; ");
+}
+</script>
