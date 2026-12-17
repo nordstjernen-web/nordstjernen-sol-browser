@@ -11,6 +11,7 @@
 #include <math.h>
 #include "ns_pango.h"
 
+#include "css_shape.h"
 #include "js.h"
 #include "layout.h"
 
@@ -46,6 +47,7 @@ typedef struct ns_paint_stats {
 
 void ns_paint(cairo_t *cr, const ns_box *root, const char *highlight_query);
 void ns_paint_blur_argb(guchar *data, int stride, int w, int h, double sigma);
+void ns_paint_clip_shape_path(cairo_t *cr, const ns_clip_shape *s);
 void ns_paint_with_selection(cairo_t *cr, const ns_box *root,
                              const char *highlight_query,
                              const struct ns_selection *sel);
