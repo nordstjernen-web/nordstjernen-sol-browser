@@ -1597,12 +1597,19 @@ font_family_substitute(const char *token)
 
 static gboolean (*g_font_available_cb)(const char *family);
 static char *(*g_font_alias_cb)(const char *family);
-static gboolean (*g_font_generic_bound_cb)(const char *generic);
 static char *(*g_font_family_name_cb)(const char *family);
 static guint64 (*g_font_generation_cb)(void);
 static guint g_font_oracle_serial;
 
 #ifndef __APPLE__
+static gboolean (*g_font_generic_bound_cb)(const char *generic);
+
+static gboolean
+font_generic_is_bound(const char *generic)
+{
+    return g_font_generic_bound_cb && g_font_generic_bound_cb(generic);
+}
+
 static char *
 font_family_installed_as(const char *family)
 {
@@ -1626,10 +1633,8 @@ browser_default_for_generic(const char *generic)
         if (!g_font_available_cb || !g_font_alias_cb) return NULL;
         g_mutex_lock(&lock);
         if (!done[i]) {
-            gboolean bound = g_font_generic_bound_cb &&
-                             g_font_generic_bound_cb(generic);
-            resolved[i] = bound ? NULL
-                                : font_family_installed_as(defaults[i][1]);
+            resolved[i] = font_generic_is_bound(generic)
+                ? NULL : font_family_installed_as(defaults[i][1]);
             done[i] = TRUE;
         }
         const char *family = resolved[i];
@@ -1695,7 +1700,11 @@ ns_css_set_font_alias_cb(char *(*cb)(const char *family))
 void
 ns_css_set_font_generic_bound_cb(gboolean (*cb)(const char *generic))
 {
+#ifndef __APPLE__
     g_font_generic_bound_cb = cb;
+#else
+    (void)cb;
+#endif
     g_font_oracle_serial++;
 }
 
