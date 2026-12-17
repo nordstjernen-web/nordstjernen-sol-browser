@@ -6953,11 +6953,18 @@ ns_net_request_key(const char *url, const char *top_url, const char *method,
 {
     if (!url || !ns_url_is_http_or_https(url)) return NULL;
     if (method && *method && g_ascii_strcasecmp(method, "GET") != 0) return NULL;
+    for (int i = 0; extra_headers && extra_headers[i]; i++)
+        if (g_ascii_strncasecmp(extra_headers[i], "X-ND-Opaque-Origin:", 19) == 0)
+            return NULL;
+    g_autofree char *top_origin = (top_url && *top_url)
+        ? ns_url_origin_from(top_url) : NULL;
+    if (top_url && *top_url && (!top_origin || !*top_origin)) return NULL;
     g_autofree char *partition = ns_net_partition_key(url, top_url);
     GString *key = g_string_new("GET\x1f");
     g_string_append(key, url);
     g_string_append_c(key, '\x1f');
     g_string_append(key, partition);
+    g_string_append_printf(key, "\x1forig=%s", top_origin ? top_origin : "");
     for (int i = 0; extra_headers && extra_headers[i]; i++)
         if (g_ascii_strncasecmp(extra_headers[i], "X-ND-Top-Level:", 15) == 0) {
             g_autofree char *top_level = g_strstrip(g_strdup(extra_headers[i] + 15));
@@ -6967,8 +6974,7 @@ ns_net_request_key(const char *url, const char *top_url, const char *method,
         }
     GPtrArray *sorted = g_ptr_array_new();
     for (int i = 0; extra_headers && extra_headers[i]; i++)
-        if (g_ascii_strncasecmp(extra_headers[i], "X-ND-CORS:", 10) != 0 &&
-            g_ascii_strncasecmp(extra_headers[i], "X-ND-Fetch-Priority:", 20) != 0 &&
+        if (g_ascii_strncasecmp(extra_headers[i], "X-ND-Fetch-Priority:", 20) != 0 &&
             g_ascii_strncasecmp(extra_headers[i], "X-ND-Top-Level:", 15) != 0)
             g_ptr_array_add(sorted, (gpointer)extra_headers[i]);
     g_ptr_array_sort(sorted, ns_header_line_cmp);
