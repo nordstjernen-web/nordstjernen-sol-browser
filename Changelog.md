@@ -3,6 +3,10 @@ Changelog:
 
 1.0.58-dev:
 ======
+* A page served as `application/xml` or `text/xml` whose root element is
+  in the XHTML or SVG namespace now renders as a page, with its styles and
+  scripts running, instead of showing as a source listing. Feeds such as RSS
+  and Atom, other XML, and malformed XML keep the listing.
 * `document.queryCommandIndeterm()` now exists and answers false, and
   `queryCommandValue()` answers a string instead of `undefined`, so editor
   scripts that refresh a toolbar no longer throw or compare against

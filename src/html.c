@@ -1259,6 +1259,27 @@ html_text_document(const char *url, const char *text)
     return html;
 }
 
+static gboolean
+html_xml_root_is_renderable(const char *xml, gsize len)
+{
+    char *root_ns = NULL;
+    gboolean ok = xml && ns_xml_well_formed(xml, (gssize)len, &root_ns) && root_ns &&
+        (strcmp(root_ns, "http://www.w3.org/1999/xhtml") == 0 ||
+         strcmp(root_ns, "http://www.w3.org/2000/svg") == 0);
+    g_free(root_ns);
+    return ok;
+}
+
+static void
+html_retype_as_xhtml(ns_response *resp)
+{
+    const char *params = strchr(resp->content_type, ';');
+    char *retyped = g_strconcat("application/xhtml+xml",
+                                params ? params : "", NULL);
+    g_free(resp->content_type);
+    resp->content_type = retyped;
+}
+
 void
 ns_html_prepare_document_response(ns_response *resp)
 {
@@ -1281,9 +1302,16 @@ ns_html_prepare_document_response(ns_response *resp)
         if (!html) html = html_text_document(final_url, decoded);
         g_free(decoded);
     } else if (html_content_type_is_xml(resp->content_type)) {
-        char *decoded = ns_html_decode_body_full((const char *)resp->body->data,
-                                                 resp->body->len,
-                                                 resp->content_type, NULL);
+        gsize decoded_len = 0;
+        char *decoded = ns_html_decode_body_len((const char *)resp->body->data,
+                                                resp->body->len,
+                                                resp->content_type, NULL,
+                                                &decoded_len);
+        if (html_xml_root_is_renderable(decoded, decoded_len)) {
+            g_free(decoded);
+            html_retype_as_xhtml(resp);
+            return;
+        }
         html = ns_html_xml_document(final_url, decoded,
                                     decoded ? strlen(decoded) : 0);
         if (!html) html = html_text_document(final_url, decoded);
