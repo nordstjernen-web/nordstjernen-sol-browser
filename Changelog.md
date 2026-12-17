@@ -3,6 +3,11 @@ Changelog:
 
 1.0.58-dev:
 ======
+* `attributeChangedCallback` receives the attribute's namespace as its
+  fourth argument: `null` for a plain attribute and the namespace URI
+  for one set or removed through the namespaced DOM methods. For a
+  namespaced attribute the first argument is its local name, not its
+  prefixed name.
 * `getComputedStyle()` reports `transform-origin` and
   `perspective-origin` in pixels against the border box, as Chrome does,
   instead of an internal `translate(…)` form. An element that is not
