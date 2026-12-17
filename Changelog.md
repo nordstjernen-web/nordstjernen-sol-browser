@@ -3,6 +3,10 @@ Changelog:
 
 1.0.58-dev:
 ======
+* `getComputedStyle()` reports `transform-origin` and
+  `perspective-origin` in pixels against the border box, as Chrome does,
+  instead of an internal `translate(…)` form. An element that is not
+  rendered keeps the percentages, and an inline box resolves against 0.
 * `WebSocket` now behaves like the standard interface. Its attributes,
   `send()` and `close()` live on the prototype, so `instanceof
   WebSocket` and subclassing work, and the `on*` handlers start as
