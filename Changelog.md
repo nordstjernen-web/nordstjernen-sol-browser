@@ -3,6 +3,11 @@ Changelog:
 
 1.0.58-dev:
 ======
+* Fixed pages with very long addresses sending their whole address as
+  the Referer. When the referring page's address is longer than 4096
+  bytes, the Referer header, and document.referrer in frames, now
+  carries only the page's origin, as the Fetch standard requires and
+  other browsers do.
 * Fixed a crash that could hit a tab after hours of use. The page
   view's reference count was changed from its worker thread and from
   the main thread without atomic operations, so an update could be
