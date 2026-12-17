@@ -28642,10 +28642,13 @@ ns_window_websocket_ctor(JSContext *ctx, JSValueConst this_val,
         r = ns_js_ws_collect_protocols(ctx, argv[1], protocols);
     JSValue obj = JS_IsException(r) ? r : ns_ho_construct(ctx, this_val,
                                                           NS_HO_WEBSOCKET);
-    if (JS_IsException(obj)) {
+    ns_hostobj *d = JS_IsException(obj) ? NULL : ns_ho_data(obj);
+    if (!d) {
         g_ptr_array_free(protocols, TRUE);
         g_free(target);
-        return obj;
+        if (JS_IsException(obj)) return obj;
+        JS_FreeValue(ctx, obj);
+        return JS_ThrowTypeError(ctx, "WebSocket: failed to start");
     }
 
     ns_js_ws_init_state(ctx, obj, target);
@@ -28678,7 +28681,6 @@ ns_window_websocket_ctor(JSContext *ctx, JSValueConst this_val,
         return JS_ThrowTypeError(ctx, "WebSocket: failed to start");
     }
 
-    ns_hostobj *d = ns_ho_data(obj);
     d->native = s;
     d->free_native = ns_js_ws_free_native;
     s->wrapper_pinned = TRUE;
