@@ -534,6 +534,7 @@ static const char *const renderer_keys[] = {
     "safe_browsing", "global_privacy_control", "strip_tracking_params",
     "https_first", "images_enabled", "javascript_enabled", "webgl_enabled",
     "webgpu", "local_storage_enabled", "cache_enabled", "remote_control",
+    "http_proxy", "https_proxy", "no_proxy",
 };
 
 static gboolean
