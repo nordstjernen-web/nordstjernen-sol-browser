@@ -59,6 +59,14 @@ Changelog:
   Animations again. It had been replaced by an empty stub, so scripts and
   tests that wait for all animations on the page to start or finish saw
   none and stalled.
+* A canvas no longer stops drawing after a path, rectangle, text or
+  transform call with NaN or Infinity. Such calls are now ignored as in
+  other browsers, `getImageData`, `putImageData`, `createImageData` and
+  the gradient factories throw a `TypeError`, and `setTransform` throws
+  when given a wrong number of arguments. Before, one bad `translate`
+  or `setTransform` left that canvas blank. `setTransform` and
+  `Path2D.addPath` also accept a matrix dictionary with missing members,
+  and `Path2D` arcs throw `IndexSizeError` for a negative radius.
 * Fixed a crash that could hit a tab after hours of use. The page
   view's reference count was changed from its worker thread and from
   the main thread without atomic operations, so an update could be
