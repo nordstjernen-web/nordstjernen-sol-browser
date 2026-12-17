@@ -26,6 +26,7 @@
 typedef struct {
     int                  ctrl_r;
     int                  ctrl_w;
+    unsigned char       *fb;
     ns_renderer_session *session;
 } AndroidRenderer;
 
@@ -118,6 +119,7 @@ renderer_thread_main(void *data)
     pthread_mutex_lock(&g_session_lock);
     ns_renderer_session_free(r->session);
     pthread_mutex_unlock(&g_session_lock);
+    ns_rproc_http_fb_release(r->fb);
     close_pair(r->ctrl_r, r->ctrl_w);
     free(r);
     LOGI("renderer thread exited");
@@ -133,10 +135,12 @@ android_inproc_attach(int ctrl_r, int ctrl_w, unsigned char *fb,
         return NULL;
     r->ctrl_r = ctrl_r;
     r->ctrl_w = ctrl_w;
+    r->fb = ns_rproc_http_fb_acquire(fb);
     pthread_mutex_lock(&g_session_lock);
-    r->session = ns_renderer_session_new(ctrl_w, fb, max_w, max_h, 1);
+    r->session = ns_renderer_session_new(ctrl_w, r->fb, max_w, max_h, 1);
     pthread_mutex_unlock(&g_session_lock);
     if (!r->session) {
+        ns_rproc_http_fb_release(r->fb);
         free(r);
         return NULL;
     }
@@ -146,6 +150,7 @@ android_inproc_attach(int ctrl_r, int ctrl_w, unsigned char *fb,
         pthread_mutex_lock(&g_session_lock);
         ns_renderer_session_free(r->session);
         pthread_mutex_unlock(&g_session_lock);
+        ns_rproc_http_fb_release(r->fb);
         free(r);
         return NULL;
     }
