@@ -11445,6 +11445,16 @@ img_shows_broken_icon(const ns_box *box, const ns_image *img)
            !ns_element_get_attr(box->dom, "alt");
 }
 
+static gboolean
+img_broken_without_text(const ns_box *box, const ns_image *img)
+{
+    if (box->kind != NS_BOX_IMAGE || !img || !img->failed ||
+        !ns_node_is_tag(box->dom, NS_TAG_IMG))
+        return FALSE;
+    const char *alt = ns_element_get_attr(box->dom, "alt");
+    return !alt || !*alt;
+}
+
 static void
 layout_image(ns_box *box, double parent_content_width)
 {
@@ -11572,6 +11582,16 @@ layout_image(ns_box *box, double parent_content_width)
         } else if (img_shows_broken_icon(box, img)) {
             w = h = NS_BROKEN_IMAGE_ICON_SIZE;
         } else { w = 0; h = 0; }
+    } else if ((w < 0 || h < 0) && intrinsic_ratio <= 0 &&
+               img_broken_without_text(box, img)) {
+        double icon = img_shows_broken_icon(box, img)
+            ? NS_BROKEN_IMAGE_ICON_SIZE : 0;
+        gboolean inline_level = box->style &&
+            !keyword_is(box->style->values[NS_CSS_DISPLAY], "block") &&
+            !(box->parent && (box_is_flex_container(box->parent) ||
+                              box_is_grid_container(box->parent)));
+        if (inline_level || w < 0) w = icon;
+        h = icon;
     } else if (w < 0) {
         w = intrinsic_ratio > 0 ? h * intrinsic_ratio
           : video_without_metadata ? 300 : img_sourceless ? 0 : h;

@@ -84,6 +84,10 @@ Changelog:
   another origin. The redirected request used to carry the jar's cookies
   while the CORS check still treated it as uncredentialed, so a response
   with `Access-Control-Allow-Origin: *` was readable.
+* A broken image without alt text that has only one of `width` and
+  `height` shows a 16px broken-image icon: inline it is 16x16, as a block
+  or flex item it keeps its width and is 16px tall. With `alt=""` it is
+  empty. It used to become a square of the one size it had.
 * Security: turning a plug-in back on from Settings now asks for
   confirmation in the browser window, as installing and removing one
   already did. Before, the settings renderer could switch a turned-off
