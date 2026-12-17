@@ -84,6 +84,11 @@ Changelog:
   another origin. The redirected request used to carry the jar's cookies
   while the CORS check still treated it as uncredentialed, so a response
   with `Access-Control-Allow-Origin: *` was readable.
+* `Element.animate()` no longer recomputes style for the whole document
+  before it starts the animation. Reddit calls it for most components it
+  hydrates, and these flushes took about 1.4 s of main-thread time in a
+  9 s load of its home page. `getAnimations()` now orders script
+  animations by creation across elements, not by a per-element counter.
 * Security: turning a plug-in back on from Settings now asks for
   confirmation in the browser window, as installing and removing one
   already did. Before, the settings renderer could switch a turned-off

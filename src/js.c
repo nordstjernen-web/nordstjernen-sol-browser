@@ -22029,7 +22029,6 @@ ns_anim_animate_native(JSContext *ctx, JSValueConst this_val,
     if (!js || !js->anim || argc < 3) return JS_NULL;
     const ns_node *node = ns_unwrap_element(argv[0]);
     if (!node || !JS_IsObject(argv[1]) || !JS_IsObject(argv[2])) return JS_NULL;
-    ns_js_flush_style(js);
     JSValue len_v = JS_GetPropertyStr(ctx, argv[1], "length");
     int n = 0;
     JS_ToInt32(ctx, &n, len_v);
