@@ -999,6 +999,8 @@ ns_url_same_origin(const char *a, const char *b)
     return eq;
 }
 
+#define NS_REFERER_MAX_LEN 4096
+
 char *
 ns_net_referer_for(const char *url, const char *top_url,
                    ns_referer_policy policy)
@@ -1016,8 +1018,10 @@ ns_net_referer_for(const char *url, const char *top_url,
     if (policy == NS_REFERER_UNSAFE_URL || same_origin) {
         g_autoptr(ns_url_parts) p = ns_url_parts_new(top_url);
         if (!p || !p->origin || !*p->origin) return NULL;
-        return g_strconcat(p->origin, p->pathname ? p->pathname : "",
-                           p->search ? p->search : "", NULL);
+        char *full = g_strconcat(p->origin, p->pathname ? p->pathname : "",
+                                 p->search ? p->search : "", NULL);
+        if (strlen(full) <= NS_REFERER_MAX_LEN) return full;
+        g_free(full);
     }
     char *origin = ns_url_origin_from(top_url);
     if (!origin) return NULL;
