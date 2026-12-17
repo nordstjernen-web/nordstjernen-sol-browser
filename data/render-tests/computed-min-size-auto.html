@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>getComputedStyle min-width/min-height: auto through display: contents</title>
+<div style="display: flex">
+  <div id="item"></div>
+  <div style="display: contents" id="contents"><div id="via"></div></div>
+</div>
+<div style="display: grid"><div style="display: contents"><div style="display: contents"><div id="deep"></div></div></div></div>
+<div id="block"></div>
+<script>
+function check() {
+  const v = id => { const cs = getComputedStyle(document.getElementById(id)); return cs.minWidth + "/" + cs.minHeight; };
+  const got = ["item", "contents", "via", "deep", "block"].map(v).join(" ");
+  const want = "auto/auto 0px/0px auto/auto auto/auto 0px/0px";
+  return got === want ? "PASS" : got;
+}
+</script>

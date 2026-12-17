@@ -21309,10 +21309,15 @@ ns_computed_lookup(JSContext *ctx, const ns_node *n, const char *name)
                 (ns_css_keyword_is(computed->values[NS_CSS_POSITION], "absolute") ||
                  ns_css_keyword_is(computed->values[NS_CSS_POSITION], "fixed"));
             if (!preserve && !out_of_flow && n->parent && js &&
-                js->style_table) {
-                const ns_style *parent_style =
-                    g_hash_table_lookup(js->style_table, n->parent);
-                ns_display pd = ns_css_display_of(parent_style);
+                js->style_table &&
+                !ns_display_is_contents(ns_css_display_of(
+                    g_hash_table_lookup(js->style_table, n)))) {
+                ns_display pd = { 0 };
+                for (const ns_node *p = n->parent; p; p = p->parent) {
+                    pd = ns_css_display_of(
+                        g_hash_table_lookup(js->style_table, p));
+                    if (!ns_display_is_contents(pd)) break;
+                }
                 preserve = ns_display_is_flex_container(pd) ||
                            ns_display_is_grid_container(pd);
             }
