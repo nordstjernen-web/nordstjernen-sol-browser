@@ -1831,15 +1831,52 @@ typedef struct {
 } UnitPatternEntry;
 
 static const UnitPatternEntry unit_patterns[] = {
-    {"en", "percent", "{number}%", NULL, "{number}%", NULL, "{number} percent", NULL},
-    {"en", "kilometer-per-hour", "{number} km/h", NULL, "{number}km/h", NULL, "{number} kilometers per hour", NULL},
+    {"en", "acre", "{number} ac", NULL, "{number}ac", NULL, "{number} acres", "{number} acre"},
+    {"en", "bit", "{number} bit", NULL, "{number}bit", NULL, "{number} bits", "{number} bit"},
+    {"en", "byte", "{number} byte", NULL, "{number}B", NULL, "{number} bytes", "{number} byte"},
+    {"en", "celsius", "{number}°C", NULL, "{number}°C", NULL, "{number} degrees Celsius", "{number} degree Celsius"},
+    {"en", "centimeter", "{number} cm", NULL, "{number}cm", NULL, "{number} centimeters", "{number} centimeter"},
     {"en", "day", "{number} days", "{number} day", "{number}d", NULL, "{number} days", "{number} day"},
+    {"en", "degree", "{number} deg", NULL, "{number}°", NULL, "{number} degrees", "{number} degree"},
+    {"en", "fahrenheit", "{number}°F", NULL, "{number}°", NULL, "{number} degrees Fahrenheit", "{number} degree Fahrenheit"},
+    {"en", "fluid-ounce", "{number} fl oz", NULL, "{number}fl oz", NULL, "{number} fluid ounces", "{number} fluid ounce"},
+    {"en", "foot", "{number} ft", NULL, "{number}′", NULL, "{number} feet", "{number} foot"},
+    {"en", "gallon", "{number} gal", NULL, "{number}gal", NULL, "{number} gallons", "{number} gallon"},
+    {"en", "gigabit", "{number} Gb", NULL, "{number}Gb", NULL, "{number} gigabits", "{number} gigabit"},
+    {"en", "gigabyte", "{number} GB", NULL, "{number}GB", NULL, "{number} gigabytes", "{number} gigabyte"},
+    {"en", "gram", "{number} g", NULL, "{number}g", NULL, "{number} grams", "{number} gram"},
+    {"en", "hectare", "{number} ha", NULL, "{number}ha", NULL, "{number} hectares", "{number} hectare"},
     {"en", "hour", "{number} hr", NULL, "{number}h", NULL, "{number} hours", "{number} hour"},
+    {"en", "inch", "{number} in", NULL, "{number}″", NULL, "{number} inches", "{number} inch"},
+    {"en", "kilobit", "{number} kb", NULL, "{number}kb", NULL, "{number} kilobits", "{number} kilobit"},
+    {"en", "kilobyte", "{number} kB", NULL, "{number}kB", NULL, "{number} kilobytes", "{number} kilobyte"},
+    {"en", "kilogram", "{number} kg", NULL, "{number}kg", NULL, "{number} kilograms", "{number} kilogram"},
+    {"en", "kilometer", "{number} km", NULL, "{number}km", NULL, "{number} kilometers", "{number} kilometer"},
+    {"en", "liter", "{number} L", NULL, "{number}L", NULL, "{number} liters", "{number} liter"},
+    {"en", "megabit", "{number} Mb", NULL, "{number}Mb", NULL, "{number} megabits", "{number} megabit"},
+    {"en", "megabyte", "{number} MB", NULL, "{number}MB", NULL, "{number} megabytes", "{number} megabyte"},
+    {"en", "meter", "{number} m", NULL, "{number}m", NULL, "{number} meters", "{number} meter"},
+    {"en", "microsecond", "{number} μs", NULL, "{number}μs", NULL, "{number} microseconds", "{number} microsecond"},
+    {"en", "mile", "{number} mi", NULL, "{number}mi", NULL, "{number} miles", "{number} mile"},
+    {"en", "mile-scandinavian", "{number} smi", NULL, "{number}smi", NULL, "{number} miles-scandinavian", "{number} mile-scandinavian"},
+    {"en", "milliliter", "{number} mL", NULL, "{number}mL", NULL, "{number} milliliters", "{number} milliliter"},
+    {"en", "millimeter", "{number} mm", NULL, "{number}mm", NULL, "{number} millimeters", "{number} millimeter"},
+    {"en", "millisecond", "{number} ms", NULL, "{number}ms", NULL, "{number} milliseconds", "{number} millisecond"},
     {"en", "minute", "{number} min", NULL, "{number}m", NULL, "{number} minutes", "{number} minute"},
-    {"en", "second", "{number} sec", NULL, "{number}s", NULL, "{number} seconds", "{number} second"},
-    {"en", "week", "{number} wks", "{number} wk", "{number}w", NULL, "{number} weeks", "{number} week"},
     {"en", "month", "{number} mths", "{number} mth", "{number}m", NULL, "{number} months", "{number} month"},
+    {"en", "nanosecond", "{number} ns", NULL, "{number}ns", NULL, "{number} nanoseconds", "{number} nanosecond"},
+    {"en", "ounce", "{number} oz", NULL, "{number}oz", NULL, "{number} ounces", "{number} ounce"},
+    {"en", "percent", "{number}%", NULL, "{number}%", NULL, "{number} percent", NULL},
+    {"en", "petabyte", "{number} PB", NULL, "{number}PB", NULL, "{number} petabytes", "{number} petabyte"},
+    {"en", "pound", "{number} lb", NULL, "{number}#", NULL, "{number} pounds", "{number} pound"},
+    {"en", "second", "{number} sec", NULL, "{number}s", NULL, "{number} seconds", "{number} second"},
+    {"en", "stone", "{number} st", NULL, "{number}st", NULL, "{number} stones", "{number} stone"},
+    {"en", "terabit", "{number} Tb", NULL, "{number}Tb", NULL, "{number} terabits", "{number} terabit"},
+    {"en", "terabyte", "{number} TB", NULL, "{number}TB", NULL, "{number} terabytes", "{number} terabyte"},
+    {"en", "week", "{number} wks", "{number} wk", "{number}w", NULL, "{number} weeks", "{number} week"},
+    {"en", "yard", "{number} yd", NULL, "{number}yd", NULL, "{number} yards", "{number} yard"},
     {"en", "year", "{number} yrs", "{number} yr", "{number}y", NULL, "{number} years", "{number} year"},
+    {"en", "kilometer-per-hour", "{number} km/h", NULL, "{number}km/h", NULL, "{number} kilometers per hour", NULL},
     {"en-GB", "hour", "{number} hr", NULL, "{number}h", NULL, "{number} hours", "{number} hour"},
     {"en-GB", "minute", "{number} mins", "{number} min", "{number}m", NULL, "{number} minutes", "{number} minute"},
     {"en-GB", "second", "{number} secs", "{number} sec", "{number}s", NULL, "{number} seconds", "{number} second"},
@@ -2666,6 +2703,20 @@ static JSValue intl_mv_format_compact(JSContext *ctx, IntlMV *mv, JSNumberFormat
     return ret;
 }
 
+static JSValue intl_mv_format_unit_number(JSContext *ctx, IntlMV *mv,
+                                           JSNumberFormatData *s,
+                                           const LocaleData *ldata, JSValue parts)
+{
+    JSNumberFormatData s2 = *s;
+    s2.style = NF_STYLE_DECIMAL;
+    if (s->notation == NF_NOTATION_SCIENTIFIC || s->notation == NF_NOTATION_ENGINEERING)
+        return intl_mv_format_scientific(ctx, mv, &s2, ldata,
+                                         s->notation == NF_NOTATION_ENGINEERING, parts);
+    if (s->notation == NF_NOTATION_COMPACT)
+        return intl_mv_format_compact(ctx, mv, &s2, ldata, parts);
+    return intl_mv_format_standard(ctx, mv, &s2, ldata, 1, parts);
+}
+
 static JSValue intl_mv_format_unit(JSContext *ctx, IntlMV *mv, JSNumberFormatData *s,
                                     const LocaleData *ldata, JSValue parts)
 {
@@ -2687,9 +2738,7 @@ static JSValue intl_mv_format_unit(JSContext *ctx, IntlMV *mv, JSNumberFormatDat
 
     if (!unit_pattern) {
         /* Fallback: decimal + " " + unit identifier */
-        JSNumberFormatData s2 = *s;
-        s2.style = NF_STYLE_DECIMAL;
-        num_str = intl_mv_format_standard(ctx, mv, &s2, ldata, 1, parts);
+        num_str = intl_mv_format_unit_number(ctx, mv, s, ldata, parts);
         if (JS_IsException(num_str))
             return num_str;
 
@@ -2721,11 +2770,8 @@ static JSValue intl_mv_format_unit(JSContext *ctx, IntlMV *mv, JSNumberFormatDat
     }
 
     num_pos = strstr(unit_pattern, "{number}");
-    if (!num_pos) {
-        JSNumberFormatData s2 = *s;
-        s2.style = NF_STYLE_DECIMAL;
-        return intl_mv_format_standard(ctx, mv, &s2, ldata, 1, parts);
-    }
+    if (!num_pos)
+        return intl_mv_format_unit_number(ctx, mv, s, ldata, parts);
 
     prefix = unit_pattern;
     prefix_len = (int)(num_pos - unit_pattern);
@@ -2759,9 +2805,7 @@ static JSValue intl_mv_format_unit(JSContext *ctx, IntlMV *mv, JSNumberFormatDat
 
     /* Number (formatted as decimal) */
     {
-        JSNumberFormatData s2 = *s;
-        s2.style = NF_STYLE_DECIMAL;
-        num_str = intl_mv_format_standard(ctx, mv, &s2, ldata, 1, has_parts ? parts : JS_UNDEFINED);
+        num_str = intl_mv_format_unit_number(ctx, mv, s, ldata, has_parts ? parts : JS_UNDEFINED);
         if (JS_IsException(num_str)) {
             dbuf_free(&db);
             return num_str;
@@ -3013,15 +3057,21 @@ static JSValue js_numberformat_format_internal2(JSContext *ctx, JSNumberFormatDa
         }
         /* Re-check zero after re-rounding */
         is_zero = (mv.num_digits == 1 && mv.digits[0] == '0');
-        ret = intl_mv_format_scientific(ctx, &mv, s, ldata,
-                                         s->notation == NF_NOTATION_ENGINEERING,
-                                         parts);
+        if (s->style == NF_STYLE_UNIT && s->unit)
+            ret = intl_mv_format_unit(ctx, &mv, s, ldata, parts);
+        else
+            ret = intl_mv_format_scientific(ctx, &mv, s, ldata,
+                                             s->notation == NF_NOTATION_ENGINEERING,
+                                             parts);
         intl_mv_free(ctx, &mv);
         return ret;
     }
 
     if (s->notation == NF_NOTATION_COMPACT) {
-        ret = intl_mv_format_compact(ctx, &mv, s, ldata, parts);
+        if (s->style == NF_STYLE_UNIT && s->unit)
+            ret = intl_mv_format_unit(ctx, &mv, s, ldata, parts);
+        else
+            ret = intl_mv_format_compact(ctx, &mv, s, ldata, parts);
         intl_mv_free(ctx, &mv);
         return ret;
     }

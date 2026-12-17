@@ -1023,6 +1023,12 @@ svg_arc_to(cairo_t *cr, double x1, double y1, double rx, double ry,
 
 static void svg_path_data(cairo_t *cr, const char *d);
 
+void
+ns_svg_path_append(cairo_t *cr, const char *d)
+{
+    svg_path_data(cr, d);
+}
+
 GArray *
 ns_svg_path_polyline(const char *d)
 {
@@ -2300,12 +2306,96 @@ svg_blur_source(cairo_t *cr, double sigma)
 }
 
 static void
-svg_apply_clip(svg_ctx *ctx, const ns_node *n, const svg_state *st)
+svg_bbox_add(svg_ctx *ctx, const ns_node *n, const svg_state *st)
+{
+    cairo_t *cr = ctx->cr;
+    if (ns_node_is_tag(n, NS_TAG_G) || ns_node_is_tag(n, NS_TAG_A)) {
+        if (ctx->depth >= NS_SVG_MAX_DEPTH) return;
+        ctx->depth++;
+        for (const ns_node *c = n->first_child; c; c = c->next_sibling) {
+            if (c->kind != NS_NODE_ELEMENT || !c->name) continue;
+            cairo_save(cr);
+            svg_apply_transform_attr(ctx, c, "transform");
+            svg_bbox_add(ctx, c, st);
+            cairo_restore(cr);
+        }
+        ctx->depth--;
+    } else if (ns_node_is_tag(n, NS_TAG_USE)) {
+        const ns_node *t = svg_href_target(ctx, n);
+        if (!t || t == n || ctx->depth >= NS_SVG_MAX_DEPTH) return;
+        ctx->depth++;
+        cairo_save(cr);
+        cairo_translate(cr, svg_attr_length(n, "x", ctx->vw, st->font_size, 0),
+                        svg_attr_length(n, "y", ctx->vh, st->font_size, 0));
+        svg_apply_transform_attr(ctx, t, "transform");
+        svg_bbox_add(ctx, t, st);
+        cairo_restore(cr);
+        ctx->depth--;
+    } else if (ns_node_is_tag(n, NS_TAG_IMAGE) ||
+               ns_node_is_tag(n, NS_TAG_FOREIGN_OBJECT)) {
+        double fs = st->font_size;
+        double w = svg_geom(ctx, n, "width", NS_CSS_WIDTH, ctx->vw, fs, 0, NULL);
+        double h = svg_geom(ctx, n, "height", NS_CSS_HEIGHT, ctx->vh, fs, 0, NULL);
+        if (w > 0 && h > 0)
+            cairo_rectangle(cr, svg_geom(ctx, n, "x", NS_CSS_SVG_X, ctx->vw, fs, 0, NULL),
+                            svg_geom(ctx, n, "y", NS_CSS_SVG_Y, ctx->vh, fs, 0, NULL),
+                            w, h);
+    } else {
+        svg_shape_path(ctx, n, st);
+    }
+}
+
+static void
+svg_apply_shape_clip(svg_ctx *ctx, const ns_node *n, const svg_state *st,
+                     const char *value)
+{
+    cairo_t *cr = ctx->cr;
+    cairo_new_path(cr);
+    svg_bbox_add(ctx, n, st);
+    double x1 = 0, y1 = 0, x2 = 0, y2 = 0;
+    cairo_path_extents(cr, &x1, &y1, &x2, &y2);
+    cairo_new_path(cr);
+    double boxes[NS_CLIP_BOX_COUNT][4];
+    for (int i = 0; i < NS_CLIP_BOX_COUNT; i++) {
+        boxes[i][0] = x1;
+        boxes[i][1] = y1;
+        boxes[i][2] = x2 - x1;
+        boxes[i][3] = y2 - y1;
+    }
+    ns_clip_shape shape;
+    if (!ns_css_clip_shape_resolve(value, boxes, &shape)) return;
+    cairo_fill_rule_t rule = cairo_get_fill_rule(cr);
+    ns_paint_clip_shape_path(cr, &shape);
+    cairo_clip(cr);
+    cairo_new_path(cr);
+    cairo_set_fill_rule(cr, rule);
+    ns_clip_shape_clear(&shape);
+}
+
+static const char *
+svg_clip_path_value(svg_ctx *ctx, const ns_node *n)
 {
     const char *cp = svg_prop(n, "clip-path");
+    if (cp) return cp;
+    const ns_style *s = ctx->styles
+        ? g_hash_table_lookup(ctx->styles, (gpointer)n) : NULL;
+    const ns_css_value *v = s ? s->values[NS_CSS_CLIP_PATH] : NULL;
+    if (!v || v->kind != NS_CSS_V_KEYWORD || !v->u.keyword ||
+        strcmp(v->u.keyword, "none") == 0)
+        return NULL;
+    return v->u.keyword;
+}
+
+static void
+svg_apply_clip(svg_ctx *ctx, const ns_node *n, const svg_state *st)
+{
+    const char *cp = svg_clip_path_value(ctx, n);
     if (!cp) return;
     char *id = svg_url_id(cp, NULL);
-    if (!id) return;
+    if (!id) {
+        svg_apply_shape_clip(ctx, n, st, cp);
+        return;
+    }
     const ns_node *clip = svg_by_id(ctx, id);
     g_free(id);
     if (!clip || !clip->name || !ns_node_is_tag(clip, NS_TAG_CLIP_PATH)) return;

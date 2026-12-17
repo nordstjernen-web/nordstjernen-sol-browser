@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>:host-context() matches only when its argument does</title>
+<style> body { font: 16px sans-serif; } x-field { display: block; width: 240px; margin: 4px 0; } </style>
+<div><x-field></x-field></div>
+<div dir="rtl"><x-field></x-field></div>
+<div class="theme"><x-field></x-field></div>
+<div class="theme"><x-outer></x-outer></div>
+<script>
+customElements.define("x-field", class extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" }).innerHTML = `<style>
+      textarea { width: 100%; text-align: start; color: black; }
+      :host-context([dir=rtl]) textarea { text-align: right; color: red; }
+      :host-context(.theme) textarea { color: blue; }
+    </style><textarea dir="auto" rows="1">text</textarea>`;
+  }
+});
+customElements.define("x-outer", class extends HTMLElement {
+  constructor() { super(); this.attachShadow({ mode: "open" }).innerHTML = "<x-field></x-field>"; }
+});
+function check() {
+  const fields = [...document.querySelectorAll("x-field")];
+  fields.push(document.querySelector("x-outer").shadowRoot.querySelector("x-field"));
+  const got = fields.map(f => {
+    const cs = getComputedStyle(f.shadowRoot.querySelector("textarea"));
+    return cs.textAlign + " " + cs.color;
+  }).join(", ");
+  const want = "start rgb(0, 0, 0), right rgb(255, 0, 0), start rgb(0, 0, 255), start rgb(0, 0, 255)";
+  return got === want ? "PASS" : got;
+}
+</script>

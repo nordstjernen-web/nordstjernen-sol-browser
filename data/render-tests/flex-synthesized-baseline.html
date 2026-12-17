@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Synthesized baseline of an inline-flex whose first item has no text</title>
+<style>
+  body { margin: 10px; font: 12px/16px Arial, sans-serif; }
+  .line { background: #def; margin: 4px 0; }
+  .b { display: inline-flex; align-items: center; justify-content: center; height: 32px; padding: 0 9px; background: #fc9; }
+  .g { display: inline-grid; align-items: center; height: 32px; background: #fc9; }
+  .f { display: flex; } .k { display: block; }
+  .icon { display: block; width: 16px; height: 16px; background: #345; }
+</style>
+<div class="line" id="a">icon button <span class="b"><span class="f"><span class="f"><span class="icon"></span></span></span></span> in a line</div>
+<div class="line" id="b">block item <span class="b"><span class="k"><span class="icon"></span></span></span> in a line</div>
+<div class="line" id="c">grid <span class="g"><span class="f"><span class="icon"></span></span></span> in a line</div>
+<div class="line" id="d">svg <span class="b"><span class="f"><svg class="icon" viewBox="0 0 20 20"></svg></span></span> in a line</div>
+<script>
+function check() {
+  const got = ["a", "b", "c", "d"].map(id => document.getElementById(id).getBoundingClientRect().height);
+  return got.every(h => h === 32) ? "PASS" : got.join(" ");
+}
+</script>

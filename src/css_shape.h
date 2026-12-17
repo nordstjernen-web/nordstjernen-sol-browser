@@ -39,6 +39,7 @@ typedef enum {
     NS_CLIP_SHAPE_INSET,
     NS_CLIP_SHAPE_ELLIPSE,
     NS_CLIP_SHAPE_POLYGON,
+    NS_CLIP_SHAPE_PATH,
 } ns_clip_shape_kind;
 
 typedef struct {
@@ -49,6 +50,7 @@ typedef struct {
     double cx, cy, rx, ry;
     gboolean evenodd;
     GArray *points;
+    char *path_d;
 } ns_clip_shape;
 
 gboolean ns_css_clip_shape_resolve(const char *text,

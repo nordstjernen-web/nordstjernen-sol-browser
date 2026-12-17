@@ -1081,6 +1081,7 @@ void JS_SetModuleLoaderFunc2(JSRuntime *rt,
 /* return the import.meta object of a module */
 JSValue JS_GetImportMeta(JSContext *ctx, JSModuleDef *m);
 JSAtom JS_GetModuleName(JSContext *ctx, JSModuleDef *m);
+JSModuleDef *JS_FindLoadedModule(JSContext *ctx, const char *name);
 JSValue JS_GetModuleNamespace(JSContext *ctx, JSModuleDef *m);
 
 /* JS Job support */

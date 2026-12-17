@@ -1308,6 +1308,9 @@ static GHashTable *g_select_width_cache;
 
 static const ns_node *layout_slot_host(const ns_node *slot);
 static const ns_node *layout_shadow_root(const ns_node *host);
+static gboolean slot_is_first_of_name(const ns_node *slot,
+                                      const ns_node *shadow_root,
+                                      const char *name);
 static gboolean contains_block_media_depth(const ns_node *n, GHashTable *styles,
                                            int depth);
 
@@ -1339,6 +1342,7 @@ slot_assigns_block_media(const ns_node *slot, GHashTable *styles, int depth)
     const ns_node *sr = host ? layout_shadow_root(host) : NULL;
     if (!sr) return FALSE;
     const char *slot_name = ns_element_get_attr(slot, "name");
+    if (!slot_is_first_of_name(slot, sr, slot_name)) return FALSE;
     for (const ns_node *lc = host->first_child; lc; lc = lc->next_sibling) {
         if (lc == sr || lc->kind != NS_NODE_ELEMENT) continue;
         const char *assigned = ns_element_get_attr(lc, "slot");
@@ -4507,6 +4511,7 @@ collect_walk_assigned(const ns_node *slot, collector_ctx *ctx, int depth)
     const ns_node *sr = host ? layout_shadow_root(host) : NULL;
     if (!sr) return FALSE;
     const char *slot_name = ns_element_get_attr(slot, "name");
+    if (!slot_is_first_of_name(slot, sr, slot_name)) return FALSE;
     gboolean any = FALSE;
     for (const ns_node *lc = host->first_child; lc; lc = lc->next_sibling) {
         if (lc == sr) continue;
@@ -5260,12 +5265,12 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
     append_inline_spacer(ctx, ml);
     gsize elem_start = ctx->out->len;
     append_inline_spacer(ctx, pl);
-    gboolean bold   = tag_is_bold(n->name);
-    gboolean italic = tag_is_italic(n->name);
+    gboolean bold   = !s && tag_is_bold(n->name);
+    gboolean italic = !s && tag_is_italic(n->name);
     gboolean mono   = tag_is_monospace(n->name);
-    gboolean uline  = tag_is_underline(n->name);
+    gboolean uline  = !s && tag_is_underline(n->name);
     gboolean oline  = FALSE;
-    gboolean strike = tag_is_strike(n->name);
+    gboolean strike = !s && tag_is_strike(n->name);
     const ns_css_value *fw = s ? s->values[NS_CSS_FONT_WEIGHT] : NULL;
     int font_weight_self = ns_css_font_weight_number(fw, -1);
     gboolean font_weight_active = font_weight_self > 0;
@@ -6420,17 +6425,6 @@ ns_layout_select_srcset(const char *srcset, const char *sizes)
 }
 
 static gboolean
-srcset_has_width_descriptor(const char *srcset)
-{
-    GArray *cands = srcset_parse(srcset);
-    gboolean any = FALSE;
-    for (guint i = 0; i < cands->len && !any; i++)
-        any = g_array_index(cands, srcset_candidate, i).width > 0;
-    srcset_candidates_free(cands);
-    return any;
-}
-
-static gboolean
 ns_pixbuf_likely_supports(const char *mime)
 {
     if (!mime || !*mime) return TRUE;
@@ -6453,22 +6447,18 @@ pick_picture_source_url(const ns_node *picture, const ns_node *img,
         const char *media = ns_element_get_attr(c, "media");
         if (media && *media && !ns_css_media_query_matches(media)) continue;
         const char *sizes = ns_element_get_attr(c, "sizes");
-        const char *sets[2] = { ns_element_get_attr(c, "data-srcset"),
-                                ns_element_get_attr(c, "srcset") };
-        for (int i = 0; i < 2; i++) {
-            double d = 1.0;
-            char *u = srcset_select(sets[i], sizes, NULL, &d);
-            if (u && !g_str_has_prefix(u, "data:")) {
-                g_free(data_fallback);
-                *density = d;
-                return u;
-            }
-            if (u && !data_fallback) {
-                data_fallback = u;
-                data_density = d;
-            } else {
-                g_free(u);
-            }
+        double d = 1.0;
+        char *u = srcset_select(ns_element_get_attr(c, "srcset"), sizes, NULL, &d);
+        if (u && !g_str_has_prefix(u, "data:")) {
+            g_free(data_fallback);
+            *density = d;
+            return u;
+        }
+        if (u && !data_fallback) {
+            data_fallback = u;
+            data_density = d;
+        } else {
+            g_free(u);
         }
         const char *s = ns_element_get_attr(c, "src");
         if (s && *s) {
@@ -6493,23 +6483,11 @@ pick_img_url(const ns_node *n, double *density)
     if (!n) return NULL;
     const char *src    = ns_element_get_attr(n, "src");
     const char *srcset = ns_element_get_attr(n, "srcset");
-    const char *dsrc   = ns_element_get_attr(n, "data-src");
-    if (!dsrc || !*dsrc) dsrc = ns_element_get_attr(n, "data-original");
-    if (!dsrc || !*dsrc) dsrc = ns_element_get_attr(n, "data-lazy-src");
-    const char *dsset  = ns_element_get_attr(n, "data-srcset");
-    if (!dsset || !*dsset) dsset = ns_element_get_attr(n, "data-lazy-srcset");
     const char *sizes  = ns_element_get_attr(n, "sizes");
 
     *density = 1.0;
-    char *u = srcset_select(dsset, sizes, NULL, density);
-    if (u && (srcset_has_width_descriptor(dsset) || !dsrc || !*dsrc))
-        return u;
-    g_free(u);
-    *density = 1.0;
-    if (dsrc && *dsrc) return g_strdup(dsrc);
-
     gboolean placeholder = src && g_str_has_prefix(src, "data:");
-    u = srcset_select(srcset, sizes, placeholder ? NULL : src, density);
+    char *u = srcset_select(srcset, sizes, placeholder ? NULL : src, density);
     if (u) return u;
     *density = 1.0;
     if (src && *src) return g_strdup(src);
@@ -6936,6 +6914,13 @@ layout_find_slot(const ns_node *scope, const char *name, int depth)
     return NULL;
 }
 
+static gboolean
+slot_is_first_of_name(const ns_node *slot, const ns_node *shadow_root,
+                      const char *name)
+{
+    return layout_find_slot(shadow_root, name ? name : "", 0) == slot;
+}
+
 static const ns_node *
 layout_flat_parent(const ns_node *n)
 {
@@ -7277,6 +7262,7 @@ append_slot_assigned(ns_box *block, const ns_node *slot, GHashTable *styles,
     const ns_node *sr = host ? layout_shadow_root(host) : NULL;
     if (!sr) return FALSE;
     const char *slot_name = ns_element_get_attr(slot, "name");
+    if (!slot_is_first_of_name(slot, sr, slot_name)) return FALSE;
     gboolean any = FALSE;
     const ns_node *lc = host->first_child;
     while (lc) {
@@ -9377,11 +9363,20 @@ box_last_baseline(const ns_box *b, double *out)
 }
 
 static gboolean
-first_childless_item_bottom_edge(const ns_box *container, double *out)
+first_item_synthesized_baseline(const ns_box *container, double *out,
+                                int depth)
 {
     for (const ns_box *c = container->first_child; c; c = c->next_sibling) {
         if (style_is_absolute_or_fixed(c->style)) continue;
-        if (c->first_child || c->kind == NS_BOX_INLINE) return FALSE;
+        if (c->kind == NS_BOX_INLINE) return FALSE;
+        double inner;
+        if (depth < NS_LAYOUT_MAX_DEPTH &&
+            (box_is_flex_container(c) || box_is_grid_container(c)) &&
+            !style_has_layout_containment(c->style) &&
+            first_item_synthesized_baseline(c, &inner, depth + 1)) {
+            *out = (c->y - container->y) + inner;
+            return TRUE;
+        }
         *out = (c->y - container->y) + c->margin.top + c->border.top +
                c->padding.top + c->content_height + c->padding.bottom +
                c->border.bottom;
@@ -9406,7 +9401,7 @@ inline_atomic_baseline(const ns_box *ab, double *out)
     if (box_first_baseline(ab, out)) return TRUE;
     return (box_is_flex_container(ab) || box_is_grid_container(ab)) &&
            !style_has_layout_containment(ab->style) &&
-           first_childless_item_bottom_edge(ab, out);
+           first_item_synthesized_baseline(ab, out, 0);
 }
 
 static const char *
@@ -11541,9 +11536,10 @@ layout_image(ns_box *box, double parent_content_width)
     box->has_flex_main = FALSE;
     if (svg_flex_main)
         w = box->flex_main_size > 0 ? box->flex_main_size : 0;
-    else if (wv && (wv->kind == NS_CSS_V_LENGTH || wv->kind == NS_CSS_V_CALC))
+    else if (wv && (wv->kind == NS_CSS_V_LENGTH || wv->kind == NS_CSS_V_CALC)) {
         w = length_resolve(wv, pct_width_base, -1);
-    else if (height_keyword_stretches(wv)) {
+        if (w >= 0) w = MAX(w - image_border_box_extras(box), 0);
+    } else if (height_keyword_stretches(wv)) {
         w = parent_content_width
           - box->margin.left - box->margin.right
           - box->padding.left - box->padding.right
@@ -11561,6 +11557,9 @@ layout_image(ns_box *box, double parent_content_width)
         } else {
             h = resolve_used_height(box, hv, parent_content_width, -1);
         }
+        if (h >= 0 && flex_box_is_border_box(box))
+            h = MAX(h - box->padding.top - box->padding.bottom -
+                    box->border.top - box->border.bottom, 0);
     } else if (height_keyword_stretches(hv)) {
         double cb_h = containing_block_definite_height(box);
         if (cb_h >= 0) {
@@ -11652,10 +11651,16 @@ layout_image(ns_box *box, double parent_content_width)
         w = h * (nat_w / nat_h);
 
     double bs_extras = image_border_box_extras(box);
+    double bs_vextras = flex_box_is_border_box(box)
+        ? box->padding.top + box->padding.bottom +
+          box->border.top + box->border.bottom
+        : 0;
     double max_w = image_content_limit(mxw, pct_width_base, bs_extras);
     double max_h = resolve_used_height(box, mxh, parent_content_width, -1);
     double min_w = image_content_limit(mnw, pct_width_base, bs_extras);
     double min_h = resolve_used_height(box, mnh, parent_content_width, -1);
+    if (max_h >= 0) max_h = MAX(max_h - bs_vextras, 0);
+    if (min_h >= 0) min_h = MAX(min_h - bs_vextras, 0);
     double keyword_w = intrinsic_ratio > 0 && h_specified ? h * intrinsic_ratio : nat_w;
     if (max_w < 0 && replaced_size_keyword(mxw) && keyword_w >= 0) max_w = keyword_w;
     if (min_w < 0 && replaced_size_keyword(mnw) && keyword_w >= 0) min_w = keyword_w;
