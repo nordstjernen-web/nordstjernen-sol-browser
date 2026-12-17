@@ -128,6 +128,9 @@ Changelog:
   hydrates, and these flushes took about 1.4 s of main-thread time in a
   9 s load of its home page. `getAnimations()` now orders script
   animations by creation across elements, not by a per-element counter.
+* An empty block inside an inline element no longer widens the inline's
+  `getBoundingClientRect()` to the full block width: empty fragments are
+  left out of the union, as in Chrome.
 * Security: turning a plug-in back on from Settings now asks for
   confirmation in the browser window, as installing and removing one
   already did. Before, the settings renderer could switch a turned-off
