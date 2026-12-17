@@ -934,6 +934,21 @@ sbg_canonical_path(const char *raw)
     return g_string_free(out, FALSE);
 }
 
+static char *
+sbg_unescape_all(const char *s)
+{
+    char *cur = g_strdup(s);
+    for (int i = 0; i < 32; i++) {
+        gboolean changed = FALSE;
+        char *next = sbg_unescape_once(cur, &changed);
+        g_free(cur);
+        cur = next;
+        if (!changed)
+            break;
+    }
+    return cur;
+}
+
 static gboolean
 sbg_canonicalize(const char *url, char **host_out, char **path_out,
                  char **query_out, gboolean *is_ip)
@@ -946,18 +961,8 @@ sbg_canonicalize(const char *url, char **host_out, char **path_out,
     char *hash = strchr(s, '#');
     if (hash)
         *hash = '\0';
-    char *cur = g_strdup(s);
-    g_string_free(clean, TRUE);
-    for (int i = 0; i < 32; i++) {
-        gboolean changed = FALSE;
-        char *next = sbg_unescape_once(cur, &changed);
-        g_free(cur);
-        cur = next;
-        if (!changed)
-            break;
-    }
-    const char *rest = cur;
-    const char *scheme_end = strstr(cur, "://");
+    const char *rest = s;
+    const char *scheme_end = strstr(s, "://");
     if (scheme_end)
         rest = scheme_end + 3;
     gsize auth_len = strcspn(rest, "/?");
@@ -974,11 +979,15 @@ sbg_canonicalize(const char *url, char **host_out, char **path_out,
         if (close_br)
             close_br[1] = '\0';
     }
-    g_autofree char *host = sbg_canonical_host(hostport, is_ip);
+    g_autofree char *unesc_host = sbg_unescape_all(hostport);
+    g_autofree char *host = sbg_canonical_host(unesc_host, is_ip);
     const char *q = strchr(after, '?');
     g_autofree char *raw_path = q ? g_strndup(after, (gsize)(q - after))
                                   : g_strdup(after);
-    g_autofree char *path = sbg_canonical_path(raw_path);
+    g_autofree char *unesc_path = sbg_unescape_all(raw_path);
+    g_autofree char *path = sbg_canonical_path(unesc_path);
+    g_autofree char *unesc_query = q ? sbg_unescape_all(q + 1) : NULL;
+    g_string_free(clean, TRUE);
     gboolean ok = host && *host;
     if (ok) {
         GString *eh = g_string_new(NULL);
@@ -987,15 +996,14 @@ sbg_canonicalize(const char *url, char **host_out, char **path_out,
         sbg_escape_append(ep, path, strlen(path));
         *host_out = g_string_free(eh, FALSE);
         *path_out = g_string_free(ep, FALSE);
-        if (q) {
+        if (unesc_query) {
             GString *eq = g_string_new(NULL);
-            sbg_escape_append(eq, q + 1, strlen(q + 1));
+            sbg_escape_append(eq, unesc_query, strlen(unesc_query));
             *query_out = g_string_free(eq, FALSE);
         } else {
             *query_out = NULL;
         }
     }
-    g_free(cur);
     return ok;
 }
 
