@@ -1440,32 +1440,31 @@ paint_bg_image_core(cairo_t *cr, ns_image *img,
         else if (strcmp(repeat, "repeat-x") == 0) { tile_y = FALSE; }
         else if (strcmp(repeat, "repeat-y") == 0) { tile_x = FALSE; }
     }
+    double ratio = img->natural_ratio_only > 0 ? img->natural_ratio_only
+                                               : (double)iw / (double)ih;
     double draw_w = iw, draw_h = ih;
+    if (img->natural_ratio_only > 0) {
+        draw_w = MIN(w, h * ratio);
+        draw_h = draw_w / ratio;
+    }
     if (sz && sz->kind == NS_CSS_V_KEYWORD && sz->u.keyword) {
         if (strcmp(sz->u.keyword, "cover") == 0) {
-            double sx = w / (double)iw;
-            double sy = h / (double)ih;
-            double sc = sx > sy ? sx : sy;
-            draw_w = iw * sc;
-            draw_h = ih * sc;
+            draw_w = MAX(w, h * ratio);
+            draw_h = draw_w / ratio;
         } else if (strcmp(sz->u.keyword, "contain") == 0) {
-            double sx = w / (double)iw;
-            double sy = h / (double)ih;
-            double sc = sx < sy ? sx : sy;
-            draw_w = iw * sc;
-            draw_h = ih * sc;
+            draw_w = MIN(w, h * ratio);
+            draw_h = draw_w / ratio;
         }
     } else if (sz && sz->kind == NS_CSS_V_LENGTH) {
         draw_w = bg_size_px(sz->u.length.v, sz->u.length.unit, w);
-        draw_h = draw_w * ((double)ih / (double)iw);
+        draw_h = draw_w / ratio;
     } else if (sz && sz->kind == NS_CSS_V_SIZE) {
         gboolean wa = sz->u.size.w_auto;
         gboolean ha = sz->u.size.h_auto;
         if (!wa) draw_w = bg_size_px(sz->u.size.w, sz->u.size.w_unit, w);
         if (!ha) draw_h = bg_size_px(sz->u.size.h, sz->u.size.h_unit, h);
-        if (wa && !ha) draw_w = draw_h * ((double)iw / (double)ih);
-        else if (!wa && ha) draw_h = draw_w * ((double)ih / (double)iw);
-        else if (wa && ha) { draw_w = iw; draw_h = ih; }
+        if (wa && !ha) draw_w = draw_h * ratio;
+        else if (!wa && ha) draw_h = draw_w / ratio;
     }
     if (draw_w < 1) draw_w = 1;
     if (draw_h < 1) draw_h = 1;

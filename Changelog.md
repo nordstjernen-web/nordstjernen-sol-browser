@@ -63,6 +63,10 @@ Changelog:
   shell cannot check the redirect the renderer claims to have followed.
   Capabilities that every site has by default, such as downloads and
   pop-ups, are not asked again.
+* An SVG background image that has a `viewBox` but no `width` or
+  `height` is now sized like `contain` when `background-size` is `auto`,
+  as CSS requires. It was drawn at 300 by 150 pixels, so Bing's menu
+  button showed a white block instead of three lines.
 * Settings has a Network section with a proxy address and a "No proxy
   for" list, so a proxy no longer needs the command line, environment
   variables or the config file. The browser asks for confirmation in
