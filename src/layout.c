@@ -11474,9 +11474,10 @@ layout_image(ns_box *box, double parent_content_width)
     box->has_flex_main = FALSE;
     if (svg_flex_main)
         w = box->flex_main_size > 0 ? box->flex_main_size : 0;
-    else if (wv && (wv->kind == NS_CSS_V_LENGTH || wv->kind == NS_CSS_V_CALC))
+    else if (wv && (wv->kind == NS_CSS_V_LENGTH || wv->kind == NS_CSS_V_CALC)) {
         w = length_resolve(wv, pct_width_base, -1);
-    else if (height_keyword_stretches(wv)) {
+        if (w >= 0) w = MAX(w - image_border_box_extras(box), 0);
+    } else if (height_keyword_stretches(wv)) {
         w = parent_content_width
           - box->margin.left - box->margin.right
           - box->padding.left - box->padding.right
@@ -11494,6 +11495,9 @@ layout_image(ns_box *box, double parent_content_width)
         } else {
             h = resolve_used_height(box, hv, parent_content_width, -1);
         }
+        if (h >= 0 && flex_box_is_border_box(box))
+            h = MAX(h - box->padding.top - box->padding.bottom -
+                    box->border.top - box->border.bottom, 0);
     } else if (height_keyword_stretches(hv)) {
         double cb_h = containing_block_definite_height(box);
         if (cb_h >= 0) {
@@ -11585,10 +11589,16 @@ layout_image(ns_box *box, double parent_content_width)
         w = h * (nat_w / nat_h);
 
     double bs_extras = image_border_box_extras(box);
+    double bs_vextras = flex_box_is_border_box(box)
+        ? box->padding.top + box->padding.bottom +
+          box->border.top + box->border.bottom
+        : 0;
     double max_w = image_content_limit(mxw, pct_width_base, bs_extras);
     double max_h = resolve_used_height(box, mxh, parent_content_width, -1);
     double min_w = image_content_limit(mnw, pct_width_base, bs_extras);
     double min_h = resolve_used_height(box, mnh, parent_content_width, -1);
+    if (max_h >= 0) max_h = MAX(max_h - bs_vextras, 0);
+    if (min_h >= 0) min_h = MAX(min_h - bs_vextras, 0);
     double keyword_w = intrinsic_ratio > 0 && h_specified ? h * intrinsic_ratio : nat_w;
     if (max_w < 0 && replaced_size_keyword(mxw) && keyword_w >= 0) max_w = keyword_w;
     if (min_w < 0 && replaced_size_keyword(mnw) && keyword_w >= 0) min_w = keyword_w;
