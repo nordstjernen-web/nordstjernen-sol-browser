@@ -1308,6 +1308,9 @@ static GHashTable *g_select_width_cache;
 
 static const ns_node *layout_slot_host(const ns_node *slot);
 static const ns_node *layout_shadow_root(const ns_node *host);
+static gboolean slot_is_first_of_name(const ns_node *slot,
+                                      const ns_node *shadow_root,
+                                      const char *name);
 static gboolean contains_block_media_depth(const ns_node *n, GHashTable *styles,
                                            int depth);
 
@@ -1339,6 +1342,7 @@ slot_assigns_block_media(const ns_node *slot, GHashTable *styles, int depth)
     const ns_node *sr = host ? layout_shadow_root(host) : NULL;
     if (!sr) return FALSE;
     const char *slot_name = ns_element_get_attr(slot, "name");
+    if (!slot_is_first_of_name(slot, sr, slot_name)) return FALSE;
     for (const ns_node *lc = host->first_child; lc; lc = lc->next_sibling) {
         if (lc == sr || lc->kind != NS_NODE_ELEMENT) continue;
         const char *assigned = ns_element_get_attr(lc, "slot");
@@ -4507,6 +4511,7 @@ collect_walk_assigned(const ns_node *slot, collector_ctx *ctx, int depth)
     const ns_node *sr = host ? layout_shadow_root(host) : NULL;
     if (!sr) return FALSE;
     const char *slot_name = ns_element_get_attr(slot, "name");
+    if (!slot_is_first_of_name(slot, sr, slot_name)) return FALSE;
     gboolean any = FALSE;
     for (const ns_node *lc = host->first_child; lc; lc = lc->next_sibling) {
         if (lc == sr) continue;
@@ -6936,6 +6941,13 @@ layout_find_slot(const ns_node *scope, const char *name, int depth)
     return NULL;
 }
 
+static gboolean
+slot_is_first_of_name(const ns_node *slot, const ns_node *shadow_root,
+                      const char *name)
+{
+    return layout_find_slot(shadow_root, name ? name : "", 0) == slot;
+}
+
 static const ns_node *
 layout_flat_parent(const ns_node *n)
 {
@@ -7277,6 +7289,7 @@ append_slot_assigned(ns_box *block, const ns_node *slot, GHashTable *styles,
     const ns_node *sr = host ? layout_shadow_root(host) : NULL;
     if (!sr) return FALSE;
     const char *slot_name = ns_element_get_attr(slot, "name");
+    if (!slot_is_first_of_name(slot, sr, slot_name)) return FALSE;
     gboolean any = FALSE;
     const ns_node *lc = host->first_child;
     while (lc) {
