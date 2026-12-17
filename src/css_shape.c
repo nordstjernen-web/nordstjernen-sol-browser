@@ -779,6 +779,22 @@ fmt_path(GString *s, const GArray *cmds, gboolean evenodd)
     g_string_append(s, "\")");
 }
 
+static char *
+path_d_string(const GArray *cmds)
+{
+    GString *s = g_string_new(NULL);
+    for (guint i = 0; i < cmds->len; i++) {
+        const sh_pcmd *c = &g_array_index(cmds, sh_pcmd, i);
+        if (i) g_string_append_c(s, ' ');
+        g_string_append_c(s, c->cmd);
+        for (int k = 0; k < c->n; k++) {
+            g_string_append_c(s, ' ');
+            fmt_num(s, c->v[k]);
+        }
+    }
+    return g_string_free(s, FALSE);
+}
+
 static gboolean
 parse_path_fn(sh_cur *c, sh_shape *sh)
 {
@@ -2245,6 +2261,14 @@ clip_shape_from_cshape(const sh_cshape *c, const double *ref, ns_clip_shape *o)
             g_array_append_val(o->points, py);
         }
         return TRUE;
+    case SHAPE_PATH:
+        if (!c->path || c->path->len == 0) return FALSE;
+        o->kind = NS_CLIP_SHAPE_PATH;
+        o->evenodd = c->evenodd;
+        o->x = x;
+        o->y = y;
+        o->path_d = path_d_string(c->path);
+        return TRUE;
     default:
         return FALSE;
     }
@@ -2286,4 +2310,5 @@ ns_clip_shape_clear(ns_clip_shape *s)
 {
     if (s->points) g_array_free(s->points, TRUE);
     s->points = NULL;
+    g_clear_pointer(&s->path_d, g_free);
 }
