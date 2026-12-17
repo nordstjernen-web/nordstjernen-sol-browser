@@ -13515,6 +13515,7 @@
     (function () {
         if (typeof global.__ns_anim_list !== 'function') return;
         var registry = new WeakMap();
+        var scriptAnimationSeq = 0;
         var timelineStart = (typeof performance !== 'undefined' && performance.now) ? 0 : 0;
         function now() {
             return (typeof performance !== 'undefined' && performance.now)
@@ -14005,6 +14006,7 @@
             this.__el = effect.__target;
             this.__prop = '@' + r.run;
             this.__gen = r.generation;
+            this.__seq = ++scriptAnimationSeq;
             this.__kind = 'script';
             this.__finished = null;
             var map = registry.get(this.__el);
@@ -14123,7 +14125,7 @@
                 var rank = { transition: 0, animation: 1, script: 2 };
                 if (a.__kind === 'script' || b.__kind === 'script') {
                     if (a.__kind !== b.__kind) return rank[a.__kind] - rank[b.__kind];
-                    return a.__gen - b.__gen;
+                    return a.__seq - b.__seq;
                 }
                 if (a.__el === b.__el) {
                     if (a.__kind !== b.__kind) return rank[a.__kind] - rank[b.__kind];
