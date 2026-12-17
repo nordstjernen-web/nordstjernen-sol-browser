@@ -3695,50 +3695,6 @@ counter_format(gint v, const char *style)
 {
     char *custom = style ? ns_css_counter_style_text(style, v) : NULL;
     if (custom) return custom;
-    if (!style || strcmp(style, "decimal") == 0)
-        return g_strdup_printf("%d", v);
-    if (strcmp(style, "decimal-leading-zero") == 0)
-        return g_strdup_printf("%02d", v);
-    if (strcmp(style, "lower-roman") == 0 || strcmp(style, "upper-roman") == 0) {
-        if (v < 1 || v > 3999) return g_strdup_printf("%d", v);
-        static const struct { int n; const char *s; } R[] = {
-            {1000,"m"},{900,"cm"},{500,"d"},{400,"cd"},{100,"c"},{90,"xc"},
-            {50,"l"},{40,"xl"},{10,"x"},{9,"ix"},{5,"v"},{4,"iv"},{1,"i"}
-        };
-        GString *s = g_string_new(NULL);
-        for (gsize i = 0; i < G_N_ELEMENTS(R); i++)
-            while (v >= R[i].n) { g_string_append(s, R[i].s); v -= R[i].n; }
-        if (style[0] == 'u') {
-            char *up = g_ascii_strup(s->str, -1);
-            g_string_free(s, TRUE);
-            return up;
-        }
-        return g_string_free(s, FALSE);
-    }
-    if (strcmp(style, "lower-alpha") == 0 || strcmp(style, "lower-latin") == 0 ||
-        strcmp(style, "upper-alpha") == 0 || strcmp(style, "upper-latin") == 0) {
-        if (v < 1) return g_strdup_printf("%d", v);
-        char base = (style[0] == 'u') ? 'A' : 'a';
-        GString *s = g_string_new(NULL);
-        char buf[16]; int n = 0;
-        while (v > 0 && n < (int)sizeof(buf)) { v--; buf[n++] = base + (v % 26); v /= 26; }
-        while (n > 0) g_string_append_c(s, buf[--n]);
-        return g_string_free(s, FALSE);
-    }
-    if (strcmp(style, "lower-greek") == 0) {
-        static const gunichar greek[24] = {
-            0x3B1, 0x3B2, 0x3B3, 0x3B4, 0x3B5, 0x3B6, 0x3B7, 0x3B8,
-            0x3B9, 0x3BA, 0x3BB, 0x3BC, 0x3BD, 0x3BE, 0x3BF, 0x3C0,
-            0x3C1, 0x3C3, 0x3C4, 0x3C5, 0x3C6, 0x3C7, 0x3C8, 0x3C9,
-        };
-        if (v < 1) return g_strdup_printf("%d", v);
-        gunichar bg[16];
-        int n = 0, w = v;
-        while (w > 0 && n < 16) { w--; bg[n++] = greek[w % 24]; w /= 24; }
-        GString *s = g_string_new(NULL);
-        while (n > 0) g_string_append_unichar(s, bg[--n]);
-        return g_string_free(s, FALSE);
-    }
     return g_strdup_printf("%d", v);
 }
 

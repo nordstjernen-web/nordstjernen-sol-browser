@@ -3,6 +3,13 @@ Changelog:
 
 1.0.58-dev:
 ======
+* `counter()` and list markers now know the predefined counter styles of
+  CSS Counter Styles 3: the Indic, Arabic-Indic, Persian, Thai, Lao,
+  Tibetan, Myanmar, Khmer and Mongolian digits, Hebrew, Hiragana,
+  Katakana, the Iroha orders, `cjk-decimal` and the CJK earthly branches
+  and heavenly stems. They used to print as decimal, and list markers
+  drew even `armenian` and `georgian` as `1.`. A list now shows the
+  style's own marker with its prefix and suffix.
 * `getComputedStyle()` reports `transform-origin` and
   `perspective-origin` in pixels against the border box, as Chrome does,
   instead of an internal `translate(…)` form. An element that is not
