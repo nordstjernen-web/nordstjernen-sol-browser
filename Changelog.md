@@ -96,6 +96,12 @@ Changelog:
   such as Downloads, for the names of new files, and read the source
   address the browser stores on every finished download in the
   `user.xdg.origin.url` attribute.
+* `::slotted()` after a selector for its slot, such as
+  `.base ::slotted(.col)` or `slot[name=side]::slotted(*)`, now matches
+  the elements assigned to slots that selector picks out. The part
+  before `::slotted` was applied to the slotted element's own ancestors,
+  so such rules never matched: Microsoft's home page laid out its
+  columns at content width.
 * `Accept-Language`, `navigator.languages` and the default `Intl` locale
   come from one list built the way Chrome does it, on every platform:
   the primary locale is resolved to the UI locale Chrome would use
