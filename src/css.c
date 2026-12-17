@@ -2933,6 +2933,26 @@ css_selector_collect_ancestor_hashes(ns_css_selector *sel)
     }
 }
 
+static gboolean
+css_selector_targets_from_inside(const ns_css_selector *sel)
+{
+    if (!sel->compounds || sel->compounds->len == 0) return FALSE;
+    const ns_css_simple *subject =
+        g_ptr_array_index(sel->compounds, sel->compounds->len - 1);
+    for (guint i = 0; subject->attrs && i < subject->attrs->len; i++) {
+        const ns_css_attr_pred *a =
+            &g_array_index(subject->attrs, ns_css_attr_pred, i);
+        if (a->name && strcmp(a->name, NS_HOST_SCOPE_ATTR) == 0 &&
+            a->op == NS_CSS_ATTR_WORD && a->value && a->value[0] == 's')
+            return TRUE;
+    }
+    for (guint i = 0; subject->pseudos && i < subject->pseudos->len; i++)
+        if (g_array_index(subject->pseudos, ns_css_pseudo_pred, i).kind ==
+            NS_CSS_PC_ND_SLOTTED)
+            return TRUE;
+    return FALSE;
+}
+
 static gboolean ns_css_html_ci_attr(const char *name);
 
 static ns_css_selector *
@@ -3444,7 +3464,10 @@ parse_one_selector_rel(const char **pp, const char *end, int depth,
         ns_css_selector_free(sel);
         return NULL;
     }
-    if (!relative) css_selector_collect_ancestor_hashes(sel);
+    if (!relative) {
+        css_selector_collect_ancestor_hashes(sel);
+        sel->inner_context = css_selector_targets_from_inside(sel);
+    }
     return sel;
 }
 
@@ -31319,6 +31342,7 @@ typedef struct match_entry {
     int          source_order;
     int          decl_order;
     gboolean     important;
+    gboolean     inner_context;
     gboolean     inline_style;
     const ns_css_rule *rule;
     ns_css_value *value;
@@ -31329,6 +31353,7 @@ typedef struct match_entry {
 
 typedef struct var_match {
     int origin;
+    gboolean inner_context;
     int spec_a, spec_b, spec_c;
     int sheet_index;
     int layer_order;
@@ -31344,6 +31369,7 @@ typedef struct var_match {
 
 typedef struct pending_match {
     int origin;
+    gboolean inner_context;
     int spec_a, spec_b, spec_c;
     int sheet_index;
     int layer_order;
@@ -31499,6 +31525,8 @@ match_cmp(gconstpointer a_, gconstpointer b_)
     if (a->origin    != b->origin)
         return a->important ? (a->origin > b->origin ? -1 : 1)
                             : (a->origin < b->origin ? -1 : 1);
+    if (a->inner_context != b->inner_context)
+        return a->inner_context == a->important ? 1 : -1;
     if (a->inline_style != b->inline_style) return a->inline_style ? 1 : -1;
     int layer_cmp = css_layer_cmp(a->layer_order, b->layer_order, a->important);
     if (layer_cmp != 0) return layer_cmp;
@@ -31524,6 +31552,7 @@ typedef struct css_rule_match_accum {
     int spec_b[CSS_GATHER_DESTS_MAX];
     int spec_c[CSS_GATHER_DESTS_MAX];
     int scope_order[CSS_GATHER_DESTS_MAX];
+    gboolean inner[CSS_GATHER_DESTS_MAX];
 } css_rule_match_accum;
 
 static __thread css_candidate *g_cand_pool = NULL;
@@ -31960,6 +31989,7 @@ gather_matches_multi(const ns_css_stylesheet *sheet, int origin,
                 acc->spec_b[dd] = sel->spec_b;
                 acc->spec_c[dd] = sel->spec_c;
                 acc->scope_order[dd] = scope_order;
+                acc->inner[dd] = sel->inner_context;
             } else if (sel->spec_a == acc->spec_a[dd] &&
                        sel->spec_b == acc->spec_b[dd] &&
                        sel->spec_c == acc->spec_c[dd] &&
@@ -31989,6 +32019,7 @@ gather_matches_multi(const ns_css_stylesheet *sheet, int origin,
                     .sheet_index = sheet_index,
                     .layer_order = acc->layer_order,
                     .scope_order = acc->scope_order[dd],
+                    .inner_context = acc->inner[dd],
                     .source_order = r->source_order,
                     .decl_order = css_decl_slot(di),
                     .important = d->important,
@@ -32014,6 +32045,7 @@ gather_matches_multi(const ns_css_stylesheet *sheet, int origin,
                         .sheet_index = sheet_index,
                         .layer_order = acc->layer_order,
                         .scope_order = acc->scope_order[dd],
+                        .inner_context = acc->inner[dd],
                         .source_order = r->source_order,
                         .decl_order = decl_i++,
                         .important = r->var_important &&
@@ -32037,6 +32069,7 @@ gather_matches_multi(const ns_css_stylesheet *sheet, int origin,
                         .sheet_index = sheet_index,
                         .layer_order = acc->layer_order,
                         .scope_order = acc->scope_order[dd],
+                        .inner_context = acc->inner[dd],
                         .source_order = r->source_order,
                         .decl_order_base = css_pending_decl_slot(pd),
                         .rule = r,
@@ -32059,6 +32092,8 @@ var_match_cmp(gconstpointer a_, gconstpointer b_)
     if (a->origin    != b->origin)
         return a->important ? (a->origin > b->origin ? -1 : 1)
                             : (a->origin < b->origin ? -1 : 1);
+    if (a->inner_context != b->inner_context)
+        return a->inner_context == a->important ? 1 : -1;
     if (a->inline_style != b->inline_style) return a->inline_style ? 1 : -1;
     int layer_cmp = css_layer_cmp(a->layer_order, b->layer_order, a->important);
     if (layer_cmp != 0) return layer_cmp;
@@ -32133,6 +32168,8 @@ pending_match_cmp(gconstpointer a_, gconstpointer b_)
     if (a->origin    != b->origin)
         return ai ? (a->origin > b->origin ? -1 : 1)
                   : (a->origin < b->origin ? -1 : 1);
+    if (a->inner_context != b->inner_context)
+        return a->inner_context == ai ? 1 : -1;
     if (a->inline_style != b->inline_style) return a->inline_style ? 1 : -1;
     int layer_cmp = css_layer_cmp(a->layer_order, b->layer_order, ai);
     if (layer_cmp != 0) return layer_cmp;
@@ -33333,6 +33370,7 @@ append_pending_decls(const pending_match *pm, const char *value_text,
             .sheet_index = pm->sheet_index,
             .layer_order = pm->layer_order,
             .scope_order = pm->scope_order,
+            .inner_context = pm->inner_context,
             .source_order = pm->source_order,
             .decl_order = pm->decl_order_base,
             .important = pm->pd->important || d->important,
