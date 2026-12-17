@@ -159,6 +159,15 @@ Changelog:
 * An empty block inside an inline element no longer widens the inline's
   `getBoundingClientRect()` to the full block width: empty fragments are
   left out of the union, as in Chrome.
+* Security: a local page can no longer load a file outside its own
+  directory through a symbolic link inside it. The check compared only
+  the written paths; it now also compares the resolved ones.
+* Security: the audio helper starts its output thread after the decoder
+  sandbox is in place. On kernels where Landlock cannot be applied to
+  threads that already run, that thread stayed outside it.
+* Security: microphone capture loads SDL and reads its sample buffer
+  under locks, so the page thread and the WebRTC media thread no longer
+  race on them.
 * Security: `XMLHttpRequest` from a frame now sends its request as that
   frame's document, as `fetch()` does. It used the top document's URL, so
   the `Origin` header, CORS and same-site checks of a subframe's request
