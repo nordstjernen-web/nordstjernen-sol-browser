@@ -93,6 +93,13 @@ Changelog:
   never treated as an anonymous response. A credentialed image answered
   with `Access-Control-Allow-Origin: *` used to leave a canvas origin-clean,
   so its pixels could be read back.
+* `<em>`, `<i>`, `<cite>`, `<dfn>`, `<b>`, `<strong>`, `<u>`, `<ins>`,
+  `<s>` and `<del>` now take italics, bold, underline and line-through
+  from their computed style only. Text styled `font-style: inherit` (or
+  `all: revert` followed by `inherit`) under a parent without a set value
+  stayed italic or bold, which made Reddit's post previews italic.
+  `getComputedStyle` reports the UA underline and line-through for these
+  elements.
 * Security: `EventSource` parses a response body only once the stream has
   opened, so the body of a 3xx response that is not followed no longer
   reaches the page as message events without a CORS check.

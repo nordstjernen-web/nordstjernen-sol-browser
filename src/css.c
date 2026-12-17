@@ -33612,6 +33612,8 @@ static const char *kUa =
     ":visited { color: VisitedText; }\n"
     ":link, :visited { text-decoration: underline; cursor: pointer; }\n"
     "b, strong { font-weight: bold; }\n"
+    "u, ins { text-decoration: underline; }\n"
+    "s, strike, del { text-decoration: line-through; }\n"
     "i, em, cite, dfn { font-style: italic; }\n"
     "big { font-size: larger; }\n"
     "code, pre, kbd, samp, tt { font-family: monospace; }\n"
