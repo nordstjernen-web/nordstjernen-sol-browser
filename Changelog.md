@@ -116,6 +116,11 @@ Changelog:
   plug-in on without the user seeing a dialog, which went against the
   rule that every non-cosmetic settings change is confirmed. Turning a
   plug-in off still happens at once.
+* Escapes inside `url()` are decoded as CSS requires: `\00003c` is `<`.
+  Only the backslash was dropped, so data URLs written with hex escapes
+  failed to decode and their images were missing, such as the icons on
+  Google's cookie consent page. `@import` and `@font-face` URLs are
+  decoded the same way.
 * Security: on Linux the renderer's system call filter no longer allows
   inotify or reading extended attributes. Landlock does not cover
   either, so a compromised renderer could watch a folder it cannot open,

@@ -8545,9 +8545,25 @@ static char *
 css_unescape_url(const char *u, gsize len)
 {
     GString *out = g_string_sized_new(len);
-    for (gsize i = 0; i < len; i++) {
-        if (u[i] == '\\' && i + 1 < len) i++;
-        g_string_append_c(out, u[i]);
+    const char *p = u, *end = u + len;
+    while (p < end) {
+        if (*p == '\\' && p + 1 < end) {
+            p++;
+            if (g_ascii_isxdigit(*p)) {
+                css_append_hex_escape(out, &p, end);
+                continue;
+            }
+            if (*p == '\n' || *p == '\f') {
+                p++;
+                continue;
+            }
+            if (*p == '\r') {
+                p++;
+                if (p < end && *p == '\n') p++;
+                continue;
+            }
+        }
+        g_string_append_c(out, *p++);
     }
     return g_string_free(out, FALSE);
 }
@@ -21929,7 +21945,7 @@ static void
 font_src_consider(char **best, const char *start, gsize len)
 {
     if (!best || !start || len == 0) return;
-    char *candidate = g_strndup(start, len);
+    char *candidate = css_unescape_url(start, len);
     int score = font_src_score(candidate);
     if (score < 0) {
         g_free(candidate);
@@ -23536,7 +23552,7 @@ css_parse_import_url(const char **pp, const char *end)
         } else {
             while (p < end && *p != ')' && !is_ws(*p)) p++;
         }
-        url = g_strndup(start, (gsize)(p - start));
+        url = css_unescape_url(start, (gsize)(p - start));
         if (quote && p < end && *p == quote) p++;
         p = css_skip_ws_comments(p, end);
         if (p < end && *p == ')') p++;
@@ -23548,7 +23564,7 @@ css_parse_import_url(const char **pp, const char *end)
             else if (*p == quote) break;
             else p++;
         }
-        url = g_strndup(start, (gsize)(p - start));
+        url = css_unescape_url(start, (gsize)(p - start));
         if (p < end && *p == quote) p++;
     }
     *pp = p;
