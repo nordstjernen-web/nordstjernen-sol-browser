@@ -351,6 +351,7 @@ main(int argc, char **argv)
     ns_config_init();
     ns_i18n_init(argv[0]);
     ns_browser_sandbox(argv[0]);
+    ns_browser_set_system_text_antialias(1);
     if (ns_browser_init() != 0) {
         if (!shm_mode)
             free(fb);

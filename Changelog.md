@@ -16,6 +16,16 @@ Changelog:
   bytes, the Referer header, and document.referrer in frames, now
   carries only the page's origin, as the Fetch standard requires and
   other browsers do.
+* Page text on Linux and the BSDs follows the system fontconfig
+  antialiasing settings. The engine forced grayscale antialiasing, so an
+  `rgba` (subpixel) setting in /etc/fonts/conf.d was ignored and text
+  looked softer than in other applications; text over an opaque
+  background is now drawn with subpixel antialiasing when fontconfig
+  asks for it. Text in translucent layers, canvases and headless output
+  stays grayscale.
+* A fontconfig rule that binds a family to the generic `serif` or
+  `sans-serif` with a strong or same binding now wins over the built-in
+  Times New Roman / Arial defaults (docs/Linux.md).
 * Fixed a crash that could hit a tab after hours of use. The page
   view's reference count was changed from its worker thread and from
   the main thread without atomic operations, so an update could be

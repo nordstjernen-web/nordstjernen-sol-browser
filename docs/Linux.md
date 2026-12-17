@@ -264,3 +264,27 @@ Two more packaging scripts follow the same pattern:
 `./scripts/pack-appimage.sh` builds
 `dist/nordstjernen-<version>-<arch>.AppImage` with linuxdeploy and its
 GTK plugin, bundling the GTK 4 stack for distros without a modern GTK.
+
+## Fonts and fontconfig
+
+Page text is matched and rasterised through the system fontconfig, so
+the rules in `/etc/fonts/conf.d/` and `~/.config/fontconfig/` apply:
+
+- `antialias`, `hinting`, `hintstyle`, `autohint`, `rgba` and `lcdfilter`
+  are taken from the matched font pattern. With `rgba` set, text over an
+  opaque background is drawn with subpixel antialiasing; text inside a
+  translucent or filtered layer, in a `<canvas>` and in headless output
+  stays grayscale.
+- The generic `serif` and `sans-serif` families map to Times New Roman
+  and Arial, or to their metric-compatible replacements, as in Chrome.
+  A fontconfig rule that binds a family to the generic with
+  `binding="strong"` or `binding="same"` wins over that default:
+
+      <alias binding="strong">
+        <family>sans-serif</family>
+        <prefer><family>Noto Sans</family></prefer>
+      </alias>
+
+  A plain `<alias>` without a binding is weak, like the lists every
+  distribution ships, and does not replace the default. `monospace`,
+  `cursive` and `fantasy` always go through fontconfig.

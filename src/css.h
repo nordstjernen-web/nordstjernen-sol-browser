@@ -796,6 +796,7 @@ char    *ns_css_font_family_first_for_pango(const char *css_family);
 char    *ns_css_font_family_first_name(const char *css_family);
 void     ns_css_set_font_available_cb(gboolean (*cb)(const char *family));
 void     ns_css_set_font_alias_cb(char *(*cb)(const char *family));
+void     ns_css_set_font_generic_bound_cb(gboolean (*cb)(const char *generic));
 void     ns_css_set_font_family_name_cb(char *(*cb)(const char *family));
 void     ns_css_set_font_generation_cb(guint64 (*cb)(void));
 int      ns_css_font_weight_number(const ns_css_value *v, int fallback);
