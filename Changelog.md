@@ -3,6 +3,9 @@ Changelog:
 
 1.0.58-dev:
 ======
+* `navigator.getBattery()` is gone, as in Firefox and Safari. It always
+  answered a full, charging battery whatever the machine's state, and a
+  real answer would give sites one more way to tell users apart.
 * `screen.width` and `screen.height` now give the size of the monitor
   the window is on, on Linux and macOS too. They always said 1920×1080
   there, so pages that size themselves from the screen, and the
