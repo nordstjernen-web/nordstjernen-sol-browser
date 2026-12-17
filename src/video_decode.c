@@ -426,6 +426,30 @@ ns_lav_open_decoder(ns_lav *L, AVStream *vs)
     return avcodec_open2(L->vdec, dec, NULL) >= 0;
 }
 
+#define NS_LAV_FORMAT_ALLOWLIST "matroska,webm,ogg,mov,mp4,m4a"
+
+static int
+ns_lav_refuse_io_open(AVFormatContext *s, AVIOContext **pb, const char *url,
+                      int flags, AVDictionary **options)
+{
+    (void)s; (void)pb; (void)url; (void)flags; (void)options;
+    return AVERROR(EPERM);
+}
+
+static AVFormatContext *
+ns_lav_open_memory(AVIOContext *avio)
+{
+    AVFormatContext *fmt = avformat_alloc_context();
+    if (!fmt) return NULL;
+    fmt->pb = avio;
+    fmt->io_open = ns_lav_refuse_io_open;
+    AVDictionary *opts = NULL;
+    av_dict_set(&opts, "format_whitelist", NS_LAV_FORMAT_ALLOWLIST, 0);
+    int rc = avformat_open_input(&fmt, NULL, NULL, &opts);
+    av_dict_free(&opts);
+    return rc < 0 ? NULL : fmt;
+}
+
 static ns_lav *
 ns_lav_open(const guint8 *bytes, gsize len, int *out_w, int *out_h,
             double *out_dur, double *out_end, int *out_has_audio)
@@ -453,11 +477,8 @@ ns_lav_open(const guint8 *bytes, gsize len, int *out_w, int *out_h,
                                  ns_lav_read, NULL, ns_lav_seek);
     if (!L->avio) { av_free(iobuf); ns_lav_free(L); return NULL; }
 
-    L->fmt = avformat_alloc_context();
-    if (!L->fmt) { ns_lav_free(L); return NULL; }
-    L->fmt->pb = L->avio;
-    if (avformat_open_input(&L->fmt, NULL, NULL, NULL) < 0) {
-        L->fmt = NULL;
+    L->fmt = ns_lav_open_memory(L->avio);
+    if (!L->fmt) {
         ns_lav_free(L);
         return NULL;
     }
@@ -523,6 +544,7 @@ ns_lav_probe_chunk_range(const guint8 *init, gsize init_len,
                          double *out_start, double *out_end)
 {
     if (!chunk || !chunk_len) return FALSE;
+    if ((init_len && !init) || init_len > G_MAXSIZE - chunk_len) return FALSE;
     gsize total = init_len + chunk_len;
     guint8 *joined = g_try_malloc(total);
     if (!joined) return FALSE;
@@ -540,15 +562,8 @@ ns_lav_probe_chunk_range(const guint8 *init, gsize init_len,
     AVIOContext *avio = avio_alloc_context(iobuf, 32768, 0, &probe,
                                            ns_lav_read, NULL, ns_lav_seek);
     if (!avio) { av_free(iobuf); g_free(joined); return FALSE; }
-    AVFormatContext *fmt = avformat_alloc_context();
+    AVFormatContext *fmt = ns_lav_open_memory(avio);
     if (!fmt) {
-        av_freep(&avio->buffer);
-        avio_context_free(&avio);
-        g_free(joined);
-        return FALSE;
-    }
-    fmt->pb = avio;
-    if (avformat_open_input(&fmt, NULL, NULL, NULL) < 0) {
         av_freep(&avio->buffer);
         avio_context_free(&avio);
         g_free(joined);
@@ -658,10 +673,8 @@ ns_lav_follow_growth(ns_lav *L)
     if (!L->reopen_on_growth || L->len <= L->opened_len) return FALSE;
     L->opened_len = L->len;
     if (avio_seek(L->avio, 0, SEEK_SET) < 0) return FALSE;
-    AVFormatContext *fmt = avformat_alloc_context();
+    AVFormatContext *fmt = ns_lav_open_memory(L->avio);
     if (!fmt) return FALSE;
-    fmt->pb = L->avio;
-    if (avformat_open_input(&fmt, NULL, NULL, NULL) < 0) return FALSE;
     if (L->vstream >= (int)fmt->nb_streams ||
         fmt->streams[L->vstream]->codecpar->codec_id != L->codec_id) {
         avformat_close_input(&fmt);
