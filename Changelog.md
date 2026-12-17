@@ -180,6 +180,11 @@ Changelog:
 * Security: microphone capture loads SDL and reads its sample buffer
   under locks, so the page thread and the WebRTC media thread no longer
   race on them.
+* Security: a Content Security Policy that forbids inline event handlers
+  now also holds for `<div>` elements. An old script-side accessor
+  shadowed the engine's `on…` properties on `<div>` and turned the
+  attribute into a function without asking the policy, so `onclick` and
+  the other handlers still ran there.
 * Security: `fetch()` from a frame now decides which response headers
   the script may read from that frame's own origin. It used the top
   document's, so a cross-origin or sandboxed frame could read every
