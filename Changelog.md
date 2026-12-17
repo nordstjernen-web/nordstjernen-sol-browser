@@ -55,6 +55,18 @@ Changelog:
 * A fontconfig rule that binds a family to the generic `serif` or
   `sans-serif` with a strong or same binding now wins over the built-in
   Times New Roman / Arial defaults (docs/Linux.md).
+* `document.getAnimations()` now returns the running CSS and Web
+  Animations again. It had been replaced by an empty stub, so scripts and
+  tests that wait for all animations on the page to start or finish saw
+  none and stalled.
+* A canvas no longer stops drawing after a path, rectangle, text or
+  transform call with NaN or Infinity. Such calls are now ignored as in
+  other browsers, `getImageData`, `putImageData`, `createImageData` and
+  the gradient factories throw a `TypeError`, and `setTransform` throws
+  when given a wrong number of arguments. Before, one bad `translate`
+  or `setTransform` left that canvas blank. `setTransform` and
+  `Path2D.addPath` also accept a matrix dictionary with missing members,
+  and `Path2D` arcs throw `IndexSizeError` for a negative radius.
 * Fixed a crash that could hit a tab after hours of use. The page
   view's reference count was changed from its worker thread and from
   the main thread without atomic operations, so an update could be
@@ -168,6 +180,29 @@ Changelog:
 * Security: microphone capture loads SDL and reads its sample buffer
   under locks, so the page thread and the WebRTC media thread no longer
   race on them.
+* Security: `fetch()` from a frame now decides which response headers
+  the script may read from that frame's own origin. It used the top
+  document's, so a cross-origin or sandboxed frame could read every
+  header of a response from the top page's origin.
+* Security: the text of a linked stylesheet is handed to script only
+  when the sheet is same-origin with the document asking. A frame was
+  compared against the top document, and a sandboxed frame counted as
+  same-origin.
+* Security: in a Content Security Policy, `script-src-elem` and
+  `style-src-elem` no longer stand in for `script-src` and `style-src`
+  where they do not apply. Inline event handlers, `eval()`, workers and
+  `style` attributes now fall back to `script-src` / `style-src` and
+  then `default-src`, so `default-src 'none'; script-src-elem
+  'unsafe-inline'` no longer allows them.
+* Security: Safe Browsing separates the host, path and query of an
+  address before decoding percent-escapes. An escaped `/` in the user
+  name part, as in `https://a%2f@host/`, made the check look up the
+  wrong host.
+* Security: when a site has too many cookies, those without `Secure`
+  and `HttpOnly` are dropped first, and a page loaded over http can no
+  longer push out a `Secure` cookie. Cookies handed over from a
+  private-mode renderer are checked like newly set ones before they are
+  stored.
 * Security: `XMLHttpRequest` from a frame now sends its request as that
   frame's document, as `fetch()` does. It used the top document's URL, so
   the `Origin` header, CORS and same-site checks of a subframe's request

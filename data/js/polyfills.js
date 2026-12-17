@@ -14194,9 +14194,13 @@
                     value: elementGetAnimations, writable: true, configurable: true
                 });
             }
-            if (typeof document !== 'undefined') {
-                Object.defineProperty(Object.getPrototypeOf(document) || document, 'getAnimations', {
-                    value: function () { return collect(null); }, writable: true, configurable: true
+            if (global.Document) {
+                Object.defineProperty(global.Document.prototype, 'getAnimations', {
+                    value: function getAnimations() {
+                        var doc = this;
+                        if (!(doc instanceof global.Document)) throw new TypeError('Illegal invocation');
+                        return collect(null).filter(function (a) { return doc.contains(a.__el); });
+                    }, writable: true, configurable: true
                 });
             }
         } catch (e) {}
