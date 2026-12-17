@@ -3949,7 +3949,15 @@ classify_error(long status, const char *transport_error, gboolean is_file_url)
         ERROR_ICON_LOCK,
         "Cannot read that file",
         "Cannot read that file",
+#ifdef __linux__
+        "The file exists but the browser may not read it. Its sandbox keeps "
+        "pages away from your personal files, so a file in your home folder "
+        "cannot be opened directly. To view a local page, serve its folder "
+        "with a local web server, for example python3 -m http.server, and "
+        "open http://localhost:8000/."
+#else
         "The file exists but this account is not allowed to read it."
+#endif
     };
 
     if (is_file_url) {
@@ -5261,6 +5269,10 @@ static const char k_about_settings_html[] =
     "<path d=\"M8 1.75 13.25 3.75v4c0 3.25-2.25 5.5-5.25 6.5"
     "-3-1-5.25-3.25-5.25-6.5v-4z\"/>")
     "Privacy</a>"
+"<a href=\"#network\">" SETTINGS_NAV_ICON(
+    "<circle cx=\"8\" cy=\"8\" r=\"5.75\"/><path d=\"M2.25 8h11.5\"/>"
+    "<path d=\"M8 2.25c2 1.6 2 9.9 0 11.5M8 2.25c-2 1.6-2 9.9 0 11.5\"/>")
+    "Network</a>"
 "<a href=\"#content\">" SETTINGS_NAV_ICON(
     "<rect x=\"2.25\" y=\"2.75\" width=\"11.5\" height=\"10.5\""
     " rx=\"2\"/><path d=\"M2.25 6h11.5\"/>")
@@ -5327,6 +5339,20 @@ SETTINGS_SWITCH("remote_control",
     "Allow remote control",
     "Let automation tools on this computer control the browser. "
     "Other devices can\xe2\x80\x99t connect.")
+"</div></section>\n"
+"<section id=\"network\"><h2 class=\"group-label\">Network</h2>"
+"<div class=\"card\">"
+"<div class=\"row\"><span class=\"txt\"><span class=\"lbl\">Proxy"
+"</span><span class=\"desc\">Send all traffic through a proxy server. "
+"Leave empty to connect directly or to use the system's proxy "
+"environment variables.</span></span></div>"
+"<label class=\"field\"><span class=\"lbl\">Proxy address</span>"
+"<input id=\"proxy\" type=\"text\" spellcheck=\"false\" "
+"placeholder=\"socks5h://127.0.0.1:1080 or http://proxy.example:8080\">"
+"</label>"
+"<label class=\"field\"><span class=\"lbl\">No proxy for</span>"
+"<input id=\"no_proxy\" type=\"text\" spellcheck=\"false\" "
+"placeholder=\"localhost, 127.0.0.1, .example.org\"></label>"
 "</div></section>\n"
 "<section id=\"content\"><h2 class=\"group-label\">Content</h2>"
 "<div class=\"card\">\n"
@@ -5411,6 +5437,7 @@ SETTINGS_SWITCH("cache_enabled",
 "$('home_url').value=c.home_url||'';showHome(c.home_url||'');"
 "$('search_engine').value=c.search_engine||'';buildPick(c.search_engine||'');"
 "$('cookie_policy').value=''+(c.cookie_policy||0);"
+"$('proxy').value=c.proxy||'';$('no_proxy').value=c.no_proxy||'';"
 "toggles.forEach(function(k){$(k).checked=!!c[k];});loaded=true;});}\n"
 "function ready(){document.body.classList.add('ready');}\n"
 "document.addEventListener('pointerdown',ready,{once:true});\n"
@@ -5430,7 +5457,8 @@ SETTINGS_SWITCH("cache_enabled",
 "$('search_pick').onchange=function(){"
 "var v=this.value;$('custom_wrap').hidden=v!=='custom';"
 "if(v!=='custom'){$('search_engine').value=v;saveField('search_engine');}};\n"
-"['home_url','search_engine','cookie_policy'].forEach(function(k){"
+"['home_url','search_engine','cookie_policy','proxy','no_proxy']"
+".forEach(function(k){"
 "$(k).onchange=function(){saveField(k);};});\n"
 "toggles.forEach(function(k){$(k).onchange=function(){"
 "var o={};o[k]=bv(k);save(o);};});\n"
@@ -5565,8 +5593,14 @@ about_settings_json(void)
     const ns_config *c = ns_config_get();
     char *home = about_json_escape(c && c->home_url ? c->home_url : "");
     char *eng = about_json_escape(c && c->search_engine ? c->search_engine : "");
+    const char *proxy_url = !c ? ""
+        : c->https_proxy && *c->https_proxy ? c->https_proxy
+        : c->http_proxy ? c->http_proxy : "";
+    char *proxy = about_json_escape(proxy_url);
+    char *no_proxy = about_json_escape(c && c->no_proxy ? c->no_proxy : "");
     char *json = g_strdup_printf(
         "{\"home_url\":\"%s\",\"search_engine\":\"%s\",\"cookie_policy\":%d,"
+        "\"proxy\":\"%s\",\"no_proxy\":\"%s\","
         "\"do_not_track\":%s,\"global_privacy_control\":%s,"
         "\"safe_browsing\":%s,"
         "\"strip_tracking_params\":%s,\"https_first\":%s,"
@@ -5574,7 +5608,7 @@ about_settings_json(void)
         "\"webgl_enabled\":%s,\"webgpu_enabled\":%s,"
         "\"local_storage_enabled\":%s,\"cache_enabled\":%s,"
         "\"remote_control\":%s}",
-        home, eng, c ? (int)c->cookie_policy : 1,
+        home, eng, c ? (int)c->cookie_policy : 1, proxy, no_proxy,
         (c && c->do_not_track) ? "true" : "false",
         (c && c->global_privacy_control) ? "true" : "false",
         (c && c->safe_browsing) ? "true" : "false",
@@ -5590,6 +5624,8 @@ about_settings_json(void)
     ns_config_unlock();
     g_free(home);
     g_free(eng);
+    g_free(proxy);
+    g_free(no_proxy);
     return json;
 }
 
@@ -5612,6 +5648,16 @@ about_settings_save(const char *form)
     }
     if ((v = g_hash_table_lookup(q, "cookie_policy")))
         c->cookie_policy = (ns_cookie_policy)atoi(v);
+    if ((v = g_hash_table_lookup(q, "proxy"))) {
+        g_free(c->http_proxy);
+        g_free(c->https_proxy);
+        c->http_proxy = g_strstrip(g_strdup(v));
+        c->https_proxy = g_strdup(c->http_proxy);
+    }
+    if ((v = g_hash_table_lookup(q, "no_proxy"))) {
+        g_free(c->no_proxy);
+        c->no_proxy = g_strstrip(g_strdup(v));
+    }
     if ((v = g_hash_table_lookup(q, "do_not_track")))
         c->do_not_track = atoi(v) != 0;
     if ((v = g_hash_table_lookup(q, "safe_browsing")))

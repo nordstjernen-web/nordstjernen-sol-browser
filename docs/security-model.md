@@ -138,7 +138,10 @@ read-only as a tab's do.
   read the profile under `~/.config/nordstjernen` and write only its
   `cookies/` directory plus `~/.local/share/nordstjernen` and
   `~/.cache/nordstjernen`. The rest of `$HOME` (`~/.ssh`, `~/.aws`, other
-  browsers' profiles, history files) is unreachable; the state directory
+  browsers' profiles, history files) is unreachable, which includes
+  `file://` pages kept there: they fail with "Cannot read that file",
+  and the error page says to serve the folder from a local web server
+  instead; the state directory
   holding the remote-control token is shell-only; no writable directory
   is executable. Camera and sound devices are granted only to a renderer
   started for a site holding the camera permission, and the tab's

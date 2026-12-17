@@ -34,6 +34,14 @@ Changelog:
   shell cannot check the redirect the renderer claims to have followed.
   Capabilities that every site has by default, such as downloads and
   pop-ups, are not asked again.
+* Settings has a Network section with a proxy address and a "No proxy
+  for" list, so a proxy no longer needs the command line, environment
+  variables or the config file. The browser asks for confirmation in
+  its own dialog before a proxy change is stored.
+* The "Cannot read that file" page on Linux now says why a local file
+  under the home folder cannot be opened (the sandbox keeps pages away
+  from personal files) and how to view it through a local web server,
+  instead of blaming the account's permissions.
 * Security: an image with `crossorigin="anonymous"` is now requested
   without cookies when it is cross-origin, and one fetched with cookies is
   never treated as an anonymous response. A credentialed image answered
