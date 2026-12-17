@@ -7,6 +7,12 @@ Changelog:
   `perspective-origin` in pixels against the border box, as Chrome does,
   instead of an internal `translate(…)` form. An element that is not
   rendered keeps the percentages, and an inline box resolves against 0.
+* The `text-decoration` shorthand now sets `text-decoration-thickness`
+  and resets the style, colour and thickness it leaves out, so
+  `text-decoration: underline` after `text-decoration-color: red` draws a
+  plain underline. `getComputedStyle()` reports `text-decoration` as
+  Chrome does, leaving out default parts, and `outline` as width, style,
+  colour.
 * `WebSocket` now behaves like the standard interface. Its attributes,
   `send()` and `close()` live on the prototype, so `instanceof
   WebSocket` and subclassing work, and the `on*` handlers start as
@@ -137,6 +143,44 @@ Changelog:
   when the video has no source to play. It was 300x150 with the poster
   shrunk inside: Zoom's home page showed its "My Notes" video as a
   thumbnail.
+* A broken image without alt text that has only one of `width` and
+  `height` shows a 16px broken-image icon: inline it is 16x16, as a block
+  or flex item it keeps its width and is 16px tall. With `alt=""` it is
+  empty. It used to become a square of the one size it had.
+* `getComputedStyle()` reports `min-width` and `min-height: auto` as
+  `auto` for flex and grid items reached through `display: contents`
+  parents, and as `0px` for a `display: contents` element itself. It
+  looked only at the DOM parent.
+* A `calc()` that comes out negative once `em`, `rem` or viewport units
+  are known now computes to 0 on properties that cannot be negative, such
+  as border widths, `min-*` and `max-*` sizes, `flex-basis`, `line-height`
+  and `outline-width`. A negative border shifted the content out of its
+  box, and a negative `max-width` was ignored.
+* An empty block inside an inline element no longer widens the inline's
+  `getBoundingClientRect()` to the full block width: empty fragments are
+  left out of the union, as in Chrome.
+* Security: `XMLHttpRequest` from a frame now sends its request as that
+  frame's document, as `fetch()` does. It used the top document's URL, so
+  the `Origin` header, CORS and same-site checks of a subframe's request
+  were those of its parent.
+* Security: the libav demuxer in the renderer refuses to open further
+  files and is limited to Matroska/WebM, Ogg and MP4, as the audio helper
+  already was. Media Source chunks reached it with every demuxer allowed.
+* Security: the WebAuthn request sent to the browser window is written by
+  the engine itself, so a page-defined `Object.prototype.toJSON` can no
+  longer replace it.
+* Security: `Intl` no longer crashes on a `cnr` locale tag with an
+  extension or private-use part, such as `cnr-x-abcd`, and `sh` tags no
+  longer take a script from inside an extension.
+* Security: a basic-shape `clip-path` on an SVG element counts against
+  the SVG node budget, so nested `<g>` and `<use>` elements cannot make
+  its bounding-box pass run for minutes.
+* Security: SVG images decode on the main thread again and the SVG paint
+  callbacks are per thread, so a background image decode cannot race with
+  painting.
+* Security: `about:start` and `about:nordstjernen` fill their templates
+  in one pass, so a page title or URL holding a placeholder name is no
+  longer expanded into markup.
 * Security: turning a plug-in back on from Settings now asks for
   confirmation in the browser window, as installing and removing one
   already did. Before, the settings renderer could switch a turned-off
