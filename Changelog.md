@@ -3,6 +3,10 @@ Changelog:
 
 1.0.58-dev:
 ======
+* Calling `document.open()`, `write()` and `close()` on an iframe a
+  second time now fires the iframe's `load` event again, as every
+  browser does. Pages that rewrite one frame in turn and wait for its
+  `onload` between steps no longer stall after the first rewrite.
 * `getComputedStyle()` reports `transform-origin` and
   `perspective-origin` in pixels against the border box, as Chrome does,
   instead of an internal `translate(…)` form. An element that is not
