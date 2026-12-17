@@ -54,6 +54,28 @@ ns_webauthn_outbox_cancel(guint id)
 }
 
 static void
+ns_webauthn_append_json_string(GString *out, const char *s)
+{
+    g_string_append_c(out, '"');
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+        switch (*p) {
+        case '"':  g_string_append(out, "\\\""); break;
+        case '\\': g_string_append(out, "\\\\"); break;
+        case '\b': g_string_append(out, "\\b"); break;
+        case '\f': g_string_append(out, "\\f"); break;
+        case '\n': g_string_append(out, "\\n"); break;
+        case '\r': g_string_append(out, "\\r"); break;
+        case '\t': g_string_append(out, "\\t"); break;
+        default:
+            if (*p < 0x20) g_string_append_printf(out, "\\u%04x", *p);
+            else g_string_append_c(out, (char)*p);
+            break;
+        }
+    }
+    g_string_append_c(out, '"');
+}
+
+static void
 ns_webauthn_pending_free(gpointer data)
 {
     ns_webauthn_pending *p = data;
@@ -147,35 +169,34 @@ ns_window_webauthn_request(JSContext *ctx, JSValueConst this_val,
         promise = ns_webauthn_rejected(ctx, "NotAllowedError",
             "The document's origin is opaque.");
     } else {
-        const char *text = JS_ToCString(ctx, argv[1]);
-        JSValue options = text
-            ? JS_ParseJSON(ctx, text, strlen(text), "<webauthn>")
+        size_t text_len = 0;
+        const char *text = JS_ToCStringLen(ctx, &text_len, argv[1]);
+        JSValue options = (text && strlen(text) == text_len)
+            ? JS_ParseJSON(ctx, text, text_len, "<webauthn>")
             : JS_EXCEPTION;
-        JS_FreeCString(ctx, text);
-        if (JS_IsException(options) || !JS_IsObject(options)) {
+        gboolean valid = !JS_IsException(options) && JS_IsObject(options) &&
+                         !JS_IsArray(options);
+        if (!valid) {
             JS_FreeValue(ctx, JS_GetException(ctx));
             JS_FreeValue(ctx, options);
+            JS_FreeCString(ctx, text);
             g_free(kind);
             return JS_ThrowTypeError(ctx, "invalid WebAuthn options");
         }
-        JSValue envelope = JS_NewObject(ctx);
-        JS_SetPropertyStr(ctx, envelope, "id", JS_NewUint32(ctx, id));
-        JS_SetPropertyStr(ctx, envelope, "type", JS_NewString(ctx, kind));
-        JS_SetPropertyStr(ctx, envelope, "origin", JS_NewString(ctx, origin));
-        JS_SetPropertyStr(ctx, envelope, "options", options);
-        JSValue json = JS_JSONStringify(ctx, envelope, JS_UNDEFINED, JS_UNDEFINED);
-        JS_FreeValue(ctx, envelope);
-        const char *line = JS_IsString(json) ? JS_ToCString(ctx, json) : NULL;
-        JS_FreeValue(ctx, json);
-        if (!line) {
-            JS_FreeValue(ctx, JS_GetException(ctx));
-            g_free(kind);
-            return JS_ThrowTypeError(ctx, "invalid WebAuthn options");
-        }
+        JS_FreeValue(ctx, options);
+        GString *line = g_string_sized_new(text_len + 128);
+        g_string_append_printf(line, "{\"id\":%u,\"type\":", id);
+        ns_webauthn_append_json_string(line, kind);
+        g_string_append(line, ",\"origin\":");
+        ns_webauthn_append_json_string(line, origin);
+        g_string_append(line, ",\"options\":");
+        g_string_append_len(line, text, (gssize)text_len);
+        g_string_append_c(line, '}');
+        JS_FreeCString(ctx, text);
         JSValue resolving[2];
         promise = JS_NewPromiseCapability(ctx, resolving);
         if (JS_IsException(promise)) {
-            JS_FreeCString(ctx, line);
+            g_string_free(line, TRUE);
             g_free(kind);
             return promise;
         }
@@ -185,8 +206,8 @@ ns_window_webauthn_request(JSContext *ctx, JSValueConst this_val,
         p->resolve = resolving[0];
         p->reject = resolving[1];
         g_hash_table_insert(ns_webauthn_table(js), GUINT_TO_POINTER(id), p);
-        ns_webauthn_outbox_append(line);
-        JS_FreeCString(ctx, line);
+        ns_webauthn_outbox_append(line->str);
+        g_string_free(line, TRUE);
     }
     g_free(kind);
     return ns_webauthn_ticket(ctx, id, promise);
