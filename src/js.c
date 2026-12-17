@@ -13481,26 +13481,6 @@ ns_returns_null(JSContext *ctx, JSValueConst this_val,
 }
 
 static JSValue
-ns_navigator_get_battery(JSContext *ctx, JSValueConst this_val,
-                         int argc, JSValueConst *argv)
-{
-    (void)this_val; (void)argc; (void)argv;
-    JSValue battery = JS_NewObject(ctx);
-    JS_SetPropertyStr(ctx, battery, "charging", JS_TRUE);
-    JS_SetPropertyStr(ctx, battery, "chargingTime", JS_NewFloat64(ctx, 0));
-    JS_SetPropertyStr(ctx, battery, "dischargingTime",
-                      JS_NewFloat64(ctx, INFINITY));
-    JS_SetPropertyStr(ctx, battery, "level", JS_NewFloat64(ctx, 1.0));
-    JS_SetPropertyStr(ctx, battery, "onchargingchange", JS_NULL);
-    JS_SetPropertyStr(ctx, battery, "onchargingtimechange", JS_NULL);
-    JS_SetPropertyStr(ctx, battery, "ondischargingtimechange", JS_NULL);
-    JS_SetPropertyStr(ctx, battery, "onlevelchange", JS_NULL);
-    JS_SetPropertyStr(ctx, battery, "_listeners", JS_NewArray(ctx));
-    ns_bind_event_target_listeners(ctx, battery);
-    return ns_promise_resolve_take(ctx, battery);
-}
-
-static JSValue
 ns_throw_dom_exception(JSContext *ctx, const char *name, int code,
                        const char *message)
 {
@@ -68213,7 +68193,6 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
     JS_SetPropertyStr(ctx, navigator, "mimeTypes", mime_types);
 
     ns_bind_fn(ctx, navigator, "javaEnabled",       ns_returns_false, 0);
-    ns_bind_fn(ctx, navigator, "getBattery",  ns_navigator_get_battery, 0);
     ns_bind_fn(ctx, navigator, "getGamepads", ns_event_empty_array, 0);
     ns_bind_fn(ctx, navigator, "requestMIDIAccess",            ns_returns_rejected, 1);
     ns_bind_fn(ctx, navigator, "requestMediaKeySystemAccess",  ns_eme_request_access, 2);
