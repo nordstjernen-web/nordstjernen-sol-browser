@@ -114,6 +114,13 @@ static void ns_paint_font_metrics(const char *family, double size_px,
                                   int weight, gboolean italic,
                                   ns_css_font_metrics *out);
 
+#if defined(NS_HAVE_FONTCONFIG) && !defined(__APPLE__) && \
+    !defined(G_OS_WIN32) && !defined(__ANDROID__)
+#define NS_PAINT_FONTCONFIG_ANTIALIAS TRUE
+#else
+#define NS_PAINT_FONTCONFIG_ANTIALIAS FALSE
+#endif
+
 static gboolean g_paint_system_text_antialias;
 
 void
@@ -125,12 +132,7 @@ ns_paint_set_system_text_antialias(gboolean follow)
 static gboolean
 paint_text_follows_system_antialias(void)
 {
-#if defined(NS_HAVE_FONTCONFIG) && !defined(__APPLE__) && \
-    !defined(G_OS_WIN32) && !defined(__ANDROID__)
-    return g_paint_system_text_antialias;
-#else
-    return FALSE;
-#endif
+    return NS_PAINT_FONTCONFIG_ANTIALIAS && g_paint_system_text_antialias;
 }
 
 NsPangoContext *
