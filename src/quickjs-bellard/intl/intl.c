@@ -796,7 +796,9 @@ char *canonicalize_locale(JSContext *ctx, const char *locale)
     } else if (!strcasecmp(subtags[0], "sh")) {
         int found_script = 0, si;
         for (si = 1; si < n; si++) {
-            if (strlen(subtags[si]) == 4 && is_alpha(subtags[si], 4)) {
+            size_t slen = strlen(subtags[si]);
+            if (slen == 1) break;
+            if (slen == 4 && is_alpha(subtags[si], 4)) {
                 found_script = 1;
                 break;
             }
@@ -812,6 +814,7 @@ char *canonicalize_locale(JSContext *ctx, const char *locale)
         int found_region = 0, insert_pos = 1, ri;
         for (ri = 1; ri < n; ri++) {
             int rlen = (int)strlen(subtags[ri]);
+            if (rlen == 1) break;
             if (rlen == 4 && is_alpha(subtags[ri], 4)) {
                 insert_pos = ri + 1;
             } else if ((rlen == 2 && is_alpha(subtags[ri], 2)) ||
