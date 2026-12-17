@@ -15305,6 +15305,10 @@ layout_flex_row_wrap(ns_box *box, double cw,
         if ((eh < 0 || flexed_item) && box->definite_height > 0 &&
             lines->len > 0)
             eh = box->definite_height;
+        if (eh < 0 && lines->len > 0) {
+            double floor_h = flex_wrap_clamp_height(box, measured, cw);
+            if (floor_h > measured) eh = floor_h;
+        }
         if (eh >= 0) {
             cross_definite = TRUE;
             container_cross = eh;
