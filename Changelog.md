@@ -3,6 +3,17 @@ Changelog:
 
 1.0.58-dev:
 ======
+* SVG elements now expose their attributes the way the SVG DOM
+  defines. `x`, `cx`, `r`, `width`, `refX` and the other lengths,
+  numbers, integers, enumerations, angles, booleans and strings such
+  as `clipPathUnits`, `orientAngle`, `stdDeviationX` and `className`
+  return `SVGAnimated*` objects whose `baseVal` reads and writes the
+  attribute and whose `animVal` follows SMIL animation. `SVGLength`
+  converts between units, `SVGAngle`, `SVGNumber` and `SVGUnitTypes`
+  exist, `createSVGLength()`, `createSVGAngle()` and `createSVGNumber()`
+  work, and the `SVGFE*` filter element interfaces are available.
+  Charting and animation libraries that read `el.x.baseVal.value` no
+  longer get `undefined`.
 * `getComputedStyle()` reports `transform-origin` and
   `perspective-origin` in pixels against the border box, as Chrome does,
   instead of an internal `translate(…)` form. An element that is not

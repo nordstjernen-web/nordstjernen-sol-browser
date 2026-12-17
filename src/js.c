@@ -25,6 +25,7 @@ JSClassID ns_new_class_id(JSClassID *pclass_id)
 #include "polyfills.h"
 #include "streaming.h"
 #include "typedom.h"
+#include "svgdom.h"
 #include "remote_page.h"
 #include "webdriver_page.h"
 #include "libnordstjernen.h"
@@ -584,6 +585,7 @@ typedef struct {
 static ns_engine_bundle ns_polyfills_bundle = NS_ENGINE_BUNDLE(polyfills);
 static ns_engine_bundle ns_streaming_bundle = NS_ENGINE_BUNDLE(streaming);
 static ns_engine_bundle ns_typedom_bundle = NS_ENGINE_BUNDLE(typedom);
+static ns_engine_bundle ns_svgdom_bundle = NS_ENGINE_BUNDLE(svgdom);
 #ifdef NS_HAVE_WEBRTC
 static ns_engine_bundle ns_webrtc_bundle = NS_ENGINE_BUNDLE(rtcjs);
 #endif
@@ -7557,47 +7559,18 @@ ns_element_bool_attr_setter(JSContext *ctx, JSValueConst this_val,
 }
 
 static JSValue
-ns_make_svg_length(JSContext *ctx, const char *str)
+ns_window_svg_anim_val(JSContext *ctx, JSValueConst this_val,
+                       int argc, JSValueConst *argv)
 {
-    double val = 0;
-    int unit = 1;
-    if (str && *str) {
-        char *end = NULL;
-        val = g_ascii_strtod(str, &end);
-        if (end && *end) {
-            while (*end == ' ') end++;
-            if      (strcmp(end, "%") == 0)                 unit = 2;
-            else if (g_ascii_strcasecmp(end, "em") == 0)    unit = 3;
-            else if (g_ascii_strcasecmp(end, "ex") == 0)    unit = 4;
-            else if (g_ascii_strcasecmp(end, "px") == 0)    unit = 5;
-            else if (g_ascii_strcasecmp(end, "cm") == 0)    unit = 6;
-            else if (g_ascii_strcasecmp(end, "mm") == 0)    unit = 7;
-            else if (g_ascii_strcasecmp(end, "in") == 0)    unit = 8;
-            else if (g_ascii_strcasecmp(end, "pt") == 0)    unit = 9;
-            else if (g_ascii_strcasecmp(end, "pc") == 0)    unit = 10;
-        }
-    }
-    JSValue o = JS_NewObject(ctx);
-    JS_SetPropertyStr(ctx, o, "unitType", JS_NewInt32(ctx, unit));
-    JS_SetPropertyStr(ctx, o, "value", JS_NewFloat64(ctx, val));
-    JS_SetPropertyStr(ctx, o, "valueInSpecifiedUnits", JS_NewFloat64(ctx, val));
-    JS_SetPropertyStr(ctx, o, "valueAsString",
-                      JS_NewString(ctx, str && *str ? str : "0"));
-    return o;
-}
-
-static JSValue
-ns_make_svg_animated_length(JSContext *ctx, const ns_node *n, const char *attr)
-{
-    const char *base_attr = ns_element_get_attr(n, attr);
-    g_autofree char *base = g_strdup(base_attr ? base_attr : "0");
+    (void)this_val;
+    const ns_node *n = argc >= 2 ? ns_unwrap_element(argv[0]) : NULL;
+    const char *attr = n ? JS_ToCString(ctx, argv[1]) : NULL;
+    if (!attr) return JS_UNDEFINED;
     ns_smil_refresh(n);
-    g_autofree char *anim = g_strdup(ns_smil_attr(n, attr));
-    JSValue o = JS_NewObject(ctx);
-    JS_SetPropertyStr(ctx, o, "baseVal", ns_make_svg_length(ctx, base));
-    JS_SetPropertyStr(ctx, o, "animVal",
-                      ns_make_svg_length(ctx, anim && *anim ? anim : base));
-    return o;
+    const char *anim = ns_smil_attr(n, attr);
+    JSValue r = anim && *anim ? JS_NewString(ctx, anim) : JS_UNDEFINED;
+    JS_FreeCString(ctx, attr);
+    return r;
 }
 
 static const struct ns_box *ns_box_for_this(JSContext *ctx,
@@ -7650,8 +7623,7 @@ ns_element_dimension_getter(JSContext *ctx, JSValueConst this_val, int magic)
 {
     const ns_node *n = ns_unwrap_element(this_val);
     if (n && (n->flags & NS_NODE_SVG_NS))
-        return ns_make_svg_animated_length(ctx, n, magic == 8 ? "width"
-                                                              : "height");
+        return JS_UNDEFINED;
     if (n && ns_dimension_is_string(n->name)) {
         gsize vlen = 0;
         const char *v = ns_element_get_attr_len(n, magic == 8 ? "width"
@@ -66031,30 +66003,6 @@ ns_hide_shared_array_buffer(JSContext *ctx, JSValueConst global)
 static void
 ns_install_window_compat(JSContext *ctx, JSValueConst global)
 {
-    {
-        static const struct { const char *n; int v; } svglen_consts[] = {
-            { "SVG_LENGTHTYPE_UNKNOWN",    0 }, { "SVG_LENGTHTYPE_NUMBER",     1 },
-            { "SVG_LENGTHTYPE_PERCENTAGE", 2 }, { "SVG_LENGTHTYPE_EMS",        3 },
-            { "SVG_LENGTHTYPE_EXS",        4 }, { "SVG_LENGTHTYPE_PX",         5 },
-            { "SVG_LENGTHTYPE_CM",         6 }, { "SVG_LENGTHTYPE_MM",         7 },
-            { "SVG_LENGTHTYPE_IN",         8 }, { "SVG_LENGTHTYPE_PT",         9 },
-            { "SVG_LENGTHTYPE_PC",        10 },
-        };
-        JSValue svglen = JS_GetPropertyStr(ctx, global, "SVGLength");
-        if (JS_IsObject(svglen)) {
-            JSValue proto = JS_GetPropertyStr(ctx, svglen, "prototype");
-            for (gsize i = 0; i < G_N_ELEMENTS(svglen_consts); i++) {
-                JS_SetPropertyStr(ctx, svglen, svglen_consts[i].n,
-                                  JS_NewInt32(ctx, svglen_consts[i].v));
-                if (JS_IsObject(proto))
-                    JS_SetPropertyStr(ctx, proto, svglen_consts[i].n,
-                                      JS_NewInt32(ctx, svglen_consts[i].v));
-            }
-            JS_FreeValue(ctx, proto);
-        }
-        JS_FreeValue(ctx, svglen);
-    }
-
     ns_install_event_handler_props(ctx, global);
 
     static const char *const bars[] = {
@@ -67419,6 +67367,32 @@ static const struct { const char *iface, *parent, *tags; } ns_svg_ifaces[] = {
     { "SVGAnimateTransformElement", "SVGAnimationElement",      "animateTransform" },
     { "SVGAnimateMotionElement",   "SVGAnimationElement",       "animateMotion" },
     { "SVGMPathElement",           "SVGElement",                "mpath" },
+    { "SVGComponentTransferFunctionElement","SVGElement",                NULL },
+    { "SVGFEBlendElement",         "SVGElement",                "feBlend" },
+    { "SVGFEColorMatrixElement",   "SVGElement",                "feColorMatrix" },
+    { "SVGFEComponentTransferElement","SVGElement",                "feComponentTransfer" },
+    { "SVGFECompositeElement",     "SVGElement",                "feComposite" },
+    { "SVGFEConvolveMatrixElement","SVGElement",                "feConvolveMatrix" },
+    { "SVGFEDiffuseLightingElement","SVGElement",                "feDiffuseLighting" },
+    { "SVGFEDisplacementMapElement","SVGElement",                "feDisplacementMap" },
+    { "SVGFEDistantLightElement",  "SVGElement",                "feDistantLight" },
+    { "SVGFEDropShadowElement",    "SVGElement",                "feDropShadow" },
+    { "SVGFEFloodElement",         "SVGElement",                "feFlood" },
+    { "SVGFEGaussianBlurElement",  "SVGElement",                "feGaussianBlur" },
+    { "SVGFEImageElement",         "SVGElement",                "feImage" },
+    { "SVGFEMergeElement",         "SVGElement",                "feMerge" },
+    { "SVGFEMergeNodeElement",     "SVGElement",                "feMergeNode" },
+    { "SVGFEMorphologyElement",    "SVGElement",                "feMorphology" },
+    { "SVGFEOffsetElement",        "SVGElement",                "feOffset" },
+    { "SVGFEPointLightElement",    "SVGElement",                "fePointLight" },
+    { "SVGFESpecularLightingElement","SVGElement",                "feSpecularLighting" },
+    { "SVGFESpotLightElement",     "SVGElement",                "feSpotLight" },
+    { "SVGFETileElement",          "SVGElement",                "feTile" },
+    { "SVGFETurbulenceElement",    "SVGElement",                "feTurbulence" },
+    { "SVGFEFuncRElement",         "SVGComponentTransferFunctionElement","feFuncR" },
+    { "SVGFEFuncGElement",         "SVGComponentTransferFunctionElement","feFuncG" },
+    { "SVGFEFuncBElement",         "SVGComponentTransferFunctionElement","feFuncB" },
+    { "SVGFEFuncAElement",         "SVGComponentTransferFunctionElement","feFuncA" },
 };
 
 static void
@@ -68338,6 +68312,7 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
     ns_bind_fn(ctx, global, "__ndAdoptStyleElement", ns_window_nd_adopt_style_element, 1);
     ns_bind_fn(ctx, global, "getComputedStyle",      ns_window_getComputedStyle,       1);
     ns_bind_fn(ctx, global, "__ndComputedValue",     ns_window_computed_value,         2);
+    ns_bind_fn(ctx, global, "__ndSvgAnimVal",        ns_window_svg_anim_val,           2);
     JS_DefinePropertyValueStr(ctx, global, "__ns_css_supported",
         JS_NewCFunction(ctx, ns_css_supported_property, "__ns_css_supported", 1),
         0);
@@ -73087,6 +73062,7 @@ ns_js_setup_realm_scripts(ns_js *js, JSContext *ctx)
     ns_js_eval_engine_bundle(js, &ns_polyfills_bundle, "<polyfills>");
     ns_js_eval_engine_bundle(js, &ns_streaming_bundle, "<streaming>");
     ns_js_eval_engine_bundle(js, &ns_typedom_bundle, "<typed-om>");
+    ns_js_eval_engine_bundle(js, &ns_svgdom_bundle, "<svg-dom>");
 #ifdef NS_HAVE_WEBRTC
     ns_js_eval_engine_bundle(js, &ns_webrtc_bundle, "<webrtc>");
 #endif
