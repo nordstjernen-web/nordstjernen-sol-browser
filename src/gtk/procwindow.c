@@ -2371,12 +2371,10 @@ pw_popup_origin_of_url(const char *origin, const char *url)
 static gboolean
 pw_popup_sender_may_claim(const PwPopupLink *l, int sender, const char *origin)
 {
+    (void)l;
     if (pw_popup_origin_opaque(origin)) return TRUE;
     NsProcView *view = pw_view_for_tab(sender);
-    if (view && pw_popup_origin_of_url(origin, ns_proc_view_url(view)))
-        return TRUE;
-    return sender == l->opener_tab && l->opener_origin &&
-           strcmp(origin, l->opener_origin) == 0;
+    return view && pw_popup_origin_of_url(origin, ns_proc_view_url(view));
 }
 
 static gboolean
@@ -2484,13 +2482,17 @@ pw_popup_open(ProcWindow *pw, NsProcView *v, const RjValue *op)
         return;
     }
     gboolean linked = token && *token && !pw_popup_link_find(token);
+    const char *claimed = rj_get_str(op, "origin");
+    const char *opener_origin = pw_popup_origin_opaque(claimed)
+        ? "null"
+        : (page_origin && *page_origin ? page_origin : "null");
     NsProcView *popup = proc_window_add_tab_opener(
         pw, url, TRUE, ns_proc_view_is_private(v), linked ? token : NULL,
-        linked ? rj_get_str(op, "origin") : NULL);
+        linked ? opener_origin : NULL);
     if (!popup || !linked) return;
     PwPopupLink *l = g_new0(PwPopupLink, 1);
     l->token = g_strdup(token);
-    l->opener_origin = g_strdup(rj_get_str(op, "origin"));
+    l->opener_origin = g_strdup(opener_origin);
     l->opener_tab = page_tab_id(ns_proc_view_widget(v));
     l->popup_tab = page_tab_id(ns_proc_view_widget(popup));
     if (!g_popup_links)
