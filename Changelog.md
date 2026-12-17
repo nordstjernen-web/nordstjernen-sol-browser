@@ -151,6 +151,10 @@ Changelog:
   first preferred language of the system settings on macOS (so an app
   started from the Dock no longer always sends `en-US`; `LC_ALL`, when
   set, takes precedence as on Linux), and the user locale on Windows.
+* A shadow tree with two slots of the same name now renders the assigned
+  elements only in the first one, and the others show their fallback
+  content, as the DOM standard assigns them. The elements were drawn in
+  every such slot: Microsoft's home page showed each tab twice.
 * Security: a tab always gets a fresh renderer when it enters or leaves
   `about:settings` and `about:config`, also while a download is running
   or when the old renderer does not hand over its state. Before, such a
