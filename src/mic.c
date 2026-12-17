@@ -31,7 +31,9 @@ typedef struct {
 } ns_sdl_api;
 
 static ns_sdl_api g_sdl;
+static GModule *g_sdl_module;
 static int g_sdl_loaded;
+static GMutex g_sdl_lock;
 
 static GModule *
 ns_mic_open_sdl(void)
@@ -61,10 +63,18 @@ ns_mic_open_sdl(void)
 static gboolean
 ns_mic_load_sdl(void)
 {
-    if (g_sdl_loaded) return g_sdl_loaded > 0;
+    g_mutex_lock(&g_sdl_lock);
+    if (g_sdl_loaded) {
+        gboolean ok = g_sdl_loaded > 0;
+        g_mutex_unlock(&g_sdl_lock);
+        return ok;
+    }
     g_sdl_loaded = -1;
     GModule *m = ns_mic_open_sdl();
-    if (!m) return FALSE;
+    if (!m) {
+        g_mutex_unlock(&g_sdl_lock);
+        return FALSE;
+    }
     const struct { const char *name; gpointer *slot; } syms[] = {
         { "SDL_SetMainReady", (gpointer *)&g_sdl.set_main_ready },
         { "SDL_WasInit", (gpointer *)&g_sdl.was_init },
@@ -80,23 +90,27 @@ ns_mic_load_sdl(void)
         if (!g_module_symbol(m, syms[i].name, syms[i].slot) || !*syms[i].slot) {
             g_module_close(m);
             memset(&g_sdl, 0, sizeof g_sdl);
+            g_mutex_unlock(&g_sdl_lock);
             return FALSE;
         }
     }
     g_module_make_resident(m);
+    g_sdl_module = m;
     g_sdl.set_main_ready();
     g_sdl_loaded = 1;
+    g_mutex_unlock(&g_sdl_lock);
     return TRUE;
 }
 
 gpointer
 ns_mic_sdl_symbol(const char *name)
 {
-    static GModule *module;
     gpointer symbol = NULL;
     if (!ns_mic_load_sdl()) return NULL;
-    if (!module) module = ns_mic_open_sdl();
-    if (!module || !g_module_symbol(module, name, &symbol)) return NULL;
+    g_mutex_lock(&g_sdl_lock);
+    if (!g_sdl_module || !g_module_symbol(g_sdl_module, name, &symbol))
+        symbol = NULL;
+    g_mutex_unlock(&g_sdl_lock);
     return symbol;
 }
 
@@ -135,14 +149,16 @@ ns_mic_cb(void *user, SDL_AudioStream *stream, int additional_amount,
     (void)additional_amount;
     (void)total_amount;
     float buf[1024];
-    guint head = g_mic_head;
     int got;
     while ((got = g_sdl.get_audio_stream_data(stream, buf, (int)sizeof buf)) > 0) {
         int samples = got / (int)sizeof(float);
+        g_mutex_lock(&g_mic_lock);
+        guint head = g_mic_head;
         for (int i = 0; i < samples; i++)
             g_mic_ring[(head++) % NS_MIC_RING] = buf[i];
+        g_mic_head = head;
+        g_mutex_unlock(&g_mic_lock);
     }
-    g_mic_head = head;
 }
 
 void
@@ -154,50 +170,67 @@ ns_mic_preload(void)
 gboolean
 ns_mic_acquire(void)
 {
-    if (g_mic_dev) { g_mic_refs++; return TRUE; }
-    if (!ns_mic_load_sdl()) return FALSE;
-    if (!(g_sdl.was_init(SDL_INIT_AUDIO) & SDL_INIT_AUDIO) &&
-        !g_sdl.init_sub_system(SDL_INIT_AUDIO))
-        return FALSE;
+    g_mutex_lock(&g_mic_lock);
+    if (g_mic_dev) {
+        g_mic_refs++;
+        g_mutex_unlock(&g_mic_lock);
+        return TRUE;
+    }
+    g_mutex_unlock(&g_mic_lock);
+    if (!ns_mic_audio_ready()) return FALSE;
     SDL_AudioSpec spec = { SDL_AUDIO_F32, 1, NS_MIC_RATE };
-    g_mic_head = 0;
-    memset(g_mic_ring, 0, sizeof g_mic_ring);
     SDL_AudioStream *dev = g_sdl.open_audio_device_stream(
         SDL_AUDIO_DEVICE_DEFAULT_RECORDING, &spec, ns_mic_cb, NULL);
     if (!dev)
         return FALSE;
     g_mutex_lock(&g_mic_lock);
+    if (g_mic_dev) {
+        g_mic_refs++;
+        g_mutex_unlock(&g_mic_lock);
+        g_sdl.destroy_audio_stream(dev);
+        return TRUE;
+    }
+    g_mic_head = 0;
+    memset(g_mic_ring, 0, sizeof g_mic_ring);
     g_mic_dev = dev;
+    g_mic_refs++;
     g_mutex_unlock(&g_mic_lock);
     g_sdl.resume_audio_stream_device(dev);
-    g_mic_refs++;
     return TRUE;
 }
 
 void
 ns_mic_release(void)
 {
+    SDL_AudioStream *dev = NULL;
+    g_mutex_lock(&g_mic_lock);
     if (g_mic_refs > 0 && --g_mic_refs == 0 && g_mic_dev) {
-        SDL_AudioStream *dev = g_mic_dev;
-        g_mutex_lock(&g_mic_lock);
+        dev = g_mic_dev;
         g_mic_dev = NULL;
-        g_mutex_unlock(&g_mic_lock);
-        g_sdl.destroy_audio_stream(dev);
     }
+    g_mutex_unlock(&g_mic_lock);
+    if (dev)
+        g_sdl.destroy_audio_stream(dev);
 }
 
 gboolean
 ns_mic_audio_ready(void)
 {
     if (!ns_mic_load_sdl()) return FALSE;
-    return (g_sdl.was_init(SDL_INIT_AUDIO) & SDL_INIT_AUDIO) ||
-           g_sdl.init_sub_system(SDL_INIT_AUDIO);
+    g_mutex_lock(&g_sdl_lock);
+    gboolean ok = (g_sdl.was_init(SDL_INIT_AUDIO) & SDL_INIT_AUDIO) ||
+                  g_sdl.init_sub_system(SDL_INIT_AUDIO);
+    g_mutex_unlock(&g_sdl_lock);
+    return ok;
 }
 
 guint
 ns_mic_cursor(void)
 {
-    return g_mic_head;
+    g_mutex_lock(&g_mic_lock);
+    guint head = g_mic_head;
+    g_mutex_unlock(&g_mic_lock);
+    return head;
 }
 
 gboolean
@@ -205,19 +238,24 @@ ns_mic_read(guint *cursor, float *out, int n)
 {
     if (!cursor || !out || n <= 0 || n > NS_MIC_RING / 2) return FALSE;
     g_mutex_lock(&g_mic_lock);
-    gboolean open = g_mic_dev != NULL;
+    if (!g_mic_dev) {
+        g_mutex_unlock(&g_mic_lock);
+        return FALSE;
+    }
     guint head = g_mic_head;
-    g_mutex_unlock(&g_mic_lock);
-    if (!open) return FALSE;
     guint available = head - *cursor;
     if (available > NS_MIC_RING / 2) {
         *cursor = head - (guint)n;
         available = (guint)n;
     }
-    if (available < (guint)n) return FALSE;
+    if (available < (guint)n) {
+        g_mutex_unlock(&g_mic_lock);
+        return FALSE;
+    }
     for (int i = 0; i < n; i++)
         out[i] = g_mic_ring[(*cursor + (guint)i) % NS_MIC_RING];
     *cursor += (guint)n;
+    g_mutex_unlock(&g_mic_lock);
     return TRUE;
 }
 
