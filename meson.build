@@ -648,6 +648,11 @@ if have_usdt
   add_project_arguments('-DNS_HAVE_USDT=1', language: 'c')
 endif
 
+have_tracelogging = host_machine.system() == 'windows'
+if have_tracelogging
+  add_project_arguments('-DNS_HAVE_TRACELOGGING=1', language: 'c')
+endif
+
 libwuffs = dependency('wuffs', fallback: ['wuffs', 'wuffs_dep'])
 libplmpeg = dependency('plmpeg', fallback: ['plmpeg', 'plmpeg_dep'])
 zlib = dependency('zlib')
@@ -745,6 +750,7 @@ summary({
   'AVIF images (libavif)': have_avif,
   'JPEG XL images (libjxl)': have_jxl,
   'USDT trace probes (sys/sdt.h)': have_usdt,
+  'TraceLogging trace events (ETW)': have_tracelogging,
   'PDF viewer (PDF.js)': have_pdfjs,
   'Spell-checking (Enchant)': have_enchant,
 }, section: 'Features', bool_yn: true)

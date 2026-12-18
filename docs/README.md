@@ -68,6 +68,7 @@ reporting in [SECURITY.md](../SECURITY.md), the threat model and defences in
 - [wpt-full-report-2026-12-05.md](wpt-full-report-2026-12-05.md) — the last whole-suite run with the in-tree driver (`scripts/wpt-full.py`, testharness tests only): regressions confirmed by a rerun, the 18 files that hang the browser and the largest gaps.
 - [Profiling.md](Profiling.md) — agent-run performance investigations on any platform: CPU samples and trace spans, how to add a span, and how to write a platform page.
 - [Profiling-Linux.md](Profiling-Linux.md) — the Linux commands for it, with perf and the engine's USDT probes.
+- [Profiling-Windows.md](Profiling-Windows.md) — the Windows commands for it, with logman and the engine's TraceLogging events, and WPR for CPU samples.
 - [Benchmarking.md](Benchmarking.md) — Speedometer 3.1 / 4.0-alpha benchmarking and the engine performance work it drove.
 - [sitebench.md](sitebench.md) — the site benchmark: the most visited sites in Chrome and Nordstjernen, visual parity and load performance side by side.
 

@@ -15,6 +15,8 @@
 
 #if defined(NS_HAVE_USDT)
 #include "ns_trace_usdt.h"
+#elif defined(NS_HAVE_TRACELOGGING)
+#include "ns_trace_tracelogging.h"
 #else
 #define NS_TRACE_DECLARED_(category, probe) ns_trace_##category##_##probe##_declared
 #define NS_TRACE_SPAN_(category, span) \

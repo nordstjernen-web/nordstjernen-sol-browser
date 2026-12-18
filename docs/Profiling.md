@@ -9,6 +9,7 @@ platform's page:
 | Platform | Page | Tools |
 | --- | --- | --- |
 | Linux | [Profiling-Linux.md](Profiling-Linux.md) | perf, USDT probes |
+| Windows | [Profiling-Windows.md](Profiling-Windows.md) | logman, TraceLogging events; WPR for samples |
 
 ## What a profile holds
 
@@ -50,8 +51,8 @@ tools and lets the agent record without them. After that the agent
 builds, records, reads the recordings and finds the cause without needing
 anyone; the agent never holds administrator rights. Every agent step runs
 from a shell, needs no display, and produces text. Where a platform keeps
-part of the recording behind administrator rights, its page says what the
-person runs for it.
+part of the recording behind administrator rights, as Windows does with
+CPU samples, its page says what the person runs for it.
 
 If a recording fails for lack of permission, the person's step is missing
 or was undone: the agent asks the person to run it rather than working
@@ -192,15 +193,15 @@ macros `src/ns_trace.h` uses; `src/ns_trace.h` picks the one for the
 platform, and the call sites are left alone. Without a backend the spans
 compile to nothing.
 
-| | Linux |
-| --- | --- |
-| Header | `src/ns_trace_usdt.h` |
-| Events | a USDT probe per span edge and mark |
-| Category | the probe provider, `ns_<category>` |
-| Span edges | `<span>__start`, `<span>__done` |
-| Fields | probe arguments, names in `ns_trace_args` |
-| Listening check | the probe's semaphore |
-| Capture | `perf record` |
+| | Linux | Windows |
+| --- | --- | --- |
+| Header | `src/ns_trace_usdt.h` | `src/ns_trace_tracelogging.h` |
+| Events | a USDT probe per span edge and mark | TraceLogging events from the `Nordstjernen` provider |
+| Category | the probe provider, `ns_<category>` | an ETW keyword |
+| Span edges | `<span>__start`, `<span>__done` | start and stop opcodes |
+| Fields | probe arguments, names in `ns_trace_args` | named 64-bit integers in the event |
+| Listening check | the probe's semaphore | the keyword mask the enable callback keeps |
+| Capture | `perf record` | `logman` for spans, WPR for samples |
 
 A backend should collect from every process of the system, sandboxed
 renderers included, so nothing is passed to child processes, and pair a

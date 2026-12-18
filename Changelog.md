@@ -372,6 +372,16 @@ Changelog:
   gives perf its capabilities once, as root, and the agent then records
   and analyses trace spans on its own, adding CPU samples once the
   question is why a phase is slow.
+* Profiling on Windows: the trace spans become TraceLogging events on ETW
+  from a provider named `Nordstjernen`, one keyword per category, so WPR,
+  WPA and `tracerpt` decode them by name. mingw-w64 has no TraceLogging
+  header, so `src/ns_trace_tracelogging.h` builds the event metadata at
+  compile time and writes the events through `EventWriteTransfer`.
+  `docs/Profiling-Windows.md` has the commands: once the person has added
+  the user to Performance Log Users, the agent records the spans with
+  `logman` and reads them through `tracerpt`, without administrator
+  rights. CPU samples need WPR as administrator and a build with PDB
+  symbols, so they stay with the person and WPA for now.
 * WebRTC: remote video shows up in Google Meet calls. `getStats()` now
   names the `ssrc`, `mid` and `trackIdentifier` of every RTP stream (Meet
   treated a stream without an `ssrc` as never received), a remote slot
