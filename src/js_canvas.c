@@ -187,7 +187,6 @@ ns_canvas_state_free(gpointer data)
     if (st->stroke_pattern) cairo_pattern_destroy(st->stroke_pattern);
     if (st->cr)   cairo_destroy(st->cr);
     if (st->surf) cairo_surface_destroy(st->surf);
-    if (JS_IsObject(st->ctx2d)) JS_FreeValueRT(st->rt, st->ctx2d);
     if (st->owned_node) ns_node_free(st->owned_node);
     if (st->link && !st->link_source) ns_offscreen_link_close(st->link);
     ns_offscreen_link_unref(st->link);
@@ -926,6 +925,28 @@ ns_canvas_state_for(ns_js *js, const ns_node *el)
         g_hash_table_insert(js->canvas_states, (gpointer)el, st);
     }
     return st;
+}
+
+void
+ns_canvas_state_context_gone(ns_js *js, const ns_node *el, JSValueConst context)
+{
+    ns_canvas_state *st = js && js->canvas_states && el
+        ? g_hash_table_lookup(js->canvas_states, el) : NULL;
+    if (st && JS_IsObject(st->ctx2d) &&
+        JS_VALUE_GET_PTR(st->ctx2d) == JS_VALUE_GET_PTR(context))
+        st->ctx2d = JS_UNDEFINED;
+}
+
+void
+ns_canvas_state_drop_owned(ns_js *js, const ns_node *el)
+{
+    if (!js || !el) return;
+    if (js->linked_canvases)
+        g_ptr_array_remove(js->linked_canvases, (gpointer)el);
+    ns_canvas_state *st = js->canvas_states
+        ? g_hash_table_lookup(js->canvas_states, el) : NULL;
+    if (st && st->owned_node == el)
+        g_hash_table_remove(js->canvas_states, el);
 }
 
 void
@@ -3961,12 +3982,20 @@ ns_canvas_2d_attrs(JSContext *ctx, JSValueConst options, gboolean *opaque)
     return attrs;
 }
 
+static void
+ns_canvas_keep_context(JSContext *ctx, JSValueConst canvas_obj, JSValueConst context)
+{
+    if (!JS_IsObject(canvas_obj) || !JS_IsObject(context)) return;
+    JS_DefinePropertyValueStr(ctx, canvas_obj, "__nd_context",
+                              JS_DupValue(ctx, context), JS_PROP_CONFIGURABLE);
+}
+
 static JSValue
 ns_canvas_get_2d(JSContext *ctx, ns_js *js, ns_canvas_state *st, const ns_node *el,
                  JSValueConst canvas_obj, gboolean offscreen, JSValueConst options)
 {
     if (JS_IsObject(st->ctx2d)) return JS_DupValue(ctx, st->ctx2d);
-    if (st->context_kind) return JS_NULL;
+    if (st->context_kind && st->context_kind != 1) return JS_NULL;
     gboolean opaque = FALSE;
     JSValue attrs = ns_canvas_2d_attrs(ctx, options, &opaque);
     if (opaque && st->surf) {
@@ -3978,19 +4007,11 @@ ns_canvas_get_2d(JSContext *ctx, ns_js *js, ns_canvas_state *st, const ns_node *
     }
     JSValue obj = ns_ctx2d_new(ctx, el, canvas_obj, offscreen, attrs);
     if (JS_IsException(obj)) return obj;
-    st->ctx2d = JS_DupValue(ctx, obj);
+    st->ctx2d = obj;
+    ns_canvas_keep_context(ctx, canvas_obj, obj);
     st->jsctx = js->main_realm_ctx ? js->main_realm_ctx : js->ctx;
-    st->rt = JS_GetRuntime(ctx);
     st->context_kind = 1;
     return obj;
-}
-
-static void
-ns_canvas_keep_context(JSContext *ctx, JSValueConst canvas_obj, JSValueConst context)
-{
-    if (!JS_IsObject(canvas_obj) || !JS_IsObject(context)) return;
-    JS_DefinePropertyValueStr(ctx, canvas_obj, "__nd_context",
-                              JS_DupValue(ctx, context), JS_PROP_CONFIGURABLE);
 }
 
 static JSValue
