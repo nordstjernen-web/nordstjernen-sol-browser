@@ -3,6 +3,21 @@ Changelog:
 
 1.0.58-dev:
 ======
+* PDFs open and show their first page sooner. The PDF.js worker now
+  starts while the viewer's own script is still loading, the visible page
+  is drawn before its neighbours instead of alongside them, and a page's
+  text and links are prepared while it is being painted. A page that
+  scrolls out of range before it is finished is abandoned, so flicking
+  through a long document no longer renders every page on the way.
+  Sizing the page placeholders no longer lays the document out once per
+  page, which took about 0.3 s for a 340-page file. After zooming, the
+  old page image stays on screen, stretched, until the sharp one is
+  ready. Measured headless on five test files, a document opens 40–47 %
+  sooner and its first page is complete 13–49 % sooner.
+* JavaScript that is minified onto one very long line compiles faster.
+  Working out line and column numbers for each function scanned the
+  source a byte at a time; it now runs about a third faster on PDF.js's
+  own 1.3 MB worker script, which every PDF loads.
 * An `OffscreenCanvas` that the page no longer uses is now freed. Its
   pixels and drawing state were kept until the tab navigated away, so a
   page that made scratch canvases in a loop grew without limit: 3000
