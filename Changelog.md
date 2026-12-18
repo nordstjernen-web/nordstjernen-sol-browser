@@ -3,6 +3,20 @@ Changelog:
 
 1.0.58-dev:
 ======
+* Security hardening from Hüseyin Tunay Çelik. The private-network
+  guard now also covers hosts reached directly because of `no_proxy`, and
+  a proxy's own address is no longer recorded as a site's address. A
+  response with several `Content-Encoding` stages can no longer expand
+  without limit inside the decoder. Extension content scripts are started
+  through a call the page cannot intercept, so a page that replaces
+  `Function.prototype.call` no longer reaches the extension's API object.
+  `<audio>` in a frame is checked against that frame's URL and
+  Content-Security-Policy, and `upgrade-insecure-requests` now upgrades
+  its URL instead of only allowing it. An `https` frame inside an `http`
+  page can no longer open `ws://` WebSocket or `http://` EventSource
+  connections. The Java shell hands only `http` and `https` media URLs to
+  an external player, and the Android renderer keeps its framebuffer
+  alive until its thread has stopped.
 * Touchscreens now work as touch input. A finger on the page fires
   `touchstart`, `touchmove`, `touchend` and `touchcancel` with real
   `Touch` and `TouchList` objects for every finger that is down, and
