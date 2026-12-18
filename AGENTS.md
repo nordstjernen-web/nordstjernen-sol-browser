@@ -270,6 +270,12 @@ shows the poster and play overlay for WebM instead of playing it inline.
 Optional: `libenchant-2-dev` (plus a dictionary such as `hunspell-en-us`)
 enables on-screen spell-checking; `libavif-dev` adds AVIF decoding and can be
 dropped with `-Davif=disabled`. Both are auto-detected.
+`systemtap-sdt-dev` (Fedora `systemtap-sdt-devel`) is optional too: it turns
+the trace probes of `src/ns_trace.h` into USDT probes for perf
+(`-Dusdt`); without it they are empty. Profiling is described in
+`docs/Profiling.md`. Trace spans added while investigating performance stay
+in the code and go upstream with the change; don't add throwaway timing code
+instead, and don't strip spans before committing.
 
 ### Fast iteration (recommended for AI/Codex loops)
 

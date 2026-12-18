@@ -8,6 +8,58 @@ Changelog:
   for one set or removed through the namespaced DOM methods. For a
   namespaced attribute the first argument is its local name, not its
   prefixed name.
+* PDFs open and show their first page sooner. The PDF.js worker now
+  starts while the viewer's own script is still loading, the visible page
+  is drawn before its neighbours instead of alongside them, and a page's
+  text and links are prepared while it is being painted. A page that
+  scrolls out of range before it is finished is abandoned, so flicking
+  through a long document no longer renders every page on the way.
+  Sizing the page placeholders no longer lays the document out once per
+  page, which took about 0.3 s for a 340-page file. After zooming, the
+  old page image stays on screen, stretched, until the sharp one is
+  ready. Measured headless on five test files, a document opens 40–47 %
+  sooner and its first page is complete 13–49 % sooner.
+* JavaScript that is minified onto one very long line compiles faster.
+  Working out line and column numbers for each function scanned the
+  source a byte at a time; it now runs about a third faster on PDF.js's
+  own 1.3 MB worker script, which every PDF loads.
+* An `OffscreenCanvas` that the page no longer uses is now freed. Its
+  pixels and drawing state were kept until the tab navigated away, so a
+  page that made scratch canvases in a loop grew without limit: 3000
+  canvases of 256×256 took about 870 MB and now take about 310 MB, and
+  the figure no longer rises with the count. The 2D context is also no
+  longer held in a way the garbage collector could not see.
+* Security hardening from Hüseyin Tunay Çelik. The private-network
+  guard now also covers hosts reached directly because of `no_proxy`, and
+  a proxy's own address is no longer recorded as a site's address. A
+  response with several `Content-Encoding` stages can no longer expand
+  without limit inside the decoder. Extension content scripts are started
+  through a call the page cannot intercept, so a page that replaces
+  `Function.prototype.call` no longer reaches the extension's API object.
+  `<audio>` in a frame is checked against that frame's URL and
+  Content-Security-Policy, and `upgrade-insecure-requests` now upgrades
+  its URL instead of only allowing it. An `https` frame inside an `http`
+  page can no longer open `ws://` WebSocket or `http://` EventSource
+  connections. The Java shell hands only `http` and `https` media URLs to
+  an external player, and the Android renderer keeps its framebuffer
+  alive until its thread has stopped.
+* Touchscreens now work as touch input. A finger on the page fires
+  `touchstart`, `touchmove`, `touchend` and `touchcancel` with real
+  `Touch` and `TouchList` objects for every finger that is down, and
+  pointer events whose `pointerType` is `"touch"`. A tap is followed by
+  the usual mouse events and `click` unless the page cancels the touch,
+  and dragging a finger scrolls the page instead of selecting text. On a
+  display with a touchscreen `navigator.maxTouchPoints` is 10,
+  `ontouchstart` and its siblings exist on windows, documents and
+  elements, and `(any-pointer: coarse)` matches; without one they stay
+  as before. `new Touch(…)` works as well.
+* `navigator.getBattery()` is gone, as in Firefox and Safari. It always
+  answered a full, charging battery whatever the machine's state, and a
+  real answer would give sites one more way to tell users apart.
+* `screen.width` and `screen.height` now give the size of the monitor
+  the window is on, on Linux and macOS too. They always said 1920×1080
+  there, so pages that size themselves from the screen, and the
+  `device-width` media queries, were wrong on every other display.
 * `getComputedStyle()` reports `transform-origin` and
   `perspective-origin` in pixels against the border box, as Chrome does,
   instead of an internal `translate(…)` form. An element that is not
@@ -60,6 +112,18 @@ Changelog:
 * A fontconfig rule that binds a family to the generic `serif` or
   `sans-serif` with a strong or same binding now wins over the built-in
   Times New Roman / Arial defaults (docs/Linux.md).
+* `document.getAnimations()` now returns the running CSS and Web
+  Animations again. It had been replaced by an empty stub, so scripts and
+  tests that wait for all animations on the page to start or finish saw
+  none and stalled.
+* A canvas no longer stops drawing after a path, rectangle, text or
+  transform call with NaN or Infinity. Such calls are now ignored as in
+  other browsers, `getImageData`, `putImageData`, `createImageData` and
+  the gradient factories throw a `TypeError`, and `setTransform` throws
+  when given a wrong number of arguments. Before, one bad `translate`
+  or `setTransform` left that canvas blank. `setTransform` and
+  `Path2D.addPath` also accept a matrix dictionary with missing members,
+  and `Path2D` arcs throw `IndexSizeError` for a negative radius.
 * Fixed a crash that could hit a tab after hours of use. The page
   view's reference count was changed from its worker thread and from
   the main thread without atomic operations, so an update could be
@@ -173,6 +237,34 @@ Changelog:
 * Security: microphone capture loads SDL and reads its sample buffer
   under locks, so the page thread and the WebRTC media thread no longer
   race on them.
+* Security: a Content Security Policy that forbids inline event handlers
+  now also holds for `<div>` elements. An old script-side accessor
+  shadowed the engine's `on…` properties on `<div>` and turned the
+  attribute into a function without asking the policy, so `onclick` and
+  the other handlers still ran there.
+* Security: `fetch()` from a frame now decides which response headers
+  the script may read from that frame's own origin. It used the top
+  document's, so a cross-origin or sandboxed frame could read every
+  header of a response from the top page's origin.
+* Security: the text of a linked stylesheet is handed to script only
+  when the sheet is same-origin with the document asking. A frame was
+  compared against the top document, and a sandboxed frame counted as
+  same-origin.
+* Security: in a Content Security Policy, `script-src-elem` and
+  `style-src-elem` no longer stand in for `script-src` and `style-src`
+  where they do not apply. Inline event handlers, `eval()`, workers and
+  `style` attributes now fall back to `script-src` / `style-src` and
+  then `default-src`, so `default-src 'none'; script-src-elem
+  'unsafe-inline'` no longer allows them.
+* Security: Safe Browsing separates the host, path and query of an
+  address before decoding percent-escapes. An escaped `/` in the user
+  name part, as in `https://a%2f@host/`, made the check look up the
+  wrong host.
+* Security: when a site has too many cookies, those without `Secure`
+  and `HttpOnly` are dropped first, and a page loaded over http can no
+  longer push out a `Secure` cookie. Cookies handed over from a
+  private-mode renderer are checked like newly set ones before they are
+  stored.
 * Security: `XMLHttpRequest` from a frame now sends its request as that
   frame's document, as `fetch()` does. It used the top document's URL, so
   the `Origin` header, CORS and same-site checks of a subframe's request
@@ -283,6 +375,33 @@ Changelog:
   `min-height` and `max-height` of images, canvases, videos and inline
   SVG. Their padding and border were added on top, so an avatar with a
   border or a padded logo came out larger than in other browsers.
+* Profiling: the engine carries trace spans with named integer fields.
+  `src/ns_trace.h` defines BEGIN/END/MARK macros per category (render, js,
+  net, media) shaped to fit the platform tracers; on
+  Linux with `sys/sdt.h` (`-Dusdt`, auto) they become USDT probes that
+  perf attaches to in every browser process at once, with
+  arguments computed only while a tracer listens, and elsewhere they compile
+  to nothing. The first span replaces the `NS_PROFILE` restyle print in
+  `ns_engine_restyle`, which read the clock on every restyle even when
+  untraced. The Linux page also shows perf's function probes,
+  which record any function's arguments, strings included, with no code
+  change.
+  `docs/Profiling.md` describes an investigation run by a coding agent on
+  a single-user developer machine for every platform, and how to add a
+  span; `docs/Profiling-Linux.md` gives the Linux commands, where a person
+  gives perf its capabilities once, as root, and the agent then records
+  and analyses trace spans on its own, adding CPU samples once the
+  question is why a phase is slow.
+* Profiling on Windows: the trace spans become TraceLogging events on ETW
+  from a provider named `Nordstjernen`, one keyword per category, so WPR,
+  WPA and `tracerpt` decode them by name. mingw-w64 has no TraceLogging
+  header, so `src/ns_trace_tracelogging.h` builds the event metadata at
+  compile time and writes the events through `EventWriteTransfer`.
+  `docs/Profiling-Windows.md` has the commands: once the person has added
+  the user to Performance Log Users, the agent records the spans with
+  `logman` and reads them through `tracerpt`, without administrator
+  rights. CPU samples need WPR as administrator and a build with PDB
+  symbols, so they stay with the person and WPA for now.
 * WebRTC: remote video shows up in Google Meet calls. `getStats()` now
   names the `ssrc`, `mid` and `trackIdentifier` of every RTP stream (Meet
   treated a stream without an `ssrc` as never received), a remote slot

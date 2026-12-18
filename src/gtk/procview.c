@@ -38,6 +38,8 @@
 #define NS_PROC_USER_ACTIVATION_US (5 * G_USEC_PER_SEC)
 #define NS_PROC_OPAQUE_INITIATOR_CARRY "null\n\n\n\n"
 #define NS_PV_WHEEL_STEP_PX    100.0
+#define NS_PV_TOUCH_POINTS     10
+#define NS_PV_TOUCH_SLOP_PX    8.0
 #define NS_PV_WHEEL_TAU_MS     45.0
 #define NS_PV_FLING_TAU_MS     400.0
 #define NS_PV_FLING_STOP_PX_S  20.0
@@ -76,7 +78,8 @@ typedef enum {
     REQ_EVAL, REQ_DUMP, REQ_DROPFILES, REQ_SCROLLBAR,
     REQ_PERMISSION, REQ_MEDIA_PREFERENCES, REQ_FAVICON,
     REQ_TICK, REQ_PRINT, REQ_AUDIO_EVENT, REQ_DOWNLOAD, REQ_POPUP, REQ_WEBAUTHN,
-    REQ_SESSION_PULL, REQ_CLEAR_CACHE, REQ_DROP_PARKED, REQ_VISIBILITY, REQ_QUIT
+    REQ_SESSION_PULL, REQ_CLEAR_CACHE, REQ_DROP_PARKED, REQ_VISIBILITY,
+    REQ_TOUCH, REQ_QUIT
 } ReqType;
 typedef enum { ACT_HOVER, ACT_NAVIGATE, ACT_CONTEXT } LinkAct;
 
@@ -136,6 +139,9 @@ typedef struct {
     gpointer remote_ud;
     gboolean remote_call;
     gboolean extension_action;
+    gboolean touch;
+    int     touch_phase;
+    int     touch_id;
     long    download_id;
     unsigned long session_gen;
 } Req;
@@ -145,7 +151,7 @@ typedef enum {
     RES_SELECT, RES_COPY, RES_HOVER, RES_RELEASE, RES_FIND, RES_EXPORT,
     RES_CONSOLE, RES_EVAL, RES_DUMP, RES_FAVICON, RES_DROPFILES,
     RES_SCROLLBAR, RES_TICK, RES_PRINT, RES_DOWNLOAD, RES_POPUP, RES_SESSION,
-    RES_WEBAUTHN
+    RES_WEBAUTHN, RES_TOUCH
 } ResType;
 
 typedef struct {
@@ -385,6 +391,12 @@ struct NsProcView {
     int         pointer_mods;
     int         pointer_buttons;
     int         buttons_pressed;
+    GdkEventSequence *touch_sequences[NS_PV_TOUCH_POINTS];
+    double      touch_start_x, touch_start_y;
+    double      touch_last_x, touch_last_y;
+    gboolean    touch_panning;
+    gboolean    touch_prevented;
+    gboolean    touch_request;
     gboolean    drag_anchored;
     gboolean    sb_probe, sb_dragging, sb_have_last;
     double      sb_last_x, sb_last_y;
@@ -1915,10 +1927,12 @@ worker_main(gpointer data)
             res->view = pv_ref(v);
             res->type = RES_CLICK;
             res->seq = req->seq;
+            ns_rproc_http_set_touch_source(v->proc, req->touch);
             res->href = v->proc
                 ? ns_rproc_http_press(v->proc, req->x, req->y, req->mods,
                                       req->button, req->clicks)
                 : NULL;
+            ns_rproc_http_set_touch_source(v->proc, FALSE);
             post(res);
         } else if (req->type == REQ_VIEWPORT) {
             Res *res = g_new0(Res, 1);
@@ -1959,6 +1973,15 @@ worker_main(gpointer data)
             res->href = v->proc
                 ? ns_rproc_http_select(v->proc, req->kind, req->x, req->y)
                 : NULL;
+            post(res);
+        } else if (req->type == REQ_TOUCH) {
+            Res *res = g_new0(Res, 1);
+            res->view = pv_ref(v);
+            res->type = RES_TOUCH;
+            res->prevented = v->proc
+                ? ns_rproc_http_touch(v->proc, req->touch_phase, req->touch_id,
+                                      req->x, req->y)
+                : 0;
             post(res);
         } else if (req->type == REQ_HOVER) {
             Res *res = g_new0(Res, 1);
@@ -2007,11 +2030,13 @@ worker_main(gpointer data)
             res->view = pv_ref(v);
             res->type = RES_RELEASE;
             res->seq = req->seq;
+            ns_rproc_http_set_touch_source(v->proc, req->touch);
             res->href = v->proc
                 ? ns_rproc_http_release_button(v->proc, req->x, req->y,
                                                req->button, req->clicks,
                                                &res->ok, &res->newtab)
                 : NULL;
+            ns_rproc_http_set_touch_source(v->proc, FALSE);
             if (v->proc && req->button == 0 && (!res->href || !*res->href))
                 res->media_url = ns_rproc_http_media_at(v->proc, req->x, req->y,
                                                    &res->media_is_video,
@@ -3249,6 +3274,7 @@ start_release(NsProcView *v, int x, int y, int button, int clicks)
     req->y = y;
     req->button = button;
     req->clicks = clicks;
+    req->touch = v->touch_request;
     push_req(v, req);
 }
 
@@ -3279,6 +3305,7 @@ start_click(NsProcView *v, int x, int y, int mods, int button, int clicks)
     req->mods = mods;
     req->button = button;
     req->clicks = clicks;
+    req->touch = v->touch_request;
     push_req(v, req);
 }
 
@@ -4709,6 +4736,9 @@ on_result(gpointer data)
             v->link_pending_action = ACT_HOVER;
             start_link(v, v->link_pending_x, v->link_pending_y, a);
         }
+    } else if (res->type == RES_TOUCH) {
+        if (res->prevented)
+            v->touch_prevented = TRUE;
     } else if (res->type == RES_HOVER) {
         if (res->seq != v->hover_seq)
             goto done;
@@ -5756,6 +5786,105 @@ static void
 on_search_close_clicked(GtkButton *b, gpointer data)
 { (void)b; search_close(data); }
 
+static gboolean
+pv_gesture_from_touch(GtkGesture *gesture)
+{
+    return gtk_gesture_single_get_current_sequence(
+               GTK_GESTURE_SINGLE(gesture)) != NULL;
+}
+
+static int
+pv_touch_slot(NsProcView *v, GdkEventSequence *sequence, gboolean claim)
+{
+    int vacant = -1;
+    for (int i = 0; i < NS_PV_TOUCH_POINTS; i++) {
+        if (v->touch_sequences[i] == sequence) return i;
+        if (!v->touch_sequences[i] && vacant < 0) vacant = i;
+    }
+    if (!claim || vacant < 0) return -1;
+    v->touch_sequences[vacant] = sequence;
+    return vacant;
+}
+
+static gboolean
+pv_touch_widget_point(NsProcView *v, GdkEvent *event, double *x, double *y)
+{
+    double surface_x, surface_y, native_x, native_y;
+    GtkNative *native = gtk_widget_get_native(v->area);
+    if (!native || !gdk_event_get_position(event, &surface_x, &surface_y))
+        return FALSE;
+    gtk_native_get_surface_transform(native, &native_x, &native_y);
+    graphene_point_t in = GRAPHENE_POINT_INIT((float)(surface_x - native_x),
+                                              (float)(surface_y - native_y));
+    graphene_point_t out;
+    if (!gtk_widget_compute_point(GTK_WIDGET(native), v->area, &in, &out))
+        return FALSE;
+    *x = out.x;
+    *y = out.y;
+    return TRUE;
+}
+
+static void
+pv_touch_pan(NsProcView *v, int phase, double x, double y)
+{
+    double s = cur_scale(v);
+    if (phase == 0) {
+        stop_wheel_animation(v);
+        v->touch_start_x = v->touch_last_x = x;
+        v->touch_start_y = v->touch_last_y = y;
+        v->touch_panning = FALSE;
+        v->touch_prevented = FALSE;
+        return;
+    }
+    if (phase != 1)
+        return;
+    if (!v->touch_panning &&
+        hypot(x - v->touch_start_x, y - v->touch_start_y) >
+            NS_PV_TOUCH_SLOP_PX)
+        v->touch_panning = TRUE;
+    if (v->touch_panning && !v->touch_prevented)
+        queue_wheel_scroll(v, (v->touch_last_x - x) / s,
+                           (v->touch_last_y - y) / s);
+    v->touch_last_x = x;
+    v->touch_last_y = y;
+}
+
+static gboolean
+on_touch_event(GtkEventControllerLegacy *ctrl, GdkEvent *event, gpointer data)
+{
+    (void)ctrl;
+    NsProcView *v = data;
+    int phase;
+    switch (gdk_event_get_event_type(event)) {
+    case GDK_TOUCH_BEGIN:  phase = 0; break;
+    case GDK_TOUCH_UPDATE: phase = 1; break;
+    case GDK_TOUCH_END:    phase = 2; break;
+    case GDK_TOUCH_CANCEL: phase = 3; break;
+    default: return FALSE;
+    }
+    if (!v->opened)
+        return FALSE;
+    double x, y;
+    int id = pv_touch_slot(v, gdk_event_get_event_sequence(event), phase == 0);
+    if (id < 0 || !pv_touch_widget_point(v, event, &x, &y))
+        return FALSE;
+    if (phase >= 2)
+        v->touch_sequences[id] = NULL;
+    if (phase == 0)
+        pv_note_user_action(v);
+    if (id == 0)
+        pv_touch_pan(v, phase, x, y);
+    double s = cur_scale(v);
+    Req *req = g_new0(Req, 1);
+    req->type = REQ_TOUCH;
+    req->touch_phase = phase;
+    req->touch_id = id;
+    req->x = v->scroll_x + (int)(x / s);
+    req->y = v->scroll_y + (int)(y / s);
+    push_req(v, req);
+    return FALSE;
+}
+
 static void
 on_pressed(GtkGestureClick *gesture, int n_press, double x, double y,
            gpointer data)
@@ -5768,6 +5897,8 @@ on_pressed(GtkGestureClick *gesture, int n_press, double x, double y,
         gtk_event_controller_get_current_event_state(
             GTK_EVENT_CONTROLLER(gesture));
     gtk_widget_grab_focus(v->area);
+    if (pv_gesture_from_touch(GTK_GESTURE(gesture)))
+        return;
     double s = cur_scale(v);
     int px = v->scroll_x + (int)(x / s);
     int py = v->scroll_y + (int)(y / s);
@@ -5797,9 +5928,28 @@ on_pressed(GtkGestureClick *gesture, int n_press, double x, double y,
 }
 
 static void
+pv_touch_tap(NsProcView *v, double x, double y, int n_press)
+{
+    if (!v->opened || v->touch_panning)
+        return;
+    double s = cur_scale(v);
+    int px = v->scroll_x + (int)(x / s);
+    int py = v->scroll_y + (int)(y / s);
+    v->has_selection = FALSE;
+    v->touch_request = TRUE;
+    start_click(v, px, py, 0, 0, n_press);
+    start_release(v, px, py, 0, n_press);
+    v->touch_request = FALSE;
+}
+
+static void
 on_released(GtkGestureClick *gesture, int n_press, double x, double y,
             gpointer data)
 {
+    if (pv_gesture_from_touch(GTK_GESTURE(gesture))) {
+        pv_touch_tap(data, x, y, n_press);
+        return;
+    }
     pv_release_button(data, pv_gesture_dom_button(gesture), x, y, n_press);
 }
 
@@ -5849,7 +5999,8 @@ on_drag_begin(GtkGestureDrag *g, double sx, double sy, gpointer data)
 {
     (void)g;
     NsProcView *v = data;
-    if (ns_pointer_lock_active(v->plock)) {
+    if (ns_pointer_lock_active(v->plock) ||
+        pv_gesture_from_touch(GTK_GESTURE(g))) {
         gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_DENIED);
         return;
     }
@@ -6564,6 +6715,11 @@ ns_proc_view_new(void)
     gtk_box_append(GTK_BOX(v->root), v->overlay);
     gtk_widget_set_vexpand(v->root, TRUE);
     build_search_bar(v);
+
+    GtkEventController *touch = gtk_event_controller_legacy_new();
+    gtk_event_controller_set_propagation_phase(touch, GTK_PHASE_CAPTURE);
+    g_signal_connect(touch, "event", G_CALLBACK(on_touch_event), v);
+    gtk_widget_add_controller(v->area, touch);
 
     GtkGesture *click = gtk_gesture_click_new();
     gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(click), GDK_BUTTON_PRIMARY);

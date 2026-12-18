@@ -49,7 +49,7 @@ Every request is `POST <path>` with an `application/json` body. The reply is
 |------|-------|
 | Lifecycle | `/hello`, `/quit`, `/viewport`, `/visibility`, `/colorscheme`, `/clear-cache`, `/policy`, `/carry` |
 | Navigation and rendering | `/open`, `/render`, `/tick`, `/favicon`, `/dump`, `/export`, `/print`, `/screenshot`, `/pdf` |
-| Pointer and keyboard | `/click`, `/hover`, `/scroll`, `/scrollbar-press`, `/scrollbar-drag`, `/scrollbar-release`, `/release`, `/key`, `/select`, `/link`, `/dropfiles`, `/contextmenu` |
+| Pointer and keyboard | `/click`, `/hover`, `/scroll`, `/scrollbar-press`, `/scrollbar-drag`, `/scrollbar-release`, `/release`, `/key`, `/select`, `/link`, `/dropfiles`, `/contextmenu`, `/touch` |
 | Editing | `/focused-editable`, `/focused-editable-state`, `/focused-editable-selection`, `/clipboard`, `/find` |
 | Scripting and diagnostics | `/eval`, `/console`, `/remote-call`, `/webdriver` |
 | Popups and downloads | `/popup-poll`, `/popup-deliver`, `/download-start`, `/download-poll`, `/download-cancel` |
@@ -68,6 +68,23 @@ These drive the `prefers-color-scheme` and `prefers-reduced-motion` media
 features. A renderer leaves the motion preference unchanged when the field
 is absent. At launch, the shell passes the same two preferences as
 `NS_COLOR_SCHEME` (`light`/`dark`) and `NS_REDUCED_MOTION` (`0`/`1`).
+It also passes the size of the monitor the window is on, in CSS pixels, as
+`NS_SCREEN_SIZE` (`1366x768`), which `screen.width` / `screen.height` and
+the `device-width` media features report. Without it a renderer reports
+1920×1080.
+
+`/touch` takes `{"phase":0-3,"id":0-9,"x":…,"y":…}` in page coordinates,
+with phase 0 for a finger going down, 1 for it moving, 2 for it lifting
+and 3 for a cancelled contact; `id` numbers the contacts that are down at
+once. The renderer fires the pointer events (`pointerType` `"touch"`) and
+the `touchstart` / `touchmove` / `touchend` / `touchcancel` event for it
+and answers `{"prevented":0|1}`, 1 when the page cancelled the touch
+event. A tap is then sent as `/click` and `/release` with `"touch":1`:
+the renderer fires only the compatibility mouse events and `click` for
+those, and none at all when the page cancelled the touch. The shell
+passes `NS_TOUCH_POINTS` (`0` or `10`) at launch to say whether the
+display has a touchscreen, which `navigator.maxTouchPoints`, the
+`ontouch…` handler properties and `any-pointer: coarse` report.
 
 `/carry` moves the state a tab keeps across a replacement of its renderer
 (the referrer, the pending navigation, a stashed form POST and, in a
