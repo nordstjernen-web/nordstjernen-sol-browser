@@ -123,8 +123,7 @@ reference. Two hot spots to keep in mind when touching these paths:
   for targets whose document position cannot be located by node rank;
   they prune subtrees that follow the target.
 
-With `NS_PROFILE=1` (set in the renderer's environment), the engine prints
-`[profile]` lines to stderr (`relayout`, `paint`, `tiles`, and
-`css.idx=`/`css.cascade=`, among others); `css.cascade=` is expected to
-dominate large static pages once layout is linear. Restyle timing is a
-trace span instead (`docs/Profiling.md`).
+The relayout and its phases (`rule_index`, `cascade`, `style_pass`,
+`layout`, `containers`), `paint` and `tiles` are trace spans
+(`docs/Profiling.md`); `cascade` is expected to dominate large static
+pages once layout is linear.

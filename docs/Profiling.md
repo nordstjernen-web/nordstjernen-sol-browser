@@ -156,9 +156,9 @@ NS_TRACE_RENDER_END(restyle, "viewport_px", viewport_width, "styles",
                     styles ? g_hash_table_size(styles) : 0u);
 ```
 
-That is `ns_engine_restyle` in `src/engine.c`, where the span replaced an
-`NS_PROFILE` timing print that read the clock on every restyle, traced or
-not.
+That is `ns_engine_restyle` in `src/engine.c`. The spans and points the
+engine carries are the `NS_TRACE_SPAN_` and `NS_TRACE_POINT_` declarations
+in `src/ns_trace.h`.
 
 The rules are the same whichever backend a build uses:
 

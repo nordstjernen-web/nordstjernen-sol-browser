@@ -10,6 +10,7 @@
 #include "ipc_http.h"
 #include "rproc_http.h"
 #include "layers.h"
+#include "ns_trace.h"
 
 #define NS_TILE_PREFETCH_MAX  4
 #define NS_TILE_PREFETCH_US   8000
@@ -512,6 +513,27 @@ tiles_write_header(const ns_tiles *t, ns_browser *b, const ns_tiles_view *v,
                            (int)lround(bg[2] * 255));
 }
 
+static size_t
+tiles_render_frame(ns_tiles *t, ns_browser *b, const ns_tiles_view *view,
+                   const tiles_req *r, gboolean invalid, unsigned char *fb,
+                   size_t fb_size, GString *desc)
+{
+    tiles_prepare(t, b, view, r, invalid);
+    if (t->state < 0) return 0;
+    gboolean fresh = r->gen != t->gen;
+    tiles_write_header(t, b, view, fresh, desc);
+    tiles_out o = { desc, fb, 0, fb_size, (size_t)view->vw * 4u, view->vw };
+    if (fresh) {
+        for (guint j = 0; j < t->plan.vp->len; j++)
+            tiles_write_vp_layer(t, b, view, r, &o, j);
+        ns_browser_scroller_rects(b, desc, NS_TILE_SCROLLERS_MAX);
+    }
+    tiles_write_doc(t, b, view, r, fresh, &o);
+    if (t->state < 0) return 0;
+    tiles_write_videos(b, r, fresh, &o);
+    return o.off;
+}
+
 int
 ns_tiles_render(ns_tiles *t, ns_browser *b, const char *body,
                 const ns_tiles_view *view, gboolean invalid,
@@ -522,23 +544,9 @@ ns_tiles_render(ns_tiles *t, ns_browser *b, const char *body,
         !isfinite(view->scale) || view->scale <= 0 ||
         !tiles_req_parse(body, &r))
         return -1;
-    gint64 t0 = g_get_monotonic_time();
-    tiles_prepare(t, b, view, &r, invalid);
-    if (t->state < 0) return -1;
-    gboolean fresh = r.gen != t->gen;
-    tiles_write_header(t, b, view, fresh, desc);
-    tiles_out o = { desc, fb, 0, fb_size, (size_t)view->vw * 4u, view->vw };
-    if (fresh) {
-        for (guint j = 0; j < t->plan.vp->len; j++)
-            tiles_write_vp_layer(t, b, view, &r, &o, j);
-        ns_browser_scroller_rects(b, desc, NS_TILE_SCROLLERS_MAX);
-    }
-    tiles_write_doc(t, b, view, &r, fresh, &o);
-    if (t->state < 0) return -1;
-    tiles_write_videos(b, &r, fresh, &o);
-    if (g_getenv("NS_PROFILE"))
-        g_printerr("[profile] tiles %6.1fms gen=%d fresh=%d bytes=%zu\n",
-                   (double)(g_get_monotonic_time() - t0) / 1000.0, t->gen,
-                   fresh ? 1 : 0, o.off);
-    return 0;
+    NS_TRACE_RENDER_BEGIN(tiles);
+    size_t bytes = tiles_render_frame(t, b, view, &r, invalid, fb, fb_size,
+                                      desc);
+    NS_TRACE_RENDER_END(tiles, "gen", t->gen, "bytes", bytes);
+    return t->state < 0 ? -1 : 0;
 }

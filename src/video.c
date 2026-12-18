@@ -21,6 +21,7 @@
 #include "image.h"
 #include "layout.h"
 #include "net.h"
+#include "ns_trace.h"
 #include "video_decode.h"
 
 static gboolean ns_video_is_layered(const ns_video_cache *cache,
@@ -1530,14 +1531,11 @@ ns_video_stream_key(const char *abs_url)
 }
 
 static gboolean
-extend_timed(ns_video_player *player, const guint8 *data, gsize len)
+extend_traced(ns_video_player *player, const guint8 *data, gsize len)
 {
-    gint64 t0 = g_get_monotonic_time();
+    NS_TRACE_MEDIA_BEGIN(mse_extend);
     gboolean ok = ns_video_player_extend(player, data, len);
-    if (g_getenv("NS_PROFILE"))
-        fprintf(stderr, "[profile] mse extend %6.1fms  %zub ok=%d\n",
-                (double)(g_get_monotonic_time() - t0) / 1000.0,
-                (size_t)len, ok);
+    NS_TRACE_MEDIA_END(mse_extend, "bytes", len, "ok", ok);
     return ok;
 }
 
@@ -1571,7 +1569,7 @@ on_extend_fetched(GObject *src, GAsyncResult *result, gpointer user_data)
         if (!v->player) {
             ns_video_build_player(pending, resp);
             v->loaded = TRUE;
-        } else if (extend_timed(v->player, resp->body->data,
+        } else if (extend_traced(v->player, resp->body->data,
                                 resp->body->len)) {
             v->buf_sent = FALSE;
             if (v->has_audio && !v->audio_url)

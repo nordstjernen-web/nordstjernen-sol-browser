@@ -264,7 +264,7 @@ The tree builder stops nesting at `NS_DOM_MAX_DEPTH`: once the stack of
 open elements is that tall, further elements become children of the
 element at the limit, the way Blink and Gecko cap parser depth.
 
-**Style + layout core.** `ns_render_relayout_profile` (`src/render.c`)
+**Style + layout core.** `ns_render_relayout` (`src/render.c`)
 sets the viewport, runs `ns_css_compute` to produce the `ns_node* →
 ns_style*` table, builds the `ns_box` layout tree with `ns_layout_build`,
 and — only if the page uses container queries — measures containers and

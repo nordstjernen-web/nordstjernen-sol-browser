@@ -2138,33 +2138,9 @@ ns_engine_relayout(ns_node *doc, const char *page_url,
         .caret_byte      = caret_byte,
         .sel_anchor_byte = sel_anchor_byte,
     };
-    static int profile_env = -1;
-    if (profile_env < 0)
-        profile_env = g_getenv("NS_PROFILE") != NULL ? 1 : 0;
-    GHashTable *styles;
+    NS_TRACE_RENDER_BEGIN(relayout);
     gint64 relayout_t0 = g_get_monotonic_time();
-    if (profile_env) {
-        ns_render_profile prof;
-        gint64 t0 = g_get_monotonic_time();
-        styles = ns_render_relayout_profile(&rc, out_layout, &prof);
-        gint64 total = g_get_monotonic_time() - t0;
-        guint nstyles = styles ? g_hash_table_size(styles) : 0u;
-        g_printerr("[profile] relayout vw=%d nodes=%u total=%.2fms "
-                   "css=%.2f style=%.2f layout=%.2f",
-                   viewport_width, nstyles, total / 1000.0,
-                   prof.css1_us / 1000.0, prof.style1_us / 1000.0,
-                   prof.layout1_us / 1000.0);
-        if (prof.container_pass)
-            g_printerr(" | containers=%u passes=%u cq_collect=%.2f css2=%.2f "
-                       "style2=%.2f layout2=%.2f",
-                       prof.containers, prof.container_passes,
-                       prof.container_us / 1000.0,
-                       prof.css2_us / 1000.0, prof.style2_us / 1000.0,
-                       prof.layout2_us / 1000.0);
-        g_printerr("\n");
-    } else {
-        styles = ns_render_relayout(&rc, out_layout);
-    }
+    GHashTable *styles = ns_render_relayout(&rc, out_layout);
     if (frame_viewports_disagree_with_layout()) {
         if (js) {
             ns_js_set_layout_root(js, NULL);
@@ -2188,6 +2164,8 @@ ns_engine_relayout(ns_node *doc, const char *page_url,
         styles = ns_render_relayout(&rc, out_layout);
     }
     ns_engine_perf_add_relayout(g_get_monotonic_time() - relayout_t0);
+    NS_TRACE_RENDER_END(relayout, "viewport_px", viewport_width, "styles",
+                        styles ? g_hash_table_size(styles) : 0u);
     ns_debug_log_emit(NS_DLOG_RENDER, "relayout", "styles=%u vw=%d",
                       styles ? g_hash_table_size(styles) : 0u, viewport_width);
 

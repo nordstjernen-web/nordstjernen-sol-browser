@@ -40,19 +40,6 @@ typedef struct ns_render_ctx {
     gpointer                        cb_ud;
 } ns_render_ctx;
 
-typedef struct ns_render_profile {
-    gint64 css1_us;
-    gint64 style1_us;
-    gint64 layout1_us;
-    gint64 container_us;
-    gint64 css2_us;
-    gint64 style2_us;
-    gint64 layout2_us;
-    guint  containers;
-    guint  container_passes;
-    gboolean container_pass;
-} ns_render_profile;
-
 gboolean ns_render_page_uses_hover(void);
 gboolean ns_render_page_uses_active(void);
 
@@ -60,9 +47,6 @@ const ns_css_page_rule *ns_render_page_rule(void);
 
 GHashTable *ns_render_relayout(const ns_render_ctx *c, ns_box **out_layout);
 GHashTable *ns_render_restyle(const ns_render_ctx *c);
-GHashTable *ns_render_relayout_profile(const ns_render_ctx *c,
-                                       ns_box **out_layout,
-                                       ns_render_profile *profile);
 
 G_END_DECLS
 

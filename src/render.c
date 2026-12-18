@@ -11,6 +11,7 @@
 #include "engine.h"
 #include "font.h"
 #include "net.h"
+#include "ns_trace.h"
 #include "paint.h"
 
 static gboolean g_render_page_uses_hover = FALSE;
@@ -522,9 +523,11 @@ render_selector_cache_wanted(const ns_render_ctx *c, GHashTable *predicted)
 static void
 render_style_pass(const ns_render_ctx *c, GHashTable *styles)
 {
+    NS_TRACE_RENDER_BEGIN(style_pass);
     render_feed_animations(c, styles);
     render_request_fonts(c, styles);
     render_apply_zoom(c, styles);
+    NS_TRACE_RENDER_END(style_pass, "styles", g_hash_table_size(styles));
 }
 
 static gboolean
@@ -754,17 +757,40 @@ ns_render_restyle(const ns_render_ctx *c)
     return styles;
 }
 
+static ns_box *
+render_layout(const ns_render_ctx *c, GHashTable *styles,
+              double viewport_width)
+{
+    NS_TRACE_RENDER_BEGIN(layout);
+    ns_paint_list_ordinals_begin();
+    ns_box *layout = ns_layout_build(c->doc, styles, viewport_width,
+                                     c->focused_input, c->caret_byte,
+                                     c->sel_anchor_byte,
+                                     c->images, c->base_url,
+                                     c->document_url);
+    ns_paint_list_ordinals_end();
+    NS_TRACE_RENDER_END(layout, "viewport_px", (int64_t)viewport_width);
+    return layout;
+}
+
+static void
+render_containers(const ns_box *layout, GHashTable *containers,
+                  guint64 *sig)
+{
+    NS_TRACE_RENDER_BEGIN(containers);
+    render_collect_containers(layout, containers, sig);
+    NS_TRACE_RENDER_END(containers, "containers",
+                        g_hash_table_size(containers));
+}
+
 GHashTable *
-ns_render_relayout_profile(const ns_render_ctx *c, ns_box **out_layout,
-                           ns_render_profile *profile)
+ns_render_relayout(const ns_render_ctx *c, ns_box **out_layout)
 {
     if (out_layout) *out_layout = NULL;
     if (!c || !out_layout) return NULL;
-    if (profile) memset(profile, 0, sizeof *profile);
 
     double viewport_width = render_pass_begin(c);
 
-    gint64 t0 = profile ? g_get_monotonic_time() : 0;
     ns_css_set_render_zoom(c->zoom > 0 ? c->zoom : 1.0);
     gboolean uses_cq_units = FALSE;
     gboolean want_cq = render_cq_wanted(c, &uses_cq_units);
@@ -775,72 +801,31 @@ ns_render_relayout_profile(const ns_render_ctx *c, ns_box **out_layout,
     ns_css_set_container_map(predicted);
     GHashTable *styles = ns_css_compute(c->doc, c->sheets, c->sheet_docs, c->n_sheets);
     ns_css_set_container_map(NULL);
-    gint64 t1 = profile ? g_get_monotonic_time() : 0;
 
     render_style_pass(c, styles);
-    gint64 t2 = profile ? g_get_monotonic_time() : 0;
-
-    ns_paint_list_ordinals_begin();
-    ns_box *layout = ns_layout_build(c->doc, styles, viewport_width,
-                                     c->focused_input, c->caret_byte,
-                                     c->sel_anchor_byte,
-                                     c->images, c->base_url,
-                                     c->document_url);
-    ns_paint_list_ordinals_end();
-    gint64 t3 = profile ? g_get_monotonic_time() : 0;
-    if (profile) {
-        profile->css1_us = t1 - t0;
-        profile->style1_us = t2 - t1;
-        profile->layout1_us = t3 - t2;
-    }
+    ns_box *layout = render_layout(c, styles, viewport_width);
 
     GHashTable *containers = ns_css_container_map_new();
     guint64 container_sig = 0;
-    gint64 tc0 = profile ? g_get_monotonic_time() : 0;
-    if (want_cq) render_collect_containers(layout, containers, &container_sig);
-    gint64 tc1 = profile ? g_get_monotonic_time() : 0;
+    if (want_cq) render_containers(layout, containers, &container_sig);
     guint n_containers = g_hash_table_size(containers);
-    if (profile) {
-        profile->container_us = tc1 - tc0;
-        profile->containers = n_containers;
-    }
     int container_passes = uses_cq_units ? 3 : 1;
     gboolean stale = predicted != NULL;
     if (render_cq_settled(predicted, containers)) container_passes = 0;
     for (int pass = 0; pass < container_passes && (n_containers > 0 || stale);
          pass++) {
-        if (profile) {
-            profile->container_pass = TRUE;
-            profile->container_passes++;
-        }
         ns_css_set_container_map(containers);
         ns_css_container_features_begin();
-        gint64 t4 = profile ? g_get_monotonic_time() : 0;
         GHashTable *styles2 = ns_css_compute(c->doc, c->sheets, c->sheet_docs, c->n_sheets);
-        gint64 t5 = profile ? g_get_monotonic_time() : 0;
         gboolean container_features_used = ns_css_container_features_used();
         ns_css_set_container_map(NULL);
         if ((!container_features_used && !stale) ||
             render_style_tables_equal(styles, styles2)) {
-            if (profile) profile->css2_us += t5 - t4;
             g_hash_table_destroy(styles2);
             break;
         }
         render_style_pass(c, styles2);
-        gint64 t6 = profile ? g_get_monotonic_time() : 0;
-        ns_paint_list_ordinals_begin();
-        ns_box *layout2 = ns_layout_build(c->doc, styles2, viewport_width,
-                                          c->focused_input, c->caret_byte,
-                                          c->sel_anchor_byte,
-                                          c->images, c->base_url,
-                                          c->document_url);
-        ns_paint_list_ordinals_end();
-        gint64 t7 = profile ? g_get_monotonic_time() : 0;
-        if (profile) {
-            profile->css2_us += t5 - t4;
-            profile->style2_us += t6 - t5;
-            profile->layout2_us += t7 - t6;
-        }
+        ns_box *layout2 = render_layout(c, styles2, viewport_width);
         ns_box_free(layout);
         g_hash_table_destroy(styles);
         layout = layout2;
@@ -848,15 +833,9 @@ ns_render_relayout_profile(const ns_render_ctx *c, ns_box **out_layout,
         stale = FALSE;
         if (pass + 1 < container_passes) {
             g_hash_table_remove_all(containers);
-            gint64 tr0 = profile ? g_get_monotonic_time() : 0;
             guint64 next_sig = 0;
-            render_collect_containers(layout, containers, &next_sig);
-            gint64 tr1 = profile ? g_get_monotonic_time() : 0;
+            render_containers(layout, containers, &next_sig);
             n_containers = g_hash_table_size(containers);
-            if (profile) {
-                profile->container_us += tr1 - tr0;
-                profile->containers = n_containers;
-            }
             if (next_sig == container_sig) break;
             container_sig = next_sig;
         }
@@ -874,10 +853,4 @@ ns_render_relayout_profile(const ns_render_ctx *c, ns_box **out_layout,
     }
     *out_layout = layout;
     return styles;
-}
-
-GHashTable *
-ns_render_relayout(const ns_render_ctx *c, ns_box **out_layout)
-{
-    return ns_render_relayout_profile(c, out_layout, NULL);
 }

@@ -3,6 +3,16 @@ Changelog:
 
 1.0.61-dev:
 ======
+* Profiling: the `NS_PROFILE` environment variable is gone. Its timing
+  prints are now trace spans that cost nothing while no tracer listens:
+  the relayout and its phases (`rule_index`, `cascade`, `style_pass`,
+  `layout`, `containers`), `paint` and `tiles` in the render category,
+  script `eval` and `module` in the js category, and `mse_extend` in the
+  media category, with points for the incremental-style counts, the start
+  of a document's scripts and the end of its load lifecycle. The prints
+  read the clock on every pass even when unset; the internal
+  `ns_render_relayout_profile` variant that carried their timings is
+  removed with them.
 * A positioned box nested inside another positioned box is now cut off by the
   `overflow` box around them, unless it is fixed to the viewport. Before, only
   the outer one was clipped, so the hidden part of collapsed or scrolled

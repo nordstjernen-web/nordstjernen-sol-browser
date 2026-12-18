@@ -46,6 +46,20 @@
 #endif
 
 NS_TRACE_SPAN_(render, restyle);
+NS_TRACE_SPAN_(render, relayout);
+NS_TRACE_SPAN_(render, cascade);
+NS_TRACE_SPAN_(render, rule_index);
+NS_TRACE_SPAN_(render, style_pass);
+NS_TRACE_SPAN_(render, layout);
+NS_TRACE_SPAN_(render, containers);
+NS_TRACE_SPAN_(render, paint);
+NS_TRACE_SPAN_(render, tiles);
+NS_TRACE_POINT_(render, incremental_style);
+NS_TRACE_SPAN_(js, eval);
+NS_TRACE_SPAN_(js, module);
+NS_TRACE_POINT_(js, run_scripts);
+NS_TRACE_POINT_(js, lifecycle_done);
+NS_TRACE_SPAN_(media, mse_extend);
 
 #define NS_TRACE_RENDER_BEGIN(span) NS_TRACE_BEGIN_(render, span)
 #define NS_TRACE_RENDER_END(span, ...) NS_TRACE_END_(render, span, __VA_ARGS__)
