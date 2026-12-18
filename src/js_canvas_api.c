@@ -30,6 +30,11 @@ ns_hidden_finalizer(JSRuntime *rt, JSValue val)
 {
     ns_hidden *h = JS_GetOpaque(val, ns_hidden_class_id);
     if (!h) return;
+    ns_js *js = JS_GetRuntimeOpaque(rt);
+    if (h->kind == NS_HK_CTX2D || h->kind == NS_HK_OFFSCREEN_CTX2D)
+        ns_canvas_state_context_gone(js, h->ptr, val);
+    else if (h->kind == NS_HK_OFFSCREEN)
+        ns_canvas_state_drop_owned(js, h->ptr);
     JS_FreeValueRT(rt, h->state);
     g_free(h);
 }

@@ -3,6 +3,12 @@ Changelog:
 
 1.0.58-dev:
 ======
+* An `OffscreenCanvas` that the page no longer uses is now freed. Its
+  pixels and drawing state were kept until the tab navigated away, so a
+  page that made scratch canvases in a loop grew without limit: 3000
+  canvases of 256×256 took about 870 MB and now take about 310 MB, and
+  the figure no longer rises with the count. The 2D context is also no
+  longer held in a way the garbage collector could not see.
 * Security hardening from Hüseyin Tunay Çelik. The private-network
   guard now also covers hosts reached directly because of `no_proxy`, and
   a proxy's own address is no longer recorded as a site's address. A
