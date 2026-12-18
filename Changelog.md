@@ -3,6 +3,11 @@ Changelog:
 
 1.0.58-dev:
 ======
+* `attributeChangedCallback` receives the attribute's namespace as its
+  fourth argument: `null` for a plain attribute and the namespace URI
+  for one set or removed through the namespaced DOM methods. For a
+  namespaced attribute the first argument is its local name, not its
+  prefixed name.
 * PDFs open and show their first page sooner. The PDF.js worker now
   starts while the viewer's own script is still loading, the visible page
   is drawn before its neighbours instead of alongside them, and a page's

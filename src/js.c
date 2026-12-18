@@ -272,7 +272,8 @@ static void ns_attr_detach_all(ns_js *js);
 static void ns_js_orphan_node(ns_js *js, ns_node *n);
 static void ns_qcache_invalidate(ns_js *js);
 static void ns_ce_attr_changed(ns_js *js, ns_node *node, const char *attr,
-                               const char *old_value, const char *new_value);
+                               const char *old_value, const char *new_value,
+                               const char *namespace_uri);
 static void ns_ce_upgrade_subtree_all(ns_js *js, ns_node *root);
 static void ns_js_scroll_viewport(JSContext *ctx, double x, double y);
 static void ns_ce_upgrade_subtree_detached(ns_js *js, ns_node *root);
@@ -7232,7 +7233,7 @@ ns_js_set_attr_recorded_paint_only(ns_js *js, ns_node *n,
     ns_element_set_attr(n, name, new_value);
     if (js) {
         ns_js_record_attr_change(js, n, name, old_copy);
-        ns_ce_attr_changed(js, n, name, old_copy, new_value);
+        ns_ce_attr_changed(js, n, name, old_copy, new_value, NULL);
         if (js->repaint_cb) js->repaint_cb(js->repaint_user_data);
     }
     g_free(old_copy);
@@ -35341,7 +35342,7 @@ ns_js_set_attr_recorded_len(ns_js *js, ns_node *n, const char *name,
             ns_css_attr_may_affect_style(n, name))
             ns_js_note_mutation(js, n);
         ns_js_record_attr_change(js, n, name, old_copy);
-        ns_ce_attr_changed(js, n, name, old_copy, new_value);
+        ns_ce_attr_changed(js, n, name, old_copy, new_value, NULL);
     }
     g_free(old_copy);
 }
@@ -35372,7 +35373,8 @@ ns_js_set_attr_ns_recorded(ns_js *js, ns_node *n, const char *namespace_uri,
             ns_js_note_mutation(js, n);
         ns_js_record_attr_change_ns(js, n, local_name, namespace_uri,
                                     old_copy);
-        ns_ce_attr_changed(js, n, record_copy, old_copy, new_value);
+        ns_ce_attr_changed(js, n, local_name, old_copy, new_value,
+                           namespace_uri);
     }
     g_free(record_copy);
     g_free(old_copy);
@@ -35386,14 +35388,18 @@ ns_js_remove_attr_recorded(ns_js *js, ns_node *n, const char *name)
     if (!old_attr) return;
     const char *old = old_attr->value;
     char *old_copy = g_strdup(old);
+    char *local_copy = g_strdup(ns_attr_local_name(old_attr));
+    char *ns_copy = g_strdup(old_attr->namespace_uri);
     ns_attr_detach_matching(js, n, old_attr->namespace_uri,
                             ns_attr_local_name(old_attr));
     ns_element_remove_attr(n, name);
     if (js) {
         if (ns_css_attr_may_affect_style(n, name)) ns_js_note_mutation(js, n);
         ns_js_record_attr_change(js, n, name, old_copy);
-        ns_ce_attr_changed(js, n, name, old_copy, NULL);
+        ns_ce_attr_changed(js, n, local_copy, old_copy, NULL, ns_copy);
     }
+    g_free(local_copy);
+    g_free(ns_copy);
     g_free(old_copy);
 }
 
@@ -35413,7 +35419,8 @@ ns_js_remove_attr_ns_recorded(ns_js *js, ns_node *n, const char *namespace_uri,
         if (ns_css_attr_may_affect_style(n, record_copy)) ns_js_note_mutation(js, n);
         ns_js_record_attr_change_ns(js, n, local_name, namespace_uri,
                                     old_copy);
-        ns_ce_attr_changed(js, n, record_copy, old_copy, NULL);
+        ns_ce_attr_changed(js, n, local_name, old_copy, NULL,
+                           namespace_uri);
     }
     g_free(record_copy);
     g_free(old_copy);
@@ -44046,7 +44053,7 @@ ns_element_setAttribute(JSContext *ctx, JSValueConst this_val, int argc, JSValue
                 _j->repaint_cb(_j->repaint_user_data);
         }
         if (_j) ns_js_record_attr_change(_j, n, name, old_copy);
-        if (_j) ns_ce_attr_changed(_j, n, name, old_copy, val);
+        if (_j) ns_ce_attr_changed(_j, n, name, old_copy, val, NULL);
         if (changed && g_ascii_strcasecmp(name, "type") == 0 &&
             ns_node_is_tag(n, NS_TAG_INPUT))
             ns_input_resanitize_value(n);
@@ -64952,9 +64959,9 @@ ns_ce_upgrade_element_with(ns_js *js, ns_node *node, JSValueConst klass_arg,
                 const char *current = ns_element_get_attr(node, aname);
                 if (current) {
                     JSValue val = JS_NewString(ctx, current);
-                    JSValueConst args[3] = { av, JS_NULL, val };
+                    JSValueConst args[4] = { av, JS_NULL, val, JS_NULL };
                     ns_ce_call_callback(ctx, elem, klass,
-                                        "attributeChangedCallback", 3, args);
+                                        "attributeChangedCallback", 4, args);
                     JS_FreeValue(ctx, val);
                 }
                 JS_FreeCString(ctx, aname);
@@ -65106,11 +65113,13 @@ ns_ce_upgrade_subtree_detached(ns_js *js, ns_node *root)
 
 static void
 ns_ce_attr_changed(ns_js *js, ns_node *node, const char *attr,
-                   const char *old_value, const char *new_value)
+                   const char *old_value, const char *new_value,
+                   const char *namespace_uri)
 {
-    if (js && node && attr && js->ctx && !js->halted)
+    gboolean namespaced = namespace_uri && *namespace_uri;
+    if (!namespaced && js && node && attr && js->ctx && !js->halted)
         ns_popover_attr_changed(js, node, attr, old_value, new_value);
-    if (js && attr && !old_value && new_value &&
+    if (!namespaced && js && attr && !old_value && new_value &&
         g_ascii_strcasecmp(attr, "src") == 0 &&
         ns_node_is_tag(node, NS_TAG_SCRIPT) &&
         !(node->flags & (NS_NODE_SVG_NS | NS_NODE_FOREIGN_NS))) {
@@ -65150,10 +65159,13 @@ ns_ce_attr_changed(ns_js *js, ns_node *node, const char *attr,
         JSValue name_v = JS_NewString(ctx, attr);
         JSValue old_v  = old_value ? JS_NewString(ctx, old_value) : JS_NULL;
         JSValue new_v  = new_value ? JS_NewString(ctx, new_value) : JS_NULL;
-        JSValueConst args[3] = { name_v, old_v, new_v };
+        JSValue ns_v = namespaced ? JS_NewString(ctx, namespace_uri)
+                                  : JS_NULL;
+        JSValueConst args[4] = { name_v, old_v, new_v, ns_v };
         ns_ce_call_callback(ctx, elem, klass,
-                            "attributeChangedCallback", 3, args);
+                            "attributeChangedCallback", 4, args);
         JS_FreeValue(ctx, name_v);
+        if (!JS_IsNull(ns_v)) JS_FreeValue(ctx, ns_v);
         if (!JS_IsNull(old_v)) JS_FreeValue(ctx, old_v);
         if (!JS_IsNull(new_v)) JS_FreeValue(ctx, new_v);
         js->ce_in_attr_callback--;
