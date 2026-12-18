@@ -9,5 +9,5 @@
 # Bumped by .github/workflows/sysroot-bump.yml, which opens a pull request with
 # the dependency manifest diff. To bump by hand: download SHA256SUMS from the
 # release page, `sha256sum SHA256SUMS`, and paste both values.
-tag=sysroot-20261206-a0c6f5daf-r223
-sha256sums=1d9b23c7b2ffccbce6348acd8cb8ce5fd7321908cc681ff6a0205367f8647285
+tag=sysroot-20261208-68efe3236-r227
+sha256sums=cb7d841d809e9809944beeb549e7f53a3fb4e5b6e81e05b55dd91c3b6c1cd0d5
