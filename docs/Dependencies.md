@@ -64,6 +64,7 @@ WAMR and PDF.js tarballs ahead of time with
 | FreeType | auto | WOFF/WOFF2 unpacking |
 | libavif | `-Davif` | AVIF images |
 | libjxl | `-Djxl` | JPEG XL images |
+| sys/sdt.h (systemtap-sdt-dev) | `-Dusdt` (Linux, header only) | USDT trace probes for profiling ([Profiling-Linux.md](Profiling-Linux.md)) |
 | Enchant | `-Denchant` | spell checking of editable text |
 | pdfjs-dist | `-Dpdfjs` (fetched by a meson wrap, installed to `share/nordstjernen/pdfjs`) | the PDF viewer |
 | libdatachannel | `-Dwebrtc` (pkg-config, CMake package or `-Ddatachannel_root`) | WebRTC peer connections and data channels (`docs/webrtc.md`) |
