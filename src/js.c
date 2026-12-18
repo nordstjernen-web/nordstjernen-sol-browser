@@ -57301,8 +57301,8 @@ ns_media_resolve_src(JSContext *ctx, ns_node *node)
     }
     if (!src || !*src) return NULL;
     ns_js *js = js_from_ctx(ctx);
-    return (js && js->current_url) ? ns_url_resolve(js->current_url, src)
-                                   : g_strdup(src);
+    const char *base = js ? ns_js_realm_url_or_current(js, ctx) : NULL;
+    return (base && *base) ? ns_url_resolve(base, src) : g_strdup(src);
 }
 
 static gboolean
@@ -57381,15 +57381,17 @@ typedef struct {
 } ns_media_helper_fetch;
 
 static gboolean
-ns_media_helper_url_blocked(ns_js *js, const char *url)
+ns_media_helper_url_blocked(ns_js *js, JSContext *ctx, const char *url)
 {
-    const char *page = js->current_url;
-    gboolean mixed = page &&
-        g_ascii_strncasecmp(page, "https://", 8) == 0 &&
-        g_ascii_strncasecmp(url, "http://", 7) == 0 &&
-        !ns_csp_upgrades_insecure_requests(js->csp);
-    gboolean csp = js->csp &&
-        !ns_csp_allows(js->csp, NS_CSP_MEDIA, url, page);
+    const char *page = ns_js_realm_url_or_current(js, ctx);
+    gboolean secure_ctx =
+        (page && g_ascii_strncasecmp(page, "https://", 8) == 0) ||
+        (js->current_url && g_ascii_strncasecmp(js->current_url, "https://", 8) == 0);
+    gboolean mixed = secure_ctx &&
+        g_ascii_strncasecmp(url, "http://", 7) == 0;
+    const ns_csp *realm_csp = ns_js_realm_csp(js, ctx);
+    gboolean csp = realm_csp &&
+        !ns_csp_allows(realm_csp, NS_CSP_MEDIA, url, page);
     return mixed || csp;
 }
 
@@ -57466,17 +57468,23 @@ ns_media_audio_open(JSContext *ctx, JSValueConst this_val, ns_node *el,
                     const char *url)
 {
     ns_js *js = js_from_ctx(ctx);
+    if (!js || ns_js_realm_is_retired(js, ctx)) {
+        if (js) ns_js_dispatch_event(js, el, "error", NULL);
+        return;
+    }
+    g_autofree char *upgraded = ns_js_realm_upgrade_insecure(js, ctx, url);
+    const char *target = upgraded ? upgraded : url;
     char *token = ns_media_token(ctx, el);
     JSValue opened = JS_GetPropertyStr(ctx, this_val, "_nd_audio_url");
     const char *opened_url = JS_ToCString(ctx, opened);
     gboolean same = opened_url && JS_IsString(opened) &&
-                    strcmp(opened_url, url) == 0;
+                    strcmp(opened_url, target) == 0;
     JS_FreeCString(ctx, opened_url);
     JS_FreeValue(ctx, opened);
     if (!same) {
-        JS_SetPropertyStr(ctx, this_val, "_nd_audio_url", JS_NewString(ctx, url));
+        JS_SetPropertyStr(ctx, this_val, "_nd_audio_url", JS_NewString(ctx, target));
         JS_SetPropertyStr(ctx, this_val, "_nd_audio_duration", JS_UNDEFINED);
-        if (ns_media_helper_url_blocked(js, url)) {
+        if (ns_media_helper_url_blocked(js, ctx, target)) {
             ns_js_dispatch_event(js, el, "error", NULL);
         } else {
             if (!js->media_helper_fetches)
@@ -57485,10 +57493,10 @@ ns_media_audio_open(JSContext *ctx, JSValueConst this_val, ns_node *el,
             f->js = js;
             f->el = JS_DupValue(ctx, this_val);
             f->token = g_strdup(token);
-            f->url = g_strdup(url);
+            f->url = g_strdup(target);
             g_ptr_array_add(js->media_helper_fetches, f);
-            ns_net_fetch_media_async(url, js->current_url, NULL,
-                                     ns_media_helper_fetched, f);
+            ns_net_fetch_media_async(target, ns_js_realm_url_or_current(js, ctx),
+                                     NULL, ns_media_helper_fetched, f);
         }
     }
     g_free(token);
