@@ -107,6 +107,8 @@ typedef void *(*ns_rproc_inproc_attach_fn)(int ctrl_r, int ctrl_w,
                                            unsigned char *fb, int max_w,
                                            int max_h);
 void ns_rproc_http_set_inproc(ns_rproc_inproc_attach_fn attach);
+unsigned char *ns_rproc_http_fb_acquire(unsigned char *fb);
+void ns_rproc_http_fb_release(unsigned char *fb);
 void ns_rproc_http_set_device_pixel_ratio(ns_rproc_http *r, double dpr);
 int  ns_rproc_http_open(ns_rproc_http *r, const char *url, int viewport_width,
                         int viewport_height, int settle_ms,

@@ -2532,6 +2532,19 @@ ns_rproc_http_proc_threads(int pid)
 #endif
 }
 
+unsigned char *
+ns_rproc_http_fb_acquire(unsigned char *fb)
+{
+    return fb ? g_atomic_rc_box_acquire(fb) : NULL;
+}
+
+void
+ns_rproc_http_fb_release(unsigned char *fb)
+{
+    if (fb)
+        g_atomic_rc_box_release(fb);
+}
+
 void
 ns_rproc_http_close(ns_rproc_http *r)
 {
