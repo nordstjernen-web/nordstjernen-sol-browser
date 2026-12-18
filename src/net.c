@@ -2231,6 +2231,18 @@ ns_host_in_no_proxy_list(const char *host, const char *list)
 }
 
 static gboolean
+ns_net_configured_proxy_applies(const char *url)
+{
+    const char *proxy = ns_net_pick_configured_proxy(url);
+    if (!proxy || !*proxy) return FALSE;
+    const char *no_proxy = ns_net_configured_no_proxy();
+    if (!no_proxy || !*no_proxy) no_proxy = g_getenv("no_proxy");
+    if (!no_proxy || !*no_proxy) no_proxy = g_getenv("NO_PROXY");
+    g_autofree char *host = ns_url_host_from(url);
+    return !ns_host_in_no_proxy_list(host, no_proxy);
+}
+
+static gboolean
 ns_net_environment_proxy_applies(const char *url)
 {
     const char *proxy = NULL;
@@ -2376,7 +2388,7 @@ ns_net_address_guard_init(ns_net_address_guard *guard,
     guard->blocked = FALSE;
     guard->by_policy = FALSE;
     guard->proxied = request_url &&
-        (ns_net_pick_configured_proxy(request_url) ||
+        (ns_net_configured_proxy_applies(request_url) ||
          ns_net_environment_proxy_applies(request_url));
     if (guard->proxied || !document_url || !*document_url || !request_url)
         return;
@@ -6714,7 +6726,7 @@ ns_hop_transport(const ns_hop_req *req, ns_write_ctx *wctx,
         char *ip = NULL;
         curl_easy_getinfo(curl, CURLINFO_PRIMARY_IP, &ip);
         if (ip && *ip) out->remote_ip = g_strdup(ip);
-        if (rc == CURLE_OK && out->remote_ip && !(req->proxy && *req->proxy))
+        if (rc == CURLE_OK && out->remote_ip && !address_guard.proxied)
             ns_net_record_address_space(req->url, out->remote_ip);
     }
     {
