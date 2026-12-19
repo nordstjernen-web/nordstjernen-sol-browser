@@ -53,6 +53,7 @@ struct ns_ws {
     gsize             flushed_bytes;
 
     GThread          *thread;
+    GMainContext     *context;
 
     GByteArray       *recv_assembly;
     int               recv_assembly_kind;
@@ -75,6 +76,7 @@ ns_ws_destroy(ns_ws *ws)
     g_free(ws->top_url);
     if (ws->protocols) g_ptr_array_free(ws->protocols, TRUE);
     g_free(ws->protocol);
+    if (ws->context) g_main_context_unref(ws->context);
     while (!g_queue_is_empty(&ws->out_queue)) {
         ns_ws_out_msg *m = g_queue_pop_head(&ws->out_queue);
         g_free(m->data);
@@ -101,6 +103,18 @@ typedef struct {
     void   (*payload_free)(gpointer);
 } ns_ws_dispatch;
 
+static gboolean ns_ws_dispatch_run(gpointer data);
+
+static void
+ns_ws_schedule(ns_ws *ws, guint delay_ms, ns_ws_dispatch *d)
+{
+    GSource *source = delay_ms ? g_timeout_source_new(delay_ms)
+                               : g_idle_source_new();
+    g_source_set_callback(source, ns_ws_dispatch_run, d, NULL);
+    g_source_attach(source, ws->context);
+    g_source_unref(source);
+}
+
 static gboolean
 ns_ws_dispatch_run(gpointer data)
 {
@@ -108,7 +122,7 @@ ns_ws_dispatch_run(gpointer data)
     ns_ws *ws = d->ws;
     if (!g_atomic_int_get(&ws->detached) && ws->cbs.busy &&
         ws->cbs.busy(ws->user_data)) {
-        g_timeout_add(4, ns_ws_dispatch_run, d);
+        ns_ws_schedule(ws, 4, d);
         return G_SOURCE_REMOVE;
     }
     if (!g_atomic_int_get(&ws->detached) && d->invoke)
@@ -141,7 +155,7 @@ ns_ws_post(ns_ws *ws,
     d->invoke = invoke;
     d->payload = payload;
     d->payload_free = payload_free;
-    g_idle_add(ns_ws_dispatch_run, d);
+    ns_ws_schedule(ws, 0, d);
 }
 
 typedef struct {
@@ -721,6 +735,7 @@ ns_ws_new(const char        *url,
     }
     if (cbs) ws->cbs = *cbs;
     ws->user_data = user_data;
+    ws->context = g_main_context_ref_thread_default();
     g_mutex_init(&ws->lock);
     g_cond_init(&ws->cond);
     g_queue_init(&ws->out_queue);

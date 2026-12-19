@@ -124,6 +124,7 @@ reference. Two hot spots to keep in mind when touching these paths:
   they prune subtrees that follow the target.
 
 With `NS_PROFILE=1` (set in the renderer's environment), the engine prints
-`[profile]` lines to stderr (`restyle`, `relayout`, `paint`, `tiles`, and
+`[profile]` lines to stderr (`relayout`, `paint`, `tiles`, and
 `css.idx=`/`css.cascade=`, among others); `css.cascade=` is expected to
-dominate large static pages once layout is linear.
+dominate large static pages once layout is linear. Restyle timing is a
+trace span instead (`docs/Profiling.md`).

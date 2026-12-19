@@ -1050,9 +1050,36 @@ public final class Browser {
     }
 
     private void launchMedia(Page.Media media) {
+        String raw = media.url();
+        if (raw == null || raw.isEmpty()) {
+            setStatus("Refused to open unsupported media URL");
+            return;
+        }
+        for (int i = 0; i < raw.length(); i++) {
+            char ch = raw.charAt(i);
+            if (ch < 0x20 || ch == 0x7f) {
+                setStatus("Refused to open unsupported media URL");
+                return;
+            }
+        }
+        URI uri;
+        try {
+            uri = URI.create(raw);
+        } catch (IllegalArgumentException ex) {
+            setStatus("Refused to open unsupported media URL");
+            return;
+        }
+        String scheme = uri.getScheme();
+        if (scheme == null
+                || !(scheme.equalsIgnoreCase("http")
+                     || scheme.equalsIgnoreCase("https"))) {
+            setStatus("Refused to open unsupported media URL");
+            return;
+        }
+        String safeUrl = uri.toASCIIString();
         for (String player : new String[]{"mpv", "vlc"}) {
             try {
-                new ProcessBuilder(player, media.url()).inheritIO().start();
+                new ProcessBuilder(player, "--", safeUrl).inheritIO().start();
                 setStatus("Opening " + (media.video() ? "video" : "audio")
                     + " in external player…");
                 return;
@@ -1063,7 +1090,7 @@ public final class Browser {
         try {
             if (Desktop.isDesktopSupported()
                     && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
-                Desktop.getDesktop().browse(URI.create(media.url()));
+                Desktop.getDesktop().browse(uri);
                 setStatus("Opened media in the system handler");
                 return;
             }

@@ -376,13 +376,14 @@ policy_allows_with_nonce(const ns_csp_policy *p, ns_csp_kind kind,
         return policy_frame_ancestors_allows(p, resource_url, document_url);
 
     ns_csp_kind eff = kind;
+    const GPtrArray *list = NULL;
     if (!p->set[eff]) {
         if (kind == NS_CSP_BASE_URI || kind == NS_CSP_FORM_ACTION)
             return TRUE;
         else if (kind == NS_CSP_WORKER && p->set[NS_CSP_CHILD])
             eff = NS_CSP_CHILD;
-        else if (kind == NS_CSP_WORKER && p->set[NS_CSP_SCRIPT])
-            eff = NS_CSP_SCRIPT;
+        else if (kind == NS_CSP_WORKER && p->script_base)
+            list = p->script_base;
         else if (kind == NS_CSP_FRAME && p->set[NS_CSP_CHILD])
             eff = NS_CSP_CHILD;
         else if (p->set[NS_CSP_DEFAULT])
@@ -390,7 +391,7 @@ policy_allows_with_nonce(const ns_csp_policy *p, ns_csp_kind kind,
         else
             return TRUE;
     }
-    GPtrArray *list = p->sources[eff];
+    if (!list) list = p->sources[eff];
     if (!list || list->len == 0) return FALSE;
     gboolean script_like = (kind == NS_CSP_SCRIPT ||
                             (kind == NS_CSP_DEFAULT && eff == NS_CSP_DEFAULT));
@@ -551,11 +552,8 @@ policy_inline_event_handler_allowed(const ns_csp_policy *p)
     const GPtrArray *list = NULL;
     if (p->script_attr) list = p->script_attr;
     else if (p->script_base) list = p->script_base;
-    else {
-        ns_csp_kind k = inline_script_kind(p);
-        if (k == NS_CSP_KIND_COUNT) return TRUE;
-        list = p->sources[k];
-    }
+    else if (p->set[NS_CSP_DEFAULT]) list = p->sources[NS_CSP_DEFAULT];
+    else return TRUE;
     if (!list) return FALSE;
     if (list_has_token(list, "'strict-dynamic'")) return FALSE;
     if (list_has_nonce_or_hash(list)) return FALSE;
@@ -567,9 +565,12 @@ policy_inline_style_list(const ns_csp_policy *p, gboolean is_attribute,
                          gboolean *restricted)
 {
     *restricted = TRUE;
-    if (is_attribute && p->style_attr) return p->style_attr;
-    if (is_attribute && p->style_base) return p->style_base;
-    if (p->set[NS_CSP_STYLE]) return p->sources[NS_CSP_STYLE];
+    if (is_attribute) {
+        if (p->style_attr) return p->style_attr;
+        if (p->style_base) return p->style_base;
+    } else if (p->set[NS_CSP_STYLE]) {
+        return p->sources[NS_CSP_STYLE];
+    }
     if (p->set[NS_CSP_DEFAULT]) return p->sources[NS_CSP_DEFAULT];
     *restricted = FALSE;
     return NULL;
@@ -646,9 +647,10 @@ ns_csp_upgrades_insecure_requests(const ns_csp *csp)
 static gboolean
 policy_eval_allowed(const ns_csp_policy *p, gboolean wasm)
 {
-    ns_csp_kind k = inline_script_kind(p);
-    if (k == NS_CSP_KIND_COUNT) return TRUE;
-    const GPtrArray *list = p->sources[k];
+    const GPtrArray *list = NULL;
+    if (p->script_base) list = p->script_base;
+    else if (p->set[NS_CSP_DEFAULT]) list = p->sources[NS_CSP_DEFAULT];
+    else return TRUE;
     return list_has_token(list, "'unsafe-eval'") ||
            (wasm && list_has_token(list, "'wasm-unsafe-eval'"));
 }
