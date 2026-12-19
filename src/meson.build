@@ -180,6 +180,9 @@ if have_webrtc
   nordstjernen_engine_sources += files('webrtc.c', 'webrtc_media.c', 'webrtc_video.c')
 endif
 
+if have_tracelogging
+  nordstjernen_engine_sources += files('ns_trace_tracelogging.c')
+endif
 nordstjernen_engine_sources += media_os_sources
 nordstjernen_engine_sources += [sb_key_h]
 nordstjernen_engine_sources += pdf_viewer_headers

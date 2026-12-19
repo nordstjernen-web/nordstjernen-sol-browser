@@ -216,6 +216,8 @@ ns_set_active_js(ns_js *js)
 #define NS_WPT_DRAG_THRESHOLD_PX 3.0
 #define NS_LAZY_FRAME_ATTR "data-nd-frame-lazy"
 #define NS_MOUSE_POINTER_ID 1
+#define NS_TOUCH_POINTER_ID_BASE 2
+#define NS_TOUCH_POINTS_MAX 10
 
 static void
 ns_js_note_user_activation(ns_js *js)
@@ -271,7 +273,8 @@ static void ns_attr_detach_all(ns_js *js);
 static void ns_js_orphan_node(ns_js *js, ns_node *n);
 static void ns_qcache_invalidate(ns_js *js);
 static void ns_ce_attr_changed(ns_js *js, ns_node *node, const char *attr,
-                               const char *old_value, const char *new_value);
+                               const char *old_value, const char *new_value,
+                               const char *namespace_uri);
 static void ns_ce_upgrade_subtree_all(ns_js *js, ns_node *root);
 static void ns_js_scroll_viewport(JSContext *ctx, double x, double y);
 static void ns_ce_upgrade_subtree_detached(ns_js *js, ns_node *root);
@@ -2895,6 +2898,14 @@ ns_nav_device_memory(void)
     return MIN((double)nearest / 1024.0, 8.0);
 }
 
+static int
+ns_nav_max_touch_points(void)
+{
+    const char *shell_points = g_getenv("NS_TOUCH_POINTS");
+    int points = shell_points ? atoi(shell_points) : 0;
+    return CLAMP(points, 0, NS_TOUCH_POINTS_MAX);
+}
+
 static void
 ns_nav_screen_metrics(int *width, int *height,
                       int *avail_width, int *avail_height,
@@ -2906,6 +2917,17 @@ ns_nav_screen_metrics(int *width, int *height,
     *avail_height = 1040;
     *avail_left = 0;
     *avail_top = 0;
+    const char *shell_screen = g_getenv("NS_SCREEN_SIZE");
+    int shell_width = 0, shell_height = 0;
+    if (shell_screen &&
+        sscanf(shell_screen, "%dx%d", &shell_width, &shell_height) == 2 &&
+        shell_width > 0 && shell_width <= 32767 &&
+        shell_height > 0 && shell_height <= 32767) {
+        *width = shell_width;
+        *height = shell_height;
+        *avail_width = shell_width;
+        *avail_height = shell_height;
+    }
 #ifdef G_OS_WIN32
     int screen_width = GetSystemMetrics(SM_CXSCREEN);
     int screen_height = GetSystemMetrics(SM_CYSCREEN);
@@ -7213,7 +7235,7 @@ ns_js_set_attr_recorded_paint_only(ns_js *js, ns_node *n,
     ns_element_set_attr(n, name, new_value);
     if (js) {
         ns_js_record_attr_change(js, n, name, old_copy);
-        ns_ce_attr_changed(js, n, name, old_copy, new_value);
+        ns_ce_attr_changed(js, n, name, old_copy, new_value, NULL);
         if (js->repaint_cb) js->repaint_cb(js->repaint_user_data);
     }
     g_free(old_copy);
@@ -11173,11 +11195,11 @@ ns_fetch_response_object(ns_js_fetch_state *st, const ns_response *resp,
     JS_SetPropertyStr(st->ctx, r, "url",
         JS_NewString(st->ctx, allow && resp->final_url
                               ? resp->final_url : ""));
+    gboolean same_origin = ns_origin_matches(st->opaque_origin, origin_url,
+                                             resp->final_url);
     JS_SetPropertyStr(st->ctx, r, "type",
         JS_NewString(st->ctx, !allow ? "opaque"
-            : ns_origin_matches(st->opaque_origin, origin_url,
-                                resp->final_url)
-                ? "basic" : "cors"));
+            : same_origin ? "basic" : "cors"));
     JS_SetPropertyStr(st->ctx, r, "redirected",
         JS_NewBool(st->ctx, allow && resp->redirect_count > 0));
     JS_SetPropertyStr(st->ctx, r, "redirectCount",
@@ -11185,8 +11207,6 @@ ns_fetch_response_object(ns_js_fetch_state *st, const ns_response *resp,
     JS_SetPropertyStr(st->ctx, r, "bodyUsed", JS_FALSE);
     JSValue header_init = JS_NewObject(st->ctx);
     if (allow) {
-        gboolean same_origin = ns_url_same_origin(
-            st->js ? st->js->current_url : NULL, resp->final_url);
         g_autofree char *exposed = same_origin ? NULL
             : ns_cors_exposed_raw_headers(resp->raw_headers);
         g_autofree char *expose = same_origin ? NULL
@@ -13441,26 +13461,6 @@ ns_returns_null(JSContext *ctx, JSValueConst this_val,
 {
     (void)ctx; (void)this_val; (void)argc; (void)argv;
     return JS_NULL;
-}
-
-static JSValue
-ns_navigator_get_battery(JSContext *ctx, JSValueConst this_val,
-                         int argc, JSValueConst *argv)
-{
-    (void)this_val; (void)argc; (void)argv;
-    JSValue battery = JS_NewObject(ctx);
-    JS_SetPropertyStr(ctx, battery, "charging", JS_TRUE);
-    JS_SetPropertyStr(ctx, battery, "chargingTime", JS_NewFloat64(ctx, 0));
-    JS_SetPropertyStr(ctx, battery, "dischargingTime",
-                      JS_NewFloat64(ctx, INFINITY));
-    JS_SetPropertyStr(ctx, battery, "level", JS_NewFloat64(ctx, 1.0));
-    JS_SetPropertyStr(ctx, battery, "onchargingchange", JS_NULL);
-    JS_SetPropertyStr(ctx, battery, "onchargingtimechange", JS_NULL);
-    JS_SetPropertyStr(ctx, battery, "ondischargingtimechange", JS_NULL);
-    JS_SetPropertyStr(ctx, battery, "onlevelchange", JS_NULL);
-    JS_SetPropertyStr(ctx, battery, "_listeners", JS_NewArray(ctx));
-    ns_bind_event_target_listeners(ctx, battery);
-    return ns_promise_resolve_take(ctx, battery);
 }
 
 static JSValue
@@ -22178,11 +22178,15 @@ ns_linked_css_text(JSContext *ctx, JSValueConst this_val,
                    int argc, JSValueConst *argv)
 {
     (void)this_val;
-    if (argc < 1) return JS_NewString(ctx, "");
+    ns_js *js = js_from_ctx(ctx);
+    if (!js || ns_js_realm_is_retired(js, ctx) || argc < 1)
+        return JS_NewString(ctx, "");
     const char *url = JS_ToCString(ctx, argv[0]);
     if (!url) return JS_NewString(ctx, "");
-    const char *doc_url = ns_js_current_url(js_from_ctx(ctx));
-    char *text = ns_url_same_origin(doc_url, url) || g_str_has_prefix(url, "data:")
+    const char *doc_url = ns_js_realm_url_or_current(js, ctx);
+    gboolean opaque = ns_js_realm_origin_is_opaque(js, ctx);
+    char *text = (ns_origin_matches(opaque, doc_url, url) ||
+                  g_str_has_prefix(url, "data:"))
                  ? ns_engine_linked_css_text(url) : NULL;
     JS_FreeCString(ctx, url);
     JSValue r = JS_NewString(ctx, text ? text : "");
@@ -28581,10 +28585,23 @@ ns_js_ws_origin_of(const char *ws_url)
     return ws_origin;
 }
 
+static const char *
+ns_js_ws_top_url(ns_js *js)
+{
+    ns_worker_host *host = js->worker_host;
+    if (host && host->base_url && *host->base_url) return host->base_url;
+    return ns_js_top_url(js);
+}
+
 static char *
 ns_js_ws_document_origin(ns_js *js, JSContext *ctx)
 {
     char *origin = NULL;
+    if (js->worker_host) {
+        ns_worker_host *host = js->worker_host;
+        return g_strdup(host->opaque_origin || !host->origin || !*host->origin
+                        ? "null" : host->origin);
+    }
     const char *doc_url = ns_js_calling_document_url(js, ctx);
     if (doc_url && !ns_js_realm_origin_is_opaque(js, ctx) &&
         (g_ascii_strncasecmp(doc_url, "http://",  7) == 0 ||
@@ -28605,6 +28622,8 @@ ns_js_ws_resolve_target(JSContext *ctx, JSValueConst url_arg, char **target)
     const char *url_raw = JS_ToCStringLen(ctx, &url_len, url_arg);
     if (!url_raw) return JS_EXCEPTION;
     const char *base = js ? ns_js_calling_document_url(js, ctx) : NULL;
+    if (js && js->worker_host && js->worker_host->url)
+        base = js->worker_host->url;
     char *resolved = ns_url_resolve_len(base, url_raw, url_len);
     JS_FreeCString(ctx, url_raw);
     if (!resolved)
@@ -28649,15 +28668,23 @@ ns_js_ws_check_target(JSContext *ctx, char **target)
         g_free(host);
     }
 
-    if (js && js->current_url &&
-        g_ascii_strncasecmp(js->current_url, "https://", 8) == 0 &&
-        g_ascii_strncasecmp(*target, "ws://", 5) == 0)
+    const char *ws_caller = js ? ns_js_calling_document_url(js, ctx) : NULL;
+    gboolean ws_secure_ctx =
+        (ws_caller && g_ascii_strncasecmp(ws_caller, "https://", 8) == 0) ||
+        (js && js->current_url &&
+         g_ascii_strncasecmp(js->current_url, "https://", 8) == 0);
+    if (js && js->worker_host)
+        ws_secure_ctx = g_ascii_strncasecmp(ns_js_ws_top_url(js), "https://",
+                                            8) == 0;
+    if (ws_secure_ctx && g_ascii_strncasecmp(*target, "ws://", 5) == 0)
         return JS_ThrowTypeError(ctx,
             "WebSocket: mixed content (ws:// not allowed from https://)");
 
+    const char *csp_self = js && js->worker_host
+        ? ns_js_ws_top_url(js) : ns_js_realm_url_or_current(js, ctx);
     if (js && ns_js_realm_csp(js, ctx) &&
         !ns_csp_allows(ns_js_realm_csp(js, ctx), NS_CSP_CONNECT, *target,
-                       ns_js_realm_url_or_current(js, ctx)))
+                       csp_self))
         return JS_ThrowTypeError(ctx,
             "WebSocket: blocked by Content-Security-Policy connect-src");
 
@@ -28729,7 +28756,7 @@ ns_window_websocket_ctor(JSContext *ctx, JSValueConst this_val,
     };
     char *origin = ns_js_ws_document_origin(js, ctx);
     g_ptr_array_add(protocols, NULL);
-    s->ws = ns_ws_new(target, origin, ns_js_top_url(js),
+    s->ws = ns_ws_new(target, origin, ns_js_ws_top_url(js),
                       (const char *const *)protocols->pdata, &cbs, s);
     g_free(origin);
     g_ptr_array_free(protocols, TRUE);
@@ -28747,6 +28774,36 @@ ns_window_websocket_ctor(JSContext *ctx, JSValueConst this_val,
     JS_DupValue(ctx, obj);
     if (js && js->pending_ws) g_ptr_array_add(js->pending_ws, s);
     return obj;
+}
+
+static void
+ns_js_websocket_install(JSContext *ctx, JSValueConst global)
+{
+    ns_bind_ctor(ctx, global, "WebSocket", ns_window_websocket_ctor, 1);
+    JSValue ws = JS_GetPropertyStr(ctx, global, "WebSocket");
+    JSValue proto = JS_GetPropertyStr(ctx, ws, "prototype");
+    static const struct { const char *n; int v; } ws_consts[] = {
+        { "CONNECTING", 0 }, { "OPEN", 1 },
+        { "CLOSING", 2 }, { "CLOSED", 3 },
+    };
+    for (gsize i = 0; i < G_N_ELEMENTS(ws_consts); i++) {
+        JS_DefinePropertyValueStr(ctx, ws, ws_consts[i].n,
+            JS_NewInt32(ctx, ws_consts[i].v), JS_PROP_ENUMERABLE);
+        JS_DefinePropertyValueStr(ctx, proto, ws_consts[i].n,
+            JS_NewInt32(ctx, ws_consts[i].v), JS_PROP_ENUMERABLE);
+    }
+    ns_bind_fn(ctx, proto, "send",  ns_js_ws_send,         1);
+    ns_bind_fn(ctx, proto, "close", ns_js_ws_close_method, 0);
+    JSAtom binary_type = JS_NewAtom(ctx, "binaryType");
+    JS_DefinePropertyGetSet(ctx, proto, binary_type,
+        JS_NewCFunction2(ctx, ns_js_ws_binary_type_get, "get binaryType",
+                         0, JS_CFUNC_generic, 0),
+        JS_NewCFunction2(ctx, ns_js_ws_binary_type_set, "set binaryType",
+                         1, JS_CFUNC_generic, 0),
+        JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    JS_FreeAtom(ctx, binary_type);
+    JS_FreeValue(ctx, proto);
+    JS_FreeValue(ctx, ws);
 }
 
 typedef struct ns_js_es {
@@ -28894,9 +28951,12 @@ ns_window_eventsource_ctor(JSContext *ctx, JSValueConst this_val,
         g_free(target);
         return JS_ThrowTypeError(ctx, "EventSource URL must use http: or https:");
     }
-    if (js && js->current_url &&
-        g_ascii_strncasecmp(js->current_url, "https://", 8) == 0 &&
-        g_ascii_strncasecmp(target, "http://", 7) == 0) {
+    const char *es_caller = js ? ns_js_calling_document_url(js, ctx) : NULL;
+    gboolean es_secure_ctx =
+        (es_caller && g_ascii_strncasecmp(es_caller, "https://", 8) == 0) ||
+        (js && js->current_url &&
+         g_ascii_strncasecmp(js->current_url, "https://", 8) == 0);
+    if (es_secure_ctx && g_ascii_strncasecmp(target, "http://", 7) == 0) {
         g_free(target);
         return JS_ThrowTypeError(ctx,
             "EventSource: mixed content (http:// not allowed from https://)");
@@ -33476,9 +33536,11 @@ ns_worker_js_new(ns_worker_host *host)
     ns_bind_ctor_proto_fn(ctx, global, "MessageEvent", "initMessageEvent",
                           ns_message_event_init, 1);
     ns_bind_ctor(ctx, global, "PromiseRejectionEvent", ns_event_ctor, 2);
+    ns_bind_ctor(ctx, global, "CloseEvent", ns_event_ctor, 2);
     ns_event_link_proto(ctx, global, "MessageEvent", "Event");
     ns_event_link_proto(ctx, global, "ErrorEvent", "Event");
     ns_event_link_proto(ctx, global, "PromiseRejectionEvent", "Event");
+    ns_event_link_proto(ctx, global, "CloseEvent", "Event");
     ns_event_link_proto(ctx, global, "ExtendableEvent", "Event");
     ns_event_link_proto(ctx, global, "FetchEvent", "ExtendableEvent");
     ns_event_link_proto(ctx, global, "ExtendableMessageEvent",
@@ -33519,6 +33581,7 @@ ns_worker_js_new(ns_worker_host *host)
     ns_bind_ctor(ctx, global, "AbortController",
                  ns_window_abort_controller_ctor, 0);
     ns_install_abort_signal_interface(ctx, global);
+    ns_js_websocket_install(ctx, global);
     ns_net_install_interfaces(ctx, global);
     ns_idb_install(ctx, global);
     ns_zlib_install(ctx, global);
@@ -35304,7 +35367,7 @@ ns_js_set_attr_recorded_len(ns_js *js, ns_node *n, const char *name,
             ns_css_attr_may_affect_style(n, name))
             ns_js_note_mutation(js, n);
         ns_js_record_attr_change(js, n, name, old_copy);
-        ns_ce_attr_changed(js, n, name, old_copy, new_value);
+        ns_ce_attr_changed(js, n, name, old_copy, new_value, NULL);
     }
     g_free(old_copy);
 }
@@ -35335,7 +35398,8 @@ ns_js_set_attr_ns_recorded(ns_js *js, ns_node *n, const char *namespace_uri,
             ns_js_note_mutation(js, n);
         ns_js_record_attr_change_ns(js, n, local_name, namespace_uri,
                                     old_copy);
-        ns_ce_attr_changed(js, n, record_copy, old_copy, new_value);
+        ns_ce_attr_changed(js, n, local_name, old_copy, new_value,
+                           namespace_uri);
     }
     g_free(record_copy);
     g_free(old_copy);
@@ -35349,14 +35413,18 @@ ns_js_remove_attr_recorded(ns_js *js, ns_node *n, const char *name)
     if (!old_attr) return;
     const char *old = old_attr->value;
     char *old_copy = g_strdup(old);
+    char *local_copy = g_strdup(ns_attr_local_name(old_attr));
+    char *ns_copy = g_strdup(old_attr->namespace_uri);
     ns_attr_detach_matching(js, n, old_attr->namespace_uri,
                             ns_attr_local_name(old_attr));
     ns_element_remove_attr(n, name);
     if (js) {
         if (ns_css_attr_may_affect_style(n, name)) ns_js_note_mutation(js, n);
         ns_js_record_attr_change(js, n, name, old_copy);
-        ns_ce_attr_changed(js, n, name, old_copy, NULL);
+        ns_ce_attr_changed(js, n, local_copy, old_copy, NULL, ns_copy);
     }
+    g_free(local_copy);
+    g_free(ns_copy);
     g_free(old_copy);
 }
 
@@ -35376,7 +35444,8 @@ ns_js_remove_attr_ns_recorded(ns_js *js, ns_node *n, const char *namespace_uri,
         if (ns_css_attr_may_affect_style(n, record_copy)) ns_js_note_mutation(js, n);
         ns_js_record_attr_change_ns(js, n, local_name, namespace_uri,
                                     old_copy);
-        ns_ce_attr_changed(js, n, record_copy, old_copy, NULL);
+        ns_ce_attr_changed(js, n, local_name, old_copy, NULL,
+                           namespace_uri);
     }
     g_free(record_copy);
     g_free(old_copy);
@@ -38064,8 +38133,14 @@ ns_touch_event_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSValueCons
                                              "changedTouches" };
         JSValue arr = argc >= 2 && JS_IsObject(argv[1])
             ? JS_GetPropertyStr(ctx, argv[1], lists[i]) : JS_UNDEFINED;
-        if (!JS_IsObject(arr)) { JS_FreeValue(ctx, arr); arr = JS_NewArray(ctx); }
-        JS_SetPropertyStr(ctx, ev, lists[i], arr);
+        JSValue list = JS_NewArray(ctx);
+        ns_set_instance_proto(ctx, list, "TouchList");
+        uint32_t n = JS_IsArray(arr) ? ns_js_array_length(ctx, arr) : 0;
+        for (uint32_t t = 0; t < n; t++)
+            JS_SetPropertyUint32(ctx, list, t,
+                                 JS_GetPropertyUint32(ctx, arr, t));
+        JS_FreeValue(ctx, arr);
+        JS_SetPropertyStr(ctx, ev, lists[i], list);
     }
     ns_event_apply_modifier_init(ctx, ev, argc >= 2 ? argv[1] : JS_UNDEFINED);
     return ev;
@@ -40812,9 +40887,12 @@ ns_js_build_mouse_event(ns_js *js, const ns_node *target, const char *type,
                           strcmp(type, "auxclick") == 0 ||
                           strcmp(type, "contextmenu") == 0;
     if (is_pointer || click_like) {
+        gboolean from_touch = js->touch_compat && click_like;
         ns_event_put(ctx, event, "pointerId",
-                     JS_NewInt32(ctx, NS_MOUSE_POINTER_ID));
-        ns_event_put(ctx, event, "pointerType", JS_NewString(ctx, "mouse"));
+                     JS_NewInt32(ctx, from_touch ? NS_TOUCH_POINTER_ID_BASE
+                                                 : NS_MOUSE_POINTER_ID));
+        ns_event_put(ctx, event, "pointerType",
+                     JS_NewString(ctx, from_touch ? "touch" : "mouse"));
         ns_event_put(ctx, event, "isPrimary",   is_pointer ? JS_TRUE : JS_FALSE);
         ns_event_put(ctx, event, "pressure",
                           JS_NewFloat64(ctx, is_pointer && buttons ? 0.5 : 0.0));
@@ -40880,6 +40958,264 @@ ns_js_dispatch_mouse_event(ns_js *js, const ns_node *target, const char *type,
                                              client_y, page_x, page_y, button,
                                              buttons, -1, shift, ctrl, alt,
                                              meta, related, default_prevented);
+}
+
+static JSValue
+ns_touch_active_list(JSContext *ctx)
+{
+    JSValue global = JS_GetGlobalObject(ctx);
+    JSValue list = JS_GetPropertyStr(ctx, global, "\xfftouches");
+    if (!JS_IsArray(list)) {
+        JS_FreeValue(ctx, list);
+        list = JS_NewArray(ctx);
+        JS_DefinePropertyValueStr(ctx, global, "\xfftouches",
+                                  JS_DupValue(ctx, list),
+                                  JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
+    }
+    JS_FreeValue(ctx, global);
+    return list;
+}
+
+static void
+ns_touch_store_active_list(JSContext *ctx, JSValue list)
+{
+    JSValue global = JS_GetGlobalObject(ctx);
+    JS_DefinePropertyValueStr(ctx, global, "\xfftouches", list,
+                              JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
+    JS_FreeValue(ctx, global);
+}
+
+static int
+ns_touch_identifier(JSContext *ctx, JSValueConst touch)
+{
+    int32_t id = -1;
+    JSValue v = JS_GetPropertyStr(ctx, touch, "identifier");
+    if (JS_ToInt32(ctx, &id, v)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        id = -1;
+    }
+    JS_FreeValue(ctx, v);
+    return id;
+}
+
+static const ns_node *
+ns_touch_target_node(JSContext *ctx, JSValueConst touch)
+{
+    JSValue v = JS_GetPropertyStr(ctx, touch, "target");
+    const ns_node *node = ns_unwrap_element(v);
+    JS_FreeValue(ctx, v);
+    return node;
+}
+
+static JSValue
+ns_touch_list_new(JSContext *ctx)
+{
+    JSValue list = JS_NewArray(ctx);
+    ns_set_instance_proto(ctx, list, "TouchList");
+    return list;
+}
+
+static JSValue
+ns_touch_new(JSContext *ctx, int id, const ns_node *target,
+             JSValueConst pointer_event, gboolean pressed)
+{
+    static const char *const coords[] = {
+        "clientX", "clientY", "pageX", "pageY", "screenX", "screenY",
+    };
+    JSValue touch = JS_NewObject(ctx);
+    ns_set_instance_proto(ctx, touch, "Touch");
+    ns_event_put(ctx, touch, "identifier", JS_NewInt32(ctx, id));
+    ns_event_put(ctx, touch, "target", ns_make_element(ctx, target));
+    for (gsize i = 0; i < G_N_ELEMENTS(coords); i++)
+        ns_event_put(ctx, touch, coords[i],
+                     JS_GetPropertyStr(ctx, pointer_event, coords[i]));
+    ns_event_put(ctx, touch, "radiusX", JS_NewInt32(ctx, 1));
+    ns_event_put(ctx, touch, "radiusY", JS_NewInt32(ctx, 1));
+    ns_event_put(ctx, touch, "rotationAngle", JS_NewInt32(ctx, 0));
+    ns_event_put(ctx, touch, "force", JS_NewFloat64(ctx, pressed ? 1.0 : 0.0));
+    return touch;
+}
+
+static JSValue
+ns_touch_pointer_event(ns_js *js, const ns_node *target, const char *type,
+                       int id, gboolean primary, gboolean pressed,
+                       double client_x, double client_y,
+                       double page_x, double page_y, JSContext **out_ctx)
+{
+    JSValue event = ns_js_build_mouse_event(js, target, type, client_x,
+                                            client_y, page_x, page_y, 0,
+                                            pressed ? 1 : 0, FALSE, FALSE,
+                                            FALSE, FALSE, NULL, out_ctx);
+    JSContext *ctx = *out_ctx;
+    ns_event_put(ctx, event, "pointerId",
+                 JS_NewInt32(ctx, NS_TOUCH_POINTER_ID_BASE + id));
+    ns_event_put(ctx, event, "pointerType", JS_NewString(ctx, "touch"));
+    ns_event_put(ctx, event, "isPrimary", primary ? JS_TRUE : JS_FALSE);
+    ns_event_put(ctx, event, "pressure",
+                 JS_NewFloat64(ctx, pressed ? 0.5 : 0.0));
+    ns_event_put(ctx, event, "movementX", JS_NewInt32(ctx, 0));
+    ns_event_put(ctx, event, "movementY", JS_NewInt32(ctx, 0));
+    if (strcmp(type, "pointercancel") == 0)
+        ns_event_put(ctx, event, "cancelable", JS_FALSE);
+    return event;
+}
+
+static void
+ns_touch_fire_pointer(ns_js *js, const ns_node *target, const char *type,
+                      int id, gboolean primary, gboolean pressed,
+                      double client_x, double client_y,
+                      double page_x, double page_y)
+{
+    JSContext *ctx = NULL;
+    JSValue event = ns_touch_pointer_event(js, target, type, id, primary,
+                                           pressed, client_x, client_y,
+                                           page_x, page_y, &ctx);
+    ns_js_dispatch_built_event(js, target, type, event, NULL);
+}
+
+static JSValue
+ns_touch_event_new(JSContext *ctx, JSContext *state_ctx, JSValueConst active,
+                   const ns_node *target, const char *type,
+                   JSValueConst changed)
+{
+    JSValue event = ns_make_event(ctx, type, target);
+    JSValue touches = ns_touch_list_new(ctx);
+    JSValue target_touches = ns_touch_list_new(ctx);
+    JSValue changed_touches = ns_touch_list_new(ctx);
+    uint32_t n = ns_js_array_length(state_ctx, active);
+    uint32_t n_target = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        JSValue touch = JS_GetPropertyUint32(state_ctx, active, i);
+        if (ns_touch_target_node(state_ctx, touch) == target)
+            JS_SetPropertyUint32(ctx, target_touches, n_target++,
+                                 JS_DupValue(ctx, touch));
+        JS_SetPropertyUint32(ctx, touches, i, touch);
+    }
+    JS_SetPropertyUint32(ctx, changed_touches, 0, JS_DupValue(ctx, changed));
+    ns_event_put(ctx, event, "bubbles", JS_TRUE);
+    ns_event_put(ctx, event, "composed", JS_TRUE);
+    ns_event_put(ctx, event, "cancelable",
+                 strcmp(type, "touchcancel") == 0 ? JS_FALSE : JS_TRUE);
+    ns_event_put(ctx, event, "touches", touches);
+    ns_event_put(ctx, event, "targetTouches", target_touches);
+    ns_event_put(ctx, event, "changedTouches", changed_touches);
+    ns_event_put(ctx, event, "altKey", JS_FALSE);
+    ns_event_put(ctx, event, "ctrlKey", JS_FALSE);
+    ns_event_put(ctx, event, "metaKey", JS_FALSE);
+    ns_event_put(ctx, event, "shiftKey", JS_FALSE);
+    ns_event_put(ctx, event, "detail", JS_NewInt32(ctx, 0));
+    ns_event_put(ctx, event, "view", JS_GetGlobalObject(ctx));
+    ns_event_put(ctx, event, "timeStamp",
+                 JS_NewFloat64(ctx, ns_perf_realm_now_ms(ctx)));
+    return event;
+}
+
+static JSValue
+ns_touch_list_after(JSContext *ctx, JSValueConst active, int index,
+                    ns_js_touch_phase phase, JSValueConst touch)
+{
+    JSValue next = JS_NewArray(ctx);
+    uint32_t n = ns_js_array_length(ctx, active);
+    uint32_t out = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        if ((int)i != index) {
+            JS_SetPropertyUint32(ctx, next, out++,
+                                 JS_GetPropertyUint32(ctx, active, i));
+        } else if (phase == NS_JS_TOUCH_MOVE) {
+            JS_SetPropertyUint32(ctx, next, out++, JS_DupValue(ctx, touch));
+        }
+    }
+    if (phase == NS_JS_TOUCH_START)
+        JS_SetPropertyUint32(ctx, next, out, JS_DupValue(ctx, touch));
+    return next;
+}
+
+gboolean
+ns_js_dispatch_touch(ns_js *js, ns_js_touch_phase phase, int id,
+                     const ns_node *hit, double client_x, double client_y,
+                     double page_x, double page_y,
+                     gboolean *default_prevented)
+{
+    static const char *const pointer_types[] = {
+        "pointerdown", "pointermove", "pointerup", "pointercancel",
+    };
+    static const char *const touch_types[] = {
+        "touchstart", "touchmove", "touchend", "touchcancel",
+    };
+    if (default_prevented) *default_prevented = FALSE;
+    if (!js || !js->ctx || js->halted || js->in_pump) return FALSE;
+    if (id < 0 || id >= NS_TOUCH_POINTS_MAX) return FALSE;
+    if (phase < NS_JS_TOUCH_START || phase > NS_JS_TOUCH_CANCEL) return FALSE;
+    JSContext *state_ctx = js->main_realm_ctx ? js->main_realm_ctx : js->ctx;
+    JSValue active = ns_touch_active_list(state_ctx);
+    uint32_t n_active = ns_js_array_length(state_ctx, active);
+    int index = -1;
+    const ns_node *target = NULL;
+    for (uint32_t i = 0; i < n_active && index < 0; i++) {
+        JSValue touch = JS_GetPropertyUint32(state_ctx, active, i);
+        if (ns_touch_identifier(state_ctx, touch) == id) {
+            index = (int)i;
+            target = ns_touch_target_node(state_ctx, touch);
+        }
+        JS_FreeValue(state_ctx, touch);
+    }
+    gboolean starting = phase == NS_JS_TOUCH_START;
+    if (starting) target = index < 0 ? hit : NULL;
+    if (!target) {
+        if (index >= 0)
+            ns_touch_store_active_list(state_ctx,
+                ns_touch_list_after(state_ctx, active, index,
+                                    NS_JS_TOUCH_END, JS_UNDEFINED));
+        JS_FreeValue(state_ctx, active);
+        return FALSE;
+    }
+    if (starting && n_active == 0) js->touch_primary = id + 1;
+    gboolean primary = js->touch_primary == id + 1;
+    gboolean pressed = phase == NS_JS_TOUCH_START || phase == NS_JS_TOUCH_MOVE;
+    gboolean ending = phase == NS_JS_TOUCH_END || phase == NS_JS_TOUCH_CANCEL;
+    if (starting) {
+        ns_touch_fire_pointer(js, target, "pointerover", id, primary, FALSE,
+                              client_x, client_y, page_x, page_y);
+        ns_touch_fire_pointer(js, target, "pointerenter", id, primary, FALSE,
+                              client_x, client_y, page_x, page_y);
+    }
+    if (phase != NS_JS_TOUCH_MOVE && phase != NS_JS_TOUCH_CANCEL)
+        ns_js_note_user_activation(js);
+    JSContext *ctx = NULL;
+    JSValue pointer_event = ns_touch_pointer_event(js, target,
+                                                   pointer_types[phase], id,
+                                                   primary, pressed, client_x,
+                                                   client_y, page_x, page_y,
+                                                   &ctx);
+    JSValue touch = ns_touch_new(ctx, id, target, pointer_event, pressed);
+    if (phase == NS_JS_TOUCH_START || phase == NS_JS_TOUCH_END) {
+        ns_js_popover_light_dismiss(js, target, phase == NS_JS_TOUCH_END);
+        ns_js_dialog_light_dismiss(js, target, phase == NS_JS_TOUCH_END);
+    }
+    ns_js_dispatch_built_event(js, target, pointer_types[phase],
+                               pointer_event, NULL);
+    if (ending) {
+        ns_touch_fire_pointer(js, target, "pointerout", id, primary, FALSE,
+                              client_x, client_y, page_x, page_y);
+        ns_touch_fire_pointer(js, target, "pointerleave", id, primary, FALSE,
+                              client_x, client_y, page_x, page_y);
+        if (primary) js->touch_primary = 0;
+    }
+    JSValue next = ns_touch_list_after(state_ctx, active, index, phase, touch);
+    JS_FreeValue(state_ctx, active);
+    ns_touch_store_active_list(state_ctx, JS_DupValue(state_ctx, next));
+    JSValue touch_event = ns_touch_event_new(ctx, state_ctx, next, target,
+                                             touch_types[phase], touch);
+    JS_FreeValue(state_ctx, next);
+    JS_FreeValue(ctx, touch);
+    return ns_js_dispatch_built_event(js, target, touch_types[phase],
+                                      touch_event, default_prevented);
+}
+
+void
+ns_js_set_touch_compat(ns_js *js, gboolean compat)
+{
+    if (js) js->touch_compat = compat;
 }
 
 static void
@@ -43742,7 +44078,7 @@ ns_element_setAttribute(JSContext *ctx, JSValueConst this_val, int argc, JSValue
                 _j->repaint_cb(_j->repaint_user_data);
         }
         if (_j) ns_js_record_attr_change(_j, n, name, old_copy);
-        if (_j) ns_ce_attr_changed(_j, n, name, old_copy, val);
+        if (_j) ns_ce_attr_changed(_j, n, name, old_copy, val, NULL);
         if (changed && g_ascii_strcasecmp(name, "type") == 0 &&
             ns_node_is_tag(n, NS_TAG_INPUT))
             ns_input_resanitize_value(n);
@@ -57003,8 +57339,8 @@ ns_media_resolve_src(JSContext *ctx, ns_node *node)
     }
     if (!src || !*src) return NULL;
     ns_js *js = js_from_ctx(ctx);
-    return (js && js->current_url) ? ns_url_resolve(js->current_url, src)
-                                   : g_strdup(src);
+    const char *base = js ? ns_js_realm_url_or_current(js, ctx) : NULL;
+    return (base && *base) ? ns_url_resolve(base, src) : g_strdup(src);
 }
 
 static gboolean
@@ -57083,15 +57419,17 @@ typedef struct {
 } ns_media_helper_fetch;
 
 static gboolean
-ns_media_helper_url_blocked(ns_js *js, const char *url)
+ns_media_helper_url_blocked(ns_js *js, JSContext *ctx, const char *url)
 {
-    const char *page = js->current_url;
-    gboolean mixed = page &&
-        g_ascii_strncasecmp(page, "https://", 8) == 0 &&
-        g_ascii_strncasecmp(url, "http://", 7) == 0 &&
-        !ns_csp_upgrades_insecure_requests(js->csp);
-    gboolean csp = js->csp &&
-        !ns_csp_allows(js->csp, NS_CSP_MEDIA, url, page);
+    const char *page = ns_js_realm_url_or_current(js, ctx);
+    gboolean secure_ctx =
+        (page && g_ascii_strncasecmp(page, "https://", 8) == 0) ||
+        (js->current_url && g_ascii_strncasecmp(js->current_url, "https://", 8) == 0);
+    gboolean mixed = secure_ctx &&
+        g_ascii_strncasecmp(url, "http://", 7) == 0;
+    const ns_csp *realm_csp = ns_js_realm_csp(js, ctx);
+    gboolean csp = realm_csp &&
+        !ns_csp_allows(realm_csp, NS_CSP_MEDIA, url, page);
     return mixed || csp;
 }
 
@@ -57168,17 +57506,23 @@ ns_media_audio_open(JSContext *ctx, JSValueConst this_val, ns_node *el,
                     const char *url)
 {
     ns_js *js = js_from_ctx(ctx);
+    if (!js || ns_js_realm_is_retired(js, ctx)) {
+        if (js) ns_js_dispatch_event(js, el, "error", NULL);
+        return;
+    }
+    g_autofree char *upgraded = ns_js_realm_upgrade_insecure(js, ctx, url);
+    const char *target = upgraded ? upgraded : url;
     char *token = ns_media_token(ctx, el);
     JSValue opened = JS_GetPropertyStr(ctx, this_val, "_nd_audio_url");
     const char *opened_url = JS_ToCString(ctx, opened);
     gboolean same = opened_url && JS_IsString(opened) &&
-                    strcmp(opened_url, url) == 0;
+                    strcmp(opened_url, target) == 0;
     JS_FreeCString(ctx, opened_url);
     JS_FreeValue(ctx, opened);
     if (!same) {
-        JS_SetPropertyStr(ctx, this_val, "_nd_audio_url", JS_NewString(ctx, url));
+        JS_SetPropertyStr(ctx, this_val, "_nd_audio_url", JS_NewString(ctx, target));
         JS_SetPropertyStr(ctx, this_val, "_nd_audio_duration", JS_UNDEFINED);
-        if (ns_media_helper_url_blocked(js, url)) {
+        if (ns_media_helper_url_blocked(js, ctx, target)) {
             ns_js_dispatch_event(js, el, "error", NULL);
         } else {
             if (!js->media_helper_fetches)
@@ -57187,10 +57531,10 @@ ns_media_audio_open(JSContext *ctx, JSValueConst this_val, ns_node *el,
             f->js = js;
             f->el = JS_DupValue(ctx, this_val);
             f->token = g_strdup(token);
-            f->url = g_strdup(url);
+            f->url = g_strdup(target);
             g_ptr_array_add(js->media_helper_fetches, f);
-            ns_net_fetch_media_async(url, js->current_url, NULL,
-                                     ns_media_helper_fetched, f);
+            ns_net_fetch_media_async(target, ns_js_realm_url_or_current(js, ctx),
+                                     NULL, ns_media_helper_fetched, f);
         }
     }
     g_free(token);
@@ -64640,9 +64984,9 @@ ns_ce_upgrade_element_with(ns_js *js, ns_node *node, JSValueConst klass_arg,
                 const char *current = ns_element_get_attr(node, aname);
                 if (current) {
                     JSValue val = JS_NewString(ctx, current);
-                    JSValueConst args[3] = { av, JS_NULL, val };
+                    JSValueConst args[4] = { av, JS_NULL, val, JS_NULL };
                     ns_ce_call_callback(ctx, elem, klass,
-                                        "attributeChangedCallback", 3, args);
+                                        "attributeChangedCallback", 4, args);
                     JS_FreeValue(ctx, val);
                 }
                 JS_FreeCString(ctx, aname);
@@ -64794,11 +65138,13 @@ ns_ce_upgrade_subtree_detached(ns_js *js, ns_node *root)
 
 static void
 ns_ce_attr_changed(ns_js *js, ns_node *node, const char *attr,
-                   const char *old_value, const char *new_value)
+                   const char *old_value, const char *new_value,
+                   const char *namespace_uri)
 {
-    if (js && node && attr && js->ctx && !js->halted)
+    gboolean namespaced = namespace_uri && *namespace_uri;
+    if (!namespaced && js && node && attr && js->ctx && !js->halted)
         ns_popover_attr_changed(js, node, attr, old_value, new_value);
-    if (js && attr && !old_value && new_value &&
+    if (!namespaced && js && attr && !old_value && new_value &&
         g_ascii_strcasecmp(attr, "src") == 0 &&
         ns_node_is_tag(node, NS_TAG_SCRIPT) &&
         !(node->flags & (NS_NODE_SVG_NS | NS_NODE_FOREIGN_NS))) {
@@ -64838,10 +65184,13 @@ ns_ce_attr_changed(ns_js *js, ns_node *node, const char *attr,
         JSValue name_v = JS_NewString(ctx, attr);
         JSValue old_v  = old_value ? JS_NewString(ctx, old_value) : JS_NULL;
         JSValue new_v  = new_value ? JS_NewString(ctx, new_value) : JS_NULL;
-        JSValueConst args[3] = { name_v, old_v, new_v };
+        JSValue ns_v = namespaced ? JS_NewString(ctx, namespace_uri)
+                                  : JS_NULL;
+        JSValueConst args[4] = { name_v, old_v, new_v, ns_v };
         ns_ce_call_callback(ctx, elem, klass,
-                            "attributeChangedCallback", 3, args);
+                            "attributeChangedCallback", 4, args);
         JS_FreeValue(ctx, name_v);
+        if (!JS_IsNull(ns_v)) JS_FreeValue(ctx, ns_v);
         if (!JS_IsNull(old_v)) JS_FreeValue(ctx, old_v);
         if (!JS_IsNull(new_v)) JS_FreeValue(ctx, new_v);
         js->ce_in_attr_callback--;
@@ -65884,13 +66233,21 @@ static const char *const ns_event_handler_names[] = {
     "onwebkitanimationiteration", "onwebkitanimationstart",
     "onwebkittransitionend", "onwheel",
     "onbegin", "onend", "onrepeat",
+    "ontouchcancel", "ontouchend", "ontouchmove", "ontouchstart",
 };
+
+static gboolean
+ns_event_handler_name_exposed(const char *name)
+{
+    return !g_str_has_prefix(name, "ontouch") || ns_nav_max_touch_points() > 0;
+}
 
 static void
 ns_install_event_handler_props(JSContext *ctx, JSValueConst target)
 {
     for (gsize i = 0; i < G_N_ELEMENTS(ns_event_handler_names); i++)
-        ns_set_if_missing(ctx, target, ns_event_handler_names[i], JS_NULL);
+        if (ns_event_handler_name_exposed(ns_event_handler_names[i]))
+            ns_set_if_missing(ctx, target, ns_event_handler_names[i], JS_NULL);
 }
 
 static void
@@ -65971,6 +66328,7 @@ ns_install_event_handler_accessors(JSContext *ctx, JSValueConst proto,
     if (!JS_IsObject(proto)) return;
     for (gsize i = 0; i < G_N_ELEMENTS(ns_event_handler_names); i++) {
         const char *name = ns_event_handler_names[i];
+        if (!ns_event_handler_name_exposed(name)) continue;
         gboolean smil = strcmp(name, "onbegin") == 0 ||
                         strcmp(name, "onend") == 0 ||
                         strcmp(name, "onrepeat") == 0;
@@ -66695,6 +67053,7 @@ ns_install_node_shapes(JSContext *ctx)
     "onseeked onseeking onselect onselectionchange onselectstart " \
     "onslotchange onstalled onsubmit onsuspend ontimeupdate ontoggle " \
     "ontransitioncancel ontransitionend ontransitionrun " \
+    "ontouchcancel ontouchend ontouchmove ontouchstart " \
     "ontransitionstart onvolumechange onwaiting onwebkitanimationend " \
     "onwebkitanimationiteration onwebkitanimationstart " \
     "onwebkittransitionend onwheel "
@@ -68071,7 +68430,7 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
                           JS_NewString(ctx, "20181001000000"));
     }
     JS_SetPropertyStr(ctx, navigator, "maxTouchPoints",
-                      JS_NewInt32(ctx, 0));
+                      JS_NewInt32(ctx, ns_nav_max_touch_points()));
 
     JS_SetPropertyStr(ctx, navigator, "deviceMemory",
                       JS_NewFloat64(ctx, ns_nav_device_memory()));
@@ -68174,7 +68533,6 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
     JS_SetPropertyStr(ctx, navigator, "mimeTypes", mime_types);
 
     ns_bind_fn(ctx, navigator, "javaEnabled",       ns_returns_false, 0);
-    ns_bind_fn(ctx, navigator, "getBattery",  ns_navigator_get_battery, 0);
     ns_bind_fn(ctx, navigator, "getGamepads", ns_event_empty_array, 0);
     ns_bind_fn(ctx, navigator, "requestMIDIAccess",            ns_returns_rejected, 1);
     ns_bind_fn(ctx, navigator, "requestMediaKeySystemAccess",  ns_eme_request_access, 2);
@@ -69073,33 +69431,7 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
 #endif
     ns_bind_ctor(ctx, global, "Notification",   ns_window_notification,      2);
     ns_worker_install_constructor(ctx, global);
-    ns_bind_ctor(ctx, global, "WebSocket",      ns_window_websocket_ctor,    1);
-    {
-        JSValue ws = JS_GetPropertyStr(ctx, global, "WebSocket");
-        JSValue proto = JS_GetPropertyStr(ctx, ws, "prototype");
-        static const struct { const char *n; int v; } ws_consts[] = {
-            { "CONNECTING", 0 }, { "OPEN", 1 },
-            { "CLOSING", 2 }, { "CLOSED", 3 },
-        };
-        for (gsize i = 0; i < G_N_ELEMENTS(ws_consts); i++) {
-            JS_DefinePropertyValueStr(ctx, ws, ws_consts[i].n,
-                JS_NewInt32(ctx, ws_consts[i].v), JS_PROP_ENUMERABLE);
-            JS_DefinePropertyValueStr(ctx, proto, ws_consts[i].n,
-                JS_NewInt32(ctx, ws_consts[i].v), JS_PROP_ENUMERABLE);
-        }
-        ns_bind_fn(ctx, proto, "send",  ns_js_ws_send,         1);
-        ns_bind_fn(ctx, proto, "close", ns_js_ws_close_method, 0);
-        JSAtom binary_type = JS_NewAtom(ctx, "binaryType");
-        JS_DefinePropertyGetSet(ctx, proto, binary_type,
-            JS_NewCFunction2(ctx, ns_js_ws_binary_type_get, "get binaryType",
-                             0, JS_CFUNC_generic, 0),
-            JS_NewCFunction2(ctx, ns_js_ws_binary_type_set, "set binaryType",
-                             1, JS_CFUNC_generic, 0),
-            JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
-        JS_FreeAtom(ctx, binary_type);
-        JS_FreeValue(ctx, proto);
-        JS_FreeValue(ctx, ws);
-    }
+    ns_js_websocket_install(ctx, global);
     ns_new_class_id(&ns_es_class_id);
     JS_NewClass(js->rt, ns_es_class_id, &ns_es_class);
     ns_bind_ctor(ctx, global, "EventSource",    ns_window_eventsource_ctor,  2);
@@ -70533,6 +70865,9 @@ ns_realmdoc_getElementById(JSContext *ctx, JSValueConst this_val,
     return found ? ns_make_element(ctx, found) : JS_NULL;
 }
 
+static ns_node *ns_frame_load_in_progress;
+static gboolean ns_frame_load_in_due_timers;
+
 static JSValue ns_realmdoc_open(JSContext *ctx, JSValueConst this_val,
                                 int argc, JSValueConst *argv);
 static JSValue ns_realmdoc_close(JSContext *ctx, JSValueConst this_val,
@@ -71771,6 +72106,11 @@ ns_realmdoc_open(JSContext *ctx, JSValueConst this_val,
         if (host && host->kind == NS_NODE_ELEMENT &&
             (ns_node_is_tag(host, NS_TAG_IFRAME) ||
              ns_node_is_tag(host, NS_TAG_FRAME))) {
+            if (host == ns_frame_load_in_progress &&
+                !!js->running_due_timers == !!ns_frame_load_in_due_timers)
+                ns_element_set_attr(host, "data-nd-frame-load-muted", "1");
+            if (!ns_element_get_attr(host, "data-nd-frame-load-muted"))
+                ns_element_remove_attr(host, "data-nd-frame-load-fired");
             ns_element_set_attr(host, "data-nd-doc-written", "1");
             ns_realmdoc_abort_frame_navigation(js, host);
         }
@@ -79814,6 +80154,19 @@ ns_js_run_frame_javascript_url(ns_js *js, ns_node *iframe,
 }
 
 static void
+ns_js_fire_frame_load(ns_js *js, ns_node *iframe)
+{
+    ns_node *outer = ns_frame_load_in_progress;
+    gboolean outer_in_timer = ns_frame_load_in_due_timers;
+    ns_element_set_attr(iframe, "data-nd-frame-load-fired", "1");
+    ns_frame_load_in_progress = iframe;
+    ns_frame_load_in_due_timers = js->running_due_timers;
+    ns_js_dispatch_resource_event(js, iframe, "load");
+    ns_frame_load_in_progress = outer;
+    ns_frame_load_in_due_timers = outer_in_timer;
+}
+
+static void
 ns_js_load_iframe_in_embedder(ns_js *js, ns_node *iframe)
 {
     if (iframe) ns_element_remove_attr(iframe, "data-nd-frame-nav-pending");
@@ -79836,15 +80189,16 @@ ns_js_load_iframe_in_embedder(ns_js *js, ns_node *iframe)
             if (!ns_js_tree_has_unstarted_script(written)) {
                 ns_element_set_attr(iframe, "data-nd-frame-loaded", "1");
                 ns_css_mark_attr_dirty(iframe, "data-nd-frame-loaded", NULL);
-                if (!ns_element_get_attr(iframe, "data-nd-frame-load-fired")) {
-                    ns_element_set_attr(iframe, "data-nd-frame-load-fired", "1");
-                    ns_js_dispatch_resource_event(js, iframe, "load");
-                }
+                if (!ns_element_get_attr(iframe, "data-nd-frame-load-fired"))
+                    ns_js_fire_frame_load(js, iframe);
                 return;
             }
             adopt_written = TRUE;
         }
     }
+
+    if (!adopt_written)
+        ns_element_remove_attr(iframe, "data-nd-frame-load-muted");
 
     unsigned sandbox = ns_iframe_effective_sandbox(iframe);
     gboolean scripts_ok = !(sandbox & NS_SANDBOX_ACTIVE) ||
@@ -80332,8 +80686,7 @@ ns_js_load_iframe_in_embedder(ns_js *js, ns_node *iframe)
     if (!ns_element_get_attr(iframe, "data-nd-frame-nav-pending") &&
         !(adopt_written &&
           ns_element_get_attr(iframe, "data-nd-frame-load-fired"))) {
-        ns_element_set_attr(iframe, "data-nd-frame-load-fired", "1");
-        ns_js_dispatch_resource_event(js, iframe, "load");
+        ns_js_fire_frame_load(js, iframe);
     }
 
     if (resp) ns_response_free(resp);

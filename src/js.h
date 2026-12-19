@@ -380,6 +380,20 @@ gboolean ns_js_dispatch_mouse_event_detail(ns_js *js, const ns_node *target,
                                            const ns_node *related,
                                            gboolean *default_prevented);
 const ns_node *ns_js_pointer_event_target(ns_js *js, const ns_node *hit);
+
+typedef enum {
+    NS_JS_TOUCH_START,
+    NS_JS_TOUCH_MOVE,
+    NS_JS_TOUCH_END,
+    NS_JS_TOUCH_CANCEL,
+} ns_js_touch_phase;
+
+gboolean ns_js_dispatch_touch(ns_js *js, ns_js_touch_phase phase, int id,
+                              const ns_node *hit,
+                              double client_x, double client_y,
+                              double page_x, double page_y,
+                              gboolean *default_prevented);
+void     ns_js_set_touch_compat(ns_js *js, gboolean compat);
 gboolean       ns_js_pointer_locked(ns_js *js);
 void           ns_js_set_locked_movement(ns_js *js, gboolean locked, int dx,
                                          int dy);

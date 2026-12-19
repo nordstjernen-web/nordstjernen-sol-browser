@@ -965,10 +965,12 @@ secure_cookie_blocks_overlay(ns_cookie_partition *p, const ns_cookie *fresh)
 }
 
 static int
-cmp_last_access(gconstpointer a, gconstpointer b)
+cmp_evict(gconstpointer a, gconstpointer b)
 {
     const ns_cookie *ca = *(const ns_cookie *const *)a;
     const ns_cookie *cb = *(const ns_cookie *const *)b;
+    if (ca->secure != cb->secure) return ca->secure ? 1 : -1;
+    if (ca->httponly != cb->httponly) return ca->httponly ? 1 : -1;
     return ca->last_access < cb->last_access ? -1
          : ca->last_access > cb->last_access ? 1 : 0;
 }
@@ -981,7 +983,8 @@ partition_remove_locked(ns_cookie_partition *p, ns_cookie *c)
 }
 
 static void
-partition_evict_locked(ns_cookie_partition *p, const char *domain)
+partition_evict_locked(ns_cookie_partition *p, const char *domain,
+                       gboolean req_secure)
 {
     gint64 now = now_s();
     GPtrArray *same_domain = g_ptr_array_new();
@@ -1003,14 +1006,21 @@ partition_evict_locked(ns_cookie_partition *p, const char *domain)
     gboolean over = same_domain->len > NS_COOKIES_PER_DOMAIN ||
                     g_hash_table_size(p->cookies) > NS_COOKIES_PER_PARTITION;
     if (over) {
-        g_ptr_array_sort(same_domain, cmp_last_access);
-        for (guint i = 0; same_domain->len - i > NS_COOKIES_PER_DOMAIN; i++)
-            g_hash_table_add(victims, g_ptr_array_index(same_domain, i));
-        g_ptr_array_sort(all, cmp_last_access);
+        g_ptr_array_sort(same_domain, cmp_evict);
+        guint domain_rem = same_domain->len;
+        for (guint i = 0; i < same_domain->len && domain_rem > NS_COOKIES_PER_DOMAIN; i++) {
+            ns_cookie *c = g_ptr_array_index(same_domain, i);
+            if (!req_secure && c->secure) continue;
+            if (g_hash_table_add(victims, c)) domain_rem--;
+        }
+        g_ptr_array_sort(all, cmp_evict);
         for (guint i = 0;
              g_hash_table_size(p->cookies) - g_hash_table_size(victims) >
-                 NS_COOKIES_PER_PARTITION && i < all->len; i++)
-            g_hash_table_add(victims, g_ptr_array_index(all, i));
+                 NS_COOKIES_PER_PARTITION && i < all->len; i++) {
+            ns_cookie *c = g_ptr_array_index(all, i);
+            if (!req_secure && c->secure) continue;
+            g_hash_table_add(victims, c);
+        }
         g_hash_table_iter_init(&it, victims);
         while (g_hash_table_iter_next(&it, &v, NULL))
             partition_remove_locked(p, v);
@@ -1080,7 +1090,7 @@ ns_cookie_store_set(const char *partition, const char *url,
         ns_cookie *stored = cookie_copy(&fresh);
         g_hash_table_replace(p->cookies, stored->key, stored);
         store_queue_locked(p->name, stored, FALSE);
-        partition_evict_locked(p, stored->domain);
+        partition_evict_locked(p, stored->domain, req.secure);
         changed = TRUE;
     }
     if (changed) {
@@ -1340,7 +1350,28 @@ store_insert_row_locked(GVariant *row, GHashTable *per_partition)
                   &c.host_only, &path, &name, &value, &c.expires, &c.secure,
                   &c.httponly, &c.samesite, &c.source, &c.created,
                   &c.last_access);
-    if (!*partition || !*domain) return TRUE;
+    if (!*partition || !*domain || path[0] != '/') return TRUE;
+    if (line_has_forbidden_control(partition) ||
+        line_has_forbidden_control(domain) ||
+        line_has_forbidden_control(path) ||
+        line_has_forbidden_control(name) ||
+        line_has_forbidden_control(value) ||
+        strchr(name, '=') || strchr(name, ';') || strchr(value, ';'))
+        return TRUE;
+    gsize name_len = strlen(name);
+    gsize value_len = strlen(value);
+    if (name_len + value_len > NS_COOKIE_MAX_PAIR_BYTES) return TRUE;
+    if (c.samesite == NS_COOKIE_SAMESITE_NONE && !c.secure) return TRUE;
+    if (bytes_have_prefix(name, name_len, "__Secure-") && !c.secure) return TRUE;
+    if (bytes_have_prefix(name, name_len, "__Host-") &&
+        (!c.secure || !c.host_only || strcmp(path, "/") != 0))
+        return TRUE;
+    if (c.expires < 0) return TRUE;
+    if (c.expires > 0) {
+        gint64 now = now_s();
+        if (c.expires - now > NS_COOKIE_MAX_AGE_S)
+            c.expires = now + NS_COOKIE_MAX_AGE_S;
+    }
     guint count = GPOINTER_TO_UINT(g_hash_table_lookup(per_partition,
                                                        partition));
     if (count >= NS_COOKIES_PER_PARTITION) return TRUE;

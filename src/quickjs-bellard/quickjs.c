@@ -24026,20 +24026,19 @@ static void __attribute((unused)) dump_token(JSParseState *s,
 /* Note: we no longer support '\r' as line terminator */
 static int get_line_col(int *pcol_num, const uint8_t *buf, size_t len)
 {
-    int line_num, col_num, c;
-    size_t i;
-    
+    const uint8_t *line_start = buf, *buf_end = buf + len, *p;
+    size_t i, line_len;
+    int line_num, col_num;
+
     line_num = 0;
-    col_num = 0;
-    for(i = 0; i < len; i++) {
-        c = buf[i];
-        if (c == '\n') {
-            line_num++;
-            col_num = 0;
-        } else if (c < 0x80 || c >= 0xc0) {
-            col_num++;
-        }
+    while ((p = memchr(line_start, '\n', buf_end - line_start)) != NULL) {
+        line_num++;
+        line_start = p + 1;
     }
+    line_len = buf_end - line_start;
+    col_num = 0;
+    for(i = 0; i < line_len; i++)
+        col_num += (line_start[i] & 0xc0) != 0x80;
     *pcol_num = col_num;
     return line_num;
 }

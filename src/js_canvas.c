@@ -52,6 +52,46 @@ ns_cr_bound_point(cairo_t *cr, double *x, double *y)
     *y = dy;
 }
 
+static int
+ns_args_finite(JSContext *ctx, JSValueConst *argv, int n, double *out)
+{
+    int finite = 1;
+    for (int i = 0; i < n; i++) {
+        if (JS_ToFloat64(ctx, &out[i], argv[i])) return -1;
+        if (!isfinite(out[i])) finite = 0;
+    }
+    return finite;
+}
+
+#define NS_RETURN_UNLESS_FINITE(ctx, argv, n, out)                      \
+    do {                                                                \
+        int finite_ = ns_args_finite(ctx, argv, n, out);                \
+        if (finite_ < 0) return JS_EXCEPTION;                           \
+        if (!finite_) return JS_UNDEFINED;                              \
+    } while (0)
+
+#define NS_THROW_UNLESS_FINITE(ctx, argv, n, out)                       \
+    do {                                                                \
+        int finite_ = ns_args_finite(ctx, argv, n, out);                \
+        if (finite_ < 0) return JS_EXCEPTION;                           \
+        if (!finite_)                                                   \
+            return JS_ThrowTypeError(ctx,                               \
+                "The provided double value is non-finite.");            \
+    } while (0)
+
+static gboolean
+ns_enforce_range_long(JSContext *ctx, JSValueConst v, int32_t *out)
+{
+    double d;
+    if (JS_ToFloat64(ctx, &d, v)) return FALSE;
+    if (!isfinite(d) || trunc(d) < -2147483648.0 || trunc(d) > 2147483647.0) {
+        JS_ThrowTypeError(ctx, "The provided value is outside the range of a long.");
+        return FALSE;
+    }
+    *out = (int32_t)trunc(d);
+    return TRUE;
+}
+
 static void
 ns_cr_move_to(cairo_t *cr, double x, double y)
 {
@@ -147,7 +187,6 @@ ns_canvas_state_free(gpointer data)
     if (st->stroke_pattern) cairo_pattern_destroy(st->stroke_pattern);
     if (st->cr)   cairo_destroy(st->cr);
     if (st->surf) cairo_surface_destroy(st->surf);
-    if (JS_IsObject(st->ctx2d)) JS_FreeValueRT(st->rt, st->ctx2d);
     if (st->owned_node) ns_node_free(st->owned_node);
     if (st->link && !st->link_source) ns_offscreen_link_close(st->link);
     ns_offscreen_link_unref(st->link);
@@ -889,6 +928,28 @@ ns_canvas_state_for(ns_js *js, const ns_node *el)
 }
 
 void
+ns_canvas_state_context_gone(ns_js *js, const ns_node *el, JSValueConst context)
+{
+    ns_canvas_state *st = js && js->canvas_states && el
+        ? g_hash_table_lookup(js->canvas_states, el) : NULL;
+    if (st && JS_IsObject(st->ctx2d) &&
+        JS_VALUE_GET_PTR(st->ctx2d) == JS_VALUE_GET_PTR(context))
+        st->ctx2d = JS_UNDEFINED;
+}
+
+void
+ns_canvas_state_drop_owned(ns_js *js, const ns_node *el)
+{
+    if (!js || !el) return;
+    if (js->linked_canvases)
+        g_ptr_array_remove(js->linked_canvases, (gpointer)el);
+    ns_canvas_state *st = js->canvas_states
+        ? g_hash_table_lookup(js->canvas_states, el) : NULL;
+    if (st && st->owned_node == el)
+        g_hash_table_remove(js->canvas_states, el);
+}
+
+void
 ns_canvas_state_forget_node(ns_js *js, const ns_node *n)
 {
     if (!js || !js->canvas_states || !n) return;
@@ -1557,13 +1618,14 @@ ns_draw_strokerect(cairo_t *cr, void *vud)
 JSValue
 ns_ctx_fillRect(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
+    double v[4];
     if (argc < 4) return JS_UNDEFINED;
+    NS_RETURN_UNLESS_FINITE(ctx, argv, 4, v);
     ns_canvas_state *st = ns_ctx_state(ctx, this_val);
     if (!st) return JS_UNDEFINED;
     ns_ctx_sync_styles(ctx, this_val, st);
     ns_draw_rect_ud u = {
-        .x = ns_arg_d(ctx, argv[0]), .y = ns_arg_d(ctx, argv[1]),
-        .w = ns_arg_d(ctx, argv[2]), .h = ns_arg_d(ctx, argv[3]),
+        .x = v[0], .y = v[1], .w = v[2], .h = v[3],
         .lw = st->line_width, .ctx = ctx, .this_val = this_val, .st = st,
     };
     ns_ctx_with_shadow(ctx, this_val, st, ns_draw_fillrect, &u);
@@ -1574,13 +1636,14 @@ ns_ctx_fillRect(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *a
 JSValue
 ns_ctx_strokeRect(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
+    double v[4];
     if (argc < 4) return JS_UNDEFINED;
+    NS_RETURN_UNLESS_FINITE(ctx, argv, 4, v);
     ns_canvas_state *st = ns_ctx_state(ctx, this_val);
     if (!st) return JS_UNDEFINED;
     ns_ctx_sync_styles(ctx, this_val, st);
     ns_draw_rect_ud u = {
-        .x = ns_arg_d(ctx, argv[0]), .y = ns_arg_d(ctx, argv[1]),
-        .w = ns_arg_d(ctx, argv[2]), .h = ns_arg_d(ctx, argv[3]),
+        .x = v[0], .y = v[1], .w = v[2], .h = v[3],
         .lw = st->line_width, .ctx = ctx, .this_val = this_val, .st = st,
     };
     ns_ctx_with_shadow(ctx, this_val, st, ns_draw_strokerect, &u);
@@ -1591,14 +1654,14 @@ ns_ctx_strokeRect(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst 
 JSValue
 ns_ctx_clearRect(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
+    double v[4];
     if (argc < 4) return JS_UNDEFINED;
-    double x = ns_arg_d(ctx, argv[0]), y = ns_arg_d(ctx, argv[1]);
-    double w = ns_arg_d(ctx, argv[2]), h = ns_arg_d(ctx, argv[3]);
+    NS_RETURN_UNLESS_FINITE(ctx, argv, 4, v);
     ns_canvas_state *st = ns_ctx_state(ctx, this_val);
     if (!st) return JS_UNDEFINED;
     cairo_save(st->cr);
     cairo_set_operator(st->cr, CAIRO_OPERATOR_CLEAR);
-    ns_paint_rect_keeping_path(st->cr, x, y, w, h, FALSE);
+    ns_paint_rect_keeping_path(st->cr, v[0], v[1], v[2], v[3], FALSE);
     cairo_restore(st->cr);
     ns_js_request_repaint(js_from_ctx(ctx));
     return JS_UNDEFINED;
@@ -1625,34 +1688,34 @@ ns_ctx_closePath(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *
 JSValue
 ns_ctx_moveTo(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
+    double v[2];
     if (argc < 2) return JS_UNDEFINED;
-    double x = ns_arg_d(ctx, argv[0]), y = ns_arg_d(ctx, argv[1]);
+    NS_RETURN_UNLESS_FINITE(ctx, argv, 2, v);
     ns_canvas_state *st = ns_ctx_state(ctx, this_val);
-    if (st) ns_cr_move_to(st->cr, x, y);
+    if (st) ns_cr_move_to(st->cr, v[0], v[1]);
     return JS_UNDEFINED;
 }
 
 JSValue
 ns_ctx_lineTo(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
+    double v[2];
     if (argc < 2) return JS_UNDEFINED;
-    double x = ns_arg_d(ctx, argv[0]), y = ns_arg_d(ctx, argv[1]);
+    NS_RETURN_UNLESS_FINITE(ctx, argv, 2, v);
     ns_canvas_state *st = ns_ctx_state(ctx, this_val);
-    if (st) ns_cr_line_to(st->cr, x, y);
+    if (st) ns_cr_line_to(st->cr, v[0], v[1]);
     return JS_UNDEFINED;
 }
 
 JSValue
 ns_ctx_arc(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
+    double v[5];
     if (argc < 5) return JS_UNDEFINED;
+    NS_RETURN_UNLESS_FINITE(ctx, argv, 5, v);
     ns_canvas_state *st = ns_ctx_state(ctx, this_val);
     if (!st) return JS_UNDEFINED;
-    double x = ns_arg_d(ctx, argv[0]);
-    double y = ns_arg_d(ctx, argv[1]);
-    double r = ns_arg_d(ctx, argv[2]);
-    double a0 = ns_arg_d(ctx, argv[3]);
-    double a1 = ns_arg_d(ctx, argv[4]);
+    double x = v[0], y = v[1], r = v[2], a0 = v[3], a1 = v[4];
     if (r < 0)
         return ns_canvas_throw_dom(ctx, "IndexSizeError",
                                    "arc radius must not be negative");
@@ -1665,11 +1728,11 @@ ns_ctx_arc(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 JSValue
 ns_ctx_rect(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
+    double v[4];
     if (argc < 4) return JS_UNDEFINED;
-    double x = ns_arg_d(ctx, argv[0]), y = ns_arg_d(ctx, argv[1]);
-    double w = ns_arg_d(ctx, argv[2]), h = ns_arg_d(ctx, argv[3]);
+    NS_RETURN_UNLESS_FINITE(ctx, argv, 4, v);
     ns_canvas_state *st = ns_ctx_state(ctx, this_val);
-    if (st) cairo_rectangle(st->cr, x, y, w, h);
+    if (st) cairo_rectangle(st->cr, v[0], v[1], v[2], v[3]);
     return JS_UNDEFINED;
 }
 
@@ -1995,28 +2058,31 @@ ns_ctx_endLayer(JSContext *ctx, JSValueConst this_val, int argc,
 JSValue
 ns_ctx_translate(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
+    double v[2];
     if (argc < 2) return JS_UNDEFINED;
-    double tx = ns_arg_d(ctx, argv[0]), ty = ns_arg_d(ctx, argv[1]);
+    NS_RETURN_UNLESS_FINITE(ctx, argv, 2, v);
     ns_canvas_state *st = ns_ctx_state(ctx, this_val);
-    if (st) cairo_translate(st->cr, tx, ty);
+    if (st) cairo_translate(st->cr, v[0], v[1]);
     return JS_UNDEFINED;
 }
 
 JSValue
 ns_ctx_scale(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
+    double v[2];
     if (argc < 2) return JS_UNDEFINED;
-    double sx = ns_arg_d(ctx, argv[0]), sy = ns_arg_d(ctx, argv[1]);
+    NS_RETURN_UNLESS_FINITE(ctx, argv, 2, v);
     ns_canvas_state *st = ns_ctx_state(ctx, this_val);
-    if (st) cairo_scale(st->cr, sx, sy);
+    if (st) cairo_scale(st->cr, v[0], v[1]);
     return JS_UNDEFINED;
 }
 
 JSValue
 ns_ctx_rotate(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
+    double angle;
     if (argc < 1) return JS_UNDEFINED;
-    double angle = ns_arg_d(ctx, argv[0]);
+    NS_RETURN_UNLESS_FINITE(ctx, argv, 1, &angle);
     ns_canvas_state *st = ns_ctx_state(ctx, this_val);
     if (st) cairo_rotate(st->cr, angle);
     return JS_UNDEFINED;
@@ -2241,10 +2307,14 @@ ns_ctx_fillText(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *a
     ns_ctx_sync_styles(ctx, this_val, st);
     const char *text = JS_ToCString(ctx, argv[0]);
     if (!text) return JS_UNDEFINED;
-    double x = ns_arg_d(ctx, argv[1]);
-    double y = ns_arg_d(ctx, argv[2]);
-    double mw = argc >= 4 ? ns_arg_d(ctx, argv[3]) : 0;
-    ns_ctx_paint_text(ctx, this_val, st, text, x, y, mw, FALSE);
+    double v[3];
+    int n = argc >= 4 && !JS_IsUndefined(argv[3]) ? 3 : 2;
+    int finite = ns_args_finite(ctx, argv + 1, n, v);
+    if (finite <= 0) {
+        JS_FreeCString(ctx, text);
+        return finite < 0 ? JS_EXCEPTION : JS_UNDEFINED;
+    }
+    ns_ctx_paint_text(ctx, this_val, st, text, v[0], v[1], n == 3 ? v[2] : 0, FALSE);
     JS_FreeCString(ctx, text);
     ns_js_request_repaint(js_from_ctx(ctx));
     return JS_UNDEFINED;
@@ -2293,11 +2363,12 @@ JSValue
 ns_ctx_quadraticCurveTo(JSContext *ctx, JSValueConst this_val,
                         int argc, JSValueConst *argv)
 {
+    double v[4];
     if (argc < 4) return JS_UNDEFINED;
+    NS_RETURN_UNLESS_FINITE(ctx, argv, 4, v);
     ns_canvas_state *st = ns_ctx_state(ctx, this_val);
     if (!st) return JS_UNDEFINED;
-    double cpx = ns_arg_d(ctx, argv[0]), cpy = ns_arg_d(ctx, argv[1]);
-    double x   = ns_arg_d(ctx, argv[2]), y   = ns_arg_d(ctx, argv[3]);
+    double cpx = v[0], cpy = v[1], x = v[2], y = v[3];
     double x0, y0;
     if (!cairo_has_current_point(st->cr))
         ns_cr_move_to(st->cr, cpx, cpy);
@@ -2313,12 +2384,11 @@ JSValue
 ns_ctx_bezierCurveTo(JSContext *ctx, JSValueConst this_val,
                      int argc, JSValueConst *argv)
 {
+    double v[6];
     if (argc < 6) return JS_UNDEFINED;
-    double x1 = ns_arg_d(ctx, argv[0]), y1 = ns_arg_d(ctx, argv[1]);
-    double x2 = ns_arg_d(ctx, argv[2]), y2 = ns_arg_d(ctx, argv[3]);
-    double x3 = ns_arg_d(ctx, argv[4]), y3 = ns_arg_d(ctx, argv[5]);
+    NS_RETURN_UNLESS_FINITE(ctx, argv, 6, v);
     ns_canvas_state *st = ns_ctx_state(ctx, this_val);
-    if (st) ns_cr_curve_to(st->cr, x1, y1, x2, y2, x3, y3);
+    if (st) ns_cr_curve_to(st->cr, v[0], v[1], v[2], v[3], v[4], v[5]);
     return JS_UNDEFINED;
 }
 
@@ -2326,12 +2396,12 @@ JSValue
 ns_ctx_arcTo(JSContext *ctx, JSValueConst this_val,
              int argc, JSValueConst *argv)
 {
+    double v[5];
     if (argc < 5) return JS_UNDEFINED;
+    NS_RETURN_UNLESS_FINITE(ctx, argv, 5, v);
     ns_canvas_state *st = ns_ctx_state(ctx, this_val);
     if (!st) return JS_UNDEFINED;
-    double x1 = ns_arg_d(ctx, argv[0]), y1 = ns_arg_d(ctx, argv[1]);
-    double x2 = ns_arg_d(ctx, argv[2]), y2 = ns_arg_d(ctx, argv[3]);
-    double r  = ns_arg_d(ctx, argv[4]);
+    double x1 = v[0], y1 = v[1], x2 = v[2], y2 = v[3], r = v[4];
     if (r < 0)
         return ns_canvas_throw_dom(ctx, "IndexSizeError",
                                    "arcTo radius must not be negative");
@@ -2373,16 +2443,13 @@ JSValue
 ns_ctx_ellipse(JSContext *ctx, JSValueConst this_val,
                int argc, JSValueConst *argv)
 {
+    double v[7];
     if (argc < 7) return JS_UNDEFINED;
+    NS_RETURN_UNLESS_FINITE(ctx, argv, 7, v);
     ns_canvas_state *st = ns_ctx_state(ctx, this_val);
     if (!st) return JS_UNDEFINED;
-    double x  = ns_arg_d(ctx, argv[0]);
-    double y  = ns_arg_d(ctx, argv[1]);
-    double rx = ns_arg_d(ctx, argv[2]);
-    double ry = ns_arg_d(ctx, argv[3]);
-    double rot = ns_arg_d(ctx, argv[4]);
-    double a0 = ns_arg_d(ctx, argv[5]);
-    double a1 = ns_arg_d(ctx, argv[6]);
+    double x = v[0], y = v[1], rx = v[2], ry = v[3], rot = v[4];
+    double a0 = v[5], a1 = v[6];
     if (rx < 0 || ry < 0)
         return ns_canvas_throw_dom(ctx, "IndexSizeError",
                                    "ellipse radius must not be negative");
@@ -2410,19 +2477,47 @@ ns_ctx_clip(JSContext *ctx, JSValueConst this_val,
 }
 
 static gboolean
+ns_matrix_is_finite(const cairo_matrix_t *m)
+{
+    return isfinite(m->xx) && isfinite(m->yx) && isfinite(m->xy) &&
+           isfinite(m->yy) && isfinite(m->x0) && isfinite(m->y0);
+}
+
+static int
+ns_matrix_member(JSContext *ctx, JSValueConst obj, const char *name, double *out)
+{
+    JSValue v = JS_GetPropertyStr(ctx, obj, name);
+    if (JS_IsException(v)) return -1;
+    if (JS_IsUndefined(v)) return 0;
+    int failed = JS_ToFloat64(ctx, out, v);
+    JS_FreeValue(ctx, v);
+    return failed ? -1 : 1;
+}
+
+static int
 ns_matrix_from_obj(JSContext *ctx, JSValueConst v, cairo_matrix_t *m)
 {
-    if (!JS_IsObject(v)) return FALSE;
-    double a = 1, b = 0, c = 0, d = 1, e = 0, f = 0;
-    JSValue tmp;
-    tmp = JS_GetPropertyStr(ctx, v, "a"); JS_ToFloat64(ctx, &a, tmp); JS_FreeValue(ctx, tmp);
-    tmp = JS_GetPropertyStr(ctx, v, "b"); JS_ToFloat64(ctx, &b, tmp); JS_FreeValue(ctx, tmp);
-    tmp = JS_GetPropertyStr(ctx, v, "c"); JS_ToFloat64(ctx, &c, tmp); JS_FreeValue(ctx, tmp);
-    tmp = JS_GetPropertyStr(ctx, v, "d"); JS_ToFloat64(ctx, &d, tmp); JS_FreeValue(ctx, tmp);
-    tmp = JS_GetPropertyStr(ctx, v, "e"); JS_ToFloat64(ctx, &e, tmp); JS_FreeValue(ctx, tmp);
-    tmp = JS_GetPropertyStr(ctx, v, "f"); JS_ToFloat64(ctx, &f, tmp); JS_FreeValue(ctx, tmp);
-    cairo_matrix_init(m, a, b, c, d, e, f);
-    return TRUE;
+    if (!JS_IsObject(v)) return 0;
+    static const char *const short_names[6] = { "a", "b", "c", "d", "e", "f" };
+    static const char *const long_names[6] = { "m11", "m12", "m21", "m22", "m41", "m42" };
+    double out[6] = { 1, 0, 0, 1, 0, 0 };
+    for (int i = 0; i < 6; i++) {
+        double s = 0, l = 0;
+        int has_s = ns_matrix_member(ctx, v, short_names[i], &s);
+        if (has_s < 0) return -1;
+        int has_l = ns_matrix_member(ctx, v, long_names[i], &l);
+        if (has_l < 0) return -1;
+        if (has_s && has_l && !(s == l || (isnan(s) && isnan(l)))) {
+            JS_ThrowTypeError(ctx,
+                "The '%s' and '%s' members of the matrix must be equal when both are present.",
+                short_names[i], long_names[i]);
+            return -1;
+        }
+        if (has_s) out[i] = s;
+        else if (has_l) out[i] = l;
+    }
+    cairo_matrix_init(m, out[0], out[1], out[2], out[3], out[4], out[5]);
+    return 1;
 }
 
 JSValue
@@ -2437,15 +2532,25 @@ ns_ctx_setTransform(JSContext *ctx, JSValueConst this_val,
         return JS_UNDEFINED;
     }
     if (argc == 1) {
-        if (!ns_matrix_from_obj(ctx, argv[0], &m)) return JS_UNDEFINED;
+        if (JS_IsNull(argv[0]) || JS_IsUndefined(argv[0])) {
+            cairo_identity_matrix(st->cr);
+            return JS_UNDEFINED;
+        }
+        int parsed = ns_matrix_from_obj(ctx, argv[0], &m);
+        if (parsed < 0) return JS_EXCEPTION;
+        if (parsed == 0)
+            return JS_ThrowTypeError(ctx,
+                "Failed to execute 'setTransform': parameter 1 is not of type 'DOMMatrix2DInit'.");
+        if (!ns_matrix_is_finite(&m)) return JS_UNDEFINED;
         cairo_set_matrix(st->cr, &m);
         return JS_UNDEFINED;
     }
-    if (argc < 6) return JS_UNDEFINED;
-    cairo_matrix_init(&m,
-        ns_arg_d(ctx, argv[0]), ns_arg_d(ctx, argv[1]),
-        ns_arg_d(ctx, argv[2]), ns_arg_d(ctx, argv[3]),
-        ns_arg_d(ctx, argv[4]), ns_arg_d(ctx, argv[5]));
+    if (argc < 6)
+        return JS_ThrowTypeError(ctx,
+            "Failed to execute 'setTransform': 6 arguments required, but only %d present.", argc);
+    double v[6];
+    NS_RETURN_UNLESS_FINITE(ctx, argv, 6, v);
+    cairo_matrix_init(&m, v[0], v[1], v[2], v[3], v[4], v[5]);
     cairo_set_matrix(st->cr, &m);
     return JS_UNDEFINED;
 }
@@ -2454,14 +2559,13 @@ JSValue
 ns_ctx_transform(JSContext *ctx, JSValueConst this_val,
                  int argc, JSValueConst *argv)
 {
+    double v[6];
     if (argc < 6) return JS_UNDEFINED;
+    NS_RETURN_UNLESS_FINITE(ctx, argv, 6, v);
     ns_canvas_state *st = ns_ctx_state(ctx, this_val);
     if (!st) return JS_UNDEFINED;
     cairo_matrix_t m;
-    cairo_matrix_init(&m,
-        ns_arg_d(ctx, argv[0]), ns_arg_d(ctx, argv[1]),
-        ns_arg_d(ctx, argv[2]), ns_arg_d(ctx, argv[3]),
-        ns_arg_d(ctx, argv[4]), ns_arg_d(ctx, argv[5]));
+    cairo_matrix_init(&m, v[0], v[1], v[2], v[3], v[4], v[5]);
     cairo_transform(st->cr, &m);
     return JS_UNDEFINED;
 }
@@ -2815,12 +2919,14 @@ JSValue
 ns_ctx_createLinearGradient(JSContext *ctx, JSValueConst this_val,
                             int argc, JSValueConst *argv)
 {
+    double v[4];
     if (argc < 4) return JS_NULL;
+    NS_THROW_UNLESS_FINITE(ctx, argv, 4, v);
     JSValue obj = ns_gradient_new(ctx, ns_ctx_realm(ctx, this_val), "linear");
-    ns_hset(ctx, obj, "_x0", JS_NewFloat64(ctx, ns_arg_d(ctx, argv[0])));
-    ns_hset(ctx, obj, "_y0", JS_NewFloat64(ctx, ns_arg_d(ctx, argv[1])));
-    ns_hset(ctx, obj, "_x1", JS_NewFloat64(ctx, ns_arg_d(ctx, argv[2])));
-    ns_hset(ctx, obj, "_y1", JS_NewFloat64(ctx, ns_arg_d(ctx, argv[3])));
+    ns_hset(ctx, obj, "_x0", JS_NewFloat64(ctx, v[0]));
+    ns_hset(ctx, obj, "_y0", JS_NewFloat64(ctx, v[1]));
+    ns_hset(ctx, obj, "_x1", JS_NewFloat64(ctx, v[2]));
+    ns_hset(ctx, obj, "_y1", JS_NewFloat64(ctx, v[3]));
     return obj;
 }
 
@@ -2828,18 +2934,20 @@ JSValue
 ns_ctx_createRadialGradient(JSContext *ctx, JSValueConst this_val,
                             int argc, JSValueConst *argv)
 {
+    double v[6];
     if (argc < 6) return JS_NULL;
-    double r0 = ns_arg_d(ctx, argv[2]);
-    double r1 = ns_arg_d(ctx, argv[5]);
+    NS_THROW_UNLESS_FINITE(ctx, argv, 6, v);
+    double r0 = v[2];
+    double r1 = v[5];
     if (r0 < 0.0 || r1 < 0.0)
         return ns_canvas_throw_dom(ctx, "IndexSizeError",
             "createRadialGradient radius must not be negative");
     JSValue obj = ns_gradient_new(ctx, ns_ctx_realm(ctx, this_val), "radial");
-    ns_hset(ctx, obj, "_x0", JS_NewFloat64(ctx, ns_arg_d(ctx, argv[0])));
-    ns_hset(ctx, obj, "_y0", JS_NewFloat64(ctx, ns_arg_d(ctx, argv[1])));
+    ns_hset(ctx, obj, "_x0", JS_NewFloat64(ctx, v[0]));
+    ns_hset(ctx, obj, "_y0", JS_NewFloat64(ctx, v[1]));
     ns_hset(ctx, obj, "_r0", JS_NewFloat64(ctx, r0));
-    ns_hset(ctx, obj, "_x1", JS_NewFloat64(ctx, ns_arg_d(ctx, argv[3])));
-    ns_hset(ctx, obj, "_y1", JS_NewFloat64(ctx, ns_arg_d(ctx, argv[4])));
+    ns_hset(ctx, obj, "_x1", JS_NewFloat64(ctx, v[3]));
+    ns_hset(ctx, obj, "_y1", JS_NewFloat64(ctx, v[4]));
     ns_hset(ctx, obj, "_r1", JS_NewFloat64(ctx, r1));
     return obj;
 }
@@ -2848,11 +2956,13 @@ JSValue
 ns_ctx_createConicGradient(JSContext *ctx, JSValueConst this_val,
                            int argc, JSValueConst *argv)
 {
+    double v[3];
     if (argc < 3) return JS_NULL;
+    NS_THROW_UNLESS_FINITE(ctx, argv, 3, v);
     JSValue obj = ns_gradient_new(ctx, ns_ctx_realm(ctx, this_val), "conic");
-    ns_hset(ctx, obj, "_angle", JS_NewFloat64(ctx, ns_arg_d(ctx, argv[0])));
-    ns_hset(ctx, obj, "_x0", JS_NewFloat64(ctx, ns_arg_d(ctx, argv[1])));
-    ns_hset(ctx, obj, "_y0", JS_NewFloat64(ctx, ns_arg_d(ctx, argv[2])));
+    ns_hset(ctx, obj, "_angle", JS_NewFloat64(ctx, v[0]));
+    ns_hset(ctx, obj, "_x0", JS_NewFloat64(ctx, v[1]));
+    ns_hset(ctx, obj, "_y0", JS_NewFloat64(ctx, v[2]));
     return obj;
 }
 
@@ -2860,19 +2970,20 @@ JSValue
 ns_ctx_createImageData(JSContext *ctx, JSValueConst this_val,
                        int argc, JSValueConst *argv)
 {
-    int w = 0, h = 0;
-    if (JS_IsObject(argv[0]) && !JS_IsNumber(argv[0])) {
+    int32_t w = 0, h = 0;
+    if (argc >= 2) {
+        if (!ns_enforce_range_long(ctx, argv[0], &w) ||
+            !ns_enforce_range_long(ctx, argv[1], &h))
+            return JS_EXCEPTION;
+    } else if (argc == 1 && ns_hidden_is(argv[0], NS_HK_IMAGEDATA)) {
         JSValue wv = JS_GetPropertyStr(ctx, argv[0], "width");
         JSValue hv = JS_GetPropertyStr(ctx, argv[0], "height");
         JS_ToInt32(ctx, &w, wv); JS_ToInt32(ctx, &h, hv);
         JS_FreeValue(ctx, wv); JS_FreeValue(ctx, hv);
-    } else if (argc >= 2) {
-        JS_ToInt32(ctx, &w, argv[0]);
-        JS_ToInt32(ctx, &h, argv[1]);
     } else {
         return JS_ThrowTypeError(ctx,
             "Failed to execute 'createImageData' on 'CanvasRenderingContext2D': "
-            "2 arguments required, but only 1 present.");
+            "2 arguments required, but only %d present.", argc);
     }
     int64_t aw = w < 0 ? -(int64_t)w : (int64_t)w;
     int64_t ah = h < 0 ? -(int64_t)h : (int64_t)h;
@@ -2889,11 +3000,12 @@ ns_ctx_getImageData(JSContext *ctx, JSValueConst this_val,
                     int argc, JSValueConst *argv)
 {
     (void)argc;
-    int sx = 0, sy = 0, sw = 0, sh = 0;
-    JS_ToInt32(ctx, &sx, argv[0]);
-    JS_ToInt32(ctx, &sy, argv[1]);
-    JS_ToInt32(ctx, &sw, argv[2]);
-    JS_ToInt32(ctx, &sh, argv[3]);
+    int32_t sx, sy, sw, sh;
+    if (!ns_enforce_range_long(ctx, argv[0], &sx) ||
+        !ns_enforce_range_long(ctx, argv[1], &sy) ||
+        !ns_enforce_range_long(ctx, argv[2], &sw) ||
+        !ns_enforce_range_long(ctx, argv[3], &sh))
+        return JS_EXCEPTION;
     ns_canvas_state *st = ns_ctx_state(ctx, this_val);
     if (ns_canvas_state_layer_open(st)) return ns_canvas_throw_layer_open(ctx);
     if (st && !st->origin_clean)
@@ -2953,6 +3065,21 @@ ns_ctx_putImageData(JSContext *ctx, JSValueConst this_val,
     if (ns_canvas_state_layer_open(ns_ctx_state(ctx, this_val)))
         return ns_canvas_throw_layer_open(ctx);
     if (argc < 3 || !JS_IsObject(argv[0])) return JS_UNDEFINED;
+    int32_t dx, dy;
+    if (!ns_enforce_range_long(ctx, argv[1], &dx) ||
+        !ns_enforce_range_long(ctx, argv[2], &dy))
+        return JS_EXCEPTION;
+    int64_t rx = 0, ry = 0;
+    int32_t arw = 0, arh = 0;
+    if (argc >= 7) {
+        int32_t arx, ary;
+        if (!ns_enforce_range_long(ctx, argv[3], &arx) ||
+            !ns_enforce_range_long(ctx, argv[4], &ary) ||
+            !ns_enforce_range_long(ctx, argv[5], &arw) ||
+            !ns_enforce_range_long(ctx, argv[6], &arh))
+            return JS_EXCEPTION;
+        rx = arx; ry = ary;
+    }
     JSValue wv = JS_GetPropertyStr(ctx, argv[0], "width");
     JSValue hv = JS_GetPropertyStr(ctx, argv[0], "height");
     JSValue dv = JS_GetPropertyStr(ctx, argv[0], "data");
@@ -2961,18 +3088,7 @@ ns_ctx_putImageData(JSContext *ctx, JSValueConst this_val,
     JS_FreeValue(ctx, wv); JS_FreeValue(ctx, hv);
     if (iw <= 0 || ih <= 0) { JS_FreeValue(ctx, dv); return JS_UNDEFINED; }
     if (iw > 32767 || ih > 32767) { JS_FreeValue(ctx, dv); return JS_UNDEFINED; }
-    int dx = 0, dy = 0;
-    JS_ToInt32(ctx, &dx, argv[1]);
-    JS_ToInt32(ctx, &dy, argv[2]);
-    int64_t rx = 0, ry = 0, rw = iw, rh = ih;
-    if (argc >= 7) {
-        int arx = 0, ary = 0, arw = 0, arh = 0;
-        JS_ToInt32(ctx, &arx, argv[3]);
-        JS_ToInt32(ctx, &ary, argv[4]);
-        JS_ToInt32(ctx, &arw, argv[5]);
-        JS_ToInt32(ctx, &arh, argv[6]);
-        rx = arx; ry = ary; rw = arw; rh = arh;
-    }
+    int64_t rw = argc >= 7 ? arw : iw, rh = argc >= 7 ? arh : ih;
     if (rw < 0) { rx += rw; rw = -rw; }
     if (rh < 0) { ry += rh; rh = -rh; }
     if (rx < 0)        { rw += rx; rx = 0; }
@@ -3040,10 +3156,14 @@ ns_ctx_strokeText(JSContext *ctx, JSValueConst this_val,
     ns_ctx_sync_styles(ctx, this_val, st);
     const char *text = JS_ToCString(ctx, argv[0]);
     if (!text) return JS_UNDEFINED;
-    double x = ns_arg_d(ctx, argv[1]);
-    double y = ns_arg_d(ctx, argv[2]);
-    double mw = argc >= 4 ? ns_arg_d(ctx, argv[3]) : 0;
-    ns_ctx_paint_text(ctx, this_val, st, text, x, y, mw, TRUE);
+    double v[3];
+    int n = argc >= 4 && !JS_IsUndefined(argv[3]) ? 3 : 2;
+    int finite = ns_args_finite(ctx, argv + 1, n, v);
+    if (finite <= 0) {
+        JS_FreeCString(ctx, text);
+        return finite < 0 ? JS_EXCEPTION : JS_UNDEFINED;
+    }
+    ns_ctx_paint_text(ctx, this_val, st, text, v[0], v[1], n == 3 ? v[2] : 0, TRUE);
     JS_FreeCString(ctx, text);
     ns_js_request_repaint(js_from_ctx(ctx));
     return JS_UNDEFINED;
@@ -3282,8 +3402,13 @@ ns_ctx_isPointInPath(JSContext *ctx, JSValueConst this_val,
         ns_replay_path2d(st->cr, argv[0]);
         i = 1;
     }
-    double x = ns_arg_d(ctx, argv[i]);
-    double y = ns_arg_d(ctx, argv[i + 1]);
+    double xy[2];
+    int finite = ns_args_finite(ctx, argv + i, 2, xy);
+    if (finite <= 0) {
+        ns_ctx_restore_path(st->cr, saved);
+        return finite < 0 ? JS_EXCEPTION : JS_FALSE;
+    }
+    double x = xy[0], y = xy[1];
     const char *rule_s = NULL;
     if (argc > i + 2 && JS_IsString(argv[i + 2]))
         rule_s = JS_ToCString(ctx, argv[i + 2]);
@@ -3311,8 +3436,13 @@ ns_ctx_isPointInStroke(JSContext *ctx, JSValueConst this_val,
         ns_replay_path2d(st->cr, argv[0]);
         i = 1;
     }
-    double x = ns_arg_d(ctx, argv[i]);
-    double y = ns_arg_d(ctx, argv[i + 1]);
+    double xy[2];
+    int finite = ns_args_finite(ctx, argv + i, 2, xy);
+    if (finite <= 0) {
+        ns_ctx_restore_path(st->cr, saved);
+        return finite < 0 ? JS_EXCEPTION : JS_FALSE;
+    }
+    double x = xy[0], y = xy[1];
     cairo_set_line_width(st->cr, st->line_width);
     cairo_bool_t in = cairo_in_stroke(st->cr, x, y);
     ns_ctx_restore_path(st->cr, saved);
@@ -3335,8 +3465,10 @@ ns_path2d_moveTo(JSContext *ctx, JSValueConst this_val,
     cairo_t *cr = NULL;
     JSValue err = ns_path2d_get_cr(ctx, this_val, &cr);
     if (JS_IsException(err)) return err;
+    double v[2];
     if (argc < 2) return JS_UNDEFINED;
-    ns_cr_move_to(cr, ns_arg_d(ctx, argv[0]), ns_arg_d(ctx, argv[1]));
+    NS_RETURN_UNLESS_FINITE(ctx, argv, 2, v);
+    ns_cr_move_to(cr, v[0], v[1]);
     return JS_UNDEFINED;
 }
 
@@ -3347,10 +3479,11 @@ ns_path2d_lineTo(JSContext *ctx, JSValueConst this_val,
     cairo_t *cr = NULL;
     JSValue err = ns_path2d_get_cr(ctx, this_val, &cr);
     if (JS_IsException(err)) return err;
+    double v[2];
     if (argc < 2) return JS_UNDEFINED;
-    if (!cairo_has_current_point(cr))
-        ns_cr_move_to(cr, ns_arg_d(ctx, argv[0]), ns_arg_d(ctx, argv[1]));
-    ns_cr_line_to(cr, ns_arg_d(ctx, argv[0]), ns_arg_d(ctx, argv[1]));
+    NS_RETURN_UNLESS_FINITE(ctx, argv, 2, v);
+    if (!cairo_has_current_point(cr)) ns_cr_move_to(cr, v[0], v[1]);
+    ns_cr_line_to(cr, v[0], v[1]);
     return JS_UNDEFINED;
 }
 
@@ -3373,11 +3506,10 @@ ns_path2d_bezierCurveTo(JSContext *ctx, JSValueConst this_val,
     cairo_t *cr = NULL;
     JSValue err = ns_path2d_get_cr(ctx, this_val, &cr);
     if (JS_IsException(err)) return err;
+    double v[6];
     if (argc < 6) return JS_UNDEFINED;
-    ns_cr_curve_to(cr,
-        ns_arg_d(ctx, argv[0]), ns_arg_d(ctx, argv[1]),
-        ns_arg_d(ctx, argv[2]), ns_arg_d(ctx, argv[3]),
-        ns_arg_d(ctx, argv[4]), ns_arg_d(ctx, argv[5]));
+    NS_RETURN_UNLESS_FINITE(ctx, argv, 6, v);
+    ns_cr_curve_to(cr, v[0], v[1], v[2], v[3], v[4], v[5]);
     return JS_UNDEFINED;
 }
 
@@ -3388,9 +3520,10 @@ ns_path2d_quadraticCurveTo(JSContext *ctx, JSValueConst this_val,
     cairo_t *cr = NULL;
     JSValue err = ns_path2d_get_cr(ctx, this_val, &cr);
     if (JS_IsException(err)) return err;
+    double v[4];
     if (argc < 4) return JS_UNDEFINED;
-    double cpx = ns_arg_d(ctx, argv[0]), cpy = ns_arg_d(ctx, argv[1]);
-    double x   = ns_arg_d(ctx, argv[2]), y   = ns_arg_d(ctx, argv[3]);
+    NS_RETURN_UNLESS_FINITE(ctx, argv, 4, v);
+    double cpx = v[0], cpy = v[1], x = v[2], y = v[3];
     double x0, y0;
     if (!cairo_has_current_point(cr)) ns_cr_move_to(cr, cpx, cpy);
     cairo_get_current_point(cr, &x0, &y0);
@@ -3408,12 +3541,13 @@ ns_path2d_arc(JSContext *ctx, JSValueConst this_val,
     cairo_t *cr = NULL;
     JSValue err = ns_path2d_get_cr(ctx, this_val, &cr);
     if (JS_IsException(err)) return err;
+    double v[5];
     if (argc < 5) return JS_UNDEFINED;
-    double x = ns_arg_d(ctx, argv[0]);
-    double y = ns_arg_d(ctx, argv[1]);
-    double r = ns_arg_d(ctx, argv[2]);
-    double a0 = ns_arg_d(ctx, argv[3]);
-    double a1 = ns_arg_d(ctx, argv[4]);
+    NS_RETURN_UNLESS_FINITE(ctx, argv, 5, v);
+    double x = v[0], y = v[1], r = v[2], a0 = v[3], a1 = v[4];
+    if (r < 0)
+        return ns_canvas_throw_dom(ctx, "IndexSizeError",
+                                   "arc radius must not be negative");
     gboolean ccw = argc >= 6 && JS_ToBool(ctx, argv[5]);
     if (ccw) cairo_arc_negative(cr, x, y, r, a0, a1);
     else     cairo_arc(cr, x, y, r, a0, a1);
@@ -3427,10 +3561,13 @@ ns_path2d_arcTo(JSContext *ctx, JSValueConst this_val,
     cairo_t *cr = NULL;
     JSValue err = ns_path2d_get_cr(ctx, this_val, &cr);
     if (JS_IsException(err)) return err;
+    double v[5];
     if (argc < 5) return JS_UNDEFINED;
-    double x1 = ns_arg_d(ctx, argv[0]), y1 = ns_arg_d(ctx, argv[1]);
-    double x2 = ns_arg_d(ctx, argv[2]), y2 = ns_arg_d(ctx, argv[3]);
-    double r  = ns_arg_d(ctx, argv[4]);
+    NS_RETURN_UNLESS_FINITE(ctx, argv, 5, v);
+    double x1 = v[0], y1 = v[1], x2 = v[2], y2 = v[3], r = v[4];
+    if (r < 0)
+        return ns_canvas_throw_dom(ctx, "IndexSizeError",
+                                   "arcTo radius must not be negative");
     if (!cairo_has_current_point(cr)) ns_cr_move_to(cr, x1, y1);
     double x0, y0;
     cairo_get_current_point(cr, &x0, &y0);
@@ -3469,14 +3606,14 @@ ns_path2d_ellipse(JSContext *ctx, JSValueConst this_val,
     cairo_t *cr = NULL;
     JSValue err = ns_path2d_get_cr(ctx, this_val, &cr);
     if (JS_IsException(err)) return err;
+    double v[7];
     if (argc < 7) return JS_UNDEFINED;
-    double x  = ns_arg_d(ctx, argv[0]);
-    double y  = ns_arg_d(ctx, argv[1]);
-    double rx = ns_arg_d(ctx, argv[2]);
-    double ry = ns_arg_d(ctx, argv[3]);
-    double rot = ns_arg_d(ctx, argv[4]);
-    double a0 = ns_arg_d(ctx, argv[5]);
-    double a1 = ns_arg_d(ctx, argv[6]);
+    NS_RETURN_UNLESS_FINITE(ctx, argv, 7, v);
+    double x = v[0], y = v[1], rx = v[2], ry = v[3], rot = v[4];
+    double a0 = v[5], a1 = v[6];
+    if (rx < 0 || ry < 0)
+        return ns_canvas_throw_dom(ctx, "IndexSizeError",
+                                   "ellipse radius must not be negative");
     gboolean ccw = argc >= 8 && JS_ToBool(ctx, argv[7]);
     cairo_save(cr);
     cairo_translate(cr, x, y);
@@ -3495,10 +3632,10 @@ ns_path2d_rect(JSContext *ctx, JSValueConst this_val,
     cairo_t *cr = NULL;
     JSValue err = ns_path2d_get_cr(ctx, this_val, &cr);
     if (JS_IsException(err)) return err;
+    double v[4];
     if (argc < 4) return JS_UNDEFINED;
-    cairo_rectangle(cr,
-        ns_arg_d(ctx, argv[0]), ns_arg_d(ctx, argv[1]),
-        ns_arg_d(ctx, argv[2]), ns_arg_d(ctx, argv[3]));
+    NS_RETURN_UNLESS_FINITE(ctx, argv, 4, v);
+    cairo_rectangle(cr, v[0], v[1], v[2], v[3]);
     return JS_UNDEFINED;
 }
 
@@ -3522,21 +3659,16 @@ ns_path2d_addPath(JSContext *ctx, JSValueConst this_val,
     if (argc < 1 || !ns_value_is_path2d(argv[0])) return JS_UNDEFINED;
     ns_path2d *src = JS_GetOpaque(argv[0], ns_path2d_class_id);
     if (!src) return JS_UNDEFINED;
+    cairo_matrix_t m;
+    cairo_matrix_init_identity(&m);
+    if (argc >= 2 && JS_IsObject(argv[1])) {
+        int parsed = ns_matrix_from_obj(ctx, argv[1], &m);
+        if (parsed < 0) return JS_EXCEPTION;
+        if (!ns_matrix_is_finite(&m)) return JS_UNDEFINED;
+    }
     cairo_path_t *cp = cairo_copy_path(src->cr);
     cairo_save(cr);
-    if (argc >= 2 && JS_IsObject(argv[1])) {
-        double a = 1, b = 0, c = 0, d = 1, e = 0, f = 0;
-        JSValue v;
-        v = JS_GetPropertyStr(ctx, argv[1], "a"); JS_ToFloat64(ctx, &a, v); JS_FreeValue(ctx, v);
-        v = JS_GetPropertyStr(ctx, argv[1], "b"); JS_ToFloat64(ctx, &b, v); JS_FreeValue(ctx, v);
-        v = JS_GetPropertyStr(ctx, argv[1], "c"); JS_ToFloat64(ctx, &c, v); JS_FreeValue(ctx, v);
-        v = JS_GetPropertyStr(ctx, argv[1], "d"); JS_ToFloat64(ctx, &d, v); JS_FreeValue(ctx, v);
-        v = JS_GetPropertyStr(ctx, argv[1], "e"); JS_ToFloat64(ctx, &e, v); JS_FreeValue(ctx, v);
-        v = JS_GetPropertyStr(ctx, argv[1], "f"); JS_ToFloat64(ctx, &f, v); JS_FreeValue(ctx, v);
-        cairo_matrix_t m;
-        cairo_matrix_init(&m, a, b, c, d, e, f);
-        cairo_transform(cr, &m);
-    }
+    cairo_transform(cr, &m);
     ns_cr_append_path(cr, cp);
     cairo_path_destroy(cp);
     cairo_restore(cr);
@@ -3850,12 +3982,20 @@ ns_canvas_2d_attrs(JSContext *ctx, JSValueConst options, gboolean *opaque)
     return attrs;
 }
 
+static void
+ns_canvas_keep_context(JSContext *ctx, JSValueConst canvas_obj, JSValueConst context)
+{
+    if (!JS_IsObject(canvas_obj) || !JS_IsObject(context)) return;
+    JS_DefinePropertyValueStr(ctx, canvas_obj, "__nd_context",
+                              JS_DupValue(ctx, context), JS_PROP_CONFIGURABLE);
+}
+
 static JSValue
 ns_canvas_get_2d(JSContext *ctx, ns_js *js, ns_canvas_state *st, const ns_node *el,
                  JSValueConst canvas_obj, gboolean offscreen, JSValueConst options)
 {
     if (JS_IsObject(st->ctx2d)) return JS_DupValue(ctx, st->ctx2d);
-    if (st->context_kind) return JS_NULL;
+    if (st->context_kind && st->context_kind != 1) return JS_NULL;
     gboolean opaque = FALSE;
     JSValue attrs = ns_canvas_2d_attrs(ctx, options, &opaque);
     if (opaque && st->surf) {
@@ -3867,19 +4007,11 @@ ns_canvas_get_2d(JSContext *ctx, ns_js *js, ns_canvas_state *st, const ns_node *
     }
     JSValue obj = ns_ctx2d_new(ctx, el, canvas_obj, offscreen, attrs);
     if (JS_IsException(obj)) return obj;
-    st->ctx2d = JS_DupValue(ctx, obj);
+    st->ctx2d = obj;
+    ns_canvas_keep_context(ctx, canvas_obj, obj);
     st->jsctx = js->main_realm_ctx ? js->main_realm_ctx : js->ctx;
-    st->rt = JS_GetRuntime(ctx);
     st->context_kind = 1;
     return obj;
-}
-
-static void
-ns_canvas_keep_context(JSContext *ctx, JSValueConst canvas_obj, JSValueConst context)
-{
-    if (!JS_IsObject(canvas_obj) || !JS_IsObject(context)) return;
-    JS_DefinePropertyValueStr(ctx, canvas_obj, "__nd_context",
-                              JS_DupValue(ctx, context), JS_PROP_CONFIGURABLE);
 }
 
 static JSValue

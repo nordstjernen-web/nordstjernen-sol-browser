@@ -36,7 +36,6 @@ typedef struct ns_canvas_state {
     gboolean origin_clean;
     JSValue ctx2d;
     JSContext *jsctx;
-    JSRuntime *rt;
     ns_node *owned_node;
     int context_kind;
     int layer_depth;
@@ -259,6 +258,8 @@ struct ns_js {
     int            locked_move_y;
     const ns_node *pointer_capture_element;
     int            mouse_buttons;
+    int            touch_primary;
+    gboolean       touch_compat;
     double         last_mouse_x[2];
     double         last_mouse_y[2];
     gboolean       has_last_mouse[2];
@@ -569,6 +570,8 @@ gboolean ns_canvas_color_is_literal(const char *s);
 ns_canvas_state *
 ns_canvas_state_for(ns_js *js, const ns_node *el);
 void ns_canvas_state_forget_node(ns_js *js, const ns_node *n);
+void ns_canvas_state_context_gone(ns_js *js, const ns_node *el, JSValueConst context);
+void ns_canvas_state_drop_owned(ns_js *js, const ns_node *el);
 gboolean
 ns_js_resource_origin_clean(ns_js *js, JSContext *ctx, const char *url,
                             const char *cors_allow_origin,

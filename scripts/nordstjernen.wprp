@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<WindowsPerformanceRecorder Version="1.0" Author="Nordstjernen">
+  <Profiles>
+    <EventCollector Id="NordstjernenCollector" Name="Nordstjernen">
+      <BufferSize Value="1024"/>
+      <Buffers Value="32"/>
+    </EventCollector>
+    <EventProvider Id="NordstjernenProvider" Name="*Nordstjernen"/>
+    <Profile Id="Nordstjernen.Verbose.File" Name="Nordstjernen" Description="Nordstjernen trace spans from every process" LoggingMode="File" DetailLevel="Verbose">
+      <Collectors>
+        <EventCollectorId Value="NordstjernenCollector">
+          <EventProviders>
+            <EventProviderId Value="NordstjernenProvider"/>
+          </EventProviders>
+        </EventCollectorId>
+      </Collectors>
+    </Profile>
+  </Profiles>
+</WindowsPerformanceRecorder>
