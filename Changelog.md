@@ -3,6 +3,17 @@ Changelog:
 
 1.0.58-dev:
 ======
+* SVG elements now expose their attributes the way the SVG DOM
+  defines. `x`, `cx`, `r`, `width`, `refX` and the other lengths,
+  numbers, integers, enumerations, angles, booleans and strings such
+  as `clipPathUnits`, `orientAngle`, `stdDeviationX` and `className`
+  return `SVGAnimated*` objects whose `baseVal` reads and writes the
+  attribute and whose `animVal` follows SMIL animation. `SVGLength`
+  converts between units, `SVGAngle`, `SVGNumber` and `SVGUnitTypes`
+  exist, `createSVGLength()`, `createSVGAngle()` and `createSVGNumber()`
+  work, and the `SVGFE*` filter element interfaces are available.
+  Charting and animation libraries that read `el.x.baseVal.value` no
+  longer get `undefined`.
 * Calling `document.open()`, `write()` and `close()` on an iframe a
   second time now fires the iframe's `load` event again, as every
   browser does. Pages that rewrite one frame in turn and wait for its
