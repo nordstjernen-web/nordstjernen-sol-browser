@@ -70890,6 +70890,9 @@ ns_realmdoc_getElementById(JSContext *ctx, JSValueConst this_val,
     return found ? ns_make_element(ctx, found) : JS_NULL;
 }
 
+static ns_node *ns_frame_load_in_progress;
+static gboolean ns_frame_load_in_due_timers;
+
 static JSValue ns_realmdoc_open(JSContext *ctx, JSValueConst this_val,
                                 int argc, JSValueConst *argv);
 static JSValue ns_realmdoc_close(JSContext *ctx, JSValueConst this_val,
@@ -72128,6 +72131,11 @@ ns_realmdoc_open(JSContext *ctx, JSValueConst this_val,
         if (host && host->kind == NS_NODE_ELEMENT &&
             (ns_node_is_tag(host, NS_TAG_IFRAME) ||
              ns_node_is_tag(host, NS_TAG_FRAME))) {
+            if (host == ns_frame_load_in_progress &&
+                !!js->running_due_timers == !!ns_frame_load_in_due_timers)
+                ns_element_set_attr(host, "data-nd-frame-load-muted", "1");
+            if (!ns_element_get_attr(host, "data-nd-frame-load-muted"))
+                ns_element_remove_attr(host, "data-nd-frame-load-fired");
             ns_element_set_attr(host, "data-nd-doc-written", "1");
             ns_realmdoc_abort_frame_navigation(js, host);
         }
@@ -80170,6 +80178,19 @@ ns_js_run_frame_javascript_url(ns_js *js, ns_node *iframe,
 }
 
 static void
+ns_js_fire_frame_load(ns_js *js, ns_node *iframe)
+{
+    ns_node *outer = ns_frame_load_in_progress;
+    gboolean outer_in_timer = ns_frame_load_in_due_timers;
+    ns_element_set_attr(iframe, "data-nd-frame-load-fired", "1");
+    ns_frame_load_in_progress = iframe;
+    ns_frame_load_in_due_timers = js->running_due_timers;
+    ns_js_dispatch_resource_event(js, iframe, "load");
+    ns_frame_load_in_progress = outer;
+    ns_frame_load_in_due_timers = outer_in_timer;
+}
+
+static void
 ns_js_load_iframe_in_embedder(ns_js *js, ns_node *iframe)
 {
     if (iframe) ns_element_remove_attr(iframe, "data-nd-frame-nav-pending");
@@ -80192,15 +80213,16 @@ ns_js_load_iframe_in_embedder(ns_js *js, ns_node *iframe)
             if (!ns_js_tree_has_unstarted_script(written)) {
                 ns_element_set_attr(iframe, "data-nd-frame-loaded", "1");
                 ns_css_mark_attr_dirty(iframe, "data-nd-frame-loaded", NULL);
-                if (!ns_element_get_attr(iframe, "data-nd-frame-load-fired")) {
-                    ns_element_set_attr(iframe, "data-nd-frame-load-fired", "1");
-                    ns_js_dispatch_resource_event(js, iframe, "load");
-                }
+                if (!ns_element_get_attr(iframe, "data-nd-frame-load-fired"))
+                    ns_js_fire_frame_load(js, iframe);
                 return;
             }
             adopt_written = TRUE;
         }
     }
+
+    if (!adopt_written)
+        ns_element_remove_attr(iframe, "data-nd-frame-load-muted");
 
     unsigned sandbox = ns_iframe_effective_sandbox(iframe);
     gboolean scripts_ok = !(sandbox & NS_SANDBOX_ACTIVE) ||
@@ -80688,8 +80710,7 @@ ns_js_load_iframe_in_embedder(ns_js *js, ns_node *iframe)
     if (!ns_element_get_attr(iframe, "data-nd-frame-nav-pending") &&
         !(adopt_written &&
           ns_element_get_attr(iframe, "data-nd-frame-load-fired"))) {
-        ns_element_set_attr(iframe, "data-nd-frame-load-fired", "1");
-        ns_js_dispatch_resource_event(js, iframe, "load");
+        ns_js_fire_frame_load(js, iframe);
     }
 
     if (resp) ns_response_free(resp);

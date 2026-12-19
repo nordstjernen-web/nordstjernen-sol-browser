@@ -3,6 +3,10 @@ Changelog:
 
 1.0.58-dev:
 ======
+* Calling `document.open()`, `write()` and `close()` on an iframe a
+  second time now fires the iframe's `load` event again, as every
+  browser does. Pages that rewrite one frame in turn and wait for its
+  `onload` between steps no longer stall after the first rewrite.
 * `attributeChangedCallback` receives the attribute's namespace as its
   fourth argument: `null` for a plain attribute and the namespace URI
   for one set or removed through the namespaced DOM methods. For a
