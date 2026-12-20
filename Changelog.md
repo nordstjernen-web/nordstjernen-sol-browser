@@ -3,6 +3,18 @@ Changelog:
 
 1.0.59-dev:
 ======
+* Google Maps draws its vector map: the two fixes below let its
+  WebAssembly renderer start.
+* WebAssembly: an imported memory keeps its size. A module given a
+  `WebAssembly.Memory` larger than the minimum it declares ran on a
+  memory cut down to that minimum, so the page's typed-array views of
+  the memory went out of bounds and read `undefined`. Emscripten's
+  embind then failed with "Cannot register multiple overloads of a
+  function", because every name it read came back empty.
+* WebGL 2: a shader may define a function named like a built-in that
+  only GLSL ES 3.10 or 3.20 has (`packSnorm4x8`, `unpackSnorm4x8`,
+  `bitCount`, `fma`, ...). NVIDIA's compiler rejected it as a
+  redefinition, which stopped Filament's default material.
 * Both ends of a `MessageChannel` can go to two different workers. The
   second `postMessage` threw `DataCloneError` ("a value in the transfer
   list is not transferable"), which stopped Google Maps while it

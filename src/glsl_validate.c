@@ -289,11 +289,20 @@ ns_glsl_es100_limits(glslang_resource_t *res)
  * renames them where they are used as functions, both in the copy glslang
  * validates and in the source the driver compiles.  Uniform and attribute
  * names are left alone, so reflection still finds them, and
- * getShaderSource() returns the page's own text. */
+ * getShaderSource() returns the page's own text.  The functions GLSL ES
+ * 3.10 and 3.20 added are treated the same way: a WebGL shader is GLSL ES
+ * 1.00 or 3.00, where those names are the page's, but NVIDIA's compiler
+ * rejects a 3.00 shader that defines one (Filament's packSnorm4x8). */
 static const char *const ns_glsl_shadowed_builtins[] = {
     "absoluteDifference", "addSaturate", "average", "averageRounded",
     "countLeadingZeros", "countTrailingZeros", "multiply32x16",
     "subtractSaturate",
+    "packUnorm4x8", "packSnorm4x8", "unpackUnorm4x8", "unpackSnorm4x8",
+    "bitfieldExtract", "bitfieldInsert", "bitfieldReverse", "bitCount",
+    "findLSB", "findMSB", "uaddCarry", "usubBorrow", "umulExtended",
+    "imulExtended", "frexp", "ldexp", "fma", "textureGather",
+    "textureGatherOffset", "textureGatherOffsets", "interpolateAtCentroid",
+    "interpolateAtSample", "interpolateAtOffset",
 };
 
 static gboolean

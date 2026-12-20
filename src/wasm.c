@@ -2912,6 +2912,17 @@ ns_wasm_copy_staging_around_segments(ns_wasm_instance *wi, guint8 *base,
 }
 
 static void
+ns_wasm_grow_to_provided_size(wasm_memory_inst_t mem, size_t provided_bytes)
+{
+    guint64 page_bytes = wasm_memory_get_bytes_per_page(mem);
+    if (!page_bytes) return;
+    guint64 have = wasm_memory_get_cur_page_count(mem);
+    guint64 want = provided_bytes / page_bytes;
+    if (want > have)
+        wasm_memory_enlarge(mem, want - have);
+}
+
+static void
 ns_wasm_adopt_provided_imports(JSContext *ctx, JSValueConst instance_obj,
                                ns_wasm_instance *wi)
 {
@@ -2923,6 +2934,7 @@ ns_wasm_adopt_provided_imports(JSContext *ctx, JSValueConst instance_obj,
         wasm_memory_inst_t mem =
             m && m->staging ? wasm_runtime_get_memory(wi->inst, 0) : NULL;
         if (mem) {
+            ns_wasm_grow_to_provided_size(mem, m->staging_size);
             guint8 *base = wasm_memory_get_base_address(mem);
             size_t size = (size_t)wasm_memory_get_cur_page_count(mem) *
                           wasm_memory_get_bytes_per_page(mem);
