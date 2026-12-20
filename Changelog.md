@@ -25,6 +25,11 @@ Changelog:
   animated logo of about: pages is installed as
   `share/nordstjernen/nordstjernen.gif`; it was in the icon theme's
   scalable directory, where a bitmap does not belong.
+* Canvas `stroke()` and `strokeRect()` no longer draw dots or joins for
+  zero-length pieces of a path. A `moveTo()` followed by a `lineTo()` to
+  the same point, a curve whose points all coincide, `rect(x, y, 0, 0)`
+  and `strokeRect(x, y, 0, 0)` used to leave a cap or join dot on the
+  canvas; they now draw nothing, as the HTML spec requires.
 * Fedora: Wuffs and WAMR are built from cleaned source archives made by
   `data/packaging/clean-sources.sh`, without unlicensed test data,
   prebuilt WebAssembly modules and the Dhrystone benchmark. The package
