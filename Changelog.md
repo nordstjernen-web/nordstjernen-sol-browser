@@ -1,6 +1,18 @@
 Changelog:
 ==Significant changes in each release:
 
+1.0.60-dev:
+======
+* Security: WebRTC handlers look the peer connection up again after
+  converting their arguments. Closing a connection frees it at once, and
+  a conversion can run page script, so a handler could keep using a
+  freed connection. Contributed by Tunaycel.
+* Security: WebGL calls check the kind of the object they are given. A
+  `WebGLSync` or other wrapper passed where a buffer, framebuffer,
+  texture or renderbuffer is expected could reach the context's internal
+  objects. The readback buffers start zeroed and `copyBufferSubData`
+  checks both ranges. Contributed by Tunaycel.
+
 1.0.59:
 ======
 * The `data/render-tests/` pages and `scripts/render-tests.sh` are
