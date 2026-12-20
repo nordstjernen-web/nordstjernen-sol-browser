@@ -381,10 +381,7 @@ the feature and observing the result, e.g.:
 nordstjernen --headless --url=FILE --viewport=900 --dump=png:out.png
 ```
 
-The fixtures under `data/render-tests/` (`grid-align.html`,
-`multicol-columnwidth.html`, `flex.html`, `grid-markers.html`,
-`table.html`, `selectors-color4.html`, `units.html`, `border-image.html`,
-…) exercise much of the surface above. `--inspect=SELECTOR` / `--inspect-at=X,Y` print the
+`--inspect=SELECTOR` / `--inspect-at=X,Y` print the
 box model and key computed styles for any element, like a browser's
 inspector. Treat this file as a living map and update it whenever
 behaviour changes.
