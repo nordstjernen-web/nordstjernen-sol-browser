@@ -443,23 +443,31 @@ ns_rtc_throw(JSContext *ctx, const char *what, int code)
 }
 
 static ns_rtc_peer *
-ns_rtc_peer_arg(JSContext *ctx, JSValueConst v)
+ns_rtc_peer_by_id(JSContext *ctx, int32_t id)
 {
     ns_rtc_host *host = ns_rtc_host_for(js_from_ctx(ctx), FALSE);
-    int32_t id = 0;
-    if (!host || JS_ToInt32(ctx, &id, v)) return NULL;
+    if (!host) return NULL;
     ns_rtc_peer *peer = g_hash_table_lookup(host->peers, GINT_TO_POINTER(id));
     return peer && !peer->closed && peer->ctx == ctx ? peer : NULL;
+}
+
+static ns_rtc_peer *
+ns_rtc_peer_arg(JSContext *ctx, JSValueConst v)
+{
+    int32_t id = 0;
+    if (JS_ToInt32(ctx, &id, v)) return NULL;
+    return ns_rtc_peer_by_id(ctx, id);
 }
 
 static ns_rtc_peer *
 ns_rtc_channel_arg(JSContext *ctx, JSValueConst peer_v, JSValueConst id_v,
                    int *out_id)
 {
-    ns_rtc_peer *peer = ns_rtc_peer_arg(ctx, peer_v);
-    int32_t id = 0;
-    if (!peer || JS_ToInt32(ctx, &id, id_v)) return NULL;
-    if (!g_hash_table_contains(peer->channels, GINT_TO_POINTER(id)))
+    int32_t peer_id = 0, id = 0;
+    if (JS_ToInt32(ctx, &peer_id, peer_v) || JS_ToInt32(ctx, &id, id_v))
+        return NULL;
+    ns_rtc_peer *peer = ns_rtc_peer_by_id(ctx, peer_id);
+    if (!peer || !g_hash_table_contains(peer->channels, GINT_TO_POINTER(id)))
         return NULL;
     *out_id = id;
     return peer;
@@ -595,10 +603,16 @@ ns_rtc_set_local(JSContext *ctx, JSValueConst this_val, int argc,
                  JSValueConst *argv)
 {
     (void)this_val;
-    ns_rtc_peer *peer = argc > 0 ? ns_rtc_peer_arg(ctx, argv[0]) : NULL;
-    if (!peer) return JS_ThrowTypeError(ctx, "The peer connection is closed");
+    int32_t peer_id = 0;
+    if (argc <= 0 || JS_ToInt32(ctx, &peer_id, argv[0]))
+        return JS_ThrowTypeError(ctx, "The peer connection is closed");
     const char *type = argc > 1 && JS_IsString(argv[1])
         ? JS_ToCString(ctx, argv[1]) : NULL;
+    ns_rtc_peer *peer = ns_rtc_peer_by_id(ctx, peer_id);
+    if (!peer) {
+        if (type) JS_FreeCString(ctx, type);
+        return JS_ThrowTypeError(ctx, "The peer connection is closed");
+    }
     int r = rtcSetLocalDescription(peer->pc, type);
     if (type) JS_FreeCString(ctx, type);
     if (r < 0) return ns_rtc_throw(ctx, "setLocalDescription", r);
@@ -610,10 +624,17 @@ ns_rtc_set_remote(JSContext *ctx, JSValueConst this_val, int argc,
                   JSValueConst *argv)
 {
     (void)this_val;
-    ns_rtc_peer *peer = argc > 2 ? ns_rtc_peer_arg(ctx, argv[0]) : NULL;
-    if (!peer) return JS_ThrowTypeError(ctx, "The peer connection is closed");
+    int32_t peer_id = 0;
+    if (argc <= 2 || JS_ToInt32(ctx, &peer_id, argv[0]))
+        return JS_ThrowTypeError(ctx, "The peer connection is closed");
     const char *sdp = JS_ToCString(ctx, argv[1]);
     const char *type = JS_ToCString(ctx, argv[2]);
+    ns_rtc_peer *peer = ns_rtc_peer_by_id(ctx, peer_id);
+    if (!peer) {
+        if (sdp) JS_FreeCString(ctx, sdp);
+        if (type) JS_FreeCString(ctx, type);
+        return JS_ThrowTypeError(ctx, "The peer connection is closed");
+    }
     int r = sdp && type ? rtcSetRemoteDescription(peer->pc, sdp, type)
                         : RTC_ERR_INVALID;
     if (sdp) JS_FreeCString(ctx, sdp);
@@ -627,11 +648,18 @@ ns_rtc_add_candidate(JSContext *ctx, JSValueConst this_val, int argc,
                      JSValueConst *argv)
 {
     (void)this_val;
-    ns_rtc_peer *peer = argc > 1 ? ns_rtc_peer_arg(ctx, argv[0]) : NULL;
-    if (!peer) return JS_ThrowTypeError(ctx, "The peer connection is closed");
+    int32_t peer_id = 0;
+    if (argc <= 1 || JS_ToInt32(ctx, &peer_id, argv[0]))
+        return JS_ThrowTypeError(ctx, "The peer connection is closed");
     const char *cand = JS_ToCString(ctx, argv[1]);
     const char *mid = argc > 2 && JS_IsString(argv[2])
         ? JS_ToCString(ctx, argv[2]) : NULL;
+    ns_rtc_peer *peer = ns_rtc_peer_by_id(ctx, peer_id);
+    if (!peer) {
+        if (cand) JS_FreeCString(ctx, cand);
+        if (mid) JS_FreeCString(ctx, mid);
+        return JS_ThrowTypeError(ctx, "The peer connection is closed");
+    }
     int r = cand ? rtcAddRemoteCandidate(peer->pc, cand, mid) : RTC_ERR_INVALID;
     if (cand) JS_FreeCString(ctx, cand);
     if (mid) JS_FreeCString(ctx, mid);
@@ -663,10 +691,10 @@ ns_rtc_channel_create(JSContext *ctx, JSValueConst this_val, int argc,
                       JSValueConst *argv)
 {
     (void)this_val;
-    ns_rtc_peer *peer = argc > 2 ? ns_rtc_peer_arg(ctx, argv[0]) : NULL;
-    if (!peer) return JS_ThrowTypeError(ctx, "The peer connection is closed");
-    if (g_hash_table_size(peer->channels) >= NS_RTC_MAX_CHANNELS)
-        return JS_ThrowTypeError(ctx, "Too many data channels");
+    int32_t peer_id = 0;
+    if (argc <= 2 || JS_ToInt32(ctx, &peer_id, argv[0]) ||
+        !ns_rtc_peer_by_id(ctx, peer_id))
+        return JS_ThrowTypeError(ctx, "The peer connection is closed");
     const char *label = JS_ToCString(ctx, argv[1]);
     JSValue protocol_v = JS_GetPropertyStr(ctx, argv[2], "protocol");
     const char *protocol = JS_IsString(protocol_v)
@@ -685,6 +713,14 @@ ns_rtc_channel_create(JSContext *ctx, JSValueConst this_val, int argc,
     init.negotiated = ns_rtc_flag(ctx, argv[2], "negotiated");
     init.manualStream = stream >= 0 && stream < 65535;
     init.stream = init.manualStream ? (uint16_t)stream : 0;
+    ns_rtc_peer *peer = ns_rtc_peer_by_id(ctx, peer_id);
+    if (!peer || g_hash_table_size(peer->channels) >= NS_RTC_MAX_CHANNELS) {
+        if (label) JS_FreeCString(ctx, label);
+        if (protocol) JS_FreeCString(ctx, protocol);
+        JS_FreeValue(ctx, protocol_v);
+        return JS_ThrowTypeError(ctx, !peer ? "The peer connection is closed"
+                                            : "Too many data channels");
+    }
     int dc = label ? rtcCreateDataChannelEx(peer->pc, label, &init)
                    : RTC_ERR_INVALID;
     if (label) JS_FreeCString(ctx, label);
@@ -701,10 +737,12 @@ ns_rtc_channel_adopt(JSContext *ctx, JSValueConst this_val, int argc,
                      JSValueConst *argv)
 {
     (void)this_val;
-    ns_rtc_peer *peer = argc > 1 ? ns_rtc_peer_arg(ctx, argv[0]) : NULL;
-    int32_t id = 0;
-    if (!peer || JS_ToInt32(ctx, &id, argv[1]) || id <= 0 || id == peer->pc ||
-        rtcGetUserPointer(id) != peer)
+    int32_t peer_id = 0, id = 0;
+    if (argc <= 1 || JS_ToInt32(ctx, &peer_id, argv[0]) ||
+        JS_ToInt32(ctx, &id, argv[1]) || id <= 0)
+        return JS_NULL;
+    ns_rtc_peer *peer = ns_rtc_peer_by_id(ctx, peer_id);
+    if (!peer || id == peer->pc || rtcGetUserPointer(id) != peer)
         return JS_NULL;
     if (!g_hash_table_contains(peer->channels, GINT_TO_POINTER(id)) &&
         g_hash_table_size(peer->channels) >= NS_RTC_MAX_CHANNELS)
@@ -798,11 +836,17 @@ ns_rtc_track_add(JSContext *ctx, JSValueConst this_val, int argc,
                  JSValueConst *argv)
 {
     (void)this_val;
-    ns_rtc_peer *peer = argc > 1 ? ns_rtc_peer_arg(ctx, argv[0]) : NULL;
-    if (!peer) return JS_ThrowTypeError(ctx, "The peer connection is closed");
-    if (g_hash_table_size(peer->channels) >= NS_RTC_MAX_CHANNELS)
-        return JS_ThrowTypeError(ctx, "Too many media sections");
+    int32_t peer_id = 0;
+    if (argc <= 1 || JS_ToInt32(ctx, &peer_id, argv[0]) ||
+        !ns_rtc_peer_by_id(ctx, peer_id))
+        return JS_ThrowTypeError(ctx, "The peer connection is closed");
     const char *sdp = JS_ToCString(ctx, argv[1]);
+    ns_rtc_peer *peer = ns_rtc_peer_by_id(ctx, peer_id);
+    if (!peer || g_hash_table_size(peer->channels) >= NS_RTC_MAX_CHANNELS) {
+        if (sdp) JS_FreeCString(ctx, sdp);
+        return JS_ThrowTypeError(ctx, !peer ? "The peer connection is closed"
+                                            : "Too many media sections");
+    }
     int tr = sdp ? rtcAddTrack(peer->pc, sdp) : RTC_ERR_INVALID;
     if (sdp) JS_FreeCString(ctx, sdp);
     if (tr < 0) return ns_rtc_throw(ctx, "addTransceiver", tr);
@@ -834,10 +878,12 @@ ns_rtc_audio_receive(JSContext *ctx, JSValueConst this_val, int argc,
                      JSValueConst *argv)
 {
     (void)this_val;
-    ns_rtc_peer *peer = argc > 1 ? ns_rtc_peer_arg(ctx, argv[0]) : NULL;
-    int32_t pt = -1;
-    if (peer && !JS_ToInt32(ctx, &pt, argv[1]) && pt >= 0 && pt < 128)
-        ns_rtc_media_receive_audio(peer->media, pt);
+    int32_t peer_id = 0, pt = -1;
+    if (argc > 1 && !JS_ToInt32(ctx, &peer_id, argv[0]) &&
+        !JS_ToInt32(ctx, &pt, argv[1]) && pt >= 0 && pt < 128) {
+        ns_rtc_peer *peer = ns_rtc_peer_by_id(ctx, peer_id);
+        if (peer) ns_rtc_media_receive_audio(peer->media, pt);
+    }
     return JS_UNDEFINED;
 }
 
@@ -846,8 +892,12 @@ ns_rtc_audio_play(JSContext *ctx, JSValueConst this_val, int argc,
                   JSValueConst *argv)
 {
     (void)this_val;
-    ns_rtc_peer *peer = argc > 1 ? ns_rtc_peer_arg(ctx, argv[0]) : NULL;
-    if (peer) ns_rtc_media_play_audio(peer->media, JS_ToBool(ctx, argv[1]) > 0);
+    int32_t peer_id = 0;
+    if (argc > 1 && !JS_ToInt32(ctx, &peer_id, argv[0])) {
+        gboolean play = JS_ToBool(ctx, argv[1]) > 0;
+        ns_rtc_peer *peer = ns_rtc_peer_by_id(ctx, peer_id);
+        if (peer) ns_rtc_media_play_audio(peer->media, play);
+    }
     return JS_UNDEFINED;
 }
 
@@ -856,17 +906,19 @@ ns_rtc_audio_send(JSContext *ctx, JSValueConst this_val, int argc,
                   JSValueConst *argv)
 {
     (void)this_val;
-    ns_rtc_peer *peer = argc > 1 ? ns_rtc_peer_arg(ctx, argv[0]) : NULL;
-    if (!peer) return JS_FALSE;
+    int32_t peer_id = 0;
+    if (argc <= 1 || JS_ToInt32(ctx, &peer_id, argv[0])) return JS_FALSE;
     int track = 0;
     uint32_t ssrc = 0;
     int32_t pt = -1, ext = 0;
     gboolean on = JS_ToBool(ctx, argv[1]) > 0 && argc > 5 &&
-                  ns_rtc_channel_arg(ctx, argv[0], argv[2], &track) &&
+                  ns_rtc_channel_arg(ctx, JS_NewInt32(ctx, peer_id), argv[2], &track) &&
                   !JS_ToUint32(ctx, &ssrc, argv[3]) &&
                   !JS_ToInt32(ctx, &pt, argv[4]) &&
                   !JS_ToInt32(ctx, &ext, argv[5]) && pt >= 0 && pt < 128 &&
                   ns_js_mic_granted(js_from_ctx(ctx), ctx);
+    ns_rtc_peer *peer = ns_rtc_peer_by_id(ctx, peer_id);
+    if (!peer) return JS_FALSE;
     ns_rtc_media_send_audio(peer->media, on, track, ssrc, pt, ext);
     return JS_NewBool(ctx, on);
 }
@@ -876,8 +928,10 @@ ns_rtc_video_receive_js(JSContext *ctx, JSValueConst this_val, int argc,
                         JSValueConst *argv)
 {
     (void)this_val;
-    ns_rtc_peer *peer = argc > 5 ? ns_rtc_peer_arg(ctx, argv[0]) : NULL;
-    if (!peer) return JS_NULL;
+    int32_t peer_id = 0;
+    if (argc <= 5 || JS_ToInt32(ctx, &peer_id, argv[0]) ||
+        !ns_rtc_peer_by_id(ctx, peer_id))
+        return JS_NULL;
     int32_t pt = -1, mid_ext = 0;
     int track = -1;
     guint32 ssrcs[8];
@@ -893,12 +947,14 @@ ns_rtc_video_receive_js(JSContext *ctx, JSValueConst this_val, int argc,
         if (!have) break;
         ssrcs[n_ssrcs++] = ssrc;
     }
-    if (!JS_IsNumber(argv[4]) || !ns_rtc_channel_arg(ctx, argv[0], argv[4], &track))
+    if (!JS_IsNumber(argv[4]) ||
+        !ns_rtc_channel_arg(ctx, JS_NewInt32(ctx, peer_id), argv[4], &track))
         track = -1;
     const char *mid = JS_ToCString(ctx, argv[1]);
-    const char *token = mid ? ns_rtc_video_receive(peer->video, mid, pt, ssrcs,
-                                                   n_ssrcs, track, mid_ext)
-                            : NULL;
+    ns_rtc_peer *peer = ns_rtc_peer_by_id(ctx, peer_id);
+    const char *token = (peer && mid)
+        ? ns_rtc_video_receive(peer->video, mid, pt, ssrcs, n_ssrcs, track, mid_ext)
+        : NULL;
     JS_FreeCString(ctx, mid);
     return token ? JS_NewString(ctx, token) : JS_NULL;
 }
@@ -908,16 +964,18 @@ ns_rtc_video_send_js(JSContext *ctx, JSValueConst this_val, int argc,
                      JSValueConst *argv)
 {
     (void)this_val;
-    ns_rtc_peer *peer = argc > 1 ? ns_rtc_peer_arg(ctx, argv[0]) : NULL;
-    if (!peer) return JS_FALSE;
+    int32_t peer_id = 0;
+    if (argc <= 1 || JS_ToInt32(ctx, &peer_id, argv[0])) return JS_FALSE;
     int track = 0;
     uint32_t ssrc = 0;
     int32_t pt = -1;
     gboolean on = JS_ToBool(ctx, argv[1]) > 0 && argc > 4 &&
-                  ns_rtc_channel_arg(ctx, argv[0], argv[2], &track) &&
+                  ns_rtc_channel_arg(ctx, JS_NewInt32(ctx, peer_id), argv[2], &track) &&
                   !JS_ToUint32(ctx, &ssrc, argv[3]) &&
                   !JS_ToInt32(ctx, &pt, argv[4]) && pt >= 0 && pt < 128 &&
                   ns_js_camera_granted(js_from_ctx(ctx), ctx);
+    ns_rtc_peer *peer = ns_rtc_peer_by_id(ctx, peer_id);
+    if (!peer) return JS_FALSE;
     ns_rtc_video_send(peer->video, on, track, ssrc, pt);
     return JS_NewBool(ctx, on);
 }
