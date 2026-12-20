@@ -1,7 +1,7 @@
 Changelog:
 ==Significant changes in each release:
 
-1.0.59-dev:
+1.0.59:
 ======
 * npm package: on a minimal Linux system the installer now names every
   library the release AppImage needs from the system (it missed

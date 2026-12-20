@@ -60,6 +60,16 @@
   </branding>
 
   <releases>
+    <release version="1.0.59" date="2026-12-20">
+      <description>
+        <p>Google Maps and packaging release.</p>
+        <ul>
+          <li>Google Maps draws its vector map: a message port can go to a second worker, an imported WebAssembly memory links under any import name and keeps its size, and WebGL 2 shaders may define functions that later GLSL ES versions made built-in.</li>
+          <li>WebRTC builds without WebGPU.</li>
+          <li>The npm installer names every system library the release AppImage needs and prints the command that installs them.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.58" date="2026-12-20">
       <description>
         <p>WebRTC, security and web-compatibility release.</p>

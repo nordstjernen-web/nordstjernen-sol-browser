@@ -14,7 +14,7 @@ focused on modern HTML, CSS and JavaScript standards.
 
 ![Nordstjernen 1.0.58 playing a YouTube video](docs/screenshot.png)
 
-**Current release:** **1.0.58** (December 2026) — see [Changelog.md](Changelog.md).
+**Current release:** **1.0.59** (December 2026) — see [Changelog.md](Changelog.md).
 
 ## Download
 
