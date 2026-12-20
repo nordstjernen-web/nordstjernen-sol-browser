@@ -3,6 +3,10 @@ Changelog:
 
 1.0.58:
 ======
+* Packaging: the Arch recipe builds 1.0.58. It depends on libdatachannel,
+  libopus and libvpx for WebRTC, needs CMake to find libdatachannel, and
+  leaves the USDT probes out; `arch-meson` turns every automatic feature
+  on, so the release build stopped for want of libdatachannel.
 * Docs: the README is a short introduction (what the browser is,
   downloads, how to build, where the documentation is). The feature
   list, the standards and security summary, the browser variants and the
