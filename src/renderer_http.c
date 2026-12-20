@@ -335,11 +335,14 @@ main(int argc, char **argv)
     }
 
     gboolean capture = FALSE;
+    gboolean system_text = FALSE;
     for (int i = 3; i < argc; i++) {
         if (strcmp(argv[i], "private") == 0)
             g_setenv("NS_PRIVATE", "1", TRUE);
         else if (strcmp(argv[i], "capture") == 0)
             capture = TRUE;
+        else if (strcmp(argv[i], "system-text") == 0)
+            system_text = TRUE;
     }
 #ifdef __linux__
     if (!capture)
@@ -351,7 +354,7 @@ main(int argc, char **argv)
     ns_config_init();
     ns_i18n_init(argv[0]);
     ns_browser_sandbox(argv[0]);
-    ns_browser_set_system_text_antialias(1);
+    ns_browser_set_system_text_antialias(system_text);
     if (ns_browser_init() != 0) {
         if (!shm_mode)
             free(fb);

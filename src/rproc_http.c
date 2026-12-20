@@ -260,7 +260,7 @@ spawn_common(const char *renderer_path, int max_width, int max_height, int shm,
         char wbuf[16], hbuf[16];
         snprintf(wbuf, sizeof wbuf, "%d", max_width);
         snprintf(hbuf, sizeof hbuf, "%d", max_height);
-        char *argv[8];
+        char *argv[9];
         int ai = 0;
         argv[ai++] = (char *)renderer_path;
         argv[ai++] = wbuf;
@@ -268,6 +268,8 @@ spawn_common(const char *renderer_path, int max_width, int max_height, int shm,
         if (shm) argv[ai++] = (char *)"shm";
         if (priv & NS_RPROC_SPAWN_PRIVATE) argv[ai++] = (char *)"private";
         if (priv & NS_RPROC_SPAWN_CAPTURE) argv[ai++] = (char *)"capture";
+        if (priv & NS_RPROC_SPAWN_SYSTEM_TEXT)
+            argv[ai++] = (char *)"system-text";
         argv[ai] = NULL;
         execve(renderer_path, argv, child_env);
         static const char exec_failed[] =

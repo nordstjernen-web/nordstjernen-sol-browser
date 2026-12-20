@@ -112,7 +112,9 @@ Every endpoint of WebDriver Classic is routed:
   trusted `wheel` event and scrolls whatever the pointer is over.
 - **Screen capture**: Take Screenshot (the viewport as the window shows it)
   and Take Element Screenshot (the element's box, painted by `/screenshot`,
-  so an element larger than the viewport is captured whole).
+  so an element larger than the viewport is captured whole). Text is
+  antialiased in grayscale whatever fontconfig's `rgba` says, as in
+  headless output, so a screenshot is the same on every machine.
 - **Print**: Print Page, through the renderer's `/pdf` with `orientation`,
   `page`, `margin`, `scale` and `pageRanges`.
 
