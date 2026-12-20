@@ -1003,6 +1003,15 @@ mq_compare(double a, double ad, mq_op op, double b, double bd)
     return MQ_DUNNO;
 }
 
+static gboolean
+mq_touch_pointer_matches(const mq_feature_def *f, const char *ident)
+{
+    if (strcmp(f->name, "any-pointer") != 0 || strcmp(ident, "coarse") != 0)
+        return FALSE;
+    const char *shell_points = g_getenv("NS_TOUCH_POINTS");
+    return shell_points && atoi(shell_points) > 0;
+}
+
 static mq_tri
 mq_eval_feature(const mq_node *n)
 {
@@ -1015,6 +1024,7 @@ mq_eval_feature(const mq_node *n)
                    strcmp(cur, "no-preference") == 0 ? MQ_NO : MQ_YES;
         }
         if (!cur) return MQ_NO;
+        if (mq_touch_pointer_matches(f, n->v1.ident)) return MQ_YES;
         return strcmp(cur, n->v1.ident) == 0 ? MQ_YES : MQ_NO;
     }
     double cur = 0, curd = 1;

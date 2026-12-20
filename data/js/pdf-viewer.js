@@ -42,11 +42,26 @@
     };
 
     let pdfjs, pdf;
+    const startWorker = () => {
+        const source = 'await import(' +
+            JSON.stringify(PDFJS + 'pdf.worker.min.mjs') + ');';
+        const url = URL.createObjectURL(
+            new Blob([source], { type: 'text/javascript' }));
+        const worker = new Worker(url, { type: 'module' });
+        return new Promise((resolve, reject) => {
+            worker.addEventListener('message', () => resolve(worker),
+                                    { once: true });
+            worker.addEventListener('error', reject, { once: true });
+        });
+    };
+    const workerStarted = Promise.try(startWorker).catch(() => null);
     try {
         pdfjs = await import(PDFJS + 'pdf.min.mjs');
         pdfjs.GlobalWorkerOptions.workerSrc = PDFJS + 'pdf.worker.min.mjs';
+        const port = await workerStarted;
         const loading = pdfjs.getDocument({
             data: Uint8Array.fromBase64(byId('pdf-data').textContent),
+            worker: port ? pdfjs.PDFWorker.create({ port }) : undefined,
             BinaryDataFactory: InstalledDataFactory,
             cMapUrl: PDFJS + DATA_DIRS.cMapUrl,
             cMapPacked: true,
@@ -82,7 +97,6 @@
     const PRINT_PAGE_LIMIT = 500;
     let zoom = 1;
     let fitWidth = false;
-    let layoutGeneration = 0;
     const outputScale = () => Math.min(window.devicePixelRatio || 1, 2);
     const availableWidth = () => Math.max(320, document.body.clientWidth - 32);
     const clampScale = (scale, size, ratio) =>
@@ -90,8 +104,8 @@
                  MAX_CANVAS_SIDE / ratio / size.height,
                  Math.sqrt(MAX_CANVAS_AREA / (ratio * ratio) /
                            (size.width * size.height)));
-    const viewScale = size => {
-        const widthScale = availableWidth() / size.width;
+    const viewScale = (size, width = availableWidth()) => {
+        const widthScale = width / size.width;
         const base = fitWidth ? widthScale
                               : Math.min(widthScale, AUTO_SCALE_LIMIT);
         return clampScale(base * zoom, size, outputScale());
@@ -105,40 +119,44 @@
     const sizes = [naturalSize(first)];
     const sizeOf = index => sizes[index] || sizes[0];
     const slots = [];
+    const slotList = document.createDocumentFragment();
     for (let n = 1; n <= pdf.numPages; n++) {
         const slot = document.createElement('div');
         slot.className = 'page';
         slot.dataset.page = String(n);
-        pagesEl.appendChild(slot);
+        slotList.appendChild(slot);
         slots.push(slot);
     }
-    const sizeSlot = index => {
+    const sizeSlot = (index, width) => {
         const size = sizeOf(index);
-        const scale = viewScale(size);
-        const slot = slots[index];
-        slot.style.width = Math.floor(size.width * scale) + 'px';
-        slot.style.height = Math.floor(size.height * scale) + 'px';
-        slot.style.setProperty('--scale-factor', String(scale));
-        slot.style.setProperty('--total-scale-factor', String(scale));
+        const scale = viewScale(size, width);
+        const style = slots[index].style;
+        style.width = Math.floor(size.width * scale) + 'px';
+        style.height = Math.floor(size.height * scale) + 'px';
+        style.setProperty('--scale-factor', String(scale));
+        style.setProperty('--total-scale-factor', String(scale));
         return scale;
     };
     const sizeAllSlots = () => {
-        for (let i = 0; i < slots.length; i++) sizeSlot(i);
+        const width = availableWidth();
+        for (let i = 0; i < slots.length; i++) sizeSlot(i, width);
     };
     sizeAllSlots();
+    pagesEl.appendChild(slotList);
 
-    const addText = async (slot, page) => {
+    const addText = (slot, page, job) => {
         const textDiv = document.createElement('div');
         textDiv.className = 'textLayer';
         slot.appendChild(textDiv);
-        await new pdfjs.TextLayer({
+        job.text = new pdfjs.TextLayer({
             textContentSource: page.streamTextContent(),
             container: textDiv,
             viewport: page.getViewport({ scale: 1 }),
-        }).render();
+        });
+        return job.text.render();
     };
 
-    const addLinks = async (page, viewport, slot) => {
+    const addLinks = async (page, viewport, slot, job) => {
         const layer = document.createElement('div');
         layer.className = 'linkLayer';
         for (const a of await page.getAnnotations()) {
@@ -169,45 +187,71 @@
             }
             layer.appendChild(link);
         }
-        slot.appendChild(layer);
+        if (!job.cancelled) slot.appendChild(layer);
     };
 
+    const queued = new Set();
+    let active = null;
+
     const release = slot => {
+        queued.delete(slot);
+        if (active && active.slot === slot) {
+            active.cancelled = true;
+            if (active.task) active.task.cancel();
+            if (active.text) active.text.cancel();
+        }
         slot.replaceChildren();
         delete slot.dataset.state;
         delete slot.dataset.error;
     };
 
+    const releaseKeepingPreview = slot => {
+        const preview = slot.querySelector(
+            slot.dataset.state === 'done' ? 'canvas' : 'canvas.preview');
+        release(slot);
+        if (!preview) return;
+        preview.className = 'preview';
+        slot.appendChild(preview);
+    };
+
+    const distanceFromView = slot => {
+        const box = slot.getBoundingClientRect();
+        if (box.bottom < 0) return -box.bottom;
+        return Math.max(0, box.top - window.innerHeight);
+    };
+
     const render = async slot => {
-        if (slot.dataset.state) return;
+        const job = { slot, cancelled: false, task: null, text: null };
+        active = job;
         slot.dataset.state = 'rendering';
-        const generation = layoutGeneration;
         const index = Number(slot.dataset.page) - 1;
         try {
             const page = await pdf.getPage(index + 1);
+            if (job.cancelled) return;
             sizes[index] = naturalSize(page);
             const viewport = page.getViewport({ scale: sizeSlot(index) });
             const ratio = outputScale();
+            const preview = slot.querySelector('canvas');
             const canvas = document.createElement('canvas');
             canvas.width = Math.floor(viewport.width * ratio);
             canvas.height = Math.floor(viewport.height * ratio);
-            slot.appendChild(canvas);
-            await page.render({
+            if (!preview) slot.appendChild(canvas);
+            job.task = page.render({
                 canvas,
                 canvasContext: canvas.getContext('2d'),
                 viewport,
                 transform: ratio !== 1 ? [ratio, 0, 0, ratio, 0, 0] : null,
-            }).promise;
-            await addText(slot, page);
-            await addLinks(page, viewport, slot);
+            });
+            const painted = job.task.promise.then(() => {
+                if (preview && !job.cancelled) preview.replaceWith(canvas);
+            });
+            await Promise.all([painted, addText(slot, page, job),
+                               addLinks(page, viewport, slot, job)]);
+            if (job.cancelled) return;
             page.cleanup();
-            if (generation !== layoutGeneration) {
-                release(slot);
-                watch(slot);
-                return;
-            }
             slot.dataset.state = 'done';
         } catch (e) {
+            if (job.cancelled) return;
             release(slot);
             slot.dataset.state = 'failed';
             slot.dataset.error = String(e && e.message || e);
@@ -215,22 +259,51 @@
             note.className = 'pageError';
             note.textContent = 'This page could not be displayed.';
             slot.appendChild(note);
+        } finally {
+            active = null;
+            renderNext();
         }
     };
 
+    const renderNext = () => {
+        if (active) return;
+        let next = null;
+        let nearest = Infinity;
+        for (const slot of queued) {
+            const distance = distanceFromView(slot);
+            if (distance >= nearest) continue;
+            next = slot;
+            nearest = distance;
+        }
+        if (!next) return;
+        queued.delete(next);
+        render(next);
+    };
+
+    const request = slot => {
+        if (slot.dataset.state) return;
+        slot.dataset.state = 'queued';
+        queued.add(slot);
+        renderNext();
+    };
+    const pending = slot => slot.dataset.state === 'queued' ||
+                            slot.dataset.state === 'rendering';
+
     const nearby = new IntersectionObserver(entries => {
-        for (const entry of entries)
-            if (entry.isIntersecting) render(entry.target);
+        for (const entry of entries) {
+            if (entry.isIntersecting) request(entry.target);
+            else if (pending(entry.target)) release(entry.target);
+        }
     }, { rootMargin: '600px 0px' });
     const retained = new IntersectionObserver(entries => {
-        for (const entry of entries)
-            if (!entry.isIntersecting && entry.target.dataset.state === 'done')
-                release(entry.target);
+        for (const entry of entries) {
+            const slot = entry.target;
+            const preview = !slot.dataset.state && slot.firstChild;
+            if (!entry.isIntersecting &&
+                (slot.dataset.state === 'done' || preview))
+                release(slot);
+        }
     }, { rootMargin: '4000px 0px' });
-    const watch = slot => {
-        nearby.unobserve(slot);
-        nearby.observe(slot);
-    };
     for (const slot of slots) {
         nearby.observe(slot);
         retained.observe(slot);
@@ -239,9 +312,16 @@
     const pause = () => new Promise(resolve => setTimeout(resolve, 0));
 
     const currentPage = () => {
-        for (let i = 0; i < slots.length; i++)
-            if (slots[i].getBoundingClientRect().bottom > 48) return i;
-        return slots.length - 1;
+        let low = 0;
+        let high = slots.length - 1;
+        while (low < high) {
+            const middle = (low + high) >> 1;
+            if (slots[middle].getBoundingClientRect().bottom > 48)
+                high = middle;
+            else
+                low = middle + 1;
+        }
+        return low;
     };
     const showPosition = () => {
         byId('page-number').textContent =
@@ -251,24 +331,23 @@
         byId('zoom-level').textContent =
             Math.round(viewScale(sizes[0]) / ACTUAL_SIZE * 100) + '%';
     };
-    const renderVisible = () => {
+    const renderAround = index => {
         const limit = window.innerHeight + 600;
-        for (const slot of slots) {
-            const box = slot.getBoundingClientRect();
-            if (box.bottom > -600 && box.top < limit) render(slot);
-            if (box.top >= limit) break;
-        }
+        for (let i = index; i >= 0 &&
+             slots[i].getBoundingClientRect().bottom > -600; i--)
+            request(slots[i]);
+        for (let i = index + 1; i < slots.length &&
+             slots[i].getBoundingClientRect().top < limit; i++)
+            request(slots[i]);
     };
     const relayout = () => {
         const anchor = currentPage();
-        layoutGeneration++;
-        for (const slot of slots)
-            if (slot.dataset.state !== 'rendering') release(slot);
+        for (const slot of slots) releaseKeepingPreview(slot);
         sizeAllSlots();
         slots[anchor].scrollIntoView();
         showZoom();
         byId('page-number').textContent = (anchor + 1) + ' / ' + slots.length;
-        renderVisible();
+        renderAround(anchor);
     };
     const setZoom = (next, fit) => {
         zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, next));
@@ -309,9 +388,8 @@
     const showMatch = async (index, query) => {
         const slot = slots[index];
         slot.scrollIntoView();
-        render(slot);
-        for (let tries = 0; tries < 200 && slot.dataset.state === 'rendering';
-             tries++)
+        request(slot);
+        for (let tries = 0; tries < 200 && pending(slot); tries++)
             await new Promise(resolve => setTimeout(resolve, 50));
         markMatches(slot, query);
     };

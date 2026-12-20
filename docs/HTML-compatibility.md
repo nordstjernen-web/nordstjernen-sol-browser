@@ -799,6 +799,13 @@ nordstjernen --headless --url=FILE --viewport=800 \
   --dump=png:out.png --act='click 120,180; type hello; key Enter; wait 500'
 ```
 
+Touch input has its own actions: `tap X,Y` is a finger tap (touch
+events, then the compatibility mouse events and `click`), and
+`touchstart ID X,Y`, `touchmove ID X,Y`, `touchend ID X,Y` and
+`touchcancel ID X,Y` drive single contacts, `ID` 0 to 9 naming the finger.
+Set `NS_TOUCH_POINTS=10` in the environment to make the page see a
+touchscreen.
+
 renders the result of focusing a control, typing, and pressing Enter —
 useful for exercising forms and `contenteditable` without a window.
 

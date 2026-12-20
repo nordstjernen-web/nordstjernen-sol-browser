@@ -1,6 +1,6 @@
 /* Nordstjernen — WebExtensions API for content scripts, extension pages and background scripts. */
 (function (N) {
-  var P = Promise, AI = Array.isArray, OK = Object.keys;
+  var P = Promise, AI = Array.isArray, OK = Object.keys, RA = Reflect.apply;
   var G = N.G || globalThis;
 
   function trace() {
@@ -676,13 +676,14 @@
     if (world === 'MAIN') {
       if (!fr.wrapMain) return fr.e(code, name);
       var W = fr.W;
-      return fr.e('(function(window,self,globalThis,top,parent,document){with(window){' + code + '\n}})', name)
-        .call(W, W, W, W, W.top, W.parent, fr.D);
+      var fn = fr.e('(function(window,self,globalThis,top,parent,document){with(window){' + code + '\n}})', name);
+      return RA(fn, W, [W, W, W, W.top, W.parent, fr.D]);
     }
     var scope = scopeFor(i, fr);
     var kind = /\bawait\b/.test(code) ? 'async function' : 'function';
-    return fr.e('(function(extscope){with(extscope){return (' + kind + '(){' + code +
-                '\n}).call(extscope);}})', name)(scope);
+    var inner = fr.e('(function(extscope){with(extscope){return (' + kind + '(){' + code +
+                     '\n});}})', name)(scope);
+    return RA(inner, scope, []);
   }
 
   function runFiles(i, fr, world, files) {

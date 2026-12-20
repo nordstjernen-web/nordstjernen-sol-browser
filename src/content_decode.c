@@ -53,6 +53,10 @@ struct ns_content_decoder {
     ns_decode_stage stages[NS_DECODE_MAX_STAGES];
     int             n_stages;
     gsize           limit;
+    gsize           stage_budget;
+    gsize           intermediate_out;
+    gboolean        stage_budget_set;
+    gboolean        in_last_stage;
     gboolean        over_limit;
     const guint8   *dictionary;
     gsize           dictionary_len;
@@ -194,10 +198,16 @@ static gboolean
 append_capped(ns_content_decoder *dec, GByteArray *out, const guint8 *buf,
               gsize n)
 {
-    if (out->len + n > dec->limit) {
+    if (n > (gsize)(G_MAXUINT - out->len) ||
+        out->len > dec->limit || n > dec->limit - out->len ||
+        (!dec->in_last_stage &&
+         (dec->intermediate_out > dec->stage_budget ||
+          n > dec->stage_budget - dec->intermediate_out))) {
         dec->over_limit = TRUE;
         return FALSE;
     }
+    if (!dec->in_last_stage)
+        dec->intermediate_out += n;
     g_byte_array_append(out, buf, (guint)n);
     return TRUE;
 }
@@ -385,11 +395,16 @@ ns_content_decoder_feed(ns_content_decoder *dec, const guint8 *data, gsize len,
                         gsize limit, GByteArray *out)
 {
     dec->limit = limit;
+    if (!dec->stage_budget_set) {
+        dec->stage_budget = limit;
+        dec->stage_budget_set = TRUE;
+    }
     GByteArray *in = NULL;
     const guint8 *cur = data;
     gsize cur_len = len;
     for (int i = 0; i < dec->n_stages; i++) {
         gboolean last = i == dec->n_stages - 1;
+        dec->in_last_stage = last;
         GByteArray *dst = last ? out : g_byte_array_new();
         gboolean ok = stage_feed(dec, &dec->stages[i], cur, cur_len, dst);
         if (in) g_byte_array_free(in, TRUE);

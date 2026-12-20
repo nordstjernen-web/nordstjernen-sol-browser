@@ -38,3 +38,5 @@ option('datachannel_root', type: 'string', value: '',
        description: 'Install prefix of libdatachannel (expects include/rtc/rtc.h and lib/libdatachannel.*). Used when neither pkg-config nor CMake finds it.')
 option('web-text-lib', type: 'feature', value: 'auto',
        description: 'Shape text through web-text-lib, the in-tree Pango fork under src/web-text-lib/, which caches finished glyph strings across layouts. Auto: used on desktop, never on Android, where the fork has no fontconfig. Disabled links the system Pango instead, with src/ns_pango_names.h mapping the renamed API back -- the same path the Android build takes.')
+option('usdt', type: 'feature', value: 'auto',
+       description: 'USDT trace probes for perf on Linux (sys/sdt.h)')

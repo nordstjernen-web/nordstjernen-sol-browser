@@ -94,7 +94,9 @@ drops it.
 Optional, auto-detected:
 `libenchant-2-dev` plus a dictionary such as `hunspell-en-us`
 (spell-checking), `libavif-dev` (AVIF; `-Davif=disabled` drops it) and
-`libjxl-dev` (JPEG XL; `-Djxl=disabled` drops it).
+`libjxl-dev` (JPEG XL; `-Djxl=disabled` drops it) and
+`systemtap-sdt-dev` (USDT trace probes for profiling; see
+[Profiling-Linux.md](Profiling-Linux.md)).
 
 `meson setup` checks version floors up front: libcurl 8.11+ (with WebSocket support), GTK 4.14+,
 and — for the default web-text-lib text stack — GLib 2.80+, cairo 1.18+,

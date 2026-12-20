@@ -24,6 +24,7 @@
 #include "render.h"
 #include "security.h"
 #include "svg_external.h"
+#include "ns_trace.h"
 
 typedef struct fetch_state {
     GMainLoop  *loop;
@@ -2072,6 +2073,7 @@ ns_engine_restyle(ns_node *doc, const char *page_url,
                   ns_js *js, GHashTable *css_cache,
                   const ns_node *focused, const ns_node *hover)
 {
+    NS_TRACE_RENDER_BEGIN(restyle);
     g_autofree char *base_url = ns_js_base_url_for_document(js, doc, page_url);
     ns_svg_external_note_base(doc, base_url, page_url);
     GPtrArray *sheets, *sheet_docs;
@@ -2094,13 +2096,10 @@ ns_engine_restyle(ns_node *doc, const char *page_url,
         .focused_input   = focused,
         .hover_node      = hover,
     };
-    gint64 t0 = g_get_monotonic_time();
     GHashTable *styles = ns_render_restyle(&rc);
-    if (g_getenv("NS_PROFILE"))
-        g_printerr("[profile] restyle vw=%d nodes=%u total=%.2fms\n",
-                   viewport_width, styles ? g_hash_table_size(styles) : 0u,
-                   (g_get_monotonic_time() - t0) / 1000.0);
     engine_pass_end(sheets, sheet_docs);
+    NS_TRACE_RENDER_END(restyle, "viewport_px", viewport_width, "styles",
+                        styles ? g_hash_table_size(styles) : 0u);
     return styles;
 }
 
