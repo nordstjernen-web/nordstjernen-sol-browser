@@ -60,6 +60,18 @@
   </branding>
 
   <releases>
+    <release version="1.0.58" date="2026-12-20">
+      <description>
+        <p>WebRTC, security and web-compatibility release.</p>
+        <ul>
+          <li>WebRTC: RTCPeerConnection with data channels, Opus audio and VP8 video, and webcam capture; Google Meet calls work.</li>
+          <li>Security hardening across Content Security Policy, fetch and XMLHttpRequest from frames, cookies, local files, Safe Browsing and the Linux sandbox.</li>
+          <li>Touchscreen input, a proxy section in Settings, and page text that follows the system fontconfig settings on Linux and the BSDs.</li>
+          <li>The SVG DOM attribute interfaces, predefined counter styles, clip-path: path(), and fixes for shadow DOM slots, parts and cascade order.</li>
+          <li>PDFs open sooner, long minified scripts compile faster, and the engine carries trace spans for profiling.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.57" date="2026-12-13">
       <description>
         <p>Layout, fonts and performance release.</p>
