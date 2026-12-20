@@ -3,6 +3,14 @@ Changelog:
 
 1.0.58:
 ======
+* JavaScript: the engine takes sixteen upstream QuickJS commits (base
+  `6daaa0f`). They fix a double free in `Iterator.zip`, a `WeakMap`
+  lookup that tested the wrong key for liveness, and several departures
+  from the standard: typed arrays over an immutable `ArrayBuffer` throw
+  on write and report their elements as read-only, spread no longer
+  calls the iterator's `return()` after `next()` throws, and
+  `Promise.allSettled`, `Object.groupBy`, the iterator helpers and
+  writes to an array's `length` follow the specified order of steps.
 * Dependencies: Wuffs moves from 0.4.0-alpha.12 to alpha.13, and the
   vendored minimp3 decoder moves to upstream `8e80fbd`, whose Huffman
   reader no longer reads past the end of a truncated frame. The Android
