@@ -1,7 +1,7 @@
 Changelog:
 ==Significant changes in each release:
 
-1.0.58:
+1.0.59-dev:
 ======
 * Build: a build with WebRTC and without WebGPU compiles. `src/js.c`
   included the WebRTC headers only inside the WebGPU conditional.
@@ -17,6 +17,9 @@ Changelog:
   install and build details moved to `docs/Overview.md`, which now says
   that WebRTC is real, that `clip-path: path()` paints and that webcam
   capture works on Windows and macOS.
+
+1.0.58:
+======
 * A page that opens a popup window stays visible while the popup is
   open. `window.open()` with popup features (a size, or the bars turned
   off) opens as a tab here, which used to turn the opener's
