@@ -12,9 +12,9 @@ focused on modern HTML, CSS and JavaScript standards.
 
 **Windows:** install Nordstjernen Web Browser from the [Windows store](https://apps.microsoft.com/detail/9nw8t7w5z4pl).
 
-![Nordstjernen 1.0.57 playing a YouTube video](docs/screenshot.png)
+![Nordstjernen 1.0.58 playing a YouTube video](docs/screenshot.png)
 
-**Current release:** **1.0.57** (December 2026) — see [Changelog.md](Changelog.md).
+**Current release:** **1.0.58** (December 2026) — see [Changelog.md](Changelog.md).
 
 ## Download
 

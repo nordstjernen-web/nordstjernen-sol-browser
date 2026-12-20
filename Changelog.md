@@ -1,8 +1,11 @@
 Changelog:
 ==Significant changes in each release:
 
-1.0.58-dev:
+1.0.58:
 ======
+* Build: the Windows trace provider compiles in the MSYS2 MINGW64
+  environment again, whose headers default to the Windows 7 API level and
+  so hid `EventSetInformation`.
 * A `--webdriver` session draws text with grayscale antialiasing again,
   as headless output does. Since page text began following fontconfig,
   its renderers picked up the machine's subpixel setting, so screenshots
