@@ -3,6 +3,10 @@ Changelog:
 
 1.0.58:
 ======
+* Packaging: the Arch recipe builds 1.0.58. It depends on libdatachannel,
+  libopus and libvpx for WebRTC, needs CMake to find libdatachannel, and
+  leaves the USDT probes out; `arch-meson` turns every automatic feature
+  on, so the release build stopped for want of libdatachannel.
 * A page that opens a popup window stays visible while the popup is
   open. `window.open()` with popup features (a size, or the bars turned
   off) opens as a tab here, which used to turn the opener's
