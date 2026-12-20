@@ -187,6 +187,13 @@ Changelog:
   about 800 web-platform reftests that compare Ahem glyphs with boxes
   stopped matching. Only a browser window follows the system setting
   now.
+* `document.body` is no longer `null` after a script in the `<head>`
+  calls `document.write()` with complete markup that belongs in the body
+  (unclosed markup stays buffered until the script ends). The body
+  element stayed detached from the page until the parser resumed, so
+  such a script, and anything reading `document.body` right after the
+  write, saw no body at all. The body is now attached as soon as the
+  written content lands in it.
 * `counter()` and list markers now know the predefined counter styles of
   CSS Counter Styles 3: the Indic, Arabic-Indic, Persian, Thai, Lao,
   Tibetan, Myanmar, Khmer and Mongolian digits, Hebrew, Hiragana,
