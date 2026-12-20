@@ -2459,6 +2459,12 @@ ns_wasm_bind_imports(JSContext *ctx, wasm_module_t module,
             switch (imp.kind) {
             case WASM_IMPORT_EXPORT_KIND_MEMORY: {
                 ns_wasm_memory *pm = JS_GetOpaque(v, ns_wasm_memory_class_id);
+                if (!pm) {
+                    JS_FreeValue(ctx, v);
+                    ns_wasm_throw_named(ctx, "LinkError",
+                        "imported memory must be a WebAssembly.Memory");
+                    return FALSE;
+                }
                 gboolean want_shared =
                     wasm_memory_type_get_shared(imp.u.memory_type);
                 if (want_shared != (pm && pm->shared)) {

@@ -1,0 +1,31 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>A WebAssembly module links an imported memory whatever its import module is called</title>
+<script>
+function importsMemoryFrom(moduleName) {
+  const name = Array.from(moduleName, (ch) => ch.charCodeAt(0));
+  const body = [1, name.length, ...name, 1, 97, 2, 0, 1];
+  const bytes = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 2, body.length, ...body]);
+  const memory = new WebAssembly.Memory({ initial: 1 });
+  try {
+    new WebAssembly.Instance(new WebAssembly.Module(bytes), { [moduleName]: { a: memory } });
+    return "ok";
+  } catch (error) {
+    return error.name;
+  }
+}
+function missingImport() {
+  const bytes = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 2, 8, 1, 1, 97, 1, 97, 2, 0, 1]);
+  try {
+    new WebAssembly.Instance(new WebAssembly.Module(bytes), { a: { a: 1 } });
+    return "ok";
+  } catch (error) {
+    return error.name;
+  }
+}
+function check() {
+  const seen = ["env", "a", "wasi_snapshot_preview1", "imports"].map(importsMemoryFrom).join(",");
+  const missing = missingImport();
+  return seen === "ok,ok,ok,ok" && missing === "LinkError" ? "PASS" : "saw " + seen + " and " + missing;
+}
+</script>
