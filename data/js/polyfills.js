@@ -13342,30 +13342,38 @@
                        { childList: true, subtree: true });
             scanForTracks(document.documentElement);
         }
+        var mediaObserver = null;
         function observeMedia(el) {
             if (typeof MutationObserver !== 'function') return;
             try {
-                new MutationObserver(onMutations).observe(el,
-                    { childList: true, subtree: true });
+                if (!mediaObserver) mediaObserver = new MutationObserver(onMutations);
+                mediaObserver.observe(el, { childList: true });
             } catch (e) {}
         }
-        if (typeof document.createElement === 'function') {
-            var origCreate = document.createElement;
-            var wrapCreate = function createElement(name) {
+        var DocumentCtor = global.Document;
+        var createHost = typeof DocumentCtor === 'function' && DocumentCtor.prototype;
+        if (createHost && typeof createHost.createElement === 'function') {
+            var origCreate = createHost.createElement;
+            var wrapCreate = ({ createElement(name) {
+                if (!(this instanceof DocumentCtor))
+                    throw new TypeError('Illegal invocation');
                 var el = origCreate.apply(this, arguments);
-                var n = ('' + name).toLowerCase();
+                var n = el && el.localName;
                 if (n === 'track' || n === 'video' || n === 'audio')
                     ensureObserver();
                 if (n === 'video' || n === 'audio')
                     observeMedia(el);
                 return el;
-            };
+            } }).createElement;
             try {
                 Object.defineProperty(wrapCreate, 'length',
                     { value: 1, configurable: true });
             } catch (e) {}
             nativeize(wrapCreate, 'createElement');
-            document.createElement = wrapCreate;
+            Object.defineProperty(createHost, 'createElement', {
+                value: wrapCreate, writable: true, enumerable: true,
+                configurable: true
+            });
         }
     })();
 
