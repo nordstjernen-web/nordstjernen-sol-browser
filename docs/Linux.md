@@ -151,7 +151,7 @@ separate step:
     BUILDDIR=release-build scripts/pgo-build.sh -Dwebgpu=disabled
 
 The script builds instrumented binaries (`-Dpgo=generate`), renders
-`data/render-tests/` headless and runs the QuickJS microbench with them,
+`data/fixtures/` headless and runs the QuickJS microbench with them,
 then rebuilds from the recorded profile (`-Dpgo=use`). It works with GCC
 and with Clang (which also needs `llvm-profdata`). Extra arguments go to
 `meson setup`. Only the C code is profiled; the Rust parsers are built as

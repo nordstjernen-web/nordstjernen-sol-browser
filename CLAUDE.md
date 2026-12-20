@@ -433,7 +433,7 @@ which relinks the whole engine on every change. `scripts/dev.sh build`
 configures `-Dlto=false` for the edit-compile loop; pass it yourself
 when setting up a development tree by hand. `scripts/pgo-build.sh` makes
 the fully optimised build in `builddir-pgo/`: an instrumented build, a
-training run over `data/render-tests/` and the QuickJS microbench, then
+training run over `data/fixtures/` and the QuickJS microbench, then
 the rebuild from that profile (`-Dpgo=generate` / `-Dpgo=use`; meson's
 own `b_pgo` rejects the Rust targets).
 
@@ -481,7 +481,11 @@ A change is done when:
 Note: this project has **no automated test suite** and no plans to
 add one. Verify behavior by running the browser. Don't add unit /
 integration / property / fuzz tests, don't add a `tests/` directory,
-don't add `meson test` targets.
+don't add `meson test` targets. Don't add per-change test pages or
+render fixtures either: the `data/render-tests/` directory was removed
+and must not come back. Check a fix against the real site or a scratch
+page outside the tree, and describe what you verified in the commit
+message.
 
 ## Don't
 

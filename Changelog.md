@@ -3,6 +3,9 @@ Changelog:
 
 1.0.59:
 ======
+* The `data/render-tests/` pages and `scripts/render-tests.sh` are
+  removed; the project keeps no test pages for individual changes.
+  `scripts/pgo-build.sh` trains on `data/fixtures/` instead.
 * npm package: on a minimal Linux system the installer now names every
   library the release AppImage needs from the system (it missed
   `libxcb-dri3`, EGL/OpenGL, GBM, ALSA, PipeWire, GMP and zlib, so the

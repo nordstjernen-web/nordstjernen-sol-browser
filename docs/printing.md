@@ -112,17 +112,14 @@ screen.
 
 ## Checking the result
 
-`data/render-tests/print-pagination.html` is the fixture the behaviour is
-kept honest against:
+Print any multi-page document to a PDF and read the result:
 
 ```sh
-./builddir/src/gtk/nordstjernen --dump=print:/tmp/pagination.pdf \
-    data/render-tests/print-pagination.html
+./builddir/src/gtk/nordstjernen --dump=print:/tmp/pagination.pdf page.html
 ```
 
-It comes out as three A4 sheets, with every card whole, the
-`@media print` paragraph swapped in for the screen one, and the forced
-break starting sheet three.
+Each sheet should be A4, with unbreakable blocks whole, `@media print`
+rules applied, and every forced break starting a new sheet.
 
 ## See also
 

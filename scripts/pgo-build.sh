@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# pgo-build.sh — build with profile-guided optimisation: instrumented build, training run over data/render-tests/ and the QuickJS microbench, then the optimised rebuild.
+# pgo-build.sh — build with profile-guided optimisation: instrumented build, training run over data/fixtures/ and the QuickJS microbench, then the optimised rebuild.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -21,8 +21,8 @@ BIN=$BUILDDIR/src/gtk/nordstjernen
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 
-log "training on data/render-tests"
-for page in "$ROOT"/data/render-tests/*.html "$ROOT"/docs/demos/*.html; do
+log "training on data/fixtures"
+for page in "$ROOT"/data/fixtures/*.html "$ROOT"/docs/demos/*.html; do
     name=$(basename "$page" .html)
     "$BIN" --headless --viewport="$VIEWPORT" --dump="png:$OUT/$name.png" \
         "file://$page" >/dev/null 2>&1 || log "  $name did not render"
