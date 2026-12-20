@@ -3,6 +3,12 @@ Changelog:
 
 1.0.58:
 ======
+* A script whose source contains a NUL character is compiled whole. The
+  copy handed to the engine stopped at the first NUL, so a minified
+  bundle with one inside a string or template literal failed with
+  "SyntaxError: unexpected end of string" and the page stayed blank;
+  x.com's startup bundle is one such file. Classic scripts, module
+  scripts and imported modules were all affected.
 * Build: the Windows trace provider compiles in the MSYS2 MINGW64
   environment again, whose headers default to the Windows 7 API level and
   so hid `EventSetInformation`.
