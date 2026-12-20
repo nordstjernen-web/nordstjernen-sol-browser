@@ -3,6 +3,16 @@ Changelog:
 
 1.0.59-dev:
 ======
+* Both ends of a `MessageChannel` can go to two different workers. The
+  second `postMessage` threw `DataCloneError` ("a value in the transfer
+  list is not transferable"), which stopped Google Maps while it
+  connected its two workers. The page now relays between them, and a
+  port that arrives through a port in a worker shows up in
+  `event.ports`.
+* WebAssembly: a module links an imported memory whatever its import
+  module is called. Only `env` worked; Emscripten's minified `a.a` failed
+  with "failed to link import memory". A memory import that is given
+  something other than a `WebAssembly.Memory` is now a `LinkError`.
 * Build: a build with WebRTC and without WebGPU compiles. `src/js.c`
   included the WebRTC headers only inside the WebGPU conditional.
 * Packaging: the Arch recipe builds 1.0.58, with WebRTC and the USDT

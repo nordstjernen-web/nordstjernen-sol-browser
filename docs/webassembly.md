@@ -32,7 +32,7 @@ The `WebAssembly` namespace (`src/wasm.c`):
 | `WebAssembly.Tag` / `WebAssembly.Exception` | `is()`, `getArg()`, `traceStack`; tags can be imported and exported |
 | `postMessage` | a `WebAssembly.Module` can be posted to a worker and is shared, not recompiled; a shared `Memory` can be posted from a cross-origin isolated page (see [security-model.md](security-model.md)) |
 | `new Table({element})` / `new Global({value, mutable}, v)` | standalone constructors; a `Global` holds `i32`/`i64`/`f32`/`f64`/`externref`/`funcref` with a mutable `value` accessor and `valueOf` |
-| Imported memories/tables/globals | a provided `Memory`'s staging bytes seed the instance memory (data segments win); a provided `Global`'s (or plain number/BigInt) current value initializes the imported global at instantiate time |
+| Imported memories/tables/globals | a memory import takes a `WebAssembly.Memory` under any import module name (anything else is a `LinkError`); a provided `Memory`'s staging bytes seed the instance memory (data segments win); a provided `Global`'s (or plain number/BigInt) current value initializes the imported global at instantiate time |
 | `CompileError`, `LinkError`, `RuntimeError` | thrown from the matching phases; `LinkError` lists every unresolved import by name |
 
 Marshalling at the JS ↔ wasm boundary:

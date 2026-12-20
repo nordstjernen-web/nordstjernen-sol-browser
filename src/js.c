@@ -29385,6 +29385,15 @@ ns_worker_transfer_is_port(JSContext *ctx, JSValueConst v)
     return ns_ho_of(v, NS_HO_MESSAGE_PORT) != NULL;
 }
 
+static void ns_worker_ship_port_queue(JSContext *ctx, JSValueConst port,
+                                      ns_worker_message *msg, guint64 id,
+                                      JSValueConst bridge_worker);
+static gboolean ns_worker_walk_transfers(JSContext *ctx, int argc,
+                                         JSValueConst *argv, gboolean detach,
+                                         gboolean *has_nontransferable,
+                                         ns_worker_message *msg,
+                                         JSValueConst bridge_worker);
+
 static void
 ns_worker_transfer_port(JSContext *ctx, JSValueConst port, JSValueConst pair,
                         ns_worker_message *msg, JSValueConst bridge_worker)
@@ -29397,6 +29406,20 @@ ns_worker_transfer_port(JSContext *ctx, JSValueConst port, JSValueConst pair,
     ns_port_bridge_register(ctx, id, pair);
     JS_SetPropertyStr(ctx, pair, "_pair", JS_NULL);
 
+    ns_worker_ship_port_queue(ctx, port, msg, id, bridge_worker);
+    JS_SetPropertyStr(ctx, port, "_closed", JS_TRUE);
+    JS_SetPropertyStr(ctx, port, "_pair",   JS_NULL);
+
+    msg->xfer_ids = g_realloc(msg->xfer_ids,
+                              (msg->n_xfer + 1) * sizeof *msg->xfer_ids);
+    msg->xfer_ids[msg->n_xfer++] = id;
+}
+
+static void
+ns_worker_ship_port_queue(JSContext *ctx, JSValueConst port,
+                          ns_worker_message *msg, guint64 id,
+                          JSValueConst bridge_worker)
+{
     JSValue q = JS_GetPropertyStr(ctx, port, "_queue");
     if (JS_IsArray(q)) {
         uint32_t qlen = ns_js_array_length(ctx, q);
@@ -29404,27 +29427,51 @@ ns_worker_transfer_port(JSContext *ctx, JSValueConst port, JSValueConst pair,
             JSValue qi = JS_GetPropertyUint32(ctx, q, j);
             JSValue wrapped = JS_IsObject(qi)
                 ? JS_GetPropertyStr(ctx, qi, "_portMessage") : JS_UNDEFINED;
+            JSValue queued_ports = JS_UNDEFINED;
             if (JS_ToBool(ctx, wrapped) > 0) {
                 JSValue inner = JS_GetPropertyStr(ctx, qi, "data");
+                queued_ports = JS_GetPropertyStr(ctx, qi, "ports");
                 JS_FreeValue(ctx, qi);
                 qi = inner;
             }
             JS_FreeValue(ctx, wrapped);
             ns_worker_message *fm = ns_worker_message_new(ctx, msg->host, qi,
-                                                          JS_UNDEFINED);
+                                                          queued_ports);
             if (!fm) JS_FreeValue(ctx, JS_GetException(ctx));
             if (fm) {
+                JSValueConst queued_args[2] = { qi, queued_ports };
+                ns_worker_walk_transfers(ctx, 2, queued_args, TRUE, NULL, fm,
+                                         bridge_worker);
                 fm->port_id = id;
                 if (!msg->followups) msg->followups = g_ptr_array_new();
                 g_ptr_array_add(msg->followups, fm);
             }
+            JS_FreeValue(ctx, queued_ports);
             JS_FreeValue(ctx, qi);
         }
     }
     JS_FreeValue(ctx, q);
     JS_SetPropertyStr(ctx, port, "_queue",  JS_NewArray(ctx));
+}
+
+static void
+ns_worker_relay_port(JSContext *ctx, JSValueConst port, ns_worker_message *msg,
+                     JSValueConst target_worker)
+{
+    guint64 id = ns_port_bridge_alloc_id();
+    JSValue relay = ns_port_new(ctx);
+    JS_SetPropertyStr(ctx, relay, "_bridge_id", JS_NewFloat64(ctx, (double)id));
+    if (JS_IsObject(target_worker))
+        JS_SetPropertyStr(ctx, relay, "_bridge_worker",
+                          JS_DupValue(ctx, target_worker));
+    JS_SetPropertyStr(ctx, relay, "_relay", JS_DupValue(ctx, port));
+    JS_SetPropertyStr(ctx, port, "_relay", JS_DupValue(ctx, relay));
+    ns_port_bridge_register(ctx, id, relay);
+    JS_FreeValue(ctx, relay);
+
+    ns_worker_ship_port_queue(ctx, port, msg, id, target_worker);
     JS_SetPropertyStr(ctx, port, "_closed", JS_TRUE);
-    JS_SetPropertyStr(ctx, port, "_pair",   JS_NULL);
+    JS_SetPropertyStr(ctx, port, "_shipped", JS_TRUE);
 
     msg->xfer_ids = g_realloc(msg->xfer_ids,
                               (msg->n_xfer + 1) * sizeof *msg->xfer_ids);
@@ -29443,6 +29490,16 @@ ns_port_bridge_goes_home(JSContext *ctx, JSValueConst port,
                     JS_VALUE_GET_PTR(w) == JS_VALUE_GET_PTR(target_worker);
     JS_FreeValue(ctx, w);
     return home;
+}
+
+static gboolean
+ns_port_bridge_relayable(JSContext *ctx, JSValueConst port)
+{
+    if (!ns_port_bridge_id(ctx, port)) return FALSE;
+    JSValue relay = JS_GetPropertyStr(ctx, port, "_relay");
+    gboolean relayed = JS_IsObject(relay);
+    JS_FreeValue(ctx, relay);
+    return !relayed;
 }
 
 static void
@@ -29516,6 +29573,9 @@ ns_worker_walk_transfers(JSContext *ctx, int argc, JSValueConst *argv,
                     ns_worker_transfer_port(ctx, item, pair, msg, bridge_worker);
             } else if (ns_port_bridge_goes_home(ctx, item, bridge_worker)) {
                 if (detach && msg) ns_worker_return_port(ctx, item, msg);
+            } else if (ns_port_bridge_relayable(ctx, item)) {
+                if (detach && msg)
+                    ns_worker_relay_port(ctx, item, msg, bridge_worker);
             } else {
                 all_ok = FALSE;
                 if (has_nontransferable) *has_nontransferable = TRUE;
@@ -31332,11 +31392,37 @@ ns_worker_message_value(JSContext *ctx, const ns_worker_message *msg,
     return value;
 }
 
+static gboolean
+ns_port_bridge_forward(JSContext *ctx, JSValueConst port, JSValueConst data,
+                       JSValueConst ports)
+{
+    JSValue relay = JS_GetPropertyStr(ctx, port, "_relay");
+    if (!JS_IsObject(relay)) {
+        JS_FreeValue(ctx, relay);
+        return FALSE;
+    }
+    guint64 relay_id = ns_port_bridge_id(ctx, relay);
+    if (relay_id) {
+        JSValueConst send_args[2] = { data, ports };
+        JSValue sent = ns_port_bridge_send(ctx, relay, relay_id,
+                                           JS_IsArray(ports) ? 2 : 1, send_args);
+        if (JS_IsException(sent)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, sent);
+    }
+    JS_FreeValue(ctx, relay);
+    return TRUE;
+}
+
 static void
-ns_port_bridge_deliver(JSContext *ctx, guint64 id, JSValueConst data)
+ns_port_bridge_deliver(JSContext *ctx, guint64 id, JSValueConst data,
+                       JSValueConst ports)
 {
     JSValue port = ns_port_bridge_lookup(ctx, id);
     if (!JS_IsObject(port)) {
+        JS_FreeValue(ctx, port);
+        return;
+    }
+    if (ns_port_bridge_forward(ctx, port, data, ports)) {
         JS_FreeValue(ctx, port);
         return;
     }
@@ -31347,9 +31433,11 @@ ns_port_bridge_deliver(JSContext *ctx, guint64 id, JSValueConst data)
         JSValue started_v = JS_GetPropertyStr(ctx, port, "_started");
         gboolean started = JS_ToBool(ctx, started_v);
         JS_FreeValue(ctx, started_v);
+        gboolean carries_ports = JS_IsArray(ports) &&
+                                 ns_js_array_length(ctx, ports) > 0;
         if (started) {
-            JSValueConst job_args[2] = { port, data };
-            ns_port_deliver_job(ctx, 2, job_args);
+            JSValueConst job_args[3] = { port, data, ports };
+            ns_port_deliver_job(ctx, carries_ports ? 3 : 2, job_args);
         } else {
             JSValue queue = JS_GetPropertyStr(ctx, port, "_queue");
             if (!JS_IsArray(queue)) {
@@ -31357,8 +31445,15 @@ ns_port_bridge_deliver(JSContext *ctx, guint64 id, JSValueConst data)
                 queue = JS_NewArray(ctx);
                 JS_SetPropertyStr(ctx, port, "_queue", JS_DupValue(ctx, queue));
             }
+            JSValue entry = carries_ports ? JS_NewObject(ctx)
+                                          : JS_DupValue(ctx, data);
+            if (carries_ports) {
+                JS_SetPropertyStr(ctx, entry, "_portMessage", JS_TRUE);
+                JS_SetPropertyStr(ctx, entry, "data", JS_DupValue(ctx, data));
+                JS_SetPropertyStr(ctx, entry, "ports", JS_DupValue(ctx, ports));
+            }
             JS_SetPropertyUint32(ctx, queue, ns_js_array_length(ctx, queue),
-                                 JS_DupValue(ctx, data));
+                                 entry);
             JS_FreeValue(ctx, queue);
         }
     }
@@ -31666,7 +31761,7 @@ ns_worker_deliver_owner(gpointer data)
         }
     }
     if (msg->port_id) {
-        ns_port_bridge_deliver(ctx, msg->port_id, data_v);
+        ns_port_bridge_deliver(ctx, msg->port_id, data_v, ports);
         JS_FreeValue(ctx, data_v);
         JS_FreeValue(ctx, ports);
         ns_drain_mutations(js);
@@ -32121,7 +32216,7 @@ ns_worker_deliver_worker(gpointer data)
         data_v = JS_UNDEFINED;
     }
     if (msg->port_id) {
-        ns_port_bridge_deliver(ctx, msg->port_id, data_v);
+        ns_port_bridge_deliver(ctx, msg->port_id, data_v, ports);
         JS_FreeValue(ctx, data_v);
         JS_FreeValue(ctx, ports);
         ns_drain_microtasks(js);
