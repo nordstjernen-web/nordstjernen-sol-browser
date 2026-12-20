@@ -95,6 +95,8 @@ Project home: <https://nordstjernen.org> · [Join the Discord](https://discord.g
 [![netbsd](https://github.com/nordstjernen-web/nordstjernen-sol-browser/actions/workflows/netbsd.yml/badge.svg?branch=main)](https://github.com/nordstjernen-web/nordstjernen-sol-browser/actions/workflows/netbsd.yml)
 [![musl](https://github.com/nordstjernen-web/nordstjernen-sol-browser/actions/workflows/musl.yml/badge.svg?branch=main)](https://github.com/nordstjernen-web/nordstjernen-sol-browser/actions/workflows/musl.yml)
 
+<img src="docs/nordstjernen-now.gif" alt="Nordstjernen Now!" width="140"> <img src="docs/best-viewed-in-nordstjernen.gif" alt="Best viewed in Nordstjernen" width="140">
+
 ----
 
 Copyright 2026 Andreas Røsdal

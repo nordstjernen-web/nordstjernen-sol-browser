@@ -9,6 +9,8 @@ Changelog:
   probes switched off. `arch-meson` turns every automatic feature on, so
   the release build stopped for want of libdatachannel, and 1.0.58 does
   not compile with WebRTC when WebGPU is left out, as it is on Arch.
+* Docs: the "Nordstjernen Now!" and "Best viewed in Nordstjernen" images
+  are back near the bottom of the README.
 * Docs: the README is a short introduction (what the browser is,
   downloads, how to build, where the documentation is). The feature
   list, the standards and security summary, the browser variants and the
