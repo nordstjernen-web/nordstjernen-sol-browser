@@ -1,8 +1,8 @@
 [wrap-file]
-directory = wuffs-0.4.0-alpha.12
-source_url = https://github.com/google/wuffs/archive/refs/tags/v0.4.0-alpha.12.tar.gz
-source_filename = wuffs-0.4.0-alpha.12.tar.gz
-source_hash = 0c1c84aa93fcaeda523ed517848b1555e72e679c37780aaa2db8d7e5b8ff78f1
+directory = wuffs-0.4.0-alpha.13
+source_url = https://github.com/google/wuffs/archive/refs/tags/v0.4.0-alpha.13.tar.gz
+source_filename = wuffs-0.4.0-alpha.13.tar.gz
+source_hash = 1e3c403a5741c80945d2cfcc3f917ac676de121e202e33ac7a08411bfd8d3c0f
 patch_directory = wuffs
 diff_files = wuffs-jpeg-16bit-dqt.patch
 

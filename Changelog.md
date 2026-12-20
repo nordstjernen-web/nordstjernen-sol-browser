@@ -3,6 +3,11 @@ Changelog:
 
 1.0.58:
 ======
+* Dependencies: Wuffs moves from 0.4.0-alpha.12 to alpha.13, and the
+  vendored minimp3 decoder moves to upstream `8e80fbd`, whose Huffman
+  reader no longer reads past the end of a truncated frame. The Android
+  app uses AndroidX Core 1.20.0 and Activity 1.13.1, and the CI
+  workflows pin the current releases of their actions.
 * A script whose source contains a NUL character is compiled whole. The
   copy handed to the engine stopped at the first NUL, so a minified
   bundle with one inside a string or template literal failed with
