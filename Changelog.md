@@ -3,6 +3,13 @@ Changelog:
 
 1.0.58-dev:
 ======
+* A `--webdriver` session draws text with grayscale antialiasing again,
+  as headless output does. Since page text began following fontconfig,
+  its renderers picked up the machine's subpixel setting, so screenshots
+  carried coloured fringes on glyph edges and differed between machines;
+  about 800 web-platform reftests that compare Ahem glyphs with boxes
+  stopped matching. Only a browser window follows the system setting
+  now.
 * `counter()` and list markers now know the predefined counter styles of
   CSS Counter Styles 3: the Indic, Arabic-Indic, Persian, Thai, Lao,
   Tibetan, Myanmar, Khmer and Mongolian digits, Hebrew, Hiragana,

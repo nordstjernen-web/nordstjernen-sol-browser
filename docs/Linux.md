@@ -275,8 +275,9 @@ the rules in `/etc/fonts/conf.d/` and `~/.config/fontconfig/` apply:
 - `antialias`, `hinting`, `hintstyle`, `autohint`, `rgba` and `lcdfilter`
   are taken from the matched font pattern. With `rgba` set, text over an
   opaque background is drawn with subpixel antialiasing; text inside a
-  translucent or filtered layer, in a `<canvas>` and in headless output
-  stays grayscale.
+  translucent or filtered layer, in a `<canvas>`, in headless output and
+  in a `--webdriver` session stays grayscale, so screenshots do not
+  depend on the machine's subpixel settings.
 - The generic `serif` and `sans-serif` families map to Times New Roman
   and Arial, or to their metric-compatible replacements, as in Chrome.
   A fontconfig rule that binds a family to the generic with

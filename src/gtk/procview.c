@@ -1369,7 +1369,8 @@ static ns_rproc_http *
 pv_spawn_renderer(NsProcView *v)
 {
     int flags = (v->private_mode ? NS_RPROC_SPAWN_PRIVATE : 0) |
-                (v->spawn_capture ? NS_RPROC_SPAWN_CAPTURE : 0);
+                (v->spawn_capture ? NS_RPROC_SPAWN_CAPTURE : 0) |
+                NS_RPROC_SPAWN_SYSTEM_TEXT;
     v->proc_capture = v->spawn_capture;
     return ns_rproc_http_spawn_shm_flags(v->renderer_path, NS_PROC_MAX_WIDTH,
                                          NS_PROC_MAX_HEIGHT, flags);

@@ -230,6 +230,7 @@ struct _GPtrArray *ns_rproc_http_print(ns_rproc_http *r,
 int   ns_rproc_http_clear_cache(ns_rproc_http *r);
 #define NS_RPROC_SPAWN_PRIVATE 1
 #define NS_RPROC_SPAWN_CAPTURE 2
+#define NS_RPROC_SPAWN_SYSTEM_TEXT 4
 ns_rproc_http *ns_rproc_http_spawn_shm_flags(const char *renderer_path,
                                              int max_width, int max_height,
                                              int flags);
