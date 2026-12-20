@@ -101,6 +101,13 @@ function installInstructions(entries, manager, purpose) {
   return ['', `${purpose}${system ? ` on ${system}` : ''}, run:`, '', ...installCommand(entries, manager)];
 }
 
+function releaseLibraryHint(absent) {
+  const manager = packageManager();
+  const command = manager ? installCommand(absent, manager) : [];
+  if (!command.length) return [];
+  return ['', 'To use the release build instead of building from source, run:', '', ...command, '', 'and install this package again.'];
+}
+
 function reportedVersion(output) {
   const match = output.match(/\d+\.\d+(\.\d+)?/);
   return match ? match[0] : output.split('\n')[0].trim();
@@ -285,4 +292,4 @@ function preflight(product, env, { onWarning, onError }) {
   return disabledOptions(optionalLibraries);
 }
 
-module.exports = { preflight, versionAtLeast };
+module.exports = { preflight, versionAtLeast, releaseLibraryHint };
