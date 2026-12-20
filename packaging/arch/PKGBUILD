@@ -26,24 +26,21 @@ depends=(
   harfbuzz
   hicolor-icon-theme
   libavif
-  libdatachannel
   libepoxy
   libgcc
   libjxl
   libpsl
   libseccomp
   libthai
-  libvpx
   libwebp
   openssl
-  opus
   sdl3
   sqlite
   uchardet
   zlib
   zstd
 )
-makedepends=(cmake meson rust simde)
+makedepends=(meson rust simde)
 optdepends=(
   'gst-libav: H.264 and AAC playback'
   'gst-plugins-good: H.264 and AAC playback'
@@ -82,13 +79,14 @@ build() {
   # download a prebuilt release, so WebGPU is left out, as in the Debian and
   # openSUSE packages. The optional codecs are required explicitly so a
   # missing dependency fails the build instead of dropping a feature.
+  # WebRTC is off: 1.0.58 does not compile with WebRTC and without WebGPU.
   arch-meson "$_srcdir" build \
     -Dwebgpu=disabled \
     -Davif=enabled \
     -Djxl=enabled \
     -Dgstreamer=enabled \
     -Daudio=enabled \
-    -Dwebrtc=enabled \
+    -Dwebrtc=disabled \
     -Dusdt=disabled \
     -Dbuild_date="$(date -u -d "@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%F)"
   meson compile -C build

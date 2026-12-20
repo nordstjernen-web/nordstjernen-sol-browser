@@ -86,10 +86,10 @@ JSClassID ns_new_class_id(JSClassID *pclass_id)
 #include "webgl.h"
 #ifdef ND_HAVE_WEBGPU
 #include "webgpu.h"
+#endif
 #ifdef NS_HAVE_WEBRTC
 #include "webrtc.h"
 #include "rtcjs.h"
-#endif
 #endif
 #include "ws.h"
 

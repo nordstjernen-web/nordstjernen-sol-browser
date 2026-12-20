@@ -3,10 +3,12 @@ Changelog:
 
 1.0.58:
 ======
-* Packaging: the Arch recipe builds 1.0.58. It depends on libdatachannel,
-  libopus and libvpx for WebRTC, needs CMake to find libdatachannel, and
-  leaves the USDT probes out; `arch-meson` turns every automatic feature
-  on, so the release build stopped for want of libdatachannel.
+* Build: a build with WebRTC and without WebGPU compiles. `src/js.c`
+  included the WebRTC headers only inside the WebGPU conditional.
+* Packaging: the Arch recipe builds 1.0.58, with WebRTC and the USDT
+  probes switched off. `arch-meson` turns every automatic feature on, so
+  the release build stopped for want of libdatachannel, and 1.0.58 does
+  not compile with WebRTC when WebGPU is left out, as it is on Arch.
 * Docs: the README is a short introduction (what the browser is,
   downloads, how to build, where the documentation is). The feature
   list, the standards and security summary, the browser variants and the
