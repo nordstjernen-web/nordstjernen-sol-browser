@@ -3,6 +3,13 @@ Changelog:
 
 1.0.59-dev:
 ======
+* npm package: on a minimal Linux system the installer now names every
+  library the release AppImage needs from the system (it missed
+  `libxcb-dri3`, EGL/OpenGL, GBM, ALSA, PipeWire, GMP and zlib, so the
+  check passed and the AppImage then failed to start) and prints the
+  apt, dnf, zypper or pacman command that installs them. The source
+  build passes `-Daudio=disabled` when SDL3 is missing; it announced a
+  build without audio and then stopped in `meson setup`.
 * Google Maps draws its vector map: the two fixes below let its
   WebAssembly renderer start.
 * WebAssembly: an imported memory keeps its size. A module given a

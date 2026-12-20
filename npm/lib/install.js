@@ -9,7 +9,7 @@ const { spawnSync } = require('child_process');
 const { Readable, Transform } = require('stream');
 const { pipeline } = require('stream/promises');
 const product = require('./product');
-const { preflight, versionAtLeast } = require('./dependencies');
+const { preflight, versionAtLeast, releaseLibraryHint } = require('./dependencies');
 const { write, locateMsys2, capture, buildEnvironment, runtimeEnvironment, buildPath, runLogged } = require('./system');
 
 const RELEASE_URL = `https://github.com/${product.repo}/releases/download/${product.version}`;
@@ -71,8 +71,13 @@ function linuxReleaseObstacle() {
   const native = NATIVE_LIBRARIES[release.arch];
   const cache = capture('ldconfig', ['-p']) || capture('/sbin/ldconfig', ['-p']) || '';
   const ldconfigLines = cache.split('\n').map((line) => line.trim());
-  const absent = release.hostLibraries.filter((name) => !hostLibraryPresent(name, ldconfigLines, native));
-  if (absent.length) return `the release AppImage needs these system libraries: ${absent.join(', ')}`;
+  const absent = release.hostLibraries
+    .map((entry) => (typeof entry === 'string' ? { soname: entry } : entry))
+    .filter((entry) => !hostLibraryPresent(entry.soname, ldconfigLines, native));
+  if (absent.length) {
+    const names = absent.map((entry) => entry.soname).join(', ');
+    return [`the release AppImage needs these system libraries: ${names}`, ...releaseLibraryHint(absent)].join('\n');
+  }
   return null;
 }
 
