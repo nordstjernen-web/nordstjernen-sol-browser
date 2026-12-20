@@ -9281,7 +9281,8 @@ static gboolean
 box_first_baseline(const ns_box *b, double *out)
 {
     if (!b) return FALSE;
-    if (b->kind == NS_BOX_INLINE) {
+    if (b->kind == NS_BOX_INLINE ||
+        (b->kind == NS_BOX_IMAGE && b->first_baseline > 0)) {
         if (b->first_baseline <= 0) return FALSE;
         *out = b->margin.top + b->border.top + b->padding.top +
                b->first_baseline;
@@ -11418,12 +11419,106 @@ img_broken_without_text(const ns_box *box, const ns_image *img)
     return !alt || !*alt;
 }
 
+/* Chrome draws an <img> that has alt text and nothing to show as a box with
+ * the broken-image icon and the text. Only a computed display of exactly
+ * `inline` drops width and height; inline-block, block, and blockified flex,
+ * grid, floated or positioned images keep them. min-/max- sizes apply to
+ * both. */
+static gboolean
+img_alt_fallback_size(ns_box *box, double parent_content_width)
+{
+    if (box->kind != NS_BOX_IMAGE || !box->style ||
+        !ns_node_is_tag(box->dom, NS_TAG_IMG))
+        return FALSE;
+    const ns_image *img = box->media ? (const ns_image *)box->media->image : NULL;
+    if (img && img->loaded) return FALSE;
+    if (!(img && img->failed) && img_has_source(box->dom)) return FALSE;
+    const char *alt = ns_element_get_attr(box->dom, "alt");
+    if (!alt || !*alt) return FALSE;
+
+    ns_css_value *const *v = box->style->values;
+    double cb_basis = box_cb_basis(box, parent_content_width);
+    double avail = MAX(parent_content_width -
+                       box->margin.left - box->margin.right -
+                       box->padding.left - box->padding.right -
+                       box->border.left - box->border.right, 0);
+    double hextras = image_border_box_extras(box);
+    double vextras = flex_box_is_border_box(box)
+        ? box->padding.top + box->padding.bottom +
+          box->border.top + box->border.bottom
+        : 0;
+    ns_display d = ns_css_display_of(box->style);
+    gboolean keeps_size = !(d.box == NS_DISPLAY_BOX_NORMAL &&
+                            d.outer == NS_DISPLAY_OUTER_INLINE &&
+                            d.inner == NS_DISPLAY_INNER_FLOW &&
+                            d.internal == NS_DISPLAY_INTERNAL_NONE);
+    gboolean fills_line = ns_display_is_block_level(d) &&
+        float_side_of(box->style) < 0 &&
+        !style_is_absolute_or_fixed(box->style) &&
+        !(box->parent && box_is_flex_container(box->parent));
+
+    double w = -1, h = -1;
+    if (keeps_size) {
+        const ns_css_value *wv = v[NS_CSS_WIDTH];
+        if (wv && (wv->kind == NS_CSS_V_LENGTH || wv->kind == NS_CSS_V_CALC)) {
+            w = length_resolve(wv, cb_basis, -1);
+            if (w >= 0) w = MAX(w - hextras, 0);
+        }
+        if (w < 0 && fills_line) w = avail;
+        const ns_css_value *hv = v[NS_CSS_HEIGHT];
+        if (hv && (hv->kind == NS_CSS_V_LENGTH || hv->kind == NS_CSS_V_CALC)) {
+            h = resolve_used_height(box, hv, parent_content_width, -1);
+            if (h >= 0) h = MAX(h - vextras, 0);
+        }
+    }
+
+    GString *text = g_string_new(NULL);
+    for (const char *p = alt; *p; p++) {
+        gboolean space = *p == ' ' || *p == '\t' || *p == '\n' || *p == '\r';
+        if (!space) g_string_append_c(text, *p);
+        else if (text->len && text->str[text->len - 1] != ' ')
+            g_string_append_c(text, ' ');
+    }
+    NsPangoLayout *l = make_pango_layout(box->style);
+    ns_pango_layout_set_text(l, text->str, -1);
+    ns_text_measure m;
+    text_measure(l, &m);
+    double natural = NS_BROKEN_IMAGE_ICON_SIZE +
+                     ceil((double)m.logical.width / NS_PANGO_SCALE);
+    if (w < 0) w = natural > avail && avail > 0 ? avail : natural;
+    double max_w = image_content_limit(v[NS_CSS_MAX_WIDTH], cb_basis, hextras);
+    double min_w = image_content_limit(v[NS_CSS_MIN_WIDTH], cb_basis, hextras);
+    if (max_w >= 0 && w > max_w) w = max_w;
+    if (min_w >= 0 && w < min_w) w = min_w;
+    if (natural > w) {
+        ns_pango_layout_set_indent(l, (int)(NS_BROKEN_IMAGE_ICON_SIZE * NS_PANGO_SCALE));
+        ns_pango_layout_set_width(l, (int)(w * NS_PANGO_SCALE));
+        text_measure(l, &m);
+    }
+    if (h < 0)
+        h = MAX(ceil((double)m.logical.height / NS_PANGO_SCALE),
+                NS_BROKEN_IMAGE_ICON_SIZE);
+    double max_h = resolve_used_height(box, v[NS_CSS_MAX_HEIGHT], parent_content_width, -1);
+    double min_h = resolve_used_height(box, v[NS_CSS_MIN_HEIGHT], parent_content_width, -1);
+    if (max_h >= 0 && h > MAX(max_h - vextras, 0)) h = MAX(max_h - vextras, 0);
+    if (min_h >= 0 && h < MAX(min_h - vextras, 0)) h = MAX(min_h - vextras, 0);
+
+    box->content_width = ns_css_length_saturate(w);
+    box->content_height = ns_css_length_saturate(h);
+    box->first_baseline = (double)m.baseline / NS_PANGO_SCALE;
+    g_object_unref(l);
+    g_string_free(text, TRUE);
+    return TRUE;
+}
+
 static void
 layout_image(ns_box *box, double parent_content_width)
 {
     double cb_basis = box_cb_basis(box, parent_content_width);
     edges_from_style(box->style, cb_basis,
                      &box->margin, &box->padding, &box->border);
+    box->first_baseline = 0;
+    if (img_alt_fallback_size(box, parent_content_width)) return;
     const ns_css_value *wv  = box->style ? box->style->values[NS_CSS_WIDTH]      : NULL;
     const ns_css_value *hv  = box->style ? box->style->values[NS_CSS_HEIGHT]     : NULL;
     const ns_css_value *mxw = box->style ? box->style->values[NS_CSS_MAX_WIDTH]  : NULL;

@@ -94,6 +94,13 @@ Changelog:
   created with `document.createElement()` now loads its WebVTT file and
   fires `load`. The hook that watches for such tracks was being
   discarded, so they never loaded and cue parsing tests timed out.
+* An `<img>` with alt text and no picture (no `src`, or one that failed)
+  shows a broken-image icon and its alt text and sits on the text
+  baseline, as in Chrome. It was 0x0, or kept its `width` and `height`.
+  Only an image whose computed `display` is `inline` drops `width` and
+  `height`; inline-block, block, flex, grid and floated ones keep them.
+  `min-width`, `max-width`, `min-height` and `max-height` apply in both
+  cases.
 * `getComputedStyle()` reports `transform-origin` and
   `perspective-origin` in pixels against the border box, as Chrome does,
   instead of an internal `translate(…)` form. An element that is not

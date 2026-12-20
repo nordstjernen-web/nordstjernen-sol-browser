@@ -1,0 +1,41 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>An image without a picture shows its alt text</title>
+<style> body { font: 16px Arial, sans-serif; margin: 10px; } </style>
+<p>[<img id="a" alt="no source">] [<img id="b" alt="broken" src="assets/does-not-exist.png">] [<img id="c" alt="sized" width="200" height="50">]</p>
+<div><img id="d" alt="block with a width" style="display: block; width: 200px"></div>
+<p>[<img id="e" alt="a long alternative text that wraps in a narrow block" style="display: block; width: 120px">]</p>
+<div style="display: flex"><img id="f" alt="flex item"></div>
+<p>[<img id="g" alt="">] [<img id="h" src="assets/marker-dot.png" alt="loaded">]</p>
+<p>[<img id="i" alt="inline-block" style="display: inline-block; width: 200px; height: 50px">] [<img id="j" alt="inline-block auto" style="display: inline-block">]</p>
+<div style="display: flex"><img id="k" alt="flex item" style="width: 200px; height: 50px"></div>
+<div style="display: grid"><img id="l" alt="grid item" style="width: 200px; height: 50px"></div>
+<div style="overflow: hidden"><img id="m" alt="float" style="float: left; width: 200px; height: 50px"></div>
+<div><img id="n" alt="max-width" style="display: block; width: 200px; height: 50px; max-width: 150px"></div>
+<div><img id="o" alt="min-height" style="display: block; width: 200px; height: 50px; min-height: 80px"></div>
+<p>[<img id="p" alt="inline min-width" style="width: 200px; height: 50px; min-width: 300px">]</p>
+<div id="qc" style="display: grid"><img id="q" alt="grid item auto"></div>
+<p>x<span id="rref">x</span><img id="r" alt="baseline" style="display: inline-block; width: 200px; height: 50px">x</p>
+<script>
+function check() {
+  const box = id => document.getElementById(id).getBoundingClientRect();
+  const text = s => { const c = document.createElement("canvas").getContext("2d"); c.font = "16px Arial, sans-serif"; return c.measureText(s).width; };
+  const size = id => Math.round(box(id).width) + "x" + Math.round(box(id).height);
+  const fails = [];
+  for (const [id, alt] of [["a", "no source"], ["b", "broken"], ["c", "sized"], ["f", "flex item"],
+                           ["j", "inline-block auto"]]) {
+    const r = box(id), want = 16 + text(alt);
+    if (Math.abs(r.width - want) > 2 || r.height < 16 || r.height > 20) fails.push(id + " " + size(id));
+  }
+  if (box("d").width !== 200) fails.push("d " + size("d"));
+  if (box("e").width !== 120 || box("e").height < 60) fails.push("e " + size("e"));
+  if (box("g").width !== 0) fails.push("g " + size("g"));
+  if (box("h").width !== 12) fails.push("h " + size("h"));
+  const kept = { i: "200x50", k: "200x50", l: "200x50", m: "200x50", n: "150x50", o: "200x80" };
+  for (const id in kept) if (size(id) !== kept[id]) fails.push(id + " " + size(id));
+  if (box("p").width !== 300 || box("p").height > 20) fails.push("p " + size("p"));
+  if (box("q").width !== box("qc").width) fails.push("q " + size("q"));
+  if (Math.abs(box("r").top - box("rref").top) > 1) fails.push("r top " + (box("r").top - box("rref").top));
+  return fails.length ? fails.join(", ") : "PASS";
+}
+</script>
