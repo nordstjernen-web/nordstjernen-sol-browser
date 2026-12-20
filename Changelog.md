@@ -3,6 +3,12 @@ Changelog:
 
 1.0.58:
 ======
+* Docs: the README is a short introduction (what the browser is,
+  downloads, how to build, where the documentation is). The feature
+  list, the standards and security summary, the browser variants and the
+  install and build details moved to `docs/Overview.md`, which now says
+  that WebRTC is real, that `clip-path: path()` paints and that webcam
+  capture works on Windows and macOS.
 * A page that opens a popup window stays visible while the popup is
   open. `window.open()` with popup features (a size, or the bars turned
   off) opens as a tab here, which used to turn the opener's
