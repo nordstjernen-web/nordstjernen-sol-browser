@@ -414,113 +414,163 @@ ns_css_counter_style_register(const char *name, const char *body,
     g_mutex_unlock(&g_counter_styles_lock);
 }
 
-static char *
-unichar_dup(gunichar c)
-{
-    char buf[8];
-    buf[g_unichar_to_utf8(c, buf)] = '\0';
-    return g_strdup(buf);
-}
-
-static counter_style *
-predefined_cyclic(gunichar symbol)
-{
-    counter_style *cs = g_new0(counter_style, 1);
-    cs->system = COUNTER_SYSTEM_CYCLIC;
-    cs->first = 1;
-    cs->symbols = g_ptr_array_new_with_free_func(g_free);
-    g_ptr_array_add(cs->symbols, unichar_dup(symbol));
-    cs->suffix = g_strdup(" ");
-    return cs;
-}
-
-static gint64
-additive_weight(guint i)
-{
-    gint64 weight = i % 9 + 1;
-    for (guint k = 0; k < i / 9; k++) weight *= 10;
-    return weight;
-}
-
-static counter_style *
-predefined_additive(const gunichar *ascending, guint n, gint64 high)
-{
-    counter_style *cs = g_new0(counter_style, 1);
-    cs->system = COUNTER_SYSTEM_ADDITIVE;
-    cs->first = 1;
-    cs->symbols = g_ptr_array_new_with_free_func(g_free);
-    cs->weights = g_array_new(FALSE, FALSE, sizeof(gint64));
-    for (guint i = n; i > 0; i--) {
-        gint64 weight = additive_weight(i - 1);
-        g_ptr_array_add(cs->symbols, unichar_dup(ascending[i - 1]));
-        g_array_append_val(cs->weights, weight);
-    }
-    counter_range range = { 1, high };
-    cs->ranges = g_array_new(FALSE, FALSE, sizeof(counter_range));
-    g_array_append_val(cs->ranges, range);
-    return cs;
-}
-
-static counter_style *
-predefined_armenian(gunichar one)
-{
-    gunichar symbols[36];
-    for (guint i = 0; i < G_N_ELEMENTS(symbols); i++) symbols[i] = one + i;
-    return predefined_additive(symbols, G_N_ELEMENTS(symbols), 9999);
-}
-
-static counter_style *
-predefined_georgian(void)
-{
-    static const gunichar symbols[] = {
-        0x10D0, 0x10D1, 0x10D2, 0x10D3, 0x10D4, 0x10D5, 0x10D6, 0x10F1,
-        0x10D7, 0x10D8, 0x10D9, 0x10DA, 0x10DB, 0x10DC, 0x10F2, 0x10DD,
-        0x10DE, 0x10DF, 0x10E0, 0x10E1, 0x10E2, 0x10F3, 0x10E4, 0x10E5,
-        0x10E6, 0x10E7, 0x10E8, 0x10E9, 0x10EA, 0x10EB, 0x10EC, 0x10ED,
-        0x10EE, 0x10F4, 0x10EF, 0x10F0, 0x10F5,
-    };
-    return predefined_additive(symbols, G_N_ELEMENTS(symbols), 19999);
-}
-
-static counter_style *
-predefined_upper_armenian(void)
-{
-    return predefined_armenian(0x531);
-}
-
-static counter_style *
-predefined_lower_armenian(void)
-{
-    return predefined_armenian(0x561);
-}
+static const struct { const char *name; const char *body; } predefined_styles[] = {
+    { "disc",
+      "system: cyclic;symbols: '•';suffix: ' ';" },
+    { "circle",
+      "system: cyclic;symbols: '◦';suffix: ' ';" },
+    { "square",
+      "system: cyclic;symbols: '▪';suffix: ' ';" },
+    { "disclosure-open",
+      "system: cyclic;symbols: '▾';suffix: ' ';" },
+    { "disclosure-closed",
+      "system: cyclic;symbols: '▸';suffix: ' ';" },
+    { "decimal",
+      "system: numeric;symbols: '0' '1' '2' '3' '4' '5' '6' '7' '8' '9';" },
+    { "decimal-leading-zero",
+      "system: extends decimal;pad: 2 '0';" },
+    { "lower-roman",
+      "system: additive;additive-symbols: 1000 'm', 900 'cm', 500 'd', 400 'cd', "
+      "100 'c', 90 'xc', 50 'l', 40 'xl', 10 'x', 9 'ix', 5 'v', 4 'iv', 1 "
+      "'i';range: 1 3999;" },
+    { "upper-roman",
+      "system: additive;additive-symbols: 1000 'M', 900 'CM', 500 'D', 400 'CD', "
+      "100 'C', 90 'XC', 50 'L', 40 'XL', 10 'X', 9 'IX', 5 'V', 4 'IV', 1 "
+      "'I';range: 1 3999;" },
+    { "lower-alpha",
+      "system: alphabetic;symbols: 'a' 'b' 'c' 'd' 'e' 'f' 'g' 'h' 'i' 'j' 'k' "
+      "'l' 'm' 'n' 'o' 'p' 'q' 'r' 's' 't' 'u' 'v' 'w' 'x' 'y' 'z';" },
+    { "upper-alpha",
+      "system: alphabetic;symbols: 'A' 'B' 'C' 'D' 'E' 'F' 'G' 'H' 'I' 'J' 'K' "
+      "'L' 'M' 'N' 'O' 'P' 'Q' 'R' 'S' 'T' 'U' 'V' 'W' 'X' 'Y' 'Z';" },
+    { "lower-latin",
+      "system: extends lower-alpha;" },
+    { "upper-latin",
+      "system: extends upper-alpha;" },
+    { "lower-greek",
+      "system: alphabetic;symbols: 'α' 'β' 'γ' 'δ' 'ε' 'ζ' 'η' 'θ' 'ι' 'κ' 'λ' "
+      "'μ' 'ν' 'ξ' 'ο' 'π' 'ρ' 'σ' 'τ' 'υ' 'φ' 'χ' 'ψ' 'ω';" },
+    { "armenian",
+      "system: additive;additive-symbols: 9000 'Ք', 8000 'Փ', 7000 'Ւ', 6000 "
+      "'Ց', 5000 'Ր', 4000 'Տ', 3000 'Վ', 2000 'Ս', 1000 'Ռ', 900 'Ջ', 800 'Պ', "
+      "700 'Չ', 600 'Ո', 500 'Շ', 400 'Ն', 300 'Յ', 200 'Մ', 100 'Ճ', 90 'Ղ', 80 "
+      "'Ձ', 70 'Հ', 60 'Կ', 50 'Ծ', 40 'Խ', 30 'Լ', 20 'Ի', 10 'Ժ', 9 'Թ', 8 "
+      "'Ը', 7 'Է', 6 'Զ', 5 'Ե', 4 'Դ', 3 'Գ', 2 'Բ', 1 'Ա';range: 1 9999;" },
+    { "upper-armenian",
+      "system: additive;additive-symbols: 9000 'Ք', 8000 'Փ', 7000 'Ւ', 6000 "
+      "'Ց', 5000 'Ր', 4000 'Տ', 3000 'Վ', 2000 'Ս', 1000 'Ռ', 900 'Ջ', 800 'Պ', "
+      "700 'Չ', 600 'Ո', 500 'Շ', 400 'Ն', 300 'Յ', 200 'Մ', 100 'Ճ', 90 'Ղ', 80 "
+      "'Ձ', 70 'Հ', 60 'Կ', 50 'Ծ', 40 'Խ', 30 'Լ', 20 'Ի', 10 'Ժ', 9 'Թ', 8 "
+      "'Ը', 7 'Է', 6 'Զ', 5 'Ե', 4 'Դ', 3 'Գ', 2 'Բ', 1 'Ա';range: 1 9999;" },
+    { "lower-armenian",
+      "system: additive;additive-symbols: 9000 'ք', 8000 'փ', 7000 'ւ', 6000 "
+      "'ց', 5000 'ր', 4000 'տ', 3000 'վ', 2000 'ս', 1000 'ռ', 900 'ջ', 800 'պ', "
+      "700 'չ', 600 'ո', 500 'շ', 400 'ն', 300 'յ', 200 'մ', 100 'ճ', 90 'ղ', 80 "
+      "'ձ', 70 'հ', 60 'կ', 50 'ծ', 40 'խ', 30 'լ', 20 'ի', 10 'ժ', 9 'թ', 8 "
+      "'ը', 7 'է', 6 'զ', 5 'ե', 4 'դ', 3 'գ', 2 'բ', 1 'ա';range: 1 9999;" },
+    { "georgian",
+      "system: additive;additive-symbols: 10000 'ჵ', 9000 'ჰ', 8000 'ჯ', 7000 "
+      "'ჴ', 6000 'ხ', 5000 'ჭ', 4000 'წ', 3000 'ძ', 2000 'ც', 1000 'ჩ', 900 'შ', "
+      "800 'ყ', 700 'ღ', 600 'ქ', 500 'ფ', 400 'ჳ', 300 'ტ', 200 'ს', 100 'რ', "
+      "90 'ჟ', 80 'პ', 70 'ო', 60 'ჲ', 50 'ნ', 40 'მ', 30 'ლ', 20 'კ', 10 'ი', 9 "
+      "'თ', 8 'ჱ', 7 'ზ', 6 'ვ', 5 'ე', 4 'დ', 3 'გ', 2 'ბ', 1 'ა';range: 1 "
+      "19999;" },
+    { "hebrew",
+      "system: additive;additive-symbols: 10000 'י׳', 9000 'ט׳', 8000 'ח׳', 7000 "
+      "'ז׳', 6000 'ו׳', 5000 'ה׳', 4000 'ד׳', 3000 'ג׳', 2000 'ב׳', 1000 'א׳', "
+      "400 'ת', 300 'ש', 200 'ר', 100 'ק', 90 'צ', 80 'פ', 70 'ע', 60 'ס', 50 "
+      "'נ', 40 'מ', 30 'ל', 20 'כ', 19 'יט', 18 'יח', 17 'יז', 16 'טז', 15 'טו', "
+      "10 'י', 9 'ט', 8 'ח', 7 'ז', 6 'ו', 5 'ה', 4 'ד', 3 'ג', 2 'ב', 1 "
+      "'א';range: 1 10999;" },
+    { "arabic-indic",
+      "system: numeric;symbols: '٠' '١' '٢' '٣' '٤' '٥' '٦' '٧' '٨' '٩';" },
+    { "persian",
+      "system: numeric;symbols: '۰' '۱' '۲' '۳' '۴' '۵' '۶' '۷' '۸' '۹';" },
+    { "devanagari",
+      "system: numeric;symbols: '०' '१' '२' '३' '४' '५' '६' '७' '८' '९';" },
+    { "bengali",
+      "system: numeric;symbols: '০' '১' '২' '৩' '৪' '৫' '৬' '৭' '৮' '৯';" },
+    { "gurmukhi",
+      "system: numeric;symbols: '੦' '੧' '੨' '੩' '੪' '੫' '੬' '੭' '੮' '੯';" },
+    { "gujarati",
+      "system: numeric;symbols: '૦' '૧' '૨' '૩' '૪' '૫' '૬' '૭' '૮' '૯';" },
+    { "oriya",
+      "system: numeric;symbols: '୦' '୧' '୨' '୩' '୪' '୫' '୬' '୭' '୮' '୯';" },
+    { "tamil",
+      "system: numeric;symbols: '௦' '௧' '௨' '௩' '௪' '௫' '௬' '௭' '௮' '௯';" },
+    { "telugu",
+      "system: numeric;symbols: '౦' '౧' '౨' '౩' '౪' '౫' '౬' '౭' '౮' '౯';" },
+    { "kannada",
+      "system: numeric;symbols: '೦' '೧' '೨' '೩' '೪' '೫' '೬' '೭' '೮' '೯';" },
+    { "malayalam",
+      "system: numeric;symbols: '൦' '൧' '൨' '൩' '൪' '൫' '൬' '൭' '൮' '൯';" },
+    { "thai",
+      "system: numeric;symbols: '๐' '๑' '๒' '๓' '๔' '๕' '๖' '๗' '๘' '๙';" },
+    { "lao",
+      "system: numeric;symbols: '໐' '໑' '໒' '໓' '໔' '໕' '໖' '໗' '໘' '໙';" },
+    { "tibetan",
+      "system: numeric;symbols: '༠' '༡' '༢' '༣' '༤' '༥' '༦' '༧' '༨' '༩';" },
+    { "myanmar",
+      "system: numeric;symbols: '၀' '၁' '၂' '၃' '၄' '၅' '၆' '၇' '၈' '၉';" },
+    { "khmer",
+      "system: numeric;symbols: '០' '១' '២' '៣' '៤' '៥' '៦' '៧' '៨' '៩';" },
+    { "cambodian",
+      "system: extends khmer;" },
+    { "mongolian",
+      "system: numeric;symbols: '᠐' '᠑' '᠒' '᠓' '᠔' '᠕' '᠖' '᠗' '᠘' '᠙';" },
+    { "cjk-decimal",
+      "system: numeric;symbols: '〇' '一' '二' '三' '四' '五' '六' '七' '八' '九';range: 0 "
+      "infinite;suffix: '、';" },
+    { "cjk-earthly-branch",
+      "system: fixed;symbols: '子' '丑' '寅' '卯' '辰' '巳' '午' '未' '申' '酉' '戌' "
+      "'亥';suffix: '、';fallback: cjk-decimal;" },
+    { "cjk-heavenly-stem",
+      "system: fixed;symbols: '甲' '乙' '丙' '丁' '戊' '己' '庚' '辛' '壬' '癸';suffix: "
+      "'、';fallback: cjk-decimal;" },
+    { "hiragana",
+      "system: alphabetic;symbols: 'あ' 'い' 'う' 'え' 'お' 'か' 'き' 'く' 'け' 'こ' 'さ' "
+      "'し' 'す' 'せ' 'そ' 'た' 'ち' 'つ' 'て' 'と' 'な' 'に' 'ぬ' 'ね' 'の' 'は' 'ひ' 'ふ' 'へ' "
+      "'ほ' 'ま' 'み' 'む' 'め' 'も' 'や' 'ゆ' 'よ' 'ら' 'り' 'る' 'れ' 'ろ' 'わ' 'ゐ' 'ゑ' 'を' "
+      "'ん';suffix: '、';" },
+    { "hiragana-iroha",
+      "system: alphabetic;symbols: 'い' 'ろ' 'は' 'に' 'ほ' 'へ' 'と' 'ち' 'り' 'ぬ' 'る' "
+      "'を' 'わ' 'か' 'よ' 'た' 'れ' 'そ' 'つ' 'ね' 'な' 'ら' 'む' 'う' 'ゐ' 'の' 'お' 'く' 'や' "
+      "'ま' 'け' 'ふ' 'こ' 'え' 'て' 'あ' 'さ' 'き' 'ゆ' 'め' 'み' 'し' 'ゑ' 'ひ' 'も' 'せ' "
+      "'す';suffix: '、';" },
+    { "katakana",
+      "system: alphabetic;symbols: 'ア' 'イ' 'ウ' 'エ' 'オ' 'カ' 'キ' 'ク' 'ケ' 'コ' 'サ' "
+      "'シ' 'ス' 'セ' 'ソ' 'タ' 'チ' 'ツ' 'テ' 'ト' 'ナ' 'ニ' 'ヌ' 'ネ' 'ノ' 'ハ' 'ヒ' 'フ' 'ヘ' "
+      "'ホ' 'マ' 'ミ' 'ム' 'メ' 'モ' 'ヤ' 'ユ' 'ヨ' 'ラ' 'リ' 'ル' 'レ' 'ロ' 'ワ' 'ヰ' 'ヱ' 'ヲ' "
+      "'ン';suffix: '、';" },
+    { "katakana-iroha",
+      "system: alphabetic;symbols: 'イ' 'ロ' 'ハ' 'ニ' 'ホ' 'ヘ' 'ト' 'チ' 'リ' 'ヌ' 'ル' "
+      "'ヲ' 'ワ' 'カ' 'ヨ' 'タ' 'レ' 'ソ' 'ツ' 'ネ' 'ナ' 'ラ' 'ム' 'ウ' 'ヰ' 'ノ' 'オ' 'ク' 'ヤ' "
+      "'マ' 'ケ' 'フ' 'コ' 'エ' 'テ' 'ア' 'サ' 'キ' 'ユ' 'メ' 'ミ' 'シ' 'ヱ' 'ヒ' 'モ' 'セ' "
+      "'ス';suffix: '、';" },
+};
 
 static GHashTable *
 predefined_counter_styles(void)
 {
-    static const struct { const char *name; gunichar symbol; } cyclic[] = {
-        { "disc", 0x2022 }, { "circle", 0x25E6 }, { "square", 0x25AA },
-        { "disclosure-open", 0x25BE }, { "disclosure-closed", 0x25B8 },
-    };
-    static const struct {
-        const char *name;
-        counter_style *(*build)(void);
-    } additive[] = {
-        { "armenian", predefined_upper_armenian },
-        { "upper-armenian", predefined_upper_armenian },
-        { "lower-armenian", predefined_lower_armenian },
-        { "georgian", predefined_georgian },
-    };
     static gsize once;
     static GHashTable *table;
     if (g_once_init_enter(&once)) {
-        table = g_hash_table_new_full(g_str_hash, g_str_equal, g_free,
+        table = g_hash_table_new_full(g_str_hash, g_str_equal, NULL,
                                       counter_style_free);
-        for (gsize i = 0; i < G_N_ELEMENTS(cyclic); i++)
-            g_hash_table_insert(table, g_strdup(cyclic[i].name),
-                                predefined_cyclic(cyclic[i].symbol));
-        for (gsize i = 0; i < G_N_ELEMENTS(additive); i++)
-            g_hash_table_insert(table, g_strdup(additive[i].name),
-                                additive[i].build());
+        for (gsize i = 0; i < G_N_ELEMENTS(predefined_styles); i++) {
+            counter_style *cs = g_new0(counter_style, 1);
+            cs->system = COUNTER_SYSTEM_SYMBOLIC;
+            cs->first = 1;
+            counter_style_parse_body(cs, predefined_styles[i].body,
+                                     strlen(predefined_styles[i].body));
+            if (!counter_style_valid(cs)) {
+                g_critical("invalid predefined counter style %s",
+                           predefined_styles[i].name);
+                counter_style_free(cs);
+                continue;
+            }
+            g_hash_table_insert(table, (gpointer)predefined_styles[i].name, cs);
+        }
         g_once_init_leave(&once, 1);
     }
     return table;
@@ -753,6 +803,10 @@ ns_css_counter_style_marker(const char *name, int value)
 {
     g_mutex_lock(&g_counter_styles_lock);
     const counter_style *cs = author_counter_style_lookup(name);
+    if (!cs && name) {
+        cs = g_hash_table_lookup(predefined_counter_styles(), name);
+        if (cs && cs->system == COUNTER_SYSTEM_CYCLIC) cs = NULL;
+    }
     char *marker = NULL;
     if (cs) {
         char *text = counter_style_representation(name, value, 0);
