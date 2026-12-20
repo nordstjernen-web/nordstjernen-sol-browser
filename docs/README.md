@@ -1,7 +1,9 @@
 # Nordstjernen documentation
 
-Index of the docs in this directory. The project overview is in the
-top-level [README.md](../README.md); the development plan is
+Index of the docs in this directory. The short introduction is the
+top-level [README.md](../README.md), and [Overview.md](Overview.md) has the
+feature list, the standards and security summary, the browser variants and
+the install and build notes; the development plan is
 [NORDSTJERNEN.md](../NORDSTJERNEN.md); the AI working rules are in
 [CLAUDE.md](../CLAUDE.md) (Claude) and [AGENTS.md](../AGENTS.md) (Codex).
 Release notes are in [Changelog.md](../Changelog.md), vulnerability

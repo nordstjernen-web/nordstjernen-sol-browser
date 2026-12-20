@@ -22,7 +22,7 @@ this group and must stay true:
 
 1. **A readable, single-maintainer-scale engine**
    with no upstream browser engine code, that one person can build, read and
-   audit (see "Minimalism" in [README.md](../README.md)).
+   audit (see "Minimalism" in [Overview.md](Overview.md)).
 2. **An inspectable process boundary.** The shell and the engine talk HTTP
    and JSON over a socket, readable in a trace; the engine runs in a
    sandboxed process per tab and is treated as untrusted by the shell

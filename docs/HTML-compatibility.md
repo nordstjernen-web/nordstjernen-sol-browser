@@ -734,8 +734,8 @@ defects, and will not be added:
 - Worklets. (Service Worker `FetchEvent` interception
   of page `fetch()` **is** supported — see §10/§11; what remains is routing
   the C engine's navigations/subresources through the worker.)
-- **WebRTC** and **EME** (DRM media). MSE itself is implemented for inline
-  segmented playback.
+- **EME** (DRM media). MSE itself is implemented for inline segmented
+  playback.
 - Plugin content (`embed`/`object` via NPAPI/PPAPI).
 - A broad vendored codec collection. MPEG-1/MP2 and MP3 are in-tree; WebM
   playback uses system-provided FFmpeg components, H.264 and AAC the
