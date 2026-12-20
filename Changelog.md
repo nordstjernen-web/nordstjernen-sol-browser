@@ -3,6 +3,14 @@ Changelog:
 
 1.0.58:
 ======
+* A page that opens a popup window stays visible while the popup is
+  open. `window.open()` with popup features (a size, or the bars turned
+  off) opens as a tab here, which used to turn the opener's
+  `document.visibilityState` to `hidden` and fire `visibilitychange`; in
+  browsers with real popup windows the opener stays visible behind the
+  popup. Sign-in popups are the common case: x.com marked its Google
+  sign-in request as coming from an inactive page. A plain new tab still
+  hides the opener.
 * JavaScript: the engine takes sixteen upstream QuickJS commits (base
   `6daaa0f`). They fix a double free in `Iterator.zip`, a `WeakMap`
   lookup that tested the wrong key for liveness, and several departures

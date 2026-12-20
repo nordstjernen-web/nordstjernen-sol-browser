@@ -2328,6 +2328,7 @@ typedef struct {
     char *opener_origin;
     int   opener_tab;
     int   popup_tab;
+    gboolean keeps_opener_visible;
 } PwPopupLink;
 
 enum { PW_POPUP_CALL_DEPTH_MAX = 16 };
@@ -2437,6 +2438,7 @@ pw_popup_notify_closed(PwPopupLink *l)
 {
     NsProcView *opener = pw_view_for_tab(l->opener_tab);
     if (!opener) return;
+    if (l->keeps_opener_visible) ns_proc_view_popup_window_closed(opener);
     GString *out = g_string_new("[{\"op\":\"closed\",\"token\":");
     rj_append_str(out, l->token);
     g_string_append(out, "}]");
@@ -2494,15 +2496,20 @@ pw_popup_open(ProcWindow *pw, NsProcView *v, const RjValue *op)
         return;
     }
     gboolean linked = token && *token && !pw_popup_link_find(token);
+    const char *window = rj_get_str(op, "window");
+    gboolean keeps_opener_visible = linked && window && *window;
+    if (keeps_opener_visible) ns_proc_view_popup_window_opened(v);
     NsProcView *popup = proc_window_add_tab_opener(
         pw, url, TRUE, ns_proc_view_is_private(v), linked ? token : NULL,
         linked ? rj_get_str(op, "origin") : NULL);
+    if (!popup && keeps_opener_visible) ns_proc_view_popup_window_closed(v);
     if (!popup || !linked) return;
     PwPopupLink *l = g_new0(PwPopupLink, 1);
     l->token = g_strdup(token);
     l->opener_origin = g_strdup(rj_get_str(op, "origin"));
     l->opener_tab = page_tab_id(ns_proc_view_widget(v));
     l->popup_tab = page_tab_id(ns_proc_view_widget(popup));
+    l->keeps_opener_visible = keeps_opener_visible;
     if (!g_popup_links)
         g_popup_links = g_ptr_array_new_with_free_func(pw_popup_link_free);
     g_ptr_array_add(g_popup_links, l);

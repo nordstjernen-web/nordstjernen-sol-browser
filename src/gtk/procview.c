@@ -217,6 +217,7 @@ typedef struct {
 
 struct NsProcView {
     char            *opener_token;
+    int              popup_windows;
     char            *opener_origin;
     gboolean         popup_poll_pending;
     gboolean         webauthn_poll_pending;
@@ -2933,7 +2934,9 @@ static void
 on_area_unmap(GtkWidget *area, gpointer data)
 {
     (void)area;
-    pv_send_visibility(data, TRUE);
+    NsProcView *v = data;
+    if (v->popup_windows > 0) return;
+    pv_send_visibility(v, TRUE);
 }
 
 static void start_link(NsProcView *v, int x, int y, LinkAct action);
@@ -4375,6 +4378,31 @@ ns_proc_view_popup_deliver(NsProcView *v, const char *json)
 }
 
 void
+ns_proc_view_popup_window_opened(NsProcView *v)
+{
+    if (v && !v->closed) v->popup_windows++;
+}
+
+static gboolean
+popup_window_closed_idle(gpointer data)
+{
+    NsProcView *v = data;
+    if (!v->closed && v->popup_windows == 0 && v->area &&
+        !gtk_widget_get_mapped(v->area))
+        pv_send_visibility(v, TRUE);
+    pv_unref(v);
+    return G_SOURCE_REMOVE;
+}
+
+void
+ns_proc_view_popup_window_closed(NsProcView *v)
+{
+    if (!v || v->closed || v->popup_windows == 0) return;
+    if (--v->popup_windows == 0)
+        g_idle_add(popup_window_closed_idle, pv_ref(v));
+}
+
+void
 ns_proc_view_set_opener(NsProcView *v, const char *token, const char *origin)
 {
     if (!v) return;
@@ -4477,7 +4505,8 @@ on_result(gpointer data)
         v->scroll_x = 0;
         v->scroll_y = 0;
         v->opened = TRUE;
-        pv_send_visibility(v, !gtk_widget_get_mapped(v->area));
+        pv_send_visibility(v, v->popup_windows == 0 &&
+                              !gtk_widget_get_mapped(v->area));
         configure_adjustments(v);
         if (v->pending_record)
             push_history(v, v->current_url);

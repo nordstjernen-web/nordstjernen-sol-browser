@@ -109,6 +109,8 @@ void     ns_proc_view_unref(NsProcView *view);
 void ns_proc_view_set_opener(NsProcView *v, const char *token,
                              const char *origin);
 void ns_proc_view_popup_deliver(NsProcView *v, const char *json);
+void ns_proc_view_popup_window_opened(NsProcView *v);
+void ns_proc_view_popup_window_closed(NsProcView *v);
 void     ns_proc_view_download_start(NsProcView *view, const char *url,
                                      NsProcViewTextFn cb, gpointer user_data);
 void     ns_proc_view_hold_event(NsProcView *view, ns_capability kind,

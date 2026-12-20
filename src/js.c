@@ -30815,6 +30815,56 @@ ns_popup_features_noopener(JSContext *ctx, int argc, JSValueConst *argv)
     return noopener;
 }
 
+static gboolean
+ns_popup_feature_on(const char *value, gboolean when_absent)
+{
+    if (!value) return when_absent;
+    if (!*value || g_ascii_strcasecmp(value, "yes") == 0 ||
+        g_ascii_strcasecmp(value, "true") == 0)
+        return TRUE;
+    return g_ascii_strtoll(value, NULL, 10) != 0;
+}
+
+static gboolean
+ns_popup_features_want_window(JSContext *ctx, int argc, JSValueConst *argv)
+{
+    if (argc < 3 || JS_IsUndefined(argv[2])) return FALSE;
+    const char *f = JS_ToCString(ctx, argv[2]);
+    if (!f) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return FALSE;
+    }
+    GHashTable *seen = g_hash_table_new_full(g_str_hash, g_str_equal,
+                                             g_free, g_free);
+    gchar **parts = g_strsplit_set(f, ", \t\n\f\r", -1);
+    for (gchar **p = parts; *p; p++) {
+        if (!**p) continue;
+        char *eq = strchr(*p, '=');
+        g_autofree char *name = g_ascii_strdown(*p, eq ? eq - *p : -1);
+        if (strcmp(name, "noopener") == 0 || strcmp(name, "noreferrer") == 0)
+            continue;
+        g_hash_table_replace(seen, g_steal_pointer(&name),
+                             g_strdup(eq ? eq + 1 : ""));
+    }
+    g_strfreev(parts);
+    JS_FreeCString(ctx, f);
+    gboolean window = FALSE;
+    if (g_hash_table_size(seen) > 0) {
+        const char *popup = g_hash_table_lookup(seen, "popup");
+        if (popup)
+            window = ns_popup_feature_on(popup, FALSE);
+        else
+            window = (!ns_popup_feature_on(g_hash_table_lookup(seen, "location"), FALSE) &&
+                      !ns_popup_feature_on(g_hash_table_lookup(seen, "toolbar"), FALSE)) ||
+                     !ns_popup_feature_on(g_hash_table_lookup(seen, "menubar"), FALSE) ||
+                     !ns_popup_feature_on(g_hash_table_lookup(seen, "resizable"), TRUE) ||
+                     !ns_popup_feature_on(g_hash_table_lookup(seen, "scrollbars"), FALSE) ||
+                     !ns_popup_feature_on(g_hash_table_lookup(seen, "status"), FALSE);
+    }
+    g_hash_table_destroy(seen);
+    return window;
+}
+
 static JSValue
 ns_popup_open(JSContext *ctx, ns_js *js, const char *url, int argc,
               JSValueConst *argv)
@@ -30855,6 +30905,7 @@ ns_popup_open(JSContext *ctx, ns_js *js, const char *url, int argc,
     const ns_popup_field fields[] = {
         { "op", "open" }, { "url", abs_url }, { "token", token ? token : "" },
         { "origin", origin },
+        { "window", ns_popup_features_want_window(ctx, argc, argv) ? "1" : "" },
     };
     ns_popup_emit(fields, G_N_ELEMENTS(fields));
     js->mutated = TRUE;
