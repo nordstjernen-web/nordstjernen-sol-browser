@@ -247,6 +247,15 @@ static void ns_js_eval(ns_js *js, const char *src, gsize len, const char *origin
 static JSModuleDef *ns_js_module_loader(JSContext *ctx,
                                         const char *module_name, void *opaque,
                                         JSValueConst attributes);
+static char *
+ns_js_source_dup(const char *src, gsize len)
+{
+    char *copy = g_malloc(len + 1);
+    if (len) memcpy(copy, src, len);
+    copy[len] = '\0';
+    return copy;
+}
+
 static JSValue ns_js_compile_module_cached(JSContext *ctx, const char *src,
                                            gsize len, const char *module_name);
 static int ns_js_module_set_import_meta(JSContext *ctx,
@@ -74931,7 +74940,7 @@ ns_js_eval(ns_js *js, const char *src, gsize len, const char *origin)
         if (JS_IsException(fn)) JS_FreeValue(js->ctx, JS_GetException(js->ctx));
         JS_FreeValue(js->ctx, fn);
     }
-    char *copy = g_strndup(src ? src : "", len);
+    char *copy = ns_js_source_dup(src, src ? len : 0);
     gboolean profile = ns_js_profile_enabled();
     gint64 t0 = profile ? g_get_monotonic_time() : 0;
     js->eval_depth++;
@@ -76222,8 +76231,8 @@ ns_js_module_loader(JSContext *ctx, const char *module_name, void *opaque,
     }
     gsize copy_len = resp->body && resp->body->data ? resp->body->len : 0;
     if (js) js->module_load_bytes += copy_len;
-    char *copy = copy_len ? g_strndup((const char *)resp->body->data, copy_len)
-                          : g_strdup("");
+    char *copy = ns_js_source_dup(
+        copy_len ? (const char *)resp->body->data : NULL, copy_len);
     ns_response_free(resp);
     if (kind != NS_MODULE_JAVASCRIPT) {
         JSModuleDef *m = ns_js_make_data_module(ctx, module_name,
@@ -76271,7 +76280,7 @@ ns_js_eval_module(ns_js *js, const char *src, gsize len, const char *origin)
     ns_budget_guard bg = {0};
     ns_js_budget_push(js, &bg);
     JSContext *ctx = js->module_ctx ? js->module_ctx : js->ctx;
-    char *copy = g_strndup(src ? src : "", len);
+    char *copy = ns_js_source_dup(src, src ? len : 0);
     gboolean profile = ns_js_profile_enabled();
     gint64 t0 = profile ? g_get_monotonic_time() : 0;
     js->eval_depth++;
@@ -79486,7 +79495,7 @@ ns_iframe_classic_source_add(GPtrArray *sources, const char *text, gsize len,
 {
     if (!sources || !text || len == 0) return;
     ns_iframe_classic_source *source = g_new0(ns_iframe_classic_source, 1);
-    source->text = g_strndup(text, len);
+    source->text = ns_js_source_dup(text, len);
     source->len = len;
     source->url = g_strdup(url && *url ? url : "inline");
     source->script = script;

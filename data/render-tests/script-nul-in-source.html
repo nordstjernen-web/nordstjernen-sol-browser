@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>A script with a NUL character in a literal is compiled whole</title>
+<script src="assets/nul-in-source.js"></script>
+<script type="module" src="assets/nul-in-source.js?module"></script>
+<script>
+function check() {
+  const seen = (window.nulSources || []).join(",");
+  return seen === "3,3,7,3,3,7" ? "PASS" : "saw " + seen;
+}
+</script>
