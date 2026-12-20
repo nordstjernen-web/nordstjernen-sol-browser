@@ -14,6 +14,17 @@ Changelog:
   such a script, and anything reading `document.body` right after the
   write, saw no body at all. The body is now attached as soon as the
   written content lands in it.
+* The 2D canvas now checks its arguments the way the HTML spec does.
+  `drawImage()` and `createPattern()` throw a `TypeError` for a value
+  that is not an image, canvas or `ImageBitmap`, and an
+  `InvalidStateError` for a closed `ImageBitmap`, a canvas with a zero
+  width or height or an image that failed to load, and ignore an image
+  that has nothing to load. `createPattern()` throws a `SyntaxError` for an
+  unknown repetition, `putImageData()` rejects anything but an
+  `ImageData`, `fill()`, `clip()` and `isPointInPath()` throw for an
+  invalid fill rule, and `getContext("2d\0")` is no longer taken for
+  `"2d"`. Libraries that probe a broken image with `try`/`catch` now
+  get the error they expect instead of a silent no-op.
 * `open-browser-nordstjernen` is gone. `meson install` no longer creates
   the link or its man page, the packages no longer register it as an
   alternative and remove the one an earlier release registered, the
