@@ -724,12 +724,35 @@ static JSClassDef ns_webgl_obj_class = {
     .finalizer = ns_webgl_obj_finalizer,
 };
 
+enum {
+    WGL_KIND_BUFFER = 0,
+    WGL_KIND_FRAMEBUFFER = 1,
+    WGL_KIND_PROGRAM = 2,
+    WGL_KIND_RENDERBUFFER = 3,
+    WGL_KIND_SHADER = 4,
+    WGL_KIND_TEXTURE = 5,
+    WGL_KIND_QUERY = 6,
+    WGL_KIND_SAMPLER = 7,
+    WGL_KIND_SYNC = 8,
+    WGL_KIND_TF = 9,
+    WGL_KIND_VAO = 10,
+    WGL_KIND_LOCATION = 11,
+};
+
 static int
 wgl_name(JSContext *ctx, JSValueConst v)
 {
     (void)ctx;
     ns_webgl_obj *o = JS_GetOpaque(v, ns_webgl_obj_class_id);
     return o ? (int)o->name : 0;
+}
+
+static int
+wgl_name_kind(JSContext *ctx, JSValueConst v, int kind)
+{
+    (void)ctx;
+    ns_webgl_obj *o = JS_GetOpaque(v, ns_webgl_obj_class_id);
+    return o && o->kind == kind ? (int)o->name : 0;
 }
 
 static int
@@ -2757,11 +2780,11 @@ wgl_gen_obj(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv,
 
 static JSValue
 wgl_del_obj(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv,
-            void (*del)(GLsizei, const GLuint *))
+            int kind, void (*del)(GLsizei, const GLuint *))
 {
     WGL_GET(0);
-    GLuint n = (GLuint)wgl_name(ctx, argv[0]);
-    del(1, &n);
+    GLuint n = argc >= 1 ? (GLuint)wgl_name_kind(ctx, argv[0], kind) : 0;
+    if (n) del(1, &n);
     return JS_UNDEFINED;
 }
 
@@ -2778,7 +2801,7 @@ static JSValue
 wgl_deleteBuffer(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     WGL_GET(0);
-    GLuint n = argc >= 1 ? (GLuint)wgl_name(ctx, argv[0]) : 0;
+    GLuint n = argc >= 1 ? (GLuint)wgl_name_kind(ctx, argv[0], WGL_KIND_BUFFER) : 0;
     if (n) {
         if (g->bound_array_buffer == n) g->bound_array_buffer = 0;
         if (g->bound_element_array_buffer == n) g->bound_element_array_buffer = 0;
@@ -2810,7 +2833,7 @@ wgl_bindBuffer(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *ar
 {
     WGL_GET(0);
     GLenum target = (GLenum)argi(ctx, argc, argv, 0);
-    GLuint n = (GLuint)wgl_name(ctx, argv[1]);
+    GLuint n = argc >= 2 ? (GLuint)wgl_name_kind(ctx, argv[1], WGL_KIND_BUFFER) : 0;
     glBindBuffer(target, n);
     wgl_set_bound_buffer(g, target, n);
     return JS_UNDEFINED;
@@ -3361,13 +3384,14 @@ wgl_drawElements(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *
 static JSValue wgl_createTexture(JSContext *c, JSValueConst t, int a, JSValueConst *v)
 { return wgl_gen_obj(c, t, a, v, "texture", glGenTextures); }
 static JSValue wgl_deleteTexture(JSContext *c, JSValueConst t, int a, JSValueConst *v)
-{ return wgl_del_obj(c, t, a, v, glDeleteTextures); }
+{ return wgl_del_obj(c, t, a, v, WGL_KIND_TEXTURE, glDeleteTextures); }
 
 static JSValue
 wgl_bindTexture(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     WGL_GET(0);
-    glBindTexture((GLenum)argi(ctx, argc, argv, 0), (GLuint)wgl_name(ctx, argv[1]));
+    glBindTexture((GLenum)argi(ctx, argc, argv, 0),
+                  argc >= 2 ? (GLuint)wgl_name_kind(ctx, argv[1], WGL_KIND_TEXTURE) : 0);
     return JS_UNDEFINED;
 }
 
@@ -3835,13 +3859,13 @@ static JSValue wgl_deleteFramebuffer(JSContext *c, JSValueConst t, int a, JSValu
 {
     ns_webgl *g = wgl_cur(c, t);
     if (g && a >= 1) {
-        GLuint n = (GLuint)wgl_name(c, v[0]);
+        GLuint n = (GLuint)wgl_name_kind(c, v[0], WGL_KIND_FRAMEBUFFER);
         if (n && g->user_draw_fbo == n) g->user_draw_fbo = 0;
         if (n && g->user_read_fbo == n) g->user_read_fbo = 0;
         if (n && g->bound_draw_fbo == n) g->bound_draw_fbo = 0;
         if (n && g->bound_read_fbo == n) g->bound_read_fbo = 0;
     }
-    return wgl_del_obj(c, t, a, v, glDeleteFramebuffers);
+    return wgl_del_obj(c, t, a, v, WGL_KIND_FRAMEBUFFER, glDeleteFramebuffers);
 }
 
 static JSValue
@@ -3849,7 +3873,7 @@ wgl_bindFramebuffer(JSContext *ctx, JSValueConst this_val, int argc, JSValueCons
 {
     WGL_GET(0);
     GLenum target = (GLenum)argi(ctx, argc, argv, 0);
-    GLuint f = (argc >= 2) ? (GLuint)wgl_name(ctx, argv[1]) : 0;
+    GLuint f = (argc >= 2) ? (GLuint)wgl_name_kind(ctx, argv[1], WGL_KIND_FRAMEBUFFER) : 0;
     if (target == GL_FRAMEBUFFER) {
         g->user_draw_fbo = f;
         g->user_read_fbo = f;
@@ -3869,7 +3893,7 @@ wgl_framebufferTexture2D(JSContext *ctx, JSValueConst this_val, int argc, JSValu
     glFramebufferTexture2D((GLenum)argi(ctx, argc, argv, 0),
                            (GLenum)argi(ctx, argc, argv, 1),
                            (GLenum)argi(ctx, argc, argv, 2),
-                           (GLuint)wgl_name(ctx, argv[3]),
+                           argc >= 4 ? (GLuint)wgl_name_kind(ctx, argv[3], WGL_KIND_TEXTURE) : 0,
                            argi(ctx, argc, argv, 4));
     return JS_UNDEFINED;
 }
@@ -3974,7 +3998,7 @@ wgl_framebufferRenderbuffer(JSContext *ctx, JSValueConst this_val, int argc, JSV
     WGL_GET(0);
     GLenum target = (GLenum)argi(ctx, argc, argv, 0);
     GLenum attachment = (GLenum)argi(ctx, argc, argv, 1);
-    GLuint rb = (GLuint)wgl_name(ctx, argv[3]);
+    GLuint rb = argc >= 4 ? (GLuint)wgl_name_kind(ctx, argv[3], WGL_KIND_RENDERBUFFER) : 0;
     glFramebufferRenderbuffer(target, attachment,
                               (GLenum)argi(ctx, argc, argv, 2), rb);
     return JS_UNDEFINED;
@@ -3990,13 +4014,14 @@ wgl_checkFramebufferStatus(JSContext *ctx, JSValueConst this_val, int argc, JSVa
 static JSValue wgl_createRenderbuffer(JSContext *c, JSValueConst t, int a, JSValueConst *v)
 { return wgl_gen_obj(c, t, a, v, "renderbuffer", glGenRenderbuffers); }
 static JSValue wgl_deleteRenderbuffer(JSContext *c, JSValueConst t, int a, JSValueConst *v)
-{ return wgl_del_obj(c, t, a, v, glDeleteRenderbuffers); }
+{ return wgl_del_obj(c, t, a, v, WGL_KIND_RENDERBUFFER, glDeleteRenderbuffers); }
 
 static JSValue
 wgl_bindRenderbuffer(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     WGL_GET(0);
-    glBindRenderbuffer((GLenum)argi(ctx, argc, argv, 0), (GLuint)wgl_name(ctx, argv[1]));
+    glBindRenderbuffer((GLenum)argi(ctx, argc, argv, 0),
+                       argc >= 2 ? (GLuint)wgl_name_kind(ctx, argv[1], WGL_KIND_RENDERBUFFER) : 0);
     return JS_UNDEFINED;
 }
 
@@ -4293,7 +4318,7 @@ static JSValue
 wgl_deleteVertexArray(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     WGL_GET(0);
-    GLuint n = argc >= 1 ? (GLuint)wgl_name(ctx, argv[0]) : 0;
+    GLuint n = argc >= 1 ? (GLuint)wgl_name_kind(ctx, argv[0], WGL_KIND_VAO) : 0;
     if (n) {
         if (g->bound_vao == n) g->bound_vao = 0;
         if (g->vao_states)
@@ -4307,7 +4332,7 @@ static JSValue
 wgl_bindVertexArray(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     WGL_GET(0);
-    GLuint n = argc >= 1 ? (GLuint)wgl_name(ctx, argv[0]) : 0;
+    GLuint n = argc >= 1 ? (GLuint)wgl_name_kind(ctx, argv[0], WGL_KIND_VAO) : 0;
     glBindVertexArray(n);
     GLint cur = 0;
     glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &cur);
@@ -4696,8 +4721,8 @@ wgl_framebufferTextureLayer(JSContext *ctx, JSValueConst this_val, int argc, JSV
 {
     WGL_GET(0);
     glFramebufferTextureLayer((GLenum)argi(ctx, argc, argv, 0), (GLenum)argi(ctx, argc, argv, 1),
-                              (GLuint)wgl_name(ctx, argv[2]), argi(ctx, argc, argv, 3),
-                              argi(ctx, argc, argv, 4));
+                              argc >= 3 ? (GLuint)wgl_name_kind(ctx, argv[2], WGL_KIND_TEXTURE) : 0,
+                              argi(ctx, argc, argv, 3), argi(ctx, argc, argv, 4));
     return JS_UNDEFINED;
 }
 
@@ -4731,6 +4756,10 @@ wgl_copyBufferSubData(JSContext *ctx, JSValueConst this_val, int argc, JSValueCo
     GLintptr read_offset = (GLintptr)argi(ctx, argc, argv, 2);
     GLintptr write_offset = (GLintptr)argi(ctx, argc, argv, 3);
     GLsizeiptr size = (GLsizeiptr)argi(ctx, argc, argv, 4);
+    if (read_offset < 0 || write_offset < 0 || size < 0 ||
+        !wgl_buffer_range_ok(g, read_target, read_offset, (size_t)size) ||
+        !wgl_buffer_range_ok(g, write_target, write_offset, (size_t)size))
+        return JS_UNDEFINED;
     glCopyBufferSubData(read_target, write_target, read_offset, write_offset, size);
     wgl_elem_shadow_clear(g, wgl_bound_buffer(g, write_target));
     return JS_UNDEFINED;
@@ -4804,14 +4833,14 @@ wgl_clearBufferfi(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst 
 static JSValue wgl_createSampler(JSContext *c, JSValueConst t, int a, JSValueConst *v)
 { return wgl_gen_obj(c, t, a, v, "sampler", glGenSamplers); }
 static JSValue wgl_deleteSampler(JSContext *c, JSValueConst t, int a, JSValueConst *v)
-{ return wgl_del_obj(c, t, a, v, glDeleteSamplers); }
+{ return wgl_del_obj(c, t, a, v, WGL_KIND_SAMPLER, glDeleteSamplers); }
 
 static JSValue
 wgl_bindSampler(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     WGL_GET(0);
     glBindSampler((GLuint)argi(ctx, argc, argv, 0),
-                  argc >= 2 ? (GLuint)wgl_name(ctx, argv[1]) : 0);
+                  argc >= 2 ? (GLuint)wgl_name_kind(ctx, argv[1], WGL_KIND_SAMPLER) : 0);
     return JS_UNDEFINED;
 }
 
@@ -4864,7 +4893,7 @@ wgl_bindBufferBase(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst
 {
     WGL_GET(0);
     glBindBufferBase((GLenum)argi(ctx, argc, argv, 0), (GLuint)argi(ctx, argc, argv, 1),
-                     argc >= 3 ? (GLuint)wgl_name(ctx, argv[2]) : 0);
+                     argc >= 3 ? (GLuint)wgl_name_kind(ctx, argv[2], WGL_KIND_BUFFER) : 0);
     return JS_UNDEFINED;
 }
 
@@ -4873,7 +4902,7 @@ wgl_bindBufferRange(JSContext *ctx, JSValueConst this_val, int argc, JSValueCons
 {
     WGL_GET(0);
     glBindBufferRange((GLenum)argi(ctx, argc, argv, 0), (GLuint)argi(ctx, argc, argv, 1),
-                      argc >= 3 ? (GLuint)wgl_name(ctx, argv[2]) : 0,
+                      argc >= 3 ? (GLuint)wgl_name_kind(ctx, argv[2], WGL_KIND_BUFFER) : 0,
                       (GLintptr)argi(ctx, argc, argv, 3), (GLsizeiptr)argi(ctx, argc, argv, 4));
     return JS_UNDEFINED;
 }
@@ -5153,7 +5182,7 @@ wgl_texStorage3D(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *
 static JSValue wgl_createQuery(JSContext *c, JSValueConst t, int a, JSValueConst *v)
 { return wgl_gen_obj(c, t, a, v, "query", glGenQueries); }
 static JSValue wgl_deleteQuery(JSContext *c, JSValueConst t, int a, JSValueConst *v)
-{ return wgl_del_obj(c, t, a, v, glDeleteQueries); }
+{ return wgl_del_obj(c, t, a, v, WGL_KIND_QUERY, glDeleteQueries); }
 
 static JSValue
 wgl_isQuery(JSContext *c, JSValueConst t, int a, JSValueConst *v)
@@ -5201,7 +5230,7 @@ wgl_getQuery(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv
 static JSValue wgl_createTransformFeedback(JSContext *c, JSValueConst t, int a, JSValueConst *v)
 { return wgl_gen_obj(c, t, a, v, "transformfeedback", glGenTransformFeedbacks); }
 static JSValue wgl_deleteTransformFeedback(JSContext *c, JSValueConst t, int a, JSValueConst *v)
-{ return wgl_del_obj(c, t, a, v, glDeleteTransformFeedbacks); }
+{ return wgl_del_obj(c, t, a, v, WGL_KIND_TF, glDeleteTransformFeedbacks); }
 
 static JSValue
 wgl_isTransformFeedback(JSContext *c, JSValueConst t, int a, JSValueConst *v)
@@ -5212,7 +5241,7 @@ wgl_bindTransformFeedback(JSContext *ctx, JSValueConst this_val, int argc, JSVal
 {
     WGL_GET(0);
     glBindTransformFeedback((GLenum)argi(ctx, argc, argv, 0),
-                            argc >= 2 ? (GLuint)wgl_name(ctx, argv[1]) : 0);
+                            argc >= 2 ? (GLuint)wgl_name_kind(ctx, argv[1], WGL_KIND_TF) : 0);
     return JS_UNDEFINED;
 }
 
@@ -5394,7 +5423,7 @@ wgl_deleteSync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *ar
     GLsync s = wgl_sync_lookup(ctx, g, argv[0]);
     if (s) {
         glDeleteSync(s);
-        g_hash_table_remove(g->syncs, GINT_TO_POINTER(wgl_name(ctx, argv[0])));
+        g_hash_table_remove(g->syncs, GINT_TO_POINTER(wgl_name_kind(ctx, argv[0], WGL_KIND_SYNC)));
     }
     return JS_UNDEFINED;
 }
@@ -6801,12 +6830,15 @@ wgl_pbo_ensure(ns_webgl *g, size_t size)
     wgl_pbo_release(g);
     GLint saved = 0;
     glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &saved);
+    void *zero = g_try_malloc0(size);
+    if (!zero) return FALSE;
     glGenBuffers(2, g->pbo);
     for (int i = 0; i < 2; i++) {
         glBindBuffer(GL_PIXEL_PACK_BUFFER, g->pbo[i]);
-        glBufferData(GL_PIXEL_PACK_BUFFER, (GLsizeiptr)size, NULL,
+        glBufferData(GL_PIXEL_PACK_BUFFER, (GLsizeiptr)size, zero,
                      GL_STREAM_READ);
     }
+    g_free(zero);
     glBindBuffer(GL_PIXEL_PACK_BUFFER, (GLuint)saved);
     g->pbo_size = size;
     g->pbo_next = 0;
