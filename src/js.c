@@ -11870,6 +11870,15 @@ ns_fetch_stream_drained(JSContext *ctx, JSValueConst this_val,
 }
 
 static JSValue
+ns_js_is_uint8_array(JSContext *ctx, JSValueConst this_val,
+                     int argc, JSValueConst *argv)
+{
+    (void)this_val;
+    return JS_NewBool(ctx, argc > 0 && JS_IsObject(argv[0]) &&
+                           JS_GetTypedArrayType(argv[0]) == JS_TYPED_ARRAY_UINT8);
+}
+
+static JSValue
 ns_fetch_defer_stream_body(JSContext *ctx, JSValueConst this_val,
                            int argc, JSValueConst *argv,
                            JSValueConst carrier, JSValue stream)
@@ -11881,7 +11890,7 @@ ns_fetch_defer_stream_body(JSContext *ctx, JSValueConst this_val,
         return promise;
     }
     static const char *drain_src =
-        "(function(stream){"
+        "(function(stream, isUint8Array){"
         " var rd, chunks = [], total = 0;"
         " try { rd = stream.getReader(); } catch (e) { return Promise.reject(e); }"
         " function pump(){ return rd.read().then(function(x){"
@@ -11889,7 +11898,7 @@ ns_fetch_defer_stream_body(JSContext *ctx, JSValueConst this_val,
         "   for (var i = 0; i < chunks.length; i++) {"
         "    out.set(chunks[i], o); o += chunks[i].length; }"
         "   return out.buffer; }"
-        "  if (!(x.value instanceof Uint8Array)) {"
+        "  if (!isUint8Array(x.value)) {"
         "   var e = new TypeError('Body stream chunk is not a Uint8Array');"
         "   try { rd.cancel(e).catch(function(){}); } catch (ce) {}"
         "   throw e; }"
@@ -11900,8 +11909,10 @@ ns_fetch_defer_stream_body(JSContext *ctx, JSValueConst this_val,
                             "<fetch-drain>", JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_HIDE_SOURCE);
     JSValue drain_p = JS_UNDEFINED;
     if (!JS_IsException(drain)) {
-        JSValueConst dargs[1] = { stream };
-        drain_p = JS_Call(ctx, drain, JS_UNDEFINED, 1, dargs);
+        JSValue is_uint8 = JS_NewCFunction(ctx, ns_js_is_uint8_array, "", 1);
+        JSValueConst dargs[2] = { stream, is_uint8 };
+        drain_p = JS_Call(ctx, drain, JS_UNDEFINED, 2, dargs);
+        JS_FreeValue(ctx, is_uint8);
     }
     JS_FreeValue(ctx, drain);
     JS_FreeValue(ctx, stream);
@@ -27307,7 +27318,7 @@ ns_attach_body_consumers(JSContext *ctx, JSValueConst obj)
     JSValue *consumer_helper = jsx ? ns_js_helper(jsx, ctx, NS_HELPER_BODY_CONSUMER, &consumer_helper_set) : NULL;
     if (consumer_helper && !*consumer_helper_set) {
         static const char *helper_src =
-            "(function(){"
+            "(function(isUint8Array){"
             " function encodeStr(s){"
             "  return (typeof TextEncoder === 'function')"
             "   ? new TextEncoder().encode(s)"
@@ -27353,7 +27364,7 @@ ns_attach_body_consumers(JSContext *ctx, JSValueConst obj)
             "  return (function pump(){ return rd.read().then(function(x){"
             "   if (x.done) { var out = new Uint8Array(total), o = 0;"
             "    chunks.forEach(function(c){ out.set(c, o); o += c.length; }); return out; }"
-            "   if (!(x.value instanceof Uint8Array)) {"
+            "   if (!isUint8Array(x.value)) {"
             "    var e = new TypeError('Body stream chunk is not a Uint8Array');"
             "    try { rd.cancel(e).catch(function(){}); } catch(ce){}"
             "    throw e; }"
@@ -27433,9 +27444,15 @@ ns_attach_body_consumers(JSContext *ctx, JSValueConst obj)
             "  return r;"
             " }"
             " return attach;"
-            "})()";
-        JSValue h = JS_Eval(ctx, helper_src, strlen(helper_src),
-                            "<body-consumer>", JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_HIDE_SOURCE);
+            "})";
+        JSValue setup = JS_Eval(ctx, helper_src, strlen(helper_src),
+                                "<body-consumer>", JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_HIDE_SOURCE);
+        JSValue is_uint8 = JS_NewCFunction(ctx, ns_js_is_uint8_array, "", 1);
+        JSValueConst setup_args[1] = { is_uint8 };
+        JSValue h = JS_IsException(setup)
+            ? JS_EXCEPTION : JS_Call(ctx, setup, JS_UNDEFINED, 1, setup_args);
+        JS_FreeValue(ctx, is_uint8);
+        JS_FreeValue(ctx, setup);
         if (!JS_IsException(h)) {
             *consumer_helper = h;
             *consumer_helper_set = 1;

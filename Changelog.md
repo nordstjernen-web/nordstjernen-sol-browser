@@ -44,6 +44,12 @@ Changelog:
   the same point, a curve whose points all coincide, `rect(x, y, 0, 0)`
   and `strokeRect(x, y, 0, 0)` used to leave a cap or join dot on the
   canvas; they now draw nothing, as the HTML spec requires.
+* `fetch()` works inside a same-origin frame again: `json()`, `text()`,
+  `arrayBuffer()` and `blob()` on a response fetched by a page in a
+  same-origin or `srcdoc` `<iframe>` failed with "Body stream chunk is
+  not a Uint8Array". The check that refuses other kinds of chunks
+  compared them with the top page's `Uint8Array`, and a frame has its
+  own.
 * Fedora: Wuffs and WAMR are built from cleaned source archives made by
   `data/packaging/clean-sources.sh`, without unlicensed test data,
   prebuilt WebAssembly modules and the Dhrystone benchmark. The package
