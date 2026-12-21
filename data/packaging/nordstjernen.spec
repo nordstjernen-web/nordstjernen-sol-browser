@@ -9,10 +9,11 @@ Summary:        Small, hand-written GTK web browser
 # components listed as bundled() below:
 #   quickjs, pl_mpeg                MIT
 #   Unicode CLDR and UCD tables     Unicode-3.0
-#   web-text-lib (Pango fork)       LGPL-2.1-or-later
+#   web-text-lib (Pango fork)       LGPL-2.0-or-later, with LGPL-2.1-or-later,
+#                                   Apache-2.0 and ICU parts
 #   wuffs                           Apache-2.0 OR MIT
 #   wasm-micro-runtime              Apache-2.0 WITH LLVM-exception
-License:        GPL-3.0-or-later AND MIT AND Unicode-3.0 AND LGPL-2.1-or-later AND (Apache-2.0 OR MIT) AND Apache-2.0 WITH LLVM-exception
+License:        GPL-3.0-or-later AND LGPL-2.0-or-later AND LGPL-2.1-or-later AND MIT AND Apache-2.0 AND (Apache-2.0 OR MIT) AND Apache-2.0 WITH LLVM-exception AND ICU AND Unicode-3.0
 URL:            https://nordstjernen.org
 Source0:        https://github.com/nordstjernen-web/nordstjernen-sol-browser/archive/refs/tags/%{version}.tar.gz#/%{name}-%{version}.tar.gz
 # Wuffs and WAMR are the releases subprojects/*.wrap would download, repacked
@@ -30,9 +31,17 @@ Patch0:         https://github.com/nordstjernen-web/nordstjernen-sol-browser/com
 # Marks WAMR's x86-64 call stubs as CET-compatible; without it the binaries
 # lose the IBT and SHSTK marking. Upstream, part of the release after 1.0.59.
 Patch1:         https://github.com/nordstjernen-web/nordstjernen-sol-browser/commit/e0189c81557b62f69a68f00e7c37268f7f6c05e7.patch#/nordstjernen-1.0.59-wamr-cet.patch
+# Installs the about-page logo, a GIF, in the browser's data directory and
+# not in the icon theme's scalable directory. Upstream, as above.
+Patch2:         https://github.com/nordstjernen-web/nordstjernen-sol-browser/commit/566f96b431f350444be7276c440ac23a400e8941.patch#/nordstjernen-1.0.59-logo-gif-datadir.patch
+# Adds the man page. Upstream, as above.
+Patch3:         https://github.com/nordstjernen-web/nordstjernen-sol-browser/commit/99bff727186aad0fb5b9573a2316780358dd523c.patch#/nordstjernen-1.0.59-man-page.patch
 
 # https://fedoraproject.org/wiki/Changes/EncourageI686LeafRemoval
 ExcludeArch:    %{ix86}
+
+# Big-endian is untested: the engine has never been built or run on s390x.
+ExcludeArch:    s390x
 
 # WAMR has call stubs for x86-64 and 64-bit Arm only; the other
 # architectures are built without WebAssembly.
@@ -171,9 +180,18 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.nordstjernen.WebB
 appstream-util validate-relax --nonet %{buildroot}%{_datadir}/metainfo/org.nordstjernen.WebBrowser.metainfo.xml
 
 %files
+%dir %{_datadir}/nordstjernen
 %license %{_datadir}/nordstjernen/License.md
 %license %{_datadir}/nordstjernen/COPYING
+%license %{_datadir}/nordstjernen/THIRD-PARTY-LICENSES.md
 %license bundled-licenses/*
+%{_datadir}/nordstjernen/i18n/
+%{_datadir}/nordstjernen/safebrowsing.list
+%{_datadir}/nordstjernen/nordstjernen.gif
+%{_mandir}/man1/nordstjernen.1*
+%{_mandir}/man1/nordstjernen-renderer.1*
+%{_mandir}/man1/nordstjernen-audio.1*
+%{_mandir}/man1/open-browser-nordstjernen.1*
 %doc README.md
 %{_bindir}/nordstjernen
 %{_bindir}/open-browser-nordstjernen
@@ -181,8 +199,6 @@ appstream-util validate-relax --nonet %{buildroot}%{_datadir}/metainfo/org.nords
 %{_bindir}/nordstjernen-audio
 %{_datadir}/applications/org.nordstjernen.WebBrowser.desktop
 %{_datadir}/metainfo/org.nordstjernen.WebBrowser.metainfo.xml
-%{_datadir}/nordstjernen/
-%{_datadir}/icons/hicolor/scalable/apps/nordstjernen.gif
 %{_datadir}/icons/hicolor/scalable/apps/nordstjernen*.svg
 
 %changelog
@@ -191,6 +207,11 @@ appstream-util validate-relax --nonet %{buildroot}%{_datadir}/metainfo/org.nords
 - Mark WAMR's x86-64 call stubs as CET-compatible.
 - Install the licence texts of the bundled components.
 - Build without WebAssembly where WAMR has no call stub.
+- List the Pango fork's LGPL-2.0-or-later, Apache-2.0 and ICU parts in the
+  License tag, mark THIRD-PARTY-LICENSES.md as a licence file and list the
+  data directory's files once.
+- Install the man pages, and the about-page logo in the data directory.
+- Exclude s390x: the engine has never been built or run big-endian.
 
 * Mon Dec 21 2026 Andreas Røsdal <andreas.rosdal@gmail.com> - 1.0.59-3
 - Require the default sans, serif and monospace fonts, and recommend the

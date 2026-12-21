@@ -23,7 +23,8 @@ sudo dnf install nordstjernen
 ```
 
 The project builds for Fedora 44, Fedora 45 and Rawhide, on `x86_64` and
-`aarch64`. Each Fedora release gets its own build, because the package
+`aarch64`. `i686` and `s390x` are excluded in the spec; the engine has
+never been built or run on a big-endian machine. Each Fedora release gets its own build, because the package
 requires that release's FFmpeg sonames.
 
 To remove it again:
@@ -68,7 +69,7 @@ declared as a `bundled()` provide with the reason it is bundled:
 | Component | License |
 |-----------|---------|
 | QuickJS (`src/quickjs-bellard/`) | MIT |
-| web-text-lib, the Pango fork (`src/web-text-lib/`) | LGPL-2.1-or-later |
+| web-text-lib, the Pango fork (`src/web-text-lib/`) | LGPL-2.0-or-later, with LGPL-2.1-or-later, Apache-2.0 and ICU parts |
 | Wuffs | Apache-2.0 OR MIT |
 | WebAssembly Micro Runtime | Apache-2.0 WITH LLVM-exception |
 | pl_mpeg | MIT |
@@ -195,8 +196,5 @@ and removes their packages after a grace period.
   `BuildRequires` does not list; add it, or disable the feature.
 * **A subproject download fails** — a `subprojects/*.wrap` moved to a
   release whose tarball is not among the spec's sources.
-* **`File listed twice` for `License.md` and `COPYING`** — expected:
-  they are installed under `%{_datadir}/nordstjernen/` and also marked
-  `%license`.
 * **Sandbox warnings at runtime** (`seccomp: load failed`) — harmless
   outside a confined environment; see `security-model.md`.

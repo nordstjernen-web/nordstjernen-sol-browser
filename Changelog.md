@@ -12,7 +12,10 @@ Changelog:
   `data/packaging/clean-sources.sh`, without unlicensed test data,
   prebuilt WebAssembly modules and the Dhrystone benchmark. The package
   installs the licence text of every bundled component, and builds
-  without WebAssembly on architectures WAMR has no call stub for.
+  without WebAssembly on architectures WAMR has no call stub for. Its
+  `License` tag lists the Pango fork's LGPL-2.0-or-later, Apache-2.0 and
+  ICU parts, found by `fedora-review`. `s390x` is excluded: the engine
+  has never been built or run on a big-endian machine.
 * WebAssembly: the x86-64 Linux binary is marked for Intel CET. WAMR's
   hand-written call stubs carried no property note, which switched the
   marking off for the whole program although every C file is built with
