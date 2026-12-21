@@ -709,6 +709,12 @@ endif
 install_subdir(
   'data/icons/hicolor',
   install_dir: get_option('datadir') / 'icons',
+  exclude_files: ['scalable/apps/nordstjernen.gif'],
+)
+
+install_data(
+  'data/icons/hicolor/scalable/apps/nordstjernen.gif',
+  install_dir: get_option('datadir') / 'nordstjernen',
 )
 
 install_data(

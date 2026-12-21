@@ -56,6 +56,8 @@ about_logo_data_uri(void)
     if (cached) return cached;
 
     static const char *const gif_paths[] = {
+        "share/nordstjernen/nordstjernen.gif",
+        "../share/nordstjernen/nordstjernen.gif",
         "share/icons/hicolor/scalable/apps/nordstjernen.gif",
         "../share/icons/hicolor/scalable/apps/nordstjernen.gif",
         "../../data/icons/hicolor/scalable/apps/nordstjernen.gif",
