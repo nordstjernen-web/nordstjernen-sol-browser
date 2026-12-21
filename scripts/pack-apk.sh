@@ -73,8 +73,9 @@ cat > "$BUILDTOP/nordstjernen.post-install" <<'EOF'
 if [ "$(readlink /usr/bin/internet-browser)" = nordstjernen ]; then
     rm -f /usr/bin/internet-browser
 fi
-[ -e /usr/bin/open-browser-nordstjernen ] || \
-    ln -sf nordstjernen /usr/bin/open-browser-nordstjernen
+if [ "$(readlink /usr/bin/open-browser-nordstjernen)" = nordstjernen ]; then
+    rm -f /usr/bin/open-browser-nordstjernen
+fi
 exit 0
 EOF
 cat > "$BUILDTOP/nordstjernen.pre-deinstall" <<'EOF'

@@ -1,6 +1,6 @@
 Name:           nordstjernen
 Version:        1.0.59
-Release:        4%{?dist}
+Release:        5%{?dist}
 Summary:        Small, hand-written GTK web browser
 
 # The browser itself is offered under NSL-1.0 or GPL-3.0-or-later at the
@@ -36,6 +36,8 @@ Patch1:         https://github.com/nordstjernen-web/nordstjernen-sol-browser/com
 Patch2:         https://github.com/nordstjernen-web/nordstjernen-sol-browser/commit/566f96b431f350444be7276c440ac23a400e8941.patch#/nordstjernen-1.0.59-logo-gif-datadir.patch
 # Adds the man page. Upstream, as above.
 Patch3:         https://github.com/nordstjernen-web/nordstjernen-sol-browser/commit/99bff727186aad0fb5b9573a2316780358dd523c.patch#/nordstjernen-1.0.59-man-page.patch
+# The browser is started as nordstjernen only: no open-browser-nordstjernen link.
+Patch4:         https://github.com/nordstjernen-web/nordstjernen-sol-browser/commit/a9b7ba78d89c26664ca325de5a4ebc20573536d1.patch#/nordstjernen-1.0.59-no-launcher-link.patch
 
 # https://fedoraproject.org/wiki/Changes/EncourageI686LeafRemoval
 ExcludeArch:    %{ix86}
@@ -191,10 +193,8 @@ appstream-util validate-relax --nonet %{buildroot}%{_datadir}/metainfo/org.nords
 %{_mandir}/man1/nordstjernen.1*
 %{_mandir}/man1/nordstjernen-renderer.1*
 %{_mandir}/man1/nordstjernen-audio.1*
-%{_mandir}/man1/open-browser-nordstjernen.1*
 %doc README.md
 %{_bindir}/nordstjernen
-%{_bindir}/open-browser-nordstjernen
 %{_bindir}/nordstjernen-renderer
 %{_bindir}/nordstjernen-audio
 %{_datadir}/applications/org.nordstjernen.WebBrowser.desktop
@@ -202,6 +202,10 @@ appstream-util validate-relax --nonet %{buildroot}%{_datadir}/metainfo/org.nords
 %{_datadir}/icons/hicolor/scalable/apps/nordstjernen*.svg
 
 %changelog
+* Mon Dec 21 2026 Andreas Røsdal <andreas.rosdal@gmail.com> - 1.0.59-5
+- Drop the open-browser-nordstjernen link: the browser is started as
+  nordstjernen.
+
 * Mon Dec 21 2026 Andreas Røsdal <andreas.rosdal@gmail.com> - 1.0.59-4
 - Build Wuffs and WAMR from cleaned source archives.
 - Mark WAMR's x86-64 call stubs as CET-compatible.

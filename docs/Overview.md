@@ -302,7 +302,6 @@ backport such fixes to the libcurl version they ship, so keeping the
 system's `libcurl` package updated is enough there. Where curl comes from
 Homebrew or MSYS2, or is built by hand, use 8.24.0 or newer.
 
-`meson install` also installs `open-browser-nordstjernen`, a link to
-`nordstjernen`. The `.deb` and `.rpm` packages register it with
-`update-alternatives`; on Windows the installer registers it under App Paths
-and the MSIX package as an execution alias. It replaces the old `internet-browser` name.
+The browser is started as `nordstjernen` only. The `open-browser-nordstjernen`
+and `internet-browser` names of earlier releases are gone, and the `.deb` and
+`.rpm` packages remove the alternatives those releases registered.

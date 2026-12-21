@@ -181,14 +181,11 @@ fi
 if command -v update-alternatives >/dev/null 2>&1; then
     update-alternatives --remove internet-browser %{_bindir}/nordstjernen \\
         >/dev/null 2>&1 || :
-    update-alternatives --install %{_bindir}/open-browser-nordstjernen open-browser-nordstjernen \\
-        %{_bindir}/nordstjernen 60 || :
+    update-alternatives --remove open-browser-nordstjernen %{_bindir}/nordstjernen \\
+        >/dev/null 2>&1 || :
 fi
 
 %postun
-if [ "\$1" = 0 ] && command -v update-alternatives >/dev/null 2>&1; then
-    update-alternatives --remove open-browser-nordstjernen %{_bindir}/nordstjernen || :
-fi
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
     gtk-update-icon-cache -q -t %{_datadir}/icons/hicolor || :
 fi
