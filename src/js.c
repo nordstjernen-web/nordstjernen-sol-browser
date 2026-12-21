@@ -2339,12 +2339,15 @@ ns_pp_frame_header(ns_js *js, const ns_node *frame)
 
 static ns_pp_verdict
 ns_pp_container_verdict(const ns_node *frame, const char *feature,
-                        const char *parent_origin, const char *origin)
+                        const char *parent_url, const char *parent_origin,
+                        const char *origin)
 {
     const char *src = ns_element_get_attr(frame, "src");
-    g_autofree char *src_origin = src && strstr(src, "://")
-        ? ns_url_origin_from(src)
-        : g_strdup(src && g_str_has_prefix(src, "//") ? origin : parent_origin);
+    g_autofree char *resolved = (src && *src && parent_url && *parent_url)
+        ? ns_url_resolve(parent_url, src) : NULL;
+    g_autofree char *src_origin = resolved
+        ? ns_url_origin_from(resolved)
+        : (src && *src ? ns_url_origin_from(src) : g_strdup(parent_origin));
     ns_pp_verdict verdict = ns_pp_allow_attr_verdict(
         ns_element_get_attr(frame, "allow"), feature, parent_origin,
         src_origin, origin);
@@ -2364,12 +2367,16 @@ ns_js_frame_feature_allowed(ns_js *js, const ns_node *frame,
                                     origin) != NS_PP_DENIED;
     const ns_node *parent = ns_js_node_frame(frame->parent);
     if (!ns_js_frame_feature_allowed(js, parent, feature)) return FALSE;
+    const char *parent_url = parent
+        ? ns_element_get_attr(parent, "data-nd-frame-url")
+        : js->current_url;
     g_autofree char *parent_origin = ns_pp_frame_origin(js, parent);
     if (ns_pp_header_verdict(ns_pp_frame_header(js, parent), feature,
                              parent_origin, origin) == NS_PP_DENIED)
         return FALSE;
     ns_pp_verdict container = ns_pp_container_verdict(frame, feature,
-                                                      parent_origin, origin);
+                                                      parent_url, parent_origin,
+                                                      origin);
     if (container == NS_PP_DENIED) return FALSE;
     if (container == NS_PP_UNDECLARED && !ns_pp_feature_default_all(feature) &&
         !(origin && parent_origin &&
