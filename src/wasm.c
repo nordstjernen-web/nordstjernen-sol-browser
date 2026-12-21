@@ -2262,6 +2262,8 @@ ns_wasm_native_dispatch(wasm_exec_env_t exec_env, uint64_t *args)
     if (ns_wasm_entered_us)
         ns_js_credit_wasm_time(ctx,
                                g_get_monotonic_time() - ns_wasm_entered_us);
+    if (b->has_result)
+        args[0] = 0;
     JSValue ret = JS_Call(ctx, b->fn, JS_UNDEFINED, (int)argc, argv);
     ns_wasm_entered_us = g_get_monotonic_time();
     for (guint i = 0; i < argc; i++)
