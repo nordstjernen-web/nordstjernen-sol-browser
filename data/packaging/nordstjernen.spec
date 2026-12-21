@@ -1,6 +1,6 @@
 Name:           nordstjernen
 Version:        1.0.59
-Release:        2%{?dist}
+Release:        3%{?dist}
 Summary:        Small, hand-written GTK web browser
 
 # The browser itself is offered under NSL-1.0 or GPL-3.0-or-later at the
@@ -68,6 +68,12 @@ BuildRequires:  pkgconfig(pangocairo)
 BuildRequires:  pkgconfig(pangoft2)
 
 Requires:       hicolor-icon-theme
+# A minimal Fedora install has no serif font, and fontconfig then answers
+# "serif" with Standard Symbols PS: serif text was drawn in Greek letters.
+Requires:       default-fonts-core-sans
+Requires:       default-fonts-core-serif
+Requires:       default-fonts-core-mono
+Recommends:     default-fonts-core-emoji
 Recommends:     hunspell-en-US
 Recommends:     gstreamer1-plugins-bad-free
 
@@ -146,6 +152,10 @@ appstream-util validate-relax --nonet %{buildroot}%{_datadir}/metainfo/org.nords
 %{_datadir}/icons/hicolor/scalable/apps/nordstjernen*.svg
 
 %changelog
+* Mon Dec 21 2026 Andreas Røsdal <andreas.rosdal@gmail.com> - 1.0.59-3
+- Require the default sans, serif and monospace fonts, and recommend the
+  emoji font.
+
 * Mon Dec 21 2026 Andreas Røsdal <andreas.rosdal@gmail.com> - 1.0.59-2
 - Build without minimp3 (CC0-1.0) and without PDF.js (prebuilt).
 - Remove the prebuilt Gradle wrapper in prep.

@@ -3,6 +3,9 @@ Changelog:
 
 1.0.60-dev:
 ======
+* Fedora: the package requires the default sans, serif and monospace
+  fonts. On a minimal install with no serif font, fontconfig answered
+  `serif` with a symbol font and serif text was drawn in Greek letters.
 * Security: a `Content-Security-Policy: sandbox` response header is now
   enforced. A bare `sandbox` directive, the strictest form, was read as
   no sandbox at all, and on a top-level page the directive only made
