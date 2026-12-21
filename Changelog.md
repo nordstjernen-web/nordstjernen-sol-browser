@@ -3,6 +3,11 @@ Changelog:
 
 1.0.60-dev:
 ======
+* Packaging: a man page, `nordstjernen(1)`, with alias pages for the
+  renderer, the audio helper and `open-browser-nordstjernen`. The
+  animated logo of about: pages is installed as
+  `share/nordstjernen/nordstjernen.gif`; it was in the icon theme's
+  scalable directory, where a bitmap does not belong.
 * WebAssembly: the x86-64 Linux binary is marked for Intel CET. WAMR's
   hand-written call stubs carried no property note, which switched the
   marking off for the whole program although every C file is built with
