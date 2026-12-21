@@ -3,6 +3,34 @@ Changelog:
 
 1.0.60-dev:
 ======
+* Security: a canvas whose control was transferred to an
+  `OffscreenCanvas` is tainted when the offscreen canvas is. Drawing a
+  cross-origin image there no longer lets `toDataURL`, `toBlob` or
+  `drawImage` on the original canvas read it. Contributed by Tunaycel.
+* Security: `URL.revokeObjectURL` and the media-source blob update only
+  act on blob URLs that belong to the calling document. Contributed by
+  Tunaycel.
+* Security: Permissions Policy. A header key with no value no longer
+  allows the feature for every origin, quoted strings are origins and
+  never keywords, and the `src` origin of a frame is its `src` attribute
+  resolved against the parent document, not the frame's current origin.
+  Contributed by Tunaycel.
+* Security: `Connection-Allowlist` is checked against the address that
+  is connected to, after IDN, HSTS and insecure-request upgrades, and
+  documents with a `data:`, `about:` or `blob:` URL or an opaque origin
+  are held to the top-level document's list. Contributed by Tunaycel.
+* Security: requests are only joined to an identical one already in
+  flight when both come from the same origin, and never for a document
+  with an opaque origin. Contributed by Tunaycel.
+* Security: WebDriver sessions refuse page-initiated navigation to
+  `file:` and internal `about:` pages, as the browser window already
+  did. Contributed by Tunaycel.
+* Security: the Linux sandbox refuses file mappings that are both
+  writable and executable. Contributed by Tunaycel.
+* Security: in single-process mode, printing a tab while it closes no
+  longer uses the freed connection. Contributed by Tunaycel.
+* Security: a WebAssembly import that fails cannot leave its first
+  argument in the slot for the result. Contributed by Tunaycel.
 * Fedora: the browser is in the `andreasrosdal/nordstjernen` COPR
   repository, built from source for Fedora 44, 45 and Rawhide on x86_64
   and aarch64 (`sudo dnf copr enable andreasrosdal/nordstjernen`). The
