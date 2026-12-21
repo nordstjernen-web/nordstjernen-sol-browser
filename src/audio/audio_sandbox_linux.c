@@ -16,6 +16,7 @@ void ns_security_landlock_scope_abstract_sockets(void);
 void ns_security_seccomp_deny_unix_sockets(void);
 void ns_security_seccomp_deny_exec_memory(void);
 void ns_security_seccomp_deny_memfd(void);
+void ns_security_seccomp_deny_sysv_ipc(void);
 
 static void
 sandbox_enter(int decodes)
@@ -25,7 +26,10 @@ sandbox_enter(int decodes)
     ns_security_landlock_scope_abstract_sockets();
     ns_security_seccomp_deny_unix_sockets();
     ns_security_seccomp_deny_exec_memory();
-    if (decodes) ns_security_seccomp_deny_memfd();
+    if (decodes) {
+        ns_security_seccomp_deny_memfd();
+        ns_security_seccomp_deny_sysv_ipc();
+    }
     char self[PATH_MAX];
     ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
     self[n > 0 ? n : 0] = '\0';

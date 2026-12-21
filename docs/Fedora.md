@@ -22,8 +22,10 @@ sudo dnf copr enable andreasrosdal/nordstjernen
 sudo dnf install nordstjernen
 ```
 
-The project builds for Fedora 44, Fedora 45 and Rawhide, on `x86_64` and
-`aarch64`. `i686` and `s390x` are excluded in the spec; the engine has
+The project builds for Fedora 44, Fedora 45 and Rawhide, on `x86_64`,
+`aarch64` and `ppc64le`. WAMR has call stubs for the first two only, so
+`ppc64le` is built without WebAssembly; it is known to compile and has
+not been run. `i686` and `s390x` are excluded in the spec; the engine has
 never been built or run on a big-endian machine. Each Fedora release gets its own build, because the package
 requires that release's FFmpeg sonames.
 

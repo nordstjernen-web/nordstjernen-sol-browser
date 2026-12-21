@@ -3,6 +3,10 @@ Changelog:
 
 1.0.60-dev:
 ======
+* Security: the audio helper's decoder process can no longer use SysV
+  shared memory, semaphores or message queues. Its sandbox denied
+  executable memory through `mmap` and `mprotect`, but `shmat` with
+  `SHM_EXEC` was left open; the renderer already denied it.
 * `document.body` is no longer `null` after a script in the `<head>`
   calls `document.write()` with complete markup that belongs in the body
   (unclosed markup stays buffered until the script ends). The body
