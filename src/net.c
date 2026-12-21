@@ -7366,11 +7366,6 @@ ns_fetch_sync_hop(const char *url, const char *top_url, const char *method,
         resp->error = g_strdup("blocked by Content-Security-Policy");
         return resp;
     }
-    if (!is_navigation && !ns_net_connection_allowlist_allows(top_url, url)) {
-        resp->final_url = g_strdup(url);
-        resp->error = g_strdup("blocked by Connection-Allowlist");
-        return resp;
-    }
 
     if (!is_navigation) {
         char *dead_host = ns_url_origin_from_any(url);
@@ -7412,6 +7407,25 @@ ns_fetch_sync_hop(const char *url, const char *top_url, const char *method,
         g_free(hsts_upgraded);
         hsts_upgraded = https_url;
         url = hsts_upgraded;
+    }
+
+    if (!is_navigation) {
+        const char *allowlist_doc = top_url;
+        if (opaque_origin || !allowlist_doc || !*allowlist_doc ||
+            g_ascii_strncasecmp(allowlist_doc, "data:", 5) == 0 ||
+            g_ascii_strncasecmp(allowlist_doc, "about:", 6) == 0 ||
+            g_ascii_strncasecmp(allowlist_doc, "blob:", 5) == 0) {
+            const char *tl = ns_fetch_top_level(extra_headers);
+            if (tl && *tl) allowlist_doc = tl;
+        }
+        if (!ns_net_connection_allowlist_allows(allowlist_doc, url) ||
+            (allowlist_doc != top_url &&
+             !ns_net_connection_allowlist_allows(top_url, url))) {
+            resp->final_url = g_strdup(url);
+            resp->error = g_strdup("blocked by Connection-Allowlist");
+            g_free(hsts_upgraded);
+            return resp;
+        }
     }
 
     gboolean request_http = ns_url_is_http_or_https(url);
