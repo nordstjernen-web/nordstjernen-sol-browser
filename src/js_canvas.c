@@ -1756,33 +1756,57 @@ ns_replay_path2d(cairo_t *target, JSValueConst path_v)
     cairo_path_destroy(cp);
 }
 
-static cairo_fill_rule_t
-ns_parse_fill_rule(const char *s)
+static gboolean
+ns_str_is(const char *s, size_t len, const char *lit)
 {
-    if (s && !strcmp(s, "evenodd")) return CAIRO_FILL_RULE_EVEN_ODD;
-    return CAIRO_FILL_RULE_WINDING;
+    return strlen(lit) == len && memcmp(s, lit, len) == 0;
+}
+
+static gboolean
+ns_fill_rule_arg(JSContext *ctx, JSValueConst v, cairo_fill_rule_t *out)
+{
+    *out = CAIRO_FILL_RULE_WINDING;
+    if (JS_IsUndefined(v)) return TRUE;
+    size_t len = 0;
+    const char *s = JS_ToCStringLen(ctx, &len, v);
+    if (!s) return FALSE;
+    gboolean ok = TRUE;
+    if (ns_str_is(s, len, "evenodd")) *out = CAIRO_FILL_RULE_EVEN_ODD;
+    else if (!ns_str_is(s, len, "nonzero")) {
+        JS_ThrowTypeError(ctx,
+            "The provided value '%s' is not a valid enum value of type "
+            "CanvasFillRule.", s);
+        ok = FALSE;
+    }
+    JS_FreeCString(ctx, s);
+    return ok;
+}
+
+static gboolean
+ns_ctx_path_and_rule_args(JSContext *ctx, int argc, JSValueConst *argv,
+                          JSValueConst *path_v, cairo_fill_rule_t *rule)
+{
+    JSValueConst rule_v = JS_UNDEFINED;
+    *path_v = JS_UNDEFINED;
+    if (argc >= 1 && ns_value_is_path2d(argv[0])) {
+        *path_v = argv[0];
+        if (argc >= 2) rule_v = argv[1];
+    } else if (argc >= 1) {
+        rule_v = argv[0];
+    }
+    return ns_fill_rule_arg(ctx, rule_v, rule);
 }
 
 static cairo_path_t *
-ns_ctx_prepare_path_and_rule(JSContext *ctx, cairo_t *cr,
-                             int argc, JSValueConst *argv)
+ns_ctx_apply_path_and_rule(cairo_t *cr, JSValueConst path_v,
+                           cairo_fill_rule_t rule)
 {
-    JSValueConst path_v = JS_UNDEFINED;
-    const char *rule_s = NULL;
-    if (argc >= 1 && ns_value_is_path2d(argv[0])) {
-        path_v = argv[0];
-        if (argc >= 2 && JS_IsString(argv[1]))
-            rule_s = JS_ToCString(ctx, argv[1]);
-    } else if (argc >= 1 && JS_IsString(argv[0])) {
-        rule_s = JS_ToCString(ctx, argv[0]);
-    }
     cairo_path_t *saved = NULL;
     if (!JS_IsUndefined(path_v)) {
         saved = cairo_copy_path(cr);
         ns_replay_path2d(cr, path_v);
     }
-    cairo_set_fill_rule(cr, ns_parse_fill_rule(rule_s));
-    if (rule_s) JS_FreeCString(ctx, rule_s);
+    cairo_set_fill_rule(cr, rule);
     return saved;
 }
 
@@ -1829,10 +1853,14 @@ ns_draw_strokepath(cairo_t *cr, void *vud)
 JSValue
 ns_ctx_fill(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
+    JSValueConst path_v;
+    cairo_fill_rule_t rule;
+    if (!ns_ctx_path_and_rule_args(ctx, argc, argv, &path_v, &rule))
+        return JS_EXCEPTION;
     ns_canvas_state *st = ns_ctx_state(ctx, this_val);
     if (!st) return JS_UNDEFINED;
     ns_ctx_sync_styles(ctx, this_val, st);
-    cairo_path_t *saved = ns_ctx_prepare_path_and_rule(ctx, st->cr, argc, argv);
+    cairo_path_t *saved = ns_ctx_apply_path_and_rule(st->cr, path_v, rule);
     cairo_path_t *snap = ns_ctx_has_shadow(st) ? cairo_copy_path(st->cr) : NULL;
     ns_draw_path_ud u = {
         .ctx = ctx, .this_val = this_val, .st = st,
@@ -2470,9 +2498,13 @@ JSValue
 ns_ctx_clip(JSContext *ctx, JSValueConst this_val,
             int argc, JSValueConst *argv)
 {
+    JSValueConst path_v;
+    cairo_fill_rule_t rule;
+    if (!ns_ctx_path_and_rule_args(ctx, argc, argv, &path_v, &rule))
+        return JS_EXCEPTION;
     ns_canvas_state *st = ns_ctx_state(ctx, this_val);
     if (!st) return JS_UNDEFINED;
-    cairo_path_t *saved = ns_ctx_prepare_path_and_rule(ctx, st->cr, argc, argv);
+    cairo_path_t *saved = ns_ctx_apply_path_and_rule(st->cr, path_v, rule);
     cairo_clip_preserve(st->cr);
     ns_ctx_restore_path(st->cr, saved);
     return JS_UNDEFINED;
@@ -2831,14 +2863,98 @@ ns_draw_image(cairo_t *cr, void *vud)
     cairo_path_destroy(current);
 }
 
+static gboolean
+ns_canvas_attr_is_zero(const ns_node *el, const char *name)
+{
+    const char *v = ns_element_get_attr(el, name);
+    return v && *v && ns_parse_int(v, -1, -1, 8192) == 0;
+}
+
+typedef enum {
+    NS_IMAGE_SOURCE_OK,
+    NS_IMAGE_SOURCE_BAD,
+    NS_IMAGE_SOURCE_THREW,
+} ns_image_source_check;
+
+static const ns_node *
+ns_canvas_source_node(JSValueConst src)
+{
+    if (!JS_IsObject(src)) return NULL;
+    const ns_node *n = ns_offscreen_node(src);
+    if (!n) n = ns_unwrap_element(src);
+    if (!n || !n->name) return NULL;
+    if (ns_node_is_html_tag(n, NS_TAG_CANVAS) ||
+        ns_node_is_html_tag(n, NS_TAG_IMG) ||
+        ns_node_is_html_tag(n, NS_TAG_VIDEO) ||
+        (ns_node_is_tag(n, NS_TAG_IMAGE) && (n->flags & NS_NODE_SVG_NS)))
+        return n;
+    return NULL;
+}
+
+static gboolean
+ns_canvas_image_source_type_ok(JSContext *ctx, JSValueConst src,
+                               const char *method)
+{
+    if (JS_IsObject(src) && JS_GetOpaque(src, ns_image_bitmap_class_id))
+        return TRUE;
+    if (js_from_ctx(ctx) && ns_canvas_source_node(src)) return TRUE;
+    JS_ThrowTypeError(ctx,
+        "Failed to execute '%s' on 'CanvasRenderingContext2D': The "
+        "provided value is not a valid image source.", method);
+    return FALSE;
+}
+
+static ns_image_source_check
+ns_canvas_check_image_source(JSContext *ctx, JSValueConst src,
+                             const char *method)
+{
+    ns_js *js = js_from_ctx(ctx);
+    if (!ns_canvas_image_source_type_ok(ctx, src, method))
+        return NS_IMAGE_SOURCE_THREW;
+    ns_image_bitmap *bm = JS_GetOpaque(src, ns_image_bitmap_class_id);
+    if (bm) {
+        if (bm->surf) return NS_IMAGE_SOURCE_OK;
+        ns_canvas_throw_dom(ctx, "InvalidStateError",
+                            "The ImageBitmap has been closed.");
+        return NS_IMAGE_SOURCE_THREW;
+    }
+    const ns_node *n = ns_canvas_source_node(src);
+    if (ns_node_is_tag(n, NS_TAG_IMAGE)) return NS_IMAGE_SOURCE_BAD;
+    if (ns_node_is_html_tag(n, NS_TAG_CANVAS)) {
+        if (ns_canvas_attr_is_zero(n, "width") ||
+            ns_canvas_attr_is_zero(n, "height")) {
+            ns_canvas_throw_dom(ctx, "InvalidStateError",
+                                "The canvas has a width or height of zero.");
+            return NS_IMAGE_SOURCE_THREW;
+        }
+    } else if (ns_node_is_html_tag(n, NS_TAG_IMG)) {
+        const char *img_src = ns_element_get_attr(n, "src");
+        if ((!img_src || !*img_src) && !ns_element_get_attr(n, "srcset") &&
+            !ns_node_is_tag(n->parent, NS_TAG_PICTURE))
+            return NS_IMAGE_SOURCE_BAD;
+        const ns_image *im = ns_js_image_for_node(js, n);
+        if (im && im->failed && !im->texture) {
+            if (!(n->flags & NS_NODE_IMG_LOAD_FIRED)) return NS_IMAGE_SOURCE_BAD;
+            ns_canvas_throw_dom(ctx, "InvalidStateError",
+                                "The image could not be decoded.");
+            return NS_IMAGE_SOURCE_THREW;
+        }
+    }
+    return NS_IMAGE_SOURCE_OK;
+}
+
 JSValue
 ns_ctx_drawImage(JSContext *ctx, JSValueConst this_val,
                  int argc, JSValueConst *argv)
 {
-    if (argc < 1 || !JS_IsObject(argv[0]))
+    if (argc < 1)
         return JS_ThrowTypeError(ctx,
             "Failed to execute 'drawImage' on 'CanvasRenderingContext2D': "
-            "argument 1 is not a valid image source.");
+            "1 argument required, but only 0 present.");
+    ns_image_source_check check =
+        ns_canvas_check_image_source(ctx, argv[0], "drawImage");
+    if (check == NS_IMAGE_SOURCE_THREW) return JS_EXCEPTION;
+    if (check == NS_IMAGE_SOURCE_BAD) return JS_UNDEFINED;
     if (ns_canvas_source_layer_open(ctx, argv[0]))
         return ns_canvas_throw_layer_open(ctx);
     if (argc < 3) return JS_UNDEFINED;
@@ -2901,20 +3017,44 @@ JSValue
 ns_ctx_createPattern(JSContext *ctx, JSValueConst this_val,
                      int argc, JSValueConst *argv)
 {
-    if (argc < 1 || !JS_IsObject(argv[0])) return JS_NULL;
-    if (ns_canvas_source_layer_open(ctx, argv[0]))
-        return ns_canvas_throw_layer_open(ctx);
-    int iw = 0, ih = 0;
-    gboolean origin_clean = TRUE;
-    cairo_surface_t *probe = ns_ctx_drawimage_source(ctx, argv[0], &iw, &ih,
-                                                     &origin_clean);
-    if (!probe) return JS_NULL;
-    cairo_surface_destroy(probe);
-    const char *rep = "repeat";
-    const char *r = argc >= 2 && JS_IsString(argv[1]) ? JS_ToCString(ctx, argv[1]) : NULL;
-    if (r && *r) rep = r;
-    JSValue obj = ns_pattern_new(ctx, ns_ctx_realm(ctx, this_val), argv[0], rep);
-    if (r) JS_FreeCString(ctx, r);
+    if (argc < 2)
+        return JS_ThrowTypeError(ctx,
+            "Failed to execute 'createPattern' on 'CanvasRenderingContext2D': "
+            "2 arguments required, but only %d present.", argc);
+    if (!ns_canvas_image_source_type_ok(ctx, argv[0], "createPattern"))
+        return JS_EXCEPTION;
+    size_t rlen = 0;
+    const char *r = JS_IsNull(argv[1]) ? "" : JS_ToCStringLen(ctx, &rlen, argv[1]);
+    if (!r) return JS_EXCEPTION;
+    gboolean own = !JS_IsNull(argv[1]);
+    const char *rep = NULL;
+    static const char *const known[] = { "repeat", "repeat-x", "repeat-y",
+                                         "no-repeat" };
+    if (rlen == 0) rep = "repeat";
+    for (size_t k = 0; !rep && k < G_N_ELEMENTS(known); k++)
+        if (ns_str_is(r, rlen, known[k])) rep = known[k];
+    JSValue obj = JS_NULL;
+    ns_image_source_check check =
+        ns_canvas_check_image_source(ctx, argv[0], "createPattern");
+    if (check == NS_IMAGE_SOURCE_THREW) {
+        obj = JS_EXCEPTION;
+    } else if (check == NS_IMAGE_SOURCE_OK &&
+               ns_canvas_source_layer_open(ctx, argv[0])) {
+        obj = ns_canvas_throw_layer_open(ctx);
+    } else if (check == NS_IMAGE_SOURCE_OK) {
+        int iw = 0, ih = 0;
+        gboolean origin_clean = TRUE;
+        cairo_surface_t *probe = ns_ctx_drawimage_source(ctx, argv[0], &iw,
+                                                         &ih, &origin_clean);
+        if (probe) {
+            cairo_surface_destroy(probe);
+            obj = rep ? ns_pattern_new(ctx, ns_ctx_realm(ctx, this_val),
+                                       argv[0], rep)
+                      : ns_canvas_throw_dom(ctx, "SyntaxError",
+                            "The provided repetition is not valid.");
+        }
+    }
+    if (own) JS_FreeCString(ctx, r);
     return obj;
 }
 
@@ -3067,7 +3207,14 @@ ns_ctx_putImageData(JSContext *ctx, JSValueConst this_val,
 {
     if (ns_canvas_state_layer_open(ns_ctx_state(ctx, this_val)))
         return ns_canvas_throw_layer_open(ctx);
-    if (argc < 3 || !JS_IsObject(argv[0])) return JS_UNDEFINED;
+    if (argc < 3)
+        return JS_ThrowTypeError(ctx,
+            "Failed to execute 'putImageData' on 'CanvasRenderingContext2D': "
+            "3 arguments required, but only %d present.", argc);
+    if (!ns_hidden_is(argv[0], NS_HK_IMAGEDATA))
+        return JS_ThrowTypeError(ctx,
+            "Failed to execute 'putImageData' on 'CanvasRenderingContext2D': "
+            "parameter 1 is not of type 'ImageData'.");
     int32_t dx, dy;
     if (!ns_enforce_range_long(ctx, argv[1], &dx) ||
         !ns_enforce_range_long(ctx, argv[2], &dy))
@@ -3397,27 +3544,32 @@ ns_ctx_isPointInPath(JSContext *ctx, JSValueConst this_val,
 {
     ns_canvas_state *st = ns_ctx_state(ctx, this_val);
     if (!st || argc < 2) return JS_FALSE;
-    int i = 0;
-    cairo_path_t *saved = NULL;
-    if (ns_value_is_path2d(argv[0])) {
-        if (argc < 3) return JS_FALSE;
-        saved = cairo_copy_path(st->cr);
-        ns_replay_path2d(st->cr, argv[0]);
-        i = 1;
-    }
+    gboolean has_path = ns_value_is_path2d(argv[0]);
+    if (!has_path && argc >= 4)
+        return JS_ThrowTypeError(ctx,
+            "Failed to execute 'isPointInPath' on "
+            "'CanvasRenderingContext2D': parameter 1 is not of type 'Path2D'.");
+    if (has_path && argc < 3) return JS_FALSE;
+    int i = has_path ? 1 : 0;
     double xy[2];
     int finite = ns_args_finite(ctx, argv + i, 2, xy);
-    if (finite <= 0) {
-        ns_ctx_restore_path(st->cr, saved);
-        return finite < 0 ? JS_EXCEPTION : JS_FALSE;
+    if (finite < 0) return JS_EXCEPTION;
+    cairo_fill_rule_t rule;
+    if (!ns_fill_rule_arg(ctx, argc > (has_path ? 3 : 2)
+                                   ? argv[has_path ? 3 : 2] : JS_UNDEFINED,
+                          &rule))
+        return JS_EXCEPTION;
+    if (finite == 0) return JS_FALSE;
+    st = ns_ctx_state(ctx, this_val);
+    if (!st) return JS_FALSE;
+    cairo_path_t *saved = NULL;
+    if (has_path) {
+        saved = cairo_copy_path(st->cr);
+        ns_replay_path2d(st->cr, argv[0]);
     }
     double x = xy[0], y = xy[1];
-    const char *rule_s = NULL;
-    if (argc > i + 2 && JS_IsString(argv[i + 2]))
-        rule_s = JS_ToCString(ctx, argv[i + 2]);
     cairo_fill_rule_t prev_rule = cairo_get_fill_rule(st->cr);
-    cairo_set_fill_rule(st->cr, ns_parse_fill_rule(rule_s));
-    if (rule_s) JS_FreeCString(ctx, rule_s);
+    cairo_set_fill_rule(st->cr, rule);
     cairo_bool_t in = cairo_in_fill(st->cr, x, y);
     cairo_set_fill_rule(st->cr, prev_rule);
     ns_ctx_restore_path(st->cr, saved);
@@ -3938,20 +4090,22 @@ static ns_canvas_ctx_type
 ns_canvas_ctx_type_of(JSContext *ctx, JSValueConst v, gboolean *threw)
 {
     *threw = FALSE;
-    const char *t = JS_ToCString(ctx, v);
+    size_t len = 0;
+    const char *t = JS_ToCStringLen(ctx, &len, v);
     if (!t) {
         *threw = TRUE;
         return NS_CTX_UNKNOWN;
     }
     ns_canvas_ctx_type type = NS_CTX_UNKNOWN;
-    if (strcmp(t, "2d") == 0) type = NS_CTX_2D;
-    else if (strcmp(t, "webgl") == 0 || strcmp(t, "experimental-webgl") == 0)
+    if (ns_str_is(t, len, "2d")) type = NS_CTX_2D;
+    else if (ns_str_is(t, len, "webgl") ||
+             ns_str_is(t, len, "experimental-webgl"))
         type = NS_CTX_WEBGL;
 #ifndef NS_HAVE_CGL
-    else if (strcmp(t, "webgl2") == 0) type = NS_CTX_WEBGL2;
+    else if (ns_str_is(t, len, "webgl2")) type = NS_CTX_WEBGL2;
 #endif
-    else if (strcmp(t, "webgpu") == 0) type = NS_CTX_WEBGPU;
-    else if (strcmp(t, "bitmaprenderer") == 0) type = NS_CTX_BITMAP;
+    else if (ns_str_is(t, len, "webgpu")) type = NS_CTX_WEBGPU;
+    else if (ns_str_is(t, len, "bitmaprenderer")) type = NS_CTX_BITMAP;
     JS_FreeCString(ctx, t);
     return type;
 }
