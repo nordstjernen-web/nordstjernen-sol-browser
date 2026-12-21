@@ -29,7 +29,7 @@ reporting in [SECURITY.md](../SECURITY.md), the threat model and defences in
 - [Windows.md](Windows.md) · [windows-store.md](windows-store.md) — Windows build and the Microsoft Store package.
 - [macOS.md](macOS.md) — macOS install (first-launch quarantine step, troubleshooting), build, `.app`/`.dmg`, and distribution (Developer ID notarisation, Mac App Store).
 - [Android.md](Android.md) — Android build and Google Play release.
-- [Debian.md](Debian.md) · [opensuse.md](opensuse.md) · [Arch.md](Arch.md) · [Alpine.md](Alpine.md) — per-distro packaging: the Debian package and where its submission to Debian stands, OBS, the AUR recipe and the APKBUILD.
+- [Debian.md](Debian.md) · [Fedora.md](Fedora.md) · [opensuse.md](opensuse.md) · [Arch.md](Arch.md) · [Alpine.md](Alpine.md) — per-distro packaging: the Debian package and where its submission to Debian stands, the Fedora COPR repository, OBS, the AUR recipe and the APKBUILD.
 - [npm.md](npm.md) · [pip.md](pip.md) — the `nordstjernen-browser` packages on npm and PyPI, which install a release build or build from source.
 - [Nightly.md](Nightly.md) — the nightly build server and artifact matrix.
 - [Embedding.md](Embedding.md) — embedding the engine in a C application.
