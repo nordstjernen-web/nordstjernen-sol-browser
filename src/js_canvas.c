@@ -143,6 +143,96 @@ ns_cr_append_path(cairo_t *cr, const cairo_path_t *path)
     }
 }
 
+static gboolean
+ns_segment_is_empty(const cairo_path_data_t *d, double cx, double cy)
+{
+    if (d->header.type == CAIRO_PATH_LINE_TO)
+        return d[1].point.x == cx && d[1].point.y == cy;
+    return d[1].point.x == cx && d[1].point.y == cy &&
+           d[2].point.x == cx && d[2].point.y == cy &&
+           d[3].point.x == cx && d[3].point.y == cy;
+}
+
+static gboolean
+ns_path_has_degenerate(const cairo_path_t *path)
+{
+    double cx = 0, cy = 0;
+    gboolean drawn = FALSE;
+    for (int i = 0; i < path->num_data; i += path->data[i].header.length) {
+        const cairo_path_data_t *d = &path->data[i];
+        switch (d->header.type) {
+        case CAIRO_PATH_MOVE_TO:
+            cx = d[1].point.x;
+            cy = d[1].point.y;
+            drawn = FALSE;
+            break;
+        case CAIRO_PATH_LINE_TO:
+            if (ns_segment_is_empty(d, cx, cy)) return TRUE;
+            drawn = TRUE;
+            cx = d[1].point.x;
+            cy = d[1].point.y;
+            break;
+        case CAIRO_PATH_CURVE_TO:
+            if (ns_segment_is_empty(d, cx, cy))
+                return TRUE;
+            drawn = TRUE;
+            cx = d[3].point.x;
+            cy = d[3].point.y;
+            break;
+        case CAIRO_PATH_CLOSE_PATH:
+            if (!drawn) return TRUE;
+            break;
+        }
+    }
+    return FALSE;
+}
+
+static void
+ns_cr_append_pruned_path(cairo_t *cr, const cairo_path_t *path)
+{
+    double cx = 0, cy = 0, mx = 0, my = 0;
+    gboolean held = FALSE, kept = FALSE;
+    for (int i = 0; i < path->num_data; i += path->data[i].header.length) {
+        const cairo_path_data_t *d = &path->data[i];
+        switch (d->header.type) {
+        case CAIRO_PATH_MOVE_TO:
+            mx = cx = d[1].point.x;
+            my = cy = d[1].point.y;
+            held = TRUE;
+            kept = FALSE;
+            break;
+        case CAIRO_PATH_LINE_TO:
+            if (ns_segment_is_empty(d, cx, cy)) break;
+            if (held) ns_cr_move_to(cr, cx, cy);
+            held = FALSE;
+            kept = TRUE;
+            ns_cr_line_to(cr, d[1].point.x, d[1].point.y);
+            cx = d[1].point.x;
+            cy = d[1].point.y;
+            break;
+        case CAIRO_PATH_CURVE_TO:
+            if (ns_segment_is_empty(d, cx, cy))
+                break;
+            if (held) ns_cr_move_to(cr, cx, cy);
+            held = FALSE;
+            kept = TRUE;
+            ns_cr_curve_to(cr, d[1].point.x, d[1].point.y,
+                           d[2].point.x, d[2].point.y,
+                           d[3].point.x, d[3].point.y);
+            cx = d[3].point.x;
+            cy = d[3].point.y;
+            break;
+        case CAIRO_PATH_CLOSE_PATH:
+            if (kept) cairo_close_path(cr);
+            kept = FALSE;
+            held = TRUE;
+            cx = mx;
+            cy = my;
+            break;
+        }
+    }
+}
+
 static JSClassID ns_path2d_class_id;
 
 static void
@@ -1641,6 +1731,7 @@ ns_ctx_strokeRect(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst 
     double v[4];
     if (argc < 4) return JS_UNDEFINED;
     NS_RETURN_UNLESS_FINITE(ctx, argv, 4, v);
+    if (v[2] == 0 && v[3] == 0) return JS_UNDEFINED;
     ns_canvas_state *st = ns_ctx_state(ctx, this_val);
     if (!st) return JS_UNDEFINED;
     ns_ctx_sync_styles(ctx, this_val, st);
@@ -1846,7 +1937,16 @@ ns_draw_strokepath(cairo_t *cr, void *vud)
     ns_ctx_set_stroke_source_on(u->ctx, u->this_val, u->st, cr);
     ns_ctx_apply_draw_operator(u->ctx, u->this_val, u->st, cr);
     cairo_set_line_width(cr, u->lw);
-    cairo_stroke_preserve(cr);
+    cairo_path_t *full = cairo_copy_path(cr);
+    if (ns_path_has_degenerate(full)) {
+        cairo_new_path(cr);
+        ns_cr_append_pruned_path(cr, full);
+        cairo_stroke(cr);
+        ns_cr_append_path(cr, full);
+    } else {
+        cairo_stroke_preserve(cr);
+    }
+    cairo_path_destroy(full);
     cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
 }
 
