@@ -3,6 +3,14 @@ Changelog:
 
 1.0.60-dev:
 ======
+* Security: a WebAssembly module shared with a worker can be
+  instantiated on both threads at once without one instance receiving
+  the other's imported globals. Contributed by Tunaycel.
+* Security: WebGPU `resolveQuerySet` checks its objects again after
+  converting its numeric arguments, which can run page script that
+  destroys them. Contributed by Tunaycel.
+* Security: a call from a popup to its opener cannot name the engine's
+  private properties. Contributed by Tunaycel.
 * Security: a canvas whose control was transferred to an
   `OffscreenCanvas` is tainted when the offscreen canvas is. Drawing a
   cross-origin image there no longer lets `toDataURL`, `toBlob` or
