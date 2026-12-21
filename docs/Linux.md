@@ -250,6 +250,35 @@ The `%post` / `%postun` scriptlets refresh `gtk-update-icon-cache`
 and `update-desktop-database` if those tools are available, so the
 application picker picks up the new entry without a re-login.
 
+## Package — Fedora COPR
+
+Fedora users install the browser from the
+[andreasrosdal/nordstjernen](https://copr.fedorainfracloud.org/coprs/andreasrosdal/nordstjernen/)
+COPR repository, which builds it from source on Fedora's own builders
+for x86_64 and aarch64:
+
+    sudo dnf copr enable andreasrosdal/nordstjernen
+    sudo dnf install nordstjernen
+
+The package is built from `data/packaging/nordstjernen.spec`. COPR
+builders have no network, so the three tarballs meson would otherwise
+download (PDF.js, Wuffs and WAMR) are `Source1`..`Source3` of the spec
+and `%prep` copies them into `subprojects/packagecache/`; when a wrap
+file moves to a new release, change the matching `Source` line. Fedora's
+`%meson` macro turns every `auto` feature into a required one, so each
+optional library the build can use is a `BuildRequires`; WebGPU is
+disabled because Fedora does not package wgpu-native.
+
+To publish a release, set `Version` and add a `%changelog` entry, then
+on a Fedora machine or container with `copr-cli` and `rpmdevtools`:
+
+    spectool -g -R data/packaging/nordstjernen.spec
+    rpmbuild -bs data/packaging/nordstjernen.spec
+    copr-cli build nordstjernen ~/rpmbuild/SRPMS/nordstjernen-<version>-1.*.src.rpm
+
+`copr-cli` reads its API token from `~/.config/copr`; the token comes
+from <https://copr.fedorainfracloud.org/api/>.
+
 ## Notes
 
 The lower-bound glibc version pinned to `libc.so.6(GLIBC_2.x)` in
