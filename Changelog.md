@@ -7,7 +7,8 @@ Changelog:
   repository, built from source for Fedora 44, 45 and Rawhide on x86_64
   and aarch64 (`sudo dnf copr enable andreasrosdal/nordstjernen`). The
   Fedora spec in `data/packaging/nordstjernen.spec` is current again and
-  builds without network access.
+  builds without network access. `docs/Fedora.md` documents the package
+  and how a release is published.
 * Security: WebRTC handlers look the peer connection up again after
   converting their arguments. Closing a connection frees it at once, and
   a conversion can run page script, so a handler could keep using a

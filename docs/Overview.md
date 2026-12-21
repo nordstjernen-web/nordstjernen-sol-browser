@@ -242,7 +242,8 @@ malware or unwanted software, checking every navigation and redirect.
 The download table is in the top-level [README.md](../README.md#download).
 Packaging scripts for `.deb`, AppImage, RPM, Alpine, the BSDs, the macOS
 `.dmg`, MSIX and the Windows installer are in `scripts/`; the Arch `PKGBUILD`
-is in `packaging/arch/` and the openSUSE spec in `nordstjernen.spec`.
+is in `packaging/arch/`, the openSUSE spec in `nordstjernen.spec` and the
+Fedora spec, built in [COPR](Fedora.md), in `data/packaging/nordstjernen.spec`.
 
 ### Install with npm
 

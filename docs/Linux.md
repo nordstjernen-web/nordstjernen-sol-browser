@@ -260,24 +260,7 @@ for x86_64 and aarch64:
     sudo dnf copr enable andreasrosdal/nordstjernen
     sudo dnf install nordstjernen
 
-The package is built from `data/packaging/nordstjernen.spec`. COPR
-builders have no network, so the three tarballs meson would otherwise
-download (PDF.js, Wuffs and WAMR) are `Source1`..`Source3` of the spec
-and `%prep` copies them into `subprojects/packagecache/`; when a wrap
-file moves to a new release, change the matching `Source` line. Fedora's
-`%meson` macro turns every `auto` feature into a required one, so each
-optional library the build can use is a `BuildRequires`; WebGPU is
-disabled because Fedora does not package wgpu-native.
-
-To publish a release, set `Version` and add a `%changelog` entry, then
-on a Fedora machine or container with `copr-cli` and `rpmdevtools`:
-
-    spectool -g -R data/packaging/nordstjernen.spec
-    rpmbuild -bs data/packaging/nordstjernen.spec
-    copr-cli build nordstjernen ~/rpmbuild/SRPMS/nordstjernen-<version>-1.*.src.rpm
-
-`copr-cli` reads its API token from `~/.config/copr`; the token comes
-from <https://copr.fedorainfracloud.org/api/>.
+The spec, the offline build and the release steps are in `Fedora.md`.
 
 ## Notes
 
