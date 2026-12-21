@@ -235,6 +235,12 @@ pp_header_find(const char *header, const char *feature, ns_pp_allowlist *out)
         ns_pp_allowlist list = { 0 };
         if (*p != '=') {
             p = pp_skip_parameters(p);
+            if (key_len == feature_len &&
+                g_ascii_strncasecmp(key, feature, feature_len) == 0) {
+                pp_allowlist_clear(out);
+                *out = list;
+                found = TRUE;
+            }
             if (*p == ',') p++;
             continue;
         }
