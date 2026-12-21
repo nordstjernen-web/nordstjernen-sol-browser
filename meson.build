@@ -722,7 +722,6 @@ if host_machine.system() not in ['windows', 'android']
     'data/nordstjernen.1',
     'data/nordstjernen-renderer.1',
     'data/nordstjernen-audio.1',
-    'data/open-browser-nordstjernen.1',
   )
 endif
 
