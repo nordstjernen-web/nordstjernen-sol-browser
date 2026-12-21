@@ -168,6 +168,7 @@ void   ns_js_set_document_charset(ns_js *js, const char *charset);
 void   ns_js_credit_wasm_time(struct JSContext *ctx, gint64 elapsed_us);
 void   ns_js_set_connection_allowlist(ns_js *js, const char *document_url,
                                       const char *header_value);
+gboolean ns_js_document_sandbox_blocks_scripts(const ns_js *js);
 void   ns_js_set_document_sandbox(ns_js *js, ns_node *doc, const char *csp_header,
                                   gboolean untrusted_transport);
 gboolean ns_js_csp_form_action_allowed(const ns_js *js, const ns_node *form,

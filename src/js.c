@@ -739,6 +739,7 @@ ns_sandbox_from_policy_lines(const char *lines)
 {
     unsigned flags = ~0u;
     g_auto(GStrv) policies = g_strsplit(lines, "\n", -1);
+    if (!policies[0]) return NS_SANDBOX_ACTIVE;
     for (char **p = policies; *p; p++)
         flags &= ns_sandbox_parse_tokens(*p);
     return flags;
@@ -753,7 +754,11 @@ ns_iframe_effective_sandbox(const ns_node *node)
         if (p->kind == NS_NODE_DOCUMENT && (p->flags & NS_NODE_SANDBOX_OPAQUE)) {
             flags &= ~NS_SANDBOX_ALLOW_SAME_ORIGIN;
             any = TRUE;
-            continue;
+        }
+        if (p->kind == NS_NODE_DOCUMENT && p->extra &&
+            p->extra->sandbox_flags) {
+            flags &= p->extra->sandbox_flags;
+            any = TRUE;
         }
         if (!ns_node_is_tag(p, NS_TAG_IFRAME)) continue;
         const char *val = ns_element_get_attr(p, "sandbox");
@@ -786,6 +791,14 @@ ns_content_type_is_pdf(const char *content_type)
 }
 
 static gboolean
+ns_sandbox_node_is_framed(const ns_node *node)
+{
+    for (const ns_node *p = node; p; p = p->parent)
+        if (ns_node_is_tag(p, NS_TAG_IFRAME)) return TRUE;
+    return FALSE;
+}
+
+static gboolean
 ns_node_sandbox_blocks_forms(const ns_node *node)
 {
     unsigned sb = ns_iframe_effective_sandbox(node);
@@ -806,7 +819,8 @@ ns_js_sandbox_allows_form_navigation(ns_js *js, const ns_node *form,
 {
     unsigned sb = ns_iframe_effective_sandbox(form);
     if (!(sb & NS_SANDBOX_ACTIVE)) return TRUE;
-    gboolean to_top = target && g_ascii_strcasecmp(target, "_top") == 0;
+    gboolean to_top = target && g_ascii_strcasecmp(target, "_top") == 0 &&
+                      ns_sandbox_node_is_framed(form);
     gboolean to_blank = target && g_ascii_strcasecmp(target, "_blank") == 0;
     gboolean activated = user_activated || ns_js_has_transient_activation(js);
     gboolean top_nav = (sb & NS_SANDBOX_ALLOW_TOP_NAV) ||
@@ -833,6 +847,7 @@ ns_js_sandbox_allows_top_navigation(ns_js *js, const ns_node *node,
     unsigned sb = ns_iframe_effective_sandbox(node);
     if (!(sb & NS_SANDBOX_ACTIVE) || (sb & NS_SANDBOX_ALLOW_TOP_NAV))
         return TRUE;
+    if (!ns_sandbox_node_is_framed(node)) return TRUE;
     gboolean activated = user_activated || ns_js_has_transient_activation(js);
     if (activated && (sb & NS_SANDBOX_ALLOW_TOP_NAV_UA)) return TRUE;
     if (js && js->log_cb)
@@ -849,7 +864,7 @@ ns_sandbox_allows_popup(ns_js *js, const ns_node *node)
     if ((sb & NS_SANDBOX_ALLOW_POPUPS) && (sb & NS_SANDBOX_ALLOW_POPUPS_ESCAPE))
         return TRUE;
     if (js && js->log_cb)
-        js->log_cb("Blocked a popup: sandboxed iframe without allow-popups "
+        js->log_cb("Blocked a popup: sandboxed document without allow-popups "
                    "and allow-popups-to-escape-sandbox", js->log_user_data);
     return FALSE;
 }
@@ -2209,6 +2224,13 @@ ns_js_realm_origin_is_opaque(ns_js *js, JSContext *realm)
     }
     return (sandbox & NS_SANDBOX_ACTIVE) &&
            !(sandbox & NS_SANDBOX_ALLOW_SAME_ORIGIN);
+}
+
+gboolean
+ns_js_document_sandbox_blocks_scripts(const ns_js *js)
+{
+    return js && (js->document_sandbox & NS_SANDBOX_ACTIVE) &&
+           !(js->document_sandbox & NS_SANDBOX_ALLOW_SCRIPTS);
 }
 
 static gboolean
@@ -22525,9 +22547,10 @@ ns_window_open_method(JSContext *ctx, JSValueConst this_val,
             return JS_NULL;
         }
         ns_node *opener_frame = ns_js_frame_of_realm(js, ctx);
-        if (opener_frame &&
-            !ns_window_open_targets_existing_context(ctx, argc, argv) &&
-            !ns_sandbox_allows_popup(js, opener_frame)) {
+        const ns_node *opener_node = opener_frame
+            ? opener_frame : ns_js_top_document(js->current_doc);
+        if (!ns_window_open_targets_existing_context(ctx, argc, argv) &&
+            !ns_sandbox_allows_popup(js, opener_node)) {
             JS_FreeCString(ctx, url);
             return JS_NULL;
         }
@@ -81809,6 +81832,8 @@ ns_js_set_document_sandbox(ns_js *js, ns_node *doc, const char *csp_header,
         js->document_sandbox =
             (granted | NS_SANDBOX_ACTIVE) & ~NS_SANDBOX_ALLOW_SAME_ORIGIN;
     }
+    if (doc && (js->document_sandbox & NS_SANDBOX_ACTIVE))
+        ns_node_extra_get(doc)->sandbox_flags = js->document_sandbox;
     if (!ns_js_document_origin_is_opaque(js)) return;
     if (doc) doc->flags |= NS_NODE_SANDBOX_OPAQUE;
     ns_storage_load_for(js, js->current_url);

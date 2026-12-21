@@ -1648,7 +1648,8 @@ browser_build_from_doc(ns_node *doc, char *base, int viewport_width,
                                    g_pending_untrusted_transport);
         browser_apply_meta_csp(b->js, doc, 0);
         const ns_config *run_cfg = ns_config_get();
-        if (!run_cfg || run_cfg->javascript_enabled)
+        if ((!run_cfg || run_cfg->javascript_enabled) &&
+            !ns_js_document_sandbox_blocks_scripts(b->js))
             ns_js_run_scripts_in_doc(b->js, doc, base);
     }
     g_free(csp_header);
