@@ -2590,7 +2590,7 @@ ns_wasm_bind_imports(JSContext *ctx, wasm_module_t module,
 static gboolean
 ns_wasm_link_import_symbols(JSContext *ctx, ns_wasm_module *mod)
 {
-    if (mod->imports_linked)
+    if (g_atomic_int_get(&mod->imports_linked))
         return TRUE;
 
     int32_t n = wasm_runtime_get_import_count(mod->module);
@@ -2702,7 +2702,7 @@ ns_wasm_link_import_symbols(JSContext *ctx, ns_wasm_module *mod)
     }
     ns_wasm_linkage_clear(JS_GetRuntime(ctx), &mod->linkage);
     mod->linkage = symbols;
-    mod->imports_linked = TRUE;
+    g_atomic_int_set(&mod->imports_linked, TRUE);
     g_mutex_unlock(&ns_wasm_link_mutex);
     return TRUE;
 }
@@ -2984,14 +2984,18 @@ ns_wasm_instance_create(JSContext *ctx, JSValueConst module_obj,
 
     char error_buf[192] = "";
     wasm_module_t inst_module = mod->module;
+    static GRecMutex ns_wasm_inst_mutex;
+    g_rec_mutex_lock(&ns_wasm_inst_mutex);
     int32_t import_count = wasm_runtime_get_import_count(mod->module);
     if (import_count > 0) {
         if (!ns_wasm_bind_imports(ctx, inst_module, &linkage,
                                   import_object)) {
+            g_rec_mutex_unlock(&ns_wasm_inst_mutex);
             ns_wasm_linkage_clear(rt, &linkage);
             return JS_EXCEPTION;
         }
         if (!ns_wasm_link_import_symbols(ctx, mod)) {
+            g_rec_mutex_unlock(&ns_wasm_inst_mutex);
             ns_wasm_linkage_clear(rt, &linkage);
             return JS_EXCEPTION;
         }
@@ -2999,6 +3003,7 @@ ns_wasm_instance_create(JSContext *ctx, JSValueConst module_obj,
 
     if (import_count == 0 &&
         !ns_wasm_bind_imports(ctx, inst_module, &linkage, import_object)) {
+        g_rec_mutex_unlock(&ns_wasm_inst_mutex);
         ns_wasm_linkage_clear(rt, &linkage);
         return JS_EXCEPTION;
     }
@@ -3022,6 +3027,7 @@ ns_wasm_instance_create(JSContext *ctx, JSValueConst module_obj,
                                  sizeof(error_buf));
     ns_wamr_set_adopted_memory(NULL);
     g_private_set(&ns_wasm_instantiating, NULL);
+    g_rec_mutex_unlock(&ns_wasm_inst_mutex);
     if (!inst) {
         JSValue exc = JS_UNDEFINED;
         if (wi->has_pending) {
