@@ -4215,9 +4215,11 @@ wg_encoder_resolveQuerySet(JSContext *ctx, JSValueConst this_val,
     if (!q || !q->qs || !dst || !dst->buffer) return JS_UNDEFINED;
     uint32_t first = 0, count = 0;
     int64_t doff = 0;
-    JS_ToUint32(ctx, &first, argv[1]);
-    JS_ToUint32(ctx, &count, argv[2]);
+    if (JS_ToUint32(ctx, &first, argv[1]) < 0) return JS_EXCEPTION;
+    if (JS_ToUint32(ctx, &count, argv[2]) < 0) return JS_EXCEPTION;
     if (JS_ToInt64(ctx, &doff, argv[4]) < 0) return JS_EXCEPTION;
+    if (doff < 0) return JS_ThrowRangeError(ctx, "destinationOffset must be non-negative");
+    if (!e->enc || !q->qs || !dst->buffer) return JS_UNDEFINED;
     wgpuCommandEncoderResolveQuerySet(e->enc, q->qs, first, count,
                                       dst->buffer, (uint64_t)doff);
     return JS_UNDEFINED;
