@@ -26774,6 +26774,16 @@ ns_window_registrable_domain(JSContext *ctx, JSValueConst this_val,
     return site ? JS_NewString(ctx, site) : JS_NULL;
 }
 
+static gboolean
+ns_js_blob_url_owned_by_realm(ns_js *js, JSContext *ctx, const char *url)
+{
+    if (!js || !url || !g_str_has_prefix(url, "blob:") ||
+        ns_js_realm_is_retired(js, ctx))
+        return FALSE;
+    const char *doc_url = ns_js_realm_url_or_current(js, ctx);
+    return ns_net_blob_url_visible_to(url, doc_url);
+}
+
 static JSValue
 ns_window_url_update_object(JSContext *ctx, JSValueConst this_val,
                             int argc, JSValueConst *argv)
@@ -26784,9 +26794,13 @@ ns_window_url_update_object(JSContext *ctx, JSValueConst this_val,
         return JS_FALSE;
     const char *url = JS_ToCString(ctx, argv[0]);
     if (!url) return JS_FALSE;
-    if (!g_str_has_prefix(url, "blob:") || !js->blob_urls ||
-        !g_hash_table_contains(js->blob_urls, url) ||
-        !ns_net_blob_url_visible_to(url, ns_js_current_url(js))) {
+    gboolean exists = FALSE;
+    if (ns_js_blob_url_owned_by_realm(js, ctx, url) && js->blob_urls) {
+        g_mutex_lock(&g_blob_js_registry_lock);
+        exists = g_hash_table_contains(js->blob_urls, url);
+        g_mutex_unlock(&g_blob_js_registry_lock);
+    }
+    if (!exists) {
         JS_FreeCString(ctx, url);
         return JS_FALSE;
     }
@@ -26805,9 +26819,11 @@ ns_window_url_revoke_object(JSContext *ctx, JSValueConst this_val,
     if (js && js->blob_urls && argc >= 1) {
         const char *url = JS_ToCString(ctx, argv[0]);
         if (url) {
-            g_mutex_lock(&g_blob_js_registry_lock);
-            g_hash_table_remove(js->blob_urls, url);
-            g_mutex_unlock(&g_blob_js_registry_lock);
+            if (ns_js_blob_url_owned_by_realm(js, ctx, url)) {
+                g_mutex_lock(&g_blob_js_registry_lock);
+                g_hash_table_remove(js->blob_urls, url);
+                g_mutex_unlock(&g_blob_js_registry_lock);
+            }
             JS_FreeCString(ctx, url);
         }
     }
