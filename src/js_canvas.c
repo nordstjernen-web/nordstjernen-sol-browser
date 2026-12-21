@@ -966,6 +966,8 @@ ns_js_canvas_surface(ns_js *js, const ns_node *n)
         ? g_hash_table_lookup(js->canvas_states, n) : NULL;
     if (st && st->link && !st->link_source) {
         cairo_surface_t *frame = ns_offscreen_link_frame(st->link);
+        if (ns_offscreen_link_is_tainted(st->link))
+            st->origin_clean = FALSE;
         return frame ? frame : st->surf;
     }
     cairo_surface_t *gl = ns_webgl_canvas_surface(n);
@@ -991,7 +993,7 @@ ns_canvas_links_present(ns_js *js)
         int h = cairo_image_surface_get_height(src);
         if (w <= 0 || h <= 0) continue;
         cairo_surface_t *copy = ns_canvas_surface_copy(src, w, h);
-        if (copy) ns_offscreen_link_push(st->link, copy);
+        if (copy) ns_offscreen_link_push(st->link, copy, !st->origin_clean);
     }
 }
 
@@ -2687,7 +2689,8 @@ ns_ctx_drawimage_source(JSContext *ctx, JSValueConst src, int *out_w, int *out_h
         if (st && st->surf) {
             *out_w = st->w;
             *out_h = st->h;
-            *origin_clean = st->origin_clean;
+            *origin_clean = st->origin_clean &&
+                !(st->link && ns_offscreen_link_is_tainted(st->link));
             return cairo_surface_reference(st->surf);
         }
         return NULL;
