@@ -31270,6 +31270,14 @@ ns_popup_deliver_call(ns_js *js, JSContext *ctx, JSValueConst op)
             cur = JS_UNDEFINED;
             break;
         }
+        JSAtom priv = JS_GetEnginePrivateAtom(realm, k);
+        if (priv != JS_ATOM_NULL) {
+            JS_FreeAtom(realm, priv);
+            JS_FreeCString(realm, k);
+            JS_FreeValue(realm, cur);
+            cur = JS_UNDEFINED;
+            break;
+        }
         JSValue next = JS_GetPropertyStr(realm, cur, k);
         JS_FreeCString(realm, k);
         if (JS_IsException(next)) {
