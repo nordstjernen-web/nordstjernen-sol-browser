@@ -3,6 +3,13 @@ Changelog:
 
 1.0.60-dev:
 ======
+* Build: `-Dminimp3=false` leaves the CC0-licensed minimp3 decoder out
+  of the audio helper, which then decodes MP3 with FFmpeg. The Fedora
+  package uses it, because Fedora does not accept CC0 for code.
+* Fedora: the spec in `data/packaging/` is prepared for a Fedora package
+  review. It builds without minimp3 and without PDF.js, whose release
+  is prebuilt, names the GPL option alone in its licence tag, and gives
+  the reason for each bundled library. See `docs/Fedora.md`.
 * Security: loading a new document cancels the `AbortSignal.timeout`
   signals of the old one. A signal created in a frame could fire after
   the frame's script context had been freed. Contributed by Tunaycel.

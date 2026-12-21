@@ -43,22 +43,27 @@ themselves.
 
 ## Media codecs
 
-Fedora's FFmpeg is `ffmpeg-free`, which decodes VP9, VP8, Opus and
-Vorbis but carries no H.264 or AAC decoder. The browser plays H.264 and
+Fedora's FFmpeg is `ffmpeg-free`, which decodes VP9, VP8, Opus, Vorbis
+and MP3 but carries no H.264 or AAC decoder. The browser plays H.264 and
 AAC through GStreamer, so MP4 video needs a GStreamer decoder at runtime:
 `gstreamer1-plugins-bad-free` for VA-API hardware decoding (plus the
 GPU's VA driver), which the package recommends, or a software decoder
 such as `gstreamer1-plugin-openh264`. See `media.md`.
+
+MP3 is decoded by FFmpeg in the Fedora package, not by the in-tree
+minimp3 decoder other builds use: the package is configured with
+`-Dminimp3=false` (see Licensing).
 
 ## Licensing
 
 Nordstjernen is **dual-licensed**: each recipient may take it under
 **either** the Nordstjernen Source License v1.0 (NSL-1.0) **or** the GNU
 General Public License version 3 or later, at their option. NSL-1.0 is
-not a free license, so the Fedora package is distributed under the GPL
-option. The spec's `License` tag names both, followed by the licenses of
-the statically linked components, each of which is also declared as a
-`bundled()` provide:
+not on Fedora's list of allowed licenses, and Fedora's rule for an `OR`
+expression is to keep only the allowed operands, so the spec's `License`
+tag names `GPL-3.0-or-later` for the browser. It is followed by the
+licenses of the statically linked components, each of which is also
+declared as a `bundled()` provide with the reason it is bundled:
 
 | Component | License |
 |-----------|---------|
@@ -66,15 +71,21 @@ the statically linked components, each of which is also declared as a
 | web-text-lib, the Pango fork (`src/web-text-lib/`) | LGPL-2.1-or-later |
 | Wuffs | Apache-2.0 OR MIT |
 | WebAssembly Micro Runtime | Apache-2.0 WITH LLVM-exception |
-| PDF.js | Apache-2.0 |
 | pl_mpeg | MIT |
-| minimp3 | CC0-1.0 |
 | CLDR locale data | Unicode-3.0 |
 
-COPR does no package review, but its packages must still follow the
-Fedora guidelines. One item would need resolving before the package
-could be submitted to Fedora itself: Fedora no longer accepts CC0-1.0
-for code, which covers minimp3.
+Two parts of the upstream build are left out because Fedora does not
+accept them:
+
+- **minimp3** is CC0-1.0, which Fedora allows for content but not for
+  code in new packages. `%prep` deletes `src/audio/minimp3.h` and the
+  build uses `-Dminimp3=false`.
+- **PDF.js** is published as minified script with prebuilt WebAssembly
+  modules, and Fedora requires program code to be built from source. The
+  build uses `-Dpdfjs=disabled`; a PDF then shows a notice with a link
+  to the file.
+
+`%prep` also deletes the prebuilt Gradle wrapper of the Android build.
 
 ## Sources and the offline build
 
@@ -82,8 +93,8 @@ COPR builders have no network access, so everything the build needs
 travels in the source RPM:
 
 - `Source0` — the GitHub archive of the release tag.
-- `Source1`..`Source3` — the three pinned tarballs meson would otherwise
-  download through its wraps (PDF.js, Wuffs, WAMR). `%prep` copies them
+- `Source1` and `Source2` — the two pinned tarballs meson would otherwise
+  download through its wraps (Wuffs, WAMR). `%prep` copies them
   into `subprojects/packagecache/`, where meson finds them and checks
   them against the hashes in `subprojects/*.wrap`.
 
@@ -94,8 +105,10 @@ are in the tarball and need nothing fetched. SIMDe comes from Fedora's
 
 ## Build options and dependencies
 
-The spec configures meson with one feature off:
+The spec configures meson with three features off:
 
+    -Dminimp3=false     # CC0-1.0 code; FFmpeg decodes MP3
+    -Dpdfjs=disabled    # prebuilt script and WebAssembly
     -Dwebgpu=disabled   # needs external wgpu-native, not packaged in Fedora
 
 Fedora's `%meson` passes `--auto-features=enabled`, so every `auto`
@@ -107,7 +120,7 @@ probes (`systemtap-sdt-devel`) all on.
 
 Rust 1.100 or newer is required for the in-tree parsers; Fedora 44 and
 later ship it. The package is built for 64-bit targets only
-(`ExcludeArch: %{ix86} %{arm}`): the Temporal code in the in-tree QuickJS
+(`ExcludeArch: %{ix86}`): the Temporal code in the in-tree QuickJS
 uses `__int128`.
 
 `%check` validates the desktop file and the AppStream metainfo. The
@@ -120,8 +133,8 @@ On a Fedora machine, or in a `fedora:45` container, with `copr-cli`,
 `rpmdevtools` and `rpm-build` installed:
 
 1. In `data/packaging/nordstjernen.spec`, set `Version` to the release
-   tag and add a `%changelog` entry. Update `Source1`..`Source3` if a
-   wrap moved.
+   tag and add a `%changelog` entry. Update `Source1` and `Source2` if a
+   wrap moved, and drop a `Patch` line once the release contains it.
 2. Download the sources and build the source RPM:
 
    ```sh
@@ -142,7 +155,7 @@ On a Fedora machine, or in a `fedora:45` container, with `copr-cli`,
 4. Submit it; COPR builds every enabled chroot:
 
    ```sh
-   copr-cli build nordstjernen ~/rpmbuild/SRPMS/nordstjernen-<version>-1.*.src.rpm
+   copr-cli build nordstjernen ~/rpmbuild/SRPMS/nordstjernen-<version>-*.src.rpm
    ```
 
 `copr-cli` reads its API token from `~/.config/copr`. Copy it from

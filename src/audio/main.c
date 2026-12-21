@@ -22,10 +22,12 @@
 
 #include "pl_mpeg.h"
 
+#ifdef NS_HAVE_MINIMP3
 #ifndef MINIMP3_FLOAT_OUTPUT
 #define MINIMP3_FLOAT_OUTPUT
 #endif
 #include "minimp3.h"
+#endif
 
 #include "audio_output.h"
 
@@ -368,6 +370,7 @@ decode_mpeg(const unsigned char *bytes, size_t n,
     return 1;
 }
 
+#ifdef NS_HAVE_MINIMP3
 static int
 decode_mp3(const unsigned char *bytes, size_t n,
            float **out_pcm, size_t *out_frames, int *out_rate, int *out_ch)
@@ -430,6 +433,7 @@ decode_mp3(const unsigned char *bytes, size_t n,
     *out_ch = ch;
     return 1;
 }
+#endif
 
 #ifdef NS_HAVE_LIBAV
 static int
@@ -1045,8 +1049,10 @@ load_audio(ns_audio_player *p, const char *path)
     else if (bytes_are_container(bytes, n))
         ok = decode_libav(bytes, n, &src, &src_frames, &src_rate, &src_ch);
 #endif
+#ifdef NS_HAVE_MINIMP3
     if (!ok)
         ok = decode_mp3(bytes, n, &src, &src_frames, &src_rate, &src_ch);
+#endif
 #ifdef NS_HAVE_LIBAV
     if (!ok)
         ok = decode_libav(bytes, n, &src, &src_frames, &src_rate, &src_ch);

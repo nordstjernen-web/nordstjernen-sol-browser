@@ -1,21 +1,30 @@
 Name:           nordstjernen
 Version:        1.0.59
-Release:        1%{?dist}
+Release:        2%{?dist}
 Summary:        Small, hand-written GTK web browser
 
-# The browser is NSL-1.0 or GPL-3.0-or-later at the recipient's option; Fedora
-# distributes it under the GPL option. The remaining terms are the statically
-# linked components listed as bundled() below.
-License:        (LicenseRef-NSL-1.0 OR GPL-3.0-or-later) AND Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND (Apache-2.0 OR MIT) AND MIT AND LGPL-2.1-or-later AND CC0-1.0 AND Unicode-3.0
+# The browser itself is offered under NSL-1.0 or GPL-3.0-or-later at the
+# recipient's option. NSL-1.0 is not a Fedora-allowed licence, so the tag
+# carries the GPL operand only. The other terms are the statically linked
+# components listed as bundled() below:
+#   quickjs, pl_mpeg                MIT
+#   Unicode CLDR and UCD tables     Unicode-3.0
+#   web-text-lib (Pango fork)       LGPL-2.1-or-later
+#   wuffs                           Apache-2.0 OR MIT
+#   wasm-micro-runtime              Apache-2.0 WITH LLVM-exception
+License:        GPL-3.0-or-later AND MIT AND Unicode-3.0 AND LGPL-2.1-or-later AND (Apache-2.0 OR MIT) AND Apache-2.0 WITH LLVM-exception
 URL:            https://nordstjernen.org
 Source0:        https://github.com/nordstjernen-web/nordstjernen-sol-browser/archive/refs/tags/%{version}.tar.gz#/%{name}-%{version}.tar.gz
-# PDF.js, Wuffs and WAMR are what subprojects/*.wrap would download; meson
-# takes them from subprojects/packagecache so the build needs no network.
-Source1:        https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-6.5.438.tgz
-Source2:        https://github.com/google/wuffs/archive/refs/tags/v0.4.0-alpha.13.tar.gz#/wuffs-0.4.0-alpha.13.tar.gz
-Source3:        https://github.com/bytecodealliance/wasm-micro-runtime/archive/refs/tags/WAMR-2.4.6.tar.gz#/wasm-micro-runtime-WAMR-2.4.6.tar.gz
+# Wuffs and WAMR are what subprojects/*.wrap would download; meson takes them
+# from subprojects/packagecache so the build needs no network.
+Source1:        https://github.com/google/wuffs/archive/refs/tags/v0.4.0-alpha.13.tar.gz#/wuffs-0.4.0-alpha.13.tar.gz
+Source2:        https://github.com/bytecodealliance/wasm-micro-runtime/archive/refs/tags/WAMR-2.4.6.tar.gz#/wasm-micro-runtime-WAMR-2.4.6.tar.gz
+# Adds -Dminimp3, so that the CC0-1.0 MP3 decoder can be left out. Upstream,
+# part of the release after 1.0.59.
+Patch0:         https://github.com/nordstjernen-web/nordstjernen-sol-browser/commit/bbbccbba1d79e2295345bdf5be2cbbe1ccf7a4cf.patch#/nordstjernen-1.0.59-minimp3-option.patch
 
-ExcludeArch:    %{ix86} %{arm}
+# https://fedoraproject.org/wiki/Changes/EncourageI686LeafRemoval
+ExcludeArch:    %{ix86}
 
 BuildRequires:  gcc
 BuildRequires:  gcc-c++
@@ -62,13 +71,22 @@ Requires:       hicolor-icon-theme
 Recommends:     hunspell-en-US
 Recommends:     gstreamer1-plugins-bad-free
 
-Provides:       bundled(quickjs)
-Provides:       bundled(pango)
+# QuickJS and Pango are in-tree forks that cannot be replaced by the system
+# libraries: the QuickJS fork (src/quickjs-bellard) keeps its heap in a 4 GB
+# cage with 32-bit boxed values and carries the browser's hooks, and the Pango
+# fork (src/web-text-lib) adds a process-wide shaping cache and is built under
+# renamed symbols so it can share a process with the system Pango that GTK
+# loads.
+Provides:       bundled(quickjs) = 2026.06.04
+Provides:       bundled(pango) = 1.59.0
+# Wuffs is released as a single generated C file meant to be compiled into
+# its user, and is built here with a patch to its JPEG decoder. WAMR is built
+# with the patch in subprojects/packagefiles and a fixed feature set. Neither
+# is packaged in Fedora.
 Provides:       bundled(wuffs) = 0.4.0~alpha.13
 Provides:       bundled(wasm-micro-runtime) = 2.4.6
+# pl_mpeg is a single-header decoder without releases or a library build.
 Provides:       bundled(pl_mpeg)
-Provides:       bundled(minimp3)
-Provides:       bundled(pdfjs) = 6.5.438
 
 %description
 Nordstjernen is a clean-room web browser written in C, with a GTK 4 user
@@ -83,13 +101,20 @@ readable by a single person end to end.
   * No telemetry: it does not phone home and does not track the user.
 
 %prep
-%autosetup -n nordstjernen-sol-browser-%{version}
+%autosetup -p1 -n nordstjernen-sol-browser-%{version}
+# CC0-1.0 is not allowed for code in Fedora; FFmpeg decodes MP3 instead.
+rm src/audio/minimp3.h src/audio/minimp3_impl.c
+# Prebuilt, and only used by the Android build.
+rm android/gradle/wrapper/gradle-wrapper.jar
 mkdir -p subprojects/packagecache
-cp %{SOURCE1} %{SOURCE2} %{SOURCE3} subprojects/packagecache/
+cp %{SOURCE1} %{SOURCE2} subprojects/packagecache/
 
 %build
-# wgpu-native is not packaged in Fedora.
+# PDF.js is published as minified script with prebuilt WebAssembly modules,
+# and wgpu-native is not packaged in Fedora.
 %meson \
+    -Dminimp3=false \
+    -Dpdfjs=disabled \
     -Dwebgpu=disabled
 %meson_build
 
@@ -121,5 +146,10 @@ appstream-util validate-relax --nonet %{buildroot}%{_datadir}/metainfo/org.nords
 %{_datadir}/icons/hicolor/scalable/apps/nordstjernen*.svg
 
 %changelog
+* Mon Dec 21 2026 Andreas Røsdal <andreas.rosdal@gmail.com> - 1.0.59-2
+- Build without minimp3 (CC0-1.0) and without PDF.js (prebuilt).
+- Remove the prebuilt Gradle wrapper in prep.
+- Licence tag carries the GPL option only; i686 is the one excluded arch.
+
 * Mon Dec 21 2026 Andreas Røsdal <andreas.rosdal@gmail.com> - 1.0.59-1
 - Release 1.0.59, the first build in Fedora COPR.
