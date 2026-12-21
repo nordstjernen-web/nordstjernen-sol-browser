@@ -2348,6 +2348,16 @@ ns_pp_container_verdict(const ns_node *frame, const char *feature,
     g_autofree char *src_origin = resolved
         ? ns_url_origin_from(resolved)
         : (src && *src ? ns_url_origin_from(src) : g_strdup(parent_origin));
+    if ((!src_origin || !*src_origin) && src && *src &&
+        !(parent_url && *parent_url) && !g_str_has_prefix(src, "//") &&
+        parent_origin && *parent_origin) {
+        const char *q = src;
+        while (*q && *q != ':' && *q != '/' && *q != '?' && *q != '#') q++;
+        if (*q != ':') {
+            g_free(src_origin);
+            src_origin = g_strdup(parent_origin);
+        }
+    }
     ns_pp_verdict verdict = ns_pp_allow_attr_verdict(
         ns_element_get_attr(frame, "allow"), feature, parent_origin,
         src_origin, origin);
