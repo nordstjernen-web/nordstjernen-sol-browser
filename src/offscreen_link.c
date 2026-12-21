@@ -16,6 +16,7 @@ struct ns_offscreen_link {
     cairo_surface_t         *shown;
     gboolean                 notify_queued;
     gboolean                 closed;
+    gboolean                 tainted;
 };
 
 static GMutex      g_links_lock;
@@ -105,7 +106,8 @@ ns_offscreen_link_notify_owner(gpointer data)
 }
 
 void
-ns_offscreen_link_push(ns_offscreen_link *link, cairo_surface_t *frame)
+ns_offscreen_link_push(ns_offscreen_link *link, cairo_surface_t *frame,
+                       gboolean tainted)
 {
     if (!link || !frame) return;
     g_mutex_lock(&link->lock);
@@ -114,6 +116,7 @@ ns_offscreen_link_push(ns_offscreen_link *link, cairo_surface_t *frame)
         cairo_surface_destroy(frame);
         return;
     }
+    if (tainted) link->tainted = TRUE;
     cairo_surface_t *dropped = link->pending;
     link->pending = frame;
     gboolean queue = !link->notify_queued;
@@ -123,6 +126,16 @@ ns_offscreen_link_push(ns_offscreen_link *link, cairo_surface_t *frame)
     if (queue)
         g_main_context_invoke(link->owner, ns_offscreen_link_notify_owner,
                               ns_offscreen_link_ref(link));
+}
+
+gboolean
+ns_offscreen_link_is_tainted(ns_offscreen_link *link)
+{
+    if (!link) return FALSE;
+    g_mutex_lock(&link->lock);
+    gboolean tainted = link->tainted;
+    g_mutex_unlock(&link->lock);
+    return tainted;
 }
 
 cairo_surface_t *

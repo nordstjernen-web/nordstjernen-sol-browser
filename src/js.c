@@ -56314,7 +56314,7 @@ ns_element_toDataURL(JSContext *ctx, JSValueConst this_val,
             "The canvas has an open layer; call endLayer() first.");
     cairo_surface_t *surf = ns_js_canvas_surface(js_from_ctx(ctx), el);
     if (!st || !surf) return JS_NewString(ctx, "data:,");
-    if (!st->origin_clean)
+    if (!st->origin_clean || (st->link && ns_offscreen_link_is_tainted(st->link)))
         return ns_throw_dom_exception(ctx, "SecurityError", 18,
             "Tainted canvases may not be exported.");
     GByteArray *buf = g_byte_array_new();
@@ -56354,7 +56354,7 @@ ns_element_toBlob(JSContext *ctx, JSValueConst this_val,
     if (ns_canvas_state_layer_open(st))
         return ns_throw_dom_exception(ctx, "InvalidStateError", 11,
             "The canvas has an open layer; call endLayer() first.");
-    if (st && !st->origin_clean)
+    if (st && (!st->origin_clean || (st->link && ns_offscreen_link_is_tainted(st->link))))
         return ns_throw_dom_exception(ctx, "SecurityError", 18,
             "Tainted canvases may not be exported.");
     JSValue cb = JS_DupValue(ctx, argv[0]);
