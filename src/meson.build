@@ -423,13 +423,20 @@ if not is_mobile
   )
 
   if sdl3_dep.found()
-    libminimp3 = static_library(
-      'minimp3',
-      files('audio/minimp3_impl.c'),
-      include_directories: include_directories('audio'),
-      c_args: cc.get_supported_arguments(['-w']),
-      install: false,
-    )
+    audio_c_args = []
+    audio_link_with = []
+    if get_option('minimp3')
+      audio_link_with += static_library(
+        'minimp3',
+        files('audio/minimp3_impl.c'),
+        include_directories: include_directories('audio'),
+        c_args: cc.get_supported_arguments(['-w']),
+        install: false,
+      )
+      audio_c_args += ['-DNS_HAVE_MINIMP3=1']
+    elif not have_libav
+      error('-Dminimp3=false needs libav to decode MP3 audio')
+    endif
 
     audio_deps = [libcurl, sdl3_dep, glib, libplmpeg, libm, ns_win_system_libs]
     if have_libav
@@ -454,7 +461,8 @@ if not is_mobile
       'nordstjernen-audio',
       files('audio/main.c') + audio_output_sources + media_os_sources,
       include_directories: include_directories('audio', '.'),
-      link_with: libminimp3,
+      link_with: audio_link_with,
+      c_args: audio_c_args,
       dependencies: audio_deps + media_os_deps,
       link_args: nordstjernen_link_args,
       win_subsystem: 'windows',
