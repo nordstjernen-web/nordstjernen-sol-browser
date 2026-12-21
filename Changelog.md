@@ -1,6 +1,16 @@
 Changelog:
 ==Significant changes in each release:
 
+1.0.59 maintenance branch:
+======
+* Security: a `Content-Security-Policy: sandbox` response header is now
+  enforced. A bare `sandbox` directive, the strictest form, was read as
+  no sandbox at all, and on a top-level page the directive only made
+  the origin opaque: scripts and inline event handlers still ran, with
+  the site's cookies when the directive had no tokens. Scripts, event
+  handlers, forms and popups of a page, and of the frames inside it, now
+  follow the header's flags.
+
 1.0.59:
 ======
 * The `data/render-tests/` pages and `scripts/render-tests.sh` are

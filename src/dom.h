@@ -85,6 +85,7 @@ typedef void (*ns_node_invalidator)(ns_node *self);
 #define NS_MATHML_NAMESPACE "http://www.w3.org/1998/Math/MathML"
 
 typedef struct ns_node_extra {
+    guint32 sandbox_flags;
     void  *backing;
     void (*backing_free)(void *);
     GHashTable *id_index;
