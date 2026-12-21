@@ -25,6 +25,7 @@ focused on modern HTML, CSS and JavaScript standards.
 | macOS (Apple Silicon) | notarised `.dmg` on [GitHub Releases](https://github.com/nordstjernen-web/nordstjernen-sol-browser/releases) |
 | Debian 13, Ubuntu 26.04, Fedora 45 (x86_64) | `.deb` and `.rpm` packages and a portable Linux `.zip` on [GitHub Releases](https://github.com/nordstjernen-web/nordstjernen-sol-browser/releases) |
 | Other Linux (x86_64, glibc) | `.AppImage` on [GitHub Releases](https://github.com/nordstjernen-web/nordstjernen-sol-browser/releases) |
+| Fedora 44, 45, Rawhide (x86_64, aarch64) | [`andreasrosdal/nordstjernen`](https://copr.fedorainfracloud.org/coprs/andreasrosdal/nordstjernen/) on Fedora COPR: `sudo dnf copr enable andreasrosdal/nordstjernen` |
 | openSUSE (x86_64) | [`home:andreasrosdal/nordstjernen`](https://build.opensuse.org/package/show/home:andreasrosdal/nordstjernen) on the openSUSE Build Service |
 | npm (Linux, macOS, BSD, Windows) | `npm install -g nordstjernen-browser` — see [npm/README.md](npm/README.md) |
 | PyPI (Linux, macOS, BSD, Windows) | `pip install nordstjernen-browser` — see [pip/README.md](pip/README.md) |
