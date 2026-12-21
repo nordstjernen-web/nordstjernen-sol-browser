@@ -717,6 +717,15 @@ install_data(
   install_dir: get_option('datadir') / 'nordstjernen',
 )
 
+if host_machine.system() not in ['windows', 'android']
+  install_man(
+    'data/nordstjernen.1',
+    'data/nordstjernen-renderer.1',
+    'data/nordstjernen-audio.1',
+    'data/open-browser-nordstjernen.1',
+  )
+endif
+
 install_data(
   'License.md',
   'COPYING',
