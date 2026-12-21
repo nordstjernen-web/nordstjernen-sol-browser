@@ -22,6 +22,7 @@ typedef struct {
     int                  ctrl_r;
     int                  ctrl_w;
     unsigned char       *fb;
+    gint                 refs;
     ns_renderer_session *session;
 } InprocConn;
 
@@ -44,19 +45,45 @@ typedef struct {
 static gboolean g_engine_inited;
 static gboolean g_handling;
 static GQueue   g_pending = G_QUEUE_INIT;
+static GMutex   g_conn_lock;
+static GHashTable *g_live_conns;
+
+static InprocConn *
+conn_ref(InprocConn *conn)
+{
+    g_atomic_int_inc(&conn->refs);
+    return conn;
+}
+
+static void
+conn_unref(InprocConn *conn)
+{
+    if (conn && g_atomic_int_dec_and_test(&conn->refs))
+        g_free(conn);
+}
 
 static void
 conn_close(InprocConn *conn)
 {
-    ns_renderer_session_free(conn->session);
-    g_atomic_rc_box_release(conn->fb);
+    g_mutex_lock(&g_conn_lock);
+    if (g_live_conns)
+        g_hash_table_remove(g_live_conns, conn);
+    g_mutex_unlock(&g_conn_lock);
+    if (conn->session) {
+        ns_renderer_session_free(conn->session);
+        conn->session = NULL;
+    }
+    if (conn->fb) {
+        g_atomic_rc_box_release(conn->fb);
+        conn->fb = NULL;
+    }
 #ifdef _WIN32
     _close(conn->ctrl_r);
     _close(conn->ctrl_w);
 #else
     close(conn->ctrl_r);
 #endif
-    g_free(conn);
+    conn_unref(conn);
 }
 
 static void
@@ -64,19 +91,23 @@ item_run(InprocItem *item)
 {
     if (item->print) {
         InprocPrint *pr = item->print;
-        pr->pages = ns_renderer_session_print(item->conn->session, pr->setup);
+        pr->pages = item->conn->session
+            ? ns_renderer_session_print(item->conn->session, pr->setup)
+            : NULL;
         g_mutex_lock(&pr->lock);
         pr->done = TRUE;
         g_cond_signal(&pr->done_cond);
         g_mutex_unlock(&pr->lock);
+        conn_unref(item->conn);
         g_free(item);
         return;
     }
     if (item->close_conn)
         conn_close(item->conn);
-    else
+    else if (item->conn->session)
         ns_renderer_session_handle(item->conn->session, &item->head,
                                    item->body);
+    conn_unref(item->conn);
     free(item->body);
     g_free(item);
 }
@@ -96,7 +127,8 @@ item_schedule_retry(void)
 static gboolean
 item_busy(const InprocItem *item)
 {
-    return item->conn && ns_renderer_session_busy(item->conn->session);
+    return item->conn && item->conn->session &&
+           ns_renderer_session_busy(item->conn->session);
 }
 
 static void
@@ -162,7 +194,7 @@ reader_thread_main(gpointer data)
     http_conn_init(&c, conn->ctrl_r);
     for (;;) {
         InprocItem *item = g_new0(InprocItem, 1);
-        item->conn = conn;
+        item->conn = conn_ref(conn);
         if (http_read_head(&c, &item->head) != 0 ||
             item->head.content_length > NS_HTTP_MAX_BODY) {
             item->close_conn = 1;
@@ -198,13 +230,25 @@ inproc_attach(int ctrl_r, int ctrl_w, unsigned char *fb, int max_w, int max_h)
         return NULL;
     }
     conn->fb = g_atomic_rc_box_acquire(fb);
+    g_atomic_int_set(&conn->refs, 1);
+    g_mutex_lock(&g_conn_lock);
+    if (!g_live_conns)
+        g_live_conns = g_hash_table_new(g_direct_hash, g_direct_equal);
+    g_hash_table_add(g_live_conns, conn);
+    g_mutex_unlock(&g_conn_lock);
     g_thread_unref(g_thread_new("ns-inproc-read", reader_thread_main, conn));
     return conn;
 }
 
 static GPtrArray *
-inproc_print(void *conn, ns_print_setup *out_setup)
+inproc_print(void *ptr, ns_print_setup *out_setup)
 {
+    g_mutex_lock(&g_conn_lock);
+    InprocConn *conn = (g_live_conns && g_hash_table_contains(g_live_conns, ptr))
+        ? conn_ref(ptr) : NULL;
+    g_mutex_unlock(&g_conn_lock);
+    if (!conn) return NULL;
+
     InprocPrint pr = { .setup = out_setup };
     g_mutex_init(&pr.lock);
     g_cond_init(&pr.done_cond);
