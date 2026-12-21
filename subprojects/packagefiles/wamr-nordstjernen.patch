@@ -1358,3 +1358,53 @@
  
  typedef enum windows_handle_type {
      windows_handle_type_socket,
+--- a/core/iwasm/common/arch/invokeNative_em64.s
++++ b/core/iwasm/common/arch/invokeNative_em64.s
+@@ -16,6 +16,7 @@
+     /*  rsi - argv */
+     /*  rdx - n_stacks */
+ 
++    endbr64
+     push %rbp
+     mov %rsp, %rbp
+ 
+@@ -62,3 +63,14 @@
+     leave
+     ret
+ 
++    .section .note.GNU-stack,"",@progbits
++    .section .note.gnu.property,"a",@note
++    .align 8
++    .long 4
++    .long 16
++    .long 5
++    .asciz "GNU"
++    .long 0xc0000002
++    .long 4
++    .long 3
++    .long 0
+--- a/core/iwasm/common/arch/invokeNative_em64_simd.s
++++ b/core/iwasm/common/arch/invokeNative_em64_simd.s
+@@ -16,6 +16,7 @@
+     /*  rsi - argv */
+     /*  rdx - n_stacks */
+ 
++    endbr64
+     push %rbp
+     mov %rsp, %rbp
+ 
+@@ -62,3 +63,14 @@
+     leave
+     ret
+ 
++    .section .note.GNU-stack,"",@progbits
++    .section .note.gnu.property,"a",@note
++    .align 8
++    .long 4
++    .long 16
++    .long 5
++    .asciz "GNU"
++    .long 0xc0000002
++    .long 4
++    .long 3
++    .long 0
