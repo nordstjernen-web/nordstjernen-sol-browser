@@ -3,6 +3,11 @@ Changelog:
 
 1.0.60-dev:
 ======
+* WebAssembly: the x86-64 Linux binary is marked for Intel CET. WAMR's
+  hand-written call stubs carried no property note, which switched the
+  marking off for the whole program although every C file is built with
+  `-fcf-protection`. Both stubs now start with `endbr64` and declare IBT
+  and shadow-stack support.
 * Fedora: the package requires the default sans, serif and monospace
   fonts. On a minimal install with no serif font, fontconfig answered
   `serif` with a symbol font and serif text was drawn in Greek letters.
