@@ -26141,35 +26141,64 @@ ns_abort_signal_static_any(JSContext *ctx, JSValueConst this_val,
 typedef struct {
     JSContext *ctx;
     JSValue    sig;
+    guint      source_id;
 } ns_abort_timeout;
+
+static void
+ns_js_cancel_pending_aborts(ns_js *js, gboolean free_array)
+{
+    if (!js || !js->pending_aborts) return;
+    for (guint i = 0; i < js->pending_aborts->len; i++) {
+        ns_abort_timeout *t = g_ptr_array_index(js->pending_aborts, i);
+        if (!t) continue;
+        if (t->source_id) {
+            ns_js_source_remove(js, t->source_id);
+            t->source_id = 0;
+        }
+        if (t->ctx) {
+            JS_FreeValue(t->ctx, t->sig);
+            t->ctx = NULL;
+        }
+        g_free(t);
+    }
+    if (free_array) {
+        g_ptr_array_free(js->pending_aborts, TRUE);
+        js->pending_aborts = NULL;
+    } else {
+        g_ptr_array_set_size(js->pending_aborts, 0);
+    }
+}
 
 static gboolean
 ns_abort_signal_timeout_fire(gpointer user_data)
 {
     ns_abort_timeout *t = user_data;
     if (!t || !t->ctx) { g_free(t); return G_SOURCE_REMOVE; }
+    t->source_id = 0;
     ns_js *abort_js = js_from_ctx(t->ctx);
     if (abort_js && ns_js_page_tasks_held(abort_js)) {
-        ns_js_attach_timeout(abort_js, 4, ns_abort_signal_timeout_fire, t);
+        t->source_id = ns_js_attach_timeout(abort_js, 4, ns_abort_signal_timeout_fire, t);
         return G_SOURCE_REMOVE;
-    }
-    JSValue aborted = JS_GetPropertyStr(t->ctx, t->sig, "aborted");
-    gboolean already = JS_ToBool(t->ctx, aborted);
-    JS_FreeValue(t->ctx, aborted);
-    if (!already) {
-        JS_SetPropertyStr(t->ctx, t->sig, "aborted", JS_TRUE);
-        JSValue reason = JS_NewError(t->ctx);
-        JS_SetPropertyStr(t->ctx, reason, "name",
-                          JS_NewString(t->ctx, "TimeoutError"));
-        JS_SetPropertyStr(t->ctx, reason, "message",
-                          JS_NewString(t->ctx, "signal timed out"));
-        JS_SetPropertyStr(t->ctx, t->sig, "reason", reason);
-        ns_target_fire_event(t->ctx, t->sig, "abort");
     }
     if (abort_js && abort_js->pending_aborts)
         g_ptr_array_remove_fast(abort_js->pending_aborts, t);
-    JS_FreeValue(t->ctx, t->sig);
+    JSContext *ctx = t->ctx;
+    JSValue sig = t->sig;
     g_free(t);
+    JSValue aborted = JS_GetPropertyStr(ctx, sig, "aborted");
+    gboolean already = JS_ToBool(ctx, aborted);
+    JS_FreeValue(ctx, aborted);
+    if (!already) {
+        JS_SetPropertyStr(ctx, sig, "aborted", JS_TRUE);
+        JSValue reason = JS_NewError(ctx);
+        JS_SetPropertyStr(ctx, reason, "name",
+                          JS_NewString(ctx, "TimeoutError"));
+        JS_SetPropertyStr(ctx, reason, "message",
+                          JS_NewString(ctx, "signal timed out"));
+        JS_SetPropertyStr(ctx, sig, "reason", reason);
+        ns_target_fire_event(ctx, sig, "abort");
+    }
+    JS_FreeValue(ctx, sig);
     return G_SOURCE_REMOVE;
 }
 
@@ -26190,7 +26219,7 @@ ns_abort_signal_static_timeout(JSContext *ctx, JSValueConst this_val,
         if (!abort_js->pending_aborts) abort_js->pending_aborts = g_ptr_array_new();
         g_ptr_array_add(abort_js->pending_aborts, t);
     }
-    ns_js_attach_timeout(abort_js, (guint)ms, ns_abort_signal_timeout_fire, t);
+    t->source_id = ns_js_attach_timeout(abort_js, (guint)ms, ns_abort_signal_timeout_fire, t);
     return sig;
 }
 
@@ -73161,6 +73190,7 @@ ns_js_reset_runtime_state(ns_js *js)
     ns_js_drop_realm_helpers(js);
     ns_js_drop_remote_helper(js);
     ns_js_drop_webdriver_helper(js);
+    ns_js_cancel_pending_aborts(js, FALSE);
     if (js->frame_ctxs) {
         for (guint i = 0; i < js->frame_ctxs->len; i++)
             JS_FreeContext(g_ptr_array_index(js->frame_ctxs, i));
@@ -73970,15 +74000,7 @@ ns_js_free(ns_js *js)
         js->pending_xhrs = NULL;
     }
     ns_js_link_fetches_free(js);
-    if (js->pending_aborts) {
-        for (guint i = 0; i < js->pending_aborts->len; i++) {
-            ns_abort_timeout *t = g_ptr_array_index(js->pending_aborts, i);
-            JS_FreeValue(js->ctx, t->sig);
-            t->ctx = NULL;
-        }
-        g_ptr_array_free(js->pending_aborts, TRUE);
-        js->pending_aborts = NULL;
-    }
+    ns_js_cancel_pending_aborts(js, TRUE);
     if (js->pending_ws) {
         for (guint i = 0; i < js->pending_ws->len; i++) {
             ns_js_ws *s = g_ptr_array_index(js->pending_ws, i);
