@@ -3,6 +3,9 @@ Changelog:
 
 1.0.60-dev:
 ======
+* Security: loading a new document cancels the `AbortSignal.timeout`
+  signals of the old one. A signal created in a frame could fire after
+  the frame's script context had been freed. Contributed by Tunaycel.
 * Security: a WebAssembly module shared with a worker can be
   instantiated on both threads at once without one instance receiving
   the other's imported globals. Contributed by Tunaycel.
