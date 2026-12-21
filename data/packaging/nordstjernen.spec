@@ -1,6 +1,6 @@
 Name:           nordstjernen
 Version:        1.0.59
-Release:        3%{?dist}
+Release:        4%{?dist}
 Summary:        Small, hand-written GTK web browser
 
 # The browser itself is offered under NSL-1.0 or GPL-3.0-or-later at the
@@ -15,16 +15,32 @@ Summary:        Small, hand-written GTK web browser
 License:        GPL-3.0-or-later AND MIT AND Unicode-3.0 AND LGPL-2.1-or-later AND (Apache-2.0 OR MIT) AND Apache-2.0 WITH LLVM-exception
 URL:            https://nordstjernen.org
 Source0:        https://github.com/nordstjernen-web/nordstjernen-sol-browser/archive/refs/tags/%{version}.tar.gz#/%{name}-%{version}.tar.gz
-# Wuffs and WAMR are what subprojects/*.wrap would download; meson takes them
-# from subprojects/packagecache so the build needs no network.
-Source1:        https://github.com/google/wuffs/archive/refs/tags/v0.4.0-alpha.13.tar.gz#/wuffs-0.4.0-alpha.13.tar.gz
-Source2:        https://github.com/bytecodealliance/wasm-micro-runtime/archive/refs/tags/WAMR-2.4.6.tar.gz#/wasm-micro-runtime-WAMR-2.4.6.tar.gz
+# Wuffs and WAMR are the releases subprojects/*.wrap would download, repacked
+# by data/packaging/clean-sources.sh without test data that has no licence,
+# prebuilt WebAssembly modules, the Dhrystone benchmark and code the browser
+# does not compile:
+#   sh data/packaging/clean-sources.sh .
+%global wuffs_dir wuffs-0.4.0-alpha.13
+%global wamr_dir  wasm-micro-runtime-WAMR-2.4.6
+Source1:        %{wuffs_dir}-clean.tar.gz
+Source2:        %{wamr_dir}-clean.tar.gz
 # Adds -Dminimp3, so that the CC0-1.0 MP3 decoder can be left out. Upstream,
 # part of the release after 1.0.59.
 Patch0:         https://github.com/nordstjernen-web/nordstjernen-sol-browser/commit/bbbccbba1d79e2295345bdf5be2cbbe1ccf7a4cf.patch#/nordstjernen-1.0.59-minimp3-option.patch
+# Marks WAMR's x86-64 call stubs as CET-compatible; without it the binaries
+# lose the IBT and SHSTK marking. Upstream, part of the release after 1.0.59.
+Patch1:         https://github.com/nordstjernen-web/nordstjernen-sol-browser/commit/e0189c81557b62f69a68f00e7c37268f7f6c05e7.patch#/nordstjernen-1.0.59-wamr-cet.patch
 
 # https://fedoraproject.org/wiki/Changes/EncourageI686LeafRemoval
 ExcludeArch:    %{ix86}
+
+# WAMR has call stubs for x86-64 and 64-bit Arm only; the other
+# architectures are built without WebAssembly.
+%ifarch x86_64 aarch64
+%bcond wasm 1
+%else
+%bcond wasm 0
+%endif
 
 BuildRequires:  gcc
 BuildRequires:  gcc-c++
@@ -90,7 +106,9 @@ Provides:       bundled(pango) = 1.59.0
 # with the patch in subprojects/packagefiles and a fixed feature set. Neither
 # is packaged in Fedora.
 Provides:       bundled(wuffs) = 0.4.0~alpha.13
+%if %{with wasm}
 Provides:       bundled(wasm-micro-runtime) = 2.4.6
+%endif
 # pl_mpeg is a single-header decoder without releases or a library build.
 Provides:       bundled(pl_mpeg)
 
@@ -112,8 +130,22 @@ readable by a single person end to end.
 rm src/audio/minimp3.h src/audio/minimp3_impl.c
 # Prebuilt, and only used by the Android build.
 rm android/gradle/wrapper/gradle-wrapper.jar
-mkdir -p subprojects/packagecache
-cp %{SOURCE1} %{SOURCE2} subprojects/packagecache/
+# Stand in for meson's wraps: unpack each source, then add the build file
+# and patch its wrap names.
+tar -xzf %{SOURCE1} -C subprojects
+cp -a subprojects/packagefiles/wuffs/. subprojects/%{wuffs_dir}/
+patch -d subprojects/%{wuffs_dir} -p1 < subprojects/packagefiles/wuffs-jpeg-16bit-dqt.patch
+tar -xzf %{SOURCE2} -C subprojects
+cp -a subprojects/packagefiles/wamr/. subprojects/%{wamr_dir}/
+patch -d subprojects/%{wamr_dir} -p1 < subprojects/packagefiles/wamr-nordstjernen.patch
+# The licence texts of the statically linked components, under names that
+# do not collide.
+mkdir bundled-licenses
+cp src/quickjs-bellard/LICENSE bundled-licenses/LICENSE.quickjs
+cp src/web-text-lib/COPYING bundled-licenses/COPYING.web-text-lib
+cp subprojects/%{wuffs_dir}/LICENSE-APACHE bundled-licenses/LICENSE-APACHE.wuffs
+cp subprojects/%{wuffs_dir}/LICENSE-MIT bundled-licenses/LICENSE-MIT.wuffs
+cp subprojects/%{wamr_dir}/LICENSE bundled-licenses/LICENSE.wasm-micro-runtime
 
 %build
 # PDF.js is published as minified script with prebuilt WebAssembly modules,
@@ -121,7 +153,8 @@ cp %{SOURCE1} %{SOURCE2} subprojects/packagecache/
 %meson \
     -Dminimp3=false \
     -Dpdfjs=disabled \
-    -Dwebgpu=disabled
+    -Dwebgpu=disabled \
+    %{!?with_wasm:-Dwasm=disabled -Dwasm_simd=disabled}
 %meson_build
 
 %install
@@ -140,6 +173,7 @@ appstream-util validate-relax --nonet %{buildroot}%{_datadir}/metainfo/org.nords
 %files
 %license %{_datadir}/nordstjernen/License.md
 %license %{_datadir}/nordstjernen/COPYING
+%license bundled-licenses/*
 %doc README.md
 %{_bindir}/nordstjernen
 %{_bindir}/open-browser-nordstjernen
@@ -152,6 +186,12 @@ appstream-util validate-relax --nonet %{buildroot}%{_datadir}/metainfo/org.nords
 %{_datadir}/icons/hicolor/scalable/apps/nordstjernen*.svg
 
 %changelog
+* Mon Dec 21 2026 Andreas Røsdal <andreas.rosdal@gmail.com> - 1.0.59-4
+- Build Wuffs and WAMR from cleaned source archives.
+- Mark WAMR's x86-64 call stubs as CET-compatible.
+- Install the licence texts of the bundled components.
+- Build without WebAssembly where WAMR has no call stub.
+
 * Mon Dec 21 2026 Andreas Røsdal <andreas.rosdal@gmail.com> - 1.0.59-3
 - Require the default sans, serif and monospace fonts, and recommend the
   emoji font.
