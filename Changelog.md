@@ -3,6 +3,9 @@ Changelog:
 
 1.0.60-dev:
 ======
+* Fedora: the spec is prepared for a first submission. It has a single
+  changelog entry, gives the bundled pl_mpeg a version, and says why
+  glslang is linked statically.
 * Security: the audio helper's decoder process can no longer use SysV
   shared memory, semaphores or message queues. Its sandbox denied
   executable memory through `mmap` and `mprotect`, but `shmat` with

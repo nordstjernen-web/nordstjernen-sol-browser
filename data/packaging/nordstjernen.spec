@@ -1,6 +1,6 @@
 Name:           nordstjernen
 Version:        1.0.59
-Release:        5%{?dist}
+Release:        6%{?dist}
 Summary:        Small, hand-written GTK web browser
 
 # The browser itself is offered under NSL-1.0 or GPL-3.0-or-later at the
@@ -61,6 +61,8 @@ BuildRequires:  ninja-build
 BuildRequires:  pkgconf-pkg-config
 BuildRequires:  desktop-file-utils
 BuildRequires:  libappstream-glib
+# glslang is linked statically: Fedora's glslang-devel holds only static
+# libraries and provides no glslang-static name to require.
 BuildRequires:  glslang-devel
 BuildRequires:  simde-devel
 BuildRequires:  cmake
@@ -120,8 +122,9 @@ Provides:       bundled(wuffs) = 0.4.0~alpha.13
 %if %{with wasm}
 Provides:       bundled(wasm-micro-runtime) = 2.4.6
 %endif
-# pl_mpeg is a single-header decoder without releases or a library build.
-Provides:       bundled(pl_mpeg)
+# pl_mpeg is a single-header decoder without releases or a library build;
+# the copy in subprojects/plmpeg was taken from upstream on 2026-06-17.
+Provides:       bundled(pl_mpeg) = 0^20260617
 
 %description
 Nordstjernen is a clean-room web browser written in C, with a GTK 4 user
@@ -202,29 +205,5 @@ appstream-util validate-relax --nonet %{buildroot}%{_datadir}/metainfo/org.nords
 %{_datadir}/icons/hicolor/scalable/apps/nordstjernen*.svg
 
 %changelog
-* Mon Dec 21 2026 Andreas Røsdal <andreas.rosdal@gmail.com> - 1.0.59-5
-- Drop the open-browser-nordstjernen link: the browser is started as
-  nordstjernen.
-
-* Mon Dec 21 2026 Andreas Røsdal <andreas.rosdal@gmail.com> - 1.0.59-4
-- Build Wuffs and WAMR from cleaned source archives.
-- Mark WAMR's x86-64 call stubs as CET-compatible.
-- Install the licence texts of the bundled components.
-- Build without WebAssembly where WAMR has no call stub.
-- List the Pango fork's LGPL-2.0-or-later, Apache-2.0 and ICU parts in the
-  License tag, mark THIRD-PARTY-LICENSES.md as a licence file and list the
-  data directory's files once.
-- Install the man pages, and the about-page logo in the data directory.
-- Exclude s390x: the engine has never been built or run big-endian.
-
-* Mon Dec 21 2026 Andreas Røsdal <andreas.rosdal@gmail.com> - 1.0.59-3
-- Require the default sans, serif and monospace fonts, and recommend the
-  emoji font.
-
-* Mon Dec 21 2026 Andreas Røsdal <andreas.rosdal@gmail.com> - 1.0.59-2
-- Build without minimp3 (CC0-1.0) and without PDF.js (prebuilt).
-- Remove the prebuilt Gradle wrapper in prep.
-- Licence tag carries the GPL option only; i686 is the one excluded arch.
-
-* Mon Dec 21 2026 Andreas Røsdal <andreas.rosdal@gmail.com> - 1.0.59-1
-- Release 1.0.59, the first build in Fedora COPR.
+* Tue Dec 22 2026 Andreas Røsdal <andreas.rosdal@gmail.com> - 1.0.59-6
+- Initial package.
