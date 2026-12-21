@@ -3,6 +3,13 @@ Changelog:
 
 1.0.60-dev:
 ======
+* `document.body` is no longer `null` after a script in the `<head>`
+  calls `document.write()` with complete markup that belongs in the body
+  (unclosed markup stays buffered until the script ends). The body
+  element stayed detached from the page until the parser resumed, so
+  such a script, and anything reading `document.body` right after the
+  write, saw no body at all. The body is now attached as soon as the
+  written content lands in it.
 * `open-browser-nordstjernen` is gone. `meson install` no longer creates
   the link or its man page, the packages no longer register it as an
   alternative and remove the one an earlier release registered, the

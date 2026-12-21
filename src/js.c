@@ -466,6 +466,8 @@ static void ns_focus_guard_forget(ns_js *js, const ns_node *n);
 static void ns_parser_hold_forget(ns_js *js, const ns_node *n);
 static ns_node *ns_parser_held_child(ns_js *js, const ns_node *parent,
                                      const char *name);
+static void ns_parser_hold_adopt_body(ns_js *js, const ns_node *live_html,
+                                      ns_node *live_body);
 static void ns_insert_sibling_before(ns_node *ref, ns_node *newc);
 static JSValue ns_element_getElementById(JSContext *ctx, JSValueConst this_val,
                                           int argc, JSValueConst *argv);
@@ -71946,15 +71948,19 @@ ns_document_write_from_head(ns_js *js, ns_node *head, ns_node *ref,
     if (!in_body)
         ns_document_write_move_children(js, w_head, head, ref, FALSE, inserted);
     if (in_body || (w_body && w_body->first_child)) {
+        if (!live_body->parent) {
+            ns_node *prev = live_html->last_child;
+            ns_node_append_child(live_html, live_body);
+            ns_js_record_child_change(js, live_html, live_body, NULL, prev,
+                                      NULL);
+            ns_parser_hold_adopt_body(js, live_html, live_body);
+        }
         ns_document_write_merge_attrs(js, live_body, w_body);
-        ns_node *anchor = live_body->first_child;
-        for (guint i = 0; anchor && i < js->document_write_body_count; i++)
-            anchor = anchor->next_sibling;
         guint before = inserted->len;
         if (in_body)
-            ns_document_write_move_children(js, w_head, live_body, anchor,
+            ns_document_write_move_children(js, w_head, live_body, NULL,
                                             TRUE, inserted);
-        ns_document_write_move_children(js, w_body, live_body, anchor, TRUE,
+        ns_document_write_move_children(js, w_body, live_body, NULL, TRUE,
                                         inserted);
         js->document_write_body_count += inserted->len - before;
         *body_out = live_body;
@@ -77232,6 +77238,27 @@ ns_parser_held_child(ns_js *js, const ns_node *parent, const char *name)
                 return e->node;
         }
     return NULL;
+}
+
+static void
+ns_parser_hold_adopt_body(ns_js *js, const ns_node *live_html,
+                          ns_node *live_body)
+{
+    for (ns_parser_hold *h = js->parser_hold; h; h = h->prev) {
+        guint b = h->next;
+        while (b < h->held->len &&
+               g_array_index(h->held, ns_parser_held, b).node != live_body)
+            b++;
+        if (b == h->held->len) continue;
+        for (guint i = h->next; i < b; i++) {
+            ns_parser_held *e = &g_array_index(h->held, ns_parser_held, i);
+            if (e->parent == live_html && e->node && !e->node->parent &&
+                e->node->kind != NS_NODE_ELEMENT)
+                e->parent = live_body;
+        }
+        g_array_index(h->held, ns_parser_held, b).node = NULL;
+        return;
+    }
 }
 
 static void
