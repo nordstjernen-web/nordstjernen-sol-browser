@@ -59,8 +59,7 @@ debian/
 ├── control            # Section: web (main), build-deps, binary package
 ├── copyright          # DEP-5; GPL-3+ or NSL-1.0, plus bundled-code licenses
 ├── rules              # dh sequencer; feature switches, reproducible date
-├── nordstjernen-browser.postinst   # registers the open-browser-nordstjernen alternative
-├── nordstjernen-browser.prerm      # removes it
+├── nordstjernen-browser.postinst   # removes the alternatives earlier releases registered
 ├── source/format      # 3.0 (quilt)
 ├── source/include-binaries   # the vendored wrap tarballs (debian/vendor/)
 ├── upstream/metadata  # DEP-12: repository, bug tracker, security contact
@@ -91,10 +90,7 @@ Key choices:
   `debian/changelog` and the build is reproducible.
   An `execute_after_dh_auto_install` hook drops `libnordstjernen.so` and its
   header: that is the embedding API for other applications, nothing in the
-  package links it, and it carries no SONAME version. The same hook
-  removes the installed `open-browser-nordstjernen` link, which
-  `nordstjernen-browser.postinst` registers through `update-alternatives`
-  instead.
+  package links it, and it carries no SONAME version.
 * **`debian/copyright`** is DEP-5. `Files: *` declares
   `License: GPL-3+ or NSL-1.0`, with a `GPL-3+` stanza pointing at
   `/usr/share/common-licenses/GPL-3` and an `NSL-1.0` stanza for the

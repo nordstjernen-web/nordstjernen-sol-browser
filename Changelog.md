@@ -3,6 +3,12 @@ Changelog:
 
 1.0.60-dev:
 ======
+* `open-browser-nordstjernen` is gone. `meson install` no longer creates
+  the link or its man page, the packages no longer register it as an
+  alternative and remove the one an earlier release registered, the
+  Windows installer registers `nordstjernen.exe` under App Paths, and the
+  Store package has `nordstjernen.exe` as its only execution alias. The
+  browser is started as `nordstjernen`.
 * Packaging: a man page, `nordstjernen(1)`, with alias pages for the
   renderer, the audio helper and `open-browser-nordstjernen`. The
   animated logo of about: pages is installed as

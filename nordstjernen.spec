@@ -61,7 +61,6 @@ BuildRequires:  pkgconfig(pangoft2)
 Recommends:     mpv
 Recommends:     myspell-en_US
 Requires(post): update-alternatives
-Requires(postun): update-alternatives
 
 %description
 Nordstjernen is a clean-room web browser written in C, with a
@@ -87,9 +86,6 @@ cp %{SOURCE1} %{SOURCE2} %{SOURCE3} subprojects/packagecache/
 
 %install
 %meson_install
-mkdir -p %{buildroot}%{_sysconfdir}/alternatives
-ln -sf %{_sysconfdir}/alternatives/open-browser-nordstjernen %{buildroot}%{_bindir}/open-browser-nordstjernen
-touch %{buildroot}%{_sysconfdir}/alternatives/open-browser-nordstjernen
 
 # The GTK browser statically compiles the engine; the embedding shared
 # library and its development header are only needed by external embedders,
@@ -102,21 +98,14 @@ rmdir %{buildroot}%{_includedir}/nordstjernen 2>/dev/null || :
 %post
 %{_sbindir}/update-alternatives --remove internet-browser %{_bindir}/nordstjernen \
     >/dev/null 2>&1 || :
-%{_sbindir}/update-alternatives --install %{_bindir}/open-browser-nordstjernen \
-    open-browser-nordstjernen %{_bindir}/nordstjernen 60
-
-%postun
-if [ ! -f %{_bindir}/nordstjernen ]; then
-    %{_sbindir}/update-alternatives --remove open-browser-nordstjernen %{_bindir}/nordstjernen
-fi
+%{_sbindir}/update-alternatives --remove open-browser-nordstjernen %{_bindir}/nordstjernen \
+    >/dev/null 2>&1 || :
 
 %files
 %doc README.md
 %license %{_datadir}/nordstjernen/License.md
 %license %{_datadir}/nordstjernen/COPYING
 %{_bindir}/nordstjernen
-%{_bindir}/open-browser-nordstjernen
-%ghost %{_sysconfdir}/alternatives/open-browser-nordstjernen
 %{_bindir}/nordstjernen-renderer
 %{_bindir}/nordstjernen-audio
 %{_datadir}/applications/org.nordstjernen.WebBrowser.desktop

@@ -279,7 +279,6 @@ the launcher into your path. Run this from inside this folder:
     rm -rf ~/.local/opt/nordstjernen
     cp -a . ~/.local/opt/nordstjernen
     ln -sf ~/.local/opt/nordstjernen/nordstjernen ~/.local/bin/nordstjernen
-    ln -sf nordstjernen ~/.local/bin/open-browser-nordstjernen
     install -Dm644 data/icons/hicolor/scalable/apps/nordstjernen.svg \\
         ~/.local/share/icons/hicolor/scalable/apps/nordstjernen.svg
     install -Dm644 data/nordstjernen.desktop \\
