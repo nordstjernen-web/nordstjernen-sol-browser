@@ -1175,7 +1175,8 @@ ns_seccomp_add_memory_rules(scmp_filter_ctx ctx)
         if (nr == __NR_SCMP_ERROR) continue;
         (void)seccomp_rule_add(ctx, SCMP_ACT_ALLOW, nr, 1,
                                SCMP_A2(SCMP_CMP_MASKED_EQ, PROT_EXEC, 0));
-        (void)seccomp_rule_add(ctx, SCMP_ACT_ALLOW, nr, 1,
+        (void)seccomp_rule_add(ctx, SCMP_ACT_ALLOW, nr, 2,
+                               SCMP_A2(SCMP_CMP_MASKED_EQ, PROT_WRITE, 0),
                                SCMP_A3(SCMP_CMP_MASKED_EQ, MAP_ANONYMOUS, 0));
     }
     static const char *const protects[] = { "mprotect", "pkey_mprotect" };
