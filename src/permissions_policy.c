@@ -176,9 +176,16 @@ static const char *
 pp_parse_header_item(const char *p, ns_pp_allowlist *list)
 {
     if (*p == '"') {
-        const char *start = ++p;
-        while (*p && *p != '"') p++;
-        pp_allowlist_add_token(list, start, (gsize)(p - start), FALSE);
+        p++;
+        GString *s = g_string_new(NULL);
+        while (*p && *p != '"') {
+            if (*p == '\\' && p[1])
+                p++;
+            g_string_append_c(s, *p++);
+        }
+        if (s->len > 0)
+            g_ptr_array_add(list->origins, pp_origin_normalise(s->str, s->len));
+        g_string_free(s, TRUE);
         return *p ? p + 1 : p;
     }
     const char *start = p;
@@ -226,13 +233,12 @@ pp_header_find(const char *header, const char *feature, ns_pp_allowlist *out)
                                key[key_len - 1] == '\t'))
             key_len--;
         ns_pp_allowlist list = { 0 };
-        if (*p == '=') {
-            p = pp_parse_header_value(pp_skip_spaces(p + 1), &list);
-        } else {
-            pp_allowlist_reset(&list);
-            list.all = TRUE;
+        if (*p != '=') {
             p = pp_skip_parameters(p);
+            if (*p == ',') p++;
+            continue;
         }
+        p = pp_parse_header_value(pp_skip_spaces(p + 1), &list);
         if (key_len == feature_len &&
             g_ascii_strncasecmp(key, feature, feature_len) == 0) {
             pp_allowlist_clear(out);
