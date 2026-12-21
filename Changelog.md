@@ -3,6 +3,11 @@ Changelog:
 
 1.0.60-dev:
 ======
+* Packaging: a man page, `nordstjernen(1)`, with alias pages for the
+  renderer, the audio helper and `open-browser-nordstjernen`. The
+  animated logo of about: pages is installed as
+  `share/nordstjernen/nordstjernen.gif`; it was in the icon theme's
+  scalable directory, where a bitmap does not belong.
 * Fedora: Wuffs and WAMR are built from cleaned source archives made by
   `data/packaging/clean-sources.sh`, without unlicensed test data,
   prebuilt WebAssembly modules and the Dhrystone benchmark. The package

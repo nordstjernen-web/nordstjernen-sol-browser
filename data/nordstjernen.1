@@ -1,0 +1,116 @@
+.TH NORDSTJERNEN 1 "December 2026" "nordstjernen" "User Commands"
+.SH NAME
+nordstjernen \- small GTK 4 web browser with its own engine
+.SH SYNOPSIS
+.B nordstjernen
+.RI [ options ]
+.RI [ URL ]
+.br
+.B nordstjernen \-\-headless
+.RI [ options ]
+.I URL
+.SH DESCRIPTION
+.B nordstjernen
+is a web browser written in C, with a GTK 4 user interface and a libcurl
+network stack. Its HTML, CSS and JavaScript engine is written from scratch.
+Each tab's engine runs in its own sandboxed renderer process.
+.PP
+Started with a
+.IR URL ,
+it opens that page; started without one, it opens the start page. With
+.B \-\-headless
+it loads the page without a window, writes the result to standard output or
+a file, and exits.
+.SH OPTIONS
+.TP
+.B \-\-private
+Open a private window.
+.TP
+.B \-\-kiosk
+Open a window with no browser controls.
+.TP
+.BI \-\-window\-size= W x H
+Set the initial window size in pixels.
+.TP
+.B \-\-single\-process
+Use one tab and one renderer process.
+.TP
+.BI \-\-proxy= URL
+Send traffic through this proxy.
+.TP
+.B \-\-enable\-webgpu
+Allow WebGPU even when Settings turns it off.
+.TP
+.B \-\-remote\-control
+Let the MCP server drive this window.
+.TP
+.B \-\-mcp
+Run the MCP server over standard input and output.
+.TP
+.BR \-\-webdriver [ =\fIPORT\fR ]
+Serve W3C WebDriver on 127.0.0.1, on port 4444 unless
+.I PORT
+is given.
+.TP
+.B \-\-print\-config
+Print the effective configuration and exit.
+.TP
+.B \-\-version
+Print the version and exit.
+.TP
+.B \-\-help
+Print a summary of the options and exit.
+.SS Headless options
+.TP
+.B \-\-headless
+Load
+.I URL
+without a window.
+.TP
+.BI \-\-dump= KIND
+Choose what a headless run writes:
+.BR text
+(the default),
+.BR dom ,
+.BR layout ,
+.BI png: FILE
+for a screenshot,
+.BI pdf: FILE
+for one page as tall as the document, or
+.BI print: FILE
+for a paged PDF, A4 unless the page's
+.B @page
+rule says otherwise.
+.TP
+.BI \-\-export=pdf: FILE
+Save the page as a paged PDF with links.
+.TP
+.BI \-\-eval= SCRIPT
+Run
+.I SCRIPT
+in the page and print its result.
+.TP
+.BI \-\-viewport= W \fR[\fBx\fIH\fR]
+Set the viewport size. The default is 1000 pixels wide.
+.SH HELPER PROGRAMS
+The browser starts these itself; they are not meant to be run by hand.
+.TP
+.B nordstjernen\-renderer
+The sandboxed process that parses, lays out and paints one tab.
+.TP
+.B nordstjernen\-audio
+The process that decodes audio and plays it through the sound device.
+.PP
+.B open\-browser\-nordstjernen
+is another name for
+.BR nordstjernen .
+.SH FILES
+.TP
+.I $XDG_CONFIG_HOME/nordstjernen/nordstjernen.conf
+The configuration file.
+.B \-\-print\-config
+shows the values in effect.
+.SH SEE ALSO
+The documentation in the source tree and
+.UR https://nordstjernen.org
+.UE .
