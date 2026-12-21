@@ -3,6 +3,13 @@ Changelog:
 
 1.0.60-dev:
 ======
+* Security: a `Content-Security-Policy: sandbox` response header is now
+  enforced. A bare `sandbox` directive, the strictest form, was read as
+  no sandbox at all, and on a top-level page the directive only made
+  the origin opaque: scripts and inline event handlers still ran, with
+  the site's cookies when the directive had no tokens. Scripts, event
+  handlers, forms and popups of a page, and of the frames inside it, now
+  follow the header's flags.
 * Build: `-Dminimp3=false` leaves the CC0-licensed minimp3 decoder out
   of the audio helper, which then decodes MP3 with FFmpeg. The Fedora
   package uses it, because Fedora does not accept CC0 for code.
