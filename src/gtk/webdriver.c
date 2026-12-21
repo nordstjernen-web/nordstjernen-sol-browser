@@ -820,6 +820,33 @@ wd_history_push(wd_window *w, const char *url)
     w->hist_index = (int)w->history->len - 1;
 }
 
+static const char *
+wd_history_current(const wd_window *w)
+{
+    if (!w || !w->history || w->hist_index < 0 ||
+        w->hist_index >= (int)w->history->len)
+        return NULL;
+    return g_ptr_array_index(w->history, w->hist_index);
+}
+
+static gboolean
+wd_renderer_nav_allowed(const char *from_url, const char *to_url)
+{
+    if (!to_url || !*to_url) return FALSE;
+    if (g_ascii_strncasecmp(to_url, "http://", 7) == 0 ||
+        g_ascii_strncasecmp(to_url, "https://", 8) == 0 ||
+        g_ascii_strncasecmp(to_url, "data:", 5) == 0 ||
+        g_ascii_strncasecmp(to_url, "blob:", 5) == 0 ||
+        g_ascii_strcasecmp(to_url, "about:blank") == 0)
+        return TRUE;
+    if (g_ascii_strncasecmp(to_url, "file:", 5) == 0)
+        return from_url && g_ascii_strncasecmp(from_url, "file:", 5) == 0;
+    if (g_ascii_strncasecmp(to_url, "about:", 6) == 0)
+        return from_url && g_ascii_strncasecmp(from_url, "about:", 6) == 0 &&
+               g_ascii_strcasecmp(from_url, "about:blank") != 0;
+    return FALSE;
+}
+
 static ns_rproc_http *
 wd_spawn_renderer(wd_session *s)
 {
@@ -870,12 +897,15 @@ wd_window_open(wd_session *s, wd_window *w, const char *url,
         if (wd_proc_open(s, w, href, history_load, user_activated, &pg) != 0)
             ok = FALSE;
         wd_window_new_document(w);
+        const char *loaded = pg.url ? pg.url : href;
         if (push || hops > 0)
-            wd_history_push(w, pg.url ? pg.url : href);
+            wd_history_push(w, loaded);
         if (g_wd_log)
-            g_printerr("[webdriver] loaded %s\n", pg.url ? pg.url : href);
+            g_printerr("[webdriver] loaded %s\n", loaded);
+        char *next = (pg.nav && wd_renderer_nav_allowed(loaded, pg.nav))
+            ? g_strdup(pg.nav) : NULL;
         g_free(href);
-        href = pg.nav ? g_strdup(pg.nav) : NULL;
+        href = next;
         ns_rproc_http_page_clear(&pg);
         history_load = FALSE;
         user_activated = FALSE;
@@ -923,7 +953,8 @@ wd_window_render_wheel(wd_session *s, wd_window *w,
     w->page_w = fr.page_w;
     w->page_h = fr.page_h;
     wd_answer_capabilities(w, fr.capability);
-    char *nav = fr.nav ? g_strdup(fr.nav) : NULL;
+    char *nav = (fr.nav && wd_renderer_nav_allowed(wd_history_current(w), fr.nav))
+        ? g_strdup(fr.nav) : NULL;
     if (out && !nav) {
         *out = fr;
         return FALSE;
@@ -951,7 +982,9 @@ wd_window_tick(wd_session *s, wd_window *w)
         return;
     }
     wd_answer_capabilities(w, t.capability);
-    char *nav = t.nav && *t.nav ? g_strdup(t.nav) : NULL;
+    char *nav = (t.nav && *t.nav &&
+                 wd_renderer_nav_allowed(wd_history_current(w), t.nav))
+        ? g_strdup(t.nav) : NULL;
     gboolean changed = t.changed || t.animating;
     ns_rproc_http_tick_clear(&t);
     if (nav) {
@@ -1122,7 +1155,7 @@ wd_settle_after_input(wd_session *s, wd_window *w, char *href,
                       gint64 start_ms, wd_call *c)
 {
     w->navigated = FALSE;
-    if (href && *href)
+    if (href && *href && wd_renderer_nav_allowed(wd_history_current(w), href))
         wd_window_open(s, w, href, FALSE, TRUE, TRUE);
     free(href);
     wd_window_render(s, w, NULL);
@@ -1836,7 +1869,8 @@ wd_cmd_refresh(wd_session *s, wd_call *c)
             ns_rproc_http_page_clear(&pg);
             wd_window_open(s, w, url, FALSE, TRUE, FALSE);
         } else {
-            char *nav = pg.nav ? g_strdup(pg.nav) : NULL;
+            char *nav = (pg.nav && wd_renderer_nav_allowed(url, pg.nav))
+                ? g_strdup(pg.nav) : NULL;
             ns_rproc_http_page_clear(&pg);
             wd_window_new_document(w);
             if (nav) wd_window_open(s, w, nav, FALSE, FALSE, TRUE);
@@ -2142,8 +2176,10 @@ wd_pointer_release(wd_session *s, wd_window *w, int px, int py, int button,
     char *href = ns_rproc_http_release_button(w->proc, px, py, button, clicks,
                                               &changed, &newtab);
     if (href && *href && newtab) {
-        wd_window *nw = wd_window_new(s);
-        if (nw) wd_window_open(s, nw, href, FALSE, TRUE, TRUE);
+        if (wd_renderer_nav_allowed(wd_history_current(w), href)) {
+            wd_window *nw = wd_window_new(s);
+            if (nw) wd_window_open(s, nw, href, FALSE, TRUE, TRUE);
+        }
         free(href);
         return NULL;
     }
@@ -2672,7 +2708,7 @@ wd_pointer_move_to(wd_session *s, wd_window *w, wd_source *src, double x,
 static void
 wd_follow(wd_session *s, wd_window *w, char *nav, wd_call *c)
 {
-    if (nav && *nav) {
+    if (nav && *nav && wd_renderer_nav_allowed(wd_history_current(w), nav)) {
         wd_window_open(s, w, nav, FALSE, TRUE, TRUE);
         wd_wait_for_load(s, w, wd_now_ms(), c);
     }
