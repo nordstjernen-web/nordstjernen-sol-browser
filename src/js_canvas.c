@@ -2719,18 +2719,26 @@ ns_ctx_drawimage_source(JSContext *ctx, JSValueConst src, int *out_w, int *out_h
                 const ns_video *v = (const ns_video *)b->media->video;
                 tex = v->poster_texture;
                 source_url = v->poster_url;
+                cors_allow_origin = v->poster_cors_allow_origin;
+                cors_allow_credentials = v->poster_cors_allow_credentials;
+                if (!v->poster_anonymous_fetch) credentials_sent = TRUE;
             }
         }
     }
     if (ns_node_is_tag(n, NS_TAG_VIDEO) && js->media_frame_cb) {
         const char *frame_url = NULL;
         const char *frame_cors = NULL;
+        gboolean frame_cors_creds = FALSE;
+        gboolean frame_anon = FALSE;
         ns_texture *frame = js->media_frame_cb(n, &frame_url, &frame_cors,
+                                               &frame_cors_creds, &frame_anon,
                                                js->media_frame_user_data);
         if (frame) {
             tex = frame;
             source_url = frame_url;
             cors_allow_origin = frame_cors;
+            cors_allow_credentials = frame_cors_creds;
+            credentials_sent = !frame_anon;
         }
     }
     ns_image *im_cache = NULL;
