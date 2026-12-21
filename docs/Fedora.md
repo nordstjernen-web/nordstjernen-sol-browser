@@ -87,19 +87,32 @@ accept them:
 
 `%prep` also deletes the prebuilt Gradle wrapper of the Android build.
 
+The licence texts are installed with `%license`: the browser's own
+`License.md` and `COPYING`, and each bundled component's licence file
+under a name that carries the component, such as `LICENSE.quickjs`.
+
 ## Sources and the offline build
 
 COPR builders have no network access, so everything the build needs
 travels in the source RPM:
 
 - `Source0` — the GitHub archive of the release tag.
-- `Source1` and `Source2` — the two pinned tarballs meson would otherwise
-  download through its wraps (Wuffs, WAMR). `%prep` copies them
-  into `subprojects/packagecache/`, where meson finds them and checks
-  them against the hashes in `subprojects/*.wrap`.
+- `Source1` and `Source2` — Wuffs and WAMR, as cleaned archives made by
+  `data/packaging/clean-sources.sh`. The script fetches the releases
+  named in `subprojects/wuffs.wrap` and `subprojects/wamr.wrap`, checks
+  them against the wraps' SHA-256, and repacks them without what a Fedora
+  source package cannot carry: Wuffs' `test/` (17 MB of sample files with
+  no licence statement) and, for WAMR, everything but the interpreter,
+  the platform layers the patch touches and the licence files. The rest
+  of WAMR holds about 280 prebuilt `.wasm` modules, the unlicensed
+  Dhrystone benchmark and CC0-1.0 and BSD code, none of which the
+  browser compiles. Two runs give the same bytes. `%prep` then does what
+  meson's wraps would: it unpacks each into `subprojects/`, copies the
+  build file from `subprojects/packagefiles/` and applies the wrap's
+  patch.
 
-When a wrap file moves to a new release, change the matching `Source`
-line. web-text-lib, QuickJS, pl_mpeg and the Rust HTML and URL parsers
+When a wrap file moves to a new release, change the `wuffs_dir` or
+`wamr_dir` macro and the `bundled()` version, and run the script again. web-text-lib, QuickJS, pl_mpeg and the Rust HTML and URL parsers
 are in the tarball and need nothing fetched. SIMDe comes from Fedora's
 `simde-devel`.
 
@@ -133,12 +146,13 @@ On a Fedora machine, or in a `fedora:45` container, with `copr-cli`,
 `rpmdevtools` and `rpm-build` installed:
 
 1. In `data/packaging/nordstjernen.spec`, set `Version` to the release
-   tag and add a `%changelog` entry. Update `Source1` and `Source2` if a
+   tag and add a `%changelog` entry. Update `wuffs_dir` and `wamr_dir` if a
    wrap moved, and drop a `Patch` line once the release contains it.
 2. Download the sources and build the source RPM:
 
    ```sh
    rpmdev-setuptree
+   sh data/packaging/clean-sources.sh ~/rpmbuild/SOURCES
    spectool -g -R data/packaging/nordstjernen.spec
    rpmbuild -bs data/packaging/nordstjernen.spec
    ```

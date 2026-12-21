@@ -8,6 +8,11 @@ Changelog:
   animated logo of about: pages is installed as
   `share/nordstjernen/nordstjernen.gif`; it was in the icon theme's
   scalable directory, where a bitmap does not belong.
+* Fedora: Wuffs and WAMR are built from cleaned source archives made by
+  `data/packaging/clean-sources.sh`, without unlicensed test data,
+  prebuilt WebAssembly modules and the Dhrystone benchmark. The package
+  installs the licence text of every bundled component, and builds
+  without WebAssembly on architectures WAMR has no call stub for.
 * WebAssembly: the x86-64 Linux binary is marked for Intel CET. WAMR's
   hand-written call stubs carried no property note, which switched the
   marking off for the whole program although every C file is built with
