@@ -2234,6 +2234,10 @@ on_video_fetched(GObject *src, GAsyncResult *result, gpointer user_data)
     if (resp && !resp->error) {
         g_free(video->cors_allow_origin);
         video->cors_allow_origin = g_strdup(resp->cors_allow_origin);
+        g_autofree char *acac = ns_net_raw_header_values(
+            resp->raw_headers, "Access-Control-Allow-Credentials");
+        video->cors_allow_credentials =
+            acac && strcmp(g_strstrip(acac), "true") == 0;
     }
     g_clear_error(&err);
     ns_response_free(resp);

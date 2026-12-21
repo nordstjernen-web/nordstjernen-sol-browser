@@ -2716,6 +2716,8 @@ ns_ctx_drawimage_source(JSContext *ctx, JSValueConst src, int *out_w, int *out_h
                 const ns_video *v = (const ns_video *)b->media->video;
                 tex = v->poster_texture;
                 source_url = v->poster_url;
+                cors_allow_credentials = v->cors_allow_credentials;
+                credentials_sent = TRUE;
             }
         }
     }
@@ -2728,6 +2730,7 @@ ns_ctx_drawimage_source(JSContext *ctx, JSValueConst src, int *out_w, int *out_h
             tex = frame;
             source_url = frame_url;
             cors_allow_origin = frame_cors;
+            credentials_sent = TRUE;
         }
     }
     ns_image *im_cache = NULL;

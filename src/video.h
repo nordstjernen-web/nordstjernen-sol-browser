@@ -82,6 +82,7 @@ typedef struct ns_video {
     gboolean     track_requested;
     gboolean     sampled;
     char        *cors_allow_origin;
+    gboolean     cors_allow_credentials;
     char        *cross_origin_landing;
     guint        layer_gen;
     int          layer_slot;
