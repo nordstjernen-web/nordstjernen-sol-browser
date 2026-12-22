@@ -587,6 +587,7 @@ ns_video_free(gpointer p)
     ns_texture_unref(v->poster_texture);
     g_free(v->poster_url);
     g_free(v->cors_allow_origin);
+    g_free(v->poster_cors_allow_origin);
     g_free(v->cross_origin_landing);
     ns_texture_unref(v->frame_texture);
     ns_video_player_free(v->player);
@@ -1020,7 +1021,9 @@ ns_video_cache_find_by_node(ns_video_cache *cache, const void *dom_node)
 
 ns_texture *
 ns_video_cache_frame_for_node(ns_video_cache *cache, const void *dom_node,
-                              const char **out_url, const char **out_cors)
+                              const char **out_url, const char **out_cors,
+                              gboolean *out_cors_creds,
+                              gboolean *out_anonymous_fetch)
 {
     ns_video *v = ns_video_cache_find_by_node(cache, dom_node);
     if (!v) return NULL;
@@ -1036,9 +1039,14 @@ ns_video_cache_frame_for_node(ns_video_cache *cache, const void *dom_node,
             *out_url = v->cross_origin_landing ? v->cross_origin_landing
                                                : v->url;
         if (out_cors) *out_cors = v->cors_allow_origin;
+        if (out_cors_creds) *out_cors_creds = v->cors_allow_credentials;
+        if (out_anonymous_fetch) *out_anonymous_fetch = v->anonymous_fetch;
         return v->frame_texture;
     }
     if (out_url) *out_url = v->poster_url;
+    if (out_cors) *out_cors = v->poster_cors_allow_origin;
+    if (out_cors_creds) *out_cors_creds = v->poster_cors_allow_credentials;
+    if (out_anonymous_fetch) *out_anonymous_fetch = v->poster_anonymous_fetch;
     return v->poster_texture;
 }
 
@@ -2234,6 +2242,10 @@ on_video_fetched(GObject *src, GAsyncResult *result, gpointer user_data)
     if (resp && !resp->error) {
         g_free(video->cors_allow_origin);
         video->cors_allow_origin = g_strdup(resp->cors_allow_origin);
+        g_autofree char *acac = ns_net_raw_header_values(
+            resp->raw_headers, "Access-Control-Allow-Credentials");
+        video->cors_allow_credentials =
+            acac && strcmp(g_strstrip(acac), "true") == 0;
     }
     g_clear_error(&err);
     ns_response_free(resp);
@@ -2263,6 +2275,12 @@ on_poster_fetched(GObject *src, GAsyncResult *result, gpointer user_data)
             pending->video->poster_texture = tex;
             g_free(pending->video->poster_url);
             pending->video->poster_url = g_strdup(resp->final_url);
+            g_free(pending->video->poster_cors_allow_origin);
+            pending->video->poster_cors_allow_origin = g_strdup(resp->cors_allow_origin);
+            g_autofree char *acac = ns_net_raw_header_values(
+                resp->raw_headers, "Access-Control-Allow-Credentials");
+            pending->video->poster_cors_allow_credentials =
+                acac && strcmp(g_strstrip(acac), "true") == 0;
             if (pending->video->natural_width  <= 0) pending->video->natural_width  = w;
             if (pending->video->natural_height <= 0) pending->video->natural_height = h;
         }
@@ -2425,12 +2443,21 @@ ns_video_cache_start(ns_video_cache *cache, const ns_node *dom, ns_box *box,
         return;
     }
 
+    const char *crossorigin = dom ? ns_element_get_attr(dom, "crossorigin") : NULL;
+    gboolean anonymous = ns_net_crossorigin_is_anonymous(crossorigin);
+    v->anonymous_fetch = anonymous;
+
     ns_pending *pv = g_new0(ns_pending, 1);
     pv->video = v;
     pv->cache = cache;
     g_ptr_array_add(cache->pending, pv);
-    ns_net_fetch_media_async(abs_url, cache->base_url, NULL,
-                             on_video_fetched, pv);
+    const char *media_headers[3] = { "X-ND-Resource-Type: media", NULL, NULL };
+    if (anonymous)
+        media_headers[1] = ns_url_same_origin(abs_url, cache->base_url)
+            ? "X-ND-Credentials: same-origin"
+            : "X-ND-Credentials: omit";
+    ns_net_request_async(abs_url, cache->base_url, "GET", NULL, 0, NULL,
+                         media_headers, NULL, on_video_fetched, pv);
 
     const char *asrc = ns_element_get_attr(dom, "data-audio-src");
     if (asrc && *asrc &&
@@ -2448,12 +2475,15 @@ ns_video_cache_start(ns_video_cache *cache, const ns_node *dom, ns_box *box,
     }
 
     if (poster_abs && *poster_abs) {
+        v->poster_anonymous_fetch = anonymous;
         ns_pending *pp = g_new0(ns_pending, 1);
         pp->video = v;
         pp->cache = cache;
         g_ptr_array_add(cache->pending, pp);
+        g_auto(GStrv) pheaders = ns_net_image_request_headers(
+            poster_abs, cache->base_url, NULL, anonymous);
         ns_net_request_async(poster_abs, cache->base_url, "GET", NULL, 0, NULL,
-                             ns_net_accept_headers_for(NS_FETCH_DEST_IMAGE),
+                             (const char *const *)pheaders,
                              NULL, on_poster_fetched, pp);
     }
 }

@@ -82,6 +82,11 @@ typedef struct ns_video {
     gboolean     track_requested;
     gboolean     sampled;
     char        *cors_allow_origin;
+    gboolean     cors_allow_credentials;
+    gboolean     anonymous_fetch;
+    char        *poster_cors_allow_origin;
+    gboolean     poster_cors_allow_credentials;
+    gboolean     poster_anonymous_fetch;
     char        *cross_origin_landing;
     guint        layer_gen;
     int          layer_slot;
@@ -114,7 +119,9 @@ void            ns_video_forget_node(const void *dom_node);
 ns_texture     *ns_video_cache_frame_for_node(ns_video_cache *cache,
                                               const void *dom_node,
                                               const char **out_url,
-                                              const char **out_cors);
+                                              const char **out_cors,
+                                              gboolean *out_cors_creds,
+                                              gboolean *out_anonymous_fetch);
 void            ns_video_cache_set_base(ns_video_cache *cache,
                                         const char *base_url);
 void            ns_video_cache_set_js_cb(ns_video_cache *cache,
