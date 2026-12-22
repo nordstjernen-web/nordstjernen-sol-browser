@@ -433,18 +433,15 @@ history_append_tile(GString *s, const char *url, const char *tooltip,
         e_url, e_tip, tint, e_init, e_label);
     if (forget_site) {
         char *q = g_uri_escape_string(forget_site, NULL, FALSE);
-        char *e_title = g_markup_escape_text(ns_i18n("Remove from top sites"),
-                                             -1);
         char *forget_label =
             ns_about_format(ns_i18n("Remove %s from top sites"), forget_site);
         char *e_forget_label = g_markup_escape_text(forget_label, -1);
         g_string_append_printf(s,
             "<a class=\"forget\" href=\"about:start?forget=%s\" "
             "title=\"%s\" aria-label=\"%s\">\xc3\x97</a>",
-            q, e_title, e_forget_label);
+            q, e_forget_label, e_forget_label);
         g_free(e_forget_label);
         g_free(forget_label);
-        g_free(e_title);
         g_free(q);
     }
     g_string_append(s, "</li>");

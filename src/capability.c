@@ -42,7 +42,7 @@ static const ns_capability_info capabilities[NS_CAP_COUNT] = {
     },
     [NS_CAP_FULLSCREEN] = {
         .name = "fullscreen",
-        .label = "Fullscreen",
+        .label = "Full Screen",
         .prompt = "This site wants to go fullscreen",
         .default_state = NS_CAP_ALLOW,
         .reload_on_change = FALSE,

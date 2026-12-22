@@ -685,8 +685,8 @@ static void
 set_loading_ui(ProcWindow *pw, gboolean loading)
 {
     pw->loading = loading;
-    const char *tip = loading ? ns_i18n("Stop loading this page")
-                              : ns_i18n("Reload this page");
+    const char *tip = loading ? ns_i18n("Stop")
+                              : ns_i18n("Reload");
     ns_icon_button_set(GTK_BUTTON(pw->reload),
                        loading ? "nordstjernen-stop-symbolic"
                                : "nordstjernen-reload-symbolic");
@@ -875,7 +875,7 @@ update_security_indicator(ProcWindow *pw, NsProcView *v)
                             !g_str_equal(url, "about:blank");
         gboolean start = url && g_str_equal(url, "about:start");
         if (internal && !start) {
-            set_security_chip(pw, "nordstjernen-badge", ns_i18n("Nordstjernen"),
+            set_security_chip(pw, "nordstjernen-badge", "Nordstjernen",
                               FALSE, ns_i18n("A page built into Nordstjernen"));
             gtk_entry_set_icon_from_paintable(entry, GTK_ENTRY_ICON_PRIMARY,
                                               NULL);
@@ -897,7 +897,7 @@ update_security_indicator(ProcWindow *pw, NsProcView *v)
         ns_icon_entry_set(entry, GTK_ENTRY_ICON_PRIMARY, page_icon);
         gtk_entry_set_icon_activatable(entry, GTK_ENTRY_ICON_PRIMARY, FALSE);
         gtk_entry_set_icon_tooltip_text(entry, GTK_ENTRY_ICON_PRIMARY,
-                                        ns_i18n("Page location"));
+                                        ns_i18n("Search or enter an address"));
         return;
     }
     if (chip) {
@@ -912,13 +912,13 @@ update_security_indicator(ProcWindow *pw, NsProcView *v)
     gtk_entry_set_icon_activatable(entry, GTK_ENTRY_ICON_PRIMARY, TRUE);
 
     GString *tip = g_string_new(label);
-    g_string_append_printf(tip, "\n%s", ns_i18n("Click for site permissions"));
+    g_string_append_printf(tip, "\n%s", ns_i18n("Site permissions"));
     char *host = ns_proc_url_host(url);
     if (host && *host)
         g_string_append_printf(tip, "\n%s", host);
     const char *ip = ns_proc_view_remote_ip(v);
     if (ip && *ip)
-        g_string_append_printf(tip, "\n%s %s", ns_i18n("Server:"), ip);
+        g_string_append_printf(tip, "\nServer: %s", ip);
     gtk_entry_set_icon_tooltip_text(entry, GTK_ENTRY_ICON_PRIMARY, tip->str);
     g_string_free(tip, TRUE);
     g_free(host);
@@ -1095,8 +1095,8 @@ update_bookmark_indicator(ProcWindow *pw)
                              : "nordstjernen-star-symbolic";
     ns_icon_entry_set(entry, GTK_ENTRY_ICON_SECONDARY, star);
     gtk_entry_set_icon_tooltip_text(entry, GTK_ENTRY_ICON_SECONDARY,
-                                    saved ? ns_i18n("Remove this bookmark")
-                                          : ns_i18n("Bookmark this page"));
+                                    saved ? ns_i18n("Remove bookmark")
+                                          : ns_i18n("Bookmark This Page"));
 }
 
 static void
@@ -1393,7 +1393,7 @@ on_download_polled(const char *text, gpointer ud)
     NsDownload *d = ud;
     RjValue *info = text ? rj_parse(text, strlen(text)) : NULL;
     if (!info) {
-        download_finish(d, ns_i18n("The tab was closed"));
+        download_finish(d, ns_i18n("Cancelled"));
         return;
     }
     double state = 2, bytes = 0, total = 0;
@@ -3318,7 +3318,7 @@ task_mgr_refresh(NsTaskMgr *tm)
         const char *url = ns_proc_view_url(v);
         const char *tab = (title && *title) ? title
                         : (url && *url)     ? url : ns_i18n("New Tab");
-        char *name = g_strdup_printf("%s  —  %s", ns_i18n("HTML renderer"), tab);
+        char *name = g_strdup_printf("HTML renderer  —  %s", tab);
 
         task_mgr_add_row(tm, "text-x-generic-symbolic", name, pid, state,
                          rss, v);
@@ -3329,7 +3329,7 @@ task_mgr_refresh(NsTaskMgr *tm)
             char astate[32] = "";
             long arss = -1;
             ns_rproc_http_proc_info(apid, astate, sizeof astate, &arss);
-            char *aname = g_strdup_printf("   ⤷ %s", ns_i18n("Audio playback"));
+            char *aname = g_strdup("   ⤷ Audio playback");
             task_mgr_add_row(tm, "audio-volume-high-symbolic", aname, apid,
                              astate, arss, v);
             g_free(aname);
@@ -3341,8 +3341,8 @@ task_mgr_refresh(NsTaskMgr *tm)
             char pstate[32] = "";
             long prss = -1;
             ns_rproc_http_proc_info(ppid, pstate, sizeof pstate, &prss);
-            char *pname = g_strdup_printf("   ⤷ %s  —  %s",
-                                          ns_i18n("Previous site"), psite);
+            char *pname = g_strdup_printf("   ⤷ Previous site  —  %s",
+                                          psite);
             task_mgr_add_row(tm, "text-x-generic-symbolic", pname, ppid,
                              pstate, prss, v);
             g_free(pname);
@@ -3424,7 +3424,7 @@ task_mgr_show_dump(NsTaskMgr *tm, const char *text)
 {
     if (!tm->dump_win) {
         GtkWidget *win = gtk_window_new();
-        gtk_window_set_title(GTK_WINDOW(win), ns_i18n("Thread dump"));
+        gtk_window_set_title(GTK_WINDOW(win), "Thread dump");
         gtk_window_set_transient_for(GTK_WINDOW(win),
                                      GTK_WINDOW(tm->pw->window));
         gtk_window_set_default_size(GTK_WINDOW(win), ns_ui_px(680), ns_ui_px(480));
@@ -3478,7 +3478,7 @@ task_mgr_thread_dump(GtkButton *button, gpointer data)
     }
     fflush(stderr);
     if (!dumped)
-        g_string_append(out, ns_i18n("No processes to dump."));
+        g_string_append(out, "No processes to dump.");
     task_mgr_show_dump(tm, out->str);
     g_string_free(out, TRUE);
 }
@@ -3534,13 +3534,13 @@ act_task_manager(GSimpleAction *action, GVariant *parameter, gpointer user_data)
     gtk_widget_set_margin_end(hdr, 10);
     gtk_widget_set_margin_top(hdr, 8);
     gtk_widget_set_margin_bottom(hdr, 4);
-    gtk_box_append(GTK_BOX(hdr), task_mgr_header_label(ns_i18n("Task"), 0, 0, TRUE));
-    gtk_box_append(GTK_BOX(hdr), task_mgr_header_label(ns_i18n("Process ID"), 8, 1, FALSE));
-    gtk_box_append(GTK_BOX(hdr), task_mgr_header_label(ns_i18n("Threads"), 8, 1, FALSE));
-    gtk_box_append(GTK_BOX(hdr), task_mgr_header_label(ns_i18n("State"), 11, 0, FALSE));
-    gtk_box_append(GTK_BOX(hdr), task_mgr_header_label(ns_i18n("Memory"), 10, 1, FALSE));
-    gtk_box_append(GTK_BOX(hdr), task_mgr_header_label(ns_i18n("CPU %"), 7, 1, FALSE));
-    gtk_box_append(GTK_BOX(hdr), task_mgr_header_label(ns_i18n("CPU time"), 9, 1, FALSE));
+    gtk_box_append(GTK_BOX(hdr), task_mgr_header_label("Task", 0, 0, TRUE));
+    gtk_box_append(GTK_BOX(hdr), task_mgr_header_label("Process ID", 8, 1, FALSE));
+    gtk_box_append(GTK_BOX(hdr), task_mgr_header_label("Threads", 8, 1, FALSE));
+    gtk_box_append(GTK_BOX(hdr), task_mgr_header_label("State", 11, 0, FALSE));
+    gtk_box_append(GTK_BOX(hdr), task_mgr_header_label("Memory", 10, 1, FALSE));
+    gtk_box_append(GTK_BOX(hdr), task_mgr_header_label("CPU %", 7, 1, FALSE));
+    gtk_box_append(GTK_BOX(hdr), task_mgr_header_label("CPU time", 9, 1, FALSE));
 
     GtkWidget *scroll = gtk_scrolled_window_new();
     gtk_widget_set_vexpand(scroll, TRUE);
@@ -3555,13 +3555,13 @@ act_task_manager(GSimpleAction *action, GVariant *parameter, gpointer user_data)
     gtk_widget_set_margin_bottom(bar, 8);
     GtkWidget *spacer = gtk_label_new("");
     gtk_widget_set_hexpand(spacer, TRUE);
-    GtkWidget *dump_btn = gtk_button_new_with_label(ns_i18n("Thread dump"));
+    GtkWidget *dump_btn = gtk_button_new_with_label("Thread dump");
     g_signal_connect(dump_btn, "clicked",
                      G_CALLBACK(task_mgr_thread_dump), tm);
-    GtkWidget *refresh_btn = gtk_button_new_with_label(ns_i18n("Refresh"));
+    GtkWidget *refresh_btn = gtk_button_new_with_label("Refresh");
     g_signal_connect(refresh_btn, "clicked",
                      G_CALLBACK(task_mgr_refresh_clicked), tm);
-    GtkWidget *end_btn = gtk_button_new_with_label(ns_i18n("End task"));
+    GtkWidget *end_btn = gtk_button_new_with_label("End task");
     gtk_widget_add_css_class(end_btn, "destructive-action");
     g_signal_connect(end_btn, "clicked", G_CALLBACK(task_mgr_end_task), tm);
     gtk_box_append(GTK_BOX(bar), spacer);
@@ -3775,8 +3775,8 @@ proc_window_new(GtkApplication *app)
     pw->newtab_btn = ns_icon_button_new("nordstjernen-new-tab-symbolic");
     gtk_button_set_has_frame(GTK_BUTTON(pw->newtab_btn), FALSE);
     gtk_widget_add_css_class(pw->newtab_btn, "ns-newtab");
-    gtk_widget_set_tooltip_text(pw->newtab_btn, ns_i18n("New tab"));
-    set_accessible_label(pw->newtab_btn, ns_i18n("New tab"));
+    gtk_widget_set_tooltip_text(pw->newtab_btn, ns_i18n("New Tab"));
+    set_accessible_label(pw->newtab_btn, ns_i18n("New Tab"));
     g_signal_connect(pw->newtab_btn, "clicked",
                      G_CALLBACK(on_newtab_clicked), pw);
     gtk_widget_set_valign(pw->newtab_btn, GTK_ALIGN_CENTER);
@@ -3793,22 +3793,22 @@ proc_window_new(GtkApplication *app)
     gtk_widget_add_css_class(pw->toolbar, "ns-toolbar");
 
     pw->back = toolbar_button("nordstjernen-back-symbolic",
-                              ns_i18n("Go back one page"),
+                              ns_i18n("Back"),
                               G_CALLBACK(on_back_clicked), pw);
     pw->forward = toolbar_button("nordstjernen-forward-symbolic",
-                                 ns_i18n("Go forward one page"),
+                                 ns_i18n("Forward"),
                                  G_CALLBACK(on_forward_clicked), pw);
     pw->reload = toolbar_button("nordstjernen-reload-symbolic",
-                                ns_i18n("Reload this page"),
+                                ns_i18n("Reload"),
                                 G_CALLBACK(on_reload_clicked), pw);
     GtkWidget *home = toolbar_button("nordstjernen-home-symbolic",
-                                     ns_i18n("Go to the home page"),
+                                     ns_i18n("Home"),
                                      G_CALLBACK(on_home_clicked), pw);
     GtkWidget *downloads = toolbar_button("nordstjernen-downloads-symbolic",
-                                          ns_i18n("Show downloads"),
+                                          ns_i18n("Downloads"),
                                           G_CALLBACK(on_downloads_clicked), pw);
     pw->plugins_button = toolbar_button("nordstjernen-plugin-symbolic",
-                                        ns_i18n("Plug-in controls for this page"),
+                                        ns_i18n("Plug-ins"),
                                         G_CALLBACK(on_plugins_clicked), pw);
     gtk_widget_set_visible(pw->plugins_button, ns_plugins_any_enabled());
 
@@ -3820,9 +3820,9 @@ proc_window_new(GtkApplication *app)
                       "nordstjernen-globe-symbolic");
     gtk_entry_set_icon_tooltip_text(GTK_ENTRY(pw->address),
                                     GTK_ENTRY_ICON_PRIMARY,
-                                    ns_i18n("Page location"));
+                                    ns_i18n("Search or enter an address"));
     update_address_placeholder(pw);
-    set_accessible_label(pw->address, ns_i18n("Address and search bar"));
+    set_accessible_label(pw->address, ns_i18n("Search or enter an address"));
     g_signal_connect(pw->address, "activate",
                      G_CALLBACK(on_address_activate), pw);
     g_signal_connect(pw->address, "icon-press",
@@ -3869,9 +3869,10 @@ proc_window_new(GtkApplication *app)
     gtk_button_set_has_frame(GTK_BUTTON(pw->zoom_button), FALSE);
     gtk_widget_add_css_class(pw->zoom_button, "ns-zoom");
     gtk_widget_set_valign(pw->zoom_button, GTK_ALIGN_CENTER);
-    gtk_widget_set_tooltip_text(pw->zoom_button,
-                                ns_i18n("Reset zoom (Ctrl+0)"));
-    set_accessible_label(pw->zoom_button, ns_i18n("Reset zoom"));
+    g_autofree char *zoom_tooltip =
+        g_strdup_printf("%s (Ctrl+0)", ns_i18n("Reset Zoom"));
+    gtk_widget_set_tooltip_text(pw->zoom_button, zoom_tooltip);
+    set_accessible_label(pw->zoom_button, ns_i18n("Reset Zoom"));
     gtk_widget_set_visible(pw->zoom_button, FALSE);
     g_signal_connect(pw->zoom_button, "clicked",
                      G_CALLBACK(on_zoom_indicator_clicked), pw);
@@ -3931,7 +3932,7 @@ proc_window_new(GtkApplication *app)
     g_menu_append_section(appmenu, NULL, G_MENU_MODEL(sec_tools));
     g_object_unref(sec_tools);
     GMenu *appmenu_about = g_menu_new();
-    g_menu_append(appmenu_about, ns_i18n("About Nordstjernen Web Browser"), "win.about");
+    g_menu_append(appmenu_about, ns_i18n("About Nordstjernen"), "win.about");
     g_menu_append(appmenu_about, ns_i18n("Visit nordstjernen.org"), "win.website");
     g_menu_append_section(appmenu, NULL, G_MENU_MODEL(appmenu_about));
     g_object_unref(appmenu_about);
@@ -4172,8 +4173,8 @@ build_bookmarks_popover(ProcWindow *pw)
     gtk_widget_set_size_request(box, ns_ui_px(320), -1);
 
     GtkWidget *add = gtk_button_new_with_label(
-        current_page_bookmarked(pw) ? ns_i18n("Remove this bookmark")
-                                    : ns_i18n("Bookmark this page"));
+        current_page_bookmarked(pw) ? ns_i18n("Remove bookmark")
+                                    : ns_i18n("Bookmark This Page"));
     g_signal_connect(add, "clicked", G_CALLBACK(on_add_bookmark), pw);
     gtk_box_append(GTK_BOX(box), add);
     gtk_box_append(GTK_BOX(box),

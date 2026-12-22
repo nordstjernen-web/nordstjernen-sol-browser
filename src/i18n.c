@@ -82,6 +82,12 @@ catalogue_load(const char *path)
     return table;
 }
 
+static gboolean
+is_norwegian_fallback(const char *lang)
+{
+    return strcmp(lang, "nn") == 0 || strcmp(lang, "no") == 0;
+}
+
 void
 ns_i18n_init(const char *self_exe)
 {
@@ -93,6 +99,8 @@ ns_i18n_init(const char *self_exe)
         if (strchr(names[i], '.') || strchr(names[i], '@'))
             continue;
         char *path = find_catalogue(self_exe, names[i]);
+        if (!path && is_norwegian_fallback(names[i]))
+            path = find_catalogue(self_exe, "nb");
         if (!path) continue;
         GHashTable *table = catalogue_load(path);
         g_free(path);

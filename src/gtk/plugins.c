@@ -338,9 +338,9 @@ static void
 plugin_choose_file(GtkWindow *parent)
 {
     GtkFileDialog *dialog = gtk_file_dialog_new();
-    gtk_file_dialog_set_title(dialog, ns_i18n("Install plug-in from file"));
+    gtk_file_dialog_set_title(dialog, ns_i18n("Install"));
     GtkFileFilter *filter = gtk_file_filter_new();
-    gtk_file_filter_set_name(filter, ns_i18n("Plug-in packages"));
+    gtk_file_filter_set_name(filter, ns_i18n("Plug-ins"));
     gtk_file_filter_add_suffix(filter, "xpi");
     gtk_file_filter_add_suffix(filter, "crx");
     gtk_file_filter_add_suffix(filter, "zip");
