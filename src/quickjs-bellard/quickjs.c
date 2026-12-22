@@ -23828,6 +23828,12 @@ typedef struct JSFunctionDef {
     JSVarDef *vars;
     int var_size; /* allocated size for vars[] */
     int var_count;
+    int *var_hash;
+    int var_hash_size;
+    int var_hash_count;
+    BOOL var_hash_disabled;
+    int linked_var_count;
+    BOOL has_with;
     JSVarDef *args;
     int arg_size; /* allocated size for args[] */
     int arg_count; /* number of arguments */
@@ -25814,9 +25820,93 @@ static int find_arg(JSContext *ctx, JSFunctionDef *fd, JSAtom name)
     return -1;
 }
 
+#define VAR_HASH_MIN_COUNT 16
+#define VAR_HASH_MAX_WALK 64
+
+static uint32_t var_hash_bucket(JSFunctionDef *fd, JSAtom name, int scope_level)
+{
+    uint64_t key = ((uint64_t)scope_level << 32) | name;
+    return (key * 0x9e3779b97f4a7c15) >> (33 + clz32(fd->var_hash_size));
+}
+
+static BOOL update_var_hash(JSContext *ctx, JSFunctionDef *fd)
+{
+    int i, size, *hash;
+
+    if (fd->var_count < VAR_HASH_MIN_COUNT || fd->var_hash_disabled)
+        return FALSE;
+    if (fd->var_count > fd->var_hash_size) {
+        size = VAR_HASH_MIN_COUNT;
+        while (size < fd->var_count)
+            size *= 2;
+        hash = js_malloc_rt(ctx->rt, sizeof(hash[0]) * 2 * size);
+        if (!hash)
+            return FALSE;
+        memset(hash, 0xff, sizeof(hash[0]) * size);
+        js_free(ctx, fd->var_hash);
+        fd->var_hash = hash;
+        fd->var_hash_size = size;
+        fd->var_hash_count = 0;
+    }
+    for(i = fd->var_hash_count; i < fd->var_count; i++) {
+        JSVarDef *vd = &fd->vars[i];
+        uint32_t h = var_hash_bucket(fd, vd->var_name, vd->scope_level);
+        fd->var_hash[fd->var_hash_size + i] = fd->var_hash[h];
+        fd->var_hash[h] = i;
+    }
+    fd->var_hash_count = fd->var_count;
+    return TRUE;
+}
+
+static int find_hashed_var(JSFunctionDef *fd, JSAtom name, int scope_level,
+                           int limit)
+{
+    int i, count = 0;
+    for(i = fd->var_hash[var_hash_bucket(fd, name, scope_level)]; i >= 0;
+        i = fd->var_hash[fd->var_hash_size + i]) {
+        if (++count > VAR_HASH_MAX_WALK)
+            fd->var_hash_disabled = TRUE;
+        if (i < limit && fd->vars[i].var_name == name &&
+            fd->vars[i].scope_level == scope_level)
+            return i;
+    }
+    return -1;
+}
+
+static int seek_scope_var(JSContext *ctx, JSFunctionDef *fd, JSAtom name,
+                          int scope_level)
+{
+    int idx, found, level;
+
+    idx = fd->scopes[scope_level].first;
+    if (fd->has_with || idx >= fd->linked_var_count ||
+        !update_var_hash(ctx, fd))
+        return idx;
+    while (idx >= 0) {
+        level = fd->vars[idx].scope_level;
+        found = find_hashed_var(fd, name, level, fd->linked_var_count);
+        if (found >= 0)
+            return found;
+        if (level <= ARG_SCOPE_INDEX) {
+            if (level == ARG_SCOPE_INDEX && fd->has_parameter_expressions)
+                return ARG_SCOPE_END;
+            return -1;
+        }
+        idx = fd->scopes[fd->scopes[level].parent].first;
+    }
+    return idx;
+}
+
 static int find_var(JSContext *ctx, JSFunctionDef *fd, JSAtom name)
 {
     int i;
+
+    if (update_var_hash(ctx, fd)) {
+        i = find_hashed_var(fd, name, 0, fd->var_count);
+        if (i >= 0)
+            return i;
+        return find_arg(ctx, fd, name);
+    }
     for(i = fd->var_count; i-- > 0;) {
         if (fd->vars[i].var_name == name && fd->vars[i].scope_level == 0)
             return i;
@@ -26102,6 +26192,7 @@ static int define_var(JSParseState *s, JSFunctionDef *fd, JSAtom name,
 
     switch (var_def_type) {
     case JS_VAR_DEF_WITH:
+        fd->has_with = TRUE;
         idx = add_scope_var(ctx, fd, name, JS_VAR_NORMAL);
         break;
 
@@ -34515,6 +34606,7 @@ static void js_free_function_def(JSContext *ctx, JSFunctionDef *fd)
         JS_FreeAtom(ctx, fd->vars[i].var_name);
     }
     js_free(ctx, fd->vars);
+    js_free(ctx, fd->var_hash);
     for(i = 0; i < fd->arg_count; i++) {
         JS_FreeAtom(ctx, fd->args[i].var_name);
     }
@@ -35280,7 +35372,7 @@ static int resolve_scope_var(JSContext *ctx, JSFunctionDef *s,
 
     /* resolve local scoped variables */
     var_idx = -1;
-    for (idx = s->scopes[scope_level].first; idx >= 0;) {
+    for (idx = seek_scope_var(ctx, s, var_name, scope_level); idx >= 0;) {
         vd = &s->vars[idx];
         if (vd->var_name == var_name) {
             if (op == OP_scope_put_var || op == OP_scope_make_ref) {
@@ -35460,7 +35552,7 @@ static int resolve_scope_var(JSContext *ctx, JSFunctionDef *s,
     for (fd = s; fd->parent;) {
         scope_level = fd->parent_scope_level;
         fd = fd->parent;
-        for (idx = fd->scopes[scope_level].first; idx >= 0;) {
+        for (idx = seek_scope_var(ctx, fd, var_name, scope_level); idx >= 0;) {
             vd = &fd->vars[idx];
             if (vd->var_name == var_name) {
                 if (op == OP_scope_put_var || op == OP_scope_make_ref) {
@@ -38521,6 +38613,7 @@ static JSValue js_create_function(JSContext *ctx, JSFunctionDef *fd)
             vd->scope_next = fd->scopes[scope].first;
         }
     }
+    fd->linked_var_count = fd->var_count;
 
     /* if the function contains an eval call, the closure variables
        are used to compile the eval and they must be ordered by scope,
@@ -38741,6 +38834,7 @@ static JSValue js_create_function(JSContext *ctx, JSFunctionDef *fd)
         list_del(&fd->link);
     }
 
+    js_free(ctx, fd->var_hash);
     js_free(ctx, fd);
     return JS_MKPTR(JS_TAG_FUNCTION_BYTECODE, b);
  fail:

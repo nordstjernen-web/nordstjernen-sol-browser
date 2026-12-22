@@ -3,6 +3,11 @@ Changelog:
 
 1.0.60-dev:
 ======
+* JavaScript: large scripts compile faster. The compiler looked up each
+  name by scanning every variable of the functions around it, which is
+  slow in bundles that keep thousands of names in one function. Functions
+  with 16 or more variables now have an index by name. Loading Babel's
+  2.9 MB bundle takes about a fifth less time.
 * Fedora: the spec is prepared for a first submission. It has a single
   changelog entry, gives the bundled pl_mpeg a version, and says why
   glslang is linked statically.

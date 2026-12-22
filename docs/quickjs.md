@@ -45,6 +45,12 @@ Local changes, by kind:
 3. **Security fixes** the pinned upstream commit still lacks (the table
    below). They were a patch series while the engine was fetched by a
    wrap and are applied to the sources now.
+4. **Faster name resolution** in `quickjs.c`: a function with 16 or more
+   variables gets a hash table from name and scope level to variable
+   (`update_var_hash`), so compiling a large bundle no longer scans every
+   variable of the enclosing functions for each name. A walk of more than
+   64 entries, which takes names chosen to collide, switches that function
+   back to the scan. The bytecode is the same as without the table.
 
 ### Security fixes carried
 
@@ -101,7 +107,7 @@ Fork-local pieces a refresh touches, by file:
 | `quickjs-cptr.h`, `quickjs-hardening.h` | compressed fields, masking, pointer and context tables; included from `quickjs.c` |
 | `list.h` | neighbour checks in `__list_add` and `list_del` |
 | `quickjs.h` | `JS_CAGE_BOXING` layout, `JS_SetHeapCage`, `JS_Cage*`, and the browser hooks |
-| `quickjs.c` | the cage and pointer-table block near the top of the file, the trusted block path in the arena front end, the `js_cload` / `js_cstore` rewrites the script reproduces, buffer pointers read through `js_abuf_data` / `js_ta_ptr`, the carried security fixes, and the browser hooks at the end of the file |
+| `quickjs.c` | the cage and pointer-table block near the top of the file, the trusted block path in the arena front end, the `js_cload` / `js_cstore` rewrites the script reproduces, buffer pointers read through `js_abuf_data` / `js_ta_ptr`, the carried security fixes, the variable hash of the compiler (`update_var_hash`, `seek_scope_var`), and the browser hooks at the end of the file |
 | `quickjs-libc.c` | SharedArrayBuffer memory for the host tools taken from the cage |
 | `libregexp.c`, `libregexp-opcode.h` | 16-bit capture indices and the anchored-pattern speedup (see "Browser hooks" below) |
 | `intl/*.c` | the default locale comes from `JS_GetDefaultLocale` instead of a fixed `en-US` |
