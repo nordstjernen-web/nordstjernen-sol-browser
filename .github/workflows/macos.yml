@@ -19,6 +19,10 @@ on:
         description: Build and test the Mac App Store variant instead
         type: boolean
         default: false
+      app_store_upload:
+        description: Also sign it and upload the build to App Store Connect
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       ref:
@@ -436,9 +440,10 @@ jobs:
         if: always() && env.NS_SIGN_KEYCHAIN != ''
         run: security delete-keychain "$NS_SIGN_KEYCHAIN" || true
 
-  # Mac App Store variant, started by hand with app_store=true. Without the
-  # MACOS_STORE_* secrets it is signed ad-hoc: the App Sandbox still applies,
-  # so the tests below are the real thing, but there is no .pkg.
+  # Mac App Store variant, started by hand with app_store=true. The tests run
+  # on an ad-hoc signature, which the App Sandbox applies to as well. With
+  # app_store_upload the tested bundle is then signed and uploaded, using the
+  # APPSTORE_API_* secrets; nothing is submitted for review.
   app-store:
     if: ${{ inputs.app_store }}
     name: Mac App Store
@@ -508,6 +513,8 @@ jobs:
         run: bash scripts/prefetch-wrap.sh wgpu-native-macos-aarch64
 
       - name: Build, bundle and sign ad-hoc
+        env:
+          NS_BUILD_NUMBER: ${{ github.run_number }}
         run: |
           set -o pipefail
           export CC="ccache clang"
@@ -534,6 +541,25 @@ jobs:
       - name: Test inside the App Sandbox
         run: bash scripts/test-macos-app-store.sh dist/Nordstjernen.app
 
+      - name: Sign and upload to App Store Connect
+        if: ${{ inputs.app_store_upload }}
+        env:
+          APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
+          APPSTORE_API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID }}
+          APPSTORE_API_KEY_P8: ${{ secrets.APPSTORE_API_KEY_P8 }}
+          MACOS_TEAM_ID: 49X98YTK33
+        run: |
+          set -o pipefail
+          for name in APPSTORE_API_KEY_ID APPSTORE_API_ISSUER_ID APPSTORE_API_KEY_P8; do
+            [ -n "${!name}" ] || { echo "::error::The $name secret is missing."; exit 1; }
+          done
+          export APPSTORE_API_KEY_PATH="$RUNNER_TEMP/appstore.p8"
+          trap 'rm -f "$APPSTORE_API_KEY_PATH"' EXIT
+          (umask 077; printf '%s\n' "$APPSTORE_API_KEY_P8" > "$APPSTORE_API_KEY_PATH")
+          openssl pkey -in "$APPSTORE_API_KEY_PATH" -noout ||
+            { echo "::error::APPSTORE_API_KEY_P8 is not a complete .p8 key."; exit 1; }
+          bash scripts/export-macos-app-store.sh --upload dist/Nordstjernen.app dist 2>&1 | tee app-store-upload.log
+
       - name: Zip the app
         if: always() && hashFiles('dist/Nordstjernen.app/Contents/Info.plist') != ''
         run: ditto -c -k --keepParent dist/Nordstjernen.app dist/Nordstjernen-app-store-test.zip
@@ -547,6 +573,7 @@ jobs:
             dist/Nordstjernen-app-store-test.zip
             dist/*.pkg
             app-store.log
+            app-store-upload.log
             app-store-test/
           if-no-files-found: ignore
           retention-days: 14

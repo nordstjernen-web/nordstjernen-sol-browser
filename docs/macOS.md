@@ -317,8 +317,22 @@ made it. `scripts/test-macos-app-store.sh dist/Nordstjernen.app` checks such a
 build inside the sandbox; the macOS workflow does both when started by hand
 with `app_store`.
 
-For a store package, register the bundle id `org.nordstjernen.Nordstjernen`,
-create the app record in App Store Connect, and set:
+For a store package, register the bundle id `org.nordstjernen.Nordstjernen`
+and create the app record in App Store Connect. Starting the macOS workflow
+with `app_store` and `app_store_upload` then signs the tested bundle through
+Apple's cloud signing and uploads it (`scripts/export-macos-app-store.sh`). It
+becomes a build in App Store Connect and TestFlight; submitting it for review
+is a separate step there. The build number is the workflow's run number. The
+repository secrets:
+
+| Secret | Meaning |
+|--------|---------|
+| `APPSTORE_API_KEY_ID` | ID of an App Store Connect API key with the Admin role |
+| `APPSTORE_API_ISSUER_ID` | issuer ID shown above the list of keys |
+| `APPSTORE_API_KEY_P8` | text of the key's `.p8` file |
+
+With store certificates in the local keychain, `pack-macos.sh --app-store`
+makes the `.pkg` itself:
 
 | Variable | Meaning |
 |----------|---------|
@@ -327,9 +341,7 @@ create the app record in App Store Connect, and set:
 | `MACOS_STORE_PROFILE` | path of the Mac App Store `.provisionprofile` |
 | `NS_BUILD_NUMBER` | build number, higher for every upload |
 
-The script then embeds the profile and writes
-`dist/nordstjernen-<version>-macos-<arch>-app-store.pkg`, which goes to App
-Store Connect with Transporter. Updates ship only through the store.
+Updates ship only through the store.
 
 ## Platform notes
 
