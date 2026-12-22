@@ -8188,7 +8188,7 @@ text_measure_lines(NsPangoLayout *layout, ns_text_measure *m,
     if (!keyed) {
         g_free(g_text_measure_uncached_heights);
         g_text_measure_uncached_heights = heights;
-        return heights;
+        return want_line_heights ? heights : NULL;
     }
     text_measure_key *key = g_new(text_measure_key, 1);
     key->hash = probe.hash;
@@ -8201,7 +8201,7 @@ text_measure_lines(NsPangoLayout *layout, ns_text_measure *m,
     entry->bytes = sizeof *key + key->len + sizeof *entry +
                    (gsize)MAX(m->lines, 1) * sizeof *heights;
     text_measure_cache_add(key, entry);
-    return heights;
+    return want_line_heights ? heights : NULL;
 }
 
 static void
