@@ -308,7 +308,7 @@ inside the package), and uninstall from Start removes it cleanly.
 >   and is one setting away from anything else.
 >
 > The UI speaks your language: the interface translates to the
-> operating-system language automatically, with 40 languages
+> operating-system language automatically, with 43 languages
 > in the box.
 
 **Product features** (Store bullets):
@@ -317,7 +317,7 @@ inside the package), and uninstall from Start removes it cleanly.
 - Per-tab renderer process isolation
 - Zero telemetry, zero phone-home connections
 - WebGL enabled by default, switchable off in Settings
-- In-box UI translation for 40 languages
+- In-box UI translation for 43 languages
 - Small footprint, fast startup
 
 **Search terms** (max 7):

@@ -3216,7 +3216,7 @@ static void
 diag_row(GString *s, const char *row_class, const char *key,
          const char *value_class, const char *value)
 {
-    char *ek = g_markup_escape_text(ns_i18n(key), -1);
+    char *ek = g_markup_escape_text(key, -1);
     char *ev = g_markup_escape_text(value, -1);
     g_string_append_printf(s,
         "<div class=\"%s\"><span class=\"dk\">%s</span>"
@@ -3229,35 +3229,33 @@ static void
 diag_kv(GString *s, const char *key, const char *value)
 {
     diag_row(s, "drow", key, "dv",
-             (value && *value) ? value : ns_i18n("Unknown"));
+             (value && *value) ? value : "Unknown");
 }
 
 static void
 diag_kv_long(GString *s, const char *key, const char *value)
 {
     diag_row(s, "drow long", key, "dv",
-             (value && *value) ? value : ns_i18n("Unknown"));
+             (value && *value) ? value : "Unknown");
 }
 
 static void
 diag_feature(GString *s, const char *key, gboolean on)
 {
     diag_row(s, "drow", key, on ? "dv on" : "dv off",
-             ns_i18n(on ? "On" : "Not built"));
+             on ? "On" : "Not built");
 }
 
 static void
 diag_state(GString *s, const char *key, gboolean on, const char *text)
 {
-    diag_row(s, "drow", key, on ? "dv on" : "dv off", ns_i18n(text));
+    diag_row(s, "drow", key, on ? "dv on" : "dv off", text);
 }
 
 static void
 diag_heading(GString *s, const char *text)
 {
-    char *et = g_markup_escape_text(ns_i18n(text), -1);
-    g_string_append_printf(s, "<h3>%s</h3>", et);
-    g_free(et);
+    g_string_append_printf(s, "<h3>%s</h3>", text);
 }
 
 static char *
@@ -3467,13 +3465,10 @@ about_extensions_html(void)
     if (n == 0) {
         g_autofree char *root = ns_ext_default_root();
         g_autofree char *esc_root = ns_html_escape_text(root ? root : "");
-        g_autofree char *note = g_markup_escape_text(
-            ns_i18n("No extensions installed. Nordstjernen loads "
-                    "WebExtensions, unpacked or as .zip, .xpi or .crx "
-                    "packages, from %s."), -1);
-        g_autofree char *code = g_strdup_printf("<code>%s</code>", esc_root);
-        g_autofree char *line = ns_about_format(note, code);
-        g_string_append_printf(s, "<p>%s</p>", line);
+        g_string_append_printf(s,
+            "<p>No extensions installed. Nordstjernen loads "
+            "WebExtensions, unpacked or as .zip, .xpi or .crx "
+            "packages, from <code>%s</code>.</p>", esc_root);
     }
     for (guint i = 0; i < n; i++) {
         ns_ext_info info;
@@ -5188,20 +5183,20 @@ static const char k_about_nordstjernen_template[] =
     "</summary><section class=\"card\">__ND_DIAG__</section></details>"
     "<h2 class=\"group-label\">" NS_TR("License") "</h2>"
     "<section class=\"card\">"
-    "<p>" NS_TR("Nordstjernen is \xc2\xa9 2026 Andreas R\xc3\xb8sdal, free to "
+    "<p>Nordstjernen is \xc2\xa9 2026 Andreas R\xc3\xb8sdal, free to "
     "use, change and share under the Nordstjernen Source License 1.0 or the "
     "GNU GPL, version 3 or later, at your option, and comes with no warranty. "
     "The third-party software it includes is listed, with its licenses, in "
-    "the notices.") "</p>"
+    "the notices.</p>"
     "<div class=\"actions\">"
     "<a class=\"btn\" href=\"about:license\">"
-    NS_TR("Nordstjernen Source License") "</a>"
-    "<a class=\"btn\" href=\"about:gpl\">" NS_TR("GNU GPL v3") "</a>"
+    "Nordstjernen Source License</a>"
+    "<a class=\"btn\" href=\"about:gpl\">GNU GPL v3</a>"
     "<a class=\"btn\" href=\"about:third-party\">"
     NS_TR("Third-party notices") "</a>"
     "</div>"
     "</section>"
-    "<nav class=\"foot\" aria-label=\"" NS_TR("Project") "\">"
+    "<nav class=\"foot\" aria-label=\"Project\">"
     "<a href=\"https://nordstjernen.org/privacy\">" NS_TR("Privacy policy")
     "</a>"
     "<a href=\"https://nordstjernen.org\">nordstjernen.org</a>"

@@ -3,6 +3,14 @@ Changelog:
 
 1.0.61-dev:
 ======
+* Translations: complete Norwegian (Bokmål), Danish and Swedish
+  catalogues. Nynorsk (`nn`) and `no` locales use the Bokmål one.
+* Translations: 128 strings to translate instead of 193. Tooltips,
+  menu entries and status messages that said the same thing in different
+  words share one string, and the developer tools, the task manager's
+  contents, the technical details in `about:nordstjernen` and rare
+  internal errors stay in English. Unused entries are gone from every
+  catalogue.
 
 1.0.60:
 ======

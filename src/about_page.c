@@ -359,10 +359,10 @@ ns_about_start_html(gboolean private_window)
     GString *note = g_string_new(NULL);
     if (ns_security_landlock_missing())
         g_string_append_printf(note, "<p class=\"note warn\">%s</p>",
-            ns_i18n("Warning: this Linux kernel has no Landlock support, so "
-                    "web pages run without the filesystem sandbox. Use a "
-                    "kernel built with CONFIG_SECURITY_LANDLOCK that lists "
-                    "landlock among its lsm boot modules."));
+            "Warning: this Linux kernel has no Landlock support, so "
+            "web pages run without the filesystem sandbox. Use a "
+            "kernel built with CONFIG_SECURITY_LANDLOCK that lists "
+            "landlock among its lsm boot modules.");
     if (private_window)
         g_string_append_printf(note, "<p class=\"note\">%s</p>",
             ns_i18n("Private window: pages you visit here are "
