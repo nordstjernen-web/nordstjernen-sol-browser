@@ -3,6 +3,10 @@ Changelog:
 
 1.0.60-dev:
 ======
+* Permissions Policy: `'src'` in an `<iframe allow>` attribute matches a
+  relative `src` when the parent is a `srcdoc` frame without a URL of
+  its own. The child's origin came out empty, so the entry matched
+  nothing; it is now the parent's origin.
 * WebAssembly: instantiating one module no longer waits for another
   module's instantiation on a different thread. The lock that keeps a
   module shared with a worker from being instantiated on two threads at
