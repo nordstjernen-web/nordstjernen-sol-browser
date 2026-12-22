@@ -1360,7 +1360,6 @@ download_move_into_place(NsDownload *d, const char *tmp_path,
     if (!download_move_posix(d, tmp_path, final_url)) {
         g_warning("download: refusing to move %s (not a regular file in the "
                   "staging directory)", tmp_path);
-        g_unlink(tmp_path);
         return FALSE;
     }
     return TRUE;

@@ -3,6 +3,10 @@ Changelog:
 
 1.0.61-dev:
 ======
+* Security: cleaning up a refused download or a staged plug-in no longer
+  follows a symbolic link put in place of the staging directory, which
+  let a compromised page process make the browser delete files that the
+  process itself cannot reach.
 * Settings: "Saved" appears only once a change is stored, and cancelling
   the confirmation puts the control back. The page claimed success, and
   kept showing the new value, whatever the answer was.
