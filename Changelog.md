@@ -3,6 +3,18 @@ Changelog:
 
 1.0.60-dev:
 ======
+* WebAssembly: instantiating one module no longer waits for another
+  module's instantiation on a different thread. The lock that keeps a
+  module shared with a worker from being instantiated on two threads at
+  once was process-wide and held while the start function ran, so a long
+  start function in a worker stalled every other instantiation; it is
+  now one lock per module.
+* A `Permissions-Policy` header that names a feature without a value,
+  such as `Permissions-Policy: geolocation`, disables that feature, as
+  the specification says. The name was ignored, which left the feature
+  at its default or at an earlier declaration in the same header.
+* WebGPU: `resolveQuerySet` throws a `TypeError`, not a `RangeError`,
+  for a negative `destinationOffset`.
 * Security: a `WebAssembly.Memory`'s `buffer` can no longer be detached
   with `ArrayBuffer.prototype.transfer`. The guard that blocked this was
   installed only on the realms set up through the window-globals path, so
