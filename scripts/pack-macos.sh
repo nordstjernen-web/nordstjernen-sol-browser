@@ -96,7 +96,7 @@ if [ ! -d "$BUILDDIR" ]; then
 fi
 meson compile -C "$BUILDDIR"
 release_build_or_die "$BUILDDIR"
-built_for_store=$(meson configure "$BUILDDIR" 2>/dev/null | awk '$1=="app_store"{print $2}')
+built_for_store=$(meson configure "$BUILDDIR" 2>/dev/null | awk '$1=="app_store" && !seen++{print $2}')
 if [ "$built_for_store" != "$([ "$APP_STORE" = 1 ] && echo true || echo false)" ]; then
     echo "pack-macos.sh: $BUILDDIR has app_store=$built_for_store, which does not match this package" >&2
     exit 1
