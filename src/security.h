@@ -31,6 +31,7 @@ typedef struct {
     gboolean no_new_privs;
     gboolean seatbelt_enforced;
     gboolean seatbelt_inherited;
+    gboolean app_sandbox;
     gboolean win32_mitigations;
     gboolean win32_child_processes_blocked;
     gboolean allocator_hardened;

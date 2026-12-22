@@ -2,13 +2,32 @@
 # Build a macOS .app bundle + .dmg for Nordstjernen. Vendors the
 # Homebrew GTK 4 dylibs with dylibbundler so the bundle is portable
 # to Macs without Homebrew installed. Runs on macOS only.
+# --app-store builds with -Dapp_store=true instead and produces the .app
+# signed for the App Sandbox plus the .pkg that App Store Connect takes.
 set -euo pipefail
+
+APP_STORE=0
+for arg in "$@"; do
+    case "$arg" in
+        --app-store) APP_STORE=1 ;;
+        *) echo "usage: $(basename "$0") [--app-store]" >&2; exit 2 ;;
+    esac
+done
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 VERSION=$(grep -E "^[[:space:]]*version" "$ROOT/meson.build" | head -1 \
           | sed -E "s/.*version: '([^']+)'.*/\1/")
 ARCH=$(uname -m)
 NAME=Nordstjernen
+BUNDLE_NAME="Sol Explorer"
+BUNDLE_VERSION=$VERSION
+SHORT_VERSION=$VERSION
+if [ "$APP_STORE" = 1 ]; then
+    BUILDDIR=${BUILDDIR:-$ROOT/build-macos-app-store}
+    BUNDLE_NAME=$NAME
+    SHORT_VERSION=${VERSION%%-*}
+    BUNDLE_VERSION=${NS_BUILD_NUMBER:-$SHORT_VERSION}
+fi
 BUILDDIR=${BUILDDIR:-$ROOT/build-macos}
 STAGE="$ROOT/dist/${NAME}.app"
 DMG="$ROOT/dist/nordstjernen-${VERSION}-macos-${ARCH}.dmg"
@@ -72,10 +91,16 @@ if [ ! -d "$BUILDDIR" ]; then
         --buildtype=release \
         -Db_lto=true \
         -Db_ndebug=true \
+        -Dapp_store="$([ "$APP_STORE" = 1 ] && echo true || echo false)" \
         --strip
 fi
 meson compile -C "$BUILDDIR"
 release_build_or_die "$BUILDDIR"
+built_for_store=$(meson configure "$BUILDDIR" 2>/dev/null | awk '$1=="app_store" && !seen++{print $2}')
+if [ "$built_for_store" != "$([ "$APP_STORE" = 1 ] && echo true || echo false)" ]; then
+    echo "pack-macos.sh: $BUILDDIR has app_store=$built_for_store, which does not match this package" >&2
+    exit 1
+fi
 
 rm -rf "$STAGE"
 mkdir -p "$STAGE/Contents/MacOS"
@@ -111,13 +136,24 @@ trap 'rm -rf "$ICONSET"' EXIT
 ICON_GIF="$ROOT/data/icons/hicolor/scalable/apps/nordstjernen.gif"
 if command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
     mkdir -p "$ICONSET/nordstjernen.iconset"
-    for sz in 16 32 64 128 256 512; do
+    for sz in 16 32 128 256 512; do
         sips -s format png -z "$sz" "$sz" "$ICON_GIF" \
             --out "$ICONSET/nordstjernen.iconset/icon_${sz}x${sz}.png" \
+            >/dev/null 2>&1 || true
+        sips -s format png -z "$((sz * 2))" "$((sz * 2))" "$ICON_GIF" \
+            --out "$ICONSET/nordstjernen.iconset/icon_${sz}x${sz}@2x.png" \
             >/dev/null 2>&1 || true
     done
     iconutil -c icns "$ICONSET/nordstjernen.iconset" \
         -o "$STAGE/Contents/Resources/nordstjernen.icns" >/dev/null 2>&1 || true
+fi
+if [ "$APP_STORE" = 1 ]; then
+    for png in "$ICONSET"/nordstjernen.iconset/*.png; do
+        rsvg-convert -w "$(sips -g pixelWidth "$png" | awk '/pixelWidth/{print $2}')" \
+            "$ROOT/data/icons/hicolor/scalable/apps/nordstjernen.svg" -o "$png"
+    done
+    iconutil -c icns "$ICONSET/nordstjernen.iconset" \
+        -o "$STAGE/Contents/Resources/nordstjernen.icns"
 fi
 if [ ! -f "$STAGE/Contents/Resources/nordstjernen.icns" ]; then
     if command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
@@ -133,15 +169,15 @@ cat > "$STAGE/Contents/Info.plist" <<PLIST_EOF
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key>
-    <string>Sol Explorer</string>
+    <string>${BUNDLE_NAME}</string>
     <key>CFBundleDisplayName</key>
     <string>Nordstjernen Web Browser</string>
     <key>CFBundleIdentifier</key>
     <string>org.nordstjernen.Nordstjernen</string>
     <key>CFBundleVersion</key>
-    <string>${VERSION}</string>
+    <string>${BUNDLE_VERSION}</string>
     <key>CFBundleShortVersionString</key>
-    <string>${VERSION}</string>
+    <string>${SHORT_VERSION}</string>
     <key>CFBundleExecutable</key>
     <string>Nordstjernen</string>
     <key>CFBundlePackageType</key>
@@ -156,6 +192,8 @@ cat > "$STAGE/Contents/Info.plist" <<PLIST_EOF
     <true/>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>A website you allow can use the microphone, for example for a call.</string>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.utilities</string>
     <key>CFBundleURLTypes</key>
@@ -342,6 +380,29 @@ if [ -n "$MIN_MACOS" ]; then
     /usr/libexec/PlistBuddy -c "Set :LSMinimumSystemVersion $MIN_MACOS" \
         "$STAGE/Contents/Info.plist"
     echo "pack-macos.sh: LSMinimumSystemVersion $MIN_MACOS"
+fi
+
+# App Store Connect rejects a bundle that does not name the SDK it was built
+# with, which Xcode would write into the Info.plist.
+if [ "$APP_STORE" = 1 ]; then
+    plist_set() {
+        /usr/libexec/PlistBuddy -c "Add :$1 string $2" "$STAGE/Contents/Info.plist"
+    }
+    plist_set BuildMachineOSBuild "$(sw_vers -buildVersion)"
+    plist_set DTPlatformName macosx
+    plist_set DTPlatformVersion "$(xcrun --sdk macosx --show-sdk-version)"
+    plist_set DTPlatformBuild "$(xcrun --sdk macosx --show-sdk-build-version)"
+    plist_set DTSDKBuild "$(xcrun --sdk macosx --show-sdk-build-version)"
+    plist_set DTSDKName "macosx$(xcrun --sdk macosx --show-sdk-version)"
+    plist_set DTXcodeBuild "$(xcodebuild -version | awk '/^Build version/{print $3}')"
+    plist_set DTXcode "$(xcodebuild -version |
+        awk '/^Xcode/{split($2, v, "."); printf "%02d%d%d", v[1], v[2], v[3]}')"
+    /usr/libexec/PlistBuddy -c "Add :CFBundleSupportedPlatforms array" \
+        -c "Add :CFBundleSupportedPlatforms:0 string MacOSX" "$STAGE/Contents/Info.plist"
+    "$ROOT/scripts/check-no-profile-data.sh" "$STAGE"
+    "$ROOT/scripts/sign-macos-app-store.sh" "$STAGE" \
+        "$ROOT/dist/nordstjernen-${SHORT_VERSION}-macos-${ARCH}-app-store.pkg"
+    exit 0
 fi
 
 # Sign the bundle inside-out — nested code first, the .app last — so the seal

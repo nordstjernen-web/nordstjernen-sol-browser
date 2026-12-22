@@ -197,19 +197,14 @@ goes into the bundle and how it is signed is described under
 
 ## Distribution
 
-Two channels, with very different feasibility for a multi-process browser:
+Two channels:
 
 | | Mac App Store | Developer ID + notarisation (direct `.dmg`) |
 |---|---|---|
 | Apple review | Full App Review | Automated notarisation only |
 | App Sandbox | Mandatory | Not required |
-| Fits this architecture | No — see blockers below | Yes — already wired |
+| Build | `pack-macos.sh --app-store` | `pack-macos.sh` |
 | User experience | Install from store | Download `.dmg`, no quarantine prompt |
-
-No major independent browser (Chrome, Firefox, Brave) ships through the
-Mac App Store; they all use Developer ID + notarisation, because the App
-Sandbox fights a multi-process engine. Nordstjernen is in the same spot,
-so the notarised `.dmg` is the realistic target.
 
 ### Developer ID + notarisation (recommended)
 
@@ -284,44 +279,69 @@ and Security → App-Specific Passwords.
 
 ### Mac App Store
 
-Allowed in principle — the WebKit-only rule is iOS App Review §2.5.6 and
-does **not** apply to macOS — but three things must change first, two of
-them large:
+App Review guideline 2.5.6 asks browsers to use WebKit and makes no written
+exception for macOS. In practice Chromium-based browsers are in the Mac App
+Store (Helmet Web Browser Firewall and Aye, both seen there in December
+2026), and Opera shipped there in 2011 with its own Presto engine. Approval
+is likely enough to try and not guaranteed.
 
-1. **App Sandbox.** The store requires the
-   `com.apple.security.app-sandbox` entitlement, and a sandboxed app may
-   **not** `fork()`/`execv()` a sibling executable. Nordstjernen spawns a
-   `nordstjernen-renderer` per tab (and the `nordstjernen-audio` helper)
-   exactly that way (`src/rproc_http.c`) for
-   OS-level tab isolation. Those helpers would have to be re-built as **XPC services**
-   (`Contents/XPCServices/*.xpc`); there is no in-process fallback, since
-   even `--single-process` runs its tab in a renderer process. This is
-   real engineering, not configuration.
-2. **Hardened Runtime + JIT.** WAMR (WebAssembly) maps executable memory,
-   so `com.apple.security.cs.allow-jit` is required (already in
-   `packaging/macos/entitlements.plist`); QuickJS is interpreter-only and
-   needs nothing extra. A browser also needs
-   `com.apple.security.network.client`.
-3. **Licensing.** The bundle ships **LGPL** GTK 4 / GLib, and Apple's
-   App Store terms are widely read as incompatible with the GPL family
-   (LGPL is more arguable when dynamically linked and relinkable — a legal
-   question to clear). Nordstjernen itself is dual-licensed **NSL-1.0 or
-   GPL-3.0-or-later**; the GPL option is generally considered incompatible
-   with the App Store terms for the same reason, so a store build by the
-   copyright holder would rely on the **NSL-1.0** (or commercial) terms,
-   not the GPL. Confirm that NSL-1.0 permits store distribution; the
-   store does let you supply your own EULA.
+The store variant is a separate build:
 
-Once those are resolved, the submission is the standard flow: enroll in
-the Apple Developer Program; create the app record in **App Store
-Connect** (bundle id `org.nordstjernen.Nordstjernen`, category
-`public.app-category.utilities` — both already in the generated
-`Info.plist`); sign the `.app` with an **Apple Distribution** certificate
-and a Mac App Store provisioning profile (`Contents/embedded.provisionprofile`);
-wrap it with `productbuild --sign "3rd Party Mac Developer Installer: …"`;
-upload the `.pkg` with the **Transporter** app; then fill in metadata and
-the privacy labels (Nordstjernen collects nothing) and submit for review.
-Updates ship only through the store — no self-update.
+```sh
+./scripts/pack-macos.sh --app-store
+```
+
+It configures `-Dapp_store=true` in `build-macos-app-store/` and differs from
+the direct download as follows:
+
+- **Sandbox.** Every process runs in Apple's App Sandbox. The renderer and the
+  audio helper are started with `fork()`/`execve()` as usual and carry only
+  the `app-sandbox` and `inherit` entitlements, so they join the sandbox of the
+  shell. The browser's own Seatbelt profile cannot be nested in it and is
+  compiled out, together with the private `sandbox_check()`. The build refuses
+  to start (status 78) when its signature lacks the entitlement. The price is
+  that a renderer can write anywhere in the app's container, where the direct
+  download confines it to a few directories; it still cannot create child
+  processes.
+- **Framebuffer.** The App Sandbox denies POSIX shared memory outside an app
+  group, so the shell shares an unlinked temporary file with the renderer.
+- **Entitlements.** `packaging/macos/entitlements-app-store.plist`: outgoing
+  network, Downloads, files the user picks, microphone and printing. No
+  incoming connections, so `--webdriver` and `--remote-control` do not work,
+  and no JIT or unsigned-memory exception, as every engine is an interpreter.
+- **Licence.** Ship it under NSL-1.0. App Store terms are widely read as
+  incompatible with the GPL. The bundled LGPL libraries need their own check.
+
+Without credentials the result is signed ad-hoc and runs only on the Mac that
+made it. `scripts/test-macos-app-store.sh dist/Nordstjernen.app` checks such a
+build inside the sandbox; the macOS workflow does both when started by hand
+with `app_store`.
+
+For a store package, register the bundle id `org.nordstjernen.Nordstjernen`
+and create the app record in App Store Connect. Starting the macOS workflow
+with `app_store` and `app_store_upload` then signs the tested bundle through
+Apple's cloud signing and uploads it (`scripts/export-macos-app-store.sh`). It
+becomes a build in App Store Connect and TestFlight; submitting it for review
+is a separate step there. The build number is the workflow's run number. The
+repository secrets:
+
+| Secret | Meaning |
+|--------|---------|
+| `APPSTORE_API_KEY_ID` | ID of an App Store Connect API key with the Admin role |
+| `APPSTORE_API_ISSUER_ID` | issuer ID shown above the list of keys |
+| `APPSTORE_API_KEY_P8` | text of the key's `.p8` file |
+
+With store certificates in the local keychain, `pack-macos.sh --app-store`
+makes the `.pkg` itself:
+
+| Variable | Meaning |
+|----------|---------|
+| `MACOS_STORE_SIGN_IDENTITY` | `Apple Distribution: NAME (TEAMID)` |
+| `MACOS_STORE_INSTALLER_IDENTITY` | `3rd Party Mac Developer Installer: NAME (TEAMID)` |
+| `MACOS_STORE_PROFILE` | path of the Mac App Store `.provisionprofile` |
+| `NS_BUILD_NUMBER` | build number, higher for every upload |
+
+Updates ship only through the store.
 
 ## Platform notes
 

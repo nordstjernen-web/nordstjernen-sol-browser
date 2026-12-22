@@ -3,6 +3,11 @@ Changelog:
 
 1.0.60-dev:
 ======
+* macOS: a Mac App Store variant. `-Dapp_store=true` relies on Apple's
+  App Sandbox instead of the browser's own Seatbelt profile and uses no
+  private sandbox API; `scripts/pack-macos.sh --app-store` bundles and
+  signs it, and makes the `.pkg` when store certificates are given. The
+  macOS workflow builds and tests it when started with `app_store`.
 * Docs: `AGENTS.md` and `CLAUDE.md` require a maintenance branch,
   `maintenance/<version>`, for every release from 1.0.59 on, where
   security fixes are backported. `SECURITY.md` says so too.

@@ -14,6 +14,15 @@ on:
       - 'docs/**'
       - 'LICENSE'
   workflow_dispatch:
+    inputs:
+      app_store:
+        description: Build and test the Mac App Store variant instead
+        type: boolean
+        default: false
+      app_store_upload:
+        description: Also sign it and upload the build to App Store Connect
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       ref:
@@ -26,7 +35,7 @@ on:
         default: false
 
 concurrency:
-  group: macos-${{ inputs.ref || github.ref }}
+  group: macos-${{ inputs.app_store && 'app-store-' || '' }}${{ inputs.ref || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -37,6 +46,7 @@ env:
 
 jobs:
   build:
+    if: ${{ !inputs.app_store }}
     name: ${{ matrix.compiler }} on macos-${{ matrix.macos }}
     runs-on: macos-${{ matrix.macos }}
     timeout-minutes: 45
@@ -429,3 +439,141 @@ jobs:
       - name: Remove temporary signing keychain
         if: always() && env.NS_SIGN_KEYCHAIN != ''
         run: security delete-keychain "$NS_SIGN_KEYCHAIN" || true
+
+  # Mac App Store variant, started by hand with app_store=true. The tests run
+  # on an ad-hoc signature, which the App Sandbox applies to as well. With
+  # app_store_upload the tested bundle is then signed and uploaded, using the
+  # APPSTORE_API_* secrets; nothing is submitted for review.
+  app-store:
+    if: ${{ inputs.app_store }}
+    name: Mac App Store
+    runs-on: macos-26
+    timeout-minutes: 60
+
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+      HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: '1'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref || '' }}
+
+      - name: Ensure the Rust toolchain meets the floor
+        run: |
+          sh scripts/ensure-rust.sh
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Install build dependencies (Homebrew)
+        run: |
+          brew install librsvg meson ninja pkg-config gtk4 libepoxy curl ccache \
+              uchardet libpsl sqlite webp libavif jpeg-xl sdl3 glslang dylibbundler nasm
+          # Homebrew curl is keg-only, so a plain pkg-config resolves the macOS
+          # SDK's system libcurl (LibreSSL) instead of this OpenSSL build. Put
+          # the keg on PKG_CONFIG_PATH for every later step (build + packaging),
+          # so the bundle links OpenSSL curl with HTTP/3 and the vendored CA
+          # bundle and modern TLS curves work as designed.
+          echo "PKG_CONFIG_PATH=$(brew --prefix curl)/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" >> "$GITHUB_ENV"
+
+      - name: Cache LGPL FFmpeg
+        id: ffcache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/ffmpeg-lgpl
+          key: ffmpeg-lgpl-macos-26-${{ hashFiles('scripts/build-ffmpeg-lgpl.sh') }}
+
+      - name: Build LGPL FFmpeg (inline WebM)
+        run: |
+          # Stock Homebrew FFmpeg is GPL (x264/x265); build a minimal LGPL one
+          # (VP9/VP8 + Opus/Vorbis only) so it can be vendored into the .app
+          # without GPL obligations. dylibbundler then bundles its dylibs.
+          # Built once into a cached prefix (keyed on the build script).
+          if [ ! -f "$HOME/ffmpeg-lgpl/lib/pkgconfig/libavcodec.pc" ]; then
+            scripts/build-ffmpeg-lgpl.sh "$HOME/ffmpeg-lgpl" \
+              || { echo "macos: LGPL FFmpeg build failed; WebM skipped"; exit 0; }
+          else
+            echo "using cached LGPL FFmpeg at $HOME/ffmpeg-lgpl"
+          fi
+          echo "PKG_CONFIG_PATH=$HOME/ffmpeg-lgpl/lib/pkgconfig:${PKG_CONFIG_PATH:-}" >> "$GITHUB_ENV"
+
+      - name: Restore ccache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/ccache
+          key: ccache-macos-26-${{ github.sha }}
+          restore-keys: |
+            ccache-macos-26-
+
+      - name: Prefetch wgpu-native through the GitHub API
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/prefetch-wrap.sh wgpu-native-macos-aarch64
+
+      - name: Build, bundle and sign ad-hoc
+        env:
+          NS_BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          set -o pipefail
+          export CC="ccache clang"
+          bash ./scripts/pack-macos.sh --app-store 2>&1 | tee app-store.log
+
+      - name: Show what the bundle is signed with
+        run: |
+          APP=dist/Nordstjernen.app
+          plutil -p "$APP/Contents/Info.plist"
+          for f in "$APP" "$APP"/Contents/MacOS/nordstjernen-*; do
+            codesign -d --entitlements - --xml "$f" 2>/dev/null | plutil -p -
+          done
+
+      # App Store Connect scans for private API. This only lists candidates.
+      - name: List private-looking symbols and selectors
+        run: |
+          APP=dist/Nordstjernen.app/Contents
+          find "$APP" -type f \( -perm +111 -o -name '*.dylib' -o -name '*.so' \) | while read -r f; do
+            { nm -u "$f" 2>/dev/null | grep -E '_(CGS|SLS|sandbox_|_LS|responsibility_|csops|xpc_connection_set_|IOHIDEventSystem|_CF[A-Z])' ;
+              otool -v -s __TEXT __objc_methname "$f" 2>/dev/null | awk '{print $NF}' | grep -E '^_[a-z]' ; } |
+              sort -u | sed "s|^|$(basename "$f"): |"
+          done || true
+
+      - name: Test inside the App Sandbox
+        run: bash scripts/test-macos-app-store.sh dist/Nordstjernen.app
+
+      - name: Sign and upload to App Store Connect
+        if: ${{ inputs.app_store_upload }}
+        env:
+          APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
+          APPSTORE_API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID }}
+          APPSTORE_API_KEY_P8: ${{ secrets.APPSTORE_API_KEY_P8 }}
+          MACOS_TEAM_ID: 49X98YTK33
+        run: |
+          set -o pipefail
+          for name in APPSTORE_API_KEY_ID APPSTORE_API_ISSUER_ID APPSTORE_API_KEY_P8; do
+            [ -n "${!name}" ] || { echo "::error::The $name secret is missing."; exit 1; }
+          done
+          export APPSTORE_API_KEY_PATH="$RUNNER_TEMP/appstore.p8"
+          trap 'rm -f "$APPSTORE_API_KEY_PATH"' EXIT
+          (umask 077; printf '%s\n' "$APPSTORE_API_KEY_P8" > "$APPSTORE_API_KEY_PATH")
+          openssl pkey -in "$APPSTORE_API_KEY_PATH" -noout ||
+            { echo "::error::APPSTORE_API_KEY_P8 is not a complete .p8 key."; exit 1; }
+          bash scripts/export-macos-app-store.sh --upload dist/Nordstjernen.app dist 2>&1 | tee app-store-upload.log
+
+      - name: Zip the app
+        if: always() && hashFiles('dist/Nordstjernen.app/Contents/Info.plist') != ''
+        run: ditto -c -k --keepParent dist/Nordstjernen.app dist/Nordstjernen-app-store-test.zip
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nordstjernen-app-store
+          path: |
+            dist/Nordstjernen-app-store-test.zip
+            dist/*.pkg
+            app-store.log
+            app-store-upload.log
+            app-store-test/
+          if-no-files-found: ignore
+          retention-days: 14

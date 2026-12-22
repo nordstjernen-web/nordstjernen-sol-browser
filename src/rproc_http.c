@@ -35,6 +35,19 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #if !defined(__ANDROID__)
+#ifdef __APPLE__
+static int
+open_fb_temp_file(void)
+{
+    char *path = g_build_filename(g_get_tmp_dir(), "nshttp-fb-XXXXXX", NULL);
+    int fd = g_mkstemp_full(path, O_RDWR | O_CLOEXEC, 0600);
+    if (fd >= 0)
+        unlink(path);
+    g_free(path);
+    return fd;
+}
+#endif
+
 #if defined(__linux__) && !defined(MFD_ALLOW_SEALING)
 #define MFD_ALLOW_SEALING 0x0002U
 #endif
@@ -58,6 +71,10 @@ open_fb_fd(size_t size)
         if (fd >= 0)
             shm_unlink(name);
     }
+#ifdef __APPLE__
+    if (fd < 0 && (errno == EPERM || errno == EACCES))
+        fd = open_fb_temp_file();
+#endif
     if (fd < 0) {
         fprintf(stderr, "nordstjernen: renderer framebuffer: %s\n",
                 strerror(errno));
