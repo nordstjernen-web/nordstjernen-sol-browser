@@ -4597,6 +4597,9 @@ layout_is_one_last_line(NsPangoLayout *layout, const ns_style *s)
 {
     const ns_css_value *last = s ? s->values[NS_CSS_TEXT_ALIGN_LAST] : NULL;
     if (!last || keyword_is(last, "auto")) return FALSE;
+#ifdef NS_USE_WEB_TEXT_LIB
+    if (ns_pango_layout_get_continues(layout)) return FALSE;
+#endif
     const char *text = ns_pango_layout_get_text(layout);
     return text && *text && ns_pango_layout_get_line_count(layout) == 1;
 }

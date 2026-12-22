@@ -220,6 +220,7 @@ ns_pango_layout_init (NsPangoLayout *layout)
   layout->alignment = NS_PANGO_ALIGN_LEFT;
   layout->justify = FALSE;
   layout->justify_last_line = FALSE;
+  layout->continues = FALSE;
   layout->auto_dir = TRUE;
   layout->single_paragraph = FALSE;
 
@@ -542,6 +543,27 @@ ns_pango_layout_get_strut_line_height (NsPangoLayout *layout)
 {
   g_return_val_if_fail (layout != NULL, 0);
   return layout->strut_line_height;
+}
+
+void
+ns_pango_layout_set_continues (NsPangoLayout *layout,
+                               gboolean       continues)
+{
+  g_return_if_fail (layout != NULL);
+
+  continues = continues != FALSE;
+  if (continues != layout->continues)
+    {
+      layout->continues = continues;
+      layout_changed (layout);
+    }
+}
+
+gboolean
+ns_pango_layout_get_continues (NsPangoLayout *layout)
+{
+  g_return_val_if_fail (layout != NULL, FALSE);
+  return layout->continues;
 }
 
 /**
@@ -2531,6 +2553,7 @@ struct _ParaBreakState
   GList *items;                 /* This paragraph turned into items */
   NsPangoDirection base_dir;      /* Current resolved base direction */
   int line_of_par;              /* Line of the paragraph, starting at 1 for first line */
+  gboolean continues;
 
   NsPangoGlyphString *glyphs;     /* Glyphs for the first item in state->items */
   GlyphBoundary *boundaries;
@@ -3884,7 +3907,7 @@ process_line (NsPangoLayout    *layout,
       old_num_chars = item->num_chars;
       old_remaining_width = state->remaining_width;
       first_item_in_line = line->runs == NULL;
-      last_item_in_line = state->items->next == NULL;
+      last_item_in_line = state->items->next == NULL && !state->continues;
 
       result = process_item (layout, line, state, !have_break, FALSE, last_item_in_line);
 
@@ -3936,7 +3959,7 @@ process_line (NsPangoLayout    *layout,
 
           state->start_offset = break_start_offset;
           state->remaining_width = break_remaining_width;
-          last_item_in_line = state->items->next == NULL;
+          last_item_in_line = state->items->next == NULL && !state->continues;
 
           /* Reshape run to break */
           item = state->items->data;
@@ -3979,6 +4002,7 @@ process_line (NsPangoLayout    *layout,
     }
 
  done:
+  wrapped |= state->continues && !state->items;
   ns_pango_layout_line_postprocess (line, state, wrapped);
   DEBUG1 ("line %d done. remaining %d", state->line_of_par, state->remaining_width);
   add_line (line, state);
@@ -4328,6 +4352,7 @@ ns_pango_layout_check_lines (NsPangoLayout *layout)
 
       if (end == (layout->text + layout->length))
         done = TRUE;
+      state.continues = done && layout->continues;
 
       g_assert (end <= (layout->text + layout->length));
       g_assert (start <= (layout->text + layout->length));
@@ -4403,6 +4428,8 @@ ns_pango_layout_check_lines (NsPangoLayout *layout)
         start_offset += ns_pango_utf8_strlen (start, (end - start) + delim_len);
 
       start = end + delim_len;
+      if (layout->continues && start == layout->text + layout->length)
+        done = TRUE;
     }
   while (!done);
 
@@ -6237,8 +6264,7 @@ ns_pango_layout_line_postprocess (NsPangoLayoutLine *line,
   if (line->layout->justify && (wrapped || ellipsized || line->layout->justify_last_line))
     {
       /* if we ellipsized, we don't have remaining_width set */
-      if (state->remaining_width < 0)
-        state->remaining_width = state->line_width - ns_pango_layout_line_get_width (line);
+      state->remaining_width = MAX (state->line_width - ns_pango_layout_line_get_width (line), 0);
 
       justify_words (line, state);
     }

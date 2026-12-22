@@ -182,6 +182,7 @@ typedef struct ns_box {
     gboolean has_flex_main;
     gboolean inline_stretch;
     gboolean is_rendered_legend;
+    gboolean inline_split_head;
     gboolean inline_split_tail;
     double line_continuation_x;
     gboolean phantom_line;
