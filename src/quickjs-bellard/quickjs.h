@@ -980,6 +980,7 @@ JS_BOOL JS_IsSharedArrayBuffer(JSValueConst obj);
 int JS_IsImmutableArrayBuffer(JSValueConst obj);
 // returns 0 if obj is an ArrayBuffer, -1 otherwise
 int JS_SetImmutableArrayBuffer(JSValueConst obj, JS_BOOL immutable);
+int JS_SetArrayBufferUntransferable(JSValueConst obj, JS_BOOL untransferable);
 
 typedef enum JSTypedArrayEnum {
     JS_TYPED_ARRAY_UINT8C = 0,
