@@ -1990,18 +1990,26 @@ pw_confirm_history_clear(ProcWindow *pw)
     g_object_unref(dialog);
 }
 
+typedef struct {
+    NsProcView *view;
+    char       *text;
+} PendingConfig;
+
 static void
 pw_config_confirmed(GObject *src, GAsyncResult *res, gpointer data)
 {
-    char *text = data;
+    PendingConfig *pending = data;
     int choice = gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(src), res, NULL);
-    if (choice == 1)
-        ns_config_apply_text(text, NULL);
-    g_free(text);
+    if (choice != 1 || !ns_config_apply_text(pending->text, NULL))
+        ns_proc_view_reload_settings(pending->view);
+    ns_proc_view_unref(pending->view);
+    g_free(pending->text);
+    g_free(pending);
 }
 
 static void
-pw_handle_renderer_config(ProcWindow *pw, const char *encoded)
+pw_handle_renderer_config(ProcWindow *pw, NsProcView *view,
+                          const char *encoded)
 {
     gsize len = 0;
     guchar *raw = g_base64_decode(encoded, &len);
@@ -2012,7 +2020,8 @@ pw_handle_renderer_config(ProcWindow *pw, const char *encoded)
     g_free(requested);
     char *changes = ns_config_sensitive_changes(text);
     if (!changes) {
-        ns_config_apply_text(text, NULL);
+        if (!ns_config_apply_text(text, NULL))
+            ns_proc_view_reload_settings(view);
         g_free(text);
         return;
     }
@@ -2024,8 +2033,11 @@ pw_handle_renderer_config(ProcWindow *pw, const char *encoded)
     gtk_alert_dialog_set_cancel_button(dialog, 0);
     gtk_alert_dialog_set_default_button(dialog, 0);
     gtk_alert_dialog_set_modal(dialog, TRUE);
+    PendingConfig *pending = g_new0(PendingConfig, 1);
+    pending->view = ns_proc_view_ref(view);
+    pending->text = text;
     gtk_alert_dialog_choose(dialog, GTK_WINDOW(pw->window), NULL,
-                            pw_config_confirmed, text);
+                            pw_config_confirmed, pending);
     g_object_unref(dialog);
     g_free(changes);
 }
@@ -2093,7 +2105,7 @@ on_view_notify(NsProcView *v, NsProcEvent evt, const char *text,
         pw_confirm_history_clear(pw);
         break;
     case NS_PROC_EVT_PLUGIN:
-        ns_plugins_handle_request(GTK_WINDOW(pw->window), text);
+        ns_plugins_handle_request(GTK_WINDOW(pw->window), v, text);
         break;
     case NS_PROC_EVT_NEWTAB:
         if (text && *text)
@@ -2124,7 +2136,7 @@ on_view_notify(NsProcView *v, NsProcEvent evt, const char *text,
         break;
     case NS_PROC_EVT_CONFIG:
         if (text && *text)
-            pw_handle_renderer_config(pw, text);
+            pw_handle_renderer_config(pw, v, text);
         break;
     case NS_PROC_EVT_DOWNLOAD:
         if (text && *text) {

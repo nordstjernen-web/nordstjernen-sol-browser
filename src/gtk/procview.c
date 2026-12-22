@@ -3832,6 +3832,13 @@ ns_proc_view_reload(NsProcView *v)
 }
 
 void
+ns_proc_view_reload_settings(NsProcView *v)
+{
+    if (!v->closed && !v->pending_url && pv_settings_renderer(v))
+        ns_proc_view_reload(v);
+}
+
+void
 ns_proc_view_toggle_console(NsProcView *v)
 {
     if (v->opened)
