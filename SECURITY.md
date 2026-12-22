@@ -27,8 +27,12 @@ tested; the others are checked and fixed too.
 
 ## Which versions get security fixes?
 
-Fixes land on the `main` branch of each repository. Only the latest
-release of each browser is supported.
+Fixes land on the `main` branch of each repository first.
+
+- **Nordstjernen Sol**: every release from 1.0.60 on has a maintenance
+  branch, `maintenance/<version>`, where security fixes that affect it are
+  backported. Of the earlier releases, only the latest is supported.
+- **Northstar and Southstar**: only the latest release is supported.
 
 ## What counts as a security bug?
 

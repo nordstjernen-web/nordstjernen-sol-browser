@@ -437,6 +437,30 @@ training run over `data/fixtures/` and the QuickJS microbench, then
 the rebuild from that profile (`-Dpgo=generate` / `-Dpgo=use`; meson's
 own `b_pgo` rejects the Rust targets).
 
+### Release maintenance branches
+
+Every release from 1.0.60 on must have a maintenance branch, where
+security fixes are backported.
+
+- **Create the branch with the release.** Name it `maintenance/<version>`
+  and start it at the release tag:
+  `git push origin '<version>^{commit}:refs/heads/maintenance/<version>'`.
+  A release is not done until its branch is on `origin`.
+- **Fix `main` first, then backport.** Every commit with a `Security-Fix:`
+  trailer goes to each maintenance branch whose release has the bug, with
+  `git cherry-pick -x <sha>`, which keeps the trailer and records the
+  source commit. If the bug is only in the released code, fix it on the
+  maintenance branch directly, with the same trailer.
+- **Security fixes only.** No features, refactoring or dependency updates,
+  except what a security fix needs.
+- **Check each branch by building it.** Run `meson compile -C builddir` on
+  the maintenance branch before pushing, and update its `Changelog.md`.
+  Pushes there do not start the CI workflows that run for `main`; start
+  them with `workflow_dispatch` on the branch.
+
+The `Security-Fix:` listing below, run on `main` and on a maintenance
+branch, shows which fixes that branch lacks.
+
 ### Security fixes across editions
 
 [Northstar](https://github.com/nordstjernen-web/northstar-browser) and

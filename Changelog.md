@@ -3,8 +3,9 @@ Changelog:
 
 1.0.60-dev:
 ======
-* Docs: `AGENTS.md` requires a maintenance branch, `maintenance/<version>`,
-  for every release from 1.0.60 on, where security fixes are backported.
+* Docs: `AGENTS.md` and `CLAUDE.md` require a maintenance branch,
+  `maintenance/<version>`, for every release from 1.0.60 on, where
+  security fixes are backported. `SECURITY.md` says so too.
 * Security: a cross-origin `<video>` loaded without `crossorigin` can no
   longer be read back from a canvas by setting
   `crossorigin="anonymous"` on it afterwards. The taint check read the
