@@ -809,6 +809,7 @@ typedef struct JSArrayBuffer {
     uint8_t detached;
     uint8_t immutable;
     uint8_t shared; /* if shared, the array buffer cannot be detached */
+    uint8_t untransferable; /* host veto on transfer(), e.g. wasm memory */
     JS_CPTR(uint8_t *) data; /* NULL if detached */
     struct list_head array_list;
     uint32_t opaque; /* external pointer table index */
@@ -62846,6 +62847,7 @@ static JSValue js_array_buffer_constructor3(JSContext *ctx,
     init_list_head(&abuf->array_list);
     abuf->detached = FALSE;
     abuf->immutable = FALSE;
+    abuf->untransferable = FALSE;
     abuf->shared = (class_id == JS_CLASS_SHARED_ARRAY_BUFFER);
     abuf->opaque = js_ept_store(opaque, JS_EPT_TAG_ABUF_OPAQUE);
     abuf->free_func = js_cpt_intern((JSCodePtr)free_func, JS_CPT_KIND_ABUF_FREE);
@@ -63170,6 +63172,15 @@ int JS_SetImmutableArrayBuffer(JSValueConst obj, BOOL immutable)
     return 0;
 }
 
+int JS_SetArrayBufferUntransferable(JSValueConst obj, BOOL untransferable)
+{
+    JSArrayBuffer *abuf = JS_GetOpaque(obj, JS_CLASS_ARRAY_BUFFER);
+    if (!abuf)
+        return -1;
+    abuf->untransferable = (untransferable != 0);
+    return 0;
+}
+
 /* get an ArrayBuffer or SharedArrayBuffer */
 static JSArrayBuffer *js_get_array_buffer(JSContext *ctx, JSValueConst obj)
 {
@@ -63230,6 +63241,9 @@ static JSValue js_array_buffer_transfer(JSContext *ctx,
         return JS_EXCEPTION;
     if (abuf->shared)
         return JS_ThrowTypeError(ctx, "cannot transfer a SharedArrayBuffer");
+    if (abuf->untransferable)
+        return JS_ThrowTypeError(ctx,
+            "cannot transfer the buffer of a WebAssembly.Memory");
     if (argc < 1 || JS_IsUndefined(argv[0]))
         new_len = abuf->byte_length;
     else if (JS_ToIndex(ctx, &new_len, argv[0]))

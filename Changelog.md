@@ -3,6 +3,15 @@ Changelog:
 
 1.0.60-dev:
 ======
+* Security: a `WebAssembly.Memory`'s `buffer` can no longer be detached
+  with `ArrayBuffer.prototype.transfer`. The guard that blocked this was
+  installed only on the realms set up through the window-globals path, so
+  a same-origin iframe's own unguarded `transfer` could be called on the
+  buffer, handing the page a second ArrayBuffer over the same engine-owned
+  backing store; a later `memory.grow()` or the Memory's finalizer then
+  freed that store, leaving the page a view into freed heap. The engine
+  now marks a wasm memory's buffer untransferable, so `transfer()` is
+  refused from every realm.
 * Fedora: the spec is prepared for a first submission. It has a single
   changelog entry, gives the bundled pl_mpeg a version, and says why
   glslang is linked statically.

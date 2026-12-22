@@ -1574,6 +1574,7 @@ ns_wasm_memory_buffer_get(JSContext *ctx, JSValueConst this_val)
     m->buffer = buffer;
     m->base = base;
     m->size = size;
+    JS_SetArrayBufferUntransferable(m->buffer, TRUE);
     ns_wasm_buffer_track(m->buffer, TRUE);
     return JS_DupValue(ctx, m->buffer);
 }
