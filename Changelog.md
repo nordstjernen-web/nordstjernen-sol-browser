@@ -3,6 +3,13 @@ Changelog:
 
 1.0.60-dev:
 ======
+* Security: a cross-origin `<video>` loaded without `crossorigin` can no
+  longer be read back from a canvas by setting
+  `crossorigin="anonymous"` on it afterwards. The taint check read the
+  attribute at draw time; it now uses the mode the video was fetched
+  with. A `<video crossorigin="anonymous">` is fetched without cookies,
+  and one with `use-credentials` whose response allows the page's origin
+  with credentials is readable.
 * Permissions Policy: `'src'` in an `<iframe allow>` attribute matches a
   relative `src` when the parent is a `srcdoc` frame without a URL of
   its own. The child's origin came out empty, so the entry matched
