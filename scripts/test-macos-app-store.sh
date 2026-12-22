@@ -79,6 +79,9 @@ wd -X DELETE "$BASE/session/$SID" > /dev/null
 kill $WD 2>/dev/null
 WD=
 
+python3 "$ROOT/scripts/drive-macos-app-store.py" "$DRIVEN/Contents/MacOS/Nordstjernen" "$OUT"
+check "sites, media, downloads and storage in the window" $?
+
 "$BIN" https://example.com > "$OUT/window.out" 2> "$OUT/window.err" &
 WD=$!
 sleep 15
@@ -86,6 +89,27 @@ kill -0 $WD 2>/dev/null; check "the windowed browser stays up" $?
 ps -axo pid,ppid,command | grep '[n]ordstjernen-renderer' >> "$OUT/processes.txt"
 check "the windowed browser runs a renderer process" $?
 screencapture -x "$OUT/window.png" || true
+kill $WD 2>/dev/null; wait $WD 2>/dev/null
+WD=
+
+swiftc -o "$OUT/display-mode" "$ROOT/scripts/macos-display-mode.swift" && "$OUT/display-mode" 1440 900
+shot() {
+    rm -f "$CONTAINER"/Data/.config/nordstjernen/running-*
+    "$BIN" "$2" > /dev/null 2>> "$OUT/shots.err" &
+    WD=$!
+    sleep 12
+    osascript -e "tell application \"System Events\" to set frontmost of (first process whose unix id is $WD) to true" 2>/dev/null
+    sleep 1
+    screencapture -x "$OUT/shot-$1.png"
+    kill $WD; wait $WD 2>/dev/null
+    WD=
+}
+shot home https://nordstjernen.org/
+shot news 'https://nordstjernen.org/#news'
+shot specs https://nordstjernen.org/specs.html
+shot wikipedia https://en.wikipedia.org/wiki/Polaris
+shot map 'https://www.openstreetmap.org/#map=12/59.91/10.75'
+shot start about:start
 
 log show --start "$START" --style compact \
     --predicate 'eventMessage CONTAINS "deny" AND eventMessage CONTAINS[c] "nordstjernen"' 2>/dev/null |
