@@ -135,6 +135,8 @@ typedef struct ns_box_media {
     void  *border_image;
     char  *mask_image_src;
     void  *mask_image;
+    char  *shape_image_src;
+    void  *shape_image;
     GPtrArray *bg_layer_srcs;
     GPtrArray *bg_layer_images;
     char  *video_src;
@@ -300,7 +302,7 @@ ns_box *ns_layout_build(const ns_node *doc, GHashTable *styles,
                         gsize focused_caret_byte,
                         gsize focused_sel_anchor_byte,
                         struct ns_image_cache *image_cache,
-                        const char *base_url);
+                        const char *base_url, const char *document_url);
 
 gboolean ns_layout_frame_viewport(const ns_node *frame, double *w, double *h);
 const ns_node *ns_layout_flat_parent(const ns_node *n);

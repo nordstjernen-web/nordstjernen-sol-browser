@@ -2078,9 +2078,10 @@ ns_css_shape_image_threshold_canonical(const char *text, gboolean computed)
     const ns_css_component *t = peek(&c);
     double v = 0;
     gboolean ok = FALSE, is_calc = FALSE;
-    if (valid && t && t->type == NS_CSS_COMPONENT_NUMBER) {
+    if (valid && t && (t->type == NS_CSS_COMPONENT_NUMBER ||
+                       t->type == NS_CSS_COMPONENT_PERCENTAGE)) {
         c.pos++;
-        v = t->number;
+        v = t->type == NS_CSS_COMPONENT_NUMBER ? t->number : t->number / 100;
         ok = TRUE;
     } else if (valid && t && t->type == NS_CSS_COMPONENT_FUNCTION && t->value &&
                g_ascii_strcasecmp(t->value, "calc") == 0) {

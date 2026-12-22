@@ -86,6 +86,7 @@ nordstjernen_engine_sources = files(
   'css_color.c',
   'css_anchor.c',
   'css_shape.c',
+  'float_shape.c',
   'css_sizes.c',
   'css_filter.c',
   'css_counter_style.c',

@@ -8392,6 +8392,175 @@ apply_clip_path(cairo_t *cr, const ns_box *b)
 }
 
 static double
+margin_corner_radius(double radius, double margin)
+{
+    if (radius <= 0) return 0;
+    if (margin <= 0 || radius >= margin) return MAX(radius + margin, 0);
+    double t = radius / margin - 1;
+    return radius + margin * (1 + t * t * t);
+}
+
+static void
+float_shape_box_radii(const ns_box *b, ns_clip_shape *shape)
+{
+    corner_radii r = box_border_radii(b);
+    ns_edges in = { 0 };
+    if (shape->box == NS_CLIP_BOX_MARGIN) {
+        const ns_edges *m = &b->margin;
+        r = (corner_radii){
+            margin_corner_radius(r.tl, m->left),
+            margin_corner_radius(r.tr, m->right),
+            margin_corner_radius(r.br, m->right),
+            margin_corner_radius(r.bl, m->left),
+            margin_corner_radius(r.tlv, m->top),
+            margin_corner_radius(r.trv, m->top),
+            margin_corner_radius(r.brv, m->bottom),
+            margin_corner_radius(r.blv, m->bottom),
+        };
+    }
+    if (shape->box == NS_CLIP_BOX_PADDING || shape->box == NS_CLIP_BOX_CONTENT)
+        in = b->border;
+    if (shape->box == NS_CLIP_BOX_CONTENT) {
+        in.top += b->padding.top;
+        in.right += b->padding.right;
+        in.bottom += b->padding.bottom;
+        in.left += b->padding.left;
+    }
+    r = corner_radii_inset(r, in.top, in.right, in.bottom, in.left);
+    const double rh[4] = { r.tl, r.tr, r.br, r.bl };
+    const double rv[4] = { r.tlv, r.trv, r.brv, r.blv };
+    memcpy(shape->rh, rh, sizeof rh);
+    memcpy(shape->rv, rv, sizeof rv);
+}
+
+static double
+float_shape_margin(const ns_box *b)
+{
+    char *text = ns_css_shape_computed_serialize(b->style, NULL,
+                                                 NS_CSS_SHAPE_MARGIN);
+    if (!text) return 0;
+    char *point = g_strdup_printf("polygon(%s 0px)", text);
+    double boxes[NS_CLIP_BOX_COUNT][4] = { { 0 } };
+    for (int i = 0; i < NS_CLIP_BOX_COUNT; i++)
+        boxes[i][2] = b->cb_width_set ? b->cb_width_override : 0;
+    ns_clip_shape shape;
+    double margin = 0;
+    if (ns_css_clip_shape_resolve(point, boxes, &shape))
+        margin = g_array_index(shape.points, double, 0);
+    ns_clip_shape_clear(&shape);
+    g_free(point);
+    g_free(text);
+    return isfinite(margin) ? MAX(margin, 0) : 0;
+}
+
+#define FLOAT_SHAPE_IMAGE_MAX 4096.0
+
+static void
+texture_fit(const ns_box *b, int iw, int ih, double *out_sx, double *out_sy,
+            double *out_ox, double *out_oy);
+
+static gboolean
+float_shape_paint_image(cairo_t *cr, const ns_box *b, const ns_css_value *v,
+                        double x, double y, double w, double h)
+{
+    corner_radii square = { 0 };
+    if (v->kind == NS_CSS_V_GRADIENT) {
+        paint_bg_gradient_core(cr, v->u.gradient, x, y, w, h, x, y, w, h,
+                               square);
+        return TRUE;
+    }
+    ns_image *img = b->media ? b->media->shape_image : NULL;
+    if (!img || !img->loaded || !img->texture) return FALSE;
+    int iw = ns_texture_get_width(img->texture);
+    int ih = ns_texture_get_height(img->texture);
+    if (iw <= 0 || ih <= 0) return FALSE;
+    ns_css_value once = { .kind = NS_CSS_V_KEYWORD };
+    ns_css_value size = { .kind = NS_CSS_V_SIZE };
+    char no_repeat[] = "no-repeat";
+    once.u.keyword = no_repeat;
+    if (b->kind == NS_BOX_IMAGE) {
+        double sx, sy, ox, oy;
+        texture_fit(b, iw, ih, &sx, &sy, &ox, &oy);
+        size.u.size.w = iw * sx;
+        size.u.size.h = ih * sy;
+        size.u.size.w_unit = size.u.size.h_unit = NS_CSS_UNIT_PX;
+        cairo_rectangle(cr, x, y, w, h);
+        cairo_clip(cr);
+        x += ox;
+        y += oy;
+    }
+    return paint_bg_image_core(cr, img, &once,
+                               b->kind == NS_BOX_IMAGE ? &size : NULL,
+                               NULL, NULL, FALSE, x, y, w, h,
+                               x, y, FLOAT_SHAPE_IMAGE_MAX,
+                               FLOAT_SHAPE_IMAGE_MAX, square);
+}
+
+static ns_float_shape *
+float_shape_from_image(const ns_box *b, const ns_css_value *v, double margin)
+{
+    double x = b->margin.left + b->border.left + b->padding.left;
+    double y = b->margin.top + b->border.top + b->padding.top;
+    double w = b->content_width, h = b->content_height;
+    int sw = (int)CLAMP(ceil(x + w + b->padding.right + b->border.right +
+                             b->margin.right), 0, FLOAT_SHAPE_IMAGE_MAX);
+    int sh = (int)CLAMP(ceil(y + h + b->padding.bottom + b->border.bottom +
+                             b->margin.bottom), 0, FLOAT_SHAPE_IMAGE_MAX);
+    if (sw <= 0 || sh <= 0 || w <= 0 || h <= 0) return NULL;
+    cairo_surface_t *surf = cairo_image_surface_create(CAIRO_FORMAT_A8, sw, sh);
+    if (cairo_surface_status(surf) != CAIRO_STATUS_SUCCESS) {
+        cairo_surface_destroy(surf);
+        return NULL;
+    }
+    cairo_t *cr = cairo_create(surf);
+    gboolean painted = float_shape_paint_image(cr, b, v, x, y, w, h);
+    cairo_destroy(cr);
+    cairo_surface_flush(surf);
+    ns_float_shape *shape = NULL;
+    if (painted) {
+        const char *t = ns_style_keyword(b->style, NS_CSS_SHAPE_IMAGE_THRESHOLD);
+        double threshold = t ? CLAMP(g_ascii_strtod(t, NULL), 0, 1) : 0;
+        shape = ns_float_shape_new_alpha(cairo_image_surface_get_data(surf),
+                                         cairo_image_surface_get_stride(surf),
+                                         sw, sh, threshold, margin);
+    }
+    cairo_surface_destroy(surf);
+    return shape;
+}
+
+ns_float_shape *
+ns_paint_float_shape(const ns_box *b)
+{
+    const ns_css_value *v = b->style ? b->style->values[NS_CSS_SHAPE_OUTSIDE]
+                                     : NULL;
+    if (!v || keyword_is(v, "none")) return NULL;
+    double margin = float_shape_margin(b);
+    if (v->kind == NS_CSS_V_URL || v->kind == NS_CSS_V_GRADIENT)
+        return float_shape_from_image(b, v, margin);
+    char *computed = ns_css_shape_computed_serialize(b->style, NULL,
+                                                     NS_CSS_SHAPE_OUTSIDE);
+    if (!computed) return NULL;
+    char *text = strstr(computed, "-box") ? g_strdup(computed)
+        : g_strconcat(computed, " margin-box", NULL);
+    double boxes[NS_CLIP_BOX_COUNT][4];
+    clip_path_reference_boxes(b, boxes);
+    for (int i = 0; i < NS_CLIP_BOX_COUNT; i++) {
+        boxes[i][0] -= b->x;
+        boxes[i][1] -= b->y;
+    }
+    ns_clip_shape shape;
+    ns_float_shape *area = NULL;
+    if (ns_css_clip_shape_resolve(text, boxes, &shape)) {
+        if (shape.kind == NS_CLIP_SHAPE_BOX) float_shape_box_radii(b, &shape);
+        area = ns_float_shape_new(&shape, margin);
+    }
+    ns_clip_shape_clear(&shape);
+    g_free(text);
+    g_free(computed);
+    return area;
+}
+
+static double
 box_content_x(const ns_box *b)
 {
     return b->x + b->margin.left + b->border.left + b->padding.left;

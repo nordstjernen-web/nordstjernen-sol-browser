@@ -1133,6 +1133,7 @@ ns_box_free(ns_box *box)
             g_free(cur->media->marker_image_src);
             g_free(cur->media->border_image_src);
             g_free(cur->media->mask_image_src);
+            g_free(cur->media->shape_image_src);
             if (cur->media->bg_layer_srcs)
                 g_ptr_array_free(cur->media->bg_layer_srcs, TRUE);
             if (cur->media->bg_layer_images)
@@ -1935,6 +1936,7 @@ ns_vertical_stack_text(const char *text)
 }
 static struct ns_image_cache *g_image_cache_for_layout;
 static const char    *g_base_url_for_layout;
+static const char    *g_document_url_for_layout;
 static GHashTable    *g_counters_for_layout;
 static ns_box *ns_layout_build_(const ns_node *doc, GHashTable *styles, double viewport_width);
 
@@ -10920,9 +10922,24 @@ typedef struct float_ref {
     int side;
     double top, bottom;
     double edge;
+    double outer_w;
+    ns_float_shape *shape;
 } float_ref;
 
 #define FLOAT_TAKES_NO_SPACE (-G_MAXDOUBLE)
+
+static void
+float_ref_clear(gpointer data)
+{
+    ns_float_shape_unref(((float_ref *)data)->shape);
+}
+
+static void
+floats_append(GArray *floats, const float_ref *ref)
+{
+    if (ref->shape) g_array_set_clear_func(floats, float_ref_clear);
+    g_array_append_vals(floats, ref, 1);
+}
 
 static double
 float_edge(double inset, double outer_w)
@@ -11004,6 +11021,52 @@ box_establishes_bfc(const ns_box *box)
            !box_overflow_goes_to_viewport(box);
 }
 
+static const char *
+node_document_url(const ns_node *n)
+{
+    for (const ns_node *p = n ? n->parent : NULL; p; p = p->parent) {
+        const char *url = p->kind == NS_NODE_ELEMENT
+            ? ns_element_get_attr(p, "data-nd-frame-url") : NULL;
+        if (url && *url) return url;
+    }
+    return g_document_url_for_layout;
+}
+
+static gboolean
+shape_image_readable(const ns_node *n, const ns_image *img)
+{
+    const char *url = img->final_url ? img->final_url : img->url;
+    const char *doc_url = node_document_url(n);
+    if (!url || !doc_url) return FALSE;
+    if (g_str_has_prefix(url, "data:")) return TRUE;
+    if (g_str_has_prefix(url, "blob:"))
+        return ns_net_blob_url_visible_to(url, doc_url);
+    if (ns_url_same_origin(url, doc_url)) return TRUE;
+    if (!img->anonymous_fetch || !img->cors_allow_origin) return FALSE;
+    g_autofree char *allowed = g_strstrip(g_strdup(img->cors_allow_origin));
+    return strcmp(allowed, "*") == 0 || ns_url_same_origin(allowed, doc_url);
+}
+
+static void
+box_collect_shape_image(ns_box *box, const char *src)
+{
+    ns_box_media *m = ns_box_media_ensure(box);
+    if (!m->shape_image_src) m->shape_image_src = g_strdup(src);
+    ns_image *img = collect_peek_image(m->shape_image_src);
+    m->shape_image = img && shape_image_readable(box->dom, img) ? img : NULL;
+}
+
+static ns_float_shape *
+float_shape_of(ns_box *box)
+{
+    const ns_css_value *v = box->style ? box->style->values[NS_CSS_SHAPE_OUTSIDE]
+                                       : NULL;
+    if (!v) return NULL;
+    if (v->kind == NS_CSS_V_URL && v->u.url)
+        box_collect_shape_image(box, v->u.url);
+    return ns_paint_float_shape(box);
+}
+
 static void
 collect_escaping_floats(ns_box *box, GArray *floats, double inner_x, double cw,
                         int depth)
@@ -11026,8 +11089,10 @@ collect_escaping_floats(ns_box *box, GArray *floats, double inner_x, double cw,
             .edge = float_edge(side == 0
                                ? box->x - inner_x
                                : inner_x + cw - box->x - outer_w, outer_w),
+            .outer_w = outer_w,
+            .shape = float_shape_of(box),
         };
-        g_array_append_val(floats, ref);
+        floats_append(floats, &ref);
         return;
     }
     if (box_establishes_bfc(box)) return;
@@ -11057,6 +11122,43 @@ floats_offsets_at(const GArray *floats, double y,
                   double *left_out, double *right_out)
 {
     floats_offsets_over(floats, y, y, left_out, right_out);
+}
+
+static double
+float_shape_edge_beside(const float_ref *f, double top, double bottom)
+{
+    double from = 0, to = 0;
+    double height = f->bottom - f->top;
+    if (!ns_float_shape_extent(f->shape, MAX(top - f->top, 0),
+                               MIN(bottom - f->top, height), &from, &to))
+        return 0;
+    return f->side == 0 ? f->edge - f->outer_w + CLAMP(to, 0, f->outer_w)
+                        : f->edge - CLAMP(from, 0, f->outer_w);
+}
+
+static gboolean
+floats_line_offsets(const GArray *floats, double top, double line_h,
+                    double *left_out, double *right_out)
+{
+    double bottom = top + line_h;
+    double plain_bottom = top + MAX(line_h - 0.5, 0);
+    double l = 0, r = 0;
+    gboolean shaped = FALSE;
+    for (guint i = 0; floats && i < floats->len; i++) {
+        const float_ref *f = &g_array_index(floats, float_ref, i);
+        if (f->bottom <= top || f->bottom <= f->top) continue;
+        if (f->top > top && f->top >= (f->shape ? bottom : plain_bottom)) continue;
+        double edge = f->edge;
+        if (f->shape) {
+            shaped = TRUE;
+            edge = float_shape_edge_beside(f, top, bottom);
+        }
+        double *offset = f->side == 0 ? &l : &r;
+        if (edge > *offset) *offset = edge;
+    }
+    *left_out = l;
+    *right_out = r;
+    return shaped;
 }
 
 static gboolean
@@ -11164,11 +11266,12 @@ floats_inherit(GArray *floats, const inherited_floats *from, double inner_x,
         if (f->bottom <= from_y) continue;
         float_ref inherited = {
             .side = f->side, .top = f->top, .bottom = f->bottom,
-            .edge = f->edge,
+            .edge = f->edge, .outer_w = f->outer_w,
+            .shape = ns_float_shape_ref(f->shape),
         };
         if (f->edge != FLOAT_TAKES_NO_SPACE)
             inherited.edge += f->side == 0 ? left_shift : right_shift;
-        g_array_append_val(floats, inherited);
+        floats_append(floats, &inherited);
     }
 }
 
@@ -11250,7 +11353,8 @@ inline_run_narrow_for_float(ns_box *run, const GArray *floats, double inner_x,
                             const ns_style *inherited)
 {
     double left_off = 0, right_off = 0;
-    floats_offsets_at(floats, run->y, &left_off, &right_off);
+    floats_line_offsets(floats, run->y, run->content_height, &left_off,
+                        &right_off);
     double narrowed = MAX(cw - left_off - right_off, 0);
     double height = run->content_height;
     double x = run->x;
@@ -11267,34 +11371,7 @@ inline_run_narrow_for_float(ns_box *run, const GArray *floats, double inner_x,
     return narrowed;
 }
 
-static gboolean
-floats_advance_to_fit(const GArray *floats, double cw, double need,
-                      double *y, double *left_out, double *right_out)
-{
-    gboolean moved = FALSE;
-    for (;;) {
-        double left = 0, right = 0;
-        floats_offsets_at(floats, *y, &left, &right);
-        double next_y = *y;
-        gboolean advanced = FALSE;
-        if (cw - left - right + 0.5 < need) {
-            for (guint i = 0; i < floats->len; i++) {
-                const float_ref *f = &g_array_index(floats, float_ref, i);
-                if (f->bottom > *y && (!advanced || f->bottom < next_y)) {
-                    next_y = f->bottom;
-                    advanced = TRUE;
-                }
-            }
-        }
-        if (!advanced || next_y <= *y) {
-            *left_out = left;
-            *right_out = right;
-            return moved;
-        }
-        *y = next_y;
-        moved = TRUE;
-    }
-}
+#define FLOAT_SHAPE_STEPS 1024
 
 static gboolean
 floats_advance_line_to_fit(const GArray *floats, double cw, double need,
@@ -11304,7 +11381,7 @@ floats_advance_line_to_fit(const GArray *floats, double cw, double need,
     gboolean moved = FALSE;
     for (;;) {
         double left = 0, right = 0;
-        floats_offsets_over(floats, *y, *y + line_h, &left, &right);
+        gboolean shaped = floats_line_offsets(floats, *y, line_h, &left, &right);
         double next_y = *y;
         gboolean advanced = FALSE;
         if (cw - left - right + 0.5 < need) {
@@ -11316,6 +11393,8 @@ floats_advance_line_to_fit(const GArray *floats, double cw, double need,
                 }
             }
         }
+        if (shaped && advanced)
+            next_y = MIN(next_y, *y + MAX((next_y - *y) / FLOAT_SHAPE_STEPS, 1));
         if (!advanced || next_y <= *y) {
             *left_out = left;
             *right_out = right;
@@ -19104,8 +19183,7 @@ inline_run_break_before_float_change(const ns_box *run, const GArray *floats,
             atomic_top += height;
         }
         double l = 0, r = 0;
-        floats_offsets_over(floats, run->y + top,
-                            run->y + top + MAX(height - 0.5, 0), &l, &r);
+        floats_line_offsets(floats, run->y + top, height, &l, &r);
         if (fabs(l - left_off) > 0.5 || fabs(r - right_off) > 0.5) {
             split = (gsize)ns_pango_layout_iter_get_line_readonly(iter)->start_index;
             break;
@@ -19164,16 +19242,43 @@ text_lines_can_continue(const ns_box *box, const ns_style *inherited)
 }
 
 static void
+inline_run_layout_in_band(ns_box *run, double x, double y, double avail,
+                          double cw, const ns_style *inherited)
+{
+    run->x = x;
+    run->y = y;
+    g_inline_atomic_cb_w = cw;
+    layout_box(run, avail, inherited);
+    g_inline_atomic_cb_w = 0;
+}
+
+static void
 inline_run_fit_first_line(ns_box *run, const GArray *floats, double inner_x,
                           double cw, double *line_y, double *left_off,
                           double *right_off, double *cw_avail,
                           const ns_style *inherited)
 {
+    double laid_h = 0;
     for (int attempt = 0; attempt < 8; attempt++) {
-        double line_h = MAX(inline_run_first_line_height(run) - 0.5, 0);
+        double line_h = inline_run_first_line_height(run);
         double l = 0, r = 0;
-        floats_offsets_over(floats, *line_y, *line_y + line_h, &l, &r);
-        if (l <= *left_off + 0.5 && r <= *right_off + 0.5) return;
+        gboolean shaped = floats_line_offsets(floats, *line_y, line_h, &l, &r);
+        if (l <= *left_off + 0.5 && r <= *right_off + 0.5) {
+            if (!shaped || line_h >= laid_h || (l > *left_off - 0.5 &&
+                                                r > *right_off - 0.5))
+                return;
+            inline_run_layout_in_band(run, inner_x + l, *line_y, cw - l - r, cw,
+                                      inherited);
+            if (inline_run_first_line_height(run) > line_h + 0.01) {
+                inline_run_layout_in_band(run, inner_x + *left_off, *line_y,
+                                          *cw_avail, cw, inherited);
+                return;
+            }
+            *left_off = l;
+            *right_off = r;
+            *cw_avail = MAX(cw - l - r, 0);
+            return;
+        }
         double need = style_lines_never_wrap(inherited)
             ? 0 : inline_run_first_word_width(run, inherited);
         if (cw - l - r + 0.5 < need)
@@ -19181,11 +19286,9 @@ inline_run_fit_first_line(ns_box *run, const GArray *floats, double inner_x,
         *left_off = l;
         *right_off = r;
         *cw_avail = MAX(cw - l - r, 0);
-        run->x = inner_x + l;
-        run->y = *line_y;
-        g_inline_atomic_cb_w = cw;
-        layout_box(run, *cw_avail, inherited);
-        g_inline_atomic_cb_w = 0;
+        laid_h = line_h;
+        inline_run_layout_in_band(run, inner_x + l, *line_y, *cw_avail, cw,
+                                  inherited);
     }
 }
 
@@ -20006,8 +20109,8 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
             double float_y = cursor_y + prev_margin_bottom;
             if (!clr && inline_line_top >= 0 && inline_line_top < cursor_y) {
                 double line_l = 0, line_r = 0;
-                floats_offsets_over(floats, inline_line_top,
-                                    MAX(inline_line_bottom - 0.5, inline_line_top),
+                floats_line_offsets(floats, inline_line_top,
+                                    inline_line_bottom - inline_line_top,
                                     &line_l, &line_r);
                 if (inline_line_used_w + avail <= cw - line_l - line_r + 0.5)
                     float_y = inline_line_top;
@@ -20081,8 +20184,10 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
                     + c->margin.bottom,
                 .edge = float_edge(fside == 0 ? left_off : right_off,
                                    actual_outer),
+                .outer_w = actual_outer,
+                .shape = float_shape_of(c),
             };
-            g_array_append_val(floats, fr);
+            floats_append(floats, &fr);
             if (continued_run) {
                 floats_after_run = TRUE;
                 if (float_has_adjacent_space(c)) space_after_run = TRUE;
@@ -20184,9 +20289,8 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
             if (continued_run && floats_after_run && c->kind == NS_BOX_INLINE &&
                 c->text && inline_line_top >= 0) {
                 double l = 0, r = 0;
-                floats_offsets_over(floats, inline_line_top,
-                                    MAX(inline_line_bottom - 0.5, inline_line_top),
-                                    &l, &r);
+                floats_line_offsets(floats, inline_line_top,
+                                    inline_line_bottom - inline_line_top, &l, &r);
                 double start_x = inner_x + l;
                 double end_x = continued_run->x + inline_line_used_w +
                     (space_after_run && !style_preserves_spaces(child_inherited)
@@ -20206,12 +20310,12 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
             floats_after_run = FALSE;
             space_after_run = FALSE;
             if (!continued)
-                floats_offsets_at(floats, line_y, &left_off, &right_off);
+                floats_line_offsets(floats, line_y, 0, &left_off, &right_off);
             if (!continued && !style_lines_never_wrap(box->style) &&
                 left_off + right_off > 0)
-                floats_advance_to_fit(floats, cw,
-                                      inline_run_first_word_width(c, child_inherited),
-                                      &line_y, &left_off, &right_off);
+                floats_advance_line_to_fit(
+                    floats, cw, inline_run_first_word_width(c, child_inherited),
+                    0, &line_y, &left_off, &right_off);
             double cw_avail = cw - left_off - right_off;
             if (cw_avail < 0) cw_avail = 0;
             c->x = inner_x + left_off;
@@ -20220,9 +20324,9 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
             layout_box(c, cw_avail, child_inherited);
             if (cw_avail < cw &&
                 inline_run_leading_atomic_outer_width(c) > cw_avail + 0.5 &&
-                floats_advance_to_fit(floats, cw,
-                                      inline_run_leading_atomic_outer_width(c),
-                                      &line_y, &left_off, &right_off)) {
+                floats_advance_line_to_fit(
+                    floats, cw, inline_run_leading_atomic_outer_width(c), 0,
+                    &line_y, &left_off, &right_off)) {
                 cw_avail = cw - left_off - right_off;
                 if (cw_avail < 0) cw_avail = 0;
                 c->x = inner_x + left_off;
@@ -20673,7 +20777,8 @@ ns_box *
 ns_layout_build(const ns_node *doc, GHashTable *styles, double viewport_width,
                 const ns_node *focused_input, gsize focused_caret_byte,
                 gsize focused_sel_anchor_byte,
-                struct ns_image_cache *image_cache, const char *base_url)
+                struct ns_image_cache *image_cache, const char *base_url,
+                const char *document_url)
 {
     g_focused_input_for_layout = focused_input;
     g_focused_is_contenteditable_for_layout =
@@ -20694,6 +20799,7 @@ ns_layout_build(const ns_node *doc, GHashTable *styles, double viewport_width,
     g_focused_sel_anchor_byte_for_layout = focused_sel_anchor_byte;
     g_image_cache_for_layout = image_cache;
     g_base_url_for_layout = base_url;
+    g_document_url_for_layout = document_url;
     ns_image_cache_begin_generation(image_cache);
     g_counters_for_layout = build_counter_snapshots(doc, styles);
     ns_paint_i18n_memo_begin();
@@ -20718,6 +20824,7 @@ ns_layout_build(const ns_node *doc, GHashTable *styles, double viewport_width,
     g_focused_sel_anchor_byte_for_layout = 0;
     g_image_cache_for_layout = NULL;
     g_base_url_for_layout = NULL;
+    g_document_url_for_layout = NULL;
     if (g_counters_for_layout) {
         g_hash_table_destroy(g_counters_for_layout);
         g_counters_for_layout = NULL;
@@ -23482,6 +23589,7 @@ collect_images_walk(const ns_box *b, GPtrArray *out)
         g_ptr_array_add(out, (gpointer)b);
     if (b->media && (b->media->bg_image_src || b->media->marker_image_src ||
                      b->media->border_image_src || b->media->mask_image_src ||
+                     b->media->shape_image_src ||
                      b->media->svg_image_srcs))
         g_ptr_array_add(out, (gpointer)b);
     if (ns_box_skips_contents(b)) return;
