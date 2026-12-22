@@ -308,7 +308,7 @@ own `b_pgo` rejects the Rust targets).
 
 ## Release maintenance branches
 
-Every release from 1.0.60 on must have a maintenance branch, where
+Every release from 1.0.59 on must have a maintenance branch, where
 security fixes are backported.
 
 - **Create the branch with the release.** Name it `maintenance/<version>`

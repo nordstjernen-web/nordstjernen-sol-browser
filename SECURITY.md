@@ -29,7 +29,7 @@ tested; the others are checked and fixed too.
 
 Fixes land on the `main` branch of each repository first.
 
-- **Nordstjernen Sol**: every release from 1.0.60 on has a maintenance
+- **Nordstjernen Sol**: every release from 1.0.59 on has a maintenance
   branch, `maintenance/<version>`, where security fixes that affect it are
   backported. Of the earlier releases, only the latest is supported.
 - **Northstar and Southstar**: only the latest release is supported.
