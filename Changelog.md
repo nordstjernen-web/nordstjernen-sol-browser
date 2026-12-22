@@ -5,6 +5,11 @@ Changelog:
 ======
 * Translations: complete Norwegian (Bokmål), Danish and Swedish
   catalogues. Nynorsk (`nn`) and `no` locales use the Bokmål one.
+* Translations: the German, French, Spanish, Portuguese, Italian,
+  Dutch, Russian, Ukrainian, Polish, Turkish, Japanese, Chinese and
+  Korean catalogues are complete too. Each lacked 74 strings, among them
+  the zoom, print and save entries of the menu, link context menus,
+  downloads, site permissions and plug-in dialogs.
 * Translations: 128 strings to translate instead of 193. Tooltips,
   menu entries and status messages that said the same thing in different
   words share one string, and the developer tools, the task manager's
