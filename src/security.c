@@ -1369,6 +1369,53 @@ ns_security_seccomp_init(void)
 #endif
 }
 
+#elif defined(NS_APP_STORE)
+
+#include <Security/Security.h>
+#include <stdlib.h>
+#include <sys/resource.h>
+
+static gboolean
+ns_app_sandbox_entitled(void)
+{
+    SecTaskRef task = SecTaskCreateFromSelf(kCFAllocatorDefault);
+    if (!task) return FALSE;
+    CFTypeRef value = SecTaskCopyValueForEntitlement(
+        task, CFSTR("com.apple.security.app-sandbox"), NULL);
+    gboolean entitled = value && CFGetTypeID(value) == CFBooleanGetTypeID() &&
+                        CFBooleanGetValue(value);
+    if (value) CFRelease(value);
+    CFRelease(task);
+    return entitled;
+}
+
+void
+ns_security_sandbox_init(const char *self_exe)
+{
+    (void)self_exe;
+    if (ns_security_env_flag("NS_NO_SANDBOX")) {
+        ns_status.sandbox_disabled = TRUE;
+        return;
+    }
+    if (!ns_app_sandbox_entitled()) {
+        g_critical("sandbox: this App Store build is not signed with the "
+                   "App Sandbox entitlement, refusing to run unconfined");
+        _exit(78);
+    }
+    ns_status.app_sandbox = TRUE;
+    if (ns_process_exec_denied) {
+        const struct rlimit no_children = { 0, 0 };
+        if (setrlimit(RLIMIT_NPROC, &no_children) != 0)
+            g_warning("sandbox: could not forbid child processes: %s",
+                      g_strerror(errno));
+    }
+}
+
+void
+ns_security_seccomp_init(void)
+{
+}
+
 #elif defined(__APPLE__)
 
 #include <limits.h>

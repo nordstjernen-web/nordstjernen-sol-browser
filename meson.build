@@ -159,6 +159,13 @@ if is_mobile
   add_project_arguments('-DNS_MOBILE=1', language: 'c')
 endif
 
+if get_option('app_store')
+  if host_machine.system() != 'darwin'
+    error('-Dapp_store=true builds for the Mac App Store and needs macOS')
+  endif
+  add_project_arguments('-DNS_APP_STORE=1', language: 'c')
+endif
+
 # Android builds only the embeddable engine library, driven by the JNI host app
 # in android/. It links the GLib/cairo/pango graphics stack directly instead of
 # GTK 4: the engine uses no GTK widgets, and GdkTexture is replaced by the

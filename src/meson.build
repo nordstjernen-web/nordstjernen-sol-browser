@@ -210,6 +210,11 @@ nordstjernen_platform_deps = [glib, gobject, gio, sqlite3, libpsl]
 if have_seccomp
   nordstjernen_platform_deps += [libseccomp]
 endif
+if get_option('app_store')
+  nordstjernen_platform_deps += [dependency('appleframeworks',
+                                            modules: ['CoreFoundation',
+                                                      'Security'])]
+endif
 
 libns_platform = static_library(
   'ns-platform',
