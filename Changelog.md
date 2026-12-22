@@ -1,6 +1,9 @@
 Changelog:
 ==Significant changes in each release:
 
+1.0.61-dev:
+======
+
 1.0.60:
 ======
 * macOS: a Mac App Store variant. `-Dapp_store=true` relies on Apple's
