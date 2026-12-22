@@ -21671,7 +21671,7 @@ static const char *const ns_css_computed_props[] = {
     "border-top-right-radius", "border-top-style", "border-top-width", "bottom",
     "box-decoration-break", "box-shadow", "box-sizing", "break-after", "break-before",
     "break-inside", "clear", "clip", "clip-path", "column-count", "column-gap", "column-height",
-    "column-span", "column-width", "contain", "contain-intrinsic-height",
+    "column-fill", "column-span", "column-width", "contain", "contain-intrinsic-height",
     "contain-intrinsic-width", "container-name", "container-type", "content",
     "content-visibility", "corner-bottom-left-shape", "corner-bottom-right-shape",
     "corner-end-end-shape", "corner-end-start-shape", "corner-start-end-shape",
@@ -46543,6 +46543,24 @@ ns_block_box_for_this(JSContext *ctx, JSValueConst this_val)
     return ns_box_wraps_blocks_in_inline(b) ? NULL : b;
 }
 
+static void
+ns_box_fragments_union(const ns_box *b, double *x, double *y,
+                       double *w, double *h)
+{
+    ns_box_visual_border_box(b, x, y, w, h);
+    double x1 = *x + *w, y1 = *y + *h;
+    for (b = b->next_fragment; b; b = b->next_fragment) {
+        double fx, fy, fw, fh;
+        ns_box_visual_border_box(b, &fx, &fy, &fw, &fh);
+        *x = MIN(*x, fx);
+        *y = MIN(*y, fy);
+        x1 = MAX(x1, fx + fw);
+        y1 = MAX(y1, fy + fh);
+    }
+    *w = x1 - *x;
+    *h = y1 - *y;
+}
+
 static JSValue
 ns_element_getBoundingClientRect(JSContext *ctx, JSValueConst this_val,
                                  int argc, JSValueConst *argv)
@@ -46562,7 +46580,9 @@ ns_element_getBoundingClientRect(JSContext *ctx, JSValueConst this_val,
         got_box = TRUE;
     else if (!b && ns_inline_rect_for_this(ctx, this_val, &x, &y, &w, &h))
         got_box = TRUE;
-    if (b && !ns_block_in_inline_rect(b, TRUE, &x, &y, &w, &h))
+    if (b && b->next_fragment)
+        ns_box_fragments_union(b, &x, &y, &w, &h);
+    else if (b && !ns_block_in_inline_rect(b, TRUE, &x, &y, &w, &h))
         ns_box_visual_border_box(b, &x, &y, &w, &h);
     if (got_box) ns_point_to_client(ctx, node, &x, &y);
     return ns_make_dom_rect(ctx, x, y, w, h);
@@ -49444,7 +49464,18 @@ ns_element_getClientRects(JSContext *ctx, JSValueConst this_val,
 {
     (void)argc; (void)argv;
     JSValue arr = JS_NewArray(ctx);
-    if (!ns_box_for_this(ctx, this_val)) {
+    const ns_box *box = ns_box_for_this(ctx, this_val);
+    if (box && box->next_fragment) {
+        guint32 i = 0;
+        for (const ns_box *f = box; f; f = f->next_fragment) {
+            double x, y, w, h;
+            ns_box_visual_border_box(f, &x, &y, &w, &h);
+            ns_point_to_client(ctx, ns_unwrap_element(this_val), &x, &y);
+            JS_SetPropertyUint32(ctx, arr, i++, ns_make_dom_rect(ctx, x, y, w, h));
+        }
+        return arr;
+    }
+    if (!box) {
         ns_js *js = js_from_ctx(ctx);
         const ns_node *node = ns_unwrap_element(this_val);
         if (js && node && node->kind == NS_NODE_ELEMENT &&

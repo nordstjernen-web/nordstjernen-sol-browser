@@ -493,7 +493,10 @@ box_border_radii(const ns_box *b)
                b->border.left + b->border.right;
     double h = b->content_height + b->padding.top + b->padding.bottom +
                b->border.top + b->border.bottom;
-    return style_border_radii(b->style, w, h);
+    corner_radii radii = style_border_radii(b->style, w, h);
+    if (b->fragment_tail) radii.tl = radii.tlv = radii.tr = radii.trv = 0;
+    if (b->next_fragment) radii.bl = radii.blv = radii.br = radii.brv = 0;
+    return radii;
 }
 
 static gboolean
@@ -1965,6 +1968,45 @@ style_shows_resize_grip(const ns_style *s, const ns_node *dom)
     return ns_node_is_tag(dom, NS_TAG_TEXTAREA) ||
            !keyword_is(s->values[NS_CSS_OVERFLOW_X], "visible") ||
            !keyword_is(s->values[NS_CSS_OVERFLOW_Y], "visible");
+}
+
+static void
+paint_column_rules(cairo_t *cr, const ns_box *b)
+{
+    double rule_w = length_or(b->style->values[NS_CSS_COLUMN_RULE_WIDTH], 0);
+    const ns_css_value *style = b->style->values[NS_CSS_COLUMN_RULE_STYLE];
+    if (rule_w <= 0 || !style || style->kind != NS_CSS_V_KEYWORD ||
+        keyword_is(style, "none") || keyword_is(style, "hidden"))
+        return;
+    double col_gap = 16;
+    (void)ns_css_used_column_count(b->style, b->content_width, &col_gap);
+    double x = b->x + b->margin.left + b->border.left + b->padding.left;
+    double y = b->y + b->margin.top + b->border.top + b->padding.top;
+    cairo_save(cr);
+    set_source_rgba(cr, rgba_of(b->style->values[NS_CSS_COLUMN_RULE_COLOR],
+                                0.50, 0.50, 0.50, 1.0));
+    cairo_set_line_width(cr, rule_w);
+    if (keyword_is(style, "dashed")) {
+        double dashes[] = { rule_w * 3, rule_w * 2 };
+        cairo_set_dash(cr, dashes, 2, 0);
+    } else if (keyword_is(style, "dotted")) {
+        double dashes[] = { rule_w, rule_w };
+        cairo_set_dash(cr, dashes, 2, 0);
+    }
+    for (guint i = 0; i < b->column_sets->len; i++) {
+        const ns_column_set *set = &g_array_index(b->column_sets, ns_column_set, i);
+        double height = set->fills_box ? MAX(set->height, b->content_height - set->y)
+                                       : set->height;
+        for (int col = 1; col < set->columns; col++) {
+            double start = x + set->first_x + col * set->stride;
+            double rx = set->stride > 0
+                ? start - col_gap / 2 : start + set->col_w + col_gap / 2;
+            cairo_move_to(cr, rx, y + set->y);
+            cairo_line_to(cr, rx, y + set->y + height);
+            cairo_stroke(cr);
+        }
+    }
+    cairo_restore(cr);
 }
 
 static void
@@ -9928,7 +9970,7 @@ static void
 paint_marker(cairo_t *cr, const ns_box *b)
 {
     const ns_style *s = b->style;
-    if (!li_generates_marker(b->dom, s)) return;
+    if (b->fragment_tail || !li_generates_marker(b->dom, s)) return;
     if (ns_paint_li_is_inside(s)) return;
     const ns_css_value *lst = s ? s->values[NS_CSS_LIST_STYLE_TYPE] : NULL;
     const char *style_kw = NULL;
@@ -13164,44 +13206,7 @@ paint_walk_box(cairo_t *cr, const ns_box *b, const char *highlight)
     if (clip_overflow && !scrollbars_deferred)
         paint_box_scrollbars(cr, b, TRUE);
 
-    if (b->kind == NS_BOX_BLOCK && b->style && b->columns >= 2) {
-        double col_gap = 16;
-        int n_cols = b->columns;
-        (void)ns_css_used_column_count(b->style, b->content_width, &col_gap);
-        {
-            double rule_w = length_or(b->style->values[NS_CSS_COLUMN_RULE_WIDTH], 0);
-            const ns_css_value *rstyle =
-                b->style->values[NS_CSS_COLUMN_RULE_STYLE];
-            gboolean rdrawable = rstyle && rstyle->kind == NS_CSS_V_KEYWORD &&
-                rstyle->u.keyword && strcmp(rstyle->u.keyword, "none") != 0 &&
-                strcmp(rstyle->u.keyword, "hidden") != 0;
-            if (rule_w > 0 && rdrawable) {
-                rgba rc = rgba_of(b->style->values[NS_CSS_COLUMN_RULE_COLOR],
-                                  0.50, 0.50, 0.50, 1.0);
-                double inx = b->x + b->margin.left + b->border.left + b->padding.left;
-                double iny = b->y + b->margin.top  + b->border.top  + b->padding.top;
-                double cw = b->content_width;
-                double col_w = (cw - col_gap * (n_cols - 1)) / n_cols;
-                cairo_save(cr);
-                set_source_rgba(cr, rc);
-                cairo_set_line_width(cr, rule_w);
-                if (strcmp(rstyle->u.keyword, "dashed") == 0) {
-                    double dashes[] = { rule_w * 3, rule_w * 2 };
-                    cairo_set_dash(cr, dashes, 2, 0);
-                } else if (strcmp(rstyle->u.keyword, "dotted") == 0) {
-                    double dashes[] = { rule_w, rule_w };
-                    cairo_set_dash(cr, dashes, 2, 0);
-                }
-                for (int i = 0; i < n_cols - 1; i++) {
-                    double rx = inx + col_w * (i + 1) + col_gap * i + col_gap / 2.0;
-                    cairo_move_to(cr, rx, iny);
-                    cairo_line_to(cr, rx, iny + b->content_height);
-                    cairo_stroke(cr);
-                }
-                cairo_restore(cr);
-            }
-        }
-    }
+    if (b->column_sets) paint_column_rules(cr, b);
     if (clip_overflow) cairo_restore(cr);
     if (entries != entries_buf) g_free(entries);
 
