@@ -448,15 +448,54 @@ config_free_strings(ns_config *c)
 
 static const char *const unprompted_keys[] = {
     "speculative_preload", "async_image_decode", "images_enabled",
-    "cache_cap_mb",
+    "cache_cap_mb", "cache_enabled",
+};
+
+static const struct { const char *key; const char *value; } safer_values[] = {
+    { "do_not_track", "true" },          { "global_privacy_control", "true" },
+    { "strip_tracking_params", "true" }, { "safe_browsing", "true" },
+    { "https_first", "true" },           { "remote_control", "false" },
+    { "webgl_enabled", "false" },        { "webgpu", "false" },
 };
 
 static gboolean
-config_key_needs_prompt(const char *key)
+config_change_needs_prompt(const char *key, const char *value)
 {
     for (gsize k = 0; k < G_N_ELEMENTS(unprompted_keys); k++)
         if (strcmp(key, unprompted_keys[k]) == 0) return FALSE;
+    for (gsize k = 0; k < G_N_ELEMENTS(safer_values); k++)
+        if (strcmp(key, safer_values[k].key) == 0)
+            return strcmp(value, safer_values[k].value) != 0;
     return TRUE;
+}
+
+static const struct { const char *key; const char *label; } field_labels[] = {
+    { "home_url", "Home page" },
+    { "search_engine", "Search engine" },
+    { "cookie_policy", "Cookies" },
+    { "do_not_track", "Send \u201cDo Not Track\u201d" },
+    { "safe_browsing", "Block dangerous sites" },
+    { "global_privacy_control", "Send Global Privacy Control" },
+    { "strip_tracking_params", "Strip tracking parameters" },
+    { "https_first", "HTTPS-First" },
+    { "javascript_enabled", "JavaScript" },
+    { "webgl_enabled", "WebGL" },
+    { "webgpu", "WebGPU" },
+    { "local_storage_enabled", "Local storage" },
+    { "cache_enabled", "Cache" },
+    { "remote_control", "Allow remote control" },
+    { "http_proxy", "Proxy address" },
+    { "https_proxy", "Proxy address" },
+    { "no_proxy", "No proxy for" },
+};
+
+static const char *
+config_field_label(const char *key)
+{
+    for (gsize k = 0; k < G_N_ELEMENTS(field_labels); k++)
+        if (strcmp(key, field_labels[k].key) == 0)
+            return field_labels[k].label;
+    return key;
 }
 
 static gboolean
@@ -489,6 +528,20 @@ config_display_value(const char *raw)
     return g_string_free(out, FALSE);
 }
 
+static char *
+config_field_shown(const cfg_field *f, const char *value)
+{
+    if (f->kind == CFG_BOOL)
+        return g_strdup(strcmp(value, "true") == 0 ? "On" : "Off");
+    if (f->kind == CFG_COOKIE)
+        return g_strdup(strcmp(value, "always") == 0  ? "Allow all"
+                        : strcmp(value, "never") == 0 ? "Block all"
+                                                      : "Block third-party");
+    if (!*value) return g_strdup("none");
+    g_autofree char *safe = config_display_value(value);
+    return g_strdup_printf("\u201c%s\u201d", safe);
+}
+
 void
 ns_config_defer_saves(gboolean defer)
 {
@@ -512,14 +565,16 @@ ns_config_sensitive_changes(const char *text)
     GString *out = g_string_new(NULL);
     for (gsize i = 0; i < G_N_ELEMENTS(cfg_fields); i++) {
         const cfg_field *f = &cfg_fields[i];
-        if (!config_key_needs_prompt(f->key)) continue;
         g_autofree char *was = field_string(&g_cfg, f);
         g_autofree char *now = field_string(&proposed, f);
         if (strcmp(was, now) == 0) continue;
-        g_autofree char *was_shown = config_display_value(was);
-        g_autofree char *now_shown = config_display_value(now);
-        g_string_append_printf(out, "%s: \u201c%s\u201d \u2192 \u201c%s\u201d\n",
-                               f->key, was_shown, now_shown);
+        if (!config_change_needs_prompt(f->key, now)) continue;
+        g_autofree char *was_shown = config_field_shown(f, was);
+        g_autofree char *now_shown = config_field_shown(f, now);
+        g_autofree char *line = g_strdup_printf(
+            "%s: %s \u2192 %s\n", config_field_label(f->key), was_shown,
+            now_shown);
+        if (!g_str_has_suffix(out->str, line)) g_string_append(out, line);
     }
     config_free_strings(&proposed);
     if (out->len == 0) {

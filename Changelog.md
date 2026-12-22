@@ -3,6 +3,16 @@ Changelog:
 
 1.0.61-dev:
 ======
+* Settings: "Saved" appears only once a change is stored, and cancelling
+  the confirmation puts the control back. The page claimed success, and
+  kept showing the new value, whatever the answer was.
+* Settings: the confirmation names settings as the page does, and is
+  skipped for the cache switch and for changes that only make the
+  browser safer, such as turning on "Do Not Track" or turning off WebGL.
+* Settings: cancelling the uBlock Origin Lite installation makes its
+  button usable again, clearing browsing data no longer reports the
+  history as cleared before that is confirmed, and custom home page and
+  search addresses are checked before they are saved.
 * Translations: complete Norwegian (Bokmål), Danish and Swedish
   catalogues. Nynorsk (`nn`) and `no` locales use the Bokmål one.
 * Translations: the German, French, Spanish, Portuguese, Italian,

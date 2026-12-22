@@ -26,6 +26,7 @@ typedef struct {
     char *name;
     char *copy;
     char *digest;
+    NsProcView *view;
 } PluginRequest;
 
 static char *
@@ -114,6 +115,7 @@ static void
 plugin_request_free(PluginRequest *r)
 {
     if (r->copy) g_unlink(r->copy);
+    ns_proc_view_unref(r->view);
     g_free(r->op);
     g_free(r->name);
     g_free(r->copy);
@@ -288,6 +290,7 @@ on_plugin_confirmed(GObject *src, GAsyncResult *res, gpointer data)
     } else if (yes) {
         plugin_install_copy(r);
     }
+    if (r->copy) ns_proc_view_reload_settings(r->view);
     plugin_request_free(r);
 }
 
@@ -356,7 +359,8 @@ plugin_choose_file(GtkWindow *parent)
 }
 
 void
-ns_plugins_handle_request(GtkWindow *parent, const char *request)
+ns_plugins_handle_request(GtkWindow *parent, NsProcView *view,
+                          const char *request)
 {
     if (!request || !*request) return;
     const char *space = strchr(request, ' ');
@@ -378,10 +382,12 @@ ns_plugins_handle_request(GtkWindow *parent, const char *request)
         PluginRequest *r = g_new0(PluginRequest, 1);
         r->op = g_strdup(op);
         r->name = g_strdup(name);
+        r->view = ns_proc_view_ref(view);
         if (g_str_equal(op, "staged")) {
             gboolean taken = plugin_take_staged(r);
             plugin_discard_staged(name);
             if (!taken) {
+                ns_proc_view_reload_settings(view);
                 plugin_request_free(r);
                 return;
             }
