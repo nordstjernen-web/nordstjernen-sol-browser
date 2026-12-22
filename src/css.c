@@ -35862,6 +35862,44 @@ incr_var_maps_equal(const ns_var_map *a, const ns_var_map *b)
     return TRUE;
 }
 
+static gboolean
+var_map_contents_equal(const ns_var_map *a, const ns_var_map *b)
+{
+    GPtrArray *an = ns_var_map_names(a);
+    GPtrArray *bn = ns_var_map_names(b);
+    gboolean equal = an->len == bn->len;
+    for (guint i = 0; equal && i < an->len; i++) {
+        const char *name = g_ptr_array_index(an, i);
+        equal = strcmp(name, g_ptr_array_index(bn, i)) == 0 &&
+                g_strcmp0(ns_var_map_lookup(a, name),
+                          ns_var_map_lookup(b, name)) == 0;
+    }
+    g_ptr_array_unref(an);
+    g_ptr_array_unref(bn);
+    return equal;
+}
+
+gboolean
+ns_var_map_equal(const ns_var_map *a, const ns_var_map *b, GHashTable *proven)
+{
+    const ns_var_map *x = a, *y = b;
+    while (x != y && x && y && g_hash_table_lookup(proven, x) != y) {
+        if (!incr_var_layers_equal(x->own, y->own)) break;
+        x = x->parent;
+        y = y->parent;
+    }
+    gboolean rest_equal =
+        x == y || (x && y && g_hash_table_lookup(proven, x) == y);
+    if (!rest_equal) {
+        if (!var_map_contents_equal(a, b)) return FALSE;
+        if (a && b) g_hash_table_insert(proven, (gpointer)a, (gpointer)b);
+        return TRUE;
+    }
+    for (; a != x; a = a->parent, b = b->parent)
+        g_hash_table_insert(proven, (gpointer)a, (gpointer)b);
+    return TRUE;
+}
+
 static GHashTable *g_explicit_inherit_parents;
 static ns_node    *g_cascade_parent_node;
 

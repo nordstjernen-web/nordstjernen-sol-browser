@@ -1354,6 +1354,8 @@ int ns_css_text_orientation(const ns_style *s);
 
 const char *ns_var_map_lookup(const struct ns_var_map *m, const char *name);
 GPtrArray  *ns_var_map_names(const struct ns_var_map *m);
+gboolean    ns_var_map_equal(const struct ns_var_map *a,
+                             const struct ns_var_map *b, GHashTable *proven);
 char *ns_css_resolve_style_vars(const char *text, const ns_style *style);
 
 void ns_css_style_effective_transform(const ns_style *st,

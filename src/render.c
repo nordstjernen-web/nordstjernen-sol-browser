@@ -578,26 +578,8 @@ render_value_equal(const ns_css_value *a, const ns_css_value *b)
 }
 
 static gboolean
-render_vars_equal(const struct ns_var_map *a, const struct ns_var_map *b)
-{
-    if (a == b) return TRUE;
-    GPtrArray *an = ns_var_map_names(a);
-    GPtrArray *bn = ns_var_map_names(b);
-    gboolean equal = an->len == bn->len;
-    for (guint i = 0; equal && i < an->len; i++) {
-        const char *name_a = g_ptr_array_index(an, i);
-        const char *name_b = g_ptr_array_index(bn, i);
-        equal = strcmp(name_a, name_b) == 0 &&
-                g_strcmp0(ns_var_map_lookup(a, name_a),
-                          ns_var_map_lookup(b, name_b)) == 0;
-    }
-    g_ptr_array_unref(an);
-    g_ptr_array_unref(bn);
-    return equal;
-}
-
-static gboolean
-render_style_equal(const ns_style *a, const ns_style *b)
+render_style_equal(const ns_style *a, const ns_style *b,
+                   GHashTable *equal_vars)
 {
     if (a == b) return TRUE;
     if (!a || !b || a->display.box != b->display.box ||
@@ -608,32 +590,34 @@ render_style_equal(const ns_style *a, const ns_style *b)
         return FALSE;
     for (int i = 0; i < NS_CSS_PROP_COUNT; i++)
         if (!render_value_equal(a->values[i], b->values[i])) return FALSE;
-    return render_vars_equal(a->vars, b->vars) &&
-           render_style_equal(a->before, b->before) &&
-           render_style_equal(a->after, b->after) &&
-           render_style_equal(a->first_letter, b->first_letter) &&
-           render_style_equal(a->first_line, b->first_line) &&
-           render_style_equal(a->placeholder, b->placeholder) &&
-           render_style_equal(a->selection, b->selection) &&
-           render_style_equal(a->marker, b->marker) &&
-           render_style_equal(a->backdrop, b->backdrop) &&
+    return ns_var_map_equal(a->vars, b->vars, equal_vars) &&
+           render_style_equal(a->before, b->before, equal_vars) &&
+           render_style_equal(a->after, b->after, equal_vars) &&
+           render_style_equal(a->first_letter, b->first_letter, equal_vars) &&
+           render_style_equal(a->first_line, b->first_line, equal_vars) &&
+           render_style_equal(a->placeholder, b->placeholder, equal_vars) &&
+           render_style_equal(a->selection, b->selection, equal_vars) &&
+           render_style_equal(a->marker, b->marker, equal_vars) &&
+           render_style_equal(a->backdrop, b->backdrop, equal_vars) &&
            render_style_equal(a->file_selector_button,
-                              b->file_selector_button) &&
-           render_style_equal(a->progress_value, b->progress_value);
+                              b->file_selector_button, equal_vars) &&
+           render_style_equal(a->progress_value, b->progress_value, equal_vars);
 }
 
 static gboolean
 render_style_tables_equal(GHashTable *a, GHashTable *b)
 {
     if (g_hash_table_size(a) != g_hash_table_size(b)) return FALSE;
+    GHashTable *equal_vars = g_hash_table_new(g_direct_hash, g_direct_equal);
     GHashTableIter iter;
     gpointer node, style;
+    gboolean equal = TRUE;
     g_hash_table_iter_init(&iter, a);
-    while (g_hash_table_iter_next(&iter, &node, &style)) {
-        ns_style *other = g_hash_table_lookup(b, node);
-        if (!render_style_equal(style, other)) return FALSE;
-    }
-    return TRUE;
+    while (equal && g_hash_table_iter_next(&iter, &node, &style))
+        equal = render_style_equal(style, g_hash_table_lookup(b, node),
+                                   equal_vars);
+    g_hash_table_destroy(equal_vars);
+    return equal;
 }
 
 #ifdef NS_MOBILE

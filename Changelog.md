@@ -6,6 +6,11 @@ Changelog:
 * Settings: "Saved" appears only once a change is stored, and cancelling
   the confirmation puts the control back. The page claimed success, and
   kept showing the new value, whatever the answer was.
+* Performance: pages with container queries and many custom properties
+  load faster. After the container pass the engine compares the old and
+  the new styles, and rebuilt the full list of custom properties for
+  every element to do so. It now compares the maps layer by layer and
+  remembers the pairs it has already found equal.
 * Settings: the confirmation names settings as the page does, and is
   skipped for the cache switch and for changes that only make the
   browser safer, such as turning on "Do Not Track" or turning off WebGL.
