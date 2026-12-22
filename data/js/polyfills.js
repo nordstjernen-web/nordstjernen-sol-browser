@@ -416,8 +416,23 @@
         return new Uint8Array(buffer.slice(offset, offset + length));
     }
 
+    var arrayBufferByteLength =
+        Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength').get;
+    var dateGetTime = Date.prototype.getTime;
+
+    function isArrayBuffer(v) {
+        if (v === null || typeof v !== 'object') return false;
+        try { arrayBufferByteLength.call(v); return true; }
+        catch (e) { return false; }
+    }
+
+    function isDate(v) {
+        try { dateGetTime.call(v); return true; }
+        catch (e) { return false; }
+    }
+
     function blobPartItem(part) {
-        if (part instanceof ArrayBuffer)
+        if (isArrayBuffer(part))
             return blobBufferBytes(part, 0, part.byteLength);
         if (ArrayBuffer.isView(part))
             return blobBufferBytes(part.buffer, part.byteOffset, part.byteLength);
@@ -4532,9 +4547,9 @@
 
         function bytesOf(v) {
             var u;
-            if (!(v instanceof ArrayBuffer) && !isView(v)) return null;
+            if (!isArrayBuffer(v) && !isView(v)) return null;
             try {
-                if (v instanceof ArrayBuffer) u = new Uint8Array(v);
+                if (isArrayBuffer(v)) u = new Uint8Array(v);
                 else u = new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
             } catch (detached) {
                 throw ex('DataError', 'Invalid IndexedDB key');
@@ -4551,13 +4566,6 @@
                 return { t: 'n', v: v };
             }
             if (typeof v === 'string') return { t: 's', v: v };
-            if (v instanceof Date) {
-                var t = v.getTime();
-                if (!isFinite(t)) throw ex('DataError', 'Invalid IndexedDB key');
-                return { t: 'd', v: t };
-            }
-            var b = bytesOf(v);
-            if (b) return { t: 'b', v: b };
             if (Array.isArray(v)) {
                 if (seen.indexOf(v) >= 0) throw ex('DataError', 'Invalid IndexedDB key');
                 seen.push(v);
@@ -4566,6 +4574,13 @@
                 seen.pop();
                 return { t: 'a', v: a };
             }
+            if (isDate(v)) {
+                var t = dateGetTime.call(v);
+                if (!isFinite(t)) throw ex('DataError', 'Invalid IndexedDB key');
+                return { t: 'd', v: t };
+            }
+            var b = bytesOf(v);
+            if (b) return { t: 'b', v: b };
             throw ex('DataError', 'Invalid IndexedDB key');
         }
 
@@ -5340,7 +5355,7 @@
         }
 
         function looksLikeKey(v) {
-            return v instanceof Date || Array.isArray(v) || v instanceof ArrayBuffer || isView(v);
+            return isDate(v) || Array.isArray(v) || isArrayBuffer(v) || isView(v);
         }
 
         function getAllArguments(queryOrOptions, count, iface, member) {
