@@ -10,6 +10,11 @@ Changelog:
   shared memory, semaphores or message queues. Its sandbox denied
   executable memory through `mmap` and `mprotect`, but `shmat` with
   `SHM_EXEC` was left open; the renderer already denied it.
+* A same-origin or `srcdoc` frame can use its own `ArrayBuffer` and
+  `Date` objects in `Blob`, `File` and IndexedDB. A buffer passed to
+  `new Blob()` was stored as the text "[object ArrayBuffer]". IndexedDB
+  refused both as keys with a `DataError`, and `getAll()` with one of
+  them returned every record.
 * `document.body` is no longer `null` after a script in the `<head>`
   calls `document.write()` with complete markup that belongs in the body
   (unclosed markup stays buffered until the script ends). The body
