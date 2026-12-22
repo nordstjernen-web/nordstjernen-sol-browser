@@ -8210,14 +8210,13 @@ text_measure(NsPangoLayout *layout, ns_text_measure *m)
     text_measure_lines(layout, m, FALSE);
 }
 
-static void
-text_measure_pixel_size(NsPangoLayout *layout, int *width, int *height)
+#define NS_LAYOUT_UNITS_PER_PX 64.0
+
+static double
+text_width_px(double pango_units)
 {
-    ns_text_measure m;
-    text_measure(layout, &m);
-    ns_pango_extents_to_pixels(&m.logical, NULL);
-    if (width) *width = m.logical.width;
-    if (height) *height = m.logical.height;
+    return ceil(pango_units * NS_LAYOUT_UNITS_PER_PX / NS_PANGO_SCALE) /
+           NS_LAYOUT_UNITS_PER_PX;
 }
 
 static void
@@ -9231,7 +9230,7 @@ measure_inline_ascii_min_width(ns_box *box, const ns_style *parent_style)
             ns_pango_layout_set_text(layout, run, (int)run_len);
             ns_text_measure m;
             text_measure(layout, &m);
-            double w = ceil((double)m.logical.width / NS_PANGO_SCALE);
+            double w = text_width_px(m.logical.width);
             if (w > widest) widest = w;
         }
         run = NULL;
@@ -9521,7 +9520,7 @@ inline_layout(ns_box *box, double content_width, const ns_style *parent_style)
     if (ws_nowrap && !ellip)
         ns_pango_layout_set_width(layout, -1);
     else
-        ns_pango_layout_set_width(layout, ns_paint_int_saturate(content_width * NS_PANGO_SCALE));
+        ns_pango_layout_set_width(layout, ns_paint_layout_width_units(content_width));
     ns_pango_layout_set_wrap(layout, ns_paint_wrap_mode_for_box(box, parent_style));
     if (!(box->inline_atomics && box->inline_atomics->len > 0))
         ns_paint_apply_css_line_spacing(layout, parent_style);
@@ -9674,7 +9673,7 @@ inline_layout(ns_box *box, double content_width, const ns_style *parent_style)
             ns_pango_layout_get_pixel_size(layout, &pw, &ph);
             if (pw <= content_width)
                 ns_pango_layout_set_width(layout,
-                                          ns_paint_int_saturate(content_width * NS_PANGO_SCALE));
+                                          ns_paint_layout_width_units(content_width));
         }
         double *line_tops = g_new0(double, line_count);
         double *line_pango_h = g_new0(double, line_count);
@@ -9769,7 +9768,7 @@ inline_box_hit_layout(const ns_box *box, const ns_style *parent_style,
                       double *local_x, double *local_y)
 {
     NsPangoLayout *layout = make_pango_layout(parent_style);
-    ns_pango_layout_set_width(layout, ns_paint_int_saturate(box->content_width * NS_PANGO_SCALE));
+    ns_pango_layout_set_width(layout, ns_paint_layout_width_units(box->content_width));
     ns_pango_layout_set_wrap(layout, ns_paint_wrap_mode_for_box(box, parent_style));
     if (!(box->inline_atomics && box->inline_atomics->len > 0))
         ns_paint_apply_css_line_spacing(layout, parent_style);
@@ -10046,7 +10045,7 @@ inline_box_layout_for_multicol(const ns_box *box, double content_width,
                                const ns_style *parent_style)
 {
     NsPangoLayout *layout = make_pango_layout(parent_style);
-    ns_pango_layout_set_width(layout, ns_paint_int_saturate(content_width * NS_PANGO_SCALE));
+    ns_pango_layout_set_width(layout, ns_paint_layout_width_units(content_width));
     ns_pango_layout_set_wrap(layout, ns_paint_wrap_mode_for_box(box, parent_style));
     if (!(box->inline_atomics && box->inline_atomics->len > 0))
         ns_paint_apply_css_line_spacing(layout, parent_style);
@@ -11265,7 +11264,7 @@ inline_run_first_word_width(ns_box *run, const ns_style *style)
     ns_text_measure m;
     text_measure(layout, &m);
     g_object_unref(layout);
-    return ceil((double)m.logical.width / NS_PANGO_SCALE);
+    return text_width_px(m.logical.width);
 }
 
 static double
@@ -12648,15 +12647,15 @@ measure_natural_width(ns_box *box, const ns_style *parent_style)
             if (r->kind == NS_INLINE_LETTER_SPACING)
                 slack = MAX(slack, letter_spacing_slack(r->letter_spacing_px));
         }
-        double pw = ceil((double)logical.width / NS_PANGO_SCALE + slack);
+        double pw = text_width_px(logical.width + slack * NS_PANGO_SCALE);
         double indent = ns_inline_text_indent_px(box, parent_style, 0);
         if (indent > 0) {
             NsPangoLayoutLine *first = ns_pango_layout_get_line_readonly(layout, 0);
             NsPangoRectangle line_rect;
             if (first) {
                 ns_pango_layout_line_get_extents(first, NULL, &line_rect);
-                double fw = ceil((double)line_rect.width / NS_PANGO_SCALE +
-                                 slack + indent);
+                double fw = text_width_px(line_rect.width +
+                                          (slack + indent) * NS_PANGO_SCALE);
                 if (fw > pw) pw = fw;
             }
         }
@@ -12667,8 +12666,7 @@ measure_natural_width(ns_box *box, const ns_style *parent_style)
                 if (!a->box) continue;
                 NsPangoRectangle pos;
                 ns_paint_atomic_index_pos(layout, (int)a->byte_off, &pos);
-                double end = (double)(pos.x + pos.width) / NS_PANGO_SCALE;
-                if (pw < end) pw = ceil(end);
+                pw = MAX(pw, text_width_px((double)pos.x + pos.width));
             }
         }
         measure_inline_atomics_end(saved);
@@ -12966,7 +12964,7 @@ min_width_of(ns_box *box, const ns_style *parent_style)
     return w;
 }
 
-static int
+static double
 layout_widest_unbreakable_px(NsPangoLayout *layout, NsPangoWrapMode wrap)
 {
     const char *text = ns_pango_layout_get_text(layout);
@@ -12995,7 +12993,7 @@ layout_widest_unbreakable_px(NsPangoLayout *layout, NsPangoWrapMode wrap)
             g_free(widths);
         }
     }
-    return (int)ceil((double)widest / NS_PANGO_SCALE);
+    return text_width_px(widest);
 }
 
 static double
@@ -13054,11 +13052,14 @@ measure_min_width(ns_box *box, const ns_style *parent_style)
         apply_inline_layout_attrs(i18n, box);
         ns_inline_layout_set_attrs(layout, i18n, box);
         ns_pango_attr_list_unref(i18n);
-        int pw, ph;
-        if (by_units)
+        double pw;
+        if (by_units) {
             pw = layout_widest_unbreakable_px(layout, wrap);
-        else
-            text_measure_pixel_size(layout, &pw, &ph);
+        } else {
+            ns_text_measure m;
+            text_measure(layout, &m);
+            pw = text_width_px(m.logical.width);
+        }
         measure_inline_atomics_end(saved);
         g_object_unref(layout);
         if (cacheable || pass_cacheable) {

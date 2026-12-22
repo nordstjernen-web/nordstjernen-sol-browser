@@ -4653,7 +4653,7 @@ apply_nowrap_align_width(NsPangoLayout *layout, const ns_box *b)
     int pw, ph;
     ns_pango_layout_get_pixel_size(layout, &pw, &ph);
     if (pw <= b->content_width)
-        ns_pango_layout_set_width(layout, ns_paint_int_saturate(b->content_width * NS_PANGO_SCALE));
+        ns_pango_layout_set_width(layout, ns_paint_layout_width_units(b->content_width));
 }
 
 static void paint_walk(cairo_t *cr, const ns_box *b, const char *highlight);
@@ -5426,7 +5426,7 @@ inline_layout_begin(const ns_box *b, const ns_style *s,
     if (ns_style_is_nowrap(s) && !ns_paint_text_ellipsizes(s))
         ns_pango_layout_set_width(layout, -1);
     else
-        ns_pango_layout_set_width(layout, ns_paint_int_saturate(b->content_width * NS_PANGO_SCALE));
+        ns_pango_layout_set_width(layout, ns_paint_layout_width_units(b->content_width));
     ns_pango_layout_set_wrap(layout, ns_paint_wrap_mode_for_box(b, s));
     if (!(b->inline_atomics && b->inline_atomics->len > 0))
         ns_paint_apply_css_line_spacing(layout, s);
@@ -8932,7 +8932,7 @@ paint_image_alt_text(cairo_t *cr, const ns_box *b, const char *alt,
     g_string_free(text, TRUE);
     if (wrap)
         ns_pango_layout_set_width(layout,
-            ns_paint_int_saturate(b->content_width * NS_PANGO_SCALE));
+            ns_paint_layout_width_units(b->content_width));
     ns_pango_layout_set_indent(layout, ns_paint_int_saturate(indent * NS_PANGO_SCALE));
     rgba fg = rgba_anim(b, NS_CSS_ANIM_TARGET_COLOR,
                         b->style ? b->style->values[NS_CSS_COLOR] : NULL,
