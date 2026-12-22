@@ -185,17 +185,26 @@ plugin_install_file(GFile *source, const char *name, gboolean move)
     return ok;
 }
 
+#ifdef G_OS_UNIX
+static int
+plugin_open_staging_dir(void)
+{
+    g_autofree char *dir = plugins_staging_dir();
+    return open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+}
+#endif
+
 static int
 plugin_open_staged(const char *name)
 {
-    g_autofree char *dir = plugins_staging_dir();
 #ifdef G_OS_UNIX
-    int dfd = open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    int dfd = plugin_open_staging_dir();
     if (dfd < 0) return -1;
     int fd = openat(dfd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     close(dfd);
     return fd;
 #else
+    g_autofree char *dir = plugins_staging_dir();
     g_autofree char *path = g_build_filename(dir, name, NULL);
     return g_open(path, O_RDONLY | O_BINARY, 0);
 #endif
@@ -263,9 +272,16 @@ plugin_take_staged(PluginRequest *r)
 static void
 plugin_discard_staged(const char *name)
 {
+#ifdef G_OS_UNIX
+    int dfd = plugin_open_staging_dir();
+    if (dfd < 0) return;
+    unlinkat(dfd, name, 0);
+    close(dfd);
+#else
     g_autofree char *dir = plugins_staging_dir();
     g_autofree char *path = g_build_filename(dir, name, NULL);
     g_unlink(path);
+#endif
 }
 
 static void
