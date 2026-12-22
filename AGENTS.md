@@ -309,7 +309,10 @@ own `b_pgo` rejects the Rust targets).
 ## Release maintenance branches
 
 Every release from 1.0.59 on must have a maintenance branch, where
-security fixes are backported.
+security fixes are backported. Those are the only long-lived branches
+besides `main`: there are no `release/<version>` branches. A release
+is a tag on `main`, and the branch of a version-bump pull request is
+deleted once it is merged.
 
 - **Create the branch with the release.** Name it `maintenance/<version>`
   and start it at the release tag:
