@@ -11108,44 +11108,6 @@ style_lines_never_wrap(const ns_style *s)
     return keyword_is(ws, "nowrap") || keyword_is(ws, "pre");
 }
 
-static gboolean
-floats_advance_to_readable_width(const GArray *floats, double cw,
-                                 double *y, double *left_out,
-                                 double *right_out)
-{
-    if (!floats || floats->len == 0 || !y) return FALSE;
-    double min_w = cw * 0.40;
-    if (min_w > 260) min_w = 260;
-    if (min_w < 120) min_w = 120;
-    gboolean moved = FALSE;
-    for (;;) {
-        double left = 0, right = 0;
-        floats_offsets_at(floats, *y, &left, &right);
-        double avail = cw - left - right;
-        if (avail >= min_w || cw <= min_w) {
-            if (left_out) *left_out = left;
-            if (right_out) *right_out = right;
-            return moved;
-        }
-        double next_y = *y;
-        gboolean advanced = FALSE;
-        for (guint i = 0; i < floats->len; i++) {
-            const float_ref *f = &g_array_index(floats, float_ref, i);
-            if (f->bottom > *y && (!advanced || f->bottom < next_y)) {
-                next_y = f->bottom;
-                advanced = TRUE;
-            }
-        }
-        if (!advanced || next_y <= *y) {
-            if (left_out) *left_out = left;
-            if (right_out) *right_out = right;
-            return moved;
-        }
-        *y = next_y;
-        moved = TRUE;
-    }
-}
-
 typedef struct margin_above {
     const ns_box *box;
     double collapsed;
@@ -18966,59 +18928,109 @@ new_fc_definite_border_width(const ns_box *c, double cw)
     return border_w;
 }
 
+typedef struct new_fc_slot {
+    double left, right;
+    double left_float, right_float;
+} new_fc_slot;
+
 static gboolean
-new_fc_border_x_beside_floats(const ns_box *c, const GArray *floats,
-                              double y, double h, double cw, double border_w,
-                              gboolean rtl, double *border_x)
+new_fc_slot_beside_floats(const ns_edges *margin, const GArray *floats,
+                          double y, double h, double cw, new_fc_slot *slot)
 {
     double l = 0, r = 0;
     floats_offsets_over(floats, y, y + MAX(h - 0.5, 0), &l, &r);
-    if (!rtl) {
-        double start = c->margin.left;
-        if (l > 0 && start < l) start = l;
-        double limit = r > 0 ? cw - r : cw - MIN(c->margin.right, 0);
-        *border_x = start;
-        return start + border_w <= limit + NS_LAYOUT_UNIT;
-    }
-    double end = cw - c->margin.right;
-    if (r > 0 && end > cw - r) end = cw - r;
-    double limit = l > 0 ? l : MIN(c->margin.left, 0);
-    *border_x = end - border_w;
-    return *border_x >= limit - NS_LAYOUT_UNIT;
+    slot->left_float = l;
+    slot->right_float = r;
+    if (l <= 0 && r <= 0) return FALSE;
+    slot->left = MAX(MAX(margin->left, l), 0);
+    slot->right = cw - MAX(MAX(margin->right, r), 0);
+    return TRUE;
 }
 
-static double
-new_fc_advance_beside_floats(const ns_box *c, const GArray *floats,
-                             double *y, double h, double cw, double border_w,
-                             gboolean rtl)
+static gboolean
+new_fc_slot_holds(const new_fc_slot *slot, double cw, double border_w,
+                  gboolean rtl)
 {
-    double border_x = 0;
-    while (!new_fc_border_x_beside_floats(c, floats, *y, h, cw, border_w, rtl,
-                                          &border_x)) {
-        double next_y = -1;
-        for (guint i = 0; i < floats->len; i++) {
-            const float_ref *f = &g_array_index(floats, float_ref, i);
-            if (f->bottom > *y + 0.01 && (next_y < 0 || f->bottom < next_y))
-                next_y = f->bottom;
-        }
-        if (next_y < 0) break;
-        *y = next_y;
-    }
-    return border_x;
+    double l = slot->left_float, r = slot->right_float;
+    if (border_w > MAX(cw - l - r, 0) + NS_LAYOUT_UNIT) return FALSE;
+    if (rtl) return l <= 0 || slot->right - border_w >= l - NS_LAYOUT_UNIT;
+    return r <= 0 || slot->left + border_w <= cw - r + NS_LAYOUT_UNIT;
 }
 
 static gboolean
 new_fc_fits_beside_floats(const ns_box *c, const GArray *floats,
                           double y, double cw, gboolean rtl)
 {
-    double l = 0, r = 0;
-    floats_offsets_at(floats, y, &l, &r);
-    if (cw - l - r <= 0) return FALSE;
-    double border_w = new_fc_definite_border_width(c, cw);
-    double border_x = 0;
-    return border_w < 0 ||
-           new_fc_border_x_beside_floats(c, floats, y, 0, cw, border_w, rtl,
-                                         &border_x);
+    new_fc_slot slot;
+    if (!new_fc_slot_beside_floats(&c->margin, floats, y, 0, cw, &slot))
+        return TRUE;
+    if (cw - slot.left_float - slot.right_float <= 0) return FALSE;
+    return new_fc_slot_holds(&slot, cw,
+                             MAX(new_fc_definite_border_width(c, cw), 0), rtl);
+}
+
+static double
+floats_next_bottom(const GArray *floats, double y)
+{
+    double next_y = y;
+    for (guint i = 0; i < floats->len; i++) {
+        const float_ref *f = &g_array_index(floats, float_ref, i);
+        if (f->bottom > y + 0.01 && (next_y <= y || f->bottom < next_y))
+            next_y = f->bottom;
+    }
+    return next_y;
+}
+
+#define NEW_FC_LAYOUTS_MAX 4
+
+static void
+layout_new_fc_beside_floats(ns_box *c, const GArray *floats, double inner_x,
+                            double cw, gboolean rtl, const ns_style *inherited,
+                            double *border_y, double *region_x,
+                            double *region_w)
+{
+    const ns_edges margin = c->margin;
+    double border_w = MAX(new_fc_definite_border_width(c, cw), 0);
+    double border_h = 0;
+    double laid_x = 0, laid_w = -1;
+    c->cb_width_override = cw;
+    c->cb_width_set = TRUE;
+    for (int layouts = 0; layouts < NEW_FC_LAYOUTS_MAX; ) {
+        new_fc_slot slot;
+        gboolean beside = new_fc_slot_beside_floats(&margin, floats, *border_y,
+                                                    border_h, cw, &slot);
+        if (beside && !new_fc_slot_holds(&slot, cw, border_w, rtl)) {
+            double next_y = floats_next_bottom(floats, *border_y);
+            if (next_y > *border_y) {
+                *border_y = next_y;
+                border_h = 0;
+                continue;
+            }
+        }
+        double x = beside ? slot.left - margin.left : 0;
+        double w = beside ? slot.right - slot.left + margin.left + margin.right
+                          : cw;
+        c->x = inner_x + x;
+        double y = *border_y - margin.top;
+        if (layouts > 0 && x == laid_x && w == laid_w) {
+            if (c->y != y) shift_box_tree(c, 0, y - c->y);
+            break;
+        }
+        c->y = y;
+        layout_box(c, MAX(w, 0), inherited);
+        layouts++;
+        laid_x = x;
+        laid_w = w;
+        double laid_border_w = c->content_width +
+                               c->padding.left + c->padding.right +
+                               c->border.left + c->border.right;
+        if (laid_border_w > MAX(w - margin.left - margin.right, 0))
+            border_w = laid_border_w;
+        border_h = c->content_height + c->padding.top + c->padding.bottom +
+                   c->border.top + c->border.bottom;
+    }
+    *region_x = inner_x + laid_x;
+    *region_w = laid_w;
 }
 
 static gboolean
@@ -19914,6 +19926,7 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
 
     for (ns_box *c = box->first_child; c; c = c->next_sibling) {
         c->x = inner_x;
+        double region_x = inner_x, region_w = cw;
         int fside = float_side_of(c->style);
         int clr = clear_kind_of(c->style);
         if (box_floats_in_block(c)) {
@@ -20081,83 +20094,39 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
                     clearance = clr;
                 }
             }
-            double left_off = 0, right_off = 0;
             gboolean lines_wrap_floats = c->kind == NS_BOX_BLOCK &&
                                          floats_max_bottom(floats) > cursor_y &&
                                          !box_establishes_bfc(c);
-            double definite_border_w = !lines_wrap_floats && box_establishes_bfc(c) &&
-                floats->len > 0 ? new_fc_definite_border_width(c, cw) : -1;
-            double new_fc_border_x = 0;
-            if (!lines_wrap_floats) {
-                floats_offsets_at(floats, cursor_y, &left_off, &right_off);
-                if (definite_border_w >= 0) {
-                    new_fc_border_x = new_fc_advance_beside_floats(
-                        c, floats, &cursor_y, 0, cw, definite_border_w,
-                        container_rtl);
-                    floats_offsets_at(floats, cursor_y, &left_off, &right_off);
-                } else {
-                    floats_advance_to_readable_width(floats, cw, &cursor_y,
-                                                     &left_off, &right_off);
-                }
+            gboolean avoids_floats = !lines_wrap_floats &&
+                                     floats_max_bottom(floats) > cursor_y &&
+                                     !style_is_absolute_or_fixed(c->style);
+            if (avoids_floats) {
+                layout_new_fc_beside_floats(c, floats, inner_x, cw,
+                                            container_rtl, child_inherited,
+                                            &cursor_y, &region_x, &region_w);
+            } else {
+                c->cb_width_set = FALSE;
+                c->x = inner_x;
+                c->y = cursor_y - mt;
+                inherited_floats outer_floats = g_inherited_floats;
+                margin_above outer_above = g_margin_above;
+                if (lines_wrap_floats)
+                    g_inherited_floats = (inherited_floats){ c, floats, inner_x, cw };
+                g_margin_above = (margin_above){ c, c_margin_above };
+                layout_box(c, cw, child_inherited);
+                g_inherited_floats = outer_floats;
+                g_margin_above = outer_above;
             }
-            double cw_avail = cw - left_off - right_off;
-            if (cw_avail < 0) cw_avail = 0;
-            c->x = definite_border_w >= 0
-                ? inner_x + new_fc_border_x - c->margin.left
-                : inner_x + left_off;
-            c->y = cursor_y - mt;
-            inherited_floats outer_floats = g_inherited_floats;
-            margin_above outer_above = g_margin_above;
-            if (lines_wrap_floats)
-                g_inherited_floats = (inherited_floats){ c, floats, inner_x, cw };
-            g_margin_above = (margin_above){ c, c_margin_above };
-            layout_box(c, cw_avail, child_inherited);
-            g_inherited_floats = outer_floats;
-            g_margin_above = outer_above;
-            if (box_establishes_bfc(c) && cw_avail > 0) {
-                double span_l = 0, span_r = 0;
-                double c_h = c->content_height +
-                             c->padding.top + c->padding.bottom +
-                             c->border.top + c->border.bottom;
-                floats_offsets_over(floats, cursor_y, cursor_y + c_h,
-                                    &span_l, &span_r);
-                if (definite_border_w >= 0) {
-                    double placed_y = cursor_y;
-                    double placed_x = new_fc_advance_beside_floats(
-                        c, floats, &cursor_y, c_h, cw, definite_border_w,
-                        container_rtl);
-                    if (cursor_y != placed_y ||
-                        fabs(placed_x - new_fc_border_x) > 0.01) {
-                        floats_offsets_at(floats, cursor_y, &left_off, &right_off);
-                        cw_avail = MAX(cw - left_off - right_off, 0);
-                        c->x = inner_x + placed_x - c->margin.left;
-                        c->y = cursor_y - mt;
-                        layout_box(c, cw_avail, child_inherited);
-                    }
-                } else if (span_l > left_off || span_r > right_off) {
-                    double retry = cw - MAX(span_l, left_off)
-                                      - MAX(span_r, right_off);
-                    if (retry > 0 && retry < cw_avail) {
-                        left_off = MAX(span_l, left_off);
-                        right_off = MAX(span_r, right_off);
-                        cw_avail = retry;
-                        c->x = inner_x + left_off;
-                        c->y = cursor_y - mt;
-                        layout_box(c, cw_avail, child_inherited);
-                    }
-                }
-            }
-            if (container_rtl && definite_border_w < 0 &&
-                !style_is_absolute_or_fixed(c->style)) {
+            if (container_rtl && !style_is_absolute_or_fixed(c->style)) {
                 double outer = c->margin.left + c->margin.right +
                                c->content_width + c->padding.left +
                                c->padding.right + c->border.left +
                                c->border.right;
-                if (fabs(outer - cw_avail) > 0.01)
-                    shift_box_tree(c, cw_avail - outer, 0);
+                if (fabs(outer - region_w) > 0.01)
+                    shift_box_tree(c, region_w - outer, 0);
             }
             if (c->kind == NS_BOX_BLOCK)
-                legacy_align_block_child(c, inner_x + left_off, cw_avail,
+                legacy_align_block_child(c, region_x, region_w,
                                          child_inherited);
             collect_escaping_floats(c, floats, inner_x, cw, 0);
             if (empty_block_collapses_through(c, clearance)) {
@@ -20277,7 +20246,7 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
         }
         if ((c->kind == NS_BOX_IMAGE || c->kind == NS_BOX_VIDEO ||
              c->kind == NS_BOX_SVG || c->kind == NS_BOX_TABLE) &&
-            c->content_width < cw) {
+            c->content_width < region_w) {
             double outer = c->content_width;
             if (c->kind == NS_BOX_TABLE)
                 outer += c->padding.left + c->padding.right +
@@ -20300,18 +20269,18 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
                          c->border.left + c->border.right;
                 if (!keyword_is(ml, "auto")) outer += c->margin.left;
                 if (!keyword_is(mr, "auto")) outer += c->margin.right;
-                double free_w = cw - outer;
+                double free_w = region_w - outer;
                 double dx = keyword_is(ml, "auto") && keyword_is(mr, "auto")
                     ? free_w / 2.0
                     : keyword_is(ml, "auto") ? free_w : 0;
                 if (free_w > 0)
-                    shift_box_tree(c, inner_x + dx - c->x, 0);
+                    shift_box_tree(c, region_x + dx - c->x, 0);
                 continue;
             }
-            if ((keyword_is(ta, "center") || self_center) && outer < cw)
-                shift_box_tree(c, inner_x + (cw - outer) / 2.0 - c->x, 0);
-            else if ((keyword_is(ta, "right") || keyword_is(ta, "end") || self_right) && outer < cw)
-                shift_box_tree(c, inner_x + (cw - outer) - c->x, 0);
+            if ((keyword_is(ta, "center") || self_center) && outer < region_w)
+                shift_box_tree(c, region_x + (region_w - outer) / 2.0 - c->x, 0);
+            else if ((keyword_is(ta, "right") || keyword_is(ta, "end") || self_right) && outer < region_w)
+                shift_box_tree(c, region_x + (region_w - outer) - c->x, 0);
         }
     }
     if (top_through != 0) {
