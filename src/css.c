@@ -33785,13 +33785,8 @@ static const char *kUa =
     "font-size: 13.333333px; font-family: Arial; }\n"
     "textarea { font-family: monospace; }\n"
     "html { color: CanvasText; }\n"
-    "button { display: inline-block; padding: 1px 6px; background-color: light-dark(#e6e6e6, ButtonFace); "
-    "border-top-width: 2px; border-right-width: 2px; "
-    "border-bottom-width: 2px; border-left-width: 2px; "
-    "border-top-style: outset; border-right-style: outset; "
-    "border-bottom-style: outset; border-left-style: outset; "
-    "border-top-color: #b8b8b8; border-right-color: #b8b8b8; "
-    "border-bottom-color: #b8b8b8; border-left-color: #b8b8b8; }\n"
+    "button { display: inline-block; padding: 1px 6px; "
+    "background-color: ButtonFace; border: 2px outset ButtonBorder; }\n"
     "input, select, textarea { color: FieldText; }\n"
     "input::placeholder, textarea::placeholder { color: #757575; }\n"
     "button { color: ButtonText; }\n"
@@ -33817,15 +33812,29 @@ static const char *kUa =
     "border-bottom-width: 2px; border-left-width: 2px; "
     "border-top-style: inset; border-right-style: inset; "
     "border-bottom-style: inset; border-left-style: inset; "
-    "border-top-color: #767676; border-right-color: #767676; "
-    "border-bottom-color: #767676; border-left-color: #767676; }\n"
+    "border-color: light-dark(#767676, #858585); }\n"
     ":is(input[type=submit i], input[type=reset i], input[type=button i]) { "
     "padding: 1px 6px; color: ButtonText; white-space: pre; cursor: default; "
-    "background-color: light-dark(#e6e6e6, ButtonFace); "
-    "border: 2px outset #b8b8b8; }\n"
+    "background-color: ButtonFace; "
+    "border: 2px outset ButtonBorder; }\n"
     "input:is([type=date i], [type=time i], [type=datetime-local i], "
     "[type=month i], [type=week i]) { font-family: monospace; "
     "padding: 0 0 0 1px; direction: ltr !important; }\n"
+    ":is(input, textarea, select):disabled { "
+    "color: light-dark(#545454, #aaaaaa); "
+    "background-color: light-dark(rgba(239, 239, 239, 0.3), "
+    "rgba(59, 59, 59, 0.3)); border-color: rgba(118, 118, 118, 0.3); }\n"
+    ":is(button, input[type=submit i], input[type=reset i], "
+    "input[type=button i]):disabled { "
+    "color: light-dark(rgba(16, 16, 16, 0.3), rgba(255, 255, 255, 0.3)); "
+    "background-color: light-dark(rgba(239, 239, 239, 0.3), "
+    "rgba(19, 1, 1, 0.3)); border-color: light-dark("
+    "rgba(118, 118, 118, 0.3), rgba(195, 195, 195, 0.3)); }\n"
+    "select:disabled { opacity: 0.7; color: light-dark(#808080, #aaaaaa); "
+    "background-color: Field; }\n"
+    ":is(input[type=checkbox i], input[type=radio i], input[type=range i], "
+    "input[type=file i], input[type=image i]):disabled "
+    "{ background-color: transparent; }\n"
     "select { padding: 0; }\n"
     "textarea { padding: 2px; }\n"
     "input[type=range i] { padding: 0; margin: 2px; cursor: default; "
@@ -33865,8 +33874,8 @@ static const char *kUa =
     "input[type=file i]::file-selector-button { display: inline-block; "
     "appearance: auto; "
     "box-sizing: border-box; margin-inline-end: 4px; padding: 1px 6px; "
-    "border: 2px outset #b8b8b8; color: ButtonText; text-align: center; "
-    "background-color: light-dark(#e6e6e6, ButtonFace); }\n"
+    "border: 2px outset ButtonBorder; color: ButtonText; text-align: center; "
+    "background-color: ButtonFace; }\n"
     ":is(table, thead, tbody, tfoot, tr) > form "
     "{ display: none !important; }\n"
     "video { display: inline; object-fit: contain; }\n"
@@ -39660,6 +39669,42 @@ color_input_turn_default_size(const ns_node *el, ns_style *s)
     s->values[NS_CSS_HEIGHT] = length;
 }
 
+static gboolean
+prop_disables_native_look(ns_css_prop prop)
+{
+    if (prop == NS_CSS_BACKGROUND_REPEAT || prop == NS_CSS_BORDER_COLLAPSE)
+        return FALSE;
+    const char *name = ns_css_prop_name(prop);
+    return (g_str_has_prefix(name, "background-") &&
+            strcmp(name, "background-blend-mode") != 0) ||
+           (g_str_has_prefix(name, "border-") &&
+            strncmp(name, "border-spacing", 14) != 0);
+}
+
+static void
+note_author_box_paint(const ns_node *el, const GArray *matches, ns_style *s)
+{
+    if (!ns_node_is_tag(el, NS_TAG_INPUT) && !ns_node_is_tag(el, NS_TAG_BUTTON) &&
+        !ns_node_is_tag(el, NS_TAG_SELECT) &&
+        !ns_node_is_tag(el, NS_TAG_TEXTAREA) &&
+        !ns_node_is_tag(el, NS_TAG_METER) &&
+        !ns_node_is_tag(el, NS_TAG_PROGRESS))
+        return;
+    gboolean reverted[NS_CSS_PROP_COUNT] = {0};
+    for (guint i = matches->len; i-- > 0;) {
+        const match_entry *m = &g_array_index(matches, match_entry, i);
+        if (m->origin != NS_CSS_ORIGIN_AUTHOR || reverted[m->prop] ||
+            !prop_disables_native_look(m->prop))
+            continue;
+        if (value_is_revert(m->value) || value_is_revert_layer(m->value)) {
+            reverted[m->prop] = TRUE;
+            continue;
+        }
+        s->author_box_paint = 1;
+        return;
+    }
+}
+
 static double
 frame_edge_px(const ns_style *s, ns_css_prop prop)
 {
@@ -40351,6 +40396,7 @@ cascade_walk(ns_node *node,
             strip_native_widget_decorations(node, s);
             textarea_overflow_visible_to_auto(node, s);
             color_input_turn_default_size(node, s);
+            note_author_box_paint(node, matches, s);
             if (display_contents_to_none(node, s)) have_key = FALSE;
             control_inline_to_inline_block(node, s);
             frame_inner_display_to_flow_root(node, s);
@@ -40400,7 +40446,10 @@ cascade_walk(ns_node *node,
                         s->slider_track = ps;
                     else if (pe == NS_CSS_PE_SLIDER_THUMB)
                         s->slider_thumb = ps;
-                    else s->file_selector_button = ps;
+                    else {
+                        note_author_box_paint(node, pm, ps);
+                        s->file_selector_button = ps;
+                    }
                 } else {
                     ns_style_free(ps);
                 }

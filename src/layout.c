@@ -3290,7 +3290,7 @@ static void
 emit_control_text_style(GArray *attrs, const ns_style *s,
                         gsize field_start, gsize field_end,
                         gsize val_start, gsize val_end,
-                        gboolean is_placeholder, gboolean disabled)
+                        gboolean is_placeholder)
 {
     if (field_end > field_start) {
         double ifs = s ? length_or(s->values[NS_CSS_FONT_SIZE], 0) : 0;
@@ -3333,7 +3333,6 @@ emit_control_text_style(GArray *attrs, const ns_style *s,
             have_color = TRUE;
         }
     }
-    if (disabled) { cr = cg = cb = 0x82; ca = 255; have_color = TRUE; }
     if (phs) {
         const ns_css_value *ov = phs->values[NS_CSS_OPACITY];
         if (ov && ov->kind == NS_CSS_V_LENGTH)
@@ -4892,8 +4891,7 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
                                        : NS_INLINE_INPUT_FIELD;
             emit_form_attr_sized(ctx->attrs, kind, start, ctx->out->len, n, ctx->styles);
             emit_control_text_style(ctx->attrs, s, start, ctx->out->len,
-                                    val_start, disp_end, is_placeholder,
-                                    ns_element_get_attr(n, "disabled") != NULL);
+                                    val_start, disp_end, is_placeholder);
             if (!is_placeholder && disp_end > val_start &&
                 ns_element_get_attr(n, "disabled") == NULL &&
                 focused && ns_node_spellcheck_used(n) && ns_node_spellcheck_armed(n)) {
@@ -5130,8 +5128,7 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
         emit_form_attr_sized(ctx->attrs, ta_kind, start, ctx->out->len,
                              n, ctx->styles);
         emit_control_text_style(ctx->attrs, s, start, ctx->out->len,
-                                val_start, disp_end, is_placeholder,
-                                ns_element_get_attr(n, "disabled") != NULL);
+                                val_start, disp_end, is_placeholder);
         if (!is_placeholder && disp_end > val_start &&
             ns_element_get_attr(n, "disabled") == NULL &&
             ns_node_spellcheck_used(n) && ns_node_spellcheck_armed(n)) {

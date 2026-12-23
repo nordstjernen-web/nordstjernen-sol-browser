@@ -841,50 +841,99 @@ paint_blurred_box_shadow(cairo_t *cr, double sx, double sy, double sw, double sh
     cairo_surface_destroy(surf);
 }
 
-static gboolean
-box_is_input_block(const ns_box *b)
-{
-    return b && b->style && b->kind == NS_BOX_BLOCK && b->dom &&
-           b->dom->kind == NS_NODE_ELEMENT && ns_node_is_tag(b->dom, NS_TAG_INPUT);
-}
+typedef enum native_frame {
+    NATIVE_FRAME_NONE,
+    NATIVE_FRAME_FIELD,
+    NATIVE_FRAME_BUTTON,
+} native_frame;
 
-static gboolean
-box_has_native_field_border(const ns_box *b)
+static native_frame
+input_native_frame(const char *type)
 {
-    static const ns_css_prop side_styles[4] = {
-        NS_CSS_BORDER_TOP_STYLE, NS_CSS_BORDER_RIGHT_STYLE,
-        NS_CSS_BORDER_BOTTOM_STYLE, NS_CSS_BORDER_LEFT_STYLE,
-    };
-    for (int i = 0; i < 4; i++)
-        if (!keyword_is(b->style->values[side_styles[i]], "inset"))
-            return FALSE;
-    const double widths[4] = {
-        b->border.top, b->border.right, b->border.bottom, b->border.left,
-    };
-    for (int i = 0; i < 4; i++)
-        if (widths[i] != 2) return FALSE;
-    return TRUE;
-}
-
-static gboolean
-input_type_is_text_field(const char *type)
-{
-    static const char *const text_types[] = {
+    static const char *const buttons[] = { "submit", "reset", "button" };
+    static const char *const fields[] = {
         "text", "search", "email", "url", "tel", "number", "password",
+        "date", "time", "datetime-local", "month", "week",
     };
-    if (!type || !*type) return TRUE;
-    for (gsize i = 0; i < G_N_ELEMENTS(text_types); i++)
-        if (g_ascii_strcasecmp(type, text_types[i]) == 0) return TRUE;
-    return FALSE;
+    static const char *const frameless[] = {
+        "checkbox", "radio", "range", "file", "image", "hidden", "color",
+    };
+    if (!type || !*type) return NATIVE_FRAME_FIELD;
+    for (gsize i = 0; i < G_N_ELEMENTS(fields); i++)
+        if (g_ascii_strcasecmp(type, fields[i]) == 0) return NATIVE_FRAME_FIELD;
+    for (gsize i = 0; i < G_N_ELEMENTS(buttons); i++)
+        if (g_ascii_strcasecmp(type, buttons[i]) == 0)
+            return NATIVE_FRAME_BUTTON;
+    for (gsize i = 0; i < G_N_ELEMENTS(frameless); i++)
+        if (g_ascii_strcasecmp(type, frameless[i]) == 0)
+            return NATIVE_FRAME_NONE;
+    return NATIVE_FRAME_FIELD;
 }
 
-static gboolean
-box_paints_native_text_field(const ns_box *b)
+static native_frame
+box_native_frame(const ns_box *b)
 {
-    if (!box_is_input_block(b)) return FALSE;
-    if (keyword_is(b->style->values[NS_CSS_APPEARANCE], "none")) return FALSE;
-    if (!box_has_native_field_border(b)) return FALSE;
-    return input_type_is_text_field(ns_element_get_attr(b->dom, "type"));
+    if (b->kind != NS_BOX_BLOCK || !b->style || b->style->author_box_paint ||
+        keyword_is(b->style->values[NS_CSS_APPEARANCE], "none"))
+        return NATIVE_FRAME_NONE;
+    if (!b->dom)
+        return keyword_is(b->style->values[NS_CSS_APPEARANCE], "auto")
+            ? NATIVE_FRAME_BUTTON : NATIVE_FRAME_NONE;
+    if (ns_node_is_tag(b->dom, NS_TAG_BUTTON)) return NATIVE_FRAME_BUTTON;
+    if (ns_node_is_tag(b->dom, NS_TAG_SELECT) &&
+        !ns_element_get_attr(b->dom, "multiple") &&
+        keyword_is(b->style->values[NS_CSS_APPEARANCE], "menulist-button"))
+        return NATIVE_FRAME_NONE;
+    if (ns_node_is_tag(b->dom, NS_TAG_SELECT) ||
+        ns_node_is_tag(b->dom, NS_TAG_TEXTAREA))
+        return NATIVE_FRAME_FIELD;
+    if (!ns_node_is_tag(b->dom, NS_TAG_INPUT)) return NATIVE_FRAME_NONE;
+    return input_native_frame(ns_element_get_attr(b->dom, "type"));
+}
+
+static guint32
+native_frame_fill(native_frame frame, gboolean dark, gboolean disabled)
+{
+    if (frame == NATIVE_FRAME_BUTTON)
+        return dark ? (disabled ? 0x363636 : 0x6b6b6b)
+                    : (disabled ? 0xf7f7f7 : 0xefefef);
+    return dark ? 0x3b3b3b : disabled ? 0xf8f8f8 : 0xffffff;
+}
+
+static guint32
+native_frame_line(native_frame frame, gboolean dark, gboolean disabled)
+{
+    if (dark && frame == NATIVE_FRAME_BUTTON)
+        return native_frame_fill(frame, dark, disabled);
+    if (dark) return disabled ? 0x626262 : 0x858585;
+    return disabled ? 0xd1d1d1 : 0x767676;
+}
+
+static void
+set_source_hex(cairo_t *cr, guint32 rgb)
+{
+    cairo_set_source_rgb(cr, (rgb >> 16 & 0xff) / 255.0,
+                         (rgb >> 8 & 0xff) / 255.0, (rgb & 0xff) / 255.0);
+}
+
+static void
+paint_native_frame(cairo_t *cr, const ns_box *b, native_frame frame, double x,
+                   double y, double w, double h)
+{
+    gboolean dark = b->style->scheme_dark;
+    const ns_box *owner = b->dom || !b->parent ? b : b->parent;
+    gboolean disabled = owner->dom &&
+                        ns_element_effectively_disabled(owner->dom);
+    corner_radii radii = corner_radii_uniform(2);
+    paint_mark(FALSE);
+    set_source_hex(cr, native_frame_fill(frame, dark, disabled));
+    rounded_rect_path(cr, x, y, w, h, radii);
+    cairo_fill(cr);
+    if (w < 1 || h < 1) return;
+    set_source_hex(cr, native_frame_line(frame, dark, disabled));
+    cairo_set_line_width(cr, 1.0);
+    rounded_rect_path(cr, x + 0.5, y + 0.5, w - 1, h - 1, radii);
+    cairo_stroke(cr);
 }
 
 static gboolean
@@ -1015,18 +1064,6 @@ paint_inset_box_shadow(cairo_t *cr, const ns_css_shadow *sh,
         cairo_paint(cr);
     }
     cairo_restore(cr);
-}
-
-static gboolean
-box_is_native_control(const ns_box *b)
-{
-    if (!b->style || keyword_is(b->style->values[NS_CSS_APPEARANCE], "none"))
-        return FALSE;
-    if (!b->dom) return keyword_is(b->style->values[NS_CSS_APPEARANCE], "auto");
-    return ns_node_is_tag(b->dom, NS_TAG_BUTTON) ||
-           ns_node_is_tag(b->dom, NS_TAG_INPUT) ||
-           ns_node_is_tag(b->dom, NS_TAG_SELECT) ||
-           ns_node_is_tag(b->dom, NS_TAG_TEXTAREA);
 }
 
 static gboolean
@@ -1529,7 +1566,7 @@ fill_square_ring(cairo_t *cr, const double outer[4][2], const double inner[4][2]
 }
 
 static void
-paint_square_border(cairo_t *cr, const border_side sides[4], gboolean plain_3d,
+paint_square_border(cairo_t *cr, const border_side sides[4],
                     const double outer[4][2], const double inner[4][2])
 {
     gboolean uniform = border_sides_uniform(sides);
@@ -1555,7 +1592,7 @@ paint_square_border(cairo_t *cr, const border_side sides[4], gboolean plain_3d,
                         outer[2][0] - outer[0][0], outer[2][1] - outer[0][1]);
         cairo_clip(cr);
         cairo_push_group(cr);
-        paint_square_border(cr, opaque, plain_3d, outer, inner);
+        paint_square_border(cr, opaque, outer, inner);
         cairo_pop_group_to_source(cr);
         cairo_paint_with_alpha(cr, sides[0].color.a);
         cairo_restore(cr);
@@ -1581,7 +1618,7 @@ paint_square_border(cairo_t *cr, const border_side sides[4], gboolean plain_3d,
             cairo_restore(cr);
         } else if (strcmp(s->style, "double") == 0) {
             paint_double_border_side(cr, i, s->width, s->color, outer, inner);
-        } else if (border_style_is_3d(s->style) && !plain_3d) {
+        } else if (border_style_is_3d(s->style)) {
             cairo_matrix_t m;
             cairo_get_matrix(cr, &m);
             cairo_save(cr);
@@ -1605,7 +1642,7 @@ node_is_table_or_cell(const ns_node *n)
            ns_node_is_tag(n, NS_TAG_TH);
 }
 
-static gboolean
+static void
 box_border_sides(const ns_box *b, const ns_style *s, border_side out[4])
 {
     const double widths[4] = { b->border.top, b->border.right,
@@ -1618,7 +1655,6 @@ box_border_sides(const ns_box *b, const ns_style *s, border_side out[4])
         NS_CSS_BORDER_TOP_COLOR, NS_CSS_BORDER_RIGHT_COLOR,
         NS_CSS_BORDER_BOTTOM_COLOR, NS_CSS_BORDER_LEFT_COLOR,
     };
-    gboolean any_3d = FALSE;
     for (int i = 0; i < 4; i++) {
         const ns_css_value *style = s->values[styles[i]];
         const ns_css_value *color = s->values[colors[i]];
@@ -1632,9 +1668,7 @@ box_border_sides(const ns_box *b, const ns_style *s, border_side out[4])
                                0, 0, 0, 1);
         out[i].current = !node_is_table_or_cell(b->dom) &&
             (!color || ns_style_prop_from_currentcolor(s, colors[i]));
-        if (border_style_is_3d(out[i].style)) any_3d = TRUE;
     }
-    return any_3d;
 }
 
 static gboolean
@@ -2418,7 +2452,7 @@ paint_outline(cairo_t *cr, const ns_style *s, double x, double y,
         const double inner[4][2] = {
             { x, y }, { x + w, y }, { x + w, y + h }, { x, y + h },
         };
-        paint_square_border(cr, sides, FALSE, outer, inner);
+        paint_square_border(cr, sides, outer, inner);
     }
     cairo_restore(cr);
 }
@@ -3070,6 +3104,8 @@ paint_block(cairo_t *cr, const ns_box *b)
         paint_outline(cr, s, border_x, border_y, border_w, border_h, radii);
         return;
     }
+    native_frame frame = box_native_frame(b);
+    if (frame != NATIVE_FRAME_NONE) radii = corner_radii_uniform(2);
 
     const ns_css_value *bg_head = s ? s->values[NS_CSS_BACKGROUND_IMAGE] : NULL;
     int n_bg_layers = ns_css_value_layer_count(bg_head);
@@ -3114,7 +3150,10 @@ paint_block(cairo_t *cr, const ns_box *b)
     rgba bg = rgba_anim(b, NS_CSS_ANIM_TARGET_BG_COLOR,
                         s ? s->values[NS_CSS_BACKGROUND_COLOR] : NULL,
                         0, 0, 0, 0);
-    if (bg.a > 0 && !box_color_is_on_canvas(b, bg)) {
+    if (frame != NATIVE_FRAME_NONE) {
+        paint_native_frame(cr, b, frame, border_x, border_y, border_w,
+                           border_h);
+    } else if (bg.a > 0 && !box_color_is_on_canvas(b, bg)) {
         paint_mark(FALSE);
         set_source_rgba(cr, bg);
         rounded_rect_path(cr, clip_x, clip_y, clip_w, clip_h, radii);
@@ -3225,21 +3264,10 @@ paint_block(cairo_t *cr, const ns_box *b)
             ? (corner_radii){0} : radii;
         gboolean drew_uniform = paint_border_image(cr, b, s, border_x, border_y,
                                                    border_w, border_h);
-        if (!drew_uniform && box_paints_native_text_field(b)) {
-            const ns_css_value *col = s->values[NS_CSS_BORDER_TOP_COLOR];
-            set_source_rgba(cr, rgba_of(col ? col : s->values[NS_CSS_COLOR],
-                                        0, 0, 0, 1));
-            cairo_set_line_width(cr, 1.0);
-            rounded_rect_path(cr, border_x + 0.5, border_y + 0.5,
-                              border_w - 1, border_h - 1,
-                              corner_radii_uniform(2));
-            cairo_stroke(cr);
-            drew_uniform = TRUE;
-        }
+        if (frame != NATIVE_FRAME_NONE) drew_uniform = TRUE;
         border_side sides[4];
-        gboolean plain_3d = box_border_sides(b, s, sides) &&
-                            box_is_native_control(b);
-        if (!drew_uniform && !plain_3d && !corner_radii_zero(border_radii)) {
+        box_border_sides(b, s, sides);
+        if (!drew_uniform && !corner_radii_zero(border_radii)) {
             paint_rounded_border(cr, sides, border_x, border_y,
                                  border_w, border_h, border_radii);
             drew_uniform = TRUE;
@@ -3261,8 +3289,7 @@ paint_block(cairo_t *cr, const ns_box *b)
             { inner_r, inner_b }, { inner_x, inner_b },
         };
         if (!drew_uniform)
-            paint_square_border(cr, sides, plain_3d, outer_corner,
-                                inner_corner);
+            paint_square_border(cr, sides, outer_corner, inner_corner);
         if (legend_gap) {
             cairo_restore(cr);
             legend_gap = FALSE;
