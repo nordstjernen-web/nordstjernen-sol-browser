@@ -4013,6 +4013,7 @@ typedef enum {
     NS_LIVE_TABLE_TBODIES,
     NS_LIVE_ROW_CELLS,
     NS_LIVE_MAP_AREAS,
+    NS_LIVE_OPTIONS,
 } ns_live_kind;
 
 typedef struct {
@@ -50915,6 +50916,11 @@ ns_live_build(JSContext *ctx, ns_live_back *b)
     case NS_LIVE_MAP_AREAS:
         ns_live_collect_descendants(root, "area", ctx, arr, &i, 0);
         break;
+    case NS_LIVE_OPTIONS:
+        for (const ns_node *o = ns_select_next_option(root, NULL); o;
+             o = ns_select_next_option(root, o))
+            JS_SetPropertyUint32(ctx, arr, i++, ns_make_element(ctx, o));
+        break;
     }
     return arr;
 }
@@ -50990,12 +50996,33 @@ ns_live_named(JSContext *ctx, ns_live_back *b, JSValueConst snap, uint32_t len,
     return JS_UNDEFINED;
 }
 
+static gboolean
+ns_live_stale_option_count(JSContext *ctx, const ns_live_back *b,
+                           uint32_t *count)
+{
+    ns_js *js = js_from_ctx(ctx);
+    if (b->kind != NS_LIVE_OPTIONS ||
+        (js && b->has_cache && b->cache_gen == js->dom_gen))
+        return FALSE;
+    const ns_node *select = ns_unwrap_element(b->owner);
+    *count = 0;
+    for (const ns_node *o = select ? ns_select_next_option(select, NULL) : NULL;
+         o; o = ns_select_next_option(select, o))
+        (*count)++;
+    return TRUE;
+}
+
 static int
 ns_live_get_own(JSContext *ctx, JSPropertyDescriptor *desc,
                 JSValueConst obj, JSAtom prop)
 {
     ns_live_back *b = JS_GetOpaque(obj, ns_live_class_id);
     if (!b) return 0;
+    uint32_t wanted = 0, option_count = 0;
+    if (b->kind == NS_LIVE_OPTIONS && JS_AtomIsArrayIndex(ctx, &wanted, prop) &&
+        ns_live_stale_option_count(ctx, b, &option_count) &&
+        wanted >= option_count)
+        return 0;
     const char *name = JS_AtomToCString(ctx, prop);
     if (!name) return 0;
     JSValue snap = ns_live_snapshot(ctx, b);
@@ -51009,7 +51036,8 @@ ns_live_get_own(JSContext *ctx, JSPropertyDescriptor *desc,
             return 0;
         }
         if (desc) {
-            desc->flags  = JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE;
+            desc->flags  = JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE |
+                (b->kind == NS_LIVE_OPTIONS ? JS_PROP_WRITABLE : 0);
             desc->value  = JS_GetPropertyUint32(ctx, snap, idx);
             desc->getter = JS_UNDEFINED;
             desc->setter = JS_UNDEFINED;
@@ -51223,6 +51251,89 @@ ns_live_delete_property(JSContext *ctx, JSValueConst obj, JSAtom prop)
     return ret;
 }
 
+static JSValue ns_select_add(JSContext *ctx, JSValueConst this_val,
+                             int argc, JSValueConst *argv);
+
+enum { NS_SELECT_OPTIONS_MAX = 100000 };
+
+static JSValue
+ns_select_remove_option(JSContext *ctx, JSValueConst select, int index)
+{
+    ns_node *option = ns_select_option_at(ns_unwrap_element(select), index);
+    if (!option) return JS_UNDEFINED;
+    JSValue wrapper = ns_make_element(ctx, option);
+    JSValue result = ns_element_remove_self(ctx, wrapper, 0, NULL);
+    JS_FreeValue(ctx, wrapper);
+    return result;
+}
+
+static void
+ns_select_append_blank_options(JSContext *ctx, ns_node *select, uint32_t count)
+{
+    ns_js *js = js_from_ctx(ctx);
+    while (count-- > 0) {
+        ns_node *option = ns_node_new_element(g_strdup("option"));
+        ns_node_append_child(select, option);
+        if (!js) continue;
+        ns_js_record_child_change(js, select, option, NULL,
+                                  option->prev_sibling, NULL);
+        ns_js_note_mutation(js, select);
+    }
+}
+
+static void
+ns_select_resize_options(JSContext *ctx, JSValueConst select, uint32_t length)
+{
+    ns_node *sel = ns_unwrap_element_mut(select);
+    if (!sel) return;
+    uint32_t count = 0;
+    JSValue options = JS_NewArray(ctx);
+    for (const ns_node *o = ns_select_next_option(sel, NULL); o;
+         o = ns_select_next_option(sel, o))
+        JS_SetPropertyUint32(ctx, options, count++, ns_make_element(ctx, o));
+    if (length > count && length <= NS_SELECT_OPTIONS_MAX)
+        ns_select_append_blank_options(ctx, sel, length - count);
+    while (count > length) {
+        JSValue option = JS_GetPropertyUint32(ctx, options, --count);
+        JS_FreeValue(ctx, ns_element_remove_self(ctx, option, 0, NULL));
+        JS_FreeValue(ctx, option);
+    }
+    JS_FreeValue(ctx, options);
+}
+
+static int
+ns_select_store_option(JSContext *ctx, JSValueConst select, uint32_t index,
+                       JSValueConst val)
+{
+    ns_node *sel = ns_unwrap_element_mut(select);
+    if (!sel) return FALSE;
+    if (JS_IsNull(val) || JS_IsUndefined(val)) {
+        if (index <= NS_SELECT_OPTIONS_MAX)
+            JS_FreeValue(ctx, ns_select_remove_option(ctx, select, (int)index));
+        return TRUE;
+    }
+    if (!ns_node_is_tag(ns_unwrap_element(val), NS_TAG_OPTION)) {
+        JS_ThrowTypeError(ctx, "The value is not an option element");
+        return -1;
+    }
+    if (index >= NS_SELECT_OPTIONS_MAX) return TRUE;
+    JSValue length = ns_element_get_select_length(ctx, select);
+    uint32_t count = (uint32_t)MAX(JS_VALUE_GET_INT(length), 0);
+    ns_node *replaced = ns_select_option_at(sel, (int)index);
+    if (replaced && replaced == ns_unwrap_element(val)) return TRUE;
+    if (index > count)
+        ns_select_append_blank_options(ctx, sel, index - count);
+    JSValue old = replaced ? ns_make_element(ctx, replaced) : JS_NULL;
+    JSValueConst args[2] = { val, old };
+    JSValue added = ns_select_add(ctx, select, 2, args);
+    gboolean failed = JS_IsException(added);
+    if (!failed && replaced)
+        JS_FreeValue(ctx, ns_element_remove_self(ctx, old, 0, NULL));
+    JS_FreeValue(ctx, added);
+    JS_FreeValue(ctx, old);
+    return failed ? -1 : TRUE;
+}
+
 static int
 ns_live_define_own_property(JSContext *ctx, JSValueConst this_obj, JSAtom prop,
                             JSValueConst val, JSValueConst getter,
@@ -51231,7 +51342,9 @@ ns_live_define_own_property(JSContext *ctx, JSValueConst this_obj, JSAtom prop,
     ns_live_back *b = JS_GetOpaque(this_obj, ns_live_class_id);
     if (b) {
         uint32_t idx = 0;
-        if (JS_AtomIsArrayIndex(ctx, &idx, prop)) return 0;
+        if (JS_AtomIsArrayIndex(ctx, &idx, prop))
+            return b->kind == NS_LIVE_OPTIONS
+                ? ns_select_store_option(ctx, b->owner, idx, val) : 0;
         const char *name = JS_AtomToCString(ctx, prop);
         if (name) {
             int reject = 0;
@@ -51264,6 +51377,9 @@ ns_live_length_get(JSContext *ctx, JSValueConst this_val,
     (void)argv;
     ns_live_back *b = JS_GetOpaque(this_val, ns_live_class_id);
     if (!b) return JS_ThrowTypeError(ctx, "Illegal invocation");
+    uint32_t option_count;
+    if (ns_live_stale_option_count(ctx, b, &option_count))
+        return JS_NewInt64(ctx, option_count);
     JSValue snap = ns_live_snapshot(ctx, b);
     uint32_t len = ns_js_array_length(ctx, snap);
     JS_FreeValue(ctx, snap);
@@ -51346,6 +51462,7 @@ ns_make_live2(JSContext *ctx, JSValueConst owner, ns_live_kind kind,
     if (jsx && jsx->live_protos_set) {
         JSValue proto = (kind == NS_LIVE_RADIO_NODE_LIST)
             ? jsx->live_radionode_proto
+            : kind == NS_LIVE_OPTIONS ? jsx->live_options_proto
             : (b->html_collection ? jsx->live_html_proto : jsx->live_node_proto);
         JS_SetPrototype(ctx, obj, ns_js_ctx_proto(jsx, ctx, proto));
     }
@@ -52072,6 +52189,20 @@ ns_element_named_get_own(JSContext *ctx, JSPropertyDescriptor *desc,
                          JSValueConst obj, JSAtom prop)
 {
     const ns_node *n = ns_unwrap_element(obj);
+    uint32_t option_index;
+    if (ns_node_is_tag(n, NS_TAG_SELECT) &&
+        JS_AtomIsArrayIndex(ctx, &option_index, prop)) {
+        const ns_node *option = option_index < NS_SELECT_OPTIONS_MAX
+            ? ns_select_option_at(n, (int)option_index) : NULL;
+        if (option && desc) {
+            desc->flags = JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE |
+                          JS_PROP_WRITABLE;
+            desc->value = ns_make_element(ctx, option);
+            desc->getter = JS_UNDEFINED;
+            desc->setter = JS_UNDEFINED;
+        }
+        return option != NULL;
+    }
     if (!n || n->kind != NS_NODE_ELEMENT || !n->name ||
         !ns_node_is_tag(n, NS_TAG_FORM))
         return 0;
@@ -52182,6 +52313,10 @@ ns_element_define_own_property(JSContext *ctx, JSValueConst this_obj, JSAtom pro
                                JSValueConst setter, int flags)
 {
     const ns_node *n = ns_unwrap_element(this_obj);
+    uint32_t index;
+    if (ns_node_is_tag(n, NS_TAG_SELECT) &&
+        JS_AtomIsArrayIndex(ctx, &index, prop))
+        return ns_select_store_option(ctx, this_obj, index, val);
     if (n && n->kind == NS_NODE_ELEMENT && ns_node_is_tag(n, NS_TAG_FORM)) {
         const char *name = JS_AtomToCString(ctx, prop);
         if (name) {
@@ -52202,51 +52337,87 @@ ns_element_define_own_property(JSContext *ctx, JSValueConst this_obj, JSAtom pro
                              flags | JS_PROP_NO_EXOTIC);
 }
 
+static JSValueConst
+ns_options_select(JSValueConst options)
+{
+    ns_live_back *b = JS_GetOpaque(options, ns_live_class_id);
+    return b && b->kind == NS_LIVE_OPTIONS ? b->owner : JS_UNDEFINED;
+}
+
 static JSValue
 ns_options_get_selectedIndex(JSContext *ctx, JSValueConst this_val)
 {
-    JSValue sel = JS_GetPropertyStr(ctx, this_val, "__ns_select");
-    JSValue r = ns_element_get_selectedIndex(ctx, sel);
-    JS_FreeValue(ctx, sel);
-    return r;
+    return ns_element_get_selectedIndex(ctx, ns_options_select(this_val));
 }
 
 static JSValue
 ns_options_set_selectedIndex(JSContext *ctx, JSValueConst this_val,
                              JSValueConst val)
 {
-    JSValue sel = JS_GetPropertyStr(ctx, this_val, "__ns_select");
-    JSValue r = ns_element_set_selectedIndex(ctx, sel, val);
-    JS_FreeValue(ctx, sel);
-    return r;
+    return ns_element_set_selectedIndex(ctx, ns_options_select(this_val), val);
 }
+
+static JSValue
+ns_element_set_select_length(JSContext *ctx, JSValueConst this_val,
+                             JSValueConst val)
+{
+    if (!ns_node_is_tag(ns_unwrap_element(this_val), NS_TAG_SELECT))
+        return JS_UNDEFINED;
+    uint32_t length;
+    if (JS_ToUint32(ctx, &length, val)) return JS_EXCEPTION;
+    ns_select_resize_options(ctx, this_val, length);
+    return JS_UNDEFINED;
+}
+
+static JSValue
+ns_options_get_length(JSContext *ctx, JSValueConst this_val)
+{
+    return ns_live_length_get(ctx, this_val, 0, NULL);
+}
+
+static JSValue
+ns_options_set_length(JSContext *ctx, JSValueConst this_val, JSValueConst val)
+{
+    return ns_element_set_select_length(ctx, ns_options_select(this_val), val);
+}
+
+static JSValue
+ns_options_add(JSContext *ctx, JSValueConst this_val, int argc,
+               JSValueConst *argv)
+{
+    return ns_select_add(ctx, ns_options_select(this_val), argc, argv);
+}
+
+static JSValue
+ns_options_remove(JSContext *ctx, JSValueConst this_val, int argc,
+                  JSValueConst *argv)
+{
+    int32_t index = -1;
+    if (argc < 1) return JS_ThrowTypeError(ctx, "remove: 1 argument required");
+    if (JS_ToInt32(ctx, &index, argv[0])) return JS_EXCEPTION;
+    return ns_select_remove_option(ctx, ns_options_select(this_val), index);
+}
+
+static const JSCFunctionListEntry ns_options_proto_funcs[] = {
+    JS_CGETSET_DEF("length", ns_options_get_length, ns_options_set_length),
+    JS_CGETSET_DEF("selectedIndex", ns_options_get_selectedIndex,
+                   ns_options_set_selectedIndex),
+    JS_CFUNC_DEF("add", 1, ns_options_add),
+    JS_CFUNC_DEF("remove", 1, ns_options_remove),
+};
 
 static JSValue
 ns_element_get_options(JSContext *ctx, JSValueConst this_val)
 {
-    const ns_node *el = ns_unwrap_element(this_val);
-    JSValue arr = JS_NewArray(ctx);
-    if (!el || !el->name || !ns_node_is_tag(el, NS_TAG_SELECT)) goto bind;
-    uint32_t i = 0;
-    for (const ns_node *o = ns_select_next_option(el, NULL); o;
-         o = ns_select_next_option(el, o))
-        JS_SetPropertyUint32(ctx, arr, i++, ns_make_element(ctx, o));
-bind:
-    JS_DefinePropertyValueStr(ctx, arr, "item",
-        JS_NewCFunction(ctx, ns_array_item,      "item",      1), 0);
-    JS_DefinePropertyValueStr(ctx, arr, "namedItem",
-        JS_NewCFunction(ctx, ns_array_namedItem, "namedItem", 1), 0);
-    if (el) {
-        JS_DefinePropertyValueStr(ctx, arr, "__ns_select",
-                                  ns_make_element(ctx, el), 0);
-        static const JSCFunctionListEntry options_props[] = {
-            JS_CGETSET_DEF("selectedIndex", ns_options_get_selectedIndex,
-                           ns_options_set_selectedIndex),
-        };
-        JS_SetPropertyFunctionList(ctx, arr, options_props,
-                                   G_N_ELEMENTS(options_props));
-    }
-    return arr;
+    if (!ns_node_is_tag(ns_unwrap_element(this_val), NS_TAG_SELECT))
+        return JS_UNDEFINED;
+    JSValue cached = JS_GetPropertyStr(ctx, this_val, "__ndOptions");
+    if (JS_IsObject(cached)) return cached;
+    JS_FreeValue(ctx, cached);
+    JSValue options = ns_make_live(ctx, this_val, NS_LIVE_OPTIONS, NULL);
+    JS_DefinePropertyValueStr(ctx, this_val, "__ndOptions",
+                              JS_DupValue(ctx, options), 0);
+    return options;
 }
 
 static JSValue
@@ -57720,7 +57891,11 @@ ns_select_add(JSContext *ctx, JSValueConst this_val,
         if (_j) g_hash_table_remove(_j->orphan_nodes, opt);
         ns_node_append_child(sel, opt);
     }
-    if (_j) _j->mutated = TRUE;
+    if (_j) {
+        ns_js_record_child_change(_j, parent, opt, NULL, opt->prev_sibling,
+                                  opt->next_sibling);
+        _j->mutated = TRUE;
+    }
     return JS_UNDEFINED;
 }
 
@@ -60822,6 +60997,7 @@ static const size_t ns_realm_state_fields[] = {
     G_STRUCT_OFFSET(ns_js, live_html_proto),
     G_STRUCT_OFFSET(ns_js, live_node_proto),
     G_STRUCT_OFFSET(ns_js, live_radionode_proto),
+    G_STRUCT_OFFSET(ns_js, live_options_proto),
     G_STRUCT_OFFSET(ns_js, navigator_brand),
     G_STRUCT_OFFSET(ns_js, navigation),
 };
@@ -62056,7 +62232,8 @@ static const JSCFunctionListEntry ns_element_proto_funcs[] = {
     JS_CFUNC_DEF("syncInputValidity",       1, ns_event_noop),
     JS_CFUNC_DEF("_connect",                0, ns_event_noop),
     JS_CFUNC_DEF("_disconnect",             0, ns_event_noop),
-    JS_CGETSET_DEF("length",            ns_element_get_text_length, NULL),
+    JS_CGETSET_DEF("length",            ns_element_get_text_length,
+                   ns_element_set_select_length),
     JS_CFUNC_DEF("substringData", 2, ns_element_substring_data),
     JS_CFUNC_DEF("appendData",    1, ns_element_append_data),
     JS_CFUNC_DEF("deleteData",    2, ns_element_delete_data),
@@ -68761,6 +68938,11 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
                                G_N_ELEMENTS(ns_nodelist_proto_funcs));
     JSValue rnl_proto = JS_NewObject(ctx);
     JS_SetPrototype(ctx, rnl_proto, nl_proto);
+    JSValue options_proto = JS_NewObject(ctx);
+    JS_SetPrototype(ctx, options_proto, hc_proto);
+    JS_SetPropertyFunctionList(ctx, options_proto, ns_options_proto_funcs,
+                               G_N_ELEMENTS(ns_options_proto_funcs));
+    ns_set_tostring_tag(ctx, options_proto, "HTMLOptionsCollection");
     {
         JSAtom len_atom = JS_NewAtom(ctx, "length");
         JS_DefinePropertyGetSet(ctx, hc_proto, len_atom,
@@ -68815,6 +68997,7 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
     js->live_html_proto      = JS_DupValue(ctx, hc_proto);
     js->live_node_proto      = JS_DupValue(ctx, nl_proto);
     js->live_radionode_proto = JS_DupValue(ctx, rnl_proto);
+    js->live_options_proto   = options_proto;
     js->live_protos_set      = 1;
     JS_SetClassProto(ctx, ns_live_class_id, JS_DupValue(ctx, hc_proto));
     JS_FreeValue(ctx, hc_proto);
@@ -73755,8 +73938,11 @@ ns_js_setup_document_interfaces(ns_js *js, JSContext *ctx, JSValueConst global)
         JS_FreeValue(ctx, tree_walker_proto);
     }
     if (js->live_protos_set) {
-        static const char *const names[] = { "HTMLCollection", "NodeList", "RadioNodeList" };
-        JSValueConst protos[] = { js->live_html_proto, js->live_node_proto, js->live_radionode_proto };
+        static const char *const names[] = { "HTMLCollection", "NodeList", "RadioNodeList",
+                                             "HTMLOptionsCollection" };
+        JSValueConst protos[] = { js->live_html_proto, js->live_node_proto,
+                                  js->live_radionode_proto,
+                                  js->live_options_proto };
         for (gsize i = 0; i < G_N_ELEMENTS(names); i++) {
             JSValue ctor = JS_GetPropertyStr(ctx, global, names[i]);
             if (JS_IsObject(ctor)) {
@@ -74501,6 +74687,7 @@ ns_js_free(ns_js *js)
         JS_FreeValue(js->ctx, js->live_html_proto);
         JS_FreeValue(js->ctx, js->live_node_proto);
         JS_FreeValue(js->ctx, js->live_radionode_proto);
+        JS_FreeValue(js->ctx, js->live_options_proto);
         js->live_protos_set = 0;
     }
     if (js->computed_style_proxy_set) {
