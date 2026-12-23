@@ -2078,9 +2078,10 @@ ns_css_shape_image_threshold_canonical(const char *text, gboolean computed)
     const ns_css_component *t = peek(&c);
     double v = 0;
     gboolean ok = FALSE, is_calc = FALSE;
-    if (valid && t && t->type == NS_CSS_COMPONENT_NUMBER) {
+    if (valid && t && (t->type == NS_CSS_COMPONENT_NUMBER ||
+                       t->type == NS_CSS_COMPONENT_PERCENTAGE)) {
         c.pos++;
-        v = t->number;
+        v = t->type == NS_CSS_COMPONENT_NUMBER ? t->number : t->number / 100;
         ok = TRUE;
     } else if (valid && t && t->type == NS_CSS_COMPONENT_FUNCTION && t->value &&
                g_ascii_strcasecmp(t->value, "calc") == 0) {
@@ -2202,6 +2203,81 @@ clip_side_radius(const sh_crad *r, double center, double lo, double hi, double b
     return strcmp(r->kw, "farthest-side") == 0 ? farthest : closest;
 }
 
+typedef struct {
+    double x, y;
+} shape_point;
+
+static shape_point
+shape_point_resolve(const sh_cv *v, double w, double h, shape_point from)
+{
+    return (shape_point){ from.x + cv_resolve(v[0], w), from.y + cv_resolve(v[1], h) };
+}
+
+static void
+shape_path_append(GString *d, char cmd, const double *v, int n)
+{
+    char num[G_ASCII_DTOSTR_BUF_SIZE];
+    g_string_append_c(d, cmd);
+    for (int i = 0; i < n; i++) {
+        if (i) g_string_append_c(d, ' ');
+        g_string_append(d, g_ascii_formatd(num, sizeof num, "%.10g",
+                                           CLAMP(v[i], -1e7, 1e7)));
+    }
+}
+
+static char *
+shape_commands_path(const sh_cshape *c, double w, double h)
+{
+    static const shape_point origin = { 0, 0 };
+    GString *d = g_string_new(NULL);
+    shape_point at = shape_point_resolve(c->from, w, h, origin), begin = at;
+    shape_path_append(d, 'M', (const double[]){ at.x, at.y }, 2);
+    for (guint i = 0; i < c->ccmds->len; i++) {
+        const sh_ccmd *m = &g_array_index(c->ccmds, sh_ccmd, i);
+        if (m->kind == SC_CLOSE) {
+            g_string_append_c(d, 'Z');
+            at = begin;
+            continue;
+        }
+        shape_point end = at;
+        if (m->kind == SC_HLINE)
+            end.x = cv_resolve(m->hv, w) + (m->by ? at.x : 0);
+        else if (m->kind == SC_VLINE)
+            end.y = cv_resolve(m->hv, h) + (m->by ? at.y : 0);
+        else
+            end = shape_point_resolve(m->end, w, h, m->by ? at : origin);
+        double v[7];
+        int n = 0;
+        for (int k = 0; k < m->n_ctrl; k++) {
+            shape_point p = shape_point_resolve(
+                m->ctrl[k], w, h, m->anchor[k] == AN_START ? at
+                                  : m->anchor[k] == AN_END ? end : origin);
+            v[n++] = p.x;
+            v[n++] = p.y;
+        }
+        char cmd = 'L';
+        if (m->kind == SC_MOVE) cmd = 'M';
+        else if (m->kind == SC_CURVE) cmd = m->n_ctrl == 2 ? 'C' : 'Q';
+        else if (m->kind == SC_SMOOTH) cmd = m->n_ctrl == 1 ? 'S' : 'T';
+        else if (m->kind == SC_ARC) {
+            gboolean two = m->n_r == 2;
+            double basis = hypot(w, h) / G_SQRT2;
+            cmd = 'A';
+            v[n++] = fabs(cv_resolve(m->r[0], two ? w : basis));
+            v[n++] = fabs(cv_resolve(m->r[two ? 1 : 0], two ? h : basis));
+            v[n++] = m->rot;
+            v[n++] = m->large != 0;
+            v[n++] = m->cw != 0;
+        }
+        v[n++] = end.x;
+        v[n++] = end.y;
+        shape_path_append(d, cmd, v, n);
+        at = end;
+        if (m->kind == SC_MOVE) begin = end;
+    }
+    return g_string_free(d, FALSE);
+}
+
 static gboolean
 clip_shape_from_cshape(const sh_cshape *c, const double *ref, ns_clip_shape *o)
 {
@@ -2268,6 +2344,14 @@ clip_shape_from_cshape(const sh_cshape *c, const double *ref, ns_clip_shape *o)
         o->x = x;
         o->y = y;
         o->path_d = path_d_string(c->path);
+        return TRUE;
+    case SHAPE_SHAPE:
+        if (!c->ccmds) return FALSE;
+        o->kind = NS_CLIP_SHAPE_PATH;
+        o->evenodd = c->evenodd;
+        o->x = x;
+        o->y = y;
+        o->path_d = shape_commands_path(c, w, h);
         return TRUE;
     default:
         return FALSE;
