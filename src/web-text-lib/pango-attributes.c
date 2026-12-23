@@ -935,6 +935,52 @@ ns_pango_attr_letter_spacing_new (int letter_spacing)
   return ns_pango_attr_int_new (&klass, letter_spacing);
 }
 
+NsPangoAttribute *
+ns_pango_attr_break_glue_new (int glue)
+{
+  static const NsPangoAttrClass klass = {
+    NS_PANGO_ATTR_BREAK_GLUE,
+    ns_pango_attr_int_copy,
+    ns_pango_attr_int_destroy,
+    ns_pango_attr_int_equal
+  };
+
+  return ns_pango_attr_int_new (&klass, glue);
+}
+
+NsPangoAttribute *
+ns_pango_attr_break_space_new (gboolean left,
+                               int      space)
+{
+  static const NsPangoAttrClass left_klass = {
+    NS_PANGO_ATTR_BREAK_SPACE_LEFT,
+    ns_pango_attr_int_copy,
+    ns_pango_attr_int_destroy,
+    ns_pango_attr_int_equal
+  };
+  static const NsPangoAttrClass right_klass = {
+    NS_PANGO_ATTR_BREAK_SPACE_RIGHT,
+    ns_pango_attr_int_copy,
+    ns_pango_attr_int_destroy,
+    ns_pango_attr_int_equal
+  };
+
+  return ns_pango_attr_int_new (left ? &left_klass : &right_klass, space);
+}
+
+NsPangoAttribute *
+ns_pango_attr_emphasis_room_new (int room)
+{
+  static const NsPangoAttrClass klass = {
+    NS_PANGO_ATTR_EMPHASIS_ROOM,
+    ns_pango_attr_int_copy,
+    ns_pango_attr_int_destroy,
+    ns_pango_attr_int_equal
+  };
+
+  return ns_pango_attr_int_new (&klass, room);
+}
+
 /**
  * ns_pango_attr_shape_new_with_data:
  * @ink_rect: ink rectangle to assign to each character
@@ -1124,6 +1170,45 @@ ns_pango_attr_allow_breaks_new (gboolean allow_breaks)
   return ns_pango_attr_int_new (&klass, (int)allow_breaks);
 }
 
+NsPangoAttribute *
+ns_pango_attr_gravity_new (NsPangoGravity gravity)
+{
+  static const NsPangoAttrClass klass = {
+    NS_PANGO_ATTR_GRAVITY,
+    ns_pango_attr_int_copy,
+    ns_pango_attr_int_destroy,
+    ns_pango_attr_int_equal,
+  };
+
+  return ns_pango_attr_int_new (&klass, (int)gravity);
+}
+
+NsPangoAttribute *
+ns_pango_attr_gravity_hint_new (NsPangoGravityHint hint)
+{
+  static const NsPangoAttrClass klass = {
+    NS_PANGO_ATTR_GRAVITY_HINT,
+    ns_pango_attr_int_copy,
+    ns_pango_attr_int_destroy,
+    ns_pango_attr_int_equal,
+  };
+
+  return ns_pango_attr_int_new (&klass, (int)hint);
+}
+
+NsPangoAttribute *
+ns_pango_attr_line_break_new (int rules)
+{
+  static const NsPangoAttrClass klass = {
+    NS_PANGO_ATTR_LINE_BREAK,
+    ns_pango_attr_int_copy,
+    ns_pango_attr_int_destroy,
+    ns_pango_attr_int_equal,
+  };
+
+  return ns_pango_attr_int_new (&klass, rules);
+}
+
 /**
  * ns_pango_attr_insert_hyphens_new:
  * @insert_hyphens: %TRUE if hyphens should be inserted
@@ -1151,6 +1236,19 @@ ns_pango_attr_insert_hyphens_new (gboolean insert_hyphens)
   };
 
   return ns_pango_attr_int_new (&klass, (int)insert_hyphens);
+}
+
+NsPangoAttribute *
+ns_pango_attr_hyphen_text_new (const char *text)
+{
+  static const NsPangoAttrClass klass = {
+    NS_PANGO_ATTR_HYPHEN_TEXT,
+    ns_pango_attr_string_copy,
+    ns_pango_attr_string_destroy,
+    ns_pango_attr_string_equal
+  };
+
+  return ns_pango_attr_string_new (&klass, text);
 }
 
 /**
@@ -1361,11 +1459,16 @@ ns_pango_attribute_as_int (NsPangoAttribute *attr)
     case NS_PANGO_ATTR_FALLBACK:
     case NS_PANGO_ATTR_LETTER_SPACING:
     case NS_PANGO_ATTR_WORD_SPACING:
+    case NS_PANGO_ATTR_BREAK_GLUE:
+    case NS_PANGO_ATTR_BREAK_SPACE_LEFT:
+    case NS_PANGO_ATTR_BREAK_SPACE_RIGHT:
+    case NS_PANGO_ATTR_EMPHASIS_ROOM:
     case NS_PANGO_ATTR_GRAVITY:
     case NS_PANGO_ATTR_GRAVITY_HINT:
     case NS_PANGO_ATTR_FOREGROUND_ALPHA:
     case NS_PANGO_ATTR_BACKGROUND_ALPHA:
     case NS_PANGO_ATTR_ALLOW_BREAKS:
+    case NS_PANGO_ATTR_LINE_BREAK:
     case NS_PANGO_ATTR_SHOW:
     case NS_PANGO_ATTR_INSERT_HYPHENS:
     case NS_PANGO_ATTR_OVERLINE:
@@ -1428,6 +1531,7 @@ ns_pango_attribute_as_string (NsPangoAttribute *attr)
   switch ((int)attr->klass->type)
     {
     case NS_PANGO_ATTR_FAMILY:
+    case NS_PANGO_ATTR_HYPHEN_TEXT:
       return (NsPangoAttrString *)attr;
 
     default:

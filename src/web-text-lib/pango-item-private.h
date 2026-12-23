@@ -109,6 +109,8 @@ GList *            ns_pango_itemize_with_font            (NsPangoContext        
                                                        NsPangoAttrIterator          *cached_iter,
                                                        const NsPangoFontDescription *desc);
 
+const char *       ns_pango_analysis_get_hyphen_text     (const NsPangoAnalysis        *analysis);
+
 GList *            ns_pango_itemize_post_process_items   (NsPangoContext               *context,
                                                        const char                 *text,
                                                        NsPangoLogAttr               *log_attrs,

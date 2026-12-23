@@ -102,8 +102,11 @@ typedef struct ns_inline_attr {
     const char *font_features;
     const char *font_variations;
     double box_w, box_h;
+    double box_w_rtl;
     double rise_px;
     gboolean native_chrome;
+    gboolean closes_box;
+    gboolean two_sided;
     guint8 r, g, b, a;
     ns_field_text_map value_map;
     gsize value_skip;
@@ -126,6 +129,7 @@ typedef struct ns_inline_atomic {
     double owner_offset_x;
     double owner_offset_y;
     double rise_px;
+    gboolean out_of_flow;
     const struct ns_style *parent_style;
 } ns_inline_atomic;
 
@@ -140,6 +144,8 @@ typedef struct ns_box_media {
     void  *border_image;
     char  *mask_image_src;
     void  *mask_image;
+    char  *shape_image_src;
+    void  *shape_image;
     GPtrArray *bg_layer_srcs;
     GPtrArray *bg_layer_images;
     char  *video_src;
@@ -157,6 +163,13 @@ typedef struct ns_box_media {
     GPtrArray *svg_image_srcs;
     GPtrArray *svg_images;
 } ns_box_media;
+
+typedef struct ns_column_set {
+    double y, height;
+    double first_x, stride, col_w;
+    int columns;
+    gboolean fills_box;
+} ns_column_set;
 
 typedef struct ns_grid_track_edges {
     double start, end;
@@ -188,7 +201,13 @@ typedef struct ns_box {
     gboolean has_flex_main;
     gboolean inline_stretch;
     gboolean is_rendered_legend;
+    gboolean inline_split_head;
+    guint8 text_box_trimmed;
     gboolean inline_split_tail;
+    gboolean fragment_tail;
+    gboolean spans_columns;
+    struct ns_box *next_fragment;
+    GArray *column_sets;
     double line_continuation_x;
     gboolean phantom_line;
     double margin_top_through;
@@ -196,6 +215,7 @@ typedef struct ns_box {
     GPtrArray *negative_layers;
     gboolean negative_lifted;
     guint8 layer_flags;
+    guint8 clones_edges;
     gboolean pseudo_after;
     const ns_node *pseudo_host;
     ns_edges margin, padding, border;
@@ -212,6 +232,7 @@ typedef struct ns_box {
     gboolean inline_layout_cache_valid;
     int vertical_wm;
     int text_orient;
+    double vertical_extent;
     const ns_style *inline_natural_cache_style;
     double inline_natural_cache_width;
     gboolean inline_natural_cache_valid;
@@ -226,6 +247,8 @@ typedef struct ns_box {
     GArray *links;
     GArray *attrs;
     GArray *inline_atomics;
+    const ns_node *run_first, *run_end;
+    gsize run_offset, run_lead;
     GArray *atomic_line_heights;
     GArray *atomic_line_offsets;
     GArray *table_col_hints;
@@ -239,8 +262,6 @@ typedef struct ns_box {
 
     int colspan;
     int rowspan;
-    int columns;
-
     guint order_epoch;
     guint order_rank;
     guint order_end;
@@ -259,6 +280,10 @@ struct _PangoLayout;
 void ns_inline_apply_atomic_shapes(struct _PangoAttrList *list, const ns_box *box);
 void ns_inline_apply_spacing(struct _PangoAttrList *list, const ns_style *style,
                              const char *text);
+gboolean ns_style_clones_edges(const ns_style *s);
+void ns_inline_apply_cloned_edges(struct _PangoAttrList *list, const ns_box *box);
+double ns_inline_cloned_edge_px(const ns_box *box, const ns_inline_attr *element,
+                                gsize byte, gboolean left);
 gboolean ns_inline_toggle_geometry(const ns_inline_attr *r, double *side,
                                    double margins[4]);
 typedef struct ns_range_parts {
@@ -316,7 +341,7 @@ ns_box *ns_layout_build(const ns_node *doc, GHashTable *styles,
                         gsize focused_caret_byte,
                         gsize focused_sel_anchor_byte,
                         struct ns_image_cache *image_cache,
-                        const char *base_url);
+                        const char *base_url, const char *document_url);
 
 gboolean ns_layout_frame_viewport(const ns_node *frame, double *w, double *h);
 const ns_node *ns_layout_flat_parent(const ns_node *n);
@@ -330,7 +355,6 @@ void ns_layout_set_date_picker(const ns_node *input, int year, int month);
 void ns_layout_set_date_entry(const ns_node *input, const char *digits);
 int ns_layout_date_picker_hit(const struct ns_box *root, double x, double y,
                               const ns_node *input);
-char *ns_vertical_stack_text(const char *text);
 
 gboolean ns_box_skips_contents(const ns_box *b);
 void ns_layout_set_concealed_content(gboolean build);
@@ -388,6 +412,8 @@ gboolean ns_box_sticky_y_model(const ns_box *b, double viewport_h,
 ns_box *ns_box_hit_scrollable(ns_box *root, double x, double y);
 
 void ns_box_scroll_snap(ns_box *scroller);
+ns_edges ns_style_scroll_margin(const ns_style *s, double port_w, double port_h);
+ns_edges ns_style_scroll_padding(const ns_style *s, double port_w, double port_h);
 void ns_box_scroll_snap_from(ns_box *scroller, double prev_x, double prev_y);
 
 gboolean ns_box_scroll_snap_viewport(ns_box *root, const ns_style *s,
@@ -425,6 +451,8 @@ gboolean ns_box_inline_rect_for_dom(const ns_box *root, const ns_node *target,
                                     double *x, double *y,
                                     double *w, double *h);
 GArray *ns_box_inline_rects_for_dom(const ns_box *root, const ns_node *target);
+GArray *ns_box_text_rects(const ns_box *root, const ns_node *text,
+                          gsize start, gsize end, GHashTable *styles);
 
 const ns_box *ns_layout_svg_foreign_root(const ns_box *svg_box,
                                          const ns_node *fo);
@@ -455,6 +483,7 @@ guint ns_box_match_ordinal(const ns_box *root,
 char *ns_layout_grid_resolved_tracks(const ns_box *box, gboolean columns);
 char *ns_layout_pseudo_content_text(const ns_style *pseudo,
                                    const ns_node *host);
+gsize ns_text_cluster_end(const char *t, gsize len, gsize i);
 
 G_END_DECLS
 
