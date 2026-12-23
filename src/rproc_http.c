@@ -788,28 +788,41 @@ render_request_json(const ns_rproc_http *r, char *json, size_t cap, int width,
 {
     int scale_milli = (int)(scale * 1000.0 + 0.5);
     int dpr = device_pixel_ratio_milli(r);
-    int jn = snprintf(json, cap,
-                      "{\"width\":%d,\"height\":%d,\"scroll_x\":%d,"
-                      "\"scroll_y\":%d,\"scale\":%d.%03d,\"caret\":%d,"
-                      "\"dpr\":%d.%03d",
-                      width, height, scroll_x, scroll_y,
-                      scale_milli / 1000, scale_milli % 1000,
-                      caret_active ? 1 : 0, dpr / 1000, dpr % 1000);
-    if (wheel && (wheel->dx || wheel->dy))
-        jn += snprintf(json + jn, cap - (size_t)jn,
-                       ",\"wheel_x\":%d,\"wheel_y\":%d,"
-                       "\"wheel_dx\":%d,\"wheel_dy\":%d,"
-                       "\"wheel_viewport\":%d",
-                       wheel->x, wheel->y, wheel->dx, wheel->dy,
-                       wheel->viewport ? 1 : 0);
-    if (wheel && wheel->ev)
-        jn += snprintf(json + jn, cap - (size_t)jn,
-                       ",\"wev\":1,\"wev_x\":%d,\"wev_y\":%d,"
-                       "\"wev_dx\":%d,\"wev_dy\":%d,\"wev_mods\":%d",
-                       wheel->ev_x, wheel->ev_y, wheel->ev_dx, wheel->ev_dy,
-                       wheel->ev_mods);
-    jn += snprintf(json + jn, cap - (size_t)jn, "}");
-    return jn;
+    int n = snprintf(json, cap,
+                     "{\"width\":%d,\"height\":%d,\"scroll_x\":%d,"
+                     "\"scroll_y\":%d,\"scale\":%d.%03d,\"caret\":%d,"
+                     "\"dpr\":%d.%03d",
+                     width, height, scroll_x, scroll_y,
+                     scale_milli / 1000, scale_milli % 1000,
+                     caret_active ? 1 : 0, dpr / 1000, dpr % 1000);
+    if (n < 0 || (size_t)n >= cap)
+        return -1;
+    int jn = n;
+    if (wheel && (wheel->dx || wheel->dy)) {
+        n = snprintf(json + jn, cap - (size_t)jn,
+                     ",\"wheel_x\":%d,\"wheel_y\":%d,"
+                     "\"wheel_dx\":%d,\"wheel_dy\":%d,"
+                     "\"wheel_viewport\":%d",
+                     wheel->x, wheel->y, wheel->dx, wheel->dy,
+                     wheel->viewport ? 1 : 0);
+        if (n < 0 || (size_t)n >= cap - (size_t)jn)
+            return -1;
+        jn += n;
+    }
+    if (wheel && wheel->ev) {
+        n = snprintf(json + jn, cap - (size_t)jn,
+                     ",\"wev\":1,\"wev_x\":%d,\"wev_y\":%d,"
+                     "\"wev_dx\":%d,\"wev_dy\":%d,\"wev_mods\":%d",
+                     wheel->ev_x, wheel->ev_y, wheel->ev_dx, wheel->ev_dy,
+                     wheel->ev_mods);
+        if (n < 0 || (size_t)n >= cap - (size_t)jn)
+            return -1;
+        jn += n;
+    }
+    n = snprintf(json + jn, cap - (size_t)jn, "}");
+    if (n < 0 || (size_t)n >= cap - (size_t)jn)
+        return -1;
+    return jn + n;
 }
 
 static char *
@@ -956,10 +969,12 @@ ns_rproc_http_render_wheel(ns_rproc_http *r, int width, int height,
         height = r->max_h;
     if (!(scale > 0))
         scale = 1.0;
-    char json[320];
+    char json[512];
     int jn = render_request_json(r, json, sizeof json, width, height,
                                  scroll_x, scroll_y, scale, caret_active,
                                  wheel);
+    if (jn < 0 || (size_t)jn >= sizeof json)
+        return -1;
     if (http_write_request(r->wfd, "POST", "/render", "application/json",
                            json, (size_t)jn) != 0)
         return -1;
