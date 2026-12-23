@@ -3495,7 +3495,7 @@ emit_control_text_style(GArray *attrs, const ns_style *s,
                         gboolean is_placeholder, gboolean disabled)
 {
     if (field_end > field_start) {
-        double ifs = s ? length_or(s->values[NS_CSS_FONT_SIZE], 0) : 0;
+        double ifs = s && s->values[NS_CSS_FONT_SIZE] ? ns_css_used_font_px(s) : 0;
         if (ifs > 0) {
             ns_inline_attr a = {
                 .kind = NS_INLINE_FONT_SIZE,
@@ -3759,7 +3759,7 @@ pseudo_font_matches_host(const ns_style *ps, const ns_style *host)
     if (!host) return FALSE;
     static const int props[] = {
         NS_CSS_FONT_SIZE, NS_CSS_FONT_WEIGHT, NS_CSS_FONT_STRETCH,
-        NS_CSS_FONT_STYLE,
+        NS_CSS_FONT_STYLE, NS_CSS_FONT_SIZE_ADJUST,
     };
     for (gsize i = 0; i < G_N_ELEMENTS(props); i++)
         if (!ns_css_value_equal(ps->values[props[i]], host->values[props[i]]))
@@ -3782,7 +3782,7 @@ emit_pseudo_text_attrs(GArray *attrs, const ns_style *ps,
     if (pseudo_font_matches_host(ps, host)) return;
     const ns_css_value *fs = ps->values[NS_CSS_FONT_SIZE];
     if (fs && fs->kind == NS_CSS_V_LENGTH && fs->u.length.unit == NS_CSS_UNIT_PX)
-        emit_font_size_attr(attrs, start, end, fs->u.length.v);
+        emit_font_size_attr(attrs, start, end, ns_css_used_font_px(ps));
     emit_font_weight_attr(attrs, start, end,
         ns_css_font_weight_number(ps->values[NS_CSS_FONT_WEIGHT], -1));
     if (ps->values[NS_CSS_FONT_STRETCH])
@@ -5476,7 +5476,7 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
     if (s && s->values[NS_CSS_FONT_SIZE]) {
         const ns_css_value *fv = s->values[NS_CSS_FONT_SIZE];
         if (fv->kind == NS_CSS_V_LENGTH && fv->u.length.unit == NS_CSS_UNIT_PX)
-            font_size_self = fv->u.length.v;
+            font_size_self = ns_css_used_font_px(s);
     }
     gsize fs_start = ctx->out->len;
     gboolean fs_active = font_size_self >= 0;
@@ -5898,7 +5898,7 @@ style_px_font_size(const ns_style *st)
 {
     const ns_css_value *v = st ? st->values[NS_CSS_FONT_SIZE] : NULL;
     return v && v->kind == NS_CSS_V_LENGTH && v->u.length.unit == NS_CSS_UNIT_PX
-        ? v->u.length.v : -1;
+        ? ns_css_used_font_px(st) : -1;
 }
 
 static gboolean
