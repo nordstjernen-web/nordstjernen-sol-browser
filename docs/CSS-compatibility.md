@@ -256,6 +256,7 @@ again, with a headless probe page and against the source: the animation,
 | `background-blend-mode` | ✅ | per-layer, isolated to the element's own background |
 | `clip-path` (basic shapes) | ✅ | `circle()`, `ellipse()`, `inset()`, `rect()`, `xywh()`, `polygon()`, `path()`, `shape()` with geometry boxes; canonical specified and computed serialization; interpolation and `add` composition |
 | `shape-outside` / `shape-margin` / `shape-image-threshold` | 🟡 | lines wrap around `circle()`, `ellipse()`, `inset()`, `rect()`, `xywh()`, `polygon()`, `path()`, `shape()`, the shape boxes with their corner radii, and the alpha of a `url()` or gradient image (`src/float_shape.c`); cross-origin images need CORS. Interpolation and `add` composition. Vertical writing modes ignore the shape |
+| `offset-path` / `offset-distance` / `offset-rotate` / `offset-anchor` / `offset-position` / `offset` | 🟡 | `path()`, `ray()`, basic shapes and coord boxes move and turn the box between `scale` and `transform` (`src/motion_path.c`); `url()` and SVG elements are not moved |
 | `mask-image` (`url()` + linear/radial gradient) | ✅ | gradient masks composite the whole element through the gradient's alpha (fade effects); `mask`/`-webkit-mask` aliased; conic masks skipped |
 | `mask-border` (+ longhands) | 🟡 | parsed, computed and animated like `border-image`; not painted yet |
 | `image-rendering` (`pixelated`/`crisp-edges`) | ✅ | nearest-neighbour upscaling for raster `<img>` |
@@ -336,7 +337,6 @@ pass. What that check found and is still open:
 | CSS Speech 1 | ❌ | no `speak`, `voice-*`, `pause`, `rest`, `cue` |
 | `text-box-trim` / `text-box-edge` | ❌ | |
 | `column-span: all` | ❌ | parsed, the element stays in its column |
-| `offset-path` (Motion Path 1) | ❌ | parsed, the box is not moved |
 | Ruby layout | ❌ | `<rt>` renders inline after its base |
 | `:state()` | ❌ | the selector is not parsed; `ElementInternals.states` holds the names but nothing matches them |
 | Parsed without effect | ❌ | `text-emphasis`, `box-decoration-break`, `text-combine-upright`, `mask-border`, `font-palette`, `font-size-adjust`, `font-synthesis`, `font-optical-sizing`, `hyphenate-character`, `line-break`, `image-orientation`, `display: run-in`, `view-transition-name` |

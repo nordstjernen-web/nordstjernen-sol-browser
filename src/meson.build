@@ -116,6 +116,7 @@ nordstjernen_engine_sources = files(
   'image_wuffs.c',
   'layout.c',
   'mathml.c',
+  'motion_path.c',
   'net.c',
   'content_decode.c',
   'paint.c',

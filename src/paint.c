@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: LicenseRef-NSL-1.0 OR GPL-3.0-or-later
  */
 
+#include "motion_path.h"
 #include "paint.h"
 
 static int g_dbg_paint_x = -2, g_dbg_paint_y = -2;
@@ -8349,6 +8350,32 @@ ns_paint_clip_shape_path(cairo_t *cr, const ns_clip_shape *s)
     }
 }
 
+static corner_radii
+reference_box_radii(const ns_box *b, int box)
+{
+    corner_radii r = box_border_radii(b);
+    if (box == NS_CLIP_BOX_PADDING)
+        r = corner_radii_inset(r, b->border.top, b->border.right,
+                               b->border.bottom, b->border.left);
+    else if (box == NS_CLIP_BOX_CONTENT)
+        r = corner_radii_inset(r, b->border.top + b->padding.top,
+                               b->border.right + b->padding.right,
+                               b->border.bottom + b->padding.bottom,
+                               b->border.left + b->padding.left);
+    return r;
+}
+
+void
+ns_paint_reference_box_radii(const ns_box *b, int box, double rh[4],
+                             double rv[4])
+{
+    corner_radii r = reference_box_radii(b, box);
+    const double h[4] = { r.tl, r.tr, r.br, r.bl };
+    const double v[4] = { r.tlv, r.trv, r.brv, r.blv };
+    memcpy(rh, h, sizeof h);
+    memcpy(rv, v, sizeof v);
+}
+
 static void
 clip_shape_path(cairo_t *cr, const ns_box *b, const ns_clip_shape *s)
 {
@@ -8356,15 +8383,7 @@ clip_shape_path(cairo_t *cr, const ns_box *b, const ns_clip_shape *s)
         ns_paint_clip_shape_path(cr, s);
         return;
     }
-    corner_radii r = box_border_radii(b);
-    if (s->box == NS_CLIP_BOX_PADDING)
-        r = corner_radii_inset(r, b->border.top, b->border.right,
-                               b->border.bottom, b->border.left);
-    else if (s->box == NS_CLIP_BOX_CONTENT)
-        r = corner_radii_inset(r, b->border.top + b->padding.top,
-                               b->border.right + b->padding.right,
-                               b->border.bottom + b->padding.bottom,
-                               b->border.left + b->padding.left);
+    corner_radii r = reference_box_radii(b, s->box);
     rounded_rect_path(cr, s->x, s->y, s->w, s->h, r);
 }
 
@@ -11240,11 +11259,8 @@ box_transform_mat4(const ns_box *b, ns_mat4 *out, gboolean *affine2d)
     ns_css_transform eff;
     eff.n_ops = 0;
     if (anim_tf ||
-        (b->style && (b->style->values[NS_CSS_TRANSFORM] ||
-                      b->style->values[NS_CSS_TRANSLATE] ||
-                      b->style->values[NS_CSS_ROTATE] ||
-                      b->style->values[NS_CSS_SCALE])))
-        ns_css_style_effective_transform(b->style, anim_tf, &eff);
+        (b->style && ns_box_has_transform_values(b)))
+        ns_box_effective_transform(b, anim_tf, &eff);
     if (eff.n_ops == 0) return FALSE;
     double bx, by, bw, bh;
     box_border_rect(b, &bx, &by, &bw, &bh);
@@ -12086,10 +12102,8 @@ box_resting_ink_rect(const ns_box *b, const ns_box *group, int *budget,
     tf.n_ops = 0;
     if (b != group) {
         if (box_is_viewport_anchored(b) || box_establishes_3d(b)) return FALSE;
-        if (st && (st->values[NS_CSS_TRANSFORM] ||
-                   st->values[NS_CSS_TRANSLATE] ||
-                   st->values[NS_CSS_ROTATE] || st->values[NS_CSS_SCALE]))
-            ns_css_style_effective_transform(st, NULL, &tf);
+        if (st && ns_box_has_transform_values(b))
+            ns_box_effective_transform(b, NULL, &tf);
     }
     r.y1 = MAX(r.y1, by + bh + b->margin.bottom);
     double sx0, sy0, sx1, sy1;
@@ -12396,8 +12410,7 @@ box_moves_contents(const ns_box *b)
     const ns_style *s = b->style;
     if (!s) return FALSE;
     if (keyword_is(s->values[NS_CSS_POSITION], "sticky")) return TRUE;
-    return s->values[NS_CSS_TRANSFORM] || s->values[NS_CSS_TRANSLATE] ||
-           s->values[NS_CSS_ROTATE] || s->values[NS_CSS_SCALE];
+    return ns_box_has_transform_values(b);
 }
 
 static void
@@ -12829,11 +12842,8 @@ paint_walk_box(cairo_t *cr, const ns_box *b, const char *highlight)
     ns_css_transform eff_tf;
     eff_tf.n_ops = 0;
     if (anim_tf ||
-        (style && (style->values[NS_CSS_TRANSFORM] ||
-                   style->values[NS_CSS_TRANSLATE] ||
-                   style->values[NS_CSS_ROTATE] ||
-                   style->values[NS_CSS_SCALE])))
-        ns_css_style_effective_transform(style, anim_tf, &eff_tf);
+        (style && ns_box_has_transform_values(b)))
+        ns_box_effective_transform(b, anim_tf, &eff_tf);
     gboolean has_transform = eff_tf.n_ops > 0;
     if (b == g_paint_tex_root) {
         has_transform = FALSE;

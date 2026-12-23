@@ -72,6 +72,7 @@ JSClassID ns_new_class_id(JSClassID *pclass_id)
 #include "image.h"
 #include "js_brand.h"
 #include "js_realm.h"
+#include "motion_path.h"
 #include "layout.h"
 #include "net.h"
 #include "paint.h"
@@ -46200,13 +46201,10 @@ ns_box_accumulate_transform(const ns_box *box, ns_mat4 *out)
         ns_mat4_identity(&m);
         gboolean local = FALSE;
         if (b->style &&
-            (b->style->values[NS_CSS_TRANSFORM] ||
-             b->style->values[NS_CSS_TRANSLATE] ||
-             b->style->values[NS_CSS_ROTATE] ||
-             b->style->values[NS_CSS_SCALE])) {
+            ns_box_has_transform_values(b)) {
             ns_css_transform eff;
             eff.n_ops = 0;
-            ns_css_style_effective_transform(b->style, NULL, &eff);
+            ns_box_effective_transform(b, NULL, &eff);
             if (eff.n_ops > 0) {
                 double bx, by, bw, bh;
                 ns_box_border_box(b, &bx, &by, &bw, &bh);
