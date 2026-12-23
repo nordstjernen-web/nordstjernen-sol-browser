@@ -269,6 +269,8 @@ void               ns_pango_layout_set_ellipsize (NsPangoLayout        *layout,
 					       NsPangoEllipsizeMode  ellipsize);
 NS_PANGO_AVAILABLE_IN_1_6
 NsPangoEllipsizeMode ns_pango_layout_get_ellipsize (NsPangoLayout        *layout);
+NS_PANGO_AVAILABLE_IN_1_16
+gboolean           ns_pango_layout_is_ellipsized (NsPangoLayout        *layout);
 
 NS_PANGO_AVAILABLE_IN_ALL
 void     ns_pango_layout_context_changed (NsPangoLayout    *layout);

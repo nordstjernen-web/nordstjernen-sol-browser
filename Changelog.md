@@ -10,9 +10,19 @@ Changelog:
 * Settings: "Saved" appears only once a change is stored, and cancelling
   the confirmation puts the control back. The page claimed success, and
   kept showing the new value, whatever the answer was.
+* Performance: pages with container queries and many custom properties
+  load faster. After the container pass the engine compares the old and
+  the new styles, and rebuilt the full list of custom properties for
+  every element to do so. It now compares the maps layer by layer and
+  remembers the pairs it has already found equal.
 * Settings: the confirmation names settings as the page does, and is
   skipped for the cache switch and for changes that only make the
   browser safer, such as turning on "Do Not Track" or turning off WebGL.
+* A line that holds an icon or another inline box keeps the page's
+  `line-height` on the first layout. The first time a text was measured
+  such a line took the font's own height, and only the next layout of the
+  same text got it right, so headlines on lemonde.fr, elpais.com and
+  theguardian.com were a few pixels too tall.
 * Settings: cancelling the uBlock Origin Lite installation makes its
   button usable again, clearing browsing data no longer reports the
   history as cleared before that is confirmed, and custom home page and
@@ -23,17 +33,29 @@ Changelog:
   labels sat a few pixels off.
 * Translations: complete Norwegian (Bokmål), Danish and Swedish
   catalogues. Nynorsk (`nn`) and `no` locales use the Bokmål one.
+* Grid: `repeat(auto-fill, ...)` and `repeat(auto-fit, ...)` no longer lose
+  a column when the tracks fill the grid exactly. A track of
+  `calc((100% - 3 * 24px) / 4)` could give three columns instead of four,
+  because the count came out as 3.9999999 and was cut to 3.
 * Translations: the German, French, Spanish, Portuguese, Italian,
   Dutch, Russian, Ukrainian, Polish, Turkish, Japanese, Chinese and
   Korean catalogues are complete too. Each lacked 74 strings, among them
   the zoom, print and save entries of the menu, link context menus,
   downloads, site permissions and plug-in dialogs.
+* Grid: a column of `minmax(200px, 100px)`, whose maximum is below its
+  minimum, is 200px wide and the `1fr` columns share what is left. They
+  shared the space as if it were 100px, so the grid was wider than its
+  box. A `max-content` minimum uses the max-content width.
 * Translations: 128 strings to translate instead of 193. Tooltips,
   menu entries and status messages that said the same thing in different
   words share one string, and the developer tools, the task manager's
   contents, the technical details in `about:nordstjernen` and rare
   internal errors stay in English. Unused entries are gone from every
   catalogue.
+* Flexbox: `flex: 1 0 max-content` and the other content keywords
+  (`content`, `min-content`, `fit-content`, `stretch`) work, in the `flex`
+  shorthand and in `flex-basis`, for rows and columns. The shorthand
+  dropped them and used `0%`.
 
 1.0.60:
 ======

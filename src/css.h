@@ -1224,6 +1224,7 @@ typedef struct ns_style {
 gboolean ns_style_prop_from_currentcolor(const ns_style *s, int prop);
 gboolean ns_style_prop_inherited(const ns_style *s, int prop);
 void     ns_css_value_absolutize(ns_css_value *v, int prop, const ns_style *st);
+void     ns_css_style_snap_line_width(ns_style *st, int prop);
 const ns_css_value *ns_style_text_fill_color(const ns_style *s);
 
 void   ns_style_free(ns_style *s);
@@ -1354,6 +1355,8 @@ int ns_css_text_orientation(const ns_style *s);
 
 const char *ns_var_map_lookup(const struct ns_var_map *m, const char *name);
 GPtrArray  *ns_var_map_names(const struct ns_var_map *m);
+gboolean    ns_var_map_equal(const struct ns_var_map *a,
+                             const struct ns_var_map *b, GHashTable *proven);
 char *ns_css_resolve_style_vars(const char *text, const ns_style *style);
 
 void ns_css_style_effective_transform(const ns_style *st,
