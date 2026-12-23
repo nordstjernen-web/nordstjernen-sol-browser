@@ -33962,6 +33962,9 @@ resolve_pending_into_matches(GArray *pending_matches,
     g_root_font_px = 16.0;
 }
 
+#define NS_UA_LISTBOX \
+    "select:is([multiple], [size]:not([size=\"0\"], [size=\"1\"]))"
+
 static const char *kUa =
     "html { display: block; color: CanvasText; "
     "font-family: serif; font-size: 16px; line-height: normal; }\n"
@@ -34086,6 +34089,10 @@ static const char *kUa =
     "input[type=\"hidden\" i], input[type=\"file\" i], "
     "input[type=\"image\" i] { appearance: none; }\n"
     "meter, progress { appearance: auto; }\n"
+    "optgroup { display: block; font-weight: bolder; }\n"
+    "option { display: block; font-weight: normal; line-height: normal; "
+    "min-block-size: 1.2em; padding-block: 0 1px; padding-inline: 2px; "
+    "white-space: nowrap; }\n"
     "input, select, textarea { text-align: initial; }\n"
     ":is(input[type=\"reset\" i], input[type=\"button\" i], "
     "input[type=\"submit\" i], button) { text-align: center; }\n"
@@ -34113,6 +34120,22 @@ static const char *kUa =
     "border-bottom-width: 1px; border-left-width: 1px; "
     "border-top-style: solid; border-right-style: solid; "
     "border-bottom-style: solid; border-left-style: solid; }\n"
+    NS_UA_LISTBOX " { overflow-x: hidden; overflow-y: scroll; "
+    "border-radius: 2px; vertical-align: text-bottom; white-space: nowrap; }\n"
+    NS_UA_LISTBOX " optgroup::before { content: attr(label); display: block; "
+    "line-height: normal; min-block-size: 1.2em; padding-block: 0 1px; "
+    "padding-inline: 2px; }\n"
+    NS_UA_LISTBOX " optgroup > option { padding-inline-start: 20px; }\n"
+    NS_UA_LISTBOX " hr { border-style: none; margin-block: 0.5em 0; }\n"
+    NS_UA_LISTBOX " option:checked { "
+    "background-color: light-dark(#cecece, #545454) !important; "
+    "color: light-dark(#101010, #ffffff) !important; }\n"
+    NS_UA_LISTBOX ":focus option:checked { "
+    "background-color: light-dark(#b3d7ff, #99c8ff) !important; "
+    "color: light-dark(#000000, #3b3b3b) !important; }\n"
+    NS_UA_LISTBOX " optgroup:disabled, " NS_UA_LISTBOX " option:disabled, "
+    NS_UA_LISTBOX ":disabled :is(optgroup, option) "
+    "{ color: light-dark(#808080, #aaaaaa) !important; }\n"
     "area, base, head, script, style, title, meta, link "
     "{ display: none; }\n"
     "[data-nd-shadow-root] { display: block; }\n"

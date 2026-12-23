@@ -2738,6 +2738,22 @@ ns_select_picks_first_option(const ns_node *select)
     return TRUE;
 }
 
+int
+ns_select_listbox_rows(const ns_node *select)
+{
+    int size = ns_parse_int(ns_element_get_attr(select, "size"), 0, 0, 1000);
+    if (size > 0) return size;
+    return ns_element_get_attr(select, "multiple") ? 4 : 1;
+}
+
+gboolean
+ns_select_is_listbox(const ns_node *select)
+{
+    return ns_node_is_tag(select, NS_TAG_SELECT) &&
+           (ns_element_get_attr(select, "multiple") ||
+            ns_select_listbox_rows(select) > 1);
+}
+
 gboolean
 ns_option_in_dropdown(const ns_node *option)
 {
