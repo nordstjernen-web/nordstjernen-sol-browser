@@ -381,6 +381,8 @@ gboolean ns_box_sticky_y_model(const ns_box *b, double viewport_h,
 ns_box *ns_box_hit_scrollable(ns_box *root, double x, double y);
 
 void ns_box_scroll_snap(ns_box *scroller);
+ns_edges ns_style_scroll_margin(const ns_style *s, double port_w, double port_h);
+ns_edges ns_style_scroll_padding(const ns_style *s, double port_w, double port_h);
 void ns_box_scroll_snap_from(ns_box *scroller, double prev_x, double prev_y);
 
 gboolean ns_box_scroll_snap_viewport(ns_box *root, const ns_style *s,

@@ -86,7 +86,7 @@ again, with a headless probe page and against the source: the animation,
 | `aspect-ratio` | ✅ | verified: width-driven height from ratio |
 | `overflow` / `overflow-x` / `overflow-y` (`visible`/`hidden`/`clip`/`auto`/`scroll`) | ✅ | scrollable boxes get working scrollbars + hit-testing |
 | `scrollbar-width` (`auto`/`thin`/`none`) · `scrollbar-color` | ✅ | `none` hides the overlay scrollbar, `thin` narrows it; `scrollbar-color` themes thumb/track (inherited) |
-| `scroll-snap-type` · `scroll-snap-align` · `scroll-padding` · `scroll-margin` | ✅ | a scroll that lands from the wheel or from `scrollTop`/`scrollLeft` moves to the nearest snap position; `scroll-padding` insets the snapport, `scroll-margin` outsets the snap area |
+| `scroll-snap-type` · `scroll-snap-align` · `scroll-padding` · `scroll-margin` | ✅ | a scroll that lands from the wheel or from `scrollTop`/`scrollLeft` moves to the nearest snap position; `scroll-padding` insets the snapport, `scroll-margin` outsets the snap area. Both also apply to `scrollIntoView()` and to links to an anchor, and the `-block` and `-inline` shorthands set them |
 | `scroll-behavior` | ✅ | `smooth` eases programmatic scrolls (`scrollTo`/`scrollBy`/`scrollIntoView`, `scrollTop`/`scrollLeft`, same-document fragment navigation) over 300 ms, as does `behavior: 'smooth'`; off under reduced motion |
 | `overscroll-behavior` | ✅ | `contain`/`none` keep a wheel scroll in the scroller under the pointer once it reaches its end |
 | `scrollbar-gutter` | ✅ | scrollbars are overlay scrollbars and take no layout space, so every value is correctly a no-op |
