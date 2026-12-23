@@ -5782,8 +5782,8 @@ first_letter_leads(gunichar c, gboolean punct_seen)
            !(punct_seen && c == 0x3000);
 }
 
-static gsize
-first_letter_cluster_end(const char *t, gsize len, gsize i)
+gsize
+ns_text_cluster_end(const char *t, gsize len, gsize i)
 {
     NsPangoLogAttr la[33] = { 0 };
     const char *s = t + i, *lim = s;
@@ -5835,7 +5835,7 @@ first_letter_skip_lead(const char *t, gsize len, gsize i)
         gunichar c = g_utf8_get_char(t + i);
         if (!first_letter_leads(c, punct_seen)) break;
         punct_seen = punct_seen || first_letter_is_punct(c);
-        i = first_letter_cluster_end(t, len, i);
+        i = ns_text_cluster_end(t, len, i);
     }
     return i;
 }
@@ -5844,7 +5844,7 @@ static gsize
 first_letter_skip_trail(const char *t, gsize len, gsize i)
 {
     while (i < len && first_letter_trails(g_utf8_get_char(t + i)))
-        i = first_letter_cluster_end(t, len, i);
+        i = ns_text_cluster_end(t, len, i);
     return i;
 }
 
@@ -5863,7 +5863,7 @@ first_letter_range(const ns_box *run, gsize from, first_letter_span *span)
         return FALSE;
     span->start = start;
     span->end = first_letter_skip_trail(t, len,
-                                        first_letter_cluster_end(t, len, i));
+                                        ns_text_cluster_end(t, len, i));
     return TRUE;
 }
 
@@ -8139,6 +8139,7 @@ typedef struct text_measure_head {
     guint serial;
     int   base_dir;
     int   width, height, indent, spacing, strut_line_height;
+    int   emphasis_above, emphasis_below;
     float line_spacing;
     guint flags;
     guint tabs_len;
@@ -8278,6 +8279,8 @@ text_measure_key_build(NsPangoLayout *layout, text_measure_key *probe)
     head.line_spacing = ns_pango_layout_get_line_spacing(layout);
 #ifdef NS_USE_WEB_TEXT_LIB
     head.strut_line_height = ns_pango_layout_get_strut_line_height(layout);
+    ns_pango_layout_get_emphasis_space(layout, &head.emphasis_above,
+                                       &head.emphasis_below);
 #endif
     head.flags = (guint)ns_pango_layout_get_justify(layout) |
                  (guint)ns_pango_layout_get_single_paragraph_mode(layout) << 2 |
@@ -9324,6 +9327,24 @@ inline_line_css_extent(const ns_box *box, NsPangoLayoutLine *line,
 }
 #endif
 
+#ifdef NS_USE_WEB_TEXT_LIB
+static void
+inline_line_add_emphasis(NsPangoLayout *layout, NsPangoLayoutLine *line,
+                         int index, double leading, double *above,
+                         double *below)
+{
+    int mark_above, mark_below, space_above, space_below;
+    ns_pango_layout_line_get_emphasis(line, &mark_above, &mark_below);
+    if (mark_above == 0 && mark_below == 0) return;
+    ns_pango_layout_get_emphasis_space(layout, &space_above, &space_below);
+    double space = index == 0 ? (double)space_above / NS_PANGO_SCALE
+                              : MAX(leading, 0);
+    double over = (double)mark_above / NS_PANGO_SCALE - *above;
+    *above += MAX(over - space, 0);
+    *below = MAX(*below, (double)mark_below / NS_PANGO_SCALE);
+}
+#endif
+
 static double *
 inline_atomic_line_offsets(const ns_box *box, NsPangoLayout *layout,
                            const ns_style *parent_style, double line_height,
@@ -9393,6 +9414,11 @@ inline_atomic_line_offsets(const ns_box *box, NsPangoLayout *layout,
         gboolean css_line = inline_line_css_extent(
             box, ns_pango_layout_iter_get_line_readonly(iter), line_height,
             ns_paint_css_line_height_is_normal(parent_style), &above, &below);
+        if (css_line)
+            inline_line_add_emphasis(
+                layout, ns_pango_layout_iter_get_line_readonly(iter), j,
+                strut_descent - (content_height - content_ascent), &above,
+                &below);
 #else
         double above = 0, below = 0;
         gboolean css_line = FALSE;

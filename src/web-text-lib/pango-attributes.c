@@ -968,6 +968,19 @@ ns_pango_attr_break_space_new (gboolean left,
   return ns_pango_attr_int_new (left ? &left_klass : &right_klass, space);
 }
 
+NsPangoAttribute *
+ns_pango_attr_emphasis_room_new (int room)
+{
+  static const NsPangoAttrClass klass = {
+    NS_PANGO_ATTR_EMPHASIS_ROOM,
+    ns_pango_attr_int_copy,
+    ns_pango_attr_int_destroy,
+    ns_pango_attr_int_equal
+  };
+
+  return ns_pango_attr_int_new (&klass, room);
+}
+
 /**
  * ns_pango_attr_shape_new_with_data:
  * @ink_rect: ink rectangle to assign to each character
@@ -1423,6 +1436,7 @@ ns_pango_attribute_as_int (NsPangoAttribute *attr)
     case NS_PANGO_ATTR_BREAK_GLUE:
     case NS_PANGO_ATTR_BREAK_SPACE_LEFT:
     case NS_PANGO_ATTR_BREAK_SPACE_RIGHT:
+    case NS_PANGO_ATTR_EMPHASIS_ROOM:
     case NS_PANGO_ATTR_GRAVITY:
     case NS_PANGO_ATTR_GRAVITY_HINT:
     case NS_PANGO_ATTR_FOREGROUND_ALPHA:

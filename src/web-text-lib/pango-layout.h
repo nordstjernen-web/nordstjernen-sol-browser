@@ -210,6 +210,23 @@ NS_PANGO_AVAILABLE_IN_ALL
 int            ns_pango_font_get_legacy_ascent      (NsPangoFont                 *font,
                                                    int                         content_height);
 NS_PANGO_AVAILABLE_IN_ALL
+void           ns_pango_font_get_em_box             (NsPangoFont                 *font,
+                                                   int                         em_size,
+                                                   int                        *ascent,
+                                                   int                        *descent);
+NS_PANGO_AVAILABLE_IN_ALL
+void           ns_pango_layout_set_emphasis_space   (NsPangoLayout               *layout,
+                                                   int                         above,
+                                                   int                         below);
+NS_PANGO_AVAILABLE_IN_ALL
+void           ns_pango_layout_get_emphasis_space   (NsPangoLayout               *layout,
+                                                   int                        *above,
+                                                   int                        *below);
+NS_PANGO_AVAILABLE_IN_ALL
+void           ns_pango_layout_line_get_emphasis    (NsPangoLayoutLine           *line,
+                                                   int                        *above,
+                                                   int                        *below);
+NS_PANGO_AVAILABLE_IN_ALL
 void           ns_pango_layout_run_get_css_extents  (NsPangoLayoutRun            *run,
                                                    int                         line_height,
                                                    gboolean                    normal,

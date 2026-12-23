@@ -199,6 +199,7 @@ again, with a headless probe page and against the source: the animation,
 | `text-decoration` (line/style/color/thickness), `text-underline-offset`, `text-underline-position`, `text-shadow` | ✅ | lines, dots, dashes and waves are painted on whole device pixels. `from-font` and `under` are supported. An inline inside another decorated inline adds no second line of the same kind |
 | `text-decoration-skip-ink` | ✅ | `auto` breaks underlines and overlines of every style around glyphs, except in Chinese, Japanese and Korean text; `all` includes those; `none` draws straight through |
 | `text-transform` (uppercase/lowercase/capitalize) | ✅ | with the rules of Turkish, Azerbaijani, Greek and Dutch, chosen by the `lang` of the element |
+| `text-emphasis` (`-style`/`-color`/`-position`) | ✅ | dot, circle, double-circle, triangle and sesame marks, filled or open, and strings; spaces and punctuation are skipped; a line grows for its marks only when the leading, margin or padding next to it has no room. Marks in vertical text are turned with the text |
 | `text-indent` (incl. negative sprite-hiding) | ✅ | |
 | `letter-spacing` / `word-spacing` / `tab-size` | ✅ | |
 | `white-space` (`normal`/`nowrap`/`pre`/`pre-wrap`/`pre-line`/`break-spaces`) | ✅ | |
@@ -342,7 +343,7 @@ pass. What that check found and is still open:
 | `offset-path` (Motion Path 1) | ❌ | parsed, the box is not moved |
 | Ruby layout | ❌ | `<rt>` renders inline after its base |
 | `:state()` | ❌ | the selector is not parsed; `ElementInternals.states` holds the names but nothing matches them |
-| Parsed without effect | ❌ | `text-emphasis`, `text-combine-upright`, `mask-border`, `font-palette`, `font-synthesis`, `font-optical-sizing`, `image-orientation`, `margin-trim`, `display: run-in`, `view-transition-name` |
+| Parsed without effect | ❌ | `text-combine-upright`, `mask-border`, `font-palette`, `font-synthesis`, `font-optical-sizing`, `image-orientation`, `margin-trim`, `display: run-in`, `view-transition-name` |
 | View Transitions 1 | 🟡 | `document.startViewTransition()` cross-fades the whole page over 250 ms; elements with `view-transition-name` are not animated separately and the `::view-transition-*` pseudo-elements cannot be styled |
 
 ## Design constraints
