@@ -13659,7 +13659,9 @@
             get: function () { return this.__anim.__el; }, configurable: true
         });
         Object.defineProperty(AnimationEffect.prototype, 'pseudoElement', {
-            get: function () { return this.__pseudo || null; }, configurable: true
+            get: function () {
+                return this.__pseudo || (this.__anim && this.__anim.__pseudo) || null;
+            }, configurable: true
         });
         function kebab(name) {
             if (name === 'cssFloat') return 'float';
@@ -13770,6 +13772,7 @@
         }
         KeyframeEffect.prototype = Object.create(AnimationEffect.prototype);
         KeyframeEffect.prototype.constructor = KeyframeEffect;
+        function targetKey(pseudo, name) { return pseudo ? pseudo + '|' + name : name; }
         function cssKeyframes(anim) {
             var raw = global.__ns_anim_keyframes(anim.__el, anim.__prop) || [];
             var merged = [];
@@ -13801,7 +13804,7 @@
                     if (!has) missing.push(p);
                 }
                 if (!missing.length) return;
-                if (!cs) cs = getComputedStyle(anim.__el);
+                if (!cs) cs = getComputedStyle(anim.__el, anim.__pseudo || null);
                 var existing = null;
                 for (var i = merged.length - 1; i >= 0; i--)
                     if (merged[i].offset === end) { existing = merged[i]; break; }
@@ -13809,7 +13812,7 @@
                                            composite: 'replace', __props: {} };
                 missing.forEach(function (p) {
                     var base = typeof global.__ns_anim_base_value === 'function'
-                        ? global.__ns_anim_base_value(anim.__el, p) : null;
+                        ? global.__ns_anim_base_value(anim.__el, targetKey(anim.__pseudo, p)) : null;
                     target.__props[p] = base !== null && base !== undefined ? base : cs.getPropertyValue(p);
                 });
                 if (!existing) {
@@ -14093,7 +14096,7 @@
         CSSTransition.prototype = Object.create(Animation.prototype);
         CSSTransition.prototype.constructor = CSSTransition;
         Object.defineProperty(CSSTransition.prototype, 'transitionProperty', {
-            get: function () { return this.__prop; }, configurable: true
+            get: function () { return this.__name; }, configurable: true
         });
         tag(CSSTransition, 'CSSTransition');
         global.CSSTransition = CSSTransition;
@@ -14113,8 +14116,8 @@
             var endType = isTransition ? 'transitionend' : 'animationend';
             var cancelType = isTransition ? 'transitioncancel' : 'animationcancel';
             function matches(e) {
-                return isTransition ? e.propertyName === anim.__prop
-                                    : e.animationName === anim.__name;
+                return e.pseudoElement === (anim.__pseudo || '') &&
+                    (isTransition ? e.propertyName : e.animationName) === anim.__name;
             }
             function onEnd(e) {
                 if (!matches(e)) return;
@@ -14139,19 +14142,25 @@
             var isAnim = entry.prop === null;
             var isScript = isAnim && entry.run >= 1000;
             var key = isScript ? '@' + entry.run + ':' + entry.generation
-                    : (isAnim ? '@' + entry.run + ':' + entry.name : entry.prop) + ':' + entry.generation;
+                    : entry.pseudo + (isAnim ? '@' + entry.run + ':' + entry.name : entry.prop) +
+                      ':' + entry.generation;
             var existing = map[key];
             if (existing) return existing;
             if (isScript) return null;
             var anim = isAnim ? new CSSAnimation() : new CSSTransition();
             anim.__el = el;
-            anim.__prop = isAnim ? '@' + entry.run : entry.prop;
+            anim.__pseudo = entry.pseudo;
+            anim.__prop = targetKey(entry.pseudo, isAnim ? '@' + entry.run : entry.prop);
             anim.__name = entry.name;
             anim.__gen = entry.generation;
             anim.__kind = isAnim ? 'animation' : 'transition';
             attachEndListeners(anim);
             map[key] = anim;
             return anim;
+        }
+
+        function pseudoRank(anim) {
+            return ['', '::before', '::after', '::backdrop'].indexOf(anim.__pseudo || '');
         }
 
         function collect(el) {
@@ -14168,6 +14177,8 @@
                     return a.__seq - b.__seq;
                 }
                 if (a.__el === b.__el) {
+                    if ((a.__pseudo || '') !== (b.__pseudo || ''))
+                        return pseudoRank(a) - pseudoRank(b);
                     if (a.__kind !== b.__kind) return rank[a.__kind] - rank[b.__kind];
                     return 0;
                 }
@@ -14226,7 +14237,7 @@
                     return a.__el === self || (self.contains && self.contains(a.__el));
                 });
             }
-            return collect(this);
+            return collect(this).filter(function (a) { return !a.__pseudo; });
         }
         try {
             if (global.Element) {

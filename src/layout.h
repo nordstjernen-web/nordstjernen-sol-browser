@@ -212,6 +212,7 @@ typedef struct ns_box {
     guint8 clones_edges;
     gboolean pseudo_after;
     const ns_node *pseudo_host;
+    gconstpointer anim_key;
     ns_edges margin, padding, border;
 
     double scroll_x, scroll_y;

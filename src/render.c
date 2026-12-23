@@ -866,6 +866,7 @@ ns_render_relayout_profile(const ns_render_ctx *c, ns_box **out_layout,
     ns_css_set_focus_node(NULL);
     ns_css_set_hover_node(NULL);
 
+    ns_anim_note_layout(c->anim, layout);
     if (c->js) {
         ns_js_set_style_table(c->js, styles);
         ns_js_set_layout_root(c->js, layout);

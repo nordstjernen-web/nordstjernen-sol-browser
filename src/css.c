@@ -41793,6 +41793,14 @@ element_newly_rendered(const ns_node *node)
     return !prev || ns_display_is_none(ns_css_display_of(prev));
 }
 
+static gboolean
+style_or_parts_may_animate(const ns_style *s)
+{
+    return ns_css_style_may_animate(s) || ns_css_style_may_animate(s->before) ||
+           ns_css_style_may_animate(s->after) ||
+           ns_css_style_may_animate(s->backdrop);
+}
+
 static void
 starting_style_compute(ns_node *node, const ns_css_stylesheet *ua,
                        const ns_css_stylesheet *const *author, gsize n_author,
@@ -42358,7 +42366,7 @@ cascade_walk(ns_node *node,
             depth--;
             return;
         }
-        if (g_starting_rules_seen && ns_css_style_may_animate(s) &&
+        if (g_starting_rules_seen && style_or_parts_may_animate(s) &&
             element_newly_rendered(node)) {
             css_part_scope inner_part_scope = g_part_scope;
             g_part_scope = outer_part_scope;
