@@ -2859,34 +2859,6 @@ attr_insert_range(NsPangoAttrList *attrs, NsPangoAttribute *a,
     ns_pango_attr_list_insert(attrs, a);
 }
 
-static void
-decoration_insert_around_atomics(NsPangoAttrList *attrs, NsPangoAttribute *a,
-                                 const char *text, gsize start, gsize len)
-{
-    static const char placeholder[] = "\xef\xbf\xbc";
-    if (!a) return;
-    gsize text_len = text ? strlen(text) : 0;
-    gsize end = MIN(start + len, text_len);
-    gsize seg = start;
-    for (gsize p = start; p + 3 <= end; ) {
-        if (memcmp(text + p, placeholder, 3) != 0) {
-            p++;
-            continue;
-        }
-        if (p > seg)
-            attr_insert_range(attrs, ns_pango_attribute_copy(a), seg, p - seg);
-        p += 3;
-        seg = p;
-    }
-    if (seg == start && end - start == len) {
-        attr_insert_range(attrs, a, start, len);
-        return;
-    }
-    if (end > seg) attr_insert_range(attrs, ns_pango_attribute_copy(a), seg,
-                                     end - seg);
-    ns_pango_attribute_destroy(a);
-}
-
 static gboolean
 inline_box_is_hidden(const ns_style *s)
 {
@@ -4714,11 +4686,6 @@ first_line_attr_insert(NsPangoAttrList *attrs, NsPangoAttribute *a,
     ns_pango_attr_list_insert_before(attrs, a);
 }
 
-/* The skip-ink attribute for text-decoration-skip-ink on the decorations Pango
- * draws (double and wavy underlines, overlines); auto, the initial value, when
- * unset. Solid underlines are drawn here and skip ink in
- * paint_dashed_decoration_piece. Stock Pango, which Android links, has no
- * skip-ink before 1.59, so there it is NULL and those decorations stay whole. */
 static NsPangoAttribute *
 pango_skip_ink_attr(const ns_css_value *v)
 {
@@ -4838,16 +4805,6 @@ decoration_length_px(const ns_css_value *v, double em, double *px)
 }
 
 static double
-decoration_thickness_px(const ns_inline_attr *r, const ns_style *s, double em)
-{
-    double px;
-    if (decoration_length_px(decoration_value_of(r, s, NS_CSS_TEXT_DECORATION_THICKNESS),
-                             em, &px))
-        return MAX(px, 1.0);
-    return MAX(em / 16.0, 1.0);
-}
-
-static double
 decoration_em(const ns_inline_attr *r, const ns_style *s)
 {
     if (r->font_size_px > 0) return r->font_size_px;
@@ -4855,215 +4812,501 @@ decoration_em(const ns_inline_attr *r, const ns_style *s)
     return length_or(from ? from->values[NS_CSS_FONT_SIZE] : NULL, 16);
 }
 
-static double
-decoration_inset_px(const ns_inline_attr *r, double em)
+static void
+decoration_insets_px(const ns_inline_attr *r, double em, double *start,
+                     double *end)
 {
-    double px = 0;
     const ns_css_value *v =
-        r && r->style ? r->style->values[NS_CSS_TEXT_DECORATION_INSET] : NULL;
-    return v && v->kind != NS_CSS_V_KEYWORD &&
-           decoration_length_px(v, em, &px) ? px : 0;
-}
-
-static gboolean
-decoration_has_custom_metrics(const ns_inline_attr *r, const ns_style *s)
-{
-    double px;
-    double em = decoration_em(r, s);
-    if (decoration_length_px(decoration_value_of(r, s, NS_CSS_TEXT_DECORATION_THICKNESS),
-                             em, &px))
-        return TRUE;
-    if (decoration_inset_px(r, em) != 0) return TRUE;
-    return r->kind == NS_INLINE_UNDERLINE &&
-           decoration_length_px(decoration_value_of(r, s, NS_CSS_TEXT_UNDERLINE_OFFSET),
-                                em, &px);
+        r->style ? r->style->values[NS_CSS_TEXT_DECORATION_INSET] : NULL;
+    *start = *end = 0;
+    if (!v || v->kind == NS_CSS_V_KEYWORD) return;
+    if (v->kind == NS_CSS_V_SIZE) {
+        *start = v->u.size.w * (v->u.size.w_unit == NS_CSS_UNIT_EM ? em : 1);
+        *end = v->u.size.h * (v->u.size.h_unit == NS_CSS_UNIT_EM ? em : 1);
+    } else if (decoration_length_px(v, em, start)) {
+        *end = *start;
+    }
 }
 
 static gboolean
 decoration_skips_ink(const ns_inline_attr *r, const ns_style *s)
 {
-    if (r->kind != NS_INLINE_UNDERLINE) return FALSE;
+    if (r->kind == NS_INLINE_STRIKETHROUGH) return FALSE;
     return !keyword_is(decoration_value_of(r, s, NS_CSS_TEXT_DECORATION_SKIP_INK),
                        "none");
-}
-
-static void
-decoration_erase_ink(cairo_t *cr, NsPangoLayoutLine *line, double origin_x,
-                     double baseline_y, double thick)
-{
-    cairo_set_operator(cr, CAIRO_OPERATOR_DEST_OUT);
-    cairo_set_source_rgba(cr, 0, 0, 0, 1);
-    cairo_set_dash(cr, NULL, 0, 0);
-    cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
-    cairo_set_line_width(cr, 2.0 * MAX(thick, 1.0));
-    cairo_new_path(cr);
-    double clip_x0, clip_y0, clip_x1, clip_y1;
-    cairo_clip_extents(cr, &clip_x0, &clip_y0, &clip_x1, &clip_y1);
-    double run_x = origin_x;
-    for (GSList *l = line->runs; l; l = l->next) {
-        NsPangoLayoutRun *run = l->data;
-        double run_w = (double)ns_pango_glyph_string_get_width(run->glyphs) /
-                       NS_PANGO_SCALE;
-        if (run_x + run_w >= clip_x0 - thick && run_x <= clip_x1 + thick) {
-            cairo_move_to(cr, run_x, baseline_y);
-            ns_pango_cairo_glyph_string_path(cr, run->item->analysis.font,
-                                             run->glyphs);
-        }
-        run_x += run_w;
-    }
-    cairo_stroke_preserve(cr);
-    cairo_fill(cr);
-    cairo_pop_group_to_source(cr);
-    cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
-    cairo_paint(cr);
-}
-
-static const char *
-underline_dash_style(const ns_inline_attr *r, const ns_style *s)
-{
-    const ns_css_value *dv = NULL;
-    if (r->style && r->style->values[NS_CSS_TEXT_DECORATION_STYLE])
-        dv = r->style->values[NS_CSS_TEXT_DECORATION_STYLE];
-    else if (s && s->values[NS_CSS_TEXT_DECORATION_STYLE])
-        dv = s->values[NS_CSS_TEXT_DECORATION_STYLE];
-    const char *kw = dv && dv->kind == NS_CSS_V_KEYWORD ? dv->u.keyword : NULL;
-    if (kw && (strcmp(kw, "dotted") == 0 || strcmp(kw, "dashed") == 0))
-        return kw;
-    if ((!kw || strcmp(kw, "solid") == 0) &&
-        (decoration_has_custom_metrics(r, s) || decoration_skips_ink(r, s)))
-        return "solid";
-    return NULL;
-}
-
-static const ns_css_value *
-decoration_color_of(const ns_inline_attr *r, const ns_style *s)
-{
-    const ns_css_value *cv = r && r->style
-        ? r->style->values[NS_CSS_TEXT_DECORATION_COLOR] : NULL;
-    if (!cv && s) cv = s->values[NS_CSS_TEXT_DECORATION_COLOR];
-    return cv && cv->kind == NS_CSS_V_COLOR ? cv : NULL;
-}
-
-static NsPangoAttribute *
-decoration_color_attr_new(ns_inline_attr_kind kind, const ns_css_value *c)
-{
-    guint16 red = (guint16)(c->u.color.r * 0x101);
-    guint16 green = (guint16)(c->u.color.g * 0x101);
-    guint16 blue = (guint16)(c->u.color.b * 0x101);
-    if (kind == NS_INLINE_UNDERLINE)
-        return ns_pango_attr_underline_color_new(red, green, blue);
-    if (kind == NS_INLINE_OVERLINE)
-        return ns_pango_attr_overline_color_new(red, green, blue);
-    return ns_pango_attr_strikethrough_color_new(red, green, blue);
-}
-
-static void
-decoration_color_over_generated(NsPangoAttrList *attrs, const ns_box *b,
-                                const ns_inline_attr *r)
-{
-    const ns_css_value *c = r->style ? r->style->values[NS_CSS_COLOR] : NULL;
-    if (!c || c->kind != NS_CSS_V_COLOR) return;
-    gsize r_end = r->start + r->len;
-    for (guint i = 0; i < b->attrs->len; i++) {
-        const ns_inline_attr *g = &g_array_index(b->attrs, ns_inline_attr, i);
-        if (g->kind != NS_INLINE_GENERATED) continue;
-        gsize lo = MAX(g->start, r->start), hi = MIN(g->start + g->len, r_end);
-        if (lo < hi)
-            attr_insert_range(attrs, decoration_color_attr_new(r->kind, c),
-                              lo, hi - lo);
-    }
 }
 
 static const char *
 decoration_style_of(const ns_inline_attr *r, const ns_style *s)
 {
-    const ns_css_value *dv = r && r->style
+    const ns_css_value *dv = r->style
         ? r->style->values[NS_CSS_TEXT_DECORATION_STYLE] : NULL;
     if (!dv && s) dv = s->values[NS_CSS_TEXT_DECORATION_STYLE];
-    return dv && dv->kind == NS_CSS_V_KEYWORD ? dv->u.keyword : NULL;
+    return dv && dv->kind == NS_CSS_V_KEYWORD ? dv->u.keyword : "solid";
 }
 
-typedef struct dashed_decoration {
+static gboolean
+decoration_is_line(const ns_inline_attr *r)
+{
+    return r->kind == NS_INLINE_UNDERLINE || r->kind == NS_INLINE_OVERLINE ||
+           r->kind == NS_INLINE_STRIKETHROUGH;
+}
+
+#define NS_DECORATION_PROBE_PX 2048.0
+#define NS_WAVE_PEAK 0.2887
+#define NS_DECORATION_INK_MAX_W 16384
+#define NS_DECORATION_INK_MAX_H 256
+
+typedef struct text_decoration {
     const ns_box *box;
     const ns_inline_attr *attr;
-    const char *keyword;
-    double text_x, base_y;
-    rgba base;
-} dashed_decoration;
+    double text_x, line_x, base_y;
+    rgba color;
+    gboolean blurred;
+} text_decoration;
+
+typedef struct decoration_space {
+    double sx, sy, ox, oy;
+    gboolean snaps;
+} decoration_space;
+
+typedef struct decoration_shape {
+    const char *style;
+    double thickness;
+    double tops[2];
+    int n_tops;
+    double wave_center;
+} decoration_shape;
+
+static decoration_space
+decoration_space_of(cairo_t *cr, gboolean blurred)
+{
+    cairo_matrix_t m;
+    cairo_get_matrix(cr, &m);
+    decoration_space space = { 1, 1, 0, 0, FALSE };
+    if (!blurred && fabs(m.xy) < 1e-9 && fabs(m.yx) < 1e-9 && m.xx > 0 && m.yy > 0)
+        space = (decoration_space){ m.xx, m.yy, m.x0, m.y0, TRUE };
+    return space;
+}
 
 static double
-dashed_decoration_y(const ns_inline_attr *r, const ns_style *s, double base_y,
-                    double em, double thick)
+decoration_snap(const decoration_space *space, double y)
 {
-    if (r->kind == NS_INLINE_STRIKETHROUGH)
-        return base_y - em * 0.28;
-    if (r->kind == NS_INLINE_OVERLINE)
-        return base_y - em * 0.78;
-    double offset;
-    if (decoration_length_px(decoration_value_of(r, s, NS_CSS_TEXT_UNDERLINE_OFFSET),
-                             em, &offset))
-        return base_y + offset + thick / 2.0;
-    return base_y + thick * 1.5;
+    return space->snaps ? floor(y + 0.5) : y;
 }
 
 static void
-paint_dashed_decoration_piece(cairo_t *cr, const dashed_decoration *d,
-                              NsPangoLayoutLine *line, int seg0, int seg1,
-                              double dx, double dy)
+decoration_font_line(const ns_style *s, double *thickness, double *position)
+{
+    NsPangoLayout *l = paint_create_layout();
+    ns_paint_apply_inline_font(l, s);
+    NsPangoContext *ctx = ns_pango_layout_get_context(l);
+    const NsPangoFontDescription *fd = ns_pango_layout_get_font_description(l);
+    NsPangoFontMetrics *m = ns_pango_context_get_metrics(ctx, fd, NULL);
+    *thickness = (double)ns_pango_font_metrics_get_underline_thickness(m) /
+                 NS_PANGO_SCALE;
+    *position = -(double)ns_pango_font_metrics_get_underline_position(m) /
+                NS_PANGO_SCALE;
+    ns_pango_font_metrics_unref(m);
+    g_object_unref(l);
+}
+
+static double
+decoration_descent(const ns_style *s, double em)
+{
+    const ns_css_value *family = s ? s->values[NS_CSS_FONT_FAMILY] : NULL;
+    ns_css_font_metrics m = { .descent_px = 0.2 * NS_DECORATION_PROBE_PX };
+    ns_paint_font_metrics(
+        family && family->kind == NS_CSS_V_KEYWORD ? family->u.keyword
+                                                   : "sans-serif",
+        NS_DECORATION_PROBE_PX,
+        ns_css_font_weight_number(s ? s->values[NS_CSS_FONT_WEIGHT] : NULL, 400),
+        FALSE, &m);
+    return m.descent_px / NS_DECORATION_PROBE_PX * em;
+}
+
+static double
+decoration_raw_thickness(const ns_inline_attr *r, const ns_style *s, double em,
+                         double scale, double *painted)
+{
+    const ns_css_value *v =
+        decoration_value_of(r, s, NS_CSS_TEXT_DECORATION_THICKNESS);
+    double px, position;
+    if (decoration_length_px(v, em, &px)) {
+        px = MAX(px * scale, 1.0);
+        *painted = floor(px + 0.5);
+        return px;
+    }
+    if (keyword_is(v, "from-font"))
+        decoration_font_line(r->style ? r->style : s, &px, &position);
+    else
+        px = em / 10.0;
+    px = MAX(px * scale, 1.0);
+    *painted = floor(px);
+    return px;
+}
+
+static double
+em_box_bottom(const ns_style *s, double em)
+{
+    ns_css_font_metrics m = { .ascent_px = 0.88 * em, .descent_px = 0.12 * em };
+    ns_paint_style_font_metrics(s, &m);
+    return (em - m.ascent_px + m.descent_px) / 2.0;
+}
+
+static double
+underline_top(const ns_inline_attr *r, const ns_style *s, double em,
+              double scale, double raw_thickness, gboolean columns)
+{
+    const ns_css_value *position =
+        decoration_value_of(r, s, NS_CSS_TEXT_UNDERLINE_POSITION);
+    const char *kw = position && position->kind == NS_CSS_V_KEYWORD
+        ? position->u.keyword : "";
+    double offset = 0;
+    gboolean has_offset = decoration_length_px(
+        decoration_value_of(r, s, NS_CSS_TEXT_UNDERLINE_OFFSET), em, &offset);
+    offset *= scale;
+    const ns_style *font = r->style ? r->style : s;
+    if (columns) return em_box_bottom(font, em) * scale + offset;
+    if (strstr(kw, "under"))
+        return floor(decoration_descent(font, em) * scale) + 1 + offset;
+    if (strstr(kw, "from-font")) {
+        double thickness, top;
+        decoration_font_line(font, &thickness, &top);
+        return top * scale + offset;
+    }
+    return has_offset ? offset : MAX(ceil(raw_thickness / 2.0), 1.0);
+}
+
+static decoration_shape
+decoration_shape_of(const ns_inline_attr *r, const ns_style *s,
+                    const decoration_space *space, double baseline,
+                    gboolean columns)
+{
+    decoration_shape shape = { .style = decoration_style_of(r, s) };
+    double em = decoration_em(r, s), scale = space->sy;
+    double raw = decoration_raw_thickness(r, s, em, scale, &shape.thickness);
+    double wide = raw + 1.0, top, wave;
+    ns_css_font_metrics m = { .ascent_px = 0.9 * em };
+    if (r->kind == NS_INLINE_UNDERLINE) {
+        top = underline_top(r, s, em, scale, raw, columns);
+        wave = shape.thickness + 1.5;
+    } else {
+        ns_paint_style_font_metrics(r->style ? r->style : s, &m);
+        double ascent = m.ascent_px * scale;
+        if (r->kind == NS_INLINE_OVERLINE) {
+            top = -ascent - shape.thickness;
+            wave = -shape.thickness - 0.5;
+            wide = -wide;
+        } else {
+            top = -ascent / 3.0 - raw / 2.0;
+            wave = 0.5;
+        }
+    }
+    shape.n_tops = strcmp(shape.style, "double") == 0 ? 2 : 1;
+    shape.tops[0] = decoration_snap(space, baseline + top);
+    shape.tops[1] = decoration_snap(space, baseline + top + wide);
+    shape.wave_center = shape.tops[0] + wave;
+    return shape;
+}
+
+static double
+wave_swing(double thickness)
+{
+    return 0.5 + floor(3.0 * thickness + 1.0);
+}
+
+static double
+wave_length(double thickness)
+{
+    return 1.0 + 2.0 * floor(2.0 * thickness + 1.0);
+}
+
+static double
+decoration_dash_gap(double length, double dash, double gap)
+{
+    double fewer = floor((length + gap) / (dash + gap));
+    double tight = (length - (fewer + 1) * dash) / MAX(fewer, 1);
+    if (fewer < 2) return tight > 0 ? tight : gap;
+    double loose = (length - fewer * dash) / (fewer - 1);
+    return tight <= 0 || fabs(loose - gap) < fabs(tight - gap) ? loose : tight;
+}
+
+static void
+clip_to_whole_periods(cairo_t *cr, double period, double *x0, double *x1)
+{
+    double left, top, right, bottom;
+    cairo_clip_extents(cr, &left, &top, &right, &bottom);
+    if (!(period > 0)) return;
+    if (left > *x0) *x0 += floor((left - *x0) / period) * period;
+    if (right < *x1) *x1 = MAX(*x0, right + period);
+}
+
+static void
+decoration_wave_path(cairo_t *cr, const decoration_shape *shape, double x0,
+                     double x1)
+{
+    double length = wave_length(shape->thickness);
+    clip_to_whole_periods(cr, length, &x0, &x1);
+    double swing = wave_swing(shape->thickness);
+    double y = shape->wave_center;
+    cairo_new_path(cr);
+    cairo_move_to(cr, x0 - length, y);
+    for (double x = x0 - length; x < x1 + length; x += length)
+        cairo_curve_to(cr, x + length / 2.0, y + swing, x + length / 2.0,
+                       y - swing, x + length, y);
+}
+
+static void
+decoration_stroke_line(cairo_t *cr, const decoration_shape *shape, double top,
+                       double x0, double x1)
+{
+    double t = shape->thickness;
+    if (strcmp(shape->style, "wavy") == 0) {
+        cairo_set_line_width(cr, t);
+        decoration_wave_path(cr, shape, x0, x1);
+        cairo_stroke(cr);
+        return;
+    }
+    gboolean dotted = strcmp(shape->style, "dotted") == 0;
+    if (!dotted && strcmp(shape->style, "dashed") != 0) {
+        cairo_rectangle(cr, x0, top, x1 - x0, t);
+        cairo_fill(cr);
+        return;
+    }
+    double start = floor(x0 + 0.5), length = floor(x1 - x0);
+    double dash = dotted ? t : t >= 3 ? 2 * t : 3 * t;
+    double gap = dotted || t >= 3 ? t : 2 * t;
+    gboolean round_dots = dotted && t > 3;
+    if (!dotted || round_dots) gap = decoration_dash_gap(length, dash, gap);
+    double pattern[2] = { round_dots ? 0 : dash, round_dots ? dash + gap : gap };
+    double inset = round_dots ? t / 2.0 : 0;
+    cairo_set_line_width(cr, t);
+    cairo_set_dash(cr, pattern, 2, 0);
+    cairo_set_line_cap(cr, round_dots ? CAIRO_LINE_CAP_ROUND
+                                      : CAIRO_LINE_CAP_BUTT);
+    double from = start + inset, to = start + MAX(length - inset, inset) + 0.01;
+    clip_to_whole_periods(cr, pattern[0] + pattern[1], &from, &to);
+    cairo_move_to(cr, from, top + t / 2.0);
+    cairo_line_to(cr, to, top + t / 2.0);
+    cairo_stroke(cr);
+}
+
+static gboolean
+script_keeps_underline(GUnicodeScript script)
+{
+    return script == G_UNICODE_SCRIPT_HAN || script == G_UNICODE_SCRIPT_HANGUL ||
+           script == G_UNICODE_SCRIPT_HIRAGANA ||
+           script == G_UNICODE_SCRIPT_KATAKANA ||
+           script == G_UNICODE_SCRIPT_BOPOMOFO;
+}
+
+static void
+decoration_ink_path(cairo_t *cr, const NsPangoLayoutLine *line, double x,
+                    double y, double x0, double x1, gboolean all_scripts,
+                    GArray *edges)
+{
+    for (GSList *l = line->runs; l; l = l->next) {
+        const NsPangoLayoutRun *run = l->data;
+        double width = (double)inline_run_advance(run) / NS_PANGO_SCALE;
+        if (x + width >= x0 && x <= x1 && run->item->analysis.font &&
+            (all_scripts ||
+             !script_keeps_underline(
+                 (GUnicodeScript)run->item->analysis.script))) {
+            cairo_move_to(cr, x + (double)run->start_x_offset / NS_PANGO_SCALE,
+                          y - (double)run->y_offset / NS_PANGO_SCALE);
+            ns_pango_cairo_glyph_string_path(cr, run->item->analysis.font,
+                                             run->glyphs);
+            double edge = x + (double)run->start_x_offset / NS_PANGO_SCALE;
+            for (int i = 0; i < run->glyphs->num_glyphs; i++) {
+                double device_x = edge, device_y = 0;
+                cairo_user_to_device(cr, &device_x, &device_y);
+                g_array_append_val(edges, device_x);
+                edge += (double)run->glyphs->glyphs[i].geometry.width /
+                        NS_PANGO_SCALE;
+            }
+        }
+        x += width;
+    }
+}
+
+static GArray *
+decoration_ink_columns(cairo_surface_t *strip, int w, int h)
+{
+    const unsigned char *data = cairo_image_surface_get_data(strip);
+    int stride = cairo_image_surface_get_stride(strip);
+    GArray *spans = g_array_new(FALSE, FALSE, sizeof(int));
+    gboolean open = FALSE;
+    for (int x = 0; x < w; x++) {
+        gboolean ink = FALSE;
+        for (int y = 0; y < h && !ink; y++)
+            ink = data[(gsize)y * stride + x] > 8;
+        if (ink != open) g_array_append_val(spans, x);
+        open = ink;
+    }
+    if (open) g_array_append_val(spans, w);
+    return spans;
+}
+
+static void
+decoration_join_glyph_ink(GArray *spans, const GArray *edges)
+{
+    guint kept = 0, edge = 0;
+    for (guint i = 0; i + 1 < spans->len; i += 2) {
+        int from = g_array_index(spans, int, i);
+        int to = g_array_index(spans, int, i + 1);
+        if (kept > 0) {
+            int *end = &g_array_index(spans, int, kept - 1);
+            while (edge < edges->len &&
+                   g_array_index(edges, double, edge) < *end - 1)
+                edge++;
+            if (edge >= edges->len ||
+                g_array_index(edges, double, edge) > from + 1) {
+                *end = to;
+                continue;
+            }
+        }
+        g_array_index(spans, int, kept++) = from;
+        g_array_index(spans, int, kept++) = to;
+    }
+    g_array_set_size(spans, kept);
+}
+
+static void
+decoration_clip_around_ink(cairo_t *cr, const text_decoration *d,
+                           const NsPangoLayoutLine *line,
+                           const decoration_space *space, double dx, double dy,
+                           double x0, double x1, double top, double bottom,
+                           double margin)
+{
+    double left = floor(x0 - margin), upper = floor(top);
+    double w = ceil(x1 + margin) - left, h = ceil(bottom) - upper;
+    if (!(w > 0) || !(h > 0) || w > NS_DECORATION_INK_MAX_W ||
+        h > NS_DECORATION_INK_MAX_H)
+        return;
+    cairo_surface_t *strip =
+        cairo_image_surface_create(CAIRO_FORMAT_A8, (int)w, (int)h);
+    cairo_t *ink = cairo_create(strip);
+    cairo_translate(ink, space->ox - left, space->oy - upper);
+    cairo_scale(ink, space->sx, space->sy);
+    GArray *edges = g_array_new(FALSE, FALSE, sizeof(double));
+    decoration_ink_path(ink, line, dx + d->text_x + d->line_x, dy + d->base_y,
+                        (x0 - margin - space->ox) / space->sx,
+                        (x1 + margin - space->ox) / space->sx,
+                        keyword_is(decoration_value_of(
+                            d->attr, d->box->style,
+                            NS_CSS_TEXT_DECORATION_SKIP_INK), "all"),
+                        edges);
+    cairo_fill(ink);
+    cairo_destroy(ink);
+    cairo_surface_flush(strip);
+    if (cairo_surface_status(strip) == CAIRO_STATUS_SUCCESS) {
+        GArray *spans = decoration_ink_columns(strip, (int)w, (int)h);
+        decoration_join_glyph_ink(spans, edges);
+        double from = x0;
+        cairo_new_path(cr);
+        for (guint i = 0; i + 1 < spans->len; i += 2) {
+            double ink0 = left + g_array_index(spans, int, i) - margin;
+            double ink1 = left + g_array_index(spans, int, i + 1) + margin;
+            if (ink0 > from)
+                cairo_rectangle(cr, from, upper, ink0 - from, h);
+            from = MAX(from, ink1);
+        }
+        if (x1 > from) cairo_rectangle(cr, from, upper, x1 - from, h);
+        cairo_clip(cr);
+        g_array_free(spans, TRUE);
+    }
+    g_array_free(edges, TRUE);
+    cairo_surface_destroy(strip);
+}
+
+static double
+decoration_rise(const NsPangoLayoutLine *line, int seg0, int seg1)
+{
+    int rise = G_MAXINT;
+    for (GSList *l = line->runs; l; l = l->next) {
+        const NsPangoLayoutRun *run = l->data;
+        if (run->item->offset < seg1 &&
+            run->item->offset + run->item->length > seg0 &&
+            ABS(run->y_offset) < ABS(rise))
+            rise = run->y_offset;
+    }
+    return rise == G_MAXINT ? 0 : (double)rise / NS_PANGO_SCALE;
+}
+
+static void
+paint_decoration_span(cairo_t *cr, const text_decoration *d,
+                      NsPangoLayoutLine *line, double x0, double x1, double dx,
+                      double dy, double rise)
 {
     const ns_inline_attr *r = d->attr;
-    gboolean dotted = strcmp(d->keyword, "dotted") == 0;
-    gboolean solid = strcmp(d->keyword, "solid") == 0;
-    int xa = 0, xb = 0;
-    ns_pango_layout_line_index_to_x(line, seg0, FALSE, &xa);
-    ns_pango_layout_line_index_to_x(line, seg1, FALSE, &xb);
-    double x0 = dx + d->text_x + (double)MIN(xa, xb) / NS_PANGO_SCALE;
-    double x1 = dx + d->text_x + (double)MAX(xa, xb) / NS_PANGO_SCALE;
-    double em = decoration_em(r, d->box->style);
-    double inset = decoration_inset_px(r, em);
-    x0 += inset;
-    x1 -= inset;
-    if (x1 <= x0) return;
-    double thick = decoration_thickness_px(r, d->box->style, em);
-    double uy = dy + dashed_decoration_y(r, d->box->style, d->base_y, em, thick);
-    const ns_css_value *dc =
-        r->style ? r->style->values[NS_CSS_TEXT_DECORATION_COLOR] : NULL;
-    if (!dc && r->style) dc = r->style->values[NS_CSS_COLOR];
-    gboolean skip_ink = solid && decoration_skips_ink(r, d->box->style);
-    cairo_save(cr);
-    if (skip_ink) {
-        cairo_rectangle(cr, x0, uy - thick / 2.0 - 1.0, x1 - x0, thick + 2.0);
-        cairo_clip(cr);
-        cairo_push_group(cr);
-    }
-    if (dc && dc->kind == NS_CSS_V_COLOR)
-        cairo_set_source_rgba(cr, dc->u.color.r / 255.0,
-                              dc->u.color.g / 255.0,
-                              dc->u.color.b / 255.0,
-                              dc->u.color.a / 255.0);
+    const ns_style *s = d->box->style;
+    double inset_start, inset_end;
+    if (r->style && keyword_is(r->style->values[NS_CSS_DIRECTION], "rtl"))
+        decoration_insets_px(r, decoration_em(r, s), &inset_end, &inset_start);
     else
-        cairo_set_source_rgba(cr, d->base.r, d->base.g, d->base.b, d->base.a);
-    cairo_set_line_width(cr, thick);
-    double dash[2] = { dotted ? thick : thick * 3.0,
-                       dotted ? thick * 1.6 : thick * 2.5 };
-    cairo_set_dash(cr, dash, solid ? 0 : 2, 0);
-    cairo_set_line_cap(cr, dotted ? CAIRO_LINE_CAP_ROUND
-                                  : CAIRO_LINE_CAP_BUTT);
-    cairo_move_to(cr, x0, uy);
-    cairo_line_to(cr, x1, uy);
-    cairo_stroke(cr);
-    if (skip_ink)
-        decoration_erase_ink(cr, line, dx + d->text_x, dy + d->base_y, thick);
+        decoration_insets_px(r, decoration_em(r, s), &inset_start, &inset_end);
+    x0 += dx + d->text_x + inset_start;
+    x1 += dx + d->text_x - inset_end;
+    if (x1 <= x0) return;
+    decoration_space space = decoration_space_of(cr, d->blurred);
+    x0 = space.ox + space.sx * x0;
+    x1 = space.ox + space.sx * x1;
+    decoration_shape shape = decoration_shape_of(
+        r, s, &space, space.oy + space.sy * (dy + d->base_y - rise),
+        d->box->vertical_wm && d->box->text_orient != 2);
+    gboolean wavy = strcmp(shape.style, "wavy") == 0;
+    double top = MIN(shape.tops[0], shape.tops[shape.n_tops - 1]);
+    double bottom = MAX(shape.tops[0], shape.tops[shape.n_tops - 1]) +
+                    shape.thickness;
+    if (wavy) {
+        double reach = wave_swing(shape.thickness) * NS_WAVE_PEAK +
+                       shape.thickness / 2.0;
+        top = shape.wave_center - reach;
+        bottom = shape.wave_center + reach;
+    }
+    cairo_save(cr);
+    if (space.snaps) cairo_identity_matrix(cr);
+    set_source_rgba(cr, d->color);
+    if (wavy) {
+        cairo_new_path(cr);
+        cairo_rectangle(cr, x0, top - 1, x1 - x0, bottom - top + 2);
+        cairo_clip(cr);
+    }
+    if (decoration_skips_ink(r, s))
+        decoration_clip_around_ink(cr, d, line, &space, dx, dy, x0, x1, top,
+                                   bottom, shape.thickness);
+    for (int i = 0; i < shape.n_tops; i++)
+        decoration_stroke_line(cr, &shape, shape.tops[i], x0, x1);
     cairo_restore(cr);
 }
 
 static void
-paint_dashed_decoration(cairo_t *cr, const dashed_decoration *d,
-                        const inline_layers *L, NsPangoLayoutLine *line,
-                        guint line_no, int seg0, int seg1)
+paint_decoration_piece(cairo_t *cr, const text_decoration *d,
+                       NsPangoLayoutLine *line, int seg0, int seg1,
+                       double dx, double dy)
+{
+    int *ranges = NULL;
+    int n = 0;
+    double rise = decoration_rise(line, seg0, seg1);
+    ns_pango_layout_line_get_x_ranges(line, seg0, seg1, &ranges, &n);
+    for (int i = 0; i < n;) {
+        int left = ranges[2 * i], right = ranges[2 * i + 1];
+        for (i++; i < n && ranges[2 * i] <= right + 1; i++)
+            right = MAX(right, ranges[2 * i + 1]);
+        paint_decoration_span(cr, d, line, (double)left / NS_PANGO_SCALE,
+                              (double)right / NS_PANGO_SCALE, dx, dy, rise);
+    }
+    g_free(ranges);
+}
+
+static void
+paint_decoration(cairo_t *cr, const text_decoration *d,
+                 const inline_layers *L, NsPangoLayoutLine *line,
+                 guint line_no, int seg0, int seg1)
 {
     if (!L || line_no >= L->lines->len) {
-        paint_dashed_decoration_piece(cr, d, line, seg0, seg1, 0, 0);
+        paint_decoration_piece(cr, d, line, seg0, seg1, 0, 0);
         return;
     }
     const inline_layer_line *g =
@@ -5075,15 +5318,15 @@ paint_dashed_decoration(cairo_t *cr, const dashed_decoration *d,
         if (lo >= hi) continue;
         double dx, dy;
         inline_layer_offset(d->box, L, seg->layer, &dx, &dy);
-        paint_dashed_decoration_piece(cr, d, line, lo, hi, dx, dy);
+        paint_decoration_piece(cr, d, line, lo, hi, dx, dy);
     }
 }
 
 static void
-paint_dashed_decoration_around_atomics(cairo_t *cr, const dashed_decoration *d,
-                                       const inline_layers *L,
-                                       NsPangoLayoutLine *line, guint line_no,
-                                       int seg0, int seg1)
+paint_decoration_around_atomics(cairo_t *cr, const text_decoration *d,
+                                const inline_layers *L,
+                                NsPangoLayoutLine *line, guint line_no,
+                                int seg0, int seg1)
 {
     static const char placeholder[] = "\xef\xbf\xbc";
     const char *text = d->box->text;
@@ -5093,11 +5336,11 @@ paint_dashed_decoration_around_atomics(cairo_t *cr, const dashed_decoration *d,
             p++;
             continue;
         }
-        if (p > run) paint_dashed_decoration(cr, d, L, line, line_no, run, p);
+        if (p > run) paint_decoration(cr, d, L, line, line_no, run, p);
         p += 3;
         run = p;
     }
-    if (seg1 > run) paint_dashed_decoration(cr, d, L, line, line_no, run, seg1);
+    if (seg1 > run) paint_decoration(cr, d, L, line, line_no, run, seg1);
 }
 
 static void
@@ -5147,59 +5390,88 @@ paint_inline_disclosure_markers(cairo_t *cr, const ns_box *b,
     }
 }
 
-static void
-paint_inline_dashed_decorations(cairo_t *cr, const ns_box *b, NsPangoLayout *layout,
-                               double text_x, double y_origin,
-                               const ns_style *s, rgba base)
+static rgba
+decoration_line_color(const ns_inline_attr *r, const ns_style *s, rgba base)
 {
-    if (!b->attrs)
-        return;
-    gboolean any = FALSE;
-    for (guint i = 0; i < b->attrs->len; i++) {
+    const ns_css_value *c = r->style
+        ? r->style->values[NS_CSS_TEXT_DECORATION_COLOR] : NULL;
+    if (!c && r->style) c = r->style->values[NS_CSS_COLOR];
+    if (!c && s) c = s->values[NS_CSS_TEXT_DECORATION_COLOR];
+    return c && c->kind == NS_CSS_V_COLOR ? rgba_of(c, 0, 0, 0, 1) : base;
+}
+
+typedef enum decoration_pass {
+    DECORATIONS_UNDER_TEXT,
+    DECORATIONS_OVER_TEXT,
+    DECORATIONS_SHADOW,
+} decoration_pass;
+
+static gboolean
+decoration_in_pass(const ns_inline_attr *r, decoration_pass pass)
+{
+    return decoration_is_line(r) &&
+           (pass == DECORATIONS_SHADOW ||
+            (r->kind == NS_INLINE_STRIKETHROUGH) ==
+                (pass == DECORATIONS_OVER_TEXT));
+}
+
+static gboolean
+inline_has_decorations(const ns_box *b, decoration_pass pass)
+{
+    for (guint i = 0; b->attrs && i < b->attrs->len; i++)
+        if (decoration_in_pass(&g_array_index(b->attrs, ns_inline_attr, i),
+                               pass))
+            return TRUE;
+    return FALSE;
+}
+
+static void
+paint_line_decorations(cairo_t *cr, const inline_layers *L,
+                       NsPangoLayoutLine *line, guint line_no,
+                       const text_decoration *at, const ns_style *s,
+                       decoration_pass pass)
+{
+    const ns_box *b = at->box;
+    int line_end = line->start_index + line->length;
+    for (guint i = b->attrs->len; i-- > 0;) {
         const ns_inline_attr *r = &g_array_index(b->attrs, ns_inline_attr, i);
-        if ((r->kind == NS_INLINE_UNDERLINE ||
-             r->kind == NS_INLINE_STRIKETHROUGH ||
-             r->kind == NS_INLINE_OVERLINE) && underline_dash_style(r, s)) {
-            any = TRUE;
-            break;
-        }
+        if (!decoration_in_pass(r, pass) ||
+            (r->style && inline_box_is_hidden(r->style)))
+            continue;
+        int seg0 = MAX((int)r->start, line->start_index);
+        int seg1 = MIN((int)(r->start + r->len), line_end);
+        if (seg0 >= seg1) continue;
+        text_decoration d = *at;
+        d.attr = r;
+        d.blurred = pass == DECORATIONS_SHADOW;
+        if (!d.blurred) d.color = decoration_line_color(r, s, at->color);
+        if (d.color.a <= 0) continue;
+        paint_decoration_around_atomics(cr, &d, L, line, line_no, seg0, seg1);
     }
-    if (!any)
-        return;
-    NsPangoLayoutIter *iter = ns_pango_layout_get_iter(layout);
-    if (!iter)
-        return;
+}
+
+static void
+paint_inline_decorations(cairo_t *cr, const ns_box *b, NsPangoLayout *layout,
+                         double text_x, double y_origin, const ns_style *s,
+                         rgba base, decoration_pass pass)
+{
+    if (!inline_has_decorations(b, pass)) return;
     const inline_layers *L = inline_layers_of(b, layout);
     double *baselines = paint_inline_line_baselines(b, layout, y_origin);
     int n_lines = ns_pango_layout_get_line_count(layout);
+    NsPangoLayoutIter *iter = ns_pango_layout_get_iter(layout);
     int line_no = -1;
     do {
-        line_no++;
         NsPangoLayoutLine *line = ns_pango_layout_iter_get_line_readonly(iter);
-        if (!line || line_no >= n_lines)
-            continue;
-        double base_y = baselines[line_no];
-        int line_start = line->start_index;
-        int line_end = line->start_index + line->length;
-        for (guint i = 0; i < b->attrs->len; i++) {
-            const ns_inline_attr *r =
-                &g_array_index(b->attrs, ns_inline_attr, i);
-            if (r->kind != NS_INLINE_UNDERLINE &&
-                r->kind != NS_INLINE_STRIKETHROUGH &&
-                r->kind != NS_INLINE_OVERLINE)
-                continue;
-            const char *kw = underline_dash_style(r, s);
-            if (!kw)
-                continue;
-            int rstart = (int)r->start, rend = (int)(r->start + r->len);
-            int seg0 = rstart > line_start ? rstart : line_start;
-            int seg1 = rend < line_end ? rend : line_end;
-            if (seg0 >= seg1)
-                continue;
-            dashed_decoration d = { b, r, kw, text_x, base_y, base };
-            paint_dashed_decoration_around_atomics(cr, &d, L, line,
-                                                   (guint)line_no, seg0, seg1);
-        }
+        if (!line || ++line_no >= n_lines) continue;
+        NsPangoRectangle logical;
+        ns_pango_layout_iter_get_line_extents(iter, NULL, &logical);
+        text_decoration at = {
+            .box = b, .text_x = text_x,
+            .line_x = (double)logical.x / NS_PANGO_SCALE,
+            .base_y = baselines[line_no], .color = base,
+        };
+        paint_line_decorations(cr, L, line, (guint)line_no, &at, s, pass);
     } while (ns_pango_layout_iter_next_line(iter));
     ns_pango_layout_iter_free(iter);
     g_free(baselines);
@@ -5262,7 +5534,7 @@ text_shadow_geom_for(const ns_css_shadow *sh, double w, double h,
 
 static cairo_surface_t *
 text_shadow_mask(const inline_text_src *src, const text_shadow_geom *g,
-                 double x0, double y0)
+                 const ns_style *s, double x0, double y0)
 {
     cairo_surface_t *mask =
         cairo_image_surface_create(CAIRO_FORMAT_A8, g->mw, g->mh);
@@ -5274,6 +5546,9 @@ text_shadow_mask(const inline_text_src *src, const text_shadow_geom *g,
     cairo_scale(mcr, 1.0 / g->ds, 1.0 / g->ds);
     cairo_move_to(mcr, g->pad * g->ds - x0, g->pad * g->ds - y0);
     inline_text_src_show(mcr, src);
+    paint_inline_decorations(mcr, src->box, src->layout,
+                             g->pad * g->ds - x0, g->pad * g->ds - y0, s,
+                             (rgba){ 0, 0, 0, 1 }, DECORATIONS_SHADOW);
     cairo_destroy(mcr);
     cairo_surface_flush(mask);
     if (g->blur > 0) {
@@ -5304,15 +5579,16 @@ paint_text_shadow_mask(cairo_t *cr, cairo_surface_t *mask, double ds,
 }
 
 static void
-paint_text_shadow_layer(cairo_t *cr, const inline_text_src *src, double x,
-                        double y, const ns_css_shadow *sh)
+paint_text_shadow_layer(cairo_t *cr, const inline_text_src *src,
+                        const ns_style *s, double x, double y,
+                        const ns_css_shadow *sh)
 {
     double x0, y0, w, h;
     if (!inline_text_src_extents(src, &x0, &y0, &w, &h)) return;
     text_shadow_geom g;
     text_shadow_geom_for(sh, w, h, &g);
     gboolean direct = g.mw > 4096 || g.mh > 4096;
-    cairo_surface_t *mask = direct ? NULL : text_shadow_mask(src, &g, x0, y0);
+    cairo_surface_t *mask = direct ? NULL : text_shadow_mask(src, &g, s, x0, y0);
     if (!direct && !mask) return;
     cairo_save(cr);
     cairo_set_source_rgba(cr, sh->r / 255.0, sh->g / 255.0,
@@ -5325,6 +5601,10 @@ paint_text_shadow_layer(cairo_t *cr, const inline_text_src *src, double x,
     } else {
         cairo_move_to(cr, x + sh->x, y + sh->y);
         inline_text_src_show(cr, src);
+        rgba shade = { sh->r / 255.0, sh->g / 255.0, sh->b / 255.0,
+                       sh->a / 255.0 };
+        paint_inline_decorations(cr, src->box, src->layout, x + sh->x,
+                                 y + sh->y, s, shade, DECORATIONS_SHADOW);
     }
     cairo_restore(cr);
 }
@@ -5459,72 +5739,6 @@ paint_inline_make_layout(const ns_box *b, const ns_style *s,
             const ns_inline_attr *r = &g_array_index(b->attrs, ns_inline_attr, (guint)ii);
             NsPangoAttribute *a = ns_paint_inline_font_attr(r);
             switch (r->kind) {
-            case NS_INLINE_UNDERLINE: {
-                if (underline_dash_style(r, s))
-                    break;
-                const ns_css_value *cv = decoration_color_of(r, s);
-                if (cv && cv->u.color.a == 0)
-                    break;
-                NsPangoUnderline ul = NS_PANGO_UNDERLINE_SINGLE;
-                const char *kw = decoration_style_of(r, s);
-                if (kw) {
-                    if (strcmp(kw, "double") == 0) ul = NS_PANGO_UNDERLINE_DOUBLE;
-                    else if (strcmp(kw, "wavy") == 0) ul = NS_PANGO_UNDERLINE_ERROR;
-                }
-                a = ns_pango_attr_underline_new(ul);
-                {
-                    NsPangoAttribute *ink = pango_skip_ink_attr(
-                        decoration_value_of(r, s, NS_CSS_TEXT_DECORATION_SKIP_INK));
-                    if (ink)
-                        attr_insert_range(attrs, ink, r->start, r->len);
-                }
-                if (!cv)
-                    decoration_color_over_generated(attrs, b, r);
-                else
-                    attr_insert_range(attrs, ns_pango_attr_underline_color_new(
-                        (guint16)(cv->u.color.r * 0x101),
-                        (guint16)(cv->u.color.g * 0x101),
-                        (guint16)(cv->u.color.b * 0x101)), r->start, r->len);
-                break;
-            }
-            case NS_INLINE_OVERLINE: {
-                if (underline_dash_style(r, s))
-                    break;
-                const ns_css_value *cv = decoration_color_of(r, s);
-                if (cv && cv->u.color.a == 0)
-                    break;
-                a = ns_pango_attr_overline_new(NS_PANGO_OVERLINE_SINGLE);
-                {
-                    NsPangoAttribute *ink = pango_skip_ink_attr(
-                        decoration_value_of(r, s, NS_CSS_TEXT_DECORATION_SKIP_INK));
-                    if (ink)
-                        attr_insert_range(attrs, ink, r->start, r->len);
-                }
-                if (!cv)
-                    decoration_color_over_generated(attrs, b, r);
-                else
-                    attr_insert_range(attrs, ns_pango_attr_overline_color_new(
-                        (guint16)(cv->u.color.r * 0x101),
-                        (guint16)(cv->u.color.g * 0x101),
-                        (guint16)(cv->u.color.b * 0x101)), r->start, r->len);
-                break;
-            }
-            case NS_INLINE_STRIKETHROUGH: {
-                if (underline_dash_style(r, s))
-                    break;
-                const ns_css_value *cv = decoration_color_of(r, s);
-                if (cv && cv->u.color.a == 0)
-                    break;
-                a = ns_pango_attr_strikethrough_new(TRUE);
-                if (!cv)
-                    decoration_color_over_generated(attrs, b, r);
-                else
-                    attr_insert_range(attrs, ns_pango_attr_strikethrough_color_new(
-                        (guint16)(cv->u.color.r * 0x101),
-                        (guint16)(cv->u.color.g * 0x101),
-                        (guint16)(cv->u.color.b * 0x101)), r->start, r->len);
-                break;
-            }
             case NS_INLINE_INPUT_FIELD:
             case NS_INLINE_INPUT_FIELD_FOCUSED:
             case NS_INLINE_BUTTON: {
@@ -5577,13 +5791,7 @@ paint_inline_make_layout(const ns_box *b, const ns_style *s,
             default:
                 break;
             }
-            if (r->kind == NS_INLINE_UNDERLINE ||
-                r->kind == NS_INLINE_OVERLINE ||
-                r->kind == NS_INLINE_STRIKETHROUGH)
-                decoration_insert_around_atomics(attrs, a, b->text,
-                                                 r->start, r->len);
-            else
-                attr_insert_range(attrs, a, r->start, r->len);
+            attr_insert_range(attrs, a, r->start, r->len);
         }
     }
     if (highlight && *highlight) {
@@ -6487,7 +6695,7 @@ paint_inline_text_shadows(cairo_t *cr, const ns_box *b, const ns_style *s,
     const ns_css_value *v = s ? s->values[NS_CSS_TEXT_SHADOW] : NULL;
     if (!v || v->kind != NS_CSS_V_SHADOW) return;
     for (int si = v->u.shadow->n - 1; si >= 0; si--)
-        paint_text_shadow_layer(cr, &src, text_x, y_origin,
+        paint_text_shadow_layer(cr, &src, s, text_x, y_origin,
                                 &v->u.shadow->s[si]);
 }
 
@@ -6708,7 +6916,7 @@ paint_inline(cairo_t *cr, const ns_box *b, const char *highlight)
         }
         NsPangoLayout *layout = paint_inline_make_layout(b, s, highlight);
         ns_pango_layout_set_width(layout, -1);
-        set_source_rgba(cr, color);
+        gboolean decorated = inline_has_decorations(b, DECORATIONS_SHADOW);
         NsPangoLayoutIter *it = ns_pango_layout_get_iter(layout);
         double acc = 0;
         do {
@@ -6724,8 +6932,16 @@ paint_inline(cairo_t *cr, const ns_box *b, const char *highlight)
             cairo_save(cr);
             cairo_translate(cr, col_left + line_h, b->y);
             cairo_rotate(cr, G_PI / 2.0);
+            text_decoration at = { .box = b, .base_y = ascent, .color = color };
+            if (decorated)
+                paint_line_decorations(cr, NULL, line, 0, &at, s,
+                                       DECORATIONS_UNDER_TEXT);
+            set_source_rgba(cr, color);
             cairo_move_to(cr, 0, ascent);
             ns_pango_cairo_show_layout_line(cr, line);
+            if (decorated)
+                paint_line_decorations(cr, NULL, line, 0, &at, s,
+                                       DECORATIONS_OVER_TEXT);
             cairo_restore(cr);
             acc += line_h;
         } while (ns_pango_layout_iter_next_line(it));
@@ -6976,12 +7192,15 @@ paint_inline(cairo_t *cr, const ns_box *b, const char *highlight)
     if (sel_run)
         paint_selection_background(cr, b, &src, text_x, y_origin, sel_run);
 
+    paint_inline_decorations(cr, b, layout, text_x, y_origin, s, color,
+                             DECORATIONS_UNDER_TEXT);
     paint_inline_text(cr, b, &src, text_x, y_origin, color);
 
     if (sel_run)
         paint_selection_foreground(cr, b, &src, text_x, y_origin, sel_run);
 
-    paint_inline_dashed_decorations(cr, b, layout, text_x, y_origin, s, color);
+    paint_inline_decorations(cr, b, layout, text_x, y_origin, s, color,
+                             DECORATIONS_OVER_TEXT);
     paint_inline_disclosure_markers(cr, b, layout, text_x, y_origin);
 
     if (b->attrs) {

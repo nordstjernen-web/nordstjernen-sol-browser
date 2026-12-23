@@ -101,6 +101,8 @@
 #define ns_pango_font_metrics_get_ascent                  pango_font_metrics_get_ascent
 #define ns_pango_font_metrics_get_descent                 pango_font_metrics_get_descent
 #define ns_pango_font_metrics_get_height                  pango_font_metrics_get_height
+#define ns_pango_font_metrics_get_underline_position      pango_font_metrics_get_underline_position
+#define ns_pango_font_metrics_get_underline_thickness     pango_font_metrics_get_underline_thickness
 #define ns_pango_font_metrics_unref                       pango_font_metrics_unref
 #define NS_PANGO_GLYPH_EMPTY                              PANGO_GLYPH_EMPTY
 #define ns_pango_glyph_item_get_logical_widths            pango_glyph_item_get_logical_widths
