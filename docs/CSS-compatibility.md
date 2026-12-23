@@ -335,7 +335,7 @@ pass. What that check found and is still open:
 |-------|:--:|------|
 | Flow-relative properties and `direction` | ✅ | the inline sides (`margin-inline-start`, `padding-inline-end`, `inset-inline-*`, `border-inline-*`, the shorthands, flow-relative radii) follow the element's `direction` in the cascade; `float` / `clear` take `inline-start` / `inline-end`. The block axis still maps to top/bottom in a vertical writing mode |
 | CSS Speech 1 | ❌ | no `speak`, `voice-*`, `pause`, `rest`, `cue` |
-| `text-box-trim` / `text-box-edge` | ❌ | |
+| `text-box-trim` / `text-box-edge` / `text-box` | 🟡 | block containers, flex and grid items, inline-blocks, buttons and table cells, also when the first or last line belongs to a nested block; inline boxes, `::first-line` and columns are not trimmed |
 | `column-span: all` | ❌ | parsed, the element stays in its column |
 | Ruby layout | ❌ | `<rt>` renders inline after its base |
 | `:state()` | ❌ | the selector is not parsed; `ElementInternals.states` holds the names but nothing matches them |

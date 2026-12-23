@@ -21644,7 +21644,7 @@ static const char *const ns_css_computed_props[] = {
     "ruby-position", "scrollbar-color", "shape-rendering", "stroke", "stroke-dasharray",
     "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
     "stroke-opacity", "stroke-width", "tab-size", "text-align", "text-align-last",
-    "text-anchor", "text-combine-upright", "text-decoration-line", "text-decoration-skip-ink",
+    "text-anchor", "text-box-edge", "text-box-trim", "text-combine-upright", "text-decoration-line", "text-decoration-skip-ink",
     "text-decoration-skip-spaces", "text-emphasis-color", "text-emphasis-position",
     "text-emphasis-style", "text-indent", "text-justify", "text-rendering", "text-shadow",
     "text-size-adjust", "text-transform", "text-underline-offset", "text-underline-position",

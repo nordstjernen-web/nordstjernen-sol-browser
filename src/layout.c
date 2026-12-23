@@ -14160,6 +14160,7 @@ layout_box(ns_box *box, double parent_content_width, const ns_style *inherited_s
     box->last_layout_width = parent_content_width;
     if (box_is_query_container(box)) g_cq_seen_container = TRUE;
     if (g_cq_seen_container) cq_set_dims_from_ancestors(box);
+    box->text_box_trimmed = 0;
     if (box->kind == NS_BOX_BLOCK) {
         layout_block(box, parent_content_width, inherited_style);
     } else if (box->kind == NS_BOX_INLINE) {
@@ -19434,6 +19435,81 @@ block_height_is_auto(const ns_box *box, double width_basis)
     return TRUE;
 }
 
+enum {
+    TEXT_BOX_TRIM_START = 1,
+    TEXT_BOX_TRIM_END = 2,
+};
+
+static int
+style_text_box_trim(const ns_style *s)
+{
+    const char *kw = s && s->values[NS_CSS_TEXT_BOX_TRIM]
+        ? ns_style_keyword(s, NS_CSS_TEXT_BOX_TRIM) : NULL;
+    if (!kw || strcmp(kw, "none") == 0) return 0;
+    if (strcmp(kw, "trim-start") == 0) return TEXT_BOX_TRIM_START;
+    if (strcmp(kw, "trim-end") == 0) return TEXT_BOX_TRIM_END;
+    return TEXT_BOX_TRIM_START | TEXT_BOX_TRIM_END;
+}
+
+static double
+run_text_box_excess(const ns_box *run, const ns_style *s, int side)
+{
+    ns_css_font_metrics fm = { 0 };
+    if (run->vertical_wm || !s || !ns_paint_style_font_metrics(s, &fm)) return 0;
+    const char *edge = ns_style_keyword(s, NS_CSS_TEXT_BOX_EDGE);
+    if (side == TEXT_BOX_TRIM_START) {
+        double over = fm.ascent_px;
+        if (edge && g_str_has_prefix(edge, "cap")) over = fm.cap_px;
+        else if (edge && g_str_has_prefix(edge, "ex")) over = fm.ex_px;
+        return run->first_baseline - over;
+    }
+    double under = edge && g_str_has_suffix(edge, "alphabetic") ? 0 : fm.descent_px;
+    return run->content_height - run->last_baseline - under;
+}
+
+static ns_box *
+text_box_edge_child(const ns_box *box, int side)
+{
+    ns_box *edge = NULL;
+    for (ns_box *c = box->first_child; c; c = c->next_sibling) {
+        if (style_is_absolute_or_fixed(c->style) || float_side_of(c->style) >= 0 ||
+            (c->kind == NS_BOX_INLINE && (c->phantom_line || !c->text || !*c->text) &&
+             !inline_run_has_empty_elements(c)))
+            continue;
+        edge = c;
+        if (side == TEXT_BOX_TRIM_START) break;
+    }
+    return edge;
+}
+
+static double
+text_box_trim_edge(ns_box *box, const ns_style *inherited, int side, int depth)
+{
+    const ns_style *own = box->style ? box->style : inherited;
+    ns_box *edge = depth < NS_LAYOUT_MAX_DEPTH ? text_box_edge_child(box, side)
+                                               : NULL;
+    if (!edge || (edge->text_box_trimmed & side)) return 0;
+    double excess = 0;
+    if (edge->kind == NS_BOX_INLINE && edge->phantom_line) return 0;
+    if (edge->kind == NS_BOX_INLINE) {
+        excess = run_text_box_excess(edge, own, side);
+    } else if (edge->kind == NS_BOX_BLOCK && !box_is_flex_container(edge) &&
+               !box_is_grid_container(edge) && !style_is_multicol(edge->style) &&
+               (side == TEXT_BOX_TRIM_START
+                    ? edge->border.top + edge->padding.top
+                    : edge->border.bottom + edge->padding.bottom) <= 0) {
+        excess = text_box_trim_edge(edge, own, side, depth + 1);
+        if (!block_height_is_auto(edge, box->content_width)) excess = 0;
+        edge->content_height = MAX(edge->content_height - excess, 0);
+    }
+    edge->text_box_trimmed |= (guint8)side;
+    if (side == TEXT_BOX_TRIM_START && excess != 0)
+        for (ns_box *c = box->first_child; c; c = c->next_sibling)
+            if (c != edge || edge->kind == NS_BOX_INLINE)
+                shift_box_tree(c, 0, -excess);
+    return excess;
+}
+
 static ns_box *
 fieldset_rendered_legend(const ns_box *box)
 {
@@ -20507,6 +20583,15 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
         } else {
             cursor_y = inner_y + max_col_h;
         }
+    }
+
+    if (box->style && box->style->values[NS_CSS_TEXT_BOX_TRIM]) {
+        int trim = style_text_box_trim(box->style);
+        if (trim & TEXT_BOX_TRIM_START)
+            cursor_y -= text_box_trim_edge(box, child_inherited, TEXT_BOX_TRIM_START, 0);
+        if (trim & TEXT_BOX_TRIM_END)
+            cursor_y -= text_box_trim_edge(box, child_inherited, TEXT_BOX_TRIM_END, 0);
+        cursor_y = MAX(cursor_y, inner_y);
     }
 
 flex_done: ;
