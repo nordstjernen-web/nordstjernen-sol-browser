@@ -4595,7 +4595,7 @@ emit_date_picker(collector_ctx *ctx, const ns_node *input)
     g_string_append(ctx->out, "\xe2\x80\xa8");
     emit_date_picker_cell(ctx, input, "\xe2\x97\x80", NS_DATE_PICKER_PREVIOUS);
     GDateTime *first = g_date_time_new_local(year, month, 1, 12, 0, 0);
-    char *title = first ? g_date_time_format(first, "%B %Y") : NULL;
+    char *title = first ? g_date_time_format(first, "%B\xc2\xa0%Y") : NULL;
     g_string_append_printf(ctx->out, "\xc2\xa0\xc2\xa0%s\xc2\xa0\xc2\xa0",
                            title ? title : "");
     g_free(title);
@@ -4643,6 +4643,28 @@ emit_date_picker(collector_ctx *ctx, const ns_node *input)
         }
     }
     g_string_append(ctx->out, "\xe2\x80\xa8");
+}
+
+enum { NS_DATE_FIELD_PAD = 1, NS_DATE_FIELDS_MAX = 8 };
+
+gboolean
+ns_node_is_date_input(const ns_node *n)
+{
+    return ns_node_is_tag(n, NS_TAG_INPUT) &&
+           ns_dt_input_type(ns_element_get_attr(n, "type"));
+}
+
+static gboolean
+node_is_time_input(const ns_node *n)
+{
+    return g_ascii_strcasecmp(ns_element_get_attr(n, "type"), "time") == 0;
+}
+
+double
+ns_date_indicator_extent(const ns_node *n, const ns_style *s)
+{
+    double fs = length_or(s ? s->values[NS_CSS_FONT_SIZE] : NULL, 16);
+    return node_is_time_input(n) ? fs * 1.05 + 14.0 : fs + 4.0;
 }
 
 static void collect_walk(const ns_node *n, collector_ctx *ctx, int depth);
@@ -5108,21 +5130,26 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
                 .r = r8, .g = g8, .b = b8, .a = 255,
             };
             g_array_append_val(ctx->attrs, swatch);
-        } else if (type && (g_ascii_strcasecmp(type, "date") == 0 ||
-                            g_ascii_strcasecmp(type, "datetime-local") == 0 ||
-                            g_ascii_strcasecmp(type, "time") == 0 ||
-                            g_ascii_strcasecmp(type, "month") == 0 ||
-                            g_ascii_strcasecmp(type, "week") == 0)) {
+        } else if (ns_dt_input_type(type)) {
             char **langs = ns_net_navigator_languages();
+            const char *value = ns_input_used_value(n);
             char *shown = n == g_date_entry_input_for_layout
                 ? ns_dt_date_entry_display(g_date_entry_digits_for_layout,
                                            langs[0])
-                : ns_dt_input_display(type, ns_input_used_value(n), langs[0]);
+                : ns_dt_input_display(type, value,
+                                      ns_dt_input_precision(type, value,
+                                          ns_element_get_attr(n, "step")),
+                                      langs[0]);
             g_strfreev(langs);
             gsize start = ctx->out->len;
-            g_string_append(ctx->out, "\xc2\xa0");
-            g_string_append(ctx->out, shown);
-            g_string_append(ctx->out, "\xc2\xa0");
+            for (const char *p = shown; *p; p++) {
+                if (*p == NS_DT_FIELD_OPEN || *p == NS_DT_FIELD_CLOSE)
+                    append_inline_spacer(ctx, NS_DATE_FIELD_PAD,
+                                         *p == NS_DT_FIELD_CLOSE);
+                else
+                    g_string_append_c(ctx->out, *p);
+            }
+            append_inline_spacer(ctx, ns_date_indicator_extent(n, s), TRUE);
             g_free(shown);
             emit_form_attr_sized(ctx->attrs, NS_INLINE_INPUT_FIELD, start, ctx->out->len, n, ctx->styles);
             if (n == g_date_picker_input_for_layout)
@@ -12862,6 +12889,72 @@ box_textarea_fixed_size(const ns_box *box, gboolean height, double *out)
 }
 
 static double
+date_fields_widen(NsPangoLayout *layout, const char *marked,
+                  double fields[NS_DATE_FIELDS_MAX])
+{
+    double separators = 0;
+    int field = 0;
+    for (const char *p = marked; *p;) {
+        gboolean in_field = *p == NS_DT_FIELD_OPEN;
+        if (in_field) p++;
+        const char *end = strchr(p, in_field ? NS_DT_FIELD_CLOSE
+                                             : NS_DT_FIELD_OPEN);
+        gsize len = end ? (gsize)(end - p) : strlen(p);
+        g_autofree char *text = g_strndup(p, len);
+        double width = text_glyph_advance_px(layout, text);
+        if (!in_field) separators += width;
+        else if (field < NS_DATE_FIELDS_MAX) {
+            fields[field] = MAX(fields[field], width + 2 * NS_DATE_FIELD_PAD);
+            field++;
+        }
+        p = !end ? p + len : in_field ? end + 1 : end;
+    }
+    return separators;
+}
+
+static double
+date_input_intrinsic_width(const ns_node *n, const ns_style *s)
+{
+    static const char *const samples[] = {
+        "", "275760-08-08", "08:08", "20:08", "275760-08-08T08:08",
+        "275760-08-08T20:08", "275760-W08", "275760-01", "2008-02", "2008-03",
+        "2008-04", "2008-05", "2008-06", "2008-07", "2008-08", "2008-09",
+        "2008-10", "2008-11", "2008-12",
+    };
+    const char *type = ns_element_get_attr(n, "type");
+    ns_dt_precision precision = ns_dt_input_precision(
+        type, ns_input_used_value(n), ns_element_get_attr(n, "step"));
+    double fields[NS_DATE_FIELDS_MAX] = {0}, width = 0;
+    NsPangoLayout *layout = make_pango_layout(s);
+    ns_pango_layout_set_width(layout, -1);
+    g_auto(GStrv) langs = ns_net_navigator_languages();
+    for (gsize i = 0; i < G_N_ELEMENTS(samples); i++) {
+        g_autofree char *marked = ns_dt_input_display(type, samples[i],
+                                                      precision, langs[0]);
+        width = date_fields_widen(layout, marked, fields);
+    }
+    g_object_unref(layout);
+    for (int i = 0; i < NS_DATE_FIELDS_MAX; i++) width += fields[i];
+    return ceil(width) + ns_date_indicator_extent(n, s);
+}
+
+static double
+date_input_content_height(const ns_node *n, const ns_style *s)
+{
+    double indicator = ns_date_indicator_extent(n, s) -
+                       (node_is_time_input(n) ? 8.0 : 0.0);
+    return MAX(inline_line_height(s) + 2 * NS_DATE_FIELD_PAD, indicator);
+}
+
+static gboolean
+box_is_date_input(const ns_box *box)
+{
+    return box && box->kind == NS_BOX_BLOCK && box->style &&
+           ns_node_is_date_input(box->dom) &&
+           ns_css_writing_mode(box->style) == 0;
+}
+
+static double
 text_input_intrinsic_width(const ns_box *box)
 {
     double textarea_width;
@@ -12869,6 +12962,8 @@ text_input_intrinsic_width(const ns_box *box)
         return textarea_width;
     double range_width;
     if (box_range_fixed_size(box, FALSE, &range_width)) return range_width;
+    if (box_is_date_input(box))
+        return date_input_intrinsic_width(box->dom, box->style);
     if (box && ns_node_is_tag(box->dom, NS_TAG_SELECT))
         return menulist_intrinsic_width(box);
     if (!box || !node_is_windowed_text_input(box->dom)) return 0;
@@ -20853,6 +20948,10 @@ box_content_independent_height(const ns_box *box, double *out)
     if (box_textarea_fixed_size(box, TRUE, out)) return TRUE;
     if (box_listbox_height(box, out)) return TRUE;
     if (box_range_fixed_size(box, TRUE, out)) return TRUE;
+    if (box_is_date_input(box)) {
+        *out = date_input_content_height(box->dom, box->style);
+        return TRUE;
+    }
     if (!box_is_menulist_select(box)) return FALSE;
     *out = menulist_content_height(box->style);
     return TRUE;
@@ -20885,6 +20984,7 @@ center_form_control_content(ns_box *box, double measured)
             if (!style_is_absolute_or_fixed(c->style)) shift_box_tree(c, 0, dy);
         return;
     }
+    if (box_is_date_input(box)) measured = inline_line_height(box->style);
     if (!ns_node_is_tag(box->dom, NS_TAG_INPUT) ||
         box->content_height <= measured + 0.5)
         return;
@@ -24949,6 +25049,9 @@ ns_layout_date_picker_hit(const ns_box *root, double x, double y,
 static const ns_node *
 open_dropdown_option_hit(const ns_box *root, double x, double y)
 {
+    if (g_date_picker_input_for_layout &&
+        ns_layout_date_picker_hit(root, x, y, g_date_picker_input_for_layout))
+        return g_date_picker_input_for_layout;
     if (!g_open_select_for_layout && !g_datalist_open_for_layout)
         return NULL;
     gboolean saved = g_form_hit_dropdown_only;
