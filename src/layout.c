@@ -558,13 +558,38 @@ style_is_grid_container(const ns_style *s)
     return ns_display_is_grid_container(ns_css_display_of(s));
 }
 
+enum { NS_TOGGLE_SIDE = 13 };
+
+static gboolean
+node_is_toggle_input(const ns_node *n)
+{
+    if (!ns_node_is_tag(n, NS_TAG_INPUT)) return FALSE;
+    const char *type = ns_element_get_attr(n, "type");
+    return type && (g_ascii_strcasecmp(type, "checkbox") == 0 ||
+                    g_ascii_strcasecmp(type, "radio") == 0);
+}
+
+static gboolean
+style_paints_native_toggle(const ns_style *s)
+{
+    return s && !keyword_is(s->values[NS_CSS_APPEARANCE], "none");
+}
+
+gboolean
+ns_box_is_native_toggle(const ns_box *box)
+{
+    return box && box->kind == NS_BOX_BLOCK && node_is_toggle_input(box->dom) &&
+           style_paints_native_toggle(box->style);
+}
+
 static gboolean
 box_is_form_widget(const ns_box *box)
 {
     if (!box || box->kind != NS_BOX_BLOCK || !box->dom ||
         box->dom->kind != NS_NODE_ELEMENT || !box->dom->name)
         return FALSE;
-    return ns_node_is_tag(box->dom, NS_TAG_INPUT) ||
+    return (ns_node_is_tag(box->dom, NS_TAG_INPUT) &&
+            !node_is_toggle_input(box->dom)) ||
            ns_node_is_tag(box->dom, NS_TAG_TEXTAREA) ||
            ns_node_is_tag(box->dom, NS_TAG_SELECT);
 }
@@ -1867,20 +1892,8 @@ is_atomic_inline(const ns_node *n, GHashTable *styles)
         if (node_is_file_input(n)) return TRUE;
         gboolean atomic_display =
             display_is_atomic_inline_container(ns_css_display_of(s));
-        if (atomic_display && strcmp(nm, "input") == 0) {
-            const char *type = ns_element_get_attr(n, "type");
-            if (type && (g_ascii_strcasecmp(type, "radio") == 0 ||
-                         g_ascii_strcasecmp(type, "checkbox") == 0)) {
-                const ns_css_value *ap = s ? s->values[NS_CSS_APPEARANCE] : NULL;
-                const ns_css_value *w = s ? s->values[NS_CSS_WIDTH]  : NULL;
-                const ns_css_value *h = s ? s->values[NS_CSS_HEIGHT] : NULL;
-                gboolean styled =
-                    keyword_is(ap, "none") ||
-                    (w && (w->kind == NS_CSS_V_LENGTH || w->kind == NS_CSS_V_CALC)) ||
-                    (h && (h->kind == NS_CSS_V_LENGTH || h->kind == NS_CSS_V_CALC));
-                if (!styled) return FALSE;
-            }
-        }
+        if (node_is_toggle_input(n) && style_paints_native_toggle(s))
+            return TRUE;
         return atomic_display;
     }
     if (strcmp(nm, "br") == 0 || strcmp(nm, "wbr") == 0)
@@ -4934,20 +4947,6 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
             g_string_append(ctx->out, "\xc2\xa0");
             emit_form_attr_sized(ctx->attrs, NS_INLINE_BUTTON, start, ctx->out->len, n, ctx->styles);
             g_string_append_c(ctx->out, ' ');
-        } else if (type && g_ascii_strcasecmp(type, "checkbox") == 0) {
-            gboolean checked = ns_input_is_checked(n);
-            gsize start = ctx->out->len;
-            g_string_append(ctx->out, "\xef\xbf\xbc");
-            emit_form_attr_sized(ctx->attrs,
-                checked ? NS_INLINE_CHECKBOX_CHECKED : NS_INLINE_CHECKBOX,
-                start, ctx->out->len, n, ctx->styles);
-        } else if (type && g_ascii_strcasecmp(type, "radio") == 0) {
-            gboolean checked = ns_input_is_checked(n);
-            gsize start = ctx->out->len;
-            g_string_append(ctx->out, "\xef\xbf\xbc");
-            emit_form_attr_sized(ctx->attrs,
-                checked ? NS_INLINE_RADIO_CHECKED : NS_INLINE_RADIO,
-                start, ctx->out->len, n, ctx->styles);
         } else if (node_is_file_input(n)) {
             append_file_input_content(ctx, n, s);
         } else if (type && g_ascii_strcasecmp(type, "color") == 0) {
@@ -7728,7 +7727,14 @@ build_block_impl(const ns_node *n, GHashTable *styles)
 
     if (s && node_is_range(n)) return build_range_block(n, s);
 
-    if (ns_node_is_tag(n, NS_TAG_INPUT)) {
+    if (s && node_is_toggle_input(n) && style_paints_native_toggle(s)) {
+        ns_box *toggle = box_new(NS_BOX_BLOCK);
+        toggle->dom = n;
+        toggle->style = s;
+        return toggle;
+    }
+
+    if (ns_node_is_tag(n, NS_TAG_INPUT) && !node_is_toggle_input(n)) {
         if (s && (style_is_absolute_or_fixed(s) || style_is_block(s) ||
                   node_is_file_input(n)))
             return build_form_control_block(n, s, styles);
@@ -8516,29 +8522,6 @@ field_attr_is_text_input(const ns_inline_attr *r)
         g_ascii_strcasecmp(type, "password") == 0;
 }
 
-gboolean
-ns_inline_toggle_geometry(const ns_inline_attr *r, double *side,
-                          double margins[4])
-{
-    if (r->kind != NS_INLINE_CHECKBOX && r->kind != NS_INLINE_CHECKBOX_CHECKED &&
-        r->kind != NS_INLINE_RADIO && r->kind != NS_INLINE_RADIO_CHECKED)
-        return FALSE;
-    double edge = 13;
-    if (r->box_w > 0 || r->box_h > 0) {
-        double bw = r->box_w > 0 ? r->box_w : r->box_h;
-        double bh = r->box_h > 0 ? r->box_h : r->box_w;
-        edge = MIN(bw, bh);
-    }
-    *side = edge;
-    static const ns_css_prop sides[4] = {
-        NS_CSS_MARGIN_TOP, NS_CSS_MARGIN_RIGHT,
-        NS_CSS_MARGIN_BOTTOM, NS_CSS_MARGIN_LEFT,
-    };
-    for (int i = 0; i < 4; i++)
-        margins[i] = r->style ? length_or(r->style->values[sides[i]], 0) : 0;
-    return TRUE;
-}
-
 typedef enum inline_line_edge {
     INLINE_EDGE_NONE,
     INLINE_EDGE_TOP,
@@ -8557,28 +8540,6 @@ inline_atomic_edge_of(const ns_box *atomic)
     return INLINE_EDGE_NONE;
 }
 
-static void
-inline_apply_toggle_shapes(NsPangoAttrList *list, const ns_box *box)
-{
-    if (!box->attrs) return;
-    for (guint i = 0; i < box->attrs->len; i++) {
-        const ns_inline_attr *r = &g_array_index(box->attrs, ns_inline_attr, i);
-        double side, m[4], ww, hh;
-        if (r->len == 0) continue;
-        if (!ns_inline_toggle_geometry(r, &side, m)) continue;
-        ww = hh = side;
-        double w = MAX(0, m[3] + ww + m[1]);
-        double h = MAX(0, m[0] + hh + m[2]);
-        NsPangoRectangle rect = {
-            0, ns_paint_int_saturate(-(m[0] + hh) * NS_PANGO_SCALE),
-            ns_paint_int_saturate(w * NS_PANGO_SCALE), ns_paint_int_saturate(h * NS_PANGO_SCALE)
-        };
-        NsPangoAttribute *attr = ns_pango_attr_shape_new(&rect, &rect);
-        attr->start_index = (guint)r->start;
-        attr->end_index = (guint)(r->start + r->len);
-        ns_pango_attr_list_insert(list, attr);
-    }
-}
 
 static double inline_atomic_outer_height(const ns_box *atomic);
 
@@ -8630,7 +8591,6 @@ void
 ns_inline_apply_atomic_shapes(NsPangoAttrList *list, const ns_box *box)
 {
     if (!box) return;
-    inline_apply_toggle_shapes(list, box);
     if (box->inline_atomics) {
         double line_ascent = 0;
         for (guint i = 0; i < box->inline_atomics->len; i++) {
@@ -8709,11 +8669,7 @@ inline_insert_spacer_line_heights(NsPangoAttrList *list, const ns_box *box)
     for (guint i = 0; i < box->attrs->len; i++) {
         const ns_inline_attr *r =
             &g_array_index(box->attrs, ns_inline_attr, i);
-        gboolean toggle = r->kind == NS_INLINE_CHECKBOX ||
-                          r->kind == NS_INLINE_CHECKBOX_CHECKED ||
-                          r->kind == NS_INLINE_RADIO ||
-                          r->kind == NS_INLINE_RADIO_CHECKED;
-        if ((r->kind == NS_INLINE_SPACER || toggle) && r->len > 0)
+        if (r->kind == NS_INLINE_SPACER && r->len > 0)
             inline_insert_line_height_units(list, 0, (guint)r->start,
                                             (guint)(r->start + r->len));
     }
@@ -8977,10 +8933,6 @@ inline_attr_cacheable_kind(ns_inline_attr_kind k)
     case NS_INLINE_INPUT_FIELD:
     case NS_INLINE_INPUT_FIELD_FOCUSED:
     case NS_INLINE_BUTTON:
-    case NS_INLINE_CHECKBOX:
-    case NS_INLINE_CHECKBOX_CHECKED:
-    case NS_INLINE_RADIO:
-    case NS_INLINE_RADIO_CHECKED:
     case NS_INLINE_PROGRESS:
     case NS_INLINE_METER:
     case NS_INLINE_CARET:
@@ -9171,9 +9123,7 @@ inline_run_line_height(const ns_box *box, gsize offset, double line_height,
     for (guint i = 0; box->attrs && i < box->attrs->len; i++) {
         const ns_inline_attr *r = &g_array_index(box->attrs, ns_inline_attr, i);
         if (offset < r->start || offset >= r->start + r->len) continue;
-        if (r->kind == NS_INLINE_SPACER || r->kind == NS_INLINE_CHECKBOX ||
-            r->kind == NS_INLINE_CHECKBOX_CHECKED ||
-            r->kind == NS_INLINE_RADIO || r->kind == NS_INLINE_RADIO_CHECKED)
+        if (r->kind == NS_INLINE_SPACER)
             return -1;
         if (!inline_attr_sets_line_height(r)) continue;
         if (!inner || r->start > inner->start ||
@@ -9538,7 +9488,7 @@ first_item_synthesized_baseline(const ns_box *container, double *out,
 static gboolean
 inline_atomic_baseline(const ns_box *ab, double *out)
 {
-    if (ns_box_is_range(ab)) {
+    if (ns_box_is_range(ab) || ns_box_is_native_toggle(ab)) {
         *out = ab->margin.top + ab->border.top + ab->padding.top +
                ab->content_height + ab->padding.bottom + ab->border.bottom;
         return TRUE;
@@ -9557,7 +9507,8 @@ inline_atomic_baseline(const ns_box *ab, double *out)
         (d.inner == NS_DISPLAY_INNER_FLOW || d.inner == NS_DISPLAY_INNER_FLOW_ROOT) &&
         !box_is_flex_container(ab) && !box_is_grid_container(ab) &&
         (!node_is_form_hit_target(ab->dom) ||
-         ns_node_is_tag(ab->dom, NS_TAG_BUTTON));
+         ns_node_is_tag(ab->dom, NS_TAG_BUTTON) ||
+         node_is_toggle_input(ab->dom));
     if (block_flow) return box_last_baseline(ab, out);
     if (box_first_baseline(ab, out)) return TRUE;
     return (box_is_flex_container(ab) || box_is_grid_container(ab)) &&
@@ -9924,11 +9875,7 @@ inline_attr_is_form_hit(ns_inline_attr_kind k)
     return k == NS_INLINE_INPUT_FIELD ||
            k == NS_INLINE_INPUT_FIELD_FOCUSED ||
            k == NS_INLINE_PICKER_CELL ||
-           k == NS_INLINE_BUTTON ||
-           k == NS_INLINE_CHECKBOX ||
-           k == NS_INLINE_CHECKBOX_CHECKED ||
-           k == NS_INLINE_RADIO ||
-           k == NS_INLINE_RADIO_CHECKED;
+           k == NS_INLINE_BUTTON;
 }
 
 static const ns_node *
@@ -9937,16 +9884,6 @@ inline_attr_hit_owner(const ns_inline_attr *r)
     if (r->kind == NS_INLINE_PICKER_CELL)
         return g_date_picker_input_for_layout;
     return r->dom;
-}
-
-static gboolean
-inline_attr_is_button_hit(ns_inline_attr_kind k)
-{
-    return k == NS_INLINE_BUTTON ||
-           k == NS_INLINE_CHECKBOX ||
-           k == NS_INLINE_CHECKBOX_CHECKED ||
-           k == NS_INLINE_RADIO ||
-           k == NS_INLINE_RADIO_CHECKED;
 }
 
 static NsPangoLayout *
@@ -10054,7 +9991,7 @@ inline_box_form_hit(const ns_box *box, double local_x, double local_y,
                 const ns_style *rs = r->style ? r->style : parent_style;
                 if (style_blocks_hit_testing(rs)) continue;
                 if (idx < r->start || idx >= r->start + r->len) continue;
-                if (inline_attr_is_button_hit(r->kind)) {
+                if (r->kind == NS_INLINE_BUTTON) {
                     button_hit = owner;
                 } else if (!field_hit) {
                     field_hit = owner;
@@ -10097,7 +10034,7 @@ inline_box_form_hit(const ns_box *box, double local_x, double local_y,
             }
             if (local_x < x0 || local_x > x1 || local_y < y0 || local_y > y1)
                 continue;
-            if (inline_attr_is_button_hit(r->kind)) {
+            if (r->kind == NS_INLINE_BUTTON) {
                 button_hit = r->dom;
             } else if (!field_hit) {
                 field_hit = r->dom;
@@ -10118,10 +10055,6 @@ inline_attr_can_fragment(ns_inline_attr_kind k)
     case NS_INLINE_INPUT_FIELD:
     case NS_INLINE_INPUT_FIELD_FOCUSED:
     case NS_INLINE_BUTTON:
-    case NS_INLINE_CHECKBOX:
-    case NS_INLINE_CHECKBOX_CHECKED:
-    case NS_INLINE_RADIO:
-    case NS_INLINE_RADIO_CHECKED:
     case NS_INLINE_PROGRESS:
     case NS_INLINE_METER:
     case NS_INLINE_CARET:
@@ -12873,6 +12806,7 @@ text_input_intrinsic_width(const ns_box *box)
         g_object_unref(layout);
         return ceil(zero * NS_FILE_INPUT_COLUMNS);
     }
+    if (ns_box_is_native_toggle(box)) return NS_TOGGLE_SIDE;
     if (box && ns_node_is_tag(box->dom, NS_TAG_SELECT))
         return menulist_intrinsic_width(box);
     if (!box || !node_is_windowed_text_input(box->dom)) return 0;
@@ -15055,7 +14989,7 @@ flex_recenter_input_text(ns_box *c)
         return;
     }
     if (!ns_node_is_tag(c->dom, NS_TAG_INPUT) || !c->first_child ||
-        node_is_file_input(c->dom))
+        node_is_file_input(c->dom) || node_is_toggle_input(c->dom))
         return;
     double top = G_MAXDOUBLE, bottom = -G_MAXDOUBLE;
     for (const ns_box *k = c->first_child; k; k = k->next_sibling) {
@@ -19954,6 +19888,10 @@ box_content_independent_height(const ns_box *box, double *out)
         *out = date_input_content_height(box->dom, box->style);
         return TRUE;
     }
+    if (ns_box_is_native_toggle(box)) {
+        *out = NS_TOGGLE_SIDE;
+        return TRUE;
+    }
     if (!box_is_menulist_select(box)) return FALSE;
     *out = menulist_content_height(box->style);
     return TRUE;
@@ -19989,6 +19927,7 @@ center_form_control_content(ns_box *box, double measured)
     if (box_is_date_input(box)) measured = inline_line_height(box->style);
     if (!ns_node_is_tag(box->dom, NS_TAG_INPUT) ||
         node_is_file_input(box->dom) ||
+        node_is_toggle_input(box->dom) ||
         box->content_height <= measured + 0.5)
         return;
     double shift = (box->content_height - measured) * 0.5;
@@ -25680,9 +25619,7 @@ box_inline_union_for_dom(const ns_box *root, const ns_node *target,
                 if (!ns_paint_inline_empty_rect(root, r, &ex, &ey, &eh))
                     continue;
             } else if (r->len == 0 ||
-                       (!ns_paint_inline_toggle_rect(root, r, &ex, &ey,
-                                                     &ew, &eh) &&
-                        !ns_paint_inline_bar_rect(root, r, &ex, &ey,
+                       (!ns_paint_inline_bar_rect(root, r, &ex, &ey,
                                                   &ew, &eh) &&
                         !ns_paint_inline_range_extents(root, r->start, r->len,
                                                        inline_attr_element(r),

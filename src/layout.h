@@ -51,10 +51,6 @@ typedef enum ns_inline_attr_kind {
     NS_INLINE_INPUT_FIELD,
     NS_INLINE_INPUT_FIELD_FOCUSED,
     NS_INLINE_BUTTON,
-    NS_INLINE_CHECKBOX,
-    NS_INLINE_CHECKBOX_CHECKED,
-    NS_INLINE_RADIO,
-    NS_INLINE_RADIO_CHECKED,
     NS_INLINE_PROGRESS,
     NS_INLINE_METER,
     NS_INLINE_FONT_SIZE,
@@ -259,8 +255,7 @@ struct _PangoLayout;
 void ns_inline_apply_atomic_shapes(struct _PangoAttrList *list, const ns_box *box);
 void ns_inline_apply_spacing(struct _PangoAttrList *list, const ns_style *style,
                              const char *text);
-gboolean ns_inline_toggle_geometry(const ns_inline_attr *r, double *side,
-                                   double margins[4]);
+gboolean ns_box_is_native_toggle(const ns_box *box);
 typedef struct ns_range_parts {
     gboolean vertical;
     double frac;

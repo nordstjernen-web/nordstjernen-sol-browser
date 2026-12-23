@@ -3070,6 +3070,130 @@ paint_color_swatch(cairo_t *cr, const ns_box *b)
     cairo_restore(cr);
 }
 
+static gboolean
+toggle_mark_is_dark(rgba accent, gboolean dark_scheme)
+{
+    double accent_l = relative_luminance(accent) + 0.05;
+    double on_white = 1.05 / accent_l;
+    double on_dark = MAX(accent_l, 0.0937) / MIN(accent_l, 0.0937);
+    return dark_scheme ? on_dark >= 3.0 : on_white < 3.0 && on_dark > on_white;
+}
+
+static rgba
+rgba_over_canvas(rgba c, gboolean dark_scheme)
+{
+    double canvas = (dark_scheme ? 18 / 255.0 : 1.0) * (1.0 - c.a);
+    return (rgba){ c.r * c.a + canvas, c.g * c.a + canvas,
+                   c.b * c.a + canvas, 1 };
+}
+
+typedef struct toggle_colors {
+    rgba accent, mark, fill, ring;
+} toggle_colors;
+
+static toggle_colors
+toggle_colors_for(const ns_box *b, gboolean mixed)
+{
+    static const rgba white = { 1, 1, 1, 1 };
+    static const rgba charcoal = { 0.231, 0.231, 0.231, 1 };
+    gboolean dark = b->style->scheme_dark;
+    if (ns_element_effectively_disabled(b->dom)) {
+        if (dark)
+            return (toggle_colors){ { 0.459, 0.459, 0.459, 1 }, charcoal,
+                                    charcoal, { 0.384, 0.384, 0.384, 1 } };
+        return (toggle_colors){ { 0.82, 0.82, 0.82, 1 },
+                                { 0.929, 0.929, 0.929, 1 },
+                                { 0.973, 0.973, 0.973, 1 },
+                                { 0.82, 0.82, 0.82, 1 } };
+    }
+    const ns_css_value *v = b->style->values[NS_CSS_ACCENT_COLOR];
+    rgba accent = v && v->kind == NS_CSS_V_COLOR ? rgba_of(v, 0, 0, 0, 1)
+                : dark ? (rgba){ 0.6, 0.784, 1.0, 1 }
+                       : (rgba){ 0.0, 0.459, 1.0, 1 };
+    accent = rgba_over_canvas(accent, dark);
+    gboolean dark_mark = mixed ? dark : toggle_mark_is_dark(accent, dark);
+    return (toggle_colors){
+        accent, dark_mark ? charcoal : white, dark ? charcoal : white,
+        dark ? (rgba){ 0.522, 0.522, 0.522, 1 }
+             : (rgba){ 0.463, 0.463, 0.463, 1 },
+    };
+}
+
+static void
+paint_radio_glyph(cairo_t *cr, double x, double y, double side,
+                  gboolean checked, const toggle_colors *c, rgba checked_fill)
+{
+    double mid_x = x + side / 2.0, mid_y = y + side / 2.0;
+    cairo_new_sub_path(cr);
+    cairo_arc(cr, mid_x, mid_y, side / 2.0 - 0.5, 0, 2 * G_PI);
+    set_source_rgba(cr, checked ? checked_fill : c->fill);
+    cairo_fill_preserve(cr);
+    set_source_rgba(cr, checked ? c->accent : c->ring);
+    cairo_set_line_width(cr, 1.0);
+    cairo_stroke(cr);
+    if (!checked) return;
+    cairo_new_sub_path(cr);
+    cairo_arc(cr, mid_x, mid_y, side * 0.29, 0, 2 * G_PI);
+    cairo_fill(cr);
+}
+
+static void
+paint_checkbox_glyph(cairo_t *cr, double x, double y, double side,
+                     gboolean checked, gboolean mixed, const toggle_colors *c)
+{
+    corner_radii radii = corner_radii_uniform(2);
+    if (!checked && !mixed) {
+        rounded_rect_path(cr, x + 0.5, y + 0.5, side - 1, side - 1, radii);
+        set_source_rgba(cr, c->fill);
+        cairo_fill_preserve(cr);
+        set_source_rgba(cr, c->ring);
+        cairo_set_line_width(cr, 1.0);
+        cairo_stroke(cr);
+        return;
+    }
+    rounded_rect_path(cr, x, y, side, side, radii);
+    set_source_rgba(cr, c->accent);
+    cairo_fill(cr);
+    set_source_rgba(cr, c->mark);
+    if (mixed) {
+        cairo_rectangle(cr, x + side * 3 / 13, y + side * 5.5 / 13,
+                        side * 7 / 13, side * 2 / 13);
+        cairo_fill(cr);
+        return;
+    }
+    cairo_set_line_width(cr, side * 0.158);
+    cairo_move_to(cr, x + side * 0.208, y + side * 0.504);
+    cairo_line_to(cr, x + side * 0.405, y + side * 0.688);
+    cairo_line_to(cr, x + side * 0.802, y + side * 0.206);
+    cairo_stroke(cr);
+}
+
+static void
+paint_native_toggle(cairo_t *cr, const ns_box *b)
+{
+    if (!ns_box_is_native_toggle(b)) return;
+    double side = MIN(b->content_width, b->content_height);
+    if (side < 2) return;
+    double x = b->x + b->margin.left + b->border.left + b->padding.left +
+               (b->content_width - side) / 2.0;
+    double y = b->y + b->margin.top + b->border.top + b->padding.top +
+               (b->content_height - side) / 2.0;
+    gboolean radio = g_ascii_strcasecmp(ns_element_get_attr(b->dom, "type"),
+                                        "radio") == 0;
+    gboolean checked = ns_input_is_checked(b->dom);
+    gboolean mixed = !radio && (b->dom->flags & NS_NODE_INPUT_INDETERMINATE) != 0;
+    toggle_colors c = toggle_colors_for(b, mixed);
+    paint_mark(FALSE);
+    cairo_save(cr);
+    if (radio)
+        paint_radio_glyph(cr, x, y, side, checked, &c,
+                          ns_element_effectively_disabled(b->dom) ? c.fill
+                                                                  : c.mark);
+    else
+        paint_checkbox_glyph(cr, x, y, side, checked, mixed, &c);
+    cairo_restore(cr);
+}
+
 static void
 paint_block(cairo_t *cr, const ns_box *b)
 {
@@ -3232,6 +3356,7 @@ paint_block(cairo_t *cr, const ns_box *b)
                            b->border.bottom, b->border.left));
     paint_range(cr, b);
     paint_color_swatch(cr, b);
+    paint_native_toggle(cr, b);
 
     if (s && s->values[NS_CSS_BOX_SHADOW] &&
         s->values[NS_CSS_BOX_SHADOW]->kind == NS_CSS_V_SHADOW) {
@@ -6073,10 +6198,6 @@ paint_inline_make_layout(const ns_box *b, const ns_style *s,
                         r->start, r->len);
                 break;
             }
-            case NS_INLINE_CHECKBOX:
-            case NS_INLINE_CHECKBOX_CHECKED:
-            case NS_INLINE_RADIO:
-            case NS_INLINE_RADIO_CHECKED:
                 attr_insert_range(attrs,
                     ns_pango_attr_foreground_alpha_new(1),
                     r->start, r->len);
@@ -7668,77 +7789,6 @@ paint_inline(cairo_t *cr, const ns_box *b, const char *highlight)
             0.0, 0.459, 1.0, 1);
         for (guint i = 0; i < b->attrs->len; i++) {
             const ns_inline_attr *r = &g_array_index(b->attrs, ns_inline_attr, i);
-            if (r->kind != NS_INLINE_CHECKBOX &&
-                r->kind != NS_INLINE_CHECKBOX_CHECKED &&
-                r->kind != NS_INLINE_RADIO &&
-                r->kind != NS_INLINE_RADIO_CHECKED)
-                continue;
-            NsPangoRectangle r0;
-            ns_pango_layout_index_to_pos(layout, (int)r->start, &r0);
-            double side, margins[4];
-            ns_inline_toggle_geometry(r, &side, margins);
-            double bx = text_x + (double)r0.x / NS_PANGO_SCALE + margins[3];
-            double by = inline_baseline_at_index(b, layout, y_origin,
-                                                 (int)r->start) - side;
-            double dx, dy;
-            ns_inline_offset_at(b, r->start, &dx, &dy);
-            bx += dx;
-            by += dy;
-            gboolean radio = (r->kind == NS_INLINE_RADIO ||
-                              r->kind == NS_INLINE_RADIO_CHECKED);
-            gboolean checked = (r->kind == NS_INLINE_CHECKBOX_CHECKED ||
-                                r->kind == NS_INLINE_RADIO_CHECKED);
-            cairo_save(cr);
-            cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
-            corner_radii toggle_radii = corner_radii_uniform(side * 0.16);
-            if (radio) {
-                cairo_new_sub_path(cr);
-                cairo_arc(cr, bx + side / 2.0, by + side / 2.0,
-                          side / 2.0 - 0.5, 0, 2 * G_PI);
-            } else {
-                rounded_rect_path(cr, bx + 0.5, by + 0.5, side - 1, side - 1,
-                                  toggle_radii);
-            }
-            cairo_fill_preserve(cr);
-            if (checked && radio)
-                cairo_set_source_rgba(cr, accent.r, accent.g, accent.b, accent.a);
-            else
-                cairo_set_source_rgb(cr, 0.463, 0.463, 0.463);
-            cairo_set_line_width(cr, 1.0);
-            cairo_stroke(cr);
-            if (checked) {
-                cairo_set_source_rgba(cr, accent.r, accent.g, accent.b, accent.a);
-                if (radio) {
-                    double rdot = side * 0.31;
-                    cairo_new_sub_path(cr);
-                    cairo_arc(cr, bx + side / 2.0, by + side / 2.0,
-                              rdot, 0, 2 * G_PI);
-                    cairo_fill(cr);
-                } else {
-                    rounded_rect_path(cr, bx, by, side, side, toggle_radii);
-                    cairo_fill(cr);
-                    cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
-                    cairo_set_line_width(cr, side * 0.18);
-                    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
-                    cairo_move_to(cr, bx + side * 0.20, by + side * 0.55);
-                    cairo_line_to(cr, bx + side * 0.42, by + side * 0.78);
-                    cairo_line_to(cr, bx + side * 0.80, by + side * 0.28);
-                    cairo_stroke(cr);
-                }
-            }
-            cairo_restore(cr);
-            paint_outline(cr, r->style, bx, by, side, side,
-                          radio ? corner_radii_uniform(side / 2.0) : toggle_radii);
-        }
-    }
-
-    if (b->attrs) {
-        const ns_css_value *ac = s ? s->values[NS_CSS_ACCENT_COLOR] : NULL;
-        rgba accent = rgba_of(
-            (ac && ac->kind == NS_CSS_V_COLOR) ? ac : NULL,
-            0.0, 0.459, 1.0, 1);
-        for (guint i = 0; i < b->attrs->len; i++) {
-            const ns_inline_attr *r = &g_array_index(b->attrs, ns_inline_attr, i);
             if (r->kind != NS_INLINE_PROGRESS &&
                 r->kind != NS_INLINE_METER) continue;
             NsPangoRectangle r0, r1;
@@ -8241,32 +8291,6 @@ ns_paint_inline_bar_rect(const ns_box *b, const ns_inline_attr *r,
     *out_y = baseline - r->box_h - r->rise_px + dy;
     *out_w = r->box_w;
     *out_h = r->box_h;
-    return TRUE;
-}
-
-gboolean
-ns_paint_inline_toggle_rect(const ns_box *b, const ns_inline_attr *r,
-                            double *out_x, double *out_y,
-                            double *out_w, double *out_h)
-{
-    double side, margins[4];
-    if (!ns_inline_toggle_geometry(r, &side, margins)) return FALSE;
-    double ex, ey, ew, eh;
-    if (!ns_paint_inline_range_extents(b, r->start, r->len, NULL,
-                                       &ex, &ey, &ew, &eh))
-        return FALSE;
-    NsPangoLayout *layout = ns_paint_build_inline_layout(NULL, b);
-    if (!layout) return FALSE;
-    double y_offset = ns_paint_inline_y_offset_for_layout(b, layout);
-    double baseline = inline_baseline_at_index(b, layout, b->y + y_offset,
-                                               (int)r->start) - b->y;
-    g_object_unref(layout);
-    double dx, dy;
-    ns_inline_offset_at(b, r->start, &dx, &dy);
-    *out_x = ex + margins[3] + dx;
-    *out_y = baseline - side + dy;
-    *out_w = side;
-    *out_h = side;
     return TRUE;
 }
 
