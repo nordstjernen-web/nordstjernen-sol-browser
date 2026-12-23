@@ -2309,17 +2309,24 @@ paint_column_rules(cairo_t *cr, const ns_box *b)
 }
 
 static void
-paint_resize_grip(cairo_t *cr, double right, double bottom)
+paint_resize_grip(cairo_t *cr, const ns_style *s, double left, double right,
+                  double bottom)
 {
+    gboolean rtl = keyword_is(s->values[NS_CSS_DIRECTION], "rtl");
+    double corner = rtl ? left : right;
+    double inward = rtl ? 1.0 : -1.0;
     cairo_save(cr);
-    cairo_set_source_rgba(cr, 0, 0, 0, 0.45);
     cairo_set_line_width(cr, 1.0);
-    for (int i = 1; i <= 2; i++) {
-        double reach = 4.0 * i + 1.0;
-        cairo_move_to(cr, right - 2.0, bottom - 2.0 - reach);
-        cairo_line_to(cr, right - 2.0 - reach, bottom - 2.0);
+    cairo_set_line_cap(cr, CAIRO_LINE_CAP_SQUARE);
+    for (int highlight = 0; highlight <= 1; highlight++) {
+        double base = bottom - 2.5 + highlight;
+        cairo_set_source_rgba(cr, highlight, highlight, highlight, 0.6);
+        for (double reach = 2.0; reach <= 6.0; reach += 4.0) {
+            cairo_move_to(cr, corner + inward * 2.5, base - reach);
+            cairo_line_to(cr, corner + inward * (2.5 + reach), base);
+        }
+        cairo_stroke(cr);
     }
-    cairo_stroke(cr);
     cairo_restore(cr);
 }
 
@@ -4090,6 +4097,17 @@ ns_paint_text_ellipsizes(const ns_style *style)
 {
     return style && ns_style_is_nowrap(style) &&
            keyword_is(style->values[NS_CSS_TEXT_OVERFLOW], "ellipsis");
+}
+
+gboolean
+ns_paint_run_ellipsizes(const ns_box *run, const ns_style *style)
+{
+    if (!ns_paint_text_ellipsizes(style)) return FALSE;
+    for (guint i = 0; run->attrs && i < run->attrs->len; i++)
+        if (g_array_index(run->attrs, ns_inline_attr, i).kind ==
+            NS_INLINE_INPUT_FIELD_FOCUSED)
+            return FALSE;
+    return TRUE;
 }
 
 int
@@ -6541,7 +6559,7 @@ inline_layout_begin(const ns_box *b, const ns_style *s,
     if (b->vertical_wm)
         ns_pango_layout_set_width(layout, b->vertical_extent > 0
             ? ns_paint_int_saturate(b->vertical_extent * NS_PANGO_SCALE) : -1);
-    else if (ns_style_is_nowrap(s) && !ns_paint_text_ellipsizes(s))
+    else if (ns_style_is_nowrap(s) && !ns_paint_run_ellipsizes(b, s))
         ns_pango_layout_set_width(layout, -1);
     else
         ns_pango_layout_set_width(layout, ns_paint_layout_width_units(b->content_width));
@@ -6553,7 +6571,7 @@ inline_layout_begin(const ns_box *b, const ns_style *s,
         if (ti > 0)
             ns_pango_layout_set_indent(layout, ns_paint_int_saturate(ti * NS_PANGO_SCALE));
     }
-    if (ns_paint_text_ellipsizes(s))
+    if (ns_paint_run_ellipsizes(b, s))
         ns_pango_layout_set_ellipsize(layout, ns_paint_ellipsize_mode(s));
     {
         int clamp = ns_style_line_clamp(s);
@@ -8230,8 +8248,8 @@ paint_inline(cairo_t *cr, const ns_box *b, const char *highlight)
             const ns_box *field_box = NULL;
             for (const ns_box *p = b; p; p = p->parent)
                 if (p->dom) { field_box = p; break; }
-            gboolean block_chrome = field_box &&
-                                    field_box->dom == r->dom &&
+            gboolean boxed = field_box && field_box->dom == r->dom;
+            gboolean block_chrome = boxed &&
                                     style_has_inline_box_paint(r->style);
             gboolean draw_native_chrome = r->native_chrome && !block_chrome;
             if (r->kind == NS_INLINE_BUTTON && r->dom &&
@@ -8261,9 +8279,9 @@ paint_inline(cairo_t *cr, const ns_box *b, const char *highlight)
                 cairo_stroke(cr);
                 cairo_restore(cr);
             }
-            if (is_textarea && !block_chrome &&
+            if (is_textarea && !boxed &&
                 style_shows_resize_grip(r->style, r->dom))
-                paint_resize_grip(cr, x1, y1);
+                paint_resize_grip(cr, r->style, x0, x1, y1);
             if (r->dom && ns_node_is_tag(r->dom, NS_TAG_SELECT) &&
                 !keyword_is(r->style ? r->style->values[NS_CSS_APPEARANCE]
                                      : NULL, "none")) {
@@ -14701,12 +14719,13 @@ paint_walk_box(cairo_t *cr, const ns_box *b, const char *highlight)
         g_paint_anchor_dx += b->scroll_x;
         g_paint_anchor_dy += b->scroll_y;
     }
-    if (style_shows_resize_grip(b->style, b->dom))
-        paint_resize_grip(cr,
-            b->x + b->margin.left + b->border.left + b->content_width +
-                b->padding.left + b->padding.right,
+    if (style_shows_resize_grip(b->style, b->dom)) {
+        double left = b->x + b->margin.left + b->border.left;
+        paint_resize_grip(cr, b->style, left,
+            left + b->content_width + b->padding.left + b->padding.right,
             b->y + b->margin.top + b->border.top + b->content_height +
                 b->padding.top + b->padding.bottom);
+    }
     if (clip_overflow && !scrollbars_deferred)
         paint_box_scrollbars(cr, b, TRUE);
 

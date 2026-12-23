@@ -34031,7 +34031,8 @@ static const char *kUa =
     "big { font-size: larger; }\n"
     "code, pre, kbd, samp, tt { font-family: monospace; }\n"
     "pre { margin-block: 1em; white-space: pre; }\n"
-    "textarea { white-space: pre-wrap; resize: both; }\n"
+    "textarea { white-space: pre-wrap; overflow-wrap: break-word; "
+    "resize: both; }\n"
     "mark { background-color: Mark; color: MarkText; }\n"
     "small { font-size: smaller; }\n"
     "sub { vertical-align: sub; font-size: smaller; }\n"
@@ -36162,7 +36163,7 @@ presentational_hints_css(const ns_node *el)
     if (strcmp(tag, "textarea") == 0) {
         const char *wrap = ns_element_get_attr(el, "wrap");
         if (wrap && g_ascii_strcasecmp(wrap, "off") == 0)
-            g_string_append(out, "white-space: pre;");
+            g_string_append(out, "white-space: pre; overflow-wrap: normal;");
     }
     if (el->flags & NS_NODE_SVG_NS)
         append_svg_presentation_hints(out, el);
@@ -39978,6 +39979,20 @@ strip_native_widget_decorations(const ns_node *el, ns_style *s)
     }
 }
 
+static void
+textarea_overflow_visible_to_auto(const ns_node *el, ns_style *s)
+{
+    if (!ns_node_is_tag(el, NS_TAG_TEXTAREA)) return;
+    static const ns_css_prop axes[] = { NS_CSS_OVERFLOW_X, NS_CSS_OVERFLOW_Y };
+    for (gsize i = 0; i < G_N_ELEMENTS(axes); i++) {
+        if (s->values[axes[i]] &&
+            !ns_css_keyword_is(s->values[axes[i]], "visible"))
+            continue;
+        ns_css_value_free(s->values[axes[i]]);
+        s->values[axes[i]] = keyword_value_dup("auto");
+    }
+}
+
 static double
 frame_edge_px(const ns_style *s, ns_css_prop prop)
 {
@@ -40660,6 +40675,7 @@ cascade_walk(ns_node *node,
                         node->parent->kind == NS_NODE_DOCUMENT, *root_px);
             compute_registered_vars(s, parent_style, *root_px);
             strip_native_widget_decorations(node, s);
+            textarea_overflow_visible_to_auto(node, s);
             if (display_contents_to_none(node, s)) have_key = FALSE;
             control_inline_to_inline_block(node, s);
             frame_inner_display_to_flow_root(node, s);

@@ -3410,37 +3410,9 @@ style_field_sizing_content(const ns_style *s)
     return s && keyword_is(s->values[NS_CSS_FIELD_SIZING], "content");
 }
 
-static char *
-textarea_sizing_text(const ns_node *dom)
-{
-    char *value = ns_textarea_value_dup(dom);
-    if (value && *value) return value;
-    g_free(value);
-    return g_strdup(ns_element_get_attr(dom, "placeholder"));
-}
-
-static int
-textarea_content_columns(const ns_node *dom)
-{
-    g_autofree char *text = textarea_sizing_text(dom);
-    glong widest = 1;
-    g_auto(GStrv) lines = g_strsplit(text ? text : "", "\n", -1);
-    for (int i = 0; lines[i]; i++)
-        widest = MAX(widest, g_utf8_strlen(lines[i], -1));
-    return (int)MIN(widest + 1, 1000);
-}
-
-static int
-textarea_content_rows(const ns_node *dom, int columns)
-{
-    g_autofree char *text = textarea_sizing_text(dom);
-    if (columns < 1) columns = 1;
-    glong rows = 0;
-    g_auto(GStrv) lines = g_strsplit(text ? text : "", "\n", -1);
-    for (int i = 0; lines[i]; i++)
-        rows += MAX((g_utf8_strlen(lines[i], -1) + columns - 1) / columns, 1);
-    return (int)CLAMP(rows, 1, 1000);
-}
+static void
+textarea_intrinsic_size(const ns_node *dom, const ns_style *s,
+                        double *inline_size, double *block_size);
 
 static void
 emit_form_attr_sized(GArray *attrs, ns_inline_attr_kind k, gsize start, gsize end,
@@ -3466,24 +3438,13 @@ emit_form_attr_sized(GArray *attrs, ns_inline_attr_kind k, gsize start, gsize en
             bg_image_src = style_first_bg_url(s);
         }
     }
-    if (dom && ns_node_is_tag(dom, NS_TAG_TEXTAREA)) {
-        gboolean fit = style_field_sizing_content(s);
-        if (bw <= 0) {
-            const char *cols = ns_element_get_attr(dom, "cols");
-            int c = cols ? atoi(cols) : 20;
-            if (c <= 0) c = 20;
-            if (fit) c = textarea_content_columns(dom);
-            bw = c * (fs * 0.5) + 8.0;
-        }
-        if (bh <= 0) {
-            const char *rows = ns_element_get_attr(dom, "rows");
-            int r = rows ? atoi(rows) : 2;
-            if (r <= 0) r = 2;
-            if (fit)
-                r = textarea_content_rows(dom, (int)((bw - 8.0) / (fs * 0.5)));
-            double line_h = fs * 1.3;
-            bh = r * line_h + 6.0;
-        }
+    if (dom == g_form_control_inline && ns_node_is_tag(dom, NS_TAG_TEXTAREA)) {
+        bw = bh = 0;
+    } else if (s && ns_node_is_tag(dom, NS_TAG_TEXTAREA)) {
+        double natural_w, natural_h;
+        textarea_intrinsic_size(dom, s, &natural_w, &natural_h);
+        if (bw <= 0) bw = natural_w + ns_control_css_extra_w(dom, s);
+        if (bh <= 0) bh = natural_h + ns_control_css_extra_h(dom, s);
     }
     ns_inline_attr a = {
         .kind = k, .start = start, .len = end - start, .dom = dom,
@@ -5338,8 +5299,6 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
         g_free(raw);
         gsize disp_end = ctx->out->len;
         gboolean is_placeholder = FALSE;
-        gboolean ta_sized = ns_element_get_attr(n, "rows") ||
-                            ns_element_get_attr(n, "cols");
         if (!any) {
             const char *ph = ns_element_get_attr(n, "placeholder");
             if (ph && *ph) {
@@ -5351,19 +5310,7 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
                 is_placeholder = TRUE;
                 if (focused) { caret_pos = val_start; anchor_pos = val_start; }
                 else         { caret_pos = 0; }
-            } else if (ta_sized) {
-                const char *rows_attr = ns_element_get_attr(n, "rows");
-                int row_lines = rows_attr ? atoi(rows_attr) : 2;
-                if (row_lines < 1) row_lines = 1;
-                if (row_lines > 1000) row_lines = 1000;
-                for (int r = 0; r < row_lines; r++) {
-                    if (r) g_string_append(ctx->out, "\xe2\x80\xa8");
-                    g_string_append(ctx->out, "\xc2\xa0");
-                }
-                if (focused) { caret_pos = val_start; anchor_pos = val_start; }
-                else         { caret_pos = 0; }
             } else {
-                for (int i = 0; i < 40; i++) g_string_append(ctx->out, "\xc2\xa0");
                 if (focused) { caret_pos = val_start; anchor_pos = val_start; }
                 else         { caret_pos = 0; }
             }
@@ -9905,7 +9852,7 @@ inline_layout(ns_box *box, double content_width, const ns_style *parent_style)
     gboolean ws_nowrap = keyword_is(
         parent_style ? parent_style->values[NS_CSS_WHITE_SPACE] : NULL, "nowrap") ||
         keyword_is(parent_style ? parent_style->values[NS_CSS_WHITE_SPACE] : NULL, "pre");
-    gboolean ellip = ns_paint_text_ellipsizes(parent_style);
+    gboolean ellip = ns_paint_run_ellipsizes(box, parent_style);
     if (ws_nowrap && !ellip)
         ns_pango_layout_set_width(layout, -1);
     else
@@ -10158,7 +10105,7 @@ inline_box_hit_layout(const ns_box *box, const ns_style *parent_style,
         double ti = ns_inline_text_indent_px(box, parent_style, box->content_width);
         if (ti > 0) ns_pango_layout_set_indent(layout, ns_paint_int_saturate(ti * NS_PANGO_SCALE));
     }
-    if (ns_paint_text_ellipsizes(parent_style))
+    if (ns_paint_run_ellipsizes(box, parent_style))
         ns_pango_layout_set_ellipsize(layout,
                                       ns_paint_ellipsize_mode(parent_style));
     ns_paint_layout_set_inline_text(layout, box->text);
@@ -12729,8 +12676,55 @@ text_input_content_width(const ns_box *box)
 }
 
 static double
+textarea_scrollbar_px(const ns_style *s)
+{
+    const ns_css_value *width = s->values[NS_CSS_SCROLLBAR_WIDTH];
+    if (keyword_is(width, "none")) return 0;
+    return keyword_is(width, "thin") ? 14 : 16;
+}
+
+static int
+textarea_dimension_attr(const ns_node *dom, const char *name, int fallback)
+{
+    int value = ns_parse_int(ns_element_get_attr(dom, name), 0, 0, G_MAXINT16);
+    return value > 0 ? value : fallback;
+}
+
+static void
+textarea_intrinsic_size(const ns_node *dom, const ns_style *s,
+                        double *inline_size, double *block_size)
+{
+    double avg = 0, max = 0;
+    text_input_char_widths(s, &avg, &max);
+    *inline_size = ceil(avg * textarea_dimension_attr(dom, "cols", 20));
+    *block_size = textarea_dimension_attr(dom, "rows", 2) *
+                  inline_line_height(s);
+    if (overflow_kw_scrolls(overflow_axis_keyword(s, NS_CSS_OVERFLOW_Y)))
+        *inline_size += textarea_scrollbar_px(s);
+    if (keyword_is(s->values[NS_CSS_OVERFLOW_X], "scroll"))
+        *block_size += textarea_scrollbar_px(s);
+}
+
+static gboolean
+box_textarea_fixed_size(const ns_box *box, gboolean height, double *out)
+{
+    if (!box || box->kind != NS_BOX_BLOCK || !box->style ||
+        !ns_node_is_tag(box->dom, NS_TAG_TEXTAREA) ||
+        style_field_sizing_content(box->style))
+        return FALSE;
+    double inline_size, block_size;
+    textarea_intrinsic_size(box->dom, box->style, &inline_size, &block_size);
+    gboolean vertical = ns_css_writing_mode(box->style) != 0;
+    *out = height != vertical ? block_size : inline_size;
+    return TRUE;
+}
+
+static double
 text_input_intrinsic_width(const ns_box *box)
 {
+    double textarea_width;
+    if (box_textarea_fixed_size(box, FALSE, &textarea_width))
+        return textarea_width;
     if (box && ns_node_is_tag(box->dom, NS_TAG_SELECT))
         return menulist_intrinsic_width(box);
     if (!box || !node_is_windowed_text_input(box->dom)) return 0;
@@ -20610,6 +20604,7 @@ box_content_independent_height(const ns_box *box, double *out)
 {
     if (style_block_size_contained(box->style, out)) return TRUE;
     if (box_iframe_default_size(box, TRUE, out)) return TRUE;
+    if (box_textarea_fixed_size(box, TRUE, out)) return TRUE;
     if (!box_is_menulist_select(box)) return FALSE;
     *out = menulist_content_height(box->style);
     return TRUE;
@@ -24801,6 +24796,30 @@ ns_box_field_value_offset_at(const ns_box *root, const ns_node *field,
 {
     if (!root || !field || !out_byte) return FALSE;
     return field_text_walk(root, x, y, NULL, field, out_byte);
+}
+
+void
+ns_box_reveal_caret(ns_box *field)
+{
+    const ns_box *run = field ? field->first_child : NULL;
+    if (!run || run->kind != NS_BOX_INLINE || !run->attrs) return;
+    const ns_inline_attr *caret = NULL;
+    for (guint i = 0; i < run->attrs->len && !caret; i++) {
+        const ns_inline_attr *a = &g_array_index(run->attrs, ns_inline_attr, i);
+        if (a->kind == NS_INLINE_CARET) caret = a;
+    }
+    if (!caret) return;
+    double origin_x = 0, origin_y = 0;
+    NsPangoLayout *layout = inline_box_hit_layout(run, field->style,
+                                                  &origin_x, &origin_y);
+    NsPangoRectangle pos;
+    ns_pango_layout_index_to_pos(layout, (int)caret->start, &pos);
+    g_object_unref(layout);
+    double top = run->y - field->y - field->margin.top - field->border.top -
+                 field->padding.top + (double)pos.y / NS_PANGO_SCALE;
+    double bottom = floor(top + (double)pos.height / NS_PANGO_SCALE);
+    double y = MIN(MAX(field->scroll_y, bottom - field->content_height), top);
+    field->scroll_y = CLAMP(y, 0.0, MAX(field->scroll_max_y, 0.0));
 }
 
 ns_box *
