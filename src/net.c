@@ -7287,18 +7287,27 @@ ns_net_dictionary_readable(const char *top_url, const char *url,
                            const char *header_block,
                            GPtrArray *extra_headers)
 {
-    if (!top_url || !*top_url || ns_url_same_origin(top_url, url))
+    gboolean opaque = ns_fetch_origin_is_opaque(extra_headers);
+    if (!opaque && (!top_url || !*top_url || ns_url_same_origin(top_url, url)))
         return TRUE;
     if (!ns_fetch_wants_cors(extra_headers)) return FALSE;
     g_autofree char *acao =
         ns_net_raw_header_values(header_block, "Access-Control-Allow-Origin");
     if (!acao) return FALSE;
     g_strstrip(acao);
-    if (strcmp(acao, "*") == 0) return TRUE;
-    if (ns_fetch_origin_is_opaque(extra_headers))
-        return strcmp(acao, "null") == 0;
-    g_autofree char *origin = ns_url_origin_from(top_url);
-    return origin && strcmp(acao, origin) == 0;
+    if (!*acao) return FALSE;
+    gboolean credentialed = !ns_fetch_omits_credentials(extra_headers);
+    if (strcmp(acao, "*") == 0)
+        return !credentialed;
+    g_autofree char *origin = opaque
+        ? g_strdup("null")
+        : (top_url ? ns_url_origin_from(top_url) : NULL);
+    if (!origin || strcmp(acao, origin) != 0)
+        return FALSE;
+    if (!credentialed) return TRUE;
+    g_autofree char *acac =
+        ns_net_raw_header_values(header_block, "Access-Control-Allow-Credentials");
+    return acac && strcmp(g_strstrip(acac), "true") == 0;
 }
 
 static void
