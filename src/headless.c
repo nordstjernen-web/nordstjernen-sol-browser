@@ -1022,11 +1022,13 @@ headless_mse_bytes(guint stream_id, char kind, gpointer ud)
 static ns_texture *
 headless_media_frame(const void *node, const char **out_url,
                      const char **out_cors, gboolean *out_cors_creds,
+                     gboolean *out_cors_requested,
                      gboolean *out_anonymous_fetch, gpointer ud)
 {
     ns_video_cache *cache = ud;
     return cache ? ns_video_cache_frame_for_node(cache, node, out_url,
                                                  out_cors, out_cors_creds,
+                                                 out_cors_requested,
                                                  out_anonymous_fetch)
                  : NULL;
 }

@@ -39,6 +39,7 @@ typedef struct ns_texture *(*ns_js_media_frame_cb)(const void *node,
                                                    const char **out_url,
                                                    const char **out_cors,
                                                    gboolean *out_cors_creds,
+                                                   gboolean *out_cors_requested,
                                                    gboolean *out_anonymous_fetch,
                                                    gpointer user_data);
 typedef gboolean (*ns_js_mse_cb)(guint stream_id, char kind,
