@@ -2330,10 +2330,26 @@ paint_inline_background_image(cairo_t *cr, const ns_inline_attr *r,
 static gboolean
 style_outline_visible(const ns_style *s)
 {
-    return s && length_or(s->values[NS_CSS_OUTLINE_WIDTH], 0) > 0 &&
-           s->values[NS_CSS_OUTLINE_STYLE] &&
-           !keyword_is(s->values[NS_CSS_OUTLINE_STYLE], "none") &&
-           !keyword_is(s->values[NS_CSS_OUTLINE_STYLE], "hidden");
+    const ns_css_value *style = s ? s->values[NS_CSS_OUTLINE_STYLE] : NULL;
+    if (!style || style->kind != NS_CSS_V_KEYWORD || !style->u.keyword ||
+        keyword_is(style, "none") || keyword_is(style, "hidden"))
+        return FALSE;
+    return keyword_is(style, "auto") ||
+           length_or(s->values[NS_CSS_OUTLINE_WIDTH], 0) > 0;
+}
+
+static void
+paint_focus_ring(cairo_t *cr, rgba color, double x, double y, double w, double h,
+                 double offset, corner_radii c)
+{
+    double *corners[8] = { &c.tl, &c.tr, &c.br, &c.bl,
+                           &c.tlv, &c.trv, &c.brv, &c.blv };
+    for (int i = 0; i < 8; i++)
+        *corners[i] = MAX(3, *corners[i] > 0 ? *corners[i] + offset : 0);
+    set_source_rgba(cr, color);
+    cairo_set_line_width(cr, 2);
+    rounded_rect_path(cr, x, y, w, h, c);
+    cairo_stroke(cr);
 }
 
 static void
@@ -2342,23 +2358,52 @@ paint_outline(cairo_t *cr, const ns_style *s, double x, double y,
 {
     if (!style_outline_visible(s)) return;
     paint_mark(FALSE);
-    double ow = length_or(s->values[NS_CSS_OUTLINE_WIDTH], 0);
-    double off = length_or(s->values[NS_CSS_OUTLINE_OFFSET], 0);
-    rgba oc = rgba_of(s->values[NS_CSS_OUTLINE_COLOR], 0, 0, 0, 1);
-    cairo_save(cr);
-    set_source_rgba(cr, oc);
-    cairo_set_line_width(cr, ow);
-    if (keyword_is(s->values[NS_CSS_OUTLINE_STYLE], "dashed")) {
-        double dashes[] = { ow * 3, ow * 2 };
-        cairo_set_dash(cr, dashes, 2, 0);
-    } else if (keyword_is(s->values[NS_CSS_OUTLINE_STYLE], "dotted")) {
-        double dashes[] = { ow, ow };
-        cairo_set_dash(cr, dashes, 2, 0);
+    const ns_css_value *color = s->values[NS_CSS_OUTLINE_COLOR];
+    border_side side = {
+        .width = length_or(s->values[NS_CSS_OUTLINE_WIDTH], 0),
+        .style = s->values[NS_CSS_OUTLINE_STYLE]->u.keyword,
+        .color = rgba_of(color ? color : s->values[NS_CSS_COLOR], 0, 0, 0, 1),
+        .current = !color ||
+                   ns_style_prop_from_currentcolor(s, NS_CSS_OUTLINE_COLOR),
+    };
+    double offset = length_or(s->values[NS_CSS_OUTLINE_OFFSET], 0);
+    cairo_matrix_t m;
+    cairo_get_matrix(cr, &m);
+    if (m.xy == 0 && m.yx == 0) {
+        double right = snap_device_x(cr, x + w), bottom = snap_device_y(cr, y + h);
+        x = snap_device_x(cr, x);
+        y = snap_device_y(cr, y);
+        w = right - x;
+        h = bottom - y;
     }
-    double grow = off + ow / 2.0;
-    rounded_rect_path(cr, x - grow, y - grow, w + grow * 2, h + grow * 2,
-                      outline_radii(radii, w, h, grow));
-    cairo_stroke(cr);
+    radii = corner_radii_fit(radii, w, h);
+    corner_radii outer_radii = outline_radii(radii, w, h, offset + side.width);
+    double offset_x = MAX(offset, -w / 2.0), offset_y = MAX(offset, -h / 2.0);
+    x -= offset_x;
+    y -= offset_y;
+    w += offset_x * 2;
+    h += offset_y * 2;
+    cairo_save(cr);
+    if (strcmp(side.style, "auto") == 0) {
+        paint_focus_ring(cr, side.color, x, y, w, h, offset, radii);
+        cairo_restore(cr);
+        return;
+    }
+    const border_side sides[4] = { side, side, side, side };
+    double grow = side.width;
+    const double outer[4][2] = {
+        { x - grow, y - grow }, { x + w + grow, y - grow },
+        { x + w + grow, y + h + grow }, { x - grow, y + h + grow },
+    };
+    if (!corner_radii_zero(radii)) {
+        paint_rounded_border(cr, sides, outer[0][0], outer[0][1],
+                             w + grow * 2, h + grow * 2, outer_radii);
+    } else {
+        const double inner[4][2] = {
+            { x, y }, { x + w, y }, { x + w, y + h }, { x, y + h },
+        };
+        paint_square_border(cr, sides, FALSE, outer, inner);
+    }
     cairo_restore(cr);
 }
 
@@ -11238,12 +11283,7 @@ box_has_own_decor(const ns_box *b)
     if (b->border.left > 0 || b->border.right > 0 ||
         b->border.top > 0 || b->border.bottom > 0)
         return TRUE;
-    const ns_css_value *ow = st->values[NS_CSS_OUTLINE_WIDTH];
-    const ns_css_value *os = st->values[NS_CSS_OUTLINE_STYLE];
-    if (ow && os && os->kind == NS_CSS_V_KEYWORD && os->u.keyword &&
-        strcmp(os->u.keyword, "none") != 0 && length_or(ow, 0) > 0)
-        return TRUE;
-    return FALSE;
+    return style_outline_visible(st);
 }
 
 static gboolean
