@@ -249,7 +249,7 @@ again, with a headless probe page and against the source: the animation,
 | View Transitions (`view-transition-name`, `::view-transition-*`) | 🟡 | `document.startViewTransition()` cross-fades the whole page from a snapshot of the old state to the new one over 250 ms. Named elements are not captured or animated separately, the pseudo-elements are not rendered or styleable, and cross-document transitions are not supported |
 | 2D/3D `transform` (translate/scale/rotate/skew/matrix), `transform-origin` | ✅ | `getComputedStyle().transform` returns the CSSOM **resolved value** — the function list is composed into a single `matrix(...)` (2D) or `matrix3d(...)` (3D, column-order) via `ns_css_transform_to_mat4`, with translate percentages resolved against the border box (`ns_computed_transform_matrix` in `src/js.c`); `none` when no transform |
 | `transition` | ✅ | `src/anim.c`; any animatable property whose start and end values interpolate (`ns_css_value_interpolate`), with `visibility` animating discretely; respects `prefers-reduced-motion`. Transitions and animations also run on `::before`, `::after` and the `::backdrop` of a modal dialog, not on the other pseudo-elements |
-| `@keyframes` + `animation` | 🟡 | any property the keyframes set, interpolated the same way (values that cannot interpolate flip at the midpoint), with per-keyframe timing functions; `animation-direction` (normal/reverse/alternate/alternate-reverse), `animation-fill-mode` (none/forwards/backwards/both) and `animation-composition` honoured. Scroll-driven animations: `animation-timeline: scroll(...)` and a named `scroll-timeline` drive the animation from the scroller's offset. `view()` and named view timelines are parsed but run on the document clock, and there is no `ScrollTimeline` / `ViewTimeline` interface |
+| `@keyframes` + `animation` | 🟡 | any property the keyframes set, interpolated the same way (values that cannot interpolate flip at the midpoint), with per-keyframe timing functions; `animation-direction` (normal/reverse/alternate/alternate-reverse), `animation-fill-mode` (none/forwards/backwards/both) and `animation-composition` honoured. Scroll-driven animations: `animation-timeline: scroll(...)` and a named `scroll-timeline` drive the animation from the scroller's offset, and `view()` or a named `view-timeline` from the position of the element in its scrollport, with `view-timeline-axis` / `-inset` (`auto` takes `scroll-padding`), `animation-range` with every range name, range names in keyframe selectors and `timeline-scope`. Vertical writing modes, right-to-left scrollers are not covered, a pseudo-element uses the box of its element as the subject, and there is no `ScrollTimeline` / `ViewTimeline` interface |
 | Easing (`linear`/`ease`/`ease-in`/`-out`/`-in-out`, `steps()`, `step-start`/`step-end`, `cubic-bezier()`) | ✅ | steps() jump terms and a Newton-Raphson cubic-bezier solver in `src/anim.c` |
 
 ## Visual effects (Filter Effects 1, Compositing 1, Masking 1)
@@ -363,8 +363,6 @@ Ordered by how often they block ordinary browsing:
 
 1. `writing-mode` / full bidi — partial (no orthogonal-flow layout or
    full bidi override); affects CJK and some RTL layouts.
-2. View timelines (`animation-timeline: view()`), which run on the
-   document clock instead of following the element through the viewport.
 
 (`border-image`, `border-collapse` shared-edge de-duplication, exact
 absolute units, single-text-run multi-column fragmentation, `attr()` in

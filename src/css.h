@@ -270,6 +270,8 @@ typedef enum ns_css_prop {
     NS_CSS_SCROLL_TIMELINE_NAME,
     NS_CSS_SCROLL_TIMELINE_AXIS,
     NS_CSS_VIEW_TIMELINE_NAME,
+    NS_CSS_VIEW_TIMELINE_AXIS,
+    NS_CSS_VIEW_TIMELINE_INSET,
     NS_CSS_TIMELINE_SCOPE,
     NS_CSS_ANCHOR_NAME,
     NS_CSS_ANCHOR_SCOPE,
@@ -478,6 +480,28 @@ typedef struct ns_css_timeline {
     ns_css_scroll_axis   axis;
 } ns_css_timeline;
 
+typedef struct ns_css_timeline_offset {
+    gboolean is_auto;
+    double   px;
+    double   pct;
+} ns_css_timeline_offset;
+
+typedef enum ns_css_range_name {
+    NS_CSS_RANGE_NONE,
+    NS_CSS_RANGE_COVER,
+    NS_CSS_RANGE_CONTAIN,
+    NS_CSS_RANGE_ENTRY,
+    NS_CSS_RANGE_EXIT,
+    NS_CSS_RANGE_ENTRY_CROSSING,
+    NS_CSS_RANGE_EXIT_CROSSING,
+    NS_CSS_RANGE_SCROLL,
+} ns_css_range_name;
+
+typedef struct ns_css_anim_range {
+    ns_css_range_name      name;
+    ns_css_timeline_offset at;
+} ns_css_anim_range;
+
 typedef struct ns_css_anim_entry {
     ns_css_anim_target target;
     char         *name;
@@ -512,8 +536,19 @@ char *ns_css_anim_shorthand_serialize(const ns_css_anim_list *list,
 int   ns_css_timeline_name_index(const struct ns_style *s, ns_css_prop prop,
                                  const char *name);
 char *ns_css_timeline_name_at(const struct ns_style *s, int index);
-ns_css_scroll_axis ns_css_timeline_axis_at(const struct ns_style *s, int index);
+char *ns_css_timeline_declared_name_at(const struct ns_style *s,
+                                       ns_css_prop prop, int index);
+ns_css_scroll_axis ns_css_timeline_axis_at(const struct ns_style *s,
+                                           ns_css_prop prop, int index);
+void  ns_css_view_timeline_insets_at(const struct ns_style *s, ns_css_prop prop,
+                                     int index, ns_css_timeline_offset out[2]);
+void  ns_css_animation_range_at(const struct ns_style *s, int index,
+                                ns_css_anim_range out[2]);
+gboolean ns_css_scroll_padding_offset(const struct ns_style *s, ns_css_prop prop,
+                                      ns_css_timeline_offset *out);
 char *ns_css_scroll_timeline_compose(const char *names, const char *axes);
+char *ns_css_view_timeline_compose(const char *names, const char *axes,
+                                   const char *insets);
 char *ns_css_list_style_serialize(const char *type, const char *position,
                                   const char *image);
 char *ns_css_grid_shorthand_compose(char *const values[6], gboolean full);
@@ -1073,6 +1108,7 @@ void ns_css_clear_registered_properties(void);
 
 typedef struct ns_css_keyframe_stop {
     double pct;
+    ns_css_range_name range;
     char *raw_props;
 } ns_css_keyframe_stop;
 

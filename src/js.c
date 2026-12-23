@@ -20255,6 +20255,19 @@ ns_computed_scroll_timeline(JSContext *ctx, const ns_node *n)
 }
 
 static char *
+ns_computed_view_timeline(JSContext *ctx, const ns_node *n)
+{
+    char *names = ns_computed_lookup(ctx, n, "view-timeline-name");
+    char *axes = ns_computed_lookup(ctx, n, "view-timeline-axis");
+    char *insets = ns_computed_lookup(ctx, n, "view-timeline-inset");
+    char *out = ns_css_view_timeline_compose(names, axes, insets);
+    g_free(names);
+    g_free(axes);
+    g_free(insets);
+    return out;
+}
+
+static char *
 ns_computed_simple_shorthand(JSContext *ctx, const ns_node *n,
                              const char *name, gboolean *matched)
 {
@@ -20287,6 +20300,8 @@ ns_computed_simple_shorthand(JSContext *ctx, const ns_node *n,
                                              boxes[i].parts[3]);
     if (strcmp(name, "scroll-timeline") == 0)
         return ns_computed_scroll_timeline(ctx, n);
+    if (strcmp(name, "view-timeline") == 0)
+        return ns_computed_view_timeline(ctx, n);
     *matched = FALSE;
     return NULL;
 }
@@ -22051,6 +22066,7 @@ ns_css_supported_property(JSContext *ctx, JSValueConst this_val,
         "grid-template", "inset", "list-style", "margin", "outline",
         "overflow", "padding", "place-content", "place-items", "place-self",
         "position-try", "scroll-timeline", "text-decoration", "transition",
+        "view-timeline",
     };
     gboolean ok = (name[0] == '-' && name[1] == '-') || ns_css_prop_id(name) >= 0;
     for (gsize i = 0; !ok && i < G_N_ELEMENTS(shorthands); i++)
