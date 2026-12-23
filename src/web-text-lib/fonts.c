@@ -1880,17 +1880,6 @@ ns_pango_font_default_has_char (NsPangoFont *font,
   return result != NS_PANGO_COVERAGE_NONE;
 }
 
-static NsPangoFontFace *
-ns_pango_font_default_get_face (NsPangoFont *font)
-{
-  NsPangoFontMap *map = ns_pango_font_get_font_map (font);
-
-  if (map)
-    return NS_PANGO_FONT_MAP_GET_CLASS (map)->get_face (map,font);
-  else
-    return NULL;
-}
-
 static void
 ns_pango_font_default_get_matrix (NsPangoFont   *font,
                                NsPangoMatrix *matrix)
@@ -1925,7 +1914,6 @@ ns_pango_font_class_init (NsPangoFontClass *class G_GNUC_UNUSED)
   pclass->is_hinted = ns_pango_font_default_is_hinted;
   pclass->get_scale_factors = ns_pango_font_default_get_scale_factors;
   pclass->has_char = ns_pango_font_default_has_char;
-  pclass->get_face = ns_pango_font_default_get_face;
   pclass->get_matrix = ns_pango_font_default_get_matrix;
   pclass->get_absolute_size = ns_pango_font_default_get_absolute_size;
 }

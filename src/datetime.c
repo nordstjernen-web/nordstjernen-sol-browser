@@ -5,6 +5,7 @@
 
 #include "datetime.h"
 
+#include <math.h>
 #include <string.h>
 
 #include "ns_quickjs.h"
@@ -141,6 +142,22 @@ dt_field_letter(char c)
 }
 
 static void
+dt_append_field(GString *out, const char *text)
+{
+    g_string_append_printf(out, "%c%s%c", NS_DT_FIELD_OPEN, text,
+                           NS_DT_FIELD_CLOSE);
+}
+
+static void
+dt_append_number(GString *out, int value, int digits)
+{
+    char text[16];
+    if (value >= 0) g_snprintf(text, sizeof text, "%0*d", digits, value);
+    else            g_snprintf(text, sizeof text, "%.*s", digits, "----");
+    dt_append_field(out, text);
+}
+
+static void
 dt_append_fields(GString *out, const char *locale, char *const fields[3])
 {
     const char *p = JS_IntlShortDatePattern(locale);
@@ -157,7 +174,7 @@ dt_append_fields(GString *out, const char *locale, char *const fields[3])
         while (p[run] == c) run++;
         char f = dt_field_letter(c);
         if (f)
-            g_string_append(out, fields[f == 'y' ? 0 : f == 'M' ? 1 : 2]);
+            dt_append_field(out, fields[f == 'y' ? 0 : f == 'M' ? 1 : 2]);
         else if (!g_ascii_isalpha(c))
             g_string_append_len(out, p, run);
         p += run;
@@ -271,25 +288,63 @@ ns_dt_date_entry_iso(const char *digits, const char *locale, char *iso,
     return e && !*e;
 }
 
-static void
-dt_append_time(GString *out, const char *locale, int ms)
+gboolean
+ns_dt_input_type(const char *type)
 {
-    gboolean hour12 = JS_IntlPrefersHour12(locale);
-    if (ms < 0) {
-        g_string_append(out, hour12 ? "--:-- --" : "--:--");
-        return;
+    static const char *const types[] = {
+        "date", "time", "datetime-local", "month", "week",
+    };
+    for (gsize i = 0; type && i < G_N_ELEMENTS(types); i++)
+        if (g_ascii_strcasecmp(type, types[i]) == 0) return TRUE;
+    return FALSE;
+}
+
+ns_dt_precision
+ns_dt_input_precision(const char *type, const char *value, const char *step)
+{
+    double seconds = step ? g_ascii_strtod(step, NULL) : 0;
+    ns_dt_precision precision = NS_DT_MINUTES;
+    if (seconds > 0 && fmod(seconds, 60) != 0) precision = NS_DT_SECONDS;
+    if (seconds > 0 && fmod(seconds, 1) != 0) precision = NS_DT_MILLISECONDS;
+    const char *clock = value;
+    int ms = 0, y, m, d;
+    if (value && g_ascii_strcasecmp(type, "datetime-local") == 0) {
+        clock = ns_dt_rd_date(value, &y, &m, &d);
+        if (clock && *clock) clock++;
     }
-    int h = ms / 3600000, mi = ms / 60000 % 60, se = ms / 1000 % 60;
+    if (!clock || !ns_dt_rd_time(clock, &ms)) return precision;
+    if (ms % 1000) return NS_DT_MILLISECONDS;
+    return ms % 60000 ? MAX(precision, NS_DT_SECONDS) : precision;
+}
+
+static void
+dt_append_time(GString *out, const char *locale, int ms,
+               ns_dt_precision precision)
+{
+    gboolean hour12 = JS_IntlPrefersHour12(locale), known = ms >= 0;
+    int h = ms / 3600000;
     int shown_h = hour12 ? (h % 12 ? h % 12 : 12) : h;
-    g_string_append_printf(out, "%02d:%02d", shown_h, mi);
-    if (se || ms % 1000) g_string_append_printf(out, ":%02d", se);
-    if (ms % 1000) g_string_append_printf(out, ".%03d", ms % 1000);
-    if (hour12)
-        g_string_append_printf(out, " %s", JS_IntlDayPeriodName(locale, h >= 12));
+    dt_append_number(out, known ? shown_h : -1, 2);
+    g_string_append_c(out, ':');
+    dt_append_number(out, known ? ms / 60000 % 60 : -1, 2);
+    if (precision >= NS_DT_SECONDS) {
+        g_string_append_c(out, ':');
+        dt_append_number(out, known ? ms / 1000 % 60 : -1, 2);
+    }
+    if (precision >= NS_DT_MILLISECONDS) {
+        g_string_append_c(out, '.');
+        dt_append_number(out, known ? ms % 1000 : -1, 3);
+    }
+    if (hour12) {
+        g_string_append_c(out, ' ');
+        dt_append_field(out, known ? JS_IntlDayPeriodName(locale, h >= 12)
+                                   : "--");
+    }
 }
 
 char *
-ns_dt_input_display(const char *type, const char *value, const char *locale)
+ns_dt_input_display(const char *type, const char *value,
+                    ns_dt_precision precision, const char *locale)
 {
     GString *out = g_string_new(NULL);
     const char *v = value ? value : "";
@@ -301,32 +356,34 @@ ns_dt_input_display(const char *type, const char *value, const char *locale)
     } else if (g_ascii_strcasecmp(type, "time") == 0) {
         const char *e = ns_dt_rd_time(v, &ms);
         if (!e || *e) ms = -1;
-        dt_append_time(out, locale, ms);
+        dt_append_time(out, locale, ms, precision);
     } else if (g_ascii_strcasecmp(type, "datetime-local") == 0) {
         const char *e = ns_dt_rd_date(v, &y, &m, &d);
         if (e && (*e == 'T' || *e == ' ')) e = ns_dt_rd_time(e + 1, &ms);
         if (!e || *e || ms < 0) { y = m = d = 0; ms = -1; }
         dt_append_date(out, locale, y, m, d);
         g_string_append(out, ", ");
-        dt_append_time(out, locale, ms);
+        dt_append_time(out, locale, ms, precision);
     } else if (g_ascii_strcasecmp(type, "month") == 0) {
         const char *e = ns_dt_rd_digits(v, 4, 9, &y);
         if (e && *e == '-') e = ns_dt_rd_digits(e + 1, 2, 2, &m);
         else e = NULL;
-        if (e && !*e && y > 0 && m >= 1 && m <= 12)
-            g_string_append_printf(out, "%s %04d",
-                                   JS_IntlMonthName(locale, m - 1), y);
-        else
-            g_string_append(out, "--------- ----");
+        gboolean known = e && !*e && y > 0 && m >= 1 && m <= 12;
+        dt_append_field(out, known ? JS_IntlMonthName(locale, m - 1)
+                                   : "---------");
+        g_string_append_c(out, ' ');
+        dt_append_number(out, known ? y : -1, 4);
     } else {
         const char *e = ns_dt_rd_digits(v, 4, 9, &y);
         if (e && (*e == '-') && (e[1] == 'W' || e[1] == 'w'))
             e = ns_dt_rd_digits(e + 2, 2, 2, &week);
         else e = NULL;
-        if (e && !*e && y > 0 && week >= 1 && week <= ns_dt_iso_weeks_in_year(y))
-            g_string_append_printf(out, "Week %02d, %04d", week, y);
-        else
-            g_string_append(out, "Week --, ----");
+        gboolean known = e && !*e && y > 0 && week >= 1 &&
+                         week <= ns_dt_iso_weeks_in_year(y);
+        g_string_append(out, "Week ");
+        dt_append_number(out, known ? week : -1, 2);
+        g_string_append(out, ", ");
+        dt_append_number(out, known ? y : -1, 4);
     }
     return g_string_free(out, FALSE);
 }

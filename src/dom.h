@@ -228,6 +228,7 @@ ns_node    *ns_template_content_get(ns_node *tpl);
 const char *ns_element_get_attr(const ns_node *el, const char *name);
 const char *ns_element_id_attr(const ns_node *el);
 gboolean    ns_element_has_shadow_marker(const ns_node *el);
+gboolean    ns_dom_shadow_marker_seen(void);
 const char *ns_element_get_attr_len(const ns_node *el, const char *name,
                                     gsize *out_len);
 const ns_attr *ns_element_find_attr(const ns_node *el, const char *name);
@@ -276,6 +277,8 @@ ns_node       *ns_option_select(const ns_node *option);
 gboolean       ns_select_picks_first_option(const ns_node *select);
 gboolean       ns_option_selectable(const ns_node *option);
 gboolean       ns_option_in_dropdown(const ns_node *option);
+gboolean       ns_select_is_listbox(const ns_node *select);
+int            ns_select_listbox_rows(const ns_node *select);
 char       *ns_option_value_dup(const ns_node *option);
 char       *ns_option_text_dup(const ns_node *option);
 char       *ns_option_label_dup(const ns_node *option);
