@@ -126,6 +126,7 @@ nordstjernen_engine_sources = files(
   'safebrowsing_google.c',
   'selection.c',
   'spellcheck.c',
+  'text_case.c',
   'texture.c',
   'video.c',
   'video_decode.c',

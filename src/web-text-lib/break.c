@@ -1155,7 +1155,7 @@ default_break (const char    *text,
 	  break;
 
 	case G_UNICODE_BREAK_CONDITIONAL_JAPANESE_STARTER:
-	  break_type = G_UNICODE_BREAK_NON_STARTER;
+	  break_type = G_UNICODE_BREAK_IDEOGRAPHIC;
 	  break;
 
 	default:
@@ -2113,6 +2113,24 @@ keep_all_letter (gunichar c)
     }
 }
 
+typedef struct
+{
+  const char *text;
+  int byte, chars;
+} CharPosition;
+
+static int
+char_position_at (CharPosition *position,
+                  int           byte)
+{
+  if (byte < position->byte)
+    position->byte = position->chars = 0;
+  position->chars += g_utf8_pointer_to_offset (position->text + position->byte,
+                                               position->text + byte);
+  position->byte = byte;
+  return position->chars;
+}
+
 static gboolean
 handle_break_modes (const char      *text,
                     int              length,
@@ -2121,6 +2139,7 @@ handle_break_modes (const char      *text,
                     NsPangoLogAttr  *log_attrs,
                     int              log_attrs_len)
 {
+  CharPosition position = { text, 0, 0 };
   NsPangoAttrIterator iter;
   gboolean tailored = FALSE;
   int prev_value = TRUE;
@@ -2143,11 +2162,11 @@ handle_break_modes (const char      *text,
       if (start < offset)
         start_pos = 0;
       else
-        start_pos = g_utf8_pointer_to_offset (text, text + start - offset);
+        start_pos = char_position_at (&position, start - offset);
       if (end >= offset + length)
         end_pos = log_attrs_len;
       else
-        end_pos = g_utf8_pointer_to_offset (text, text + end - offset);
+        end_pos = char_position_at (&position, end - offset);
 
       if (value == NS_PANGO_BREAKS_ANYWHERE || value == NS_PANGO_BREAKS_WORDS)
         {
@@ -2194,6 +2213,170 @@ handle_break_modes (const char      *text,
   return tailored;
 }
 
+static GUnicodeBreakType
+line_break_class (gunichar c)
+{
+  GUnicodeBreakType type = g_unichar_break_type (c);
+
+  FIX_BREAK_TYPE (type, c);
+  return type;
+}
+
+static gboolean
+allows_break_before_ideograph (GUnicodeBreakType prev)
+{
+  switch ((int) prev)
+    {
+    case G_UNICODE_BREAK_OPEN_PUNCTUATION:
+    case G_UNICODE_BREAK_QUOTATION:
+    case G_UNICODE_BREAK_NON_BREAKING_GLUE:
+    case G_UNICODE_BREAK_WORD_JOINER:
+    case G_UNICODE_BREAK_PREFIX:
+    case G_UNICODE_BREAK_BEFORE:
+    case G_UNICODE_BREAK_ZERO_WIDTH_JOINER:
+      return FALSE;
+    default:
+      return TRUE;
+    }
+}
+
+static gboolean
+is_wave_dash (gunichar c)
+{
+  return c == 0x301C || c == 0x30A0;
+}
+
+static gboolean
+is_iteration_mark (gunichar c)
+{
+  return c == 0x3005 || c == 0x303B || c == 0x309D || c == 0x309E ||
+         c == 0x30FD || c == 0x30FE;
+}
+
+static gboolean
+is_loose_cjk_mark (gunichar c)
+{
+  switch (c)
+    {
+    case 0x2010: case 0x2013: case 0x203C: case 0x2047: case 0x2048:
+    case 0x2049: case 0x30FB: case 0xFF01: case 0xFF1A: case 0xFF1B:
+    case 0xFF1F: case 0xFF65:
+      return TRUE;
+    default:
+      return FALSE;
+    }
+}
+
+static gboolean
+is_loose_cjk_suffix (gunichar c)
+{
+  return c == 0x2030 || c == 0x2032 || c == 0x2033 || c == 0x2103 ||
+         c == 0x2109 || c == 0xFF05 || c == 0xFFE0;
+}
+
+static gboolean
+is_loose_cjk_prefix (gunichar c)
+{
+  return c == 0x2116 || c == 0xFF04 || c == 0xFFE1 || c == 0xFFE5;
+}
+
+static gboolean
+line_break_rules_allow (int      rules,
+                        gunichar prev,
+                        gunichar cur)
+{
+  gboolean loose = (rules & NS_PANGO_LINE_BREAK_LOOSE) != 0;
+  gboolean cjk = (rules & NS_PANGO_LINE_BREAK_CJK) != 0;
+  GUnicodeBreakType prev_class = line_break_class (prev);
+
+  if ((cjk && is_wave_dash (cur)) ||
+      (loose && is_iteration_mark (cur)) ||
+      (loose && cjk && is_loose_cjk_mark (cur)))
+    return allows_break_before_ideograph (prev_class);
+
+  if (!loose || !cjk)
+    return FALSE;
+
+  if (is_loose_cjk_suffix (cur))
+    return allows_break_before_ideograph (prev_class) &&
+           prev_class != G_UNICODE_BREAK_ALPHABETIC;
+
+  if (is_loose_cjk_prefix (prev))
+    switch ((int) line_break_class (cur))
+      {
+      case G_UNICODE_BREAK_IDEOGRAPHIC:
+      case G_UNICODE_BREAK_ALPHABETIC:
+      case G_UNICODE_BREAK_NUMERIC:
+      case G_UNICODE_BREAK_CONDITIONAL_JAPANESE_STARTER:
+      case G_UNICODE_BREAK_OPEN_PUNCTUATION:
+        return TRUE;
+      default:
+        return FALSE;
+      }
+
+  return FALSE;
+}
+
+static gboolean
+handle_line_break_rules (const char      *text,
+                         int              length,
+                         NsPangoAttrList *attrs,
+                         int              offset,
+                         NsPangoLogAttr  *log_attrs,
+                         int              log_attrs_len)
+{
+  NsPangoAttrIterator iter;
+  gboolean tailored = FALSE;
+  const char *p = text;
+  int pos = 0;
+
+  if (!_ns_pango_attr_list_has_attributes (attrs))
+    return FALSE;
+
+  _ns_pango_attr_list_get_iterator (attrs, &iter);
+
+  do
+    {
+      const NsPangoAttribute *attr = ns_pango_attr_iterator_get (&iter, NS_PANGO_ATTR_LINE_BREAK);
+      int rules = attr ? ((const NsPangoAttrInt *) attr)->value : 0;
+      int start, end;
+
+      ns_pango_attr_iterator_range (&iter, &start, &end);
+      if (rules == 0 || end <= offset || start >= offset + length)
+        continue;
+
+      for (; p < text + length && p < text + ((gint64) end - offset) && pos < log_attrs_len;
+           p = g_utf8_next_char (p), pos++)
+        {
+          gunichar prev, cur;
+
+          if (p < text + (start - offset) || pos == 0 || log_attrs[pos].is_mandatory_break)
+            continue;
+          cur = g_utf8_get_char (p);
+          prev = g_utf8_get_char (g_utf8_prev_char (p));
+
+          if (rules & NS_PANGO_LINE_BREAK_STRICT)
+            {
+              GUnicodeBreakType prev_class = line_break_class (prev);
+
+              if (line_break_class (cur) == G_UNICODE_BREAK_CONDITIONAL_JAPANESE_STARTER &&
+                  prev_class != G_UNICODE_BREAK_SPACE &&
+                  prev_class != G_UNICODE_BREAK_ZERO_WIDTH_SPACE &&
+                  prev_class != G_UNICODE_BREAK_CONTINGENT)
+                log_attrs[pos].is_line_break = FALSE;
+            }
+          else if (!log_attrs[pos].is_line_break && line_break_rules_allow (rules, prev, cur))
+            log_attrs[pos].is_line_break = TRUE;
+        }
+      tailored = TRUE;
+    }
+  while (ns_pango_attr_iterator_next (&iter));
+
+  _ns_pango_attr_iterator_destroy (&iter);
+
+  return tailored;
+}
+
 static gboolean
 handle_allow_breaks (const char    *text,
                      int            length,
@@ -2202,6 +2385,7 @@ handle_allow_breaks (const char    *text,
                      NsPangoLogAttr  *log_attrs,
                      int            log_attrs_len)
 {
+  CharPosition position = { text, 0, 0 };
   NsPangoAttrIterator iter;
   gboolean tailored = FALSE;
 
@@ -2227,11 +2411,11 @@ handle_allow_breaks (const char    *text,
           if (start < offset)
             start_pos = 0;
           else
-            start_pos = g_utf8_pointer_to_offset (text, text + start - offset);
+            start_pos = char_position_at (&position, start - offset);
           if (end >= offset + length)
             end_pos = log_attrs_len;
           else
-            end_pos = g_utf8_pointer_to_offset (text, text + end - offset);
+            end_pos = char_position_at (&position, end - offset);
 
           for (pos = start_pos + 1; pos < end_pos; pos++)
             {
@@ -2259,6 +2443,7 @@ handle_words (const char    *text,
               NsPangoLogAttr  *log_attrs,
               int            log_attrs_len)
 {
+  CharPosition position = { text, 0, 0 };
   NsPangoAttrIterator iter;
   gboolean tailored = FALSE;
 
@@ -2281,11 +2466,11 @@ handle_words (const char    *text,
       if (start < offset)
         start_pos = 0;
       else
-        start_pos = g_utf8_pointer_to_offset (text, text + start - offset);
+        start_pos = char_position_at (&position, start - offset);
       if (end >= offset + length)
         end_pos = log_attrs_len;
       else
-        end_pos = g_utf8_pointer_to_offset (text, text + end - offset);
+        end_pos = char_position_at (&position, end - offset);
 
       for (pos = start_pos + 1; pos < end_pos; pos++)
         {
@@ -2366,6 +2551,7 @@ handle_sentences (const char    *text,
                   NsPangoLogAttr  *log_attrs,
                   int            log_attrs_len)
 {
+  CharPosition position = { text, 0, 0 };
   NsPangoAttrIterator iter;
   gboolean tailored = FALSE;
 
@@ -2388,11 +2574,11 @@ handle_sentences (const char    *text,
       if (start < offset)
         start_pos = 0;
       else
-        start_pos = g_utf8_pointer_to_offset (text, text + start - offset);
+        start_pos = char_position_at (&position, start - offset);
       if (end >= offset + length)
         end_pos = log_attrs_len;
       else
-        end_pos = g_utf8_pointer_to_offset (text, text + end - offset);
+        end_pos = char_position_at (&position, end - offset);
 
       for (pos = start_pos + 1; pos < end_pos; pos++)
         {
@@ -2456,6 +2642,7 @@ handle_hyphens (const char    *text,
                 NsPangoLogAttr  *log_attrs,
                 int            log_attrs_len)
 {
+  CharPosition position = { text, 0, 0 };
   NsPangoAttrIterator iter;
   gboolean tailored = FALSE;
 
@@ -2464,11 +2651,13 @@ handle_hyphens (const char    *text,
   do {
     const NsPangoAttribute *attr = ns_pango_attr_iterator_get (&iter, NS_PANGO_ATTR_INSERT_HYPHENS);
 
-    if (attr && ((NsPangoAttrInt*)attr)->value == 0)
+    if (attr && ((NsPangoAttrInt*)attr)->value != TRUE)
       {
+        gboolean none = ((NsPangoAttrInt*)attr)->value == NS_PANGO_HYPHENS_NONE;
         int start, end;
         int start_pos, end_pos;
         int pos;
+        const char *p;
 
         ns_pango_attr_iterator_range (&iter, &start, &end);
         if (start >= offset + length || end <= offset)
@@ -2476,15 +2665,22 @@ handle_hyphens (const char    *text,
         if (start < offset)
           start_pos = 0;
         else
-          start_pos = g_utf8_pointer_to_offset (text, text + start - offset);
+          start_pos = char_position_at (&position, start - offset);
         if (end >= offset + length)
           end_pos = log_attrs_len;
         else
-          end_pos = g_utf8_pointer_to_offset (text, text + end - offset);
+          end_pos = char_position_at (&position, end - offset);
 
+        p = g_utf8_offset_to_pointer (text, start_pos);
         for (pos = start_pos + 1; pos < end_pos; pos++)
           {
-            if (!log_attrs[pos].break_removes_preceding)
+            gboolean after_soft_hyphen = p < text + length && g_utf8_get_char (p) == 0x00ad;
+
+            if (p < text + length)
+              p = g_utf8_next_char (p);
+            if (after_soft_hyphen && none && !log_attrs[pos].is_mandatory_break)
+              log_attrs[pos].is_line_break = FALSE;
+            if (!log_attrs[pos].break_removes_preceding && (none || !after_soft_hyphen))
               {
                 log_attrs[pos].break_inserts_hyphen = FALSE;
 
@@ -2511,6 +2707,7 @@ break_attrs (const char   *text,
   NsPangoAttrList words;
   NsPangoAttrList sentences;
   NsPangoAttrList hyphens;
+  NsPangoAttrList line_breaks;
   GSList *l;
   gboolean tailored = FALSE;
 
@@ -2518,6 +2715,7 @@ break_attrs (const char   *text,
   _ns_pango_attr_list_init (&words);
   _ns_pango_attr_list_init (&sentences);
   _ns_pango_attr_list_init (&hyphens);
+  _ns_pango_attr_list_init (&line_breaks);
 
   for (l = attributes; l; l = l->next)
     {
@@ -2531,6 +2729,8 @@ break_attrs (const char   *text,
         ns_pango_attr_list_insert (&sentences, ns_pango_attribute_copy (attr));
       else if (attr->klass->type == NS_PANGO_ATTR_INSERT_HYPHENS)
         ns_pango_attr_list_insert (&hyphens, ns_pango_attribute_copy (attr));
+      else if (attr->klass->type == NS_PANGO_ATTR_LINE_BREAK)
+        ns_pango_attr_list_insert (&line_breaks, ns_pango_attribute_copy (attr));
     }
 
   tailored |= handle_words (text, length, &words, offset,
@@ -2542,6 +2742,9 @@ break_attrs (const char   *text,
   tailored |= handle_hyphens (text, length, &hyphens, offset,
                               log_attrs, log_attrs_len);
 
+  tailored |= handle_line_break_rules (text, length, &line_breaks, offset,
+                                       log_attrs, log_attrs_len);
+
   tailored |= handle_break_modes (text, length, &allow_breaks, offset,
                                   log_attrs, log_attrs_len);
 
@@ -2552,6 +2755,7 @@ break_attrs (const char   *text,
   _ns_pango_attr_list_destroy (&words);
   _ns_pango_attr_list_destroy (&sentences);
   _ns_pango_attr_list_destroy (&hyphens);
+  _ns_pango_attr_list_destroy (&line_breaks);
 
   return tailored;
 }
