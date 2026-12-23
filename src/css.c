@@ -34124,7 +34124,7 @@ static const char *kUa =
     "iframe, frame, frameset, embed { display: none; }\n"
     "iframe[data-nd-frame-loaded], iframe[data-nd-frame-lazy], "
     "object[data-nd-frame-loaded], "
-    "embed[data-nd-frame-loaded] { display: block; overflow: hidden; }\n"
+    "embed[data-nd-frame-loaded] { display: inline; overflow: hidden; }\n"
     "iframe[data-nd-frame-loaded], iframe[data-nd-frame-lazy], "
     "embed[data-nd-frame-loaded] "
     "{ width: 300px; height: 150px; }\n"
@@ -39910,18 +39910,28 @@ control_inline_to_inline_block(const ns_node *el, ns_style *s)
     s->values[NS_CSS_DISPLAY] = keyword_value(g_strdup("inline-block"));
 }
 
+static gboolean
+element_shows_frame(const ns_node *el)
+{
+    return ns_node_is_tag(el, NS_TAG_IFRAME) || ns_node_is_tag(el, NS_TAG_FRAME) ||
+           ((ns_node_is_tag(el, NS_TAG_OBJECT) ||
+             ns_node_is_tag(el, NS_TAG_EMBED)) &&
+            ns_element_get_attr(el, "data-nd-frame-loaded") != NULL);
+}
+
 static void
 frame_inner_display_to_flow_root(const ns_node *el, ns_style *s)
 {
     if (s->display.box != NS_DISPLAY_BOX_NORMAL ||
         s->display.internal != NS_DISPLAY_INTERNAL_NONE ||
-        (!ns_node_is_tag(el, NS_TAG_IFRAME) &&
-         !ns_node_is_tag(el, NS_TAG_FRAME)))
+        !element_shows_frame(el))
         return;
     if (s->display.inner == NS_DISPLAY_INNER_FLEX ||
         s->display.inner == NS_DISPLAY_INNER_GRID ||
         s->display.inner == NS_DISPLAY_INNER_TABLE ||
-        s->display.inner == NS_DISPLAY_INNER_RUBY)
+        s->display.inner == NS_DISPLAY_INNER_RUBY ||
+        (s->display.inner == NS_DISPLAY_INNER_FLOW &&
+         s->display.outer == NS_DISPLAY_OUTER_INLINE))
         s->display.inner = NS_DISPLAY_INNER_FLOW_ROOT;
 }
 
@@ -39931,9 +39941,7 @@ shared_style_fits_element(const ns_node *el, const ns_style *s)
     if (s->display.box == NS_DISPLAY_BOX_CONTENTS &&
         element_cannot_be_unboxed(el))
         return FALSE;
-    return !ns_node_is_tag(el, NS_TAG_BUTTON) &&
-           !ns_node_is_tag(el, NS_TAG_IFRAME) &&
-           !ns_node_is_tag(el, NS_TAG_FRAME);
+    return !ns_node_is_tag(el, NS_TAG_BUTTON) && !element_shows_frame(el);
 }
 
 static void
