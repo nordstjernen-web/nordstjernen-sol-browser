@@ -207,8 +207,30 @@ void           ns_pango_layout_set_strut_line_height (NsPangoLayout             
 NS_PANGO_AVAILABLE_IN_ALL
 int            ns_pango_layout_get_strut_line_height (NsPangoLayout               *layout);
 NS_PANGO_AVAILABLE_IN_ALL
+void           ns_pango_layout_set_continues     (NsPangoLayout                *layout,
+                                               gboolean                     continues);
+NS_PANGO_AVAILABLE_IN_ALL
+gboolean       ns_pango_layout_get_continues     (NsPangoLayout                *layout);
+NS_PANGO_AVAILABLE_IN_ALL
 int            ns_pango_font_get_legacy_ascent      (NsPangoFont                 *font,
                                                    int                         content_height);
+NS_PANGO_AVAILABLE_IN_ALL
+void           ns_pango_font_get_em_box             (NsPangoFont                 *font,
+                                                   int                         em_size,
+                                                   int                        *ascent,
+                                                   int                        *descent);
+NS_PANGO_AVAILABLE_IN_ALL
+void           ns_pango_layout_set_emphasis_space   (NsPangoLayout               *layout,
+                                                   int                         above,
+                                                   int                         below);
+NS_PANGO_AVAILABLE_IN_ALL
+void           ns_pango_layout_get_emphasis_space   (NsPangoLayout               *layout,
+                                                   int                        *above,
+                                                   int                        *below);
+NS_PANGO_AVAILABLE_IN_ALL
+void           ns_pango_layout_line_get_emphasis    (NsPangoLayoutLine           *line,
+                                                   int                        *above,
+                                                   int                        *below);
 NS_PANGO_AVAILABLE_IN_ALL
 int            ns_pango_font_get_letter_height      (NsPangoFont                 *font,
                                                    gboolean                    capital);
@@ -255,6 +277,8 @@ void               ns_pango_layout_set_ellipsize (NsPangoLayout        *layout,
 					       NsPangoEllipsizeMode  ellipsize);
 NS_PANGO_AVAILABLE_IN_1_6
 NsPangoEllipsizeMode ns_pango_layout_get_ellipsize (NsPangoLayout        *layout);
+NS_PANGO_AVAILABLE_IN_1_16
+gboolean           ns_pango_layout_is_ellipsized (NsPangoLayout        *layout);
 
 NS_PANGO_AVAILABLE_IN_ALL
 void     ns_pango_layout_context_changed (NsPangoLayout    *layout);
