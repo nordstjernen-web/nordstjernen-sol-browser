@@ -5910,21 +5910,28 @@ ns_paint_style_font_metrics(const ns_style *s, ns_css_font_metrics *m)
 }
 
 static gboolean
-inline_box_vertical_reach(const ns_style *s, double *above, double *below)
+inline_text_vertical_reach(const ns_style *s, double *above, double *below)
 {
     if (!s) return FALSE;
-    double ascent = 0, descent = 0;
+    *above = *below = 0;
     if (length_or(s->values[NS_CSS_FONT_SIZE], 16) > 0) {
         ns_css_font_metrics m = { 0 };
         if (!ns_paint_style_font_metrics(s, &m)) return FALSE;
-        ascent = m.ascent_px;
-        descent = m.descent_px;
+        *above = m.ascent_px;
+        *below = m.descent_px;
     }
-    *above = ascent + length_or(s->values[NS_CSS_PADDING_TOP], 0) +
-             inline_border_px(s, NS_CSS_BORDER_TOP_WIDTH, NS_CSS_BORDER_TOP_STYLE);
-    *below = descent + length_or(s->values[NS_CSS_PADDING_BOTTOM], 0) +
-             inline_border_px(s, NS_CSS_BORDER_BOTTOM_WIDTH,
-                              NS_CSS_BORDER_BOTTOM_STYLE);
+    return TRUE;
+}
+
+static gboolean
+inline_box_vertical_reach(const ns_style *s, double *above, double *below)
+{
+    if (!inline_text_vertical_reach(s, above, below)) return FALSE;
+    *above += length_or(s->values[NS_CSS_PADDING_TOP], 0) +
+              inline_border_px(s, NS_CSS_BORDER_TOP_WIDTH, NS_CSS_BORDER_TOP_STYLE);
+    *below += length_or(s->values[NS_CSS_PADDING_BOTTOM], 0) +
+              inline_border_px(s, NS_CSS_BORDER_BOTTOM_WIDTH,
+                               NS_CSS_BORDER_BOTTOM_STYLE);
     return TRUE;
 }
 
@@ -5958,13 +5965,14 @@ typedef struct inline_range {
     const ns_style *box_style;
     double rise;
     double dx, dy;
+    const ns_style *text_style;
 } inline_range;
 
 static inline_range
 inline_range_for(const ns_box *b, gsize start, gsize len,
                  const ns_inline_attr *element)
 {
-    inline_range range = { start, len, NULL, 0, 0, 0 };
+    inline_range range = { start, len, NULL, 0, 0, 0, NULL };
     if (!element) {
         ns_inline_offset_at(b, start, &range.dx, &range.dy);
         return range;
@@ -5982,8 +5990,9 @@ inline_range_fragments(const ns_box *b, NsPangoLayout *layout, double y_origin,
                        gpointer data)
 {
     double above = 0, below = 0;
-    gboolean own_box =
-        inline_box_vertical_reach(range->box_style, &above, &below);
+    gboolean own_box = range->text_style
+        ? inline_text_vertical_reach(range->text_style, &above, &below)
+        : inline_box_vertical_reach(range->box_style, &above, &below);
     gboolean rtl = range->box_style &&
         keyword_is(range->box_style->values[NS_CSS_DIRECTION], "rtl");
     double *baselines =
@@ -7603,6 +7612,38 @@ ns_paint_inline_range_rects(const ns_box *b, gsize start, gsize len,
     g_object_unref(g.layout);
     for (guint i = before; i + 3 < out->len; i += 4)
         g_array_index(out, double, i + 1) -= b->y;
+    return out->len > before;
+}
+
+gboolean
+ns_paint_inline_text_rects(const ns_box *b, gsize start, gsize len,
+                           const ns_style *text_style, double rise, GArray *out)
+{
+    if (!b || !b->text || !*b->text || b->vertical_wm || !out) return FALSE;
+    gsize text_len = strlen(b->text);
+    if (start > text_len || len > text_len - start) return FALSE;
+    gboolean caret = len == 0;
+    gboolean caret_after = caret && start == text_len;
+    if (caret_after)
+        start = (gsize)(g_utf8_find_prev_char(b->text, b->text + start) -
+                        b->text);
+    if (caret)
+        len = (gsize)(g_utf8_next_char(b->text + start) - b->text) - start;
+    inline_geometry g;
+    if (!inline_geometry_open(b, TRUE, &g)) return FALSE;
+    guint before = out->len;
+    inline_range range = inline_range_for(b, start, len, NULL);
+    range.text_style = text_style;
+    range.rise = rise;
+    range.dx += g.dx;
+    inline_range_fragments(b, g.layout, g.y_origin, &range, inline_rects_add, out);
+    g_object_unref(g.layout);
+    for (guint i = before; i + 3 < out->len; i += 4) {
+        double *rect = &g_array_index(out, double, i);
+        rect[1] -= b->y;
+        if (caret_after) rect[0] += rect[2];
+        if (caret) rect[2] = 0;
+    }
     return out->len > before;
 }
 
