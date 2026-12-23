@@ -5850,6 +5850,7 @@ inline_layout_begin(const ns_box *b, const ns_style *s,
     ns_paint_apply_i18n(layout, attrs, b);
     ns_paint_apply_font_features(attrs, s, 0, G_MAXUINT);
     ns_inline_apply_atomic_shapes(attrs, b);
+    ns_inline_apply_cloned_edges(attrs, b);
     *attrs_out = attrs;
     return layout;
 }
@@ -6274,6 +6275,7 @@ inline_line_x_extent(NsPangoLayoutLine *line, gsize lo, gsize hi,
 typedef struct inline_range {
     gsize start;
     gsize len;
+    const ns_inline_attr *element;
     const ns_style *box_style;
     double rise;
     double dx, dy;
@@ -6283,7 +6285,7 @@ static inline_range
 inline_range_for(const ns_box *b, gsize start, gsize len,
                  const ns_inline_attr *element)
 {
-    inline_range range = { start, len, NULL, 0, 0, 0 };
+    inline_range range = { start, len, element, NULL, 0, 0, 0 };
     if (!element) {
         ns_inline_offset_at(b, start, &range.dx, &range.dy);
         return range;
@@ -6296,6 +6298,22 @@ inline_range_for(const ns_box *b, gsize start, gsize len,
 }
 
 static void
+inline_fragment_add_cloned_edges(const ns_box *b, const inline_range *range,
+                                 const NsPangoLayoutLine *line, gsize lo,
+                                 gsize hi, inline_fragment *f)
+{
+    gboolean ltr = line->resolved_dir != NS_PANGO_DIRECTION_RTL;
+    gsize line_start = (gsize)line->start_index;
+    gsize line_end = line_start + (gsize)line->length;
+    double before = lo == line_start && lo > range->start
+        ? ns_inline_cloned_edge_px(b, range->element, lo, ltr) : 0;
+    double after = hi == line_end && hi < range->start + range->len
+        ? ns_inline_cloned_edge_px(b, range->element, hi, !ltr) : 0;
+    f->x0 -= ltr ? before : after;
+    f->x1 += ltr ? after : before;
+}
+
+static void
 inline_range_fragments(const ns_box *b, NsPangoLayout *layout, double y_origin,
                        const inline_range *range, inline_fragment_fn fn,
                        gpointer data)
@@ -6305,6 +6323,8 @@ inline_range_fragments(const ns_box *b, NsPangoLayout *layout, double y_origin,
         inline_box_vertical_reach(range->box_style, &above, &below);
     gboolean rtl = range->box_style &&
         keyword_is(range->box_style->values[NS_CSS_DIRECTION], "rtl");
+    gboolean adds_edges = b->clones_edges && range->element && !b->vertical_wm;
+    gboolean sliced = !adds_edges || !ns_style_clones_edges(range->box_style);
     double *baselines =
         own_box ? paint_inline_line_baselines(b, layout, y_origin) : NULL;
     gsize end = range->start + range->len;
@@ -6331,8 +6351,10 @@ inline_range_fragments(const ns_box *b, NsPangoLayout *layout, double y_origin,
             f.y1 = y_origin +
                 (double)(lrect.y + lrect.height) / NS_PANGO_SCALE;
         }
-        f.open_left = rtl ? hi < end : lo > range->start;
-        f.open_right = rtl ? lo > range->start : hi < end;
+        if (adds_edges)
+            inline_fragment_add_cloned_edges(b, range, line, lo, hi, &f);
+        f.open_left = sliced && (rtl ? hi < end : lo > range->start);
+        f.open_right = sliced && (rtl ? lo > range->start : hi < end);
         f.x0 += range->dx;
         f.x1 += range->dx;
         f.y0 += range->dy;

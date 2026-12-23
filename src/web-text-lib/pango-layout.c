@@ -151,6 +151,12 @@ struct _PangoLayoutClass
 
 };
 
+static gboolean
+run_is_break_space (const NsPangoLayoutRun *run)
+{
+  return run->item->length == 0;
+}
+
 #define LINE_IS_VALID(line) ((line) && (line)->layout != NULL)
 
 #ifdef G_DISABLE_CHECKS
@@ -198,6 +204,8 @@ static void ns_pango_layout_get_empty_extents_and_height_at_index (NsPangoLayout
                                                                 NsPangoRectangle *logical_rect,
                                                                 gboolean        apply_line_height,
                                                                 int            *height);
+
+static int ns_pango_layout_line_get_width (NsPangoLayoutLine *line);
 
 static void ns_pango_layout_finalize    (GObject          *object);
 
@@ -1355,7 +1363,8 @@ ns_pango_layout_line_index_to_x (NsPangoLayoutLine *line,
           return;
         }
 
-      width += ns_pango_glyph_string_get_width (run->glyphs);
+      if (run_list->next || !run_is_break_space (run))
+        width += ns_pango_glyph_string_get_width (run->glyphs);
 
       run_list = run_list->next;
     }
@@ -2560,8 +2569,37 @@ struct _ParaBreakState
 
   GList *baseline_shifts;
 
+  NsPangoAttrList *break_spaces;
+
   LastTabState last_tab;
 };
+
+#define MAX_BREAK_SPACE (1 << 29)
+
+static int
+break_space_at (const NsPangoAttrList *break_spaces,
+                int                    index,
+                gboolean               left)
+{
+  NsPangoAttrType type = left ? NS_PANGO_ATTR_BREAK_SPACE_LEFT
+                              : NS_PANGO_ATTR_BREAK_SPACE_RIGHT;
+  gint64 space = 0;
+
+  if (!break_spaces || !break_spaces->attributes)
+    return 0;
+
+  for (guint i = 0; i < break_spaces->attributes->len; i++)
+    {
+      const NsPangoAttribute *attr = g_ptr_array_index (break_spaces->attributes, i);
+
+      if (attr->klass->type == type &&
+          (gint64) attr->start_index < index && (gint64) attr->end_index > index)
+        space += MAX (((const NsPangoAttrInt *) attr)->value, 0);
+    }
+
+  return (int) MIN (space, MAX_BREAK_SPACE);
+}
+
 
 static gboolean
 should_ellipsize_current_line (NsPangoLayout    *layout,
@@ -3263,7 +3301,6 @@ find_break_extra_width (NsPangoLayout    *layout,
 
 #if 0
 # define DEBUG debug
-static int ns_pango_layout_line_get_width (NsPangoLayoutLine *line);
 static void
 debug (const char *where, NsPangoLayoutLine *line, ParaBreakState *state)
 {
@@ -3843,11 +3880,13 @@ process_line (NsPangoLayout    *layout,
   int break_start_offset = 0;       /* Start offset before adding run with break */
   GSList *break_link = NULL;        /* Link holding run before break */
   gboolean wrapped = FALSE;         /* If we had to wrap the line */
+  gboolean starts_left;
 
   line = ns_pango_layout_line_new (layout);
   line->start_index = state->line_start_index;
   line->is_paragraph_start = state->line_of_par == 1;
   line_set_resolved_dir (line, state->base_dir);
+  starts_left = line->resolved_dir != NS_PANGO_DIRECTION_RTL;
 
   state->line_width = layout->width;
   if (state->line_width >= 0 && layout->alignment != NS_PANGO_ALIGN_CENTER)
@@ -3860,6 +3899,10 @@ process_line (NsPangoLayout    *layout,
       if (state->line_width < 0)
         state->line_width = 0;
     }
+
+  if (state->break_spaces && state->line_width >= 0)
+    state->line_width = MAX (state->line_width -
+                             break_space_at (state->break_spaces, line->start_index, starts_left), 0);
 
   if (G_UNLIKELY (should_ellipsize_current_line (layout, state)))
     state->remaining_width = -1;
@@ -3979,6 +4022,10 @@ process_line (NsPangoLayout    *layout,
     }
 
  done:
+  if (state->break_spaces && state->remaining_width >= 0)
+    state->remaining_width = MAX (state->remaining_width -
+                                  break_space_at (state->break_spaces, line->start_index + line->length, !starts_left), 0);
+
   ns_pango_layout_line_postprocess (line, state, wrapped);
   DEBUG1 ("line %d done. remaining %d", state->line_of_par, state->remaining_width);
   add_line (line, state);
@@ -4223,6 +4270,69 @@ affects_break_or_shape (NsPangoAttribute *attr,
     }
 }
 
+static gboolean
+is_break_space (NsPangoAttribute *attr,
+                gpointer          data)
+{
+  (void) data;
+  return attr->klass->type == NS_PANGO_ATTR_BREAK_SPACE_LEFT ||
+         attr->klass->type == NS_PANGO_ATTR_BREAK_SPACE_RIGHT;
+}
+
+static NsPangoLayoutRun *
+break_space_run_new (const NsPangoLayoutLine *line,
+                     int                      index,
+                     int                      space)
+{
+  NsPangoRectangle rect = { 0, 0, space, 0 };
+  NsPangoLayoutRun *run = g_slice_new0 (NsPangoLayoutRun);
+
+  run->item = ns_pango_item_new ();
+  run->item->offset = index;
+  if (line->runs)
+    {
+      const NsPangoLayoutRun *neighbor = line->runs->data;
+
+      if (neighbor->item->analysis.font)
+        run->item->analysis.font = g_object_ref (neighbor->item->analysis.font);
+      run->item->analysis.language = neighbor->item->analysis.language;
+    }
+  run->item->analysis.extra_attrs = g_slist_prepend (NULL, ns_pango_attr_shape_new (&rect, &rect));
+
+  run->glyphs = ns_pango_glyph_string_new ();
+  ns_pango_glyph_string_set_size (run->glyphs, 1);
+  memset (&run->glyphs->glyphs[0], 0, sizeof run->glyphs->glyphs[0]);
+  run->glyphs->glyphs[0].glyph = NS_PANGO_GLYPH_EMPTY;
+  run->glyphs->glyphs[0].geometry.width = space;
+  run->glyphs->glyphs[0].attr.is_cluster_start = 1;
+  run->glyphs->log_clusters[0] = 0;
+
+  return run;
+}
+
+static void
+add_break_space_runs (NsPangoLayout         *layout,
+                      const NsPangoAttrList *break_spaces)
+{
+  for (GSList *l = layout->lines; l; l = l->next)
+    {
+      NsPangoLayoutLine *line = l->data;
+      int line_end = line->start_index + line->length;
+      gboolean starts_left = line->resolved_dir != NS_PANGO_DIRECTION_RTL;
+      int left = break_space_at (break_spaces, starts_left ? line->start_index : line_end, TRUE);
+      int right = break_space_at (break_spaces, starts_left ? line_end : line->start_index, FALSE);
+
+      if (left > 0)
+        line->runs = g_slist_prepend (line->runs,
+                                      break_space_run_new (line, line->start_index, left));
+      if (right > 0)
+        line->runs = g_slist_append (line->runs,
+                                     break_space_run_new (line, line_end, right));
+      if (left > 0 || right > 0)
+        ((NsPangoLayoutLinePrivate *) line)->cache_status = NOT_CACHED;
+    }
+}
+
 static void
 apply_attributes_to_items (GList         *items,
                            NsPangoAttrList *attrs)
@@ -4344,6 +4454,7 @@ ns_pango_layout_check_lines (NsPangoLayout *layout)
   attrs = ns_pango_layout_get_effective_attributes (layout);
   if (attrs)
     {
+      state.break_spaces = ns_pango_attr_list_filter (attrs, is_break_space, NULL);
       shape_attrs = ns_pango_attr_list_filter (attrs, affects_break_or_shape, NULL);
       itemize_attrs = ns_pango_attr_list_filter (attrs, affects_itemization, NULL);
 
@@ -4352,6 +4463,7 @@ ns_pango_layout_check_lines (NsPangoLayout *layout)
     }
   else
     {
+      state.break_spaces = NULL;
       shape_attrs = NULL;
       itemize_attrs = NULL;
     }
@@ -4519,6 +4631,11 @@ ns_pango_layout_check_lines (NsPangoLayout *layout)
   g_list_free_full (state.baseline_shifts, g_free);
 
   apply_attributes_to_runs (layout, attrs);
+  if (state.break_spaces)
+    {
+      add_break_space_runs (layout, state.break_spaces);
+      ns_pango_attr_list_unref (state.break_spaces);
+    }
   layout->lines = g_slist_reverse (layout->lines);
 
   if (itemize_attrs)
@@ -4664,6 +4781,22 @@ ns_pango_layout_line_x_to_index (NsPangoLayoutLine *line,
       last_trailing++;
     }
   while (last_offset > first_offset && !layout->log_attrs[last_offset].is_cursor_position);
+
+  if (run_is_break_space (line->runs->data))
+    {
+      int space = ns_pango_glyph_string_get_width (((NsPangoLayoutRun *) line->runs->data)->glyphs);
+
+      if (x_pos >= 0 && x_pos < space)
+        x_pos = space;
+    }
+  if (run_is_break_space (g_slist_last (line->runs)->data))
+    {
+      int width = ns_pango_layout_line_get_width (line);
+      int space = ns_pango_glyph_string_get_width (((NsPangoLayoutRun *) g_slist_last (line->runs)->data)->glyphs);
+
+      if (x_pos >= width - space && x_pos < width)
+        x_pos = width - space - 1;
+    }
 
   /* This is a HACK. If a program only keeps track of cursor (etc)
    * indices and not the trailing flag, then the trailing index of the
@@ -4898,7 +5031,8 @@ ns_pango_layout_line_get_x_ranges (NsPangoLayoutLine  *line,
     {
       NsPangoLayoutRun *run = (NsPangoLayoutRun *)tmp_list->data;
 
-      if ((start_index < run->item->offset + run->item->length &&
+      if (!run_is_break_space (run) &&
+          (start_index < run->item->offset + run->item->length &&
            end_index > run->item->offset))
         {
           if (ranges)
@@ -5298,6 +5432,21 @@ ns_pango_layout_run_get_extents_and_height (NsPangoLayoutRun *run,
   if (G_UNLIKELY (!run_ink && !run_logical && !line_logical && !height))
     return;
 
+  if (G_UNLIKELY (run_is_break_space (run)))
+    {
+      NsPangoRectangle space = { 0, 0, ns_pango_glyph_string_get_width (run->glyphs), 0 };
+
+      if (run_ink)
+        *run_ink = space;
+      if (run_logical)
+        *run_logical = space;
+      if (line_logical)
+        *line_logical = space;
+      if (height)
+        *height = 0;
+      return;
+    }
+
   ns_pango_layout_get_item_properties (run->item, &properties);
 
   has_underline = properties.uline_single || properties.uline_double ||
@@ -5464,6 +5613,7 @@ ns_pango_layout_line_get_extents_and_height (NsPangoLayoutLine *line,
   GSList *tmp_list;
   int x_pos = 0;
   gboolean caching = FALSE;
+  gboolean has_text_run = FALSE;
 
   g_return_if_fail (LINE_IS_VALID (line));
 
@@ -5558,12 +5708,12 @@ ns_pango_layout_line_get_extents_and_height (NsPangoLayoutLine *line,
                                      x_pos + run_logical.x + run_logical.width) - new_pos;
           logical_rect->x = new_pos;
 
-          if (tmp_list == line->runs)
+          if (!has_text_run && !run_is_break_space (run))
             {
               logical_rect->y = run_logical.y;
               logical_rect->height = run_logical.height;
             }
-          else
+          else if (!run_is_break_space (run))
             {
               new_pos = MIN (logical_rect->y, run_logical.y);
               logical_rect->height = MAX (logical_rect->y + logical_rect->height,
@@ -5575,16 +5725,19 @@ ns_pango_layout_line_get_extents_and_height (NsPangoLayoutLine *line,
       if (height)
         *height = MAX (*height, abs (run_height));
 
+      has_text_run |= !run_is_break_space (run);
       x_pos += run_logical.width;
       tmp_list = tmp_list->next;
     }
 
-  if (!line->runs)
+  if (!has_text_run)
     {
       NsPangoRectangle r, *rect;
+      int width = logical_rect ? logical_rect->width : 0;
 
       rect = logical_rect ? logical_rect : &r;
       ns_pango_layout_get_empty_extents_and_height_at_index (line->layout, line->start_index, rect, TRUE, height);
+      rect->width = width;
     }
 
   if (logical_rect)
