@@ -1738,6 +1738,10 @@ get_x_offset (NsPangoLayout     *layout,
   } else
     *x_offset = 0;
 
+  if (*x_offset < 0 && line_width > layout_width)
+    *x_offset = ns_pango_context_get_base_dir (layout->context) == NS_PANGO_DIRECTION_RTL
+                ? layout_width - line_width : 0;
+
   /* Indentation */
 
   /* For center, we ignore indentation; I think I've seen word
