@@ -35947,6 +35947,8 @@ static GHashTable    *g_desc_id_keys;
 static GHashTable    *g_desc_attr_keys;
 static gboolean       g_desc_keys_loose;
 static GHashTable    *g_incr_self_dirty;
+static GHashTable    *g_incr_child_visits;
+static guint          g_incr_visited;
 static GHashTable    *g_incr_env_nodes;
 static guint64        g_incr_prev_font_gen;
 static gpointer       g_struct_desc_inv;
@@ -36398,7 +36400,7 @@ ns_css_forget_node(const ns_node *node)
     if (!g_css_compute_thread) return;
     GHashTable *node_sets[] = {
         g_incr_dirty, g_incr_self_dirty, g_incr_exclude, g_incr_inv_pending,
-        g_has_subject_docs, g_incr_env_nodes,
+        g_has_subject_docs, g_incr_env_nodes, g_incr_child_visits,
     };
     for (gsize i = 0; i < G_N_ELEMENTS(node_sets); i++)
         if (node_sets[i]) g_hash_table_remove(node_sets[i], node);
@@ -38022,6 +38024,7 @@ incr_childlist_needs_flood(const ns_node *parent)
         incr_node_matches_attr_preds(parent, g_struct_attrs))
         return TRUE;
     for (const ns_node *c = parent->first_child; c; c = c->next_sibling) {
+        g_incr_visited++;
         if (c->kind == NS_NODE_ELEMENT &&
             (incr_node_matches_keys(c, g_struct_keys) ||
              incr_node_matches_attr_preds(c, g_struct_attrs)))
@@ -38083,6 +38086,7 @@ incr_mark_children_positions(ns_node *parent, ns_node *added)
     if (desc) g_ptr_array_add(queue, (gpointer)desc);
     incr_mark_self_dirty(parent, NULL);
     for (ns_node *c = parent->first_child; c; c = c->next_sibling) {
+        g_incr_visited++;
         if (c->kind != NS_NODE_ELEMENT || c == added) continue;
         if (incr_node_hits_struct_flood(c))
             ns_css_mark_restyle_dirty(c);
@@ -38129,6 +38133,7 @@ incr_mark_sibling_run(ns_node *from, gboolean forward, guint reach,
     guint side = far | (forward ? INCR_REACH_NEXT : INCR_REACH_PREVIOUS);
     for (ns_node *s = from; s && incr_struct_reach_possible(reach, side);
          s = forward ? s->next_sibling : s->prev_sibling) {
+        g_incr_visited++;
         if (s->kind != NS_NODE_ELEMENT) continue;
         if ((reach & side) || incr_sibling_keyed_reach(s, side)) {
             if (--*budget < 0) return FALSE;
@@ -38150,12 +38155,14 @@ incr_parent_struct_reach(const ns_node *parent)
             break;
         }
     for (const ns_node *c = parent->first_child; c && g_struct_sib_reach;
-         c = c->next_sibling)
+         c = c->next_sibling) {
+        g_incr_visited++;
         if (c->kind == NS_NODE_ELEMENT &&
             incr_node_matches_keys(c, g_struct_sib_keys)) {
             reach |= g_struct_sib_reach;
             break;
         }
+    }
     return reach;
 }
 
@@ -38182,15 +38189,27 @@ incr_mark_reached_siblings(ns_node *parent, ns_node *added, ns_node *after,
     return TRUE;
 }
 
-static void
-incr_mark_childlist(ns_node *parent, ns_node *added, ns_node *after,
-                    ns_node *before, gboolean one_gap)
+#define NS_INCR_CHILD_VISITS_MAX 200000
+
+static gboolean
+incr_child_visits_spent(ns_node *parent, guint visited)
 {
-    if (!g_struct_ready) {
-        ns_css_mark_restyle_dirty(parent);
-        return;
+    if (!g_incr_child_visits) {
+        if (visited == 0) return FALSE;
+        g_incr_child_visits = g_hash_table_new(g_direct_hash, g_direct_equal);
     }
-    incr_mark_empty_dependents(parent);
+    guint total = GPOINTER_TO_UINT(g_hash_table_lookup(g_incr_child_visits,
+                                                       parent));
+    if (visited > 0)
+        g_hash_table_insert(g_incr_child_visits, parent,
+                            GUINT_TO_POINTER(total + visited));
+    return total > NS_INCR_CHILD_VISITS_MAX;
+}
+
+static void
+incr_mark_childlist_scanning(ns_node *parent, ns_node *added, ns_node *after,
+                             ns_node *before, gboolean one_gap)
+{
     if (incr_childlist_needs_flood(parent)) {
         if (!incr_mark_children_positions(parent, added) &&
             !(one_gap &&
@@ -38200,6 +38219,24 @@ incr_mark_childlist(ns_node *parent, ns_node *added, ns_node *after,
         ns_css_mark_restyle_dirty(added);
     else
         incr_mark_has_subjects(parent);
+}
+
+static void
+incr_mark_childlist(ns_node *parent, ns_node *added, ns_node *after,
+                    ns_node *before, gboolean one_gap)
+{
+    if (!g_struct_ready) {
+        ns_css_mark_restyle_dirty(parent);
+        return;
+    }
+    incr_mark_empty_dependents(parent);
+    if (incr_child_visits_spent(parent, 0)) {
+        ns_css_mark_restyle_dirty(parent);
+        return;
+    }
+    g_incr_visited = 0;
+    incr_mark_childlist_scanning(parent, added, after, before, one_gap);
+    if (g_incr_visited >= 256) incr_child_visits_spent(parent, g_incr_visited);
 }
 
 void
@@ -41686,6 +41723,7 @@ ns_css_compute(ns_node *doc,
     }
     if (g_incr_dirty) g_hash_table_remove_all(g_incr_dirty);
     if (g_incr_self_dirty) g_hash_table_remove_all(g_incr_self_dirty);
+    if (g_incr_child_visits) g_hash_table_remove_all(g_incr_child_visits);
     if (g_incr_inv_pending) g_hash_table_remove_all(g_incr_inv_pending);
 
     g_hash_table_destroy(g_has_memo);

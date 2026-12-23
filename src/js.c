@@ -48677,7 +48677,7 @@ ns_input_set_files(JSContext *ctx, JSValueConst this_val, JSValueConst val)
 static ns_node *
 ns_element_find_shadow_child(const ns_node *host)
 {
-    if (!host) return NULL;
+    if (!host || !ns_dom_shadow_marker_seen()) return NULL;
     for (ns_node *c = host->first_child; c; c = c->next_sibling) {
         if (c->kind != NS_NODE_ELEMENT) continue;
         if (ns_element_has_shadow_marker(c))
