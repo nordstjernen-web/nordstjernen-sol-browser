@@ -256,7 +256,7 @@ again, with a headless probe page and against the source: the animation,
 | `background-blend-mode` | ✅ | per-layer, isolated to the element's own background |
 | `clip-path` (basic shapes) | 🟡 | `circle()`, `ellipse()`, `inset()`, `rect()`, `xywh()`, `polygon()`, `path()`, `shape()` with geometry boxes; canonical specified and computed serialization; interpolation and `add` composition; `shape()` is parsed and serialized but not yet painted; clicks and `elementFromPoint()` follow the painted shape, except for an absolutely positioned child of a clipped element that is not its containing block |
 | `shape-outside` / `shape-margin` / `shape-image-threshold` | 🟡 | parsed and serialized (`circle()`, `ellipse()`, `inset()`, `rect()`, `xywh()`, `polygon()`, `path()`, `shape()`, shape boxes; interpolation and `add` composition; computed values resolve lengths and positions); floats do not wrap around the shape yet |
-| `mask-image` (`url()` + linear/radial gradient) | ✅ | gradient masks composite the whole element through the gradient's alpha (fade effects); `mask`/`-webkit-mask` aliased; conic masks skipped |
+| `mask-image` (`url()` + linear/radial/conic gradient) | ✅ | gradient masks composite the whole element through the gradient's alpha (fade effects, progress rings); `mask`/`-webkit-mask` aliased |
 | `mask-border` (+ longhands) | 🟡 | parsed, computed and animated like `border-image`; not painted yet |
 | `image-rendering` (`pixelated`/`crisp-edges`) | ✅ | nearest-neighbour upscaling for raster `<img>` |
 | `-webkit-line-clamp` | ✅ | |
