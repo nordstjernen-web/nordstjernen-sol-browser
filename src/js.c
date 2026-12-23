@@ -23,6 +23,7 @@ JSClassID ns_new_class_id(JSClassID *pclass_id)
     return (JSClassID)id;
 }
 #include "polyfills.h"
+#include "weblocks.h"
 #include "streaming.h"
 #include "typedom.h"
 #include "svgdom.h"
@@ -602,10 +603,13 @@ static ns_engine_bundle ns_polyfills_bundle = NS_ENGINE_BUNDLE(polyfills);
 static ns_engine_bundle ns_streaming_bundle = NS_ENGINE_BUNDLE(streaming);
 static ns_engine_bundle ns_typedom_bundle = NS_ENGINE_BUNDLE(typedom);
 static ns_engine_bundle ns_svgdom_bundle = NS_ENGINE_BUNDLE(svgdom);
+static ns_engine_bundle ns_weblocks_bundle = NS_ENGINE_BUNDLE(weblocks);
 #ifdef NS_HAVE_WEBRTC
 static ns_engine_bundle ns_webrtc_bundle = NS_ENGINE_BUNDLE(rtcjs);
 #endif
 
+static void ns_js_install_web_locks(JSContext *ctx);
+static void ns_worker_host_stop(ns_worker_host *host, gboolean join);
 static void ns_js_eval_engine_bundle(ns_js *js, ns_engine_bundle *bundle,
                                      const char *origin);
 static JSValue ns_structured_clone_value(JSContext *ctx, JSValueConst v, JSValueConst transfer);
@@ -1911,7 +1915,7 @@ ns_js_run_message_task(gpointer data)
     return G_SOURCE_REMOVE;
 }
 
-static void
+void
 ns_js_queue_message_task(JSContext *ctx, JSJobFunc *func, int argc,
                          JSValueConst *argv)
 {
@@ -2200,6 +2204,20 @@ ns_js_record_realm_identity(ns_js *js, JSContext *realm, const ns_node *frame,
 }
 
 static void
+ns_js_realm_unload(ns_js *js, const JSContext *realm)
+{
+    ns_js_locks_drop_realm(js, realm);
+    for (guint i = 0; js->workers && i < js->workers->len; i++) {
+        ns_worker_host *host = g_ptr_array_index(js->workers, i);
+        if (!host || host->owner_ctx != realm || host->is_shared ||
+            host->is_service_worker || host->ext_id)
+            continue;
+        g_atomic_int_set(&host->terminated, 1);
+        ns_worker_host_stop(host, FALSE);
+    }
+}
+
+static void
 ns_js_retire_realm_identity(ns_js *js, JSContext *realm)
 {
     ns_realm_identity *identity = ns_js_realm_identity(js, realm);
@@ -2209,6 +2227,7 @@ ns_js_retire_realm_identity(ns_js *js, JSContext *realm)
         identity = ns_js_realm_identity(js, realm);
     }
     if (identity) identity->retired = TRUE;
+    ns_js_realm_unload(js, realm);
     ns_js_frame_origins_changed(js);
 }
 
@@ -17619,6 +17638,30 @@ ns_post_message_to_target(JSContext *ctx, JSValue target,
                                         source_override, argc, argv);
 }
 
+ns_lock_scope
+ns_js_realm_lock_scope(JSContext *ctx, char **origin)
+{
+    ns_js *js = js_from_ctx(ctx);
+    if (!js || ns_js_realm_is_retired(js, ctx)) return NS_LOCK_SCOPE_INACTIVE;
+    if (!js->worker_host && !ns_js_realm_is_main(js, ctx)) {
+        const ns_node *frame = js->realm_frames
+            ? g_hash_table_lookup(js->realm_frames, ctx) : NULL;
+        if (!ns_js_node_in_page(js, frame)) return NS_LOCK_SCOPE_INACTIVE;
+    }
+    if (js->worker_host) {
+        *origin = js->worker_host->opaque_origin
+            ? NULL : g_strdup(js->worker_host->origin);
+    } else {
+        JSValue global = JS_GetGlobalObject(ctx);
+        *origin = ns_window_origin_of(ctx, global);
+        JS_FreeValue(ctx, global);
+    }
+    if (*origin && **origin && strcmp(*origin, "null") != 0)
+        return NS_LOCK_SCOPE_OK;
+    g_clear_pointer(origin, g_free);
+    return NS_LOCK_SCOPE_OPAQUE;
+}
+
 static JSContext *
 ns_window_realm_context(JSContext *ctx, JSValueConst window)
 {
@@ -29569,6 +29612,12 @@ ns_worker_note_quiet(ns_worker_host *host, ns_js *js)
     g_atomic_int_set(&host->quiet_seq, quiet ? (gint)(seen + 1u) : 0);
 }
 
+void
+ns_js_worker_note_work(ns_js *js)
+{
+    if (js->worker_host) g_atomic_int_inc(&js->worker_host->work_seq);
+}
+
 static gboolean
 ns_worker_host_busy(ns_worker_host *host)
 {
@@ -33908,6 +33957,14 @@ ns_worker_js_abandon(ns_js *js)
 
 static void ns_zlib_install(JSContext *ctx, JSValueConst global);
 
+static gboolean
+ns_worker_is_secure_context(const ns_worker_host *host)
+{
+    return ns_url_is_potentially_trustworthy(
+        host->url && g_str_has_prefix(host->url, "blob:") ? host->base_url
+                                                          : host->url);
+}
+
 static ns_js *
 ns_worker_js_new(ns_worker_host *host)
 {
@@ -34180,10 +34237,9 @@ ns_worker_js_new(ns_worker_host *host)
         if (JS_IsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
         JS_FreeValue(ctx, r);
     }
-    const char *secure_url = host->url && g_str_has_prefix(host->url, "blob:")
-        ? host->base_url : host->url;
     JS_SetPropertyStr(ctx, global, "isSecureContext",
-                      JS_NewBool(ctx, ns_url_is_potentially_trustworthy(secure_url)));
+                      JS_NewBool(ctx, ns_worker_is_secure_context(host)));
+    ns_js_install_web_locks(ctx);
     ns_worker_install_location(ctx, global, host->url);
 
     if (host->is_service_worker)
@@ -40364,6 +40420,7 @@ ns_js_needs_frame_tick(const ns_js *js)
     if (ns_raf_has_runnable(js) || ns_js_has_pending_tasks(js)) return TRUE;
     if (js->message_tasks && !g_queue_is_empty(js->message_tasks))
         return TRUE;
+    if (!js->worker_host && ns_js_locks_undelivered()) return TRUE;
     if (ns_js_subresource_loads_pending(js))
         return TRUE;
     if (ns_webaudio_rt_busy((ns_js *)js))
@@ -40597,6 +40654,9 @@ ns_js_purge_subtree_rafs(ns_js *js, ns_node *root)
         ns_js_purge_frame_rafs(js, n);
         ns_js_purge_frame_timers(js, n);
         ns_js_scrub_iframe_globals(js, n);
+        JSContext *realm = js->frame_contexts
+            ? g_hash_table_lookup(js->frame_contexts, n) : NULL;
+        if (realm) ns_js_realm_unload(js, realm);
     }
 }
 
@@ -61585,6 +61645,7 @@ ns_iframe_make_realm_context(ns_js *js, ns_node *iframe,
         ns_realm_protos_capture(fctx);
         ns_usp_install_interface(fctx);
         ns_url_install_interface(fctx);
+        ns_js_install_web_locks(fctx);
     }
     if (ok) {
         JSValue parent_performance =
@@ -65809,6 +65870,20 @@ ns_ce_upgrade_element_with(ns_js *js, ns_node *node, JSValueConst klass_arg,
     JS_FreeValue(ctx, elem);
 }
 
+static JSValue
+ns_js_unload_removed_frames_job(JSContext *ctx, int argc, JSValueConst *argv)
+{
+    (void)argc; (void)argv;
+    ns_js *js = js_from_ctx(ctx);
+    if (!js || !js->frame_contexts) return JS_UNDEFINED;
+    GHashTableIter it;
+    gpointer frame, realm;
+    g_hash_table_iter_init(&it, js->frame_contexts);
+    while (g_hash_table_iter_next(&it, &frame, &realm))
+        if (!ns_js_node_in_page(js, frame)) ns_js_realm_unload(js, realm);
+    return JS_UNDEFINED;
+}
+
 static void
 ns_ce_disconnect_subtree_rec(ns_js *js, ns_node *root, int depth)
 {
@@ -65816,6 +65891,10 @@ ns_ce_disconnect_subtree_rec(ns_js *js, ns_node *root, int depth)
     if (js->popover_info && root->kind == NS_NODE_ELEMENT)
         ns_popover_removing_steps(js, root);
     ns_js_link_disconnected(js, root);
+    if (ns_node_is_tag(root, NS_TAG_IFRAME) &&
+        (js->lock_clients || (js->workers && js->workers->len)))
+        ns_js_queue_message_task(js->ctx, ns_js_unload_removed_frames_job, 0,
+                                 NULL);
     if (root->kind == NS_NODE_ELEMENT && root->js_wrapper) {
         JSContext *ctx = js->ctx;
         JSValue elem = JS_MKPTR(JS_TAG_OBJECT, root->js_wrapper);
@@ -73802,6 +73881,7 @@ ns_js_reset_runtime_state(ns_js *js)
     }
     ns_window_links_clear(js, FALSE);
     ns_js_drop_message_tasks(js);
+    ns_js_locks_drop_realm(js, NULL);
     ns_realm_cloners_clear(js, FALSE);
     ns_js_clear_frame_clocks(js, FALSE);
     if (js->frame_contexts)
@@ -73839,6 +73919,7 @@ ns_js_reset_runtime_state(ns_js *js)
     if (js->replaced_realms) g_ptr_array_set_size(js->replaced_realms, 0);
 
     ns_drain_microtasks(js);
+    ns_js_locks_drop_realm(js, NULL);
     JS_RunGC(js->rt);
 }
 
@@ -74210,6 +74291,23 @@ ns_js_eval_engine_bundle(ns_js *js, ns_engine_bundle *bundle,
 }
 
 static void
+ns_js_install_web_locks(JSContext *ctx)
+{
+    JSValue global = JS_GetGlobalObject(ctx);
+    JSValue secure = JS_GetPropertyStr(ctx, global, "isSecureContext");
+    if (JS_ToBool(ctx, secure) > 0) {
+        ns_js_locks_install(ctx, global);
+        JSValue fn = ns_engine_bundle_function(ctx, &ns_weblocks_bundle,
+                                               "<web-locks>");
+        JSValue v = JS_IsException(fn) ? fn : JS_EvalFunction(ctx, fn);
+        if (JS_IsException(v)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, v);
+    }
+    JS_FreeValue(ctx, secure);
+    JS_FreeValue(ctx, global);
+}
+
+static void
 ns_js_install_range_mutation_hooks(JSContext *ctx)
 {
     JSValue g = JS_GetGlobalObject(ctx);
@@ -74230,6 +74328,7 @@ ns_js_setup_realm_scripts(ns_js *js, JSContext *ctx)
     ns_js_eval_engine_bundle(js, &ns_streaming_bundle, "<streaming>");
     ns_js_eval_engine_bundle(js, &ns_typedom_bundle, "<typed-om>");
     ns_js_eval_engine_bundle(js, &ns_svgdom_bundle, "<svg-dom>");
+    ns_js_install_web_locks(ctx);
 #ifdef NS_HAVE_WEBRTC
     ns_js_eval_engine_bundle(js, &ns_webrtc_bundle, "<webrtc>");
 #endif
@@ -74873,6 +74972,7 @@ ns_js_free(ns_js *js)
     }
     ns_window_links_clear(js, TRUE);
     ns_js_drop_message_tasks(js);
+    ns_js_locks_drop_realm(js, NULL);
     ns_realm_cloners_clear(js, TRUE);
     ns_js_clear_frame_clocks(js, TRUE);
     JS_FreeValue(js->ctx, js->navigator_brand);
@@ -79488,6 +79588,7 @@ ns_js_realm_trial_start(ns_js *js, GArray *trials, JSContext *realm,
                         ns_node *frame)
 {
     if (frame) ns_js_frame_drop_realm_links(js, frame);
+    ns_js_locks_drop_realm(js, realm);
     ns_js_realm_drop_custom_elements(js, realm);
     ns_js_realm_unpin_detached_wrappers(js, realm);
     ns_js_realm_drop_detached_listeners(js, realm);

@@ -86,7 +86,8 @@ system.
   `setHTML()`, `moveBefore()` and `CloseWatcher`.
   Some interfaces exist only so that feature checks pass and do nothing
   yet: Notifications, Geolocation, Gamepad and `getDisplayMedia()` among
-  them, and Web Locks grants every lock at once.
+  them. Web Locks (`navigator.locks`) queues shared and exclusive locks
+  across a tab's page, frames and workers; locks are not shared between tabs.
   Web Authentication (passkeys and
   security keys) works on Windows through Windows Hello; on other systems
   requests are rejected for now ([webauthn.md](webauthn.md)). Much of the higher-level Web API

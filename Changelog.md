@@ -13,6 +13,12 @@ Changelog:
   Anthropic's OSS Scanner uses to look for vulnerabilities (`.oss-scanner/`).
 * Security: closing a window right after clicking its address bar no longer
   risks using the window after it is freed.
+* Web Locks work: `navigator.locks` queues exclusive and shared locks across
+  a page, its same-origin frames and its workers, with `ifAvailable`, `steal`,
+  `signal` and `query()`. Every lock used to be granted at once, so scripts
+  that relied on one could write the same data together. Locks are not yet
+  shared between tabs.
+* A worker started by a frame stops when the frame is removed or navigates.
 * When an image request fails, every element waiting for that image is told,
   not only the first.
 * Security: a page can no longer make its own events pass as real user

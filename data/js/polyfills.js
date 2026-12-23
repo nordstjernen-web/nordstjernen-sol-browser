@@ -8181,30 +8181,6 @@
     })();
 
     var navigator = global.navigator;
-    if (navigator && !navigator.locks) {
-        try {
-            Object.defineProperty(navigator, 'locks', {
-                configurable: true, enumerable: true,
-                value: {
-                    request: function (name, options, callback) {
-                        if (typeof options === 'function') {
-                            callback = options;
-                            options = undefined;
-                        }
-                        var lock = { name: String(name), mode: (options && options.mode) || 'exclusive' };
-                        if (typeof callback !== 'function')
-                            return Promise.resolve();
-                        try { return Promise.resolve(callback(lock)); }
-                        catch (e) { return Promise.reject(e); }
-                    },
-                    query: function () {
-                        return Promise.resolve({ held: [], pending: [] });
-                    }
-                }
-            });
-        } catch (e) {}
-    }
-
     if (navigator && !navigator.xr) {
         try {
             Object.defineProperty(navigator, 'xr', {
