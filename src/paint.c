@@ -4643,6 +4643,50 @@ font_vertical_metrics(NsPangoContext *ctx, const NsPangoFontDescription *fd,
     out->descent_px = descent;
 }
 
+static double
+font_letter_height_px(NsPangoLayout *l, const NsPangoFontDescription *fd,
+                      gboolean capital)
+{
+#ifdef NS_USE_WEB_TEXT_LIB
+    NsPangoFont *font =
+        ns_pango_context_load_font(ns_pango_layout_get_context(l), fd);
+    int height = ns_pango_font_get_letter_height(font, capital);
+    g_clear_object(&font);
+    if (height > 0) return (double)height / NS_PANGO_SCALE;
+#else
+    (void)fd;
+#endif
+    NsPangoRectangle ink;
+    ns_pango_layout_set_text(l, capital ? "H" : "x", -1);
+    ns_pango_layout_get_extents(l, &ink, NULL);
+    return (double)ink.height / NS_PANGO_SCALE;
+}
+
+static gboolean
+font_has_ideograph(NsPangoLayout *l, const NsPangoFontDescription *fd)
+{
+#ifdef NS_USE_WEB_TEXT_LIB
+    NsPangoFont *font =
+        ns_pango_context_load_font(ns_pango_layout_get_context(l), fd);
+    gboolean has = font && ns_pango_font_has_char(font, 0x6C34);
+    g_clear_object(&font);
+    return has;
+#else
+    (void)l;
+    (void)fd;
+    return TRUE;
+#endif
+}
+
+static double
+layout_text_advance_px(NsPangoLayout *l, const char *text)
+{
+    int width = 0;
+    ns_pango_layout_set_text(l, text, -1);
+    ns_pango_layout_get_size(l, &width, NULL);
+    return (double)width / NS_PANGO_SCALE;
+}
+
 static void
 font_metrics_measure(const char *family, double size_px, int weight,
                      gboolean italic, ns_css_font_metrics *out)
@@ -4664,24 +4708,17 @@ font_metrics_measure(const char *family, double size_px, int weight,
                           out);
     g_free(first_family);
 
-    NsPangoRectangle ink;
-    ns_pango_layout_set_text(l, "x", -1);
-    ns_pango_layout_get_pixel_extents(l, &ink, NULL);
-    if (ink.height > 0) out->ex_px = ink.height;
-
-    ns_pango_layout_set_text(l, "H", -1);
-    ns_pango_layout_get_pixel_extents(l, &ink, NULL);
-    if (ink.height > 0) out->cap_px = ink.height;
-
-    int w = 0;
-    ns_pango_layout_set_text(l, "0", -1);
-    ns_pango_layout_get_pixel_size(l, &w, NULL);
-    if (w > 0) out->ch_px = w;
-
-    w = 0;
-    ns_pango_layout_set_text(l, "\xe6\xb0\xb4", -1);
-    ns_pango_layout_get_pixel_size(l, &w, NULL);
-    if (w > 0) out->ic_px = w;
+    double height = font_letter_height_px(l, fd, FALSE);
+    if (height > 0) out->ex_px = height;
+    height = font_letter_height_px(l, fd, TRUE);
+    if (height > 0) out->cap_px = height;
+    double advance = layout_text_advance_px(l, "0");
+    if (advance > 0) out->ch_px = advance;
+    if (font_has_ideograph(l, fd))
+        advance = layout_text_advance_px(l, "\xe6\xb0\xb4");
+    else
+        advance = size_px;
+    if (advance > 0) out->ic_px = advance;
 
     ns_pango_font_description_free(fd);
     g_object_unref(l);

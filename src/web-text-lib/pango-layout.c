@@ -4890,6 +4890,23 @@ ns_pango_font_get_legacy_ascent (NsPangoFont *font,
 #endif
 }
 
+int
+ns_pango_font_get_letter_height (NsPangoFont *font,
+                                 gboolean     capital)
+{
+  hb_font_t *hb_font = font ? ns_pango_font_get_hb_font (font) : NULL;
+  hb_position_t height = 0;
+
+  if (!hb_font ||
+      !hb_ot_metrics_get_position (hb_font,
+                                   capital ? HB_OT_METRICS_TAG_CAP_HEIGHT
+                                           : HB_OT_METRICS_TAG_X_HEIGHT,
+                                   &height))
+    return 0;
+
+  return MAX (height, 0);
+}
+
 static void
 ns_pango_round_content_area (NsPangoRectangle *rect,
                              int               baseline_shift,

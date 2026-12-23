@@ -122,6 +122,7 @@ typedef struct ns_inline_atomic {
     double owner_offset_x;
     double owner_offset_y;
     double rise_px;
+    const struct ns_style *parent_style;
 } ns_inline_atomic;
 
 typedef struct ns_box_media {
