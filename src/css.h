@@ -1224,6 +1224,7 @@ typedef struct ns_style {
 gboolean ns_style_prop_from_currentcolor(const ns_style *s, int prop);
 gboolean ns_style_prop_inherited(const ns_style *s, int prop);
 void     ns_css_value_absolutize(ns_css_value *v, int prop, const ns_style *st);
+void     ns_css_style_snap_line_width(ns_style *st, int prop);
 const ns_css_value *ns_style_text_fill_color(const ns_style *s);
 
 void   ns_style_free(ns_style *s);
