@@ -944,6 +944,7 @@ typedef enum ns_css_pseudo_element {
     NS_CSS_PE_PROGRESS_VALUE,
     NS_CSS_PE_SLIDER_TRACK,
     NS_CSS_PE_SLIDER_THUMB,
+    NS_CSS_PE_PROGRESS_BAR,
     NS_CSS_PE_HIGHLIGHT,
 } ns_css_pseudo_element;
 
@@ -1213,6 +1214,7 @@ typedef struct ns_style {
     struct ns_style *progress_value;
     struct ns_style *slider_track;
     struct ns_style *slider_thumb;
+    struct ns_style *progress_bar;
     struct ns_style *hidden_before;
     struct ns_style *hidden_after;
     guint64 share_id;

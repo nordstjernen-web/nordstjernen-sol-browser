@@ -21508,6 +21508,7 @@ ns_pseudo_substyle(const ns_style *s, const char *pseudo)
     if (strcmp(pseudo, "-webkit-slider-runnable-track") == 0)
         return s->slider_track;
     if (strcmp(pseudo, "-webkit-slider-thumb") == 0) return s->slider_thumb;
+    if (strcmp(pseudo, "-webkit-progress-bar") == 0) return s->progress_bar;
     return NULL;
 }
 
