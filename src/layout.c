@@ -2780,6 +2780,63 @@ resolve_two_sided_spacers(ns_box *run, const ns_style *block)
     g_free(levels);
 }
 
+static double
+inline_box_edge_px(const ns_style *s, gboolean left)
+{
+    return left
+        ? inline_box_side_px(s, NS_CSS_PADDING_LEFT, NS_CSS_BORDER_LEFT_WIDTH,
+                             NS_CSS_BORDER_LEFT_STYLE)
+        : inline_box_side_px(s, NS_CSS_PADDING_RIGHT, NS_CSS_BORDER_RIGHT_WIDTH,
+                             NS_CSS_BORDER_RIGHT_STYLE);
+}
+
+static double
+inline_margin_edge_px(const ns_style *s, gboolean left)
+{
+    double edge = inline_box_edge_px(s, left);
+    double margin = length_or(
+        s->values[left ? NS_CSS_MARGIN_LEFT : NS_CSS_MARGIN_RIGHT], 0);
+    return MAX(edge, 0) + MAX(margin, 0);
+}
+
+gboolean
+ns_style_clones_edges(const ns_style *s)
+{
+    return s && keyword_is(s->values[NS_CSS_BOX_DECORATION_BREAK], "clone");
+}
+
+static gboolean
+inline_attr_clones_edges(const ns_inline_attr *r)
+{
+    return r->kind == NS_INLINE_ELEMENT && ns_style_clones_edges(r->style);
+}
+
+double
+ns_inline_cloned_edge_px(const ns_box *box, const ns_inline_attr *element,
+                         gsize byte, gboolean left)
+{
+    double px = 0;
+    gboolean outside = FALSE;
+    for (guint i = 0; box->attrs && i < box->attrs->len; i++) {
+        const ns_inline_attr *r = &g_array_index(box->attrs, ns_inline_attr, i);
+        if (r == element) outside = TRUE;
+        if (byte <= r->start || byte >= r->start + r->len ||
+            !inline_attr_clones_edges(r))
+            continue;
+        if (r == element) {
+            px += MAX(inline_box_edge_px(r->style, left), 0);
+            continue;
+        }
+        if (element && (r->start < element->start ||
+                        r->start + r->len > element->start + element->len ||
+                        (outside && r->start == element->start &&
+                         r->len == element->len)))
+            continue;
+        px += inline_margin_edge_px(r->style, left);
+    }
+    return px;
+}
+
 static int
 control_pad_spaces(const ns_style *s, ns_css_prop prop)
 {
@@ -6218,6 +6275,7 @@ build_inline_run_impl(const ns_node *first, const ns_node *last_excl,
         out.start = ns;
         out.len = ne - ns;
         g_array_append_val(box->attrs, out);
+        if (inline_attr_clones_edges(&out)) box->clones_edges = TRUE;
         if (out.bg_image_src) {
             ns_box_media *m = ns_box_media_ensure(box);
             if (!m->bg_image_src) {
@@ -8442,10 +8500,34 @@ layout_attr_insert_range(NsPangoAttrList *attrs, NsPangoAttribute *a,
     ns_pango_attr_list_insert(attrs, a);
 }
 
+void
+ns_inline_apply_cloned_edges(NsPangoAttrList *list, const ns_box *box)
+{
+#ifdef NS_USE_WEB_TEXT_LIB
+    if (!box->clones_edges || box->vertical_wm) return;
+    for (guint i = 0; i < box->attrs->len; i++) {
+        const ns_inline_attr *r = &g_array_index(box->attrs, ns_inline_attr, i);
+        if (!inline_attr_clones_edges(r)) continue;
+        for (int left = 0; left < 2; left++) {
+            double px = inline_margin_edge_px(r->style, left);
+            if (px > 0)
+                layout_attr_insert_range(list,
+                    ns_pango_attr_break_space_new(
+                        left, ns_paint_int_saturate(px * NS_PANGO_SCALE)),
+                    r->start, r->len);
+        }
+    }
+#else
+    (void)list;
+    (void)box;
+#endif
+}
+
 static void
 apply_inline_layout_attrs(NsPangoAttrList *attrs, const ns_box *box)
 {
     if (!attrs || !box || !box->attrs) return;
+    ns_inline_apply_cloned_edges(attrs, box);
     for (gint ii = (gint)box->attrs->len - 1; ii >= 0; ii--) {
         const ns_inline_attr *r =
             &g_array_index(box->attrs, ns_inline_attr, (guint)ii);
@@ -10207,6 +10289,7 @@ inline_box_clone_range(const ns_box *src, gsize start, gsize end)
             copy.start = is - start;
             copy.len = ie - is;
             g_array_append_val(out->attrs, copy);
+            if (inline_attr_clones_edges(&copy)) out->clones_edges = TRUE;
             if (copy.bg_image_src) {
                 ns_box_media *m = ns_box_media_ensure(out);
                 if (!m->bg_image_src) {
@@ -13164,7 +13247,8 @@ min_width_of(ns_box *box, const ns_style *parent_style)
 }
 
 static double
-layout_widest_unbreakable_px(NsPangoLayout *layout, NsPangoWrapMode wrap)
+layout_widest_unbreakable_px(NsPangoLayout *layout, NsPangoWrapMode wrap,
+                             const ns_box *box)
 {
     const char *text = ns_pango_layout_get_text(layout);
     int n_attrs = 0;
@@ -13174,20 +13258,33 @@ layout_widest_unbreakable_px(NsPangoLayout *layout, NsPangoWrapMode wrap)
     for (GSList *l = ns_pango_layout_get_lines_readonly(layout); l; l = l->next) {
         NsPangoLayoutLine *line = l->data;
         int unit = 0, spaces = 0;
+        double lead = 0, trail = 0;
+        gboolean ltr = line->resolved_dir != NS_PANGO_DIRECTION_RTL;
         for (GSList *r = line->runs; r; r = r->next) {
             NsPangoGlyphItem *run = r->data;
             int n = run->item->num_chars;
+            const char *p = text + run->item->offset;
             int *widths = g_new(int, n);
             ns_pango_glyph_item_get_logical_widths(run, text, widths);
             glong at = g_utf8_pointer_to_offset(text, text + run->item->offset);
             for (int i = 0; i < n && at + i < n_attrs; i++) {
                 const NsPangoLogAttr *a = &attrs[at + i];
                 if (wrap == NS_PANGO_WRAP_CHAR ? a->is_char_break
-                                               : a->is_line_break)
+                                               : a->is_line_break) {
                     unit = spaces = 0;
+                    if (box->clones_edges)
+                        lead = ns_inline_cloned_edge_px(box, NULL,
+                                                        (gsize)(p - text), ltr);
+                }
+                p = g_utf8_next_char(p);
+                if (box->clones_edges)
+                    trail = ns_inline_cloned_edge_px(box, NULL,
+                                                     (gsize)(p - text), !ltr);
                 unit += widths[i];
                 spaces = a->is_white ? spaces + widths[i] : 0;
-                if (unit - spaces > widest) widest = unit - spaces;
+                double needed = (double)unit - spaces +
+                                (lead + trail) * NS_PANGO_SCALE;
+                if (needed > widest) widest = ns_paint_int_saturate(needed);
             }
             g_free(widths);
         }
@@ -13253,7 +13350,7 @@ measure_min_width(ns_box *box, const ns_style *parent_style)
         ns_pango_attr_list_unref(i18n);
         double pw;
         if (by_units) {
-            pw = layout_widest_unbreakable_px(layout, wrap);
+            pw = layout_widest_unbreakable_px(layout, wrap, box);
         } else {
             ns_text_measure m;
             text_measure(layout, &m);

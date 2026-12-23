@@ -194,6 +194,7 @@ typedef struct ns_box {
     GPtrArray *negative_layers;
     gboolean negative_lifted;
     guint8 layer_flags;
+    guint8 clones_edges;
     gboolean pseudo_after;
     const ns_node *pseudo_host;
     ns_edges margin, padding, border;
@@ -259,6 +260,10 @@ struct _PangoLayout;
 void ns_inline_apply_atomic_shapes(struct _PangoAttrList *list, const ns_box *box);
 void ns_inline_apply_spacing(struct _PangoAttrList *list, const ns_style *style,
                              const char *text);
+gboolean ns_style_clones_edges(const ns_style *s);
+void ns_inline_apply_cloned_edges(struct _PangoAttrList *list, const ns_box *box);
+double ns_inline_cloned_edge_px(const ns_box *box, const ns_inline_attr *element,
+                                gsize byte, gboolean left);
 gboolean ns_inline_toggle_geometry(const ns_inline_attr *r, double *side,
                                    double margins[4]);
 gboolean ns_inline_range_geometry(const ns_inline_attr *r, const ns_box *box,
