@@ -198,7 +198,7 @@ again, with a headless probe page and against the source: the animation,
 | `text-align` (`left`/`right`/`center`/`justify`/`start`/`end`) | ✅ | |
 | `text-decoration` (line/style/color), `text-shadow` | ✅ | the `text-decoration-line` longhand is parsed and feeds the same line state as the shorthand |
 | `text-decoration-skip-ink` | ✅ | `auto` breaks solid underlines around glyph descenders; `none` draws straight through. Overlines are not skipped |
-| `text-transform` (uppercase/lowercase/capitalize) | ✅ | |
+| `text-transform` (uppercase/lowercase/capitalize) | ✅ | with the rules of Turkish, Azerbaijani, Greek and Dutch, chosen by the `lang` of the element |
 | `text-indent` (incl. negative sprite-hiding) | ✅ | |
 | `letter-spacing` / `word-spacing` / `tab-size` | ✅ | |
 | `white-space` (`normal`/`nowrap`/`pre`/`pre-wrap`/`pre-line`/`break-spaces`) | ✅ | |

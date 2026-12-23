@@ -20,6 +20,7 @@
 #include "mathml.h"
 #include "net.h"
 #include "paint.h"
+#include "text_case.h"
 
 static double ns_text_indent_px(const ns_style *s, double basis);
 
@@ -2613,6 +2614,22 @@ typedef struct ns_atomic_raw {
     gboolean out_of_flow;
 } ns_atomic_raw;
 
+static gunichar
+collector_char_before(const collector_ctx *ctx)
+{
+    static const char placeholder[] = "\xef\xbf\xbc";
+    gsize box_end = 0;
+    if (ctx->atomics && ctx->atomics->len > 0)
+        box_end = g_array_index(ctx->atomics, ns_atomic_raw,
+                                ctx->atomics->len - 1).start + 3;
+    gsize end = ctx->out->len;
+    while (end >= 3 && end > box_end &&
+           memcmp(ctx->out->str + end - 3, placeholder, 3) == 0)
+        end -= 3;
+    if (end == 0 || end == box_end) return 0;
+    return g_utf8_get_char(g_utf8_prev_char(ctx->out->str + end));
+}
+
 static void
 collector_note_ws(collector_ctx *ctx, const ns_node *parent, gsize start)
 {
@@ -4090,38 +4107,10 @@ resolve_pseudo_content(const char *raw, const ns_node *host,
 }
 
 static char *
-apply_text_transform(const char *src, const char *tt)
+apply_text_transform(const char *src, const char *tt, const ns_node *owner,
+                     gunichar before)
 {
-    if (!src || !tt) return NULL;
-    if (strcmp(tt, "uppercase") == 0)
-        return g_utf8_strup(src, -1);
-    if (strcmp(tt, "lowercase") == 0)
-        return g_utf8_strdown(src, -1);
-    if (strcmp(tt, "capitalize") == 0) {
-        GString *out = g_string_new(NULL);
-        gboolean at_word_start = TRUE;
-        for (const char *p = src; p && *p; ) {
-            gunichar c = g_utf8_get_char(p);
-            const char *next = g_utf8_next_char(p);
-            if (g_unichar_isspace(c) || c == '-' || c == '/') {
-                g_string_append_len(out, p, next - p);
-                at_word_start = TRUE;
-            } else {
-                if (at_word_start) {
-                    gunichar uc = g_unichar_totitle(c);
-                    char buf[8];
-                    gint nb = g_unichar_to_utf8(uc, buf);
-                    g_string_append_len(out, buf, nb);
-                    at_word_start = FALSE;
-                } else {
-                    g_string_append_len(out, p, next - p);
-                }
-            }
-            p = next;
-        }
-        return g_string_free(out, FALSE);
-    }
-    return NULL;
+    return ns_text_transform(src, tt, ns_css_node_language(owner), before);
 }
 
 typedef struct ns_progress_state {
@@ -4293,7 +4282,10 @@ append_pseudo_content(GString *out, const ns_css_value *cv,
     g_free(resolved);
 }
 
-static ns_box *pseudo_block_with_text(const ns_style *ps, const char *txt);
+static ns_box *pseudo_block_with_text(const ns_style *ps, const char *txt,
+                                      const ns_node *owner);
+static char *pseudo_transformed_text(const ns_style *ps, const char *txt,
+                                     const ns_node *owner);
 
 static void
 append_abs_placeholder(collector_ctx *ctx, gconstpointer key)
@@ -4323,6 +4315,10 @@ append_pseudo_inline_box(collector_ctx *ctx, const ns_style *ps,
     ctx->rise += own_rise;
     gsize start = ctx->out->len;
     append_pseudo_content(ctx->out, ps->values[NS_CSS_CONTENT], host, ps);
+    char *text = pseudo_transformed_text(ps, ctx->out->str + start, host);
+    g_string_truncate(ctx->out, start);
+    g_string_append(ctx->out, text);
+    g_free(text);
     emit_generated_attr(ctx->attrs, start, ctx->out->len, ps);
     emit_pseudo_text_attrs(ctx->attrs, ps, host_style, start,
                            ctx->out->len);
@@ -4373,7 +4369,7 @@ append_pseudo_inline(collector_ctx *ctx, const ns_style *ps,
             ps->values[NS_CSS_CONTENT]->u.keyword, host, ps);
         ns_atomic_raw rec = {
             .start = ctx->out->len,
-            .box = pseudo_block_with_text(ps, txt),
+            .box = pseudo_block_with_text(ps, txt, host),
             .rise = vertical_align_script_rise(
                 ps, g_hash_table_lookup(ctx->styles, host)),
         };
@@ -4693,7 +4689,8 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
             return;
         }
         char *xformed = ctx->text_transform
-                        ? apply_text_transform(n->text, ctx->text_transform)
+                        ? apply_text_transform(n->text, ctx->text_transform, n,
+                                               collector_char_before(ctx))
                         : NULL;
         g_string_append(ctx->out, xformed ? xformed : n->text);
         if (!xformed || strlen(xformed) == strlen(n->text))
@@ -6005,7 +6002,7 @@ append_first_letter_float(ns_box *parent, ns_box *run, const ns_node *start,
         !first_letter_range(run, run_marker_skip(run, start, styles), &sp))
         return;
     char *letter = g_strndup(run->text + sp.start, sp.end - sp.start);
-    box_append_child(parent, pseudo_block_with_text(fl, letter));
+    box_append_child(parent, pseudo_block_with_text(fl, letter, start));
     g_free(letter);
     run_erase_bytes(run, sp.start, sp.end);
 }
@@ -6841,18 +6838,20 @@ pseudo_text_collapses(const ns_style *ps)
 }
 
 static char *
-pseudo_transformed_text(const ns_style *ps, const char *txt)
+pseudo_transformed_text(const ns_style *ps, const char *txt,
+                        const ns_node *owner)
 {
     const char *tt = ns_style_keyword(ps, NS_CSS_TEXT_TRANSFORM);
     char *out = tt && strcmp(tt, "none") != 0
-        ? apply_text_transform(txt, tt) : NULL;
+        ? apply_text_transform(txt, tt, owner, 0) : NULL;
     return out ? out : g_strdup(txt);
 }
 
 static char *
-pseudo_block_text(const ns_style *ps, const char *txt)
+pseudo_block_text(const ns_style *ps, const char *txt, const ns_node *owner)
 {
-    if (!pseudo_text_collapses(ps)) return pseudo_transformed_text(ps, txt);
+    if (!pseudo_text_collapses(ps))
+        return pseudo_transformed_text(ps, txt, owner);
     GString *out = g_string_new(NULL);
     gboolean pending_space = FALSE;
     for (const char *p = txt; *p; p++) {
@@ -6865,18 +6864,19 @@ pseudo_block_text(const ns_style *ps, const char *txt)
         g_string_append_c(out, *p);
     }
     char *collapsed = g_string_free(out, FALSE);
-    char *transformed = pseudo_transformed_text(ps, collapsed);
+    char *transformed = pseudo_transformed_text(ps, collapsed, owner);
     g_free(collapsed);
     return transformed;
 }
 
 static ns_box *
-pseudo_block_with_text(const ns_style *ps, const char *txt)
+pseudo_block_with_text(const ns_style *ps, const char *txt,
+                       const ns_node *owner)
 {
     ns_box *block = box_new(NS_BOX_BLOCK);
     block->style = ps;
     collect_box_bg_image(block, ps);
-    char *text = txt ? pseudo_block_text(ps, txt) : NULL;
+    char *text = txt ? pseudo_block_text(ps, txt, owner) : NULL;
     if (text && *text) {
         ns_box *txtrun = box_new_inline();
         txtrun->text = text;
@@ -6956,7 +6956,7 @@ build_pseudo_inline_for(const ns_style *ps, const ns_node *host,
              strcmp(txt, "no-close-quote") == 0) { g_free(resolved); return NULL; }
 
     if (inline_atomic) {
-        ns_box *inner = pseudo_block_with_text(ps, txt);
+        ns_box *inner = pseudo_block_with_text(ps, txt, host);
         g_free(quote);
         g_free(resolved);
         ns_box *run = box_new_inline();
@@ -6973,7 +6973,7 @@ build_pseudo_inline_for(const ns_style *ps, const ns_node *host,
     }
 
     ns_box *box = box_new_inline();
-    box->text = pseudo_transformed_text(ps, txt);
+    box->text = pseudo_transformed_text(ps, txt, host);
     g_free(quote);
     g_free(resolved);
     box->style = ps;
@@ -7475,7 +7475,7 @@ pseudo_block_with_content(const ns_style *ps, const ns_node *host)
     else if (strcmp(txt, "no-open-quote") == 0 ||
              strcmp(txt, "no-close-quote") == 0)
         txt = "";
-    ns_box *pb = pseudo_block_with_text(ps, txt);
+    ns_box *pb = pseudo_block_with_text(ps, txt, host);
     g_free(quote);
     g_free(resolved);
     return pb;

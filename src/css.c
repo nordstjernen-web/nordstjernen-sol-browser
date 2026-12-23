@@ -26587,7 +26587,7 @@ ns_css_pragma_language_scan(const ns_node *n, const char **found, int depth)
     }
 }
 
-static const char *
+const char *
 ns_css_node_language(const ns_node *el)
 {
     static const char xml_ns[] = "http://www.w3.org/XML/1998/namespace";

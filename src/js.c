@@ -61,6 +61,7 @@ JSClassID ns_new_class_id(JSClassID *pclass_id)
 #include "config.h"
 #include "cookies.h"
 #include "css.h"
+#include "text_case.h"
 #include "css_anchor.h"
 #include "css_color.h"
 #include "datetime.h"
@@ -8464,42 +8465,23 @@ ns_inner_text_emit_tab(ns_inner_text_ctx *c)
     c->have_text = TRUE;
 }
 
-static char *
-ns_inner_text_apply_transform(const char *src, const char *tt)
+static gunichar
+ns_inner_text_char_before(const ns_inner_text_ctx *c)
 {
-    if (!src || !tt) return NULL;
-    if (strcmp(tt, "uppercase") == 0) return g_utf8_strup(src, -1);
-    if (strcmp(tt, "lowercase") == 0) return g_utf8_strdown(src, -1);
-    if (strcmp(tt, "capitalize") == 0) {
-        GString *out = g_string_new(NULL);
-        gboolean at_word_start = TRUE;
-        for (const char *p = src; *p; ) {
-            gunichar ch = g_utf8_get_char(p);
-            const char *next = g_utf8_next_char(p);
-            if (g_unichar_isspace(ch) || ch == '-' || ch == '/') {
-                g_string_append_len(out, p, next - p);
-                at_word_start = TRUE;
-            } else if (at_word_start) {
-                char buf[8];
-                gint nb = g_unichar_to_utf8(g_unichar_totitle(ch), buf);
-                g_string_append_len(out, buf, nb);
-                at_word_start = FALSE;
-            } else {
-                g_string_append_len(out, p, next - p);
-            }
-            p = next;
-        }
-        return g_string_free(out, FALSE);
-    }
-    return NULL;
+    if (c->pending_space || c->pending_breaks > 0 || c->out->len == 0) return 0;
+    const char *end = c->out->str + c->out->len;
+    return g_utf8_get_char(g_utf8_prev_char(end));
 }
 
 static void
-ns_inner_text_emit_text(ns_inner_text_ctx *c, const char *t,
+ns_inner_text_emit_text(ns_inner_text_ctx *c, const ns_node *node,
                         ns_inner_text_ws ws, const char *tt)
 {
+    const char *t = node->text;
     if (!t) return;
-    char *xf = tt ? ns_inner_text_apply_transform(t, tt) : NULL;
+    char *xf = tt
+        ? ns_text_transform(t, tt, ns_css_node_language(node),
+                            ns_inner_text_char_before(c)) : NULL;
     const char *src = xf ? xf : t;
     for (const char *p = src; *p; p++) {
         unsigned char ch = (unsigned char)*p;
@@ -8578,7 +8560,7 @@ ns_inner_text_collect_svg(const ns_node *n, ns_inner_text_ctx *c,
     if (depth >= 512) return;
     for (const ns_node *ch = n->first_child; ch; ch = ch->next_sibling) {
         if (ch->kind == NS_NODE_TEXT) {
-            if (in_text) ns_inner_text_emit_text(c, ch->text, NS_IT_WS_NORMAL, tt);
+            if (in_text) ns_inner_text_emit_text(c, ch, NS_IT_WS_NORMAL, tt);
         } else if (ch->kind == NS_NODE_ELEMENT &&
                    !ns_inner_text_svg_unrendered(ch->name)) {
             gboolean text = in_text ||
@@ -8640,7 +8622,7 @@ ns_inner_text_collect(ns_js *js, const ns_node *n, ns_inner_text_ctx *c,
                 ? g_hash_table_lookup(js->style_table, n->parent) : NULL;
             if (ns_inner_text_table_container(ps, n->parent->name)) return;
         }
-        ns_inner_text_emit_text(c, n->text, ws, tt);
+        ns_inner_text_emit_text(c, n, ws, tt);
         return;
     }
     if (n->kind != NS_NODE_ELEMENT) return;
