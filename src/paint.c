@@ -5518,9 +5518,51 @@ ns_box_blur_a8(unsigned char *data, int w, int h, int stride, int radius)
     g_free(tmp);
 }
 
+static void
+soften_a8_line(unsigned char *line, int n, int step, int side)
+{
+    int before = line[0], here = line[0];
+    for (int i = 0; i < n; i++) {
+        int after = i + 1 < n ? line[(gsize)(i + 1) * step] : here;
+        line[(gsize)i * step] =
+            (unsigned char)((side * (before + after) +
+                             (256 - 2 * side) * here + 128) >> 8);
+        before = here;
+        here = after;
+    }
+}
+
+static void
+soften_a8(unsigned char *data, int w, int h, int stride, double variance)
+{
+    int side = (int)(MIN(variance, 2.0 / 3.0) * 128.0 + 0.5);
+    if (side < 1) return;
+    for (int y = 0; y < h; y++)
+        soften_a8_line(data + (gsize)y * stride, w, 1, side);
+    for (int x = 0; x < w; x++)
+        soften_a8_line(data + x, h, stride, side);
+}
+
+static void
+gaussian_blur_a8(unsigned char *data, int w, int h, int stride, double sigma)
+{
+    enum { PASSES = 3 };
+    double variance = sigma * sigma;
+    for (int pass = PASSES; pass > 0; pass--) {
+        double exact = (sqrt(12.0 * variance / pass + 1.0) - 1.0) / 2.0;
+        int radius = (int)(pass > 1 ? exact + 0.5 : exact);
+        if (radius < 1) continue;
+        double width = 2.0 * radius + 1.0, taken = (width * width - 1.0) / 12.0;
+        if (taken > variance) continue;
+        ns_box_blur_a8(data, w, h, stride, radius);
+        variance -= taken;
+    }
+    soften_a8(data, w, h, stride, variance);
+}
+
 typedef struct text_shadow_geom {
     int blur, blur_s, pad, mw, mh;
-    double ds;
+    double ds, sigma;
 } text_shadow_geom;
 
 static void
@@ -5531,7 +5573,8 @@ text_shadow_geom_for(const ns_css_shadow *sh, double w, double h,
     g->ds = CLAMP(g->blur / 3.0, 1.0, 4.0);
     g->blur_s = (int)(g->blur / g->ds + 0.5);
     if (g->blur > 0 && g->blur_s < 1) g->blur_s = 1;
-    g->pad = g->blur_s * 3 + 2;
+    g->sigma = sh->blur / 2.0 / g->ds;
+    g->pad = g->blur_s * 2 + 2;
     g->mw = (int)ceil(w / g->ds) + 2 * g->pad;
     g->mh = (int)ceil(h / g->ds) + 2 * g->pad;
 }
@@ -5558,8 +5601,7 @@ text_shadow_mask(const inline_text_src *src, const text_shadow_geom *g,
     if (g->blur > 0) {
         unsigned char *data = cairo_image_surface_get_data(mask);
         int stride = cairo_image_surface_get_stride(mask);
-        ns_box_blur_a8(data, g->mw, g->mh, stride, g->blur_s);
-        ns_box_blur_a8(data, g->mw, g->mh, stride, g->blur_s);
+        gaussian_blur_a8(data, g->mw, g->mh, stride, g->sigma);
         cairo_surface_mark_dirty(mask);
     }
     return mask;
@@ -6604,8 +6646,7 @@ paint_text_shadow_path(cairo_t *cr, const cairo_path_t *path, double x0,
         cairo_surface_flush(mask);
         unsigned char *data = cairo_image_surface_get_data(mask);
         int stride = cairo_image_surface_get_stride(mask);
-        ns_box_blur_a8(data, g.mw, g.mh, stride, g.blur_s);
-        ns_box_blur_a8(data, g.mw, g.mh, stride, g.blur_s);
+        gaussian_blur_a8(data, g.mw, g.mh, stride, g.sigma);
         cairo_surface_mark_dirty(mask);
         paint_text_shadow_mask(cr, mask, g.ds, x0 + sh->x - g.pad * g.ds,
                                y0 + sh->y - g.pad * g.ds);
