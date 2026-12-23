@@ -19363,6 +19363,13 @@ collapsed_margin(double a, double b)
     return positive + negative;
 }
 
+static gboolean
+style_trims_block_margin(const ns_style *s, const char *edge)
+{
+    const char *kw = s ? ns_style_keyword(s, NS_CSS_MARGIN_TRIM) : NULL;
+    return kw && (strcmp(kw, "block") == 0 || strcmp(kw, edge) == 0);
+}
+
 static void
 phantom_lines_move_to(ns_box *first, const ns_box *stop, double y)
 {
@@ -20414,6 +20421,8 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
     ns_box *line_run = NULL;
     double line_run_avail = 0;
     const ns_box *top_collapse_child = NULL;
+    gboolean trims_start = style_trims_block_margin(box->style, "block-start");
+    ns_box *after_content = box->first_child;
 
     for (ns_box *c = box->first_child; c; c = c->next_sibling) {
         c->x = inner_x;
@@ -20563,12 +20572,13 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
             double mt = c->margin.top;
             double gap = collapsed_margin(mt, prev_margin_bottom);
             double c_margin_above = gap;
+            if (trims_start) gap = 0;
             gboolean container_rtl = keyword_is(
                 box->style ? box->style->values[NS_CSS_DIRECTION] : NULL, "rtl");
             gboolean new_fc_after_adjoining_floats =
                 box_establishes_bfc(c) && floats->len > own_floats_from &&
                 !new_fc_fits_beside_floats(c, floats, cursor_y, cw, container_rtl);
-            gboolean collapses_through_top =
+            gboolean collapses_through_top = !trims_start &&
                 collapse_top_with_parent && cursor_y == inner_y &&
                 !new_fc_after_adjoining_floats;
             if (collapses_through_top) {
@@ -20621,6 +20631,10 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
             if (c->kind == NS_BOX_BLOCK)
                 legacy_align_block_child(c, region_x, region_w,
                                          child_inherited);
+            if (trims_start && c->margin_top_through != 0) {
+                shift_box_tree(c, 0, -c->margin_top_through);
+                c->margin_top_through = 0;
+            }
             collect_escaping_floats(c, floats, inner_x, cw, 0);
             if (empty_block_collapses_through(c, clearance)) {
                 cursor_y -= gap;
@@ -20631,6 +20645,8 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
             } else {
                 if (collapses_through_top) top_collapse_child = c;
                 collapse_top_with_parent = FALSE;
+                trims_start = FALSE;
+                after_content = c->next_sibling;
                 cursor_y += c->margin_top_through;
                 if (collapses_through_top) top_through += c->margin_top_through;
                 cursor_y += c->content_height +
@@ -20708,6 +20724,8 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
             }
             cursor_y = line_y;
             prev_margin_bottom = 0;
+            trims_start = FALSE;
+            after_content = c->next_sibling;
             if (wraps_around_floats) {
                 gsize split = inline_run_break_before_float_change(
                     c, floats, left_off, right_off);
@@ -20784,6 +20802,10 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
         box->margin.top += top_through;
         box->margin_top_through = top_through;
         inner_y += top_through;
+    }
+    if (style_trims_block_margin(box->style, "block-end")) {
+        prev_margin_bottom = 0;
+        collapsed_blocks_move_to(after_content, NULL, cursor_y);
     }
     if (collapse_bottom_with_parent) {
         box->margin.bottom = collapsed_margin(box->margin.bottom,
