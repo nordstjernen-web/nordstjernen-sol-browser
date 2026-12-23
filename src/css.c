@@ -600,7 +600,7 @@ static const prop_def kPropDefs[] = {
     { NS_CSS_TEXT_DECORATION_SKIP_SPACES, "text-decoration-skip-spaces", PROP_DEF_KEYWORDS, TRUE,
       "start end", "none | all | [start] [end]" },
     { NS_CSS_TEXT_DECORATION_INSET, "text-decoration-inset", PROP_DEF_LENGTH, FALSE,
-      "auto", "auto | <length>" },
+      "auto", "auto | <length>{1,2}" },
     { NS_CSS_TEXT_EMPHASIS_STYLE, "text-emphasis-style", PROP_DEF_KEYWORDS, TRUE,
       "none", "none | <string> | [filled* open] [dot circle double-circle triangle sesame]" },
     { NS_CSS_TEXT_EMPHASIS_COLOR, "text-emphasis-color", PROP_DEF_COLOR, TRUE,
@@ -15199,13 +15199,42 @@ def_keyword_canonical(const prop_def *def, const char *t)
 }
 
 static ns_css_value *
+parse_decoration_inset(const prop_def *def, const char *t)
+{
+    g_auto(GStrv) parts = g_strsplit_set(t, " \t\r\n\f", -1);
+    const char *pair[2];
+    int n = 0;
+    for (char **p = parts; *p; p++) {
+        if (!**p) continue;
+        if (n < 2) pair[n] = *p;
+        n++;
+    }
+    if (n != 2 || strchr(t, '(')) return parse_def_length(def, t);
+    ns_css_value *start = parse_def_length(def, pair[0]);
+    ns_css_value *end = parse_def_length(def, pair[1]);
+    ns_css_value *v = NULL;
+    if (start && end && start->kind == NS_CSS_V_LENGTH &&
+        end->kind == NS_CSS_V_LENGTH) {
+        v = ns_css_value_new(NS_CSS_V_SIZE);
+        v->u.size.w = start->u.length.v;
+        v->u.size.w_unit = start->u.length.unit;
+        v->u.size.h = end->u.length.v;
+        v->u.size.h_unit = end->u.length.unit;
+    }
+    ns_css_value_free(start);
+    ns_css_value_free(end);
+    return v;
+}
+
+static ns_css_value *
 parse_def_value(const prop_def *def, const char *t)
 {
     switch (def->kind) {
     case PROP_DEF_COLOR:
         return parse_color_value(t, FALSE);
     case PROP_DEF_LENGTH:
-        return parse_def_length(def, t);
+        return def->prop == NS_CSS_TEXT_DECORATION_INSET
+            ? parse_decoration_inset(def, t) : parse_def_length(def, t);
     case PROP_DEF_NUMBER:
         return parse_def_number(def, t);
     case PROP_DEF_KEYWORDS:

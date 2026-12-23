@@ -196,8 +196,8 @@ again, with a headless probe page and against the source: the animation,
 |-------|:--:|------|
 | `color`, `font-family`/`size`/`weight`/`style`/`stretch`/`kerning`/`variant`, `line-height` | ✅ | Pango-backed; inline font/style ranges participate in width and line-height measurement; `font-stretch` keywords and percentages map to Pango's stretch buckets; `font-kerning`, ligature controls, raw `font-feature-settings`, and `font-variation-settings` map to OpenType features |
 | `text-align` (`left`/`right`/`center`/`justify`/`start`/`end`) | ✅ | |
-| `text-decoration` (line/style/color), `text-shadow` | ✅ | the `text-decoration-line` longhand is parsed and feeds the same line state as the shorthand |
-| `text-decoration-skip-ink` | ✅ | `auto` breaks solid underlines around glyph descenders; `none` draws straight through. Overlines are not skipped |
+| `text-decoration` (line/style/color/thickness), `text-underline-offset`, `text-underline-position`, `text-shadow` | ✅ | lines, dots, dashes and waves are painted on whole device pixels. `from-font` and `under` are supported. An inline inside another decorated inline adds no second line of the same kind |
+| `text-decoration-skip-ink` | ✅ | `auto` breaks underlines and overlines of every style around glyphs, except in Chinese, Japanese and Korean text; `all` includes those; `none` draws straight through |
 | `text-transform` (uppercase/lowercase/capitalize) | ✅ | with the rules of Turkish, Azerbaijani, Greek and Dutch, chosen by the `lang` of the element |
 | `text-indent` (incl. negative sprite-hiding) | ✅ | |
 | `letter-spacing` / `word-spacing` / `tab-size` | ✅ | |
