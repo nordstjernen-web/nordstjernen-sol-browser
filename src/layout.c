@@ -16546,6 +16546,8 @@ grid_expand_repeat_names(const ns_css_tracks *tr, int repeats,
                             tr->line_names[i].line + shift);
 }
 
+#define NS_GRID_REPEAT_TOLERANCE_PX (1.0 / 64.0)
+
 static ns_css_tracks
 expand_auto_repeat_ex(const ns_css_tracks *tr, double available_main, double gap,
                       int *fit_start, int *fit_count)
@@ -16589,9 +16591,8 @@ expand_auto_repeat_ex(const ns_css_tracks *tr, double available_main, double gap
     double room = available_main - others - (n_others - 1) * gap;
     int repeats = 1;
     if (pattern_with_gap > 0)
-        repeats = (int)(room / pattern_with_gap);
-    if (repeats < 1) repeats = 1;
-    if (repeats > NS_CSS_TRACKS_MAX) repeats = NS_CSS_TRACKS_MAX;
+        repeats = (int)CLAMP((room + NS_GRID_REPEAT_TOLERANCE_PX) /
+                             pattern_with_gap, 1, NS_CSS_TRACKS_MAX);
 
     int prefix = tr->auto_repeat_start;
     int suffix_start = tr->auto_repeat_start + tr->auto_repeat_count;
