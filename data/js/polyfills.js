@@ -10112,7 +10112,7 @@
                      .replace(/(^|[\s>+~,])\*(?=[.#[:])/g, '$1')
                      .replace(/(^|[^:]):(before|after|first-line|first-letter)\b/gi,
                               '$1::$2')
-                     .replace(/:(lang|not)\(\s*([^()]*)\s*\)/gi,
+                     .replace(/:(lang|not|state)\(\s*([^()]*)\s*\)/gi,
                               function (m, name, arg) {
                          return ':' + name.toLowerCase() + '(' +
                                 arg.replace(/^\s+|\s+$/g, '') + ')';
@@ -15419,6 +15419,8 @@
 
     (function () {
         var HE = global.HTMLElement;
+        var publishStates = global.__ndSetCustomStates;
+        try { delete global.__ndSetCustomStates; } catch (e) {}
         if (!HE || typeof global.ElementInternals === 'function') return;
         var FLAGS = ['valueMissing', 'typeMismatch', 'patternMismatch', 'tooLong',
                      'tooShort', 'rangeUnderflow', 'rangeOverflow', 'stepMismatch',
@@ -15431,17 +15433,79 @@
             if (!s) throw new TypeError('Illegal invocation');
             return s;
         }
-        function makeStates() {
-            try {
-                if (typeof global.CustomStateSet === 'function') return new global.CustomStateSet();
-            } catch (e) {}
-            return new Set();
+        var stateSets = new WeakMap();
+        function CustomStateSet(key, element) {
+            if (key !== secret)
+                throw new TypeError("Failed to construct 'CustomStateSet': Illegal constructor");
+            stateSets.set(this, { element: element, names: new Set() });
         }
+        function stateNames(self) {
+            var s = stateSets.get(self);
+            if (!s) throw new TypeError('Illegal invocation');
+            return s.names;
+        }
+        function statesChanged(self) {
+            var selectable = [];
+            stateNames(self).forEach(function (name) {
+                if (name && !/[\t\n\f\r ]/.test(name)) selectable.push(name);
+            });
+            publishStates(stateSets.get(self).element, selectable.join(' '));
+        }
+        var stateSetMethods = {
+            add: function add(state) {
+                var names = stateNames(this);
+                state = String(state);
+                if (names.has(state)) return;
+                names.add(state);
+                statesChanged(this);
+            },
+            clear: function clear() {
+                var names = stateNames(this);
+                if (!names.size) return;
+                names.clear();
+                statesChanged(this);
+            },
+            'delete': function (state) {
+                var removed = stateNames(this)['delete'](String(state));
+                if (removed) statesChanged(this);
+                return removed;
+            },
+            entries: function entries() { return stateNames(this).entries(); },
+            forEach: function forEach(callback, thisArg) {
+                var self = this;
+                stateNames(this).forEach(function (state) {
+                    callback.call(thisArg, state, state, self);
+                });
+            },
+            has: function has(state) { return stateNames(this).has(String(state)); },
+            keys: function keys() { return stateNames(this).keys(); },
+            values: function values() { return stateNames(this).values(); }
+        };
+        Object.keys(stateSetMethods).forEach(function (name) {
+            Object.defineProperty(CustomStateSet.prototype, name, {
+                value: stateSetMethods[name],
+                writable: true, enumerable: true, configurable: true
+            });
+        });
+        Object.defineProperty(CustomStateSet.prototype, 'size', {
+            get: function () { return stateNames(this).size; },
+            enumerable: true, configurable: true
+        });
+        Object.defineProperty(CustomStateSet.prototype, Symbol.iterator, {
+            value: stateSetMethods.values, writable: true, configurable: true
+        });
+        Object.defineProperty(CustomStateSet.prototype, Symbol.toStringTag, {
+            value: 'CustomStateSet', configurable: true
+        });
+        Object.defineProperty(global, 'CustomStateSet', {
+            value: CustomStateSet, writable: true, configurable: true
+        });
         function ElementInternals(key, element) {
             if (key !== secret) throw new TypeError('Illegal constructor');
             slots.set(this, {
                 element: element, flags: {}, message: '', anchor: null,
-                value: null, state: null, states: makeStates()
+                value: null, state: null,
+                states: new CustomStateSet(secret, element)
             });
         }
         function accessor(name, get) {

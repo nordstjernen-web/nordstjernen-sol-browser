@@ -2520,7 +2520,7 @@ css_pseudo_class_is_standard(const char *name, gsize n)
         "local-link", "current", "past", "future",
         "playing", "paused", "muted", "seeking", "buffering", "stalled",
         "picture-in-picture", "volume-locked",
-        "host", "host-context", "nth-col", "nth-last-col", "state",
+        "host", "host-context", "nth-col", "nth-last-col",
     };
     for (gsize i = 0; i < G_N_ELEMENTS(known); i++)
         if (strlen(known[i]) == n && g_ascii_strncasecmp(name, known[i], n) == 0)
@@ -2953,6 +2953,24 @@ css_selector_targets_from_inside(const ns_css_selector *sel)
     return FALSE;
 }
 
+static gboolean content_ident_valid(const char *s);
+
+static gboolean
+custom_state_attr_pred(const char *arg, gsize len, ns_css_attr_pred *out)
+{
+    char *raw = css_trim_dup_range(arg, arg + len);
+    gboolean ok = content_ident_valid(raw);
+    if (ok) {
+        const char *p = raw;
+        out->name = g_strdup(NS_CUSTOM_STATES_ATTR);
+        out->name_bit = ns_attr_name_bloom_bit(out->name);
+        out->op = NS_CSS_ATTR_WORD;
+        out->value = read_css_ident(&p, raw + strlen(raw));
+    }
+    g_free(raw);
+    return ok;
+}
+
 static gboolean ns_css_html_ci_attr(const char *name);
 
 static ns_css_selector *
@@ -3336,6 +3354,15 @@ parse_one_selector_rel(const char **pp, const char *end, int depth,
                         sel->spec_a += ma;
                         sel->spec_b += mb;
                         sel->spec_c += mc;
+                    }
+                } else if (arg_s && css_name_is(name_s, name_n, "state")) {
+                    ns_css_attr_pred state = {0};
+                    if (custom_state_attr_pred(arg_s, arg_n, &state)) {
+                        g_array_append_val(cmp->attrs, state);
+                        sel->spec_b += 1;
+                    } else {
+                        cmp->never_match = TRUE;
+                        g_sel_parse_error = TRUE;
                     }
                 } else if (name_n > 0) {
                     ns_css_pseudo_pred pc = {0};

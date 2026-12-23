@@ -275,7 +275,7 @@ again, with a headless probe page and against the source: the animation,
 | Forms `:checked`/`:default`/`:indeterminate`/`:disabled`/`:enabled`/`:required`/`:optional`/`:valid`/`:invalid`/`:in-range`/`:out-of-range`/`:read-only`/`:read-write`/`:placeholder-shown`/`:blank` | ✅ | `:checked` matches an `option` by its live selectedness — including the implicitly selected first option of a non-`multiple` select — not just the `selected` content attribute |
 | `:lang()` / `:dir()` / `:defined` / `:open` / `:popover-open` / `:modal` / `:scope` | ✅ |
 | Shadow DOM `:host` / `:host()` / `:host-context()` / `::slotted()` / `::part()` | ✅ |
-| `:state()` | ❌ | the selector is not parsed; `ElementInternals.states` is a plain set that matches nothing |
+| `:state()` | ✅ | matches the names in `ElementInternals.states`, also inside `:host()`, `:not()`, `:is()` and `:has()` and after `::part()` |
 | Pseudo-elements `::before`/`::after`/`::first-letter`/`::first-line`/`::marker`/`::placeholder`/`::selection`/`::backdrop` | ✅ (`::backdrop` partial) |
 
 ## At-rules & queries (Conditional 3/4, MQ 4/5, Containment 3, `@scope`)
@@ -340,7 +340,7 @@ pass. What that check found and is still open:
 | `column-span: all` | ❌ | parsed, the element stays in its column |
 | `offset-path` (Motion Path 1) | ❌ | parsed, the box is not moved |
 | Ruby layout | ❌ | `<rt>` renders inline after its base |
-| `:state()` | ❌ | the selector is not parsed; `ElementInternals.states` holds the names but nothing matches them |
+| `:state()` | ✅ | matches the names in `ElementInternals.states`; adding or deleting one restyles the element and what depends on it |
 | Parsed without effect | ❌ | `text-emphasis`, `box-decoration-break`, `text-combine-upright`, `mask-border`, `font-palette`, `font-size-adjust`, `font-synthesis`, `font-optical-sizing`, `hyphenate-character`, `line-break`, `image-orientation`, `margin-trim`, `display: run-in`, `view-transition-name` |
 | View Transitions 1 | 🟡 | `document.startViewTransition()` cross-fades the whole page over 250 ms; elements with `view-transition-name` are not animated separately and the `::view-transition-*` pseudo-elements cannot be styled |
 
@@ -360,8 +360,6 @@ Ordered by how often they block ordinary browsing:
 1. `writing-mode` / full bidi — partial (no orthogonal-flow layout or
    full bidi override); affects CJK and some RTL layouts.
 3. `column-span: all` — the element stays in its column.
-4. `:state()` — custom elements that style themselves by custom state
-   get none of those rules.
 5. View timelines (`animation-timeline: view()`), which run on the
    document clock instead of following the element through the viewport.
 
