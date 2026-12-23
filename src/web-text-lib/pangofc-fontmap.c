@@ -170,6 +170,7 @@ struct _PangoFcFontMapPrivate
 
   FcConfig *config;
   FcFontSet *fonts;
+  GHashTable *family_names;
   struct _SharedFonts *shared_fonts;
   FcFontSet *shared_fonts_source;
   int shared_fonts_n;
@@ -252,8 +253,6 @@ static NsPangoFont *ns_pango_fc_font_map_new_font   (NsPangoFcFontMap    *fontma
 static NsPangoFont * ns_pango_fc_font_map_new_font_from_key (NsPangoFcFontMap    *fcfontmap,
                                                         NsPangoFcFontKey    *key);
 
-static NsPangoFontFace *ns_pango_fc_font_map_get_face (NsPangoFontMap *fontmap,
-                                                  NsPangoFont    *font);
 
 static void ns_pango_fc_font_map_changed (NsPangoFontMap *fontmap);
 
@@ -2282,6 +2281,7 @@ ns_pango_fc_font_map_fini (NsPangoFcFontMap *fcfontmap)
   int i;
 
   g_clear_pointer (&priv->shared_fonts, shared_fonts_unref);
+  g_clear_pointer (&priv->family_names, g_hash_table_destroy);
   g_clear_pointer (&priv->fonts, FcFontSetDestroy);
 
   g_queue_free (priv->fontset_cache);
@@ -2329,7 +2329,6 @@ ns_pango_fc_font_map_class_init (NsPangoFcFontMapClass *class)
   fontmap_class->load_fontset = ns_pango_fc_font_map_load_fontset;
   fontmap_class->list_families = ns_pango_fc_font_map_list_families;
   fontmap_class->get_family = ns_pango_fc_font_map_get_family;
-  fontmap_class->get_face = ns_pango_fc_font_map_get_face;
   fontmap_class->shape_engine_type = NS_PANGO_RENDER_TYPE_FC;
   fontmap_class->changed = ns_pango_fc_font_map_changed;
 
@@ -2851,9 +2850,6 @@ ns_pango_fc_font_map_new_font_from_key (NsPangoFcFontMap *fcfontmap,
   if (!fcfont)
     return NULL;
 
-  ns_pango_fc_font_set_face (fcfont,
-                          ns_pango_fc_font_map_get_face (NS_PANGO_FONT_MAP (fcfontmap),
-                                                      NS_PANGO_FONT (fcfont)));
   ns_pango_fc_font_map_add (fcfontmap, key, fcfont);
 
   return (NsPangoFont *)fcfont;
@@ -2916,9 +2912,6 @@ ns_pango_fc_font_map_new_font (NsPangoFcFontMap    *fcfontmap,
   if (!fcfont)
     return NULL;
 
-  ns_pango_fc_font_set_face (fcfont,
-                          ns_pango_fc_font_map_get_face (NS_PANGO_FONT_MAP (fcfontmap),
-                                                      NS_PANGO_FONT (fcfont)));
 
   /* In case the backend didn't set the fontmap */
   if (!fcfont->fontmap)
@@ -2930,33 +2923,6 @@ ns_pango_fc_font_map_new_font (NsPangoFcFontMap    *fcfontmap,
   ns_pango_fc_font_map_add (fcfontmap, &key, fcfont);
 
   return (NsPangoFont *)fcfont;
-}
-
-static NsPangoFontFace *
-ns_pango_fc_font_map_get_face (NsPangoFontMap *fontmap,
-                            NsPangoFont    *font)
-{
-  NsPangoFcFont *fcfont = NS_PANGO_FC_FONT (font);
-  FcResult res;
-  const char *s;
-  NsPangoFcFamily *family;
-
-  res = FcPatternGetString (fcfont->font_pattern, FC_FAMILY, 0, (FcChar8 **) &s);
-  g_assert (res == FcResultMatch);
-
-  family = (NsPangoFcFamily *) ns_pango_fc_font_map_get_family (fontmap, s);
-  if (family)
-    {
-      ensure_faces (family);
-
-      for (int i = 0; i < family->n_faces; i++)
-        {
-          if (compare_face_pattern (family->faces[i]->pattern, fcfont->font_pattern) == 0)
-            return NS_PANGO_FONT_FACE (family->faces[i]);
-        }
-    }
-
-  return NULL;
 }
 
 static void
@@ -3259,6 +3225,65 @@ add_family_pattern (NsPangoFcFontMap *fcfontmap,
   return created;
 }
 
+static guint
+family_name_hash (gconstpointer name)
+{
+  guint hash = 5381;
+
+  for (const char *p = name; *p; p++)
+    hash = hash * 33 + g_ascii_tolower (*p);
+
+  return hash;
+}
+
+static gboolean
+family_name_equal (gconstpointer a,
+                   gconstpointer b)
+{
+  return g_ascii_strcasecmp (a, b) == 0;
+}
+
+static void
+add_family_names (GHashTable *names,
+                  FcPattern  *pattern)
+{
+  char *name;
+
+  for (int i = 0;
+       FcPatternGetString (pattern, FC_FAMILY, i, (FcChar8 **)(void*)&name) == FcResultMatch;
+       i++)
+    if (!is_alias_family (name))
+      g_hash_table_add (names, name);
+}
+
+gboolean
+ns_pango_fc_font_map_has_family (NsPangoFcFontMap *fcfontmap,
+                                 const char       *name)
+{
+  NsPangoFcFontMapPrivate *priv;
+
+  g_return_val_if_fail (NS_PANGO_IS_FC_FONT_MAP (fcfontmap), FALSE);
+
+  priv = fcfontmap->priv;
+  if (priv->closed || !name)
+    return FALSE;
+
+  if (!priv->family_names)
+    {
+      FcFontSet *fonts = ns_pango_fc_font_map_get_config_fonts (fcfontmap);
+
+      priv->family_names = g_hash_table_new (family_name_hash, family_name_equal);
+      g_hash_table_add (priv->family_names, "sans");
+      g_hash_table_add (priv->family_names, "serif");
+      g_hash_table_add (priv->family_names, "monospace");
+      g_hash_table_add (priv->family_names, "system-ui");
+      for (int i = 0; i < fonts->nfont; i++)
+        add_family_names (priv->family_names, fonts->fonts[i]);
+    }
+
+  return g_hash_table_contains (priv->family_names, name);
+}
+
 static void
 forget_fontsets (NsPangoFcFontMap *fcfontmap)
 {
@@ -3301,6 +3326,8 @@ ns_pango_fc_font_map_add_fonts (NsPangoFcFontMap *fcfontmap,
       pattern = pattern_set_order (pattern, FcSetApplication);
       if (priv->n_families >= 0 && add_family_pattern (fcfontmap, pattern))
         new_family = TRUE;
+      if (priv->family_names)
+        add_family_names (priv->family_names, pattern);
       if (priv->fonts)
         FcFontSetAdd (priv->fonts, pattern);
       else

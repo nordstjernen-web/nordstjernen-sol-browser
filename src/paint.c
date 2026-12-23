@@ -4229,10 +4229,14 @@ ns_paint_apply_font_features(NsPangoAttrList *attrs, const ns_style *s,
 static gboolean
 ns_paint_font_available(const char *family)
 {
-    static GHashTable *avail;
-    static guint cached_serial;
     if (!family || !*family) return TRUE;
     NsPangoFontMap *fm = ns_pango_cairo_font_map_get_default();
+#ifdef NS_USE_WEB_TEXT_LIB
+    gboolean has = fm && ns_pango_fc_font_map_has_family(
+                             NS_PANGO_FC_FONT_MAP(fm), family);
+#else
+    static GHashTable *avail;
+    static guint cached_serial;
     guint serial = fm ? ns_pango_font_map_get_serial(fm) : 0;
     if (!avail || serial != cached_serial) {
         if (avail) g_hash_table_remove_all(avail);
@@ -4252,8 +4256,8 @@ ns_paint_font_available(const char *family)
     char *lo = g_ascii_strdown(family, -1);
     gboolean has = g_hash_table_contains(avail, lo);
     g_free(lo);
-    if (!has) has = ns_font_family_loaded(family);
-    return has;
+#endif
+    return has || ns_font_family_loaded(family);
 }
 
 #define NS_FONT_ALIAS_CACHE_MAX 1024
