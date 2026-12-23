@@ -578,6 +578,8 @@ NsPangoAttribute *        ns_pango_attr_shape_new_with_data          (const NsPa
                                                                  gpointer                     data,
                                                                  NsPangoAttrDataCopyFunc        copy_func,
                                                                  GDestroyNotify               destroy_func);
+#define NS_PANGO_FEATURES_RESET_LIGATURES "reset-ligatures"
+
 NS_PANGO_AVAILABLE_IN_1_38
 NsPangoAttribute *        ns_pango_attr_font_features_new            (const char                  *features);
 NS_PANGO_AVAILABLE_IN_1_38
