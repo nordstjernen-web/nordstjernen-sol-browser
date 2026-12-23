@@ -3249,6 +3249,12 @@ parse_one_selector_rel(const char **pp, const char *end, int depth,
                                css_name_is(name_s, name_n, "-moz-progress-bar")) {
                         sel->pseudo_element = NS_CSS_PE_PROGRESS_VALUE;
                         sel->spec_c += 1;
+                    } else if (css_name_is(name_s, name_n, "-webkit-slider-runnable-track")) {
+                        sel->pseudo_element = NS_CSS_PE_SLIDER_TRACK;
+                        sel->spec_c += 1;
+                    } else if (css_name_is(name_s, name_n, "-webkit-slider-thumb")) {
+                        sel->pseudo_element = NS_CSS_PE_SLIDER_THUMB;
+                        sel->spec_c += 1;
                     } else {
                         cmp->never_match = TRUE;
                         if (name_s[0] != '-'
@@ -29962,6 +29968,8 @@ ns_style_free(ns_style *s)
     ns_style_free(s->backdrop);
     ns_style_free(s->file_selector_button);
     ns_style_free(s->progress_value);
+    ns_style_free(s->slider_track);
+    ns_style_free(s->slider_thumb);
     ns_style_free(s->hidden_before);
     ns_style_free(s->hidden_after);
     if (s->vars) ns_var_map_unref(s->vars);
@@ -30003,7 +30011,7 @@ ns_style_clone(const ns_style *src)
     ns_style **pseudos[] = {
         &c->before, &c->after, &c->first_letter, &c->first_line, &c->placeholder,
         &c->selection, &c->marker, &c->backdrop, &c->file_selector_button,
-        &c->progress_value,
+        &c->progress_value, &c->slider_track, &c->slider_thumb,
         &c->hidden_before, &c->hidden_after,
     };
     for (gsize i = 0; i < G_N_ELEMENTS(pseudos); i++)
@@ -30022,7 +30030,7 @@ ns_style_unshare(GHashTable *styles, const void *node, ns_style *s)
     ns_style **pseudos[] = {
         &c->before, &c->after, &c->first_letter, &c->first_line, &c->placeholder,
         &c->selection, &c->marker, &c->backdrop, &c->file_selector_button,
-        &c->progress_value,
+        &c->progress_value, &c->slider_track, &c->slider_thumb,
         &c->hidden_before, &c->hidden_after,
     };
     for (gsize i = 0; i < G_N_ELEMENTS(pseudos); i++) {
@@ -31607,7 +31615,8 @@ match_cmp(gconstpointer a_, gconstpointer b_)
     return a->decl_order < b->decl_order ? -1 : 1;
 }
 
-#define CSS_GATHER_DESTS_MAX (NS_CSS_PE_PROGRESS_VALUE + 1)
+#define CSS_GATHER_DESTS_MAX (NS_CSS_PE_SLIDER_THUMB + 1)
+#define NS_PSEUDO_STYLE_COUNT 12
 
 typedef struct css_rule_match_accum {
     guint epoch;
@@ -33818,8 +33827,8 @@ static const char *kUa =
     "border: 2px outset #b8b8b8; }\n"
     "select { padding: 0; }\n"
     "textarea { padding: 2px; }\n"
-    "input[type=range i] { padding: 0; margin: 2px; "
-    "background-color: transparent; border-top-style: none; "
+    "input[type=range i] { padding: 0; margin: 2px; cursor: default; "
+    "border-top-style: none; "
     "border-right-style: none; border-bottom-style: none; "
     "border-left-style: none; color: #101010; }\n"
     "select, textarea { border-top-width: 1px; border-right-width: 1px; "
@@ -40031,7 +40040,9 @@ cascade_walk(ns_node *node,
         guint font_metric_reads_before = g_font_metric_reads;
         static GArray *sc_matches, *sc_var, *sc_pending;
         static GPtrArray *sc_owned;
-        static GArray *sc_pe_m[10], *sc_pe_v[10], *sc_pe_p[10];
+        static GArray *sc_pe_m[NS_PSEUDO_STYLE_COUNT];
+        static GArray *sc_pe_v[NS_PSEUDO_STYLE_COUNT];
+        static GArray *sc_pe_p[NS_PSEUDO_STYLE_COUNT];
         if (!sc_matches) {
             sc_matches  = g_array_new(FALSE, FALSE, sizeof(match_entry));
             sc_var      = g_array_new(FALSE, FALSE, sizeof(var_match));
@@ -40055,14 +40066,14 @@ cascade_walk(ns_node *node,
             const ns_css_stylesheet *rs = g_ptr_array_index(reslot_sheets, i);
             if (rs) pe_mask |= rs->pseudo_mask;
         }
-        ns_pe_gather pe_g[10];
+        ns_pe_gather pe_g[NS_PSEUDO_STYLE_COUNT];
         int n_pe = 0;
-        gather_dest dests[11];
+        gather_dest dests[NS_PSEUDO_STYLE_COUNT + 1];
         dests[0].pe = NS_CSS_PE_NONE;
         dests[0].out = matches;
         dests[0].var_out = var_matches;
         dests[0].pending_out = pending_matches;
-        for (int pi = 0; pe_mask && pi < 10; pi++) {
+        for (int pi = 0; pe_mask && pi < NS_PSEUDO_STYLE_COUNT; pi++) {
             ns_css_pseudo_element pe = (pi == 0) ? NS_CSS_PE_BEFORE :
                                        (pi == 1) ? NS_CSS_PE_AFTER :
                                        (pi == 2) ? NS_CSS_PE_FIRST_LETTER :
@@ -40072,7 +40083,9 @@ cascade_walk(ns_node *node,
                                        (pi == 6) ? NS_CSS_PE_BACKDROP :
                                        (pi == 7) ? NS_CSS_PE_PLACEHOLDER :
                                        (pi == 8) ? NS_CSS_PE_FILE_SELECTOR_BUTTON :
-                                                   NS_CSS_PE_PROGRESS_VALUE;
+                                       (pi == 9) ? NS_CSS_PE_PROGRESS_VALUE :
+                                       (pi == 10) ? NS_CSS_PE_SLIDER_TRACK :
+                                                    NS_CSS_PE_SLIDER_THUMB;
             if (!(pe_mask & (1u << pe))) continue;
             ns_pe_gather *pg = &pe_g[n_pe];
             pg->pe = pe;
@@ -40346,6 +40359,10 @@ cascade_walk(ns_node *node,
                     else if (pe == NS_CSS_PE_PLACEHOLDER)  s->placeholder  = ps;
                     else if (pe == NS_CSS_PE_PROGRESS_VALUE)
                         s->progress_value = ps;
+                    else if (pe == NS_CSS_PE_SLIDER_TRACK)
+                        s->slider_track = ps;
+                    else if (pe == NS_CSS_PE_SLIDER_THUMB)
+                        s->slider_thumb = ps;
                     else s->file_selector_button = ps;
                 } else {
                     ns_style_free(ps);
