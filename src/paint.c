@@ -4028,6 +4028,53 @@ ns_paint_apply_css_line_spacing(NsPangoLayout *layout, const ns_style *s)
                            g_free);
 }
 
+static void
+hyphen_attrs_insert(NsPangoAttrList *attrs, const ns_style *s, guint start,
+                    guint end)
+{
+    const char *hyphens = ns_style_keyword(s, NS_CSS_HYPHENS);
+    int mode = hyphens && strcmp(hyphens, "auto") == 0;
+#ifdef NS_USE_WEB_TEXT_LIB
+    if (hyphens && strcmp(hyphens, "none") == 0) mode = NS_PANGO_HYPHENS_NONE;
+#endif
+    NsPangoAttribute *a = ns_pango_attr_insert_hyphens_new(mode);
+    a->start_index = start;
+    a->end_index = end;
+    ns_pango_attr_list_insert(attrs, a);
+#ifdef NS_USE_WEB_TEXT_LIB
+    char *text = ns_css_string_text(
+        ns_style_keyword(s, NS_CSS_HYPHENATE_CHARACTER));
+    if (!text) return;
+    a = ns_pango_attr_hyphen_text_new(text);
+    a->start_index = start;
+    a->end_index = end;
+    ns_pango_attr_list_insert(attrs, a);
+    g_free(text);
+#endif
+}
+
+static gboolean
+style_hyphens_differ(const ns_style *a, const ns_style *b)
+{
+    return g_strcmp0(ns_style_keyword(a, NS_CSS_HYPHENS),
+                     ns_style_keyword(b, NS_CSS_HYPHENS)) != 0 ||
+           g_strcmp0(ns_style_keyword(a, NS_CSS_HYPHENATE_CHARACTER),
+                     ns_style_keyword(b, NS_CSS_HYPHENATE_CHARACTER)) != 0;
+}
+
+static void
+apply_hyphen_attrs(NsPangoAttrList *attrs, const ns_box *b, const ns_style *s)
+{
+    hyphen_attrs_insert(attrs, s, 0, G_MAXUINT);
+    for (guint i = b->attrs ? b->attrs->len : 0; i-- > 0;) {
+        const ns_inline_attr *r = &g_array_index(b->attrs, ns_inline_attr, i);
+        if (r->kind == NS_INLINE_ELEMENT && r->style && r->len > 0 &&
+            style_hyphens_differ(r->style, s))
+            hyphen_attrs_insert(attrs, r->style, (guint)r->start,
+                                (guint)(r->start + r->len));
+    }
+}
+
 void
 ns_paint_apply_i18n(NsPangoLayout *layout, NsPangoAttrList *attrs,
                     const ns_box *b)
@@ -4040,14 +4087,7 @@ ns_paint_apply_i18n(NsPangoLayout *layout, NsPangoAttrList *attrs,
         if (!st && p->style) st = p->style;
     }
     if (!dn && !st) return;
-    if (attrs) {
-        gboolean auto_hyphens =
-            st && keyword_is(st->values[NS_CSS_HYPHENS], "auto");
-        NsPangoAttribute *ih = ns_pango_attr_insert_hyphens_new(auto_hyphens);
-        ih->start_index = 0;
-        ih->end_index   = G_MAXUINT;
-        ns_pango_attr_list_insert(attrs, ih);
-    }
+    if (attrs) apply_hyphen_attrs(attrs, b, st);
     const paint_i18n_attrs *memo = dn && g_i18n_memo
         ? paint_i18n_attrs_for(dn) : NULL;
     const char *lang = memo ? memo->lang

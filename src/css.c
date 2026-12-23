@@ -7895,6 +7895,20 @@ content_string_canonical(const char *raw, gsize len)
     return g_string_free(out, FALSE);
 }
 
+char *
+ns_css_string_text(const char *quoted)
+{
+    if (!quoted || (*quoted != '"' && *quoted != '\'')) return NULL;
+    gsize len = strlen(quoted);
+    if (len < 2 || quoted[len - 1] != *quoted) return NULL;
+    GString *text = g_string_new(NULL);
+    char *inner = g_strndup(quoted + 1, len - 2);
+    for (const char *p = inner; *p; )
+        ns_css_append_unescaped(text, &p);
+    g_free(inner);
+    return g_string_free(text, FALSE);
+}
+
 static const char *
 content_scan_string_end(const char *p)
 {

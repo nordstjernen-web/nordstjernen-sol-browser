@@ -1428,6 +1428,7 @@ const char *ns_css_node_language(const ns_node *el);
 const char *ns_style_keyword(const ns_style *s, ns_css_prop p);
 const char *ns_style_overflow_keyword(const ns_style *s, ns_css_prop axis);
 const char *ns_css_alignment_base(const char *keyword);
+char *ns_css_string_text(const char *quoted);
 char *ns_css_font_shorthand_canonical(const char *text);
 char *ns_css_background_position_join(const char *xs, const char *ys);
 ns_css_value *ns_css_value_interpolate_prop(int prop, const ns_css_value *a,
