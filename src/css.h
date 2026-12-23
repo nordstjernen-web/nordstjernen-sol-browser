@@ -598,9 +598,7 @@ typedef enum ns_css_track_kind {
 
 #define NS_CSS_TRACKS_MAX 24
 
-typedef struct ns_css_calc_arg {
-    double px, pct, em, rem;
-} ns_css_calc_arg;
+typedef struct ns_css_math ns_css_math;
 
 typedef struct ns_css_track {
     ns_css_track_kind kind;
@@ -797,10 +795,7 @@ typedef struct ns_css_value {
             double pct; double px; double em; double rem; double lh;
             double vw, vh, vmin, vmax;
             double parsed_vw, parsed_vh;
-            guint8 fn;
-            guint8 n_args;
-            guint8 arg_none;
-            ns_css_calc_arg args[4];
+            ns_css_math *math;
         } calc;
         ns_css_shadow_list *shadow;
         ns_css_gradient  *gradient;
@@ -826,6 +821,9 @@ double   ns_css_length_saturate(double px);
 double   ns_css_length_or(const ns_css_value *v, double fallback);
 gboolean ns_css_calc_is_math_fn(const ns_css_value *v);
 double   ns_css_calc_math_fn_px(const ns_css_value *v, double basis);
+double   ns_css_calc_used_px(const ns_css_value *v, double basis);
+gboolean ns_css_calc_has_percent(const ns_css_value *v);
+gboolean ns_css_calc_math_equal(const ns_css_value *a, const ns_css_value *b);
 double   ns_css_track_math_px(guint16 math, double basis);
 gboolean ns_css_keyword_is(const ns_css_value *v, const char *kw);
 gboolean ns_css_filter_list_valid(const char *s);

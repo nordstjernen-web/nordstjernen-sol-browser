@@ -559,7 +559,8 @@ render_value_equal(const ns_css_value *a, const ns_css_value *b)
         equal = a->u.calc.pct == b->u.calc.pct &&
                 a->u.calc.px == b->u.calc.px &&
                 a->u.calc.em == b->u.calc.em &&
-                a->u.calc.rem == b->u.calc.rem;
+                a->u.calc.rem == b->u.calc.rem &&
+                ns_css_calc_math_equal(a, b);
         break;
     case NS_CSS_V_URL:
         equal = g_strcmp0(a->u.url, b->u.url) == 0;

@@ -442,8 +442,8 @@ corner_radius_px(const ns_css_value *v, double basis_w, double basis_h,
         *rv = v->u.size.h_unit == NS_CSS_UNIT_PERCENT
             ? v->u.size.h * basis_h / 100.0 : v->u.size.h;
     } else if (v->kind == NS_CSS_V_CALC) {
-        *rh = v->u.calc.px + v->u.calc.pct * basis_w / 100.0;
-        *rv = v->u.calc.px + v->u.calc.pct * basis_h / 100.0;
+        *rh = ns_css_calc_used_px(v, basis_w);
+        *rv = ns_css_calc_used_px(v, basis_h);
     } else {
         return;
     }
@@ -1797,7 +1797,7 @@ paint_bg_image_core(cairo_t *cr, ns_image *img,
         else
             off_x = px->u.length.v;
     } else if (px && px->kind == NS_CSS_V_CALC) {
-        off_x = (w - draw_w) * (px->u.calc.pct / 100.0) + px->u.calc.px;
+        off_x = ns_css_calc_used_px(px, w - draw_w);
     }
     if (py && py->kind == NS_CSS_V_LENGTH) {
         if (py->u.length.unit == NS_CSS_UNIT_PERCENT)
@@ -1805,7 +1805,7 @@ paint_bg_image_core(cairo_t *cr, ns_image *img,
         else
             off_y = py->u.length.v;
     } else if (py && py->kind == NS_CSS_V_CALC) {
-        off_y = (h - draw_h) * (py->u.calc.pct / 100.0) + py->u.calc.px;
+        off_y = ns_css_calc_used_px(py, h - draw_h);
     }
     double tile_x0 = x + off_x, tile_y0 = y + off_y;
     snap_tile_to_device(cr, &tile_x0, &draw_w, !tile_x, TRUE);
@@ -2132,7 +2132,7 @@ bg_offset_px(const ns_css_value *p, double avail)
         return p->u.length.unit == NS_CSS_UNIT_PERCENT
                ? avail * (p->u.length.v / 100.0) : p->u.length.v;
     if (p && p->kind == NS_CSS_V_CALC)
-        return avail * (p->u.calc.pct / 100.0) + p->u.calc.px;
+        return ns_css_calc_used_px(p, avail);
     return 0;
 }
 
