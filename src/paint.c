@@ -5819,6 +5819,14 @@ paint_inline_lines_at_layout_heights(cairo_t *cr, const ns_box *b,
     return TRUE;
 }
 
+static double
+inline_laid_out_line_height(const ns_box *b, guint i)
+{
+    const GArray *heights = b->atomic_line_heights;
+    return i < heights->len ? g_array_index(heights, double, i)
+                            : ns_paint_css_line_height_px(inherited_style(b));
+}
+
 static double *
 paint_inline_line_baselines(const ns_box *b, NsPangoLayout *layout,
                             double y_origin)
@@ -5826,8 +5834,8 @@ paint_inline_line_baselines(const ns_box *b, NsPangoLayout *layout,
     int n = ns_pango_layout_get_line_count(layout);
     double *out = g_new0(double, n > 0 ? n : 1);
     const GArray *heights = b->atomic_line_heights;
-    gboolean by_layout = heights && heights->len >= 2 &&
-                         heights->len == (guint)n;
+    gboolean by_layout = heights && heights->len > 0 && n >= 2 &&
+                         heights->len <= (guint)n;
     NsPangoLayoutIter *it = ns_pango_layout_get_iter(layout);
     double line_top = b->y;
     int i = 0;
@@ -5836,7 +5844,7 @@ paint_inline_line_baselines(const ns_box *b, NsPangoLayout *layout,
         ns_pango_layout_iter_get_line_extents(it, NULL, &logical);
         int baseline = ns_pango_layout_iter_get_baseline(it);
         if (by_layout) {
-            double line_h = g_array_index(heights, double, i);
+            double line_h = inline_laid_out_line_height(b, (guint)i);
             out[i] = line_top +
                 inline_line_offset(b, (guint)i, line_h,
                                    (double)logical.height / NS_PANGO_SCALE) +
@@ -7466,6 +7474,70 @@ ns_paint_inline_word_range(const ns_box *b, gsize byte,
     return ok;
 }
 
+typedef struct inline_geometry {
+    NsPangoLayout *layout;
+    double y_origin, dx;
+    gboolean truncated;
+} inline_geometry;
+
+static void
+inline_geometry_show_all_text(const ns_box *b, inline_geometry *g)
+{
+    ns_pango_layout_set_ellipsize(g->layout, NS_PANGO_ELLIPSIZE_NONE);
+    ns_pango_layout_set_height(g->layout, -1);
+    if (!ns_style_is_nowrap(inherited_style(b))) return;
+    ns_pango_layout_set_width(g->layout, -1);
+    if (ns_pango_context_get_base_dir(ns_pango_layout_get_context(g->layout)) !=
+        NS_PANGO_DIRECTION_RTL)
+        return;
+    int width;
+    ns_pango_layout_get_size(g->layout, &width, NULL);
+    g->dx = b->content_width - (double)width / NS_PANGO_SCALE;
+}
+
+static gboolean
+inline_geometry_open(const ns_box *b, gboolean element_box, inline_geometry *g)
+{
+    g->layout = element_box
+        ? paint_inline_make_layout(b, inherited_style(b), NULL)
+        : ns_paint_build_inline_layout(NULL, b);
+    if (!g->layout) return FALSE;
+    g->y_origin = b->y + ns_paint_inline_y_offset_for_layout(b, g->layout);
+    g->dx = 0;
+    g->truncated =
+        ns_pango_layout_get_ellipsize(g->layout) != NS_PANGO_ELLIPSIZE_NONE &&
+        ns_pango_layout_is_ellipsized(g->layout);
+    if (g->truncated) inline_geometry_show_all_text(b, g);
+    return TRUE;
+}
+
+gboolean
+ns_paint_inline_truncated_text_extents(const ns_box *b, double *x0, double *x1,
+                                       double *y1)
+{
+    if (!b || b->kind != NS_BOX_INLINE || !b->text || !*b->text ||
+        b->vertical_wm)
+        return FALSE;
+    const ns_style *s = inherited_style(b);
+    if (!ns_paint_text_ellipsizes(s) && !ns_style_line_clamp(s)) return FALSE;
+    inline_geometry g;
+    if (!inline_geometry_open(b, FALSE, &g)) return FALSE;
+    int width, height;
+    ns_pango_layout_get_size(g.layout, &width, &height);
+    guint lines = (guint)ns_pango_layout_get_line_count(g.layout);
+    g_object_unref(g.layout);
+    if (!g.truncated) return FALSE;
+    *x0 = b->x + g.dx;
+    *x1 = *x0 + (double)width / NS_PANGO_SCALE;
+    *y1 = g.y_origin + (double)height / NS_PANGO_SCALE;
+    if (b->atomic_line_heights && lines > b->atomic_line_heights->len) {
+        *y1 = b->y;
+        for (guint i = 0; i < lines; i++)
+            *y1 += inline_laid_out_line_height(b, i);
+    }
+    return TRUE;
+}
+
 typedef struct inline_union {
     double x0, y0, x1, y1;
     gboolean any;
@@ -7504,16 +7576,15 @@ ns_paint_inline_range_rects(const ns_box *b, gsize start, gsize len,
     if (start + len > text_len) len = text_len - start;
     const ns_style *box_style =
         element && !b->vertical_wm ? element->style : NULL;
-    NsPangoLayout *layout = box_style
-        ? paint_inline_make_layout(b, inherited_style(b), NULL)
-        : ns_paint_build_inline_layout(NULL, b);
-    if (!layout) return FALSE;
-    double y_origin = b->y + ns_paint_inline_y_offset_for_layout(b, layout);
+    inline_geometry g;
+    if (!inline_geometry_open(b, box_style != NULL, &g)) return FALSE;
     guint before = out->len;
     inline_range range =
         inline_range_for(b, start, len, box_style ? element : NULL);
-    inline_range_fragments(b, layout, y_origin, &range, inline_rects_add, out);
-    g_object_unref(layout);
+    range.dx += g.dx;
+    inline_range_fragments(b, g.layout, g.y_origin, &range, inline_rects_add,
+                           out);
+    g_object_unref(g.layout);
     for (guint i = before; i + 3 < out->len; i += 4)
         g_array_index(out, double, i + 1) -= b->y;
     return out->len > before;
@@ -7532,16 +7603,15 @@ ns_paint_inline_range_extents(const ns_box *b, gsize start, gsize len,
 
     const ns_style *box_style =
         element && !b->vertical_wm ? element->style : NULL;
-    NsPangoLayout *layout = box_style
-        ? paint_inline_make_layout(b, inherited_style(b), NULL)
-        : ns_paint_build_inline_layout(NULL, b);
-    if (!layout) return FALSE;
-    double y_origin = b->y + ns_paint_inline_y_offset_for_layout(b, layout);
+    inline_geometry g;
+    if (!inline_geometry_open(b, box_style != NULL, &g)) return FALSE;
     inline_union u = { 0 };
     inline_range range =
         inline_range_for(b, start, len, box_style ? element : NULL);
-    inline_range_fragments(b, layout, y_origin, &range, inline_union_add, &u);
-    g_object_unref(layout);
+    range.dx += g.dx;
+    inline_range_fragments(b, g.layout, g.y_origin, &range, inline_union_add,
+                           &u);
+    g_object_unref(g.layout);
     if (!u.any) return FALSE;
     if (out_x) *out_x = u.x0;
     if (out_y) *out_y = u.y0 - b->y;
@@ -7561,12 +7631,12 @@ ns_paint_inline_empty_rect(const ns_box *b, const ns_inline_attr *r,
         ns_pango_context_set_base_dir(ns_paint_text_context(),
                                       NS_PANGO_DIRECTION_LTR);
     const ns_inline_attr *element = b->vertical_wm ? NULL : r;
-    NsPangoLayout *layout = element
-        ? paint_inline_make_layout(b, inherited_style(b), NULL)
-        : ns_paint_build_inline_layout(NULL, b);
-    if (!layout) return FALSE;
-    double y_origin = b->y + ns_paint_inline_y_offset_for_layout(b, layout);
+    inline_geometry g;
+    if (!inline_geometry_open(b, element != NULL, &g)) return FALSE;
+    NsPangoLayout *layout = g.layout;
+    double y_origin = g.y_origin;
     inline_range range = inline_range_for(b, r->start, 0, element);
+    range.dx += g.dx;
     NsPangoRectangle pos;
     ns_pango_layout_index_to_pos(layout, (int)r->start, &pos);
     int line_no = 0, line_x = 0;

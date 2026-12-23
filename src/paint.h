@@ -127,6 +127,8 @@ gboolean ns_paint_inline_xy_to_hit_byte(const ns_box *b,
                                         gsize *out_byte);
 gboolean ns_paint_inline_moved_extents(const ns_box *b, double *x0, double *y0,
                                        double *x1, double *y1);
+gboolean ns_paint_inline_truncated_text_extents(const ns_box *b, double *x0,
+                                                double *x1, double *y1);
 gboolean ns_paint_inline_on_shifted_text(const ns_box *b,
                                          double rel_x, double rel_y);
 gboolean ns_paint_inline_word_range(const ns_box *b, gsize byte,
