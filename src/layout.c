@@ -21680,8 +21680,7 @@ collect_text_input_columns(const ns_box *b, GHashTable *cols)
         glong shown = text_input_display_cps(b->dom);
         double cell = shown > 0 ? control_char_cell_px(b->style) : 0;
         if (cell > 0) {
-            int overhead = 2 + text_input_leading_spaces(b->style);
-            double cells = floor(b->content_width / cell) - overhead;
+            double cells = floor(b->content_width / cell + 0.01);
             int fit = cells < 1 ? 1
                     : cells > G_MAXINT16 ? G_MAXINT16 : (int)cells;
             gboolean grow = fit > have && shown > have;

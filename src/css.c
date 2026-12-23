@@ -39877,8 +39877,23 @@ display_contents_to_none(const ns_node *el, ns_style *s)
     return TRUE;
 }
 
+static gboolean
+element_is_form_control(const ns_node *el)
+{
+    if (ns_node_is_tag(el, NS_TAG_INPUT)) {
+        const char *type = ns_element_get_attr(el, "type");
+        return !type || (g_ascii_strcasecmp(type, "image") != 0 &&
+                         g_ascii_strcasecmp(type, "hidden") != 0);
+    }
+    return ns_node_is_tag(el, NS_TAG_BUTTON) ||
+           ns_node_is_tag(el, NS_TAG_SELECT) ||
+           ns_node_is_tag(el, NS_TAG_TEXTAREA) ||
+           ns_node_is_tag(el, NS_TAG_METER) ||
+           ns_node_is_tag(el, NS_TAG_PROGRESS);
+}
+
 static void
-button_inline_to_inline_block(const ns_node *el, ns_style *s)
+control_inline_to_inline_block(const ns_node *el, ns_style *s)
 {
     const ns_css_value *v = s->values[NS_CSS_DISPLAY];
     if (s->display.box != NS_DISPLAY_BOX_NORMAL ||
@@ -39887,9 +39902,12 @@ button_inline_to_inline_block(const ns_node *el, ns_style *s)
         !v || v->kind != NS_CSS_V_KEYWORD || !v->u.keyword ||
         (strcmp(v->u.keyword, "inline") != 0 &&
          strcmp(v->u.keyword, "inline flow") != 0) ||
-        !ns_node_is_tag(el, NS_TAG_BUTTON))
+        !element_is_form_control(el))
         return;
     s->display = ns_css_display_from_keyword("inline-block");
+    if (ns_css_keyword_is(s->values[NS_CSS_APPEARANCE], "none")) return;
+    ns_css_value_free(s->values[NS_CSS_DISPLAY]);
+    s->values[NS_CSS_DISPLAY] = keyword_value(g_strdup("inline-block"));
 }
 
 static void
@@ -40614,7 +40632,7 @@ cascade_walk(ns_node *node,
                 s = ns_style_clone(shared);
                 s->share_id = shared->share_id;
                 display_contents_to_none(node, s);
-                button_inline_to_inline_block(node, s);
+                control_inline_to_inline_block(node, s);
                 frame_inner_display_to_flow_root(node, s);
             }
             g_array_set_size(matches, 0);
@@ -40635,7 +40653,7 @@ cascade_walk(ns_node *node,
             compute_registered_vars(s, parent_style, *root_px);
             strip_native_widget_decorations(node, s);
             if (display_contents_to_none(node, s)) have_key = FALSE;
-            button_inline_to_inline_block(node, s);
+            control_inline_to_inline_block(node, s);
             frame_inner_display_to_flow_root(node, s);
             g_array_set_size(matches, 0);
             g_array_set_size(var_matches, 0);
