@@ -44,7 +44,6 @@ typedef struct {
 
   gboolean         (* has_char) (NsPangoFont *font,
                                  gunichar   wc);
-  NsPangoFontFace *  (* get_face) (NsPangoFont *font);
   void             (* get_matrix) (NsPangoFont   *font,
                                    NsPangoMatrix *matrix);
   int              (* get_absolute_size) (NsPangoFont *font);

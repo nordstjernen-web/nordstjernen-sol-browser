@@ -216,6 +216,8 @@ parse_text(ns_config *c, const char *contents)
 static void
 load_file(ns_config *c, const char *path)
 {
+    GStatBuf st;
+    if (g_stat(path, &st) != 0 && errno == ENOENT) return;
     char *contents = NULL;
     gsize len = 0;
     GError *err = NULL;
