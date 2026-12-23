@@ -15242,6 +15242,17 @@ aspect_ratio_number(const char **pp, const char *end, double *out)
     return ok;
 }
 
+static gboolean
+flex_basis_is_content_keyword(const char *t)
+{
+    static const char *const keywords[] = {
+        "content", "min-content", "max-content", "fit-content", "stretch",
+    };
+    for (gsize i = 0; i < G_N_ELEMENTS(keywords); i++)
+        if (g_ascii_strcasecmp(t, keywords[i]) == 0) return TRUE;
+    return FALSE;
+}
+
 static ns_css_value *
 parse_value_for(ns_css_prop prop, const char *text)
 {
@@ -15811,8 +15822,7 @@ parse_value_for(ns_css_prop prop, const char *text)
             (prop_accepts_normal(prop) &&
              g_ascii_strcasecmp(t, "normal") == 0) ||
             (max_sizing_prop && g_ascii_strcasecmp(t, "none") == 0) ||
-            (prop == NS_CSS_FLEX_BASIS &&
-             g_ascii_strcasecmp(t, "content") == 0) ||
+            (prop == NS_CSS_FLEX_BASIS && flex_basis_is_content_keyword(t)) ||
             (sizing_prop &&
              (g_ascii_strcasecmp(t, "min-content") == 0 ||
               g_ascii_strcasecmp(t, "max-content") == 0 ||
@@ -21076,6 +21086,12 @@ parse_declaration_block(const char **pp, const char *end,
                     grow = 0; shrink = 1; keyword_set = TRUE;
                     g_free(basis);
                     basis = g_strdup("auto"); basis_set = TRUE;
+                    continue;
+                }
+                if (flex_basis_is_content_keyword(t)) {
+                    g_free(basis);
+                    basis = g_strdup(t);
+                    basis_set = TRUE;
                     continue;
                 }
                 if (g_ascii_strncasecmp(t, "calc(", 5) == 0 ||
