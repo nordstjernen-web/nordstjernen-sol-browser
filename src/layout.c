@@ -1325,7 +1325,7 @@ child_makes_block_media(const ns_node *c, GHashTable *styles, int depth)
     if (node_has_media_metadata(c) ||
         (is_replaced_block_tag(c->name) &&
          !is_inline_level_replaced(c, styles)) ||
-        ns_node_is_tag(c, NS_TAG_IFRAME))
+        (!cs && ns_node_is_tag(c, NS_TAG_IFRAME)))
         return TRUE;
     if (cs) {
         if (style_is_block_level(cs)) return TRUE;
