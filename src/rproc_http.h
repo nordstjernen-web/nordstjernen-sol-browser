@@ -55,6 +55,10 @@ typedef struct {
     int                  popup;
     int                  webauthn;
     int                  pointer_lock;
+    int                  caret_x;
+    int                  caret_y;
+    int                  caret_h;
+    int                  caret_secret;
     int                  history_clear;
     unsigned long        session_gen;
     char                *tiles;

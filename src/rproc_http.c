@@ -859,6 +859,10 @@ frame_fill_from_head(ns_rproc_http_frame *out, const http_head *head)
     out->webauthn = head->x_webauthn != 0;
     out->history_clear = head->x_history_clear != 0;
     out->pointer_lock = head->x_pointer_lock != 0;
+    out->caret_x = head->x_caret[0];
+    out->caret_y = head->x_caret[1];
+    out->caret_h = head->x_caret[2];
+    out->caret_secret = head->x_caret[3];
     out->session_gen = head->x_session_gen;
     out->clipboard = head->x_clipboard > 0;
 }

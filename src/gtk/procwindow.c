@@ -75,6 +75,7 @@ typedef struct {
     GtkWidget      *security_chip_icon;
     GtkWidget      *security_chip_label;
     gboolean        address_click_focuses;
+    gboolean        address_composing;
     GtkWidget      *zoom_button;
     GtkWidget      *remote_badge;
     GtkWidget      *back;
@@ -2657,6 +2658,25 @@ on_address_activate(GtkEntry *entry, gpointer user_data)
     g_free(resolved);
 }
 
+static void
+on_address_preedit_changed(GtkText *text, const char *preedit,
+                           gpointer user_data)
+{
+    (void)text;
+    ProcWindow *pw = user_data;
+    pw->address_composing = preedit && *preedit;
+}
+
+static gboolean
+key_replaces_selection(guint keyval, GdkModifierType state)
+{
+    if (state & (GDK_CONTROL_MASK | GDK_ALT_MASK | GDK_SUPER_MASK |
+                 GDK_META_MASK))
+        return FALSE;
+    gunichar c = gdk_keyval_to_unicode(keyval);
+    return c && g_unichar_isprint(c);
+}
+
 static gboolean
 on_address_key_pressed(GtkEventControllerKey *controller, guint keyval,
                        guint keycode, GdkModifierType state, gpointer ud)
@@ -2664,6 +2684,10 @@ on_address_key_pressed(GtkEventControllerKey *controller, guint keyval,
     (void)controller;
     (void)keycode;
     ProcWindow *pw = ud;
+    if (pw->address_composing)
+        return FALSE;
+    if (key_replaces_selection(keyval, state))
+        gtk_editable_delete_selection(GTK_EDITABLE(pw->address));
     if (keyval == GDK_KEY_Escape) {
         NsProcView *v = current_view(pw);
         set_address_text(pw, v ? ns_proc_view_display_url(v) : "");
@@ -3875,6 +3899,9 @@ proc_window_new(GtkApplication *app)
     g_signal_connect(addr_keys, "key-pressed",
                      G_CALLBACK(on_address_key_pressed), pw);
     gtk_widget_add_controller(pw->address, addr_keys);
+    g_signal_connect(gtk_editable_get_delegate(GTK_EDITABLE(pw->address)),
+                     "preedit-changed",
+                     G_CALLBACK(on_address_preedit_changed), pw);
 
     pw->zoom_button = gtk_button_new_with_label("100%");
     gtk_button_set_has_frame(GTK_BUTTON(pw->zoom_button), FALSE);

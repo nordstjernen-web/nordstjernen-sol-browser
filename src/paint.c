@@ -7011,6 +7011,9 @@ paint_inline_make_layout(const ns_box *b, const ns_style *s,
                             (guint16)(r->a * 0x101)),
                         r->start, r->len);
                 break;
+            case NS_INLINE_COMPOSITION:
+                a = ns_pango_attr_underline_new(NS_PANGO_UNDERLINE_SINGLE);
+                break;
             case NS_INLINE_SELECTION:
                 attr_insert_range(attrs,
                     ns_pango_attr_background_new(0xb400, 0xd500, 0xfe00),

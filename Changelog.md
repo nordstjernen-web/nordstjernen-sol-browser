@@ -3,6 +3,19 @@ Changelog:
 
 1.0.61-dev:
 ======
+* Chinese, Japanese and other input methods work in web pages: the text
+  being composed is shown underlined in the field, the candidate window
+  opens at the text cursor, Enter, Escape, Tab and the arrow keys go to the
+  input method while it is composing, and pages get the composition events.
+* IBus input methods work on Linux 6.12 and newer, where the window
+  process's sandbox had cut them off so that only Latin letters were typed.
+* The first key typed over a selected address is no longer lost with an
+  input method, and Enter and Escape in the address bar act on the text
+  being composed first.
+* Copy, paste, cut, select all, find, zoom and print shortcuts work on a
+  page while a Russian or other non-Latin keyboard layout is active, and
+  pages get the usual `keyCode` and `code` for those keys.
+* Settings offers Yandex, Baidu and Yahoo! JAPAN as search engines.
 * Security: a file read with `FileReader` in a frame reports its events in
   that frame. They came from the top page, which gave a cross-origin frame
   access to the page's own objects. Pending reads are also cancelled when

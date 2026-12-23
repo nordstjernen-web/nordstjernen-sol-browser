@@ -59,6 +59,13 @@ Every request is `POST <path>` with an `application/json` body. The reply is
 | Media | `/media`, `/audio-event` |
 | Extensions | `/ext-action` |
 
+A `/key` request's `kind` is 0 for a key press, 1 for a release, 2 for
+committed text, 3 for `keypress`, 4 for a paste, 5 for the text an input
+method is composing (`key` is the whole text, `keycode` the caret's offset
+in it, in characters) and 6 when the composition is cancelled. Kind 2 ends a
+composition with the text it carries. Keys an input method takes while it
+is composing are sent as kind 0 with `key` `Process` and `keycode` 229.
+
 `/visibility` takes `{"hidden":0|1}` and tells the page whether its tab is
 shown. `/ext-action` takes `{"id":"<extension id>"}` and activates that
 extension's toolbar action on the current page.
@@ -115,6 +122,7 @@ the next `/render` or `/tick` reply as an `X-*` header (or a field of the
 | `X-Config` | a settings change requested by a privileged page |
 | `X-Window-Action` | fullscreen enter/exit |
 | `X-Pointer-Lock` | pointer-lock state |
+| `X-Caret` | `x y height secret` of the text caret in page pixels while a field has the focus, for placing the input method's candidate window; `secret` is 1 in a password field |
 | `X-Clipboard` | the page has clipboard data waiting for the shell (`/clipboard`) |
 | `X-History-Clear` | a privileged page asked for the browsing history to be erased |
 | `X-Session-Gen` | the generation of the tab's `sessionStorage`, so the shell knows when to save it (`/session-storage`) |

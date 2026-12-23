@@ -32,6 +32,7 @@ typedef struct {
     long  x_popup;
     long  x_webauthn;
     long  x_pointer_lock;
+    int   x_caret[4];
     long  x_history_clear;
     unsigned long x_session_gen;
     char  x_nav[2048];

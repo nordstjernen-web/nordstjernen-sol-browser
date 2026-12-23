@@ -108,6 +108,9 @@ struct ns_browser {
     char           *pending_post_ct;
     gsize           caret_byte;
     gsize           sel_anchor_byte;
+    const ns_node  *composition_node;
+    gsize           composition_start;
+    char           *composition_text;
     const ns_node  *field_drag;
     const ns_node  *caret_blink_node;
     gsize           caret_blink_byte;
@@ -286,6 +289,17 @@ browser_reveal_textarea_caret(ns_browser *b)
         ns_box_reveal_caret((ns_box *)browser_box_for_node(b->layout, focused));
 }
 
+static gboolean
+browser_composing(const ns_browser *b)
+{
+    if (!b->composition_text || !b->js ||
+        ns_js_focused_node(b->js) != b->composition_node)
+        return FALSE;
+    const char *value = ns_node_editable_value(b->composition_node);
+    return value && b->composition_start <= strlen(value) &&
+           g_str_has_prefix(value + b->composition_start, b->composition_text);
+}
+
 static void
 browser_relayout(ns_browser *b)
 {
@@ -336,6 +350,9 @@ browser_relayout(ns_browser *b)
         }
         ns_layout_set_date_entry(b->date_entry_input, b->date_entry_digits);
     }
+    ns_layout_set_composition(b->composition_start,
+                              browser_composing(b) ? strlen(b->composition_text)
+                                                   : 0);
     gint64 relayout_t0 = g_get_monotonic_time();
     b->styles = ns_engine_relayout(b->doc, b->base_url, b->vw, b->vh,
                                    b->images, b->anim, b->js,
@@ -5059,6 +5076,8 @@ ns_browser_press(ns_browser *browser, int x, int y, int mods)
     return ns_browser_press_full(browser, x, y, mods, 0, 1);
 }
 
+static void browser_end_composition(ns_browser *b);
+
 char *
 ns_browser_press_full(ns_browser *browser, int x, int y, int mods, int button,
                       int clicks)
@@ -5069,6 +5088,7 @@ ns_browser_press_full(ns_browser *browser, int x, int y, int mods, int button,
     ns_js_note_pointer_input(browser->js, TRUE);
     browser_damp_reset(browser);
     g_clear_pointer(&browser->pending_nav, g_free);
+    browser_end_composition(browser);
     gboolean extending = (mods & 1) != 0 &&
                          ns_selection_has_range(&browser->selection);
     if (!extending) {
@@ -5671,6 +5691,9 @@ browser_input_replace(ns_browser *b, ns_node *node, gsize del_start,
         gboolean prevented = FALSE;
         ns_js_dispatch_input_event(b->js, node, "beforeinput", input_type,
                                    data, &prevented);
+        if (strcmp(input_type, "insertCompositionText") == 0)
+            ns_js_dispatch_composition_event(b->js, node, "compositionupdate",
+                                             insert);
         if (prevented || ns_js_focused_node(b->js) != node) {
             g_string_free(s, TRUE);
             return;
@@ -5691,6 +5714,71 @@ browser_input_replace(ns_browser *b, ns_node *node, gsize del_start,
         (void)ns_js_consume_mutated(b->js);
         browser_adopt_control_selection(b, node);
     }
+}
+
+static void
+browser_end_composition(ns_browser *b)
+{
+    if (!b->composition_text) return;
+    char *text = g_steal_pointer(&b->composition_text);
+    const ns_node *node = b->composition_node;
+    b->composition_node = NULL;
+    b->composition_start = 0;
+    ns_js_set_composing(b->js, FALSE);
+    if (b->js && ns_js_focused_node(b->js) == node)
+        ns_js_dispatch_composition_event(b->js, node, "compositionend", text);
+    b->dirty = TRUE;
+    g_free(text);
+}
+
+static gboolean
+browser_begin_composition(ns_browser *b, ns_node *field, gsize *lo, gsize *hi)
+{
+    browser_field_selection(b, field, lo, hi);
+    char *replaced = g_strndup(ns_node_editable_value(field) + *lo, *hi - *lo);
+    ns_js_dispatch_composition_event(b->js, field, "compositionstart",
+                                     replaced);
+    g_free(replaced);
+    if (ns_js_focused_node(b->js) != field || !ns_node_editable_value(field))
+        return FALSE;
+    browser_field_selection(b, field, lo, hi);
+    b->composition_node = field;
+    b->composition_start = *lo;
+    b->composition_text = g_strdup("");
+    ns_js_set_composing(b->js, TRUE);
+    return TRUE;
+}
+
+static gboolean
+browser_compose(ns_browser *b, const char *text, int caret_chars)
+{
+    if (b->composition_text && !browser_composing(b))
+        browser_end_composition(b);
+    ns_node *field = browser_focused_field(b);
+    if (!browser_field_writable(field) ||
+        browser_input_takes_date_picker(field) ||
+        !ns_node_editable_value(field) ||
+        (!*text && !b->composition_text))
+        return FALSE;
+    gsize lo, hi;
+    if (b->composition_text) {
+        lo = b->composition_start;
+        hi = lo + strlen(b->composition_text);
+    } else if (!browser_begin_composition(b, field, &lo, &hi)) {
+        return FALSE;
+    }
+    g_free(b->composition_text);
+    b->composition_text = g_strdup(text);
+    browser_input_replace(b, field, lo, hi, text, "insertCompositionText");
+    if (browser_composing(b) && caret_chars >= 0 &&
+        caret_chars < g_utf8_strlen(text, -1)) {
+        b->caret_byte = lo + (gsize)(g_utf8_offset_to_pointer(text,
+                                                              caret_chars) -
+                                     text);
+        b->sel_anchor_byte = b->caret_byte;
+    }
+    b->dirty = TRUE;
+    return TRUE;
 }
 
 static gboolean
@@ -5936,11 +6024,22 @@ ns_browser_key_full(ns_browser *browser, int kind, const char *key,
     if (!target) return NULL;
     gboolean field_edited = FALSE;
 
-    if (kind == 2) {
+    if (kind == NS_KEY_COMPOSE || kind == NS_KEY_COMPOSE_CANCEL) {
+        browser->key_text_suppressed = FALSE;
+        const char *text = kind == NS_KEY_COMPOSE && key ? key : "";
+        if (g_utf8_validate(text, -1, NULL))
+            field_edited = browser_compose(browser, text, keycode);
+        if (!*text) browser_end_composition(browser);
+        browser->datalist_suppressed = FALSE;
+    } else if (kind == NS_KEY_TEXT) {
         const ns_node *f = ns_js_focused_node(browser->js);
         gboolean suppressed = browser->key_text_suppressed;
         browser->key_text_suppressed = FALSE;
-        if (!suppressed && browser_input_takes_date_picker(f) && key &&
+        if (browser_composing(browser) && key &&
+            g_utf8_validate(key, -1, NULL)) {
+            field_edited = browser_compose(browser, key, -1);
+            browser_end_composition(browser);
+        } else if (!suppressed && browser_input_takes_date_picker(f) && key &&
             *key) {
             browser_date_entry_type(browser, (ns_node *)f, key);
             field_edited = TRUE;
@@ -5996,7 +6095,8 @@ ns_browser_key_full(ns_browser *browser, int kind, const char *key,
         if (out_prevented && prevented)
             *out_prevented = 1;
         browser->keydown_prevented = kind == 0 && prevented;
-        browser->key_text_suppressed = kind == 0 && prevented;
+        browser->key_text_suppressed = kind == 0 && prevented &&
+                                       g_strcmp0(key, "Process") != 0;
         if (ns_js_consume_mutated(browser->js)) browser->dirty = TRUE;
         if (kind == 0 && prevented) browser_adopt_page_selection(browser);
 
@@ -6137,6 +6237,20 @@ ns_browser_focused_editable(ns_browser *browser)
         return 0;
     const ns_node *f = ns_js_focused_node(browser->js);
     return f && browser_node_takes_text(f) ? 1 : 0;
+}
+
+int
+ns_browser_caret_rect(ns_browser *browser, int *out_x, int *out_y, int *out_h,
+                      int *out_secret)
+{
+    if (!ns_browser_focused_editable(browser)) return 0;
+    double x = 0, y = 0, h = 0;
+    if (!ns_box_caret_rect(browser->layout, &x, &y, &h)) return 0;
+    *out_x = (int)CLAMP(x, -1e6, 1e8);
+    *out_y = (int)CLAMP(y, -1e6, 1e8);
+    *out_h = (int)CLAMP(ceil(h), 1.0, 1e4);
+    *out_secret = !browser_field_copyable(ns_js_focused_node(browser->js));
+    return 1;
 }
 
 int
@@ -6642,5 +6756,6 @@ ns_browser_close(ns_browser *browser)
     g_free(browser->range_drag_start);
     g_free(browser->remote_ip);
     if (browser->console_buf) g_string_free(browser->console_buf, TRUE);
+    g_free(browser->composition_text);
     g_free(browser);
 }

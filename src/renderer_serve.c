@@ -655,6 +655,13 @@ render_reply(ns_renderer_session *s, int ctrl_w, const render_view *rv,
     if (ns_browser_pointer_locked(s->cur) && hn > 0 && (size_t)hn < sizeof hdrs)
         hn += snprintf(hdrs + hn, sizeof hdrs - (size_t)hn,
                        "X-Pointer-Lock: 1\r\n");
+    int caret_x = 0, caret_y = 0, caret_h = 0, caret_secret = 0;
+    if (ns_browser_caret_rect(s->cur, &caret_x, &caret_y, &caret_h,
+                              &caret_secret) &&
+        hn > 0 && (size_t)hn < sizeof hdrs)
+        hn += snprintf(hdrs + hn, sizeof hdrs - (size_t)hn,
+                       "X-Caret: %d %d %d %d\r\n", caret_x, caret_y, caret_h,
+                       caret_secret);
     if (ns_net_history_clear_pending() && hn > 0 && (size_t)hn < sizeof hdrs)
         hn += snprintf(hdrs + hn, sizeof hdrs - (size_t)hn,
                        "X-History-Clear: 1\r\n");
