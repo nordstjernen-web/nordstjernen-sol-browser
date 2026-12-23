@@ -806,13 +806,6 @@ ns_ws_protocol(ns_ws *ws)
         ? ws->protocol : "";
 }
 
-int
-ns_ws_state_get(ns_ws *ws)
-{
-    if (!ws) return NS_WS_STATE_CLOSED;
-    return g_atomic_int_get(&ws->state);
-}
-
 void
 ns_ws_free(ns_ws *ws)
 {

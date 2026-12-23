@@ -48808,10 +48808,6 @@ ns_element_get_ownerDocument(JSContext *ctx, JSValueConst this_val)
     JSValue own = JS_GetPropertyStr(ctx, this_val, "__ndOwnerDoc");
     if (JS_IsObject(own)) return own;
     JS_FreeValue(ctx, own);
-    JSValue noown = JS_GetPropertyStr(ctx, this_val, "__ndNoOwnerDoc");
-    gboolean no_owner = JS_ToBool(ctx, noown) > 0;
-    JS_FreeValue(ctx, noown);
-    if (no_owner) return JS_NULL;
     if (!js->current_doc) return JS_NULL;
     return ns_make_element(ctx, js->current_doc);
 }

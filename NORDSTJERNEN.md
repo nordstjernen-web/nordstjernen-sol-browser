@@ -159,7 +159,7 @@ seccomp skipped. The mechanics live in `docs/security-model.md`.
   signtool + timestamp now; flip on once a cert is procured.
 
 **Later**
-- 5 · Reader mode · 6 · APNG playback · 9 · macOS notarized DMG.
+- 5 · Reader mode.
 
 ## Future focus areas
 
@@ -192,18 +192,11 @@ committed, listed to keep the long view in one place:
 - **`iframe` rendering** — `sandbox` is parsed and enforced, but nested
   document rendering is still limited. Real child-document layout/paint
   would close one of the larger remaining HTML gaps.
-- **Image animation** — APNG/animated-WebP playback (GIF animation
-  already works through the Wuffs path).
 - **Accessibility** — no AT-SPI / accessibility tree is exposed yet;
   a minimal accessible-name + role surface would be a high-value,
   self-contained slice.
-- **WebGL extensions** — `getExtension()` implements
-  `WEBGL_debug_renderer_info` and `EXT_texture_filter_anisotropic` and
-  returns `null` for the rest; a small allow-list of further widely-used,
-  safe extensions (e.g. instancing, `OES_*` float textures) would
-  unblock more content without re-architecting `src/webgl.c`.
-- **Packaging reach** — a signed Windows build and a notarized macOS
-  DMG are the distribution-side levers.
+- **Packaging reach** — a signed Windows build is the distribution-side
+  lever.
 
 **Done:** process-per-tab renderers behind the IPC +
 shared-memory-framebuffer boundary (the GTK shell is a thin display

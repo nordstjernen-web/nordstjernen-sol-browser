@@ -985,12 +985,6 @@ ns_html_stream_feed(ns_html_stream *stream, const char *data, gsize len)
 }
 
 ns_node *
-ns_html_stream_document(const ns_html_stream *stream)
-{
-    return stream ? stream->root : NULL;
-}
-
-ns_node *
 ns_html_stream_finish(ns_html_stream *stream)
 {
     if (!stream) return NULL;

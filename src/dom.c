@@ -979,12 +979,6 @@ ns_tag_lookup(const char *name)
     return NS_TAG_UNKNOWN;
 }
 
-const char *
-ns_tag_name(ns_tag tag)
-{
-    return tag > NS_TAG_UNKNOWN && tag < NS_TAG_COUNT ? ns_tag_names[tag] : NULL;
-}
-
 ns_node *
 ns_node_new_element(char *name)
 {
@@ -1396,12 +1390,6 @@ ns_node_extra_get(ns_node *n)
 {
     if (!n->extra) n->extra = g_new0(ns_node_extra, 1);
     return n->extra;
-}
-
-void
-ns_node_set_tpl_content(ns_node *n, ns_node *content)
-{
-    if (content || n->extra) ns_node_extra_get(n)->tpl_content = content;
 }
 
 void

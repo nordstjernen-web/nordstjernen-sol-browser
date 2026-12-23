@@ -3,6 +3,12 @@ Changelog:
 
 1.0.61-dev:
 ======
+* Unused code is gone: six engine functions, a WebAuthn helper, a user
+  agent constant, a leftover ownerDocument check and four polyfill helpers
+  that nothing called.
+* Docs: the full WPT reports of 5 and 8 December, which the one of
+  10 December replaces, and the June 2026 history in `Benchmarking.md` are
+  removed; `NORDSTJERNEN.md` no longer lists finished work as planned.
 * The source tree has the build file, threat model and guidelines that
   Anthropic's OSS Scanner uses to look for vulnerabilities (`.oss-scanner/`).
 * Security: closing a window right after clicking its address bar no longer

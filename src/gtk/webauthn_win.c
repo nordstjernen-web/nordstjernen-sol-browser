@@ -76,12 +76,6 @@ wa_load(void)
 }
 
 gboolean
-ns_webauthn_platform_available(void)
-{
-    return wa_load();
-}
-
-gboolean
 ns_webauthn_platform_uv_available(void)
 {
     BOOL available = FALSE;
