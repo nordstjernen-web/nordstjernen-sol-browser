@@ -647,6 +647,7 @@ ns_security_sandbox_init(const char *self_exe)
     struct ns_landlock_ruleset_attr attr = { .handled_access_fs = fs_all };
     if (abi >= 6) {
         attr.scoped = LANDLOCK_SCOPE_SIGNAL;
+        g_setenv("IBUS_USE_PORTAL", "1", FALSE);
         if (ns_landlock_scope_abstract_sockets)
             attr.scoped |= LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET;
     }

@@ -177,6 +177,8 @@ typedef struct {
     gboolean         popup;
     gboolean         webauthn;
     gboolean         pointer_lock;
+    int              caret_x, caret_y, caret_h;
+    gboolean         caret_secret;
     unsigned long    session_gen;
     char            *clipboard;
     GdkTexture      *texture;
@@ -406,6 +408,8 @@ struct NsProcView {
     gint64      last_anim_frame_us;
     guint       anim_timeout_id;
     gint64      page_due_us;
+    gboolean    im_composing;
+    guint       im_cancel_id;
     gint64      caret_due_us;
     gboolean    page_animating;
     int         page_wake_ms;
@@ -1869,6 +1873,10 @@ worker_main(gpointer data)
                 res->popup = fr.popup ? TRUE : FALSE;
                 res->webauthn = fr.webauthn ? TRUE : FALSE;
                 res->pointer_lock = fr.pointer_lock ? TRUE : FALSE;
+                res->caret_x = fr.caret_x;
+                res->caret_y = fr.caret_y;
+                res->caret_h = fr.caret_h;
+                res->caret_secret = fr.caret_secret != 0;
                 res->history_clear = fr.history_clear ? TRUE : FALSE;
                 res->session_gen = fr.session_gen;
                 if (fr.clipboard && v->proc)
@@ -3219,6 +3227,36 @@ keyval_js_keycode(guint keyval)
     return name ? name->keycode : 0;
 }
 
+static guint
+key_on_latin_layout(NsProcView *v, guint keyval)
+{
+    if (gdk_keyval_to_unicode(keyval) < 0x80 || !v->area)
+        return keyval;
+    GdkDisplay *display = gtk_widget_get_display(v->area);
+    GdkKeymapKey *keys = NULL;
+    int n_keys = 0;
+    guint latin = keyval;
+    if (!gdk_display_map_keyval(display, keyval, &keys, &n_keys))
+        return keyval;
+    for (int i = 0; i < n_keys && latin == keyval; i++) {
+        GdkKeymapKey *places = NULL;
+        guint *keyvals = NULL;
+        int n = 0;
+        if (!gdk_display_map_keycode(display, keys[i].keycode, &places,
+                                     &keyvals, &n))
+            continue;
+        for (int k = 0; k < n && latin == keyval; k++) {
+            gunichar c = gdk_keyval_to_unicode(keyvals[k]);
+            if (places[k].level == 0 && c > 0x20 && c < 0x7f)
+                latin = keyvals[k];
+        }
+        g_free(places);
+        g_free(keyvals);
+    }
+    g_free(keys);
+    return latin;
+}
+
 static void
 start_key_full(NsProcView *v, int kind, guint keyval, GdkModifierType state,
                int fallback_scroll, double fallback_x, double fallback_y)
@@ -3230,7 +3268,8 @@ start_key_full(NsProcView *v, int kind, guint keyval, GdkModifierType state,
     req->type = REQ_KEY;
     req->seq = kind == 0 ? ++v->key_seq : v->key_seq;
     req->kind = kind;
-    req->keycode = keyval_js_keycode(keyval);
+    guint latin = key_on_latin_layout(v, keyval);
+    req->keycode = keyval_js_keycode(latin);
     req->fallback_scroll = fallback_scroll;
     req->fallback_x = fallback_x;
     req->fallback_y = fallback_y;
@@ -3240,7 +3279,7 @@ start_key_full(NsProcView *v, int kind, guint keyval, GdkModifierType state,
                 ((state & GDK_META_MASK)    ? 8 : 0) |
                 (kind == 0 ? NS_KEY_MOD_TEXT_SEPARATE : 0);
     req->key = g_strdup(keyval_js_key(keyval, keybuf, sizeof keybuf));
-    req->code = g_strdup(keyval_js_code(keyval, codebuf, sizeof codebuf));
+    req->code = g_strdup(keyval_js_code(latin, codebuf, sizeof codebuf));
     push_req(v, req);
 }
 
@@ -3251,19 +3290,64 @@ start_key(NsProcView *v, int kind, guint keyval, GdkModifierType state)
 }
 
 static void
-start_key_text(NsProcView *v, int kind, const char *text)
+start_key_text_at(NsProcView *v, int kind, const char *text, int caret)
 {
-    if (!v->opened || !text || !*text)
+    if (!v->opened || !text)
         return;
     Req *req = g_new0(Req, 1);
     req->type = REQ_KEY;
-    req->seq = kind == 2 ? v->key_seq : ++v->key_seq;
+    req->seq = kind == NS_KEY_PASTE ? ++v->key_seq : v->key_seq;
     req->kind = kind;
-    req->keycode = 0;
+    req->keycode = caret;
     req->mods = 0;
     req->key = g_strdup(text);
     req->code = g_strdup("");
     push_req(v, req);
+}
+
+static void
+start_key_text(NsProcView *v, int kind, const char *text)
+{
+    if (text && *text)
+        start_key_text_at(v, kind, text, 0);
+}
+
+static void
+pv_im_drop_cancel(NsProcView *v)
+{
+    if (!v->im_cancel_id)
+        return;
+    g_source_remove(v->im_cancel_id);
+    v->im_cancel_id = 0;
+}
+
+static gboolean
+pv_im_cancel_cb(gpointer data)
+{
+    NsProcView *v = data;
+    v->im_cancel_id = 0;
+    start_key_text_at(v, NS_KEY_COMPOSE_CANCEL, "", 0);
+    return G_SOURCE_REMOVE;
+}
+
+static void
+pv_im_flush_cancel(NsProcView *v)
+{
+    if (!v->im_cancel_id)
+        return;
+    pv_im_drop_cancel(v);
+    start_key_text_at(v, NS_KEY_COMPOSE_CANCEL, "", 0);
+}
+
+static void
+pv_im_finish(NsProcView *v)
+{
+    pv_im_flush_cancel(v);
+    if (!v->im_composing || !v->im)
+        return;
+    gtk_im_context_reset(v->im);
+    pv_im_drop_cancel(v);
+    v->im_composing = FALSE;
 }
 
 static void
@@ -3272,7 +3356,62 @@ on_im_commit(GtkIMContext *im, const char *text, gpointer data)
     (void)im;
     NsProcView *v = data;
     if (!v || !v->opened || !text || !*text) return;
-    start_key_text(v, 2, text);
+    pv_im_drop_cancel(v);
+    v->im_composing = FALSE;
+    start_key_text(v, NS_KEY_TEXT, text);
+}
+
+static void
+on_im_preedit_changed(GtkIMContext *im, gpointer data)
+{
+    NsProcView *v = data;
+    if (!v || !v->opened) return;
+    char *text = NULL;
+    int caret = 0;
+    gtk_im_context_get_preedit_string(im, &text, NULL, &caret);
+    if (text && *text) {
+        pv_im_drop_cancel(v);
+        v->im_composing = TRUE;
+        start_key_text_at(v, NS_KEY_COMPOSE, text, caret);
+    } else if (v->im_composing) {
+        v->im_composing = FALSE;
+        pv_im_drop_cancel(v);
+        v->im_cancel_id = g_idle_add(pv_im_cancel_cb, v);
+    }
+    g_free(text);
+}
+
+static void
+start_key_composing(NsProcView *v, guint keyval)
+{
+    char codebuf[16] = {0};
+    guint latin = key_on_latin_layout(v, keyval);
+    Req *req = g_new0(Req, 1);
+    req->type = REQ_KEY;
+    req->seq = ++v->key_seq;
+    req->kind = NS_KEY_DOWN;
+    req->keycode = 229;
+    req->key = g_strdup("Process");
+    req->code = g_strdup(keyval_js_code(latin, codebuf, sizeof codebuf));
+    push_req(v, req);
+}
+
+static void
+pv_im_place(NsProcView *v, const Res *res)
+{
+    if (!v->im || res->caret_h <= 0 || !gtk_widget_has_focus(v->area))
+        return;
+    double s = cur_scale(v);
+    GdkRectangle at = {
+        .x = (int)((res->caret_x - v->scroll_x) * s),
+        .y = (int)((res->caret_y - v->scroll_y) * s),
+        .width = 1,
+        .height = MAX(1, (int)(res->caret_h * s)),
+    };
+    gtk_im_context_set_cursor_location(v->im, &at);
+    g_object_set(v->im, "input-purpose",
+                 res->caret_secret ? GTK_INPUT_PURPOSE_PASSWORD
+                                   : GTK_INPUT_PURPOSE_FREE_FORM, NULL);
 }
 
 static void
@@ -4609,6 +4748,7 @@ on_result(gpointer data)
             pv_wheel_answered(v, res->wheel_prevented);
         if (current && res->ok) {
             v->caret_blinking = res->caret_blinking;
+            pv_im_place(v, res);
             v->caret_due_us = g_get_monotonic_time() + NS_PROC_CARET_BLINK_US;
             note_anim(v, res->animating, res->wake_ms);
             if (res->ph > 0 && res->ph != v->page_h) {
@@ -5936,6 +6076,7 @@ on_pressed(GtkGestureClick *gesture, int n_press, double x, double y,
     if (!v->opened)
         return;
     pv_note_user_action(v);
+    pv_im_finish(v);
     GdkModifierType mods =
         gtk_event_controller_get_current_event_state(
             GTK_EVENT_CONTROLLER(gesture));
@@ -6128,12 +6269,19 @@ on_key(GtkEventControllerKey *ctrl, guint keyval, guint keycode,
         console_set_open(v, !v->console_open);
         return TRUE;
     }
+    guint latin = state & GDK_CONTROL_MASK ? key_on_latin_layout(v, keyval)
+                                           : keyval;
     if ((state & GDK_CONTROL_MASK) && (state & GDK_SHIFT_MASK) &&
-        (keyval == GDK_KEY_j || keyval == GDK_KEY_J)) {
+        (latin == GDK_KEY_j || latin == GDK_KEY_J)) {
         console_set_open(v, !v->console_open);
         return TRUE;
     }
-    EditOp edit = edit_op_for_key(keyval, state);
+    pv_im_flush_cancel(v);
+    if (v->im_composing) {
+        start_key_composing(v, keyval);
+        return FALSE;
+    }
+    EditOp edit = edit_op_for_key(latin, state);
     if (edit != EDIT_NONE) {
         start_key(v, 0, keyval, state);
         run_edit_op(v, edit);
@@ -6148,7 +6296,7 @@ on_key(GtkEventControllerKey *ctrl, guint keyval, guint keycode,
     }
     if (state & GDK_CONTROL_MASK) {
         start_key(v, 0, keyval, state);
-        switch (keyval) {
+        switch (latin) {
         case GDK_KEY_plus:
         case GDK_KEY_equal:
         case GDK_KEY_KP_Add:      ns_proc_view_zoom_in(v); return TRUE;
@@ -6229,6 +6377,9 @@ on_area_destroy(GtkWidget *widget, gpointer data)
         ns_perm_remove_listener(v->perm_listener);
         v->perm_listener = 0;
     }
+    pv_im_drop_cancel(v);
+    if (v->im)
+        g_signal_handlers_disconnect_by_data(v->im, v);
     g_clear_object(&v->im);
     disarm_anim(v);
     if (v->hover_after_scroll_id) {
@@ -6822,6 +6973,8 @@ ns_proc_view_new(void)
     v->im = gtk_im_multicontext_new();
     gtk_im_context_set_client_widget(v->im, v->area);
     g_signal_connect(v->im, "commit", G_CALLBACK(on_im_commit), v);
+    g_signal_connect(v->im, "preedit-changed",
+                     G_CALLBACK(on_im_preedit_changed), v);
     gtk_event_controller_key_set_im_context(
         GTK_EVENT_CONTROLLER_KEY(text_input), v->im);
     gtk_widget_add_controller(v->area, text_input);

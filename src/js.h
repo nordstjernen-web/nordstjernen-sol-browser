@@ -352,6 +352,9 @@ gboolean ns_js_dispatch_input_event(ns_js *js, const ns_node *target,
                                     const char *type, const char *input_type,
                                     const char *data,
                                     gboolean *default_prevented);
+void     ns_js_set_composing(ns_js *js, gboolean composing);
+gboolean ns_js_dispatch_composition_event(ns_js *js, const ns_node *target,
+                                          const char *type, const char *data);
 gboolean ns_js_dispatch_clipboard_event(ns_js *js, const ns_node *target,
                                         const char *type, const char *text,
                                         gboolean *default_prevented);

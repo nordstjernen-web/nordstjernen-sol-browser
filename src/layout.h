@@ -63,6 +63,7 @@ typedef enum ns_inline_attr_kind {
     NS_INLINE_FONT_VARIANT,
     NS_INLINE_CARET,
     NS_INLINE_SELECTION,
+    NS_INLINE_COMPOSITION,
     NS_INLINE_ELEMENT,
     NS_INLINE_SPACER,
     NS_INLINE_SPELLCHECK,
@@ -350,6 +351,7 @@ void ns_layout_set_datalist_open(gboolean open);
 #define NS_DATE_PICKER_NEXT 2
 void ns_layout_set_date_picker(const ns_node *input, int year, int month);
 void ns_layout_set_date_entry(const ns_node *input, const char *digits);
+void ns_layout_set_composition(gsize start, gsize len);
 int ns_layout_date_picker_hit(const struct ns_box *root, double x, double y,
                               const ns_node *input);
 
@@ -371,6 +373,7 @@ guint ns_box_scroll_epoch(void);
 GHashTable *ns_box_scroll_save(const ns_box *root);
 void ns_box_scroll_restore(ns_box *root, GHashTable *map);
 void ns_box_reveal_caret(ns_box *field);
+gboolean ns_box_caret_rect(const ns_box *root, double *x, double *y, double *h);
 gboolean ns_box_is_fixed(const ns_box *b);
 void ns_box_sticky_offset(const ns_box *b, double vp_x0, double vp_y0,
                           double vp_x1, double vp_y1,

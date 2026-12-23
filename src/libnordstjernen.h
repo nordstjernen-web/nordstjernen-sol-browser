@@ -117,12 +117,24 @@ char *ns_browser_release_full(ns_browser *browser, int x, int y, int button,
 
 #define NS_KEY_MOD_TEXT_SEPARATE 16
 
+enum {
+    NS_KEY_DOWN           = 0,
+    NS_KEY_UP             = 1,
+    NS_KEY_TEXT           = 2,
+    NS_KEY_PRESS          = 3,
+    NS_KEY_PASTE          = 4,
+    NS_KEY_COMPOSE        = 5,
+    NS_KEY_COMPOSE_CANCEL = 6,
+};
+
 char *ns_browser_key(ns_browser *browser, int kind, const char *key,
                      const char *code, int keycode, int mods);
 char *ns_browser_key_full(ns_browser *browser, int kind, const char *key,
                           const char *code, int keycode, int mods,
                           int *out_prevented);
 int   ns_browser_focused_editable(ns_browser *browser);
+int   ns_browser_caret_rect(ns_browser *browser, int *out_x, int *out_y,
+                            int *out_h, int *out_secret);
 char *ns_browser_focused_editable_value(ns_browser *browser,
                                         size_t *out_caret,
                                         size_t *out_anchor);

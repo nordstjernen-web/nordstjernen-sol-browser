@@ -421,6 +421,9 @@ ns_search_engine_name(void)
         { "google.com", "Google" },       { "duckduckgo.com", "DuckDuckGo" },
         { "startpage.com", "Startpage" }, { "bing.com", "Bing" },
         { "brave.com", "Brave" },         { "wikipedia.org", "Wikipedia" },
+        { "yandex.ru", "Yandex" },         { "yandex.com", "Yandex" },
+        { "ya.ru", "Yandex" },             { "baidu.com", "Baidu" },
+        { "yahoo.co.jp", "Yahoo! JAPAN" },
         { "liamprosser77.github.io", "GronnFalk" },
     };
     const ns_config *cfg = ns_config_get();

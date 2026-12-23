@@ -2032,6 +2032,16 @@ ns_layout_set_date_entry(const ns_node *input, const char *digits)
               sizeof g_date_entry_digits_for_layout);
 }
 
+static gsize g_composition_start_for_layout;
+static gsize g_composition_end_for_layout;
+
+void
+ns_layout_set_composition(gsize start, gsize len)
+{
+    g_composition_start_for_layout = start;
+    g_composition_end_for_layout = start + len;
+}
+
 static struct ns_image_cache *g_image_cache_for_layout;
 static const char    *g_base_url_for_layout;
 static const char    *g_document_url_for_layout;
@@ -4904,7 +4914,10 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
             if (cb > vlen) cb = vlen;
             if (ab > vlen) ab = vlen;
             gsize caret_pos = start, anchor_pos = start;
+            gsize comp_start = start, comp_end = start;
             for (gsize i = 0; i <= vlen; i++) {
+                if (i == g_composition_start_for_layout) comp_start = ctx->out->len;
+                if (i == g_composition_end_for_layout) comp_end = ctx->out->len;
                 if (i == cb) caret_pos = ctx->out->len;
                 if (i == ab) anchor_pos = ctx->out->len;
                 if (i == vlen) break;
@@ -4927,6 +4940,7 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
                                 ctx->out->len, NS_FIELD_TEXT_LINES, 0);
             if (focused) {
                 g_string_append(ctx->out, "\xc2\xa0");
+                emit_attr(ctx->attrs, NS_INLINE_COMPOSITION, comp_start, comp_end);
                 if (anchor_pos != caret_pos) {
                     gsize s0 = anchor_pos < caret_pos ? anchor_pos : caret_pos;
                     gsize s1 = anchor_pos < caret_pos ? caret_pos : anchor_pos;
@@ -5165,6 +5179,14 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
                 g_array_append_val(ctx->attrs, sc);
             }
             if (focused) {
+                if (text_map == NS_FIELD_TEXT_BYTES && !is_placeholder) {
+                    gsize shown = disp_end - val_start;
+                    gsize from = MAX(g_composition_start_for_layout, text_skip);
+                    gsize to = MAX(g_composition_end_for_layout, text_skip);
+                    emit_attr(ctx->attrs, NS_INLINE_COMPOSITION,
+                              val_start + MIN(from - text_skip, shown),
+                              val_start + MIN(to - text_skip, shown));
+                }
                 if (anchor_pos != caret_pos) {
                     gsize s0 = anchor_pos < caret_pos ? anchor_pos : caret_pos;
                     gsize s1 = anchor_pos < caret_pos ? caret_pos : anchor_pos;
@@ -5341,7 +5363,10 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
         if (anchor_byte > value_byte_len) anchor_byte = value_byte_len;
         gsize caret_pos = val_start;
         gsize anchor_pos = val_start;
+        gsize comp_start = val_start, comp_end = val_start;
         for (gsize i = 0; i <= value_byte_len; i++) {
+            if (i == g_composition_start_for_layout) comp_start = ctx->out->len;
+            if (i == g_composition_end_for_layout) comp_end = ctx->out->len;
             if (i == caret_byte) caret_pos = ctx->out->len;
             if (i == anchor_byte) anchor_pos = ctx->out->len;
             if (i == value_byte_len) break;
@@ -5389,6 +5414,7 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
             g_array_append_val(ctx->attrs, sc);
         }
         if (focused) {
+            emit_attr(ctx->attrs, NS_INLINE_COMPOSITION, comp_start, comp_end);
             if (anchor_pos != caret_pos) {
                 gsize s0 = anchor_pos < caret_pos ? anchor_pos : caret_pos;
                 gsize s1 = anchor_pos < caret_pos ? caret_pos : anchor_pos;
@@ -9314,6 +9340,7 @@ inline_attr_cacheable_kind(ns_inline_attr_kind k)
     case NS_INLINE_BUTTON:
     case NS_INLINE_CARET:
     case NS_INLINE_SELECTION:
+    case NS_INLINE_COMPOSITION:
         return FALSE;
     default:
         return TRUE;
@@ -27142,6 +27169,56 @@ box_inline_rects(const ns_box *root, const inline_rect_query *q)
         return NULL;
     }
     return out;
+}
+
+static gboolean
+box_caret_rect(const ns_box *b, double dx, double dy, const ns_mat4 *outer_xf,
+               GArray *out)
+{
+    ns_mat4 local_xf;
+    const ns_mat4 *xf = inline_rect_enter_box(b, dx, dy, outer_xf, &local_xf);
+    if (b->kind == NS_BOX_INLINE && b->text && b->attrs)
+        for (guint i = 0; i < b->attrs->len; i++) {
+            const ns_inline_attr *r = &g_array_index(b->attrs, ns_inline_attr, i);
+            if (r->kind != NS_INLINE_CARET || r->start >= strlen(b->text) ||
+                !ns_paint_inline_text_rects(b, r->start, 0, NULL, 0, out))
+                continue;
+            double *rect = &g_array_index(out, double, 0);
+            rect[0] += b->x + dx;
+            rect[1] += b->y + dy;
+            inline_rect_map(xf, &rect[0], &rect[1], &rect[2], &rect[3]);
+            return TRUE;
+        }
+    double cdx = dx - b->scroll_x;
+    double cdy = dy - b->scroll_y;
+    for (const ns_box *c = b->first_child; c; c = c->next_sibling)
+        if (box_caret_rect(c, cdx, cdy, xf, out)) return TRUE;
+    for (guint i = 0; b->inline_atomics && i < b->inline_atomics->len; i++) {
+        const ns_inline_atomic *atomic =
+            &g_array_index(b->inline_atomics, ns_inline_atomic, i);
+        if (!atomic->box) continue;
+        double adx = cdx + b->x + atomic->owner_offset_x +
+                     atomic->box->rel_dx - atomic->box->x;
+        double ady = cdy + b->y + atomic->owner_offset_y +
+                     atomic->box->rel_dy - atomic->box->y;
+        if (box_caret_rect(atomic->box, adx, ady, xf, out)) return TRUE;
+    }
+    return FALSE;
+}
+
+gboolean
+ns_box_caret_rect(const ns_box *root, double *x, double *y, double *h)
+{
+    if (!root) return FALSE;
+    GArray *rects = g_array_new(FALSE, FALSE, sizeof(double));
+    gboolean found = box_caret_rect(root, 0, 0, NULL, rects);
+    if (found) {
+        *x = g_array_index(rects, double, 0);
+        *y = g_array_index(rects, double, 1);
+        *h = g_array_index(rects, double, 3);
+    }
+    g_array_free(rects, TRUE);
+    return found;
 }
 
 GArray *

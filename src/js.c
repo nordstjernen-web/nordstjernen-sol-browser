@@ -41137,6 +41137,8 @@ ns_js_dispatch_key_event_full(ns_js *js, const ns_node *target, const char *type
     JS_SetPropertyStr(js->ctx, event, "altKey",   alt   ? JS_TRUE : JS_FALSE);
     JS_SetPropertyStr(js->ctx, event, "metaKey",  meta  ? JS_TRUE : JS_FALSE);
     JS_SetPropertyStr(js->ctx, event, "repeat",   JS_FALSE);
+    JS_SetPropertyStr(js->ctx, event, "isComposing",
+                      JS_NewBool(js->ctx, js->composing));
     ns_js_put_input_view(js, target, event, TRUE);
     return ns_js_dispatch_built_event(js, target, type, event, default_prevented);
 }
@@ -41165,15 +41167,40 @@ ns_js_dispatch_input_event(ns_js *js, const ns_node *target, const char *type,
     ns_event_adopt_interface(ctx, event, "InputEvent");
     JS_SetPropertyStr(ctx, event, "bubbles", JS_TRUE);
     JS_SetPropertyStr(ctx, event, "cancelable",
-                      JS_NewBool(ctx, strcmp(type, "beforeinput") == 0));
+                      JS_NewBool(ctx, strcmp(type, "beforeinput") == 0 &&
+                                      g_strcmp0(input_type,
+                                                "insertCompositionText") != 0));
     JS_SetPropertyStr(ctx, event, "inputType",
                       JS_NewString(ctx, input_type ? input_type : ""));
     JS_SetPropertyStr(ctx, event, "data",
                       data ? JS_NewString(ctx, data) : JS_NULL);
-    JS_SetPropertyStr(ctx, event, "isComposing", JS_FALSE);
+    JS_SetPropertyStr(ctx, event, "isComposing", JS_NewBool(ctx, js->composing));
     JS_SetPropertyStr(ctx, event, "dataTransfer", JS_NULL);
     return ns_js_dispatch_built_event(js, target, type, event,
                                       default_prevented);
+}
+
+void
+ns_js_set_composing(ns_js *js, gboolean composing)
+{
+    if (js) js->composing = composing;
+}
+
+gboolean
+ns_js_dispatch_composition_event(ns_js *js, const ns_node *target,
+                                 const char *type, const char *data)
+{
+    if (!js || !target || !type) return FALSE;
+    if (js->halted || js->in_pump) return FALSE;
+    JSContext *ctx = js->ctx;
+    JSValue event = ns_make_event(ctx, type, target);
+    ns_event_adopt_interface(ctx, event, "CompositionEvent");
+    JS_SetPropertyStr(ctx, event, "bubbles", JS_TRUE);
+    JS_SetPropertyStr(ctx, event, "cancelable",
+                      JS_NewBool(ctx, strcmp(type, "compositionstart") == 0));
+    JS_SetPropertyStr(ctx, event, "data", JS_NewString(ctx, data ? data : ""));
+    ns_js_put_input_view(js, target, event, TRUE);
+    return ns_js_dispatch_built_event(js, target, type, event, NULL);
 }
 
 static void

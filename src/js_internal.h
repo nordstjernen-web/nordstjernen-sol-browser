@@ -253,6 +253,7 @@ struct ns_js {
     GArray        *attr_element_refs;
     const ns_node *pointer_lock_element;
     const ns_node *pointer_lock_pending;
+    gboolean       composing;
     gboolean       locked_movement;
     int            locked_move_x;
     int            locked_move_y;
