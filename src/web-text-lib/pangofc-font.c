@@ -43,7 +43,6 @@ struct _PangoFcFontPrivate
 {
   NsPangoFcDecoder *decoder;
   NsPangoFcFontKey *key;
-  NsPangoFontFace *face;
 };
 
 static gboolean ns_pango_fc_font_real_has_char  (NsPangoFcFont *font,
@@ -81,7 +80,6 @@ static void                 ns_pango_fc_font_get_matrix      (NsPangoFont       
                                                            NsPangoMatrix      *matrix);
 static int                  ns_pango_fc_font_get_absolute_size (NsPangoFont        *font);
 static NsPangoVariant         ns_pango_fc_font_get_variant       (NsPangoFont        *font);
-static NsPangoFontFace *      ns_pango_fc_font_get_face          (NsPangoFont        *font);
 
 
 G_DEFINE_ABSTRACT_TYPE_WITH_CODE (NsPangoFcFont, ns_pango_fc_font, NS_TYPE_PANGO_FONT,
@@ -117,7 +115,6 @@ ns_pango_fc_font_class_init (NsPangoFcFontClass *class)
   pclass->get_matrix = ns_pango_fc_font_get_matrix;
   pclass->get_absolute_size = ns_pango_fc_font_get_absolute_size;
   pclass->get_variant = ns_pango_fc_font_get_variant;
-  pclass->get_face = ns_pango_fc_font_get_face;
 
   /**
    * NsPangoFcFont:pattern:
@@ -181,7 +178,6 @@ ns_pango_fc_font_finalize (GObject *object)
   if (priv->decoder)
     _ns_pango_fc_font_set_decoder (fcfont, NULL);
 
-  g_clear_object (&priv->face);
 
   G_OBJECT_CLASS (ns_pango_fc_font_parent_class)->finalize (object);
 }
@@ -870,22 +866,4 @@ ns_pango_fc_font_get_matrix (NsPangoFont   *font,
   matrix->yy = fc_matrix.yy;
   matrix->x0 = 0.;
   matrix->y0 = 0.;
-}
-
-static NsPangoFontFace *
-ns_pango_fc_font_get_face (NsPangoFont *font)
-{
-  NsPangoFcFont *fcfont = NS_PANGO_FC_FONT (font);
-  NsPangoFcFontPrivate *priv = fcfont->priv;
-
-  return priv->face;
-}
-
-void
-ns_pango_fc_font_set_face (NsPangoFcFont   *fcfont,
-                        NsPangoFontFace *face)
-{
-  NsPangoFcFontPrivate *priv = fcfont->priv;
-
-  g_set_object (&priv->face, face);
 }
