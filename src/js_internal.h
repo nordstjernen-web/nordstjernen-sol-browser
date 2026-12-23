@@ -65,6 +65,8 @@ typedef struct ns_perf_observer {
     GPtrArray *records;
 } ns_perf_observer;
 
+typedef struct ns_lock_client ns_lock_client;
+
 struct ns_js {
     JSRuntime    *rt;
     JSContext    *ctx;
@@ -78,6 +80,7 @@ struct ns_js {
     GPtrArray    *frame_ctxs;
     GHashTable   *pinned_realms;
     GPtrArray    *replaced_realms;
+    GPtrArray    *lock_clients;
     GHashTable   *realm_identities;
     GHashTable   *frame_contexts;
     GHashTable   *realm_frames;
@@ -516,6 +519,18 @@ gboolean ns_js_value_bytes(JSContext *ctx, JSValueConst value, const uint8_t **o
                            size_t *out_len, JSValue *out_holder);
 void ns_js_webauthn_install(JSContext *ctx, JSValueConst global);
 void ns_js_webauthn_reset(ns_js *js);
+void ns_js_queue_message_task(JSContext *ctx, JSJobFunc *func, int argc,
+                              JSValueConst *argv);
+
+typedef enum {
+    NS_LOCK_SCOPE_OK,
+    NS_LOCK_SCOPE_INACTIVE,
+    NS_LOCK_SCOPE_OPAQUE,
+} ns_lock_scope;
+
+ns_lock_scope ns_js_realm_lock_scope(JSContext *ctx, char **origin);
+void ns_js_locks_install(JSContext *ctx, JSValueConst global);
+void ns_js_locks_drop_realm(ns_js *js, const JSContext *realm);
 const ns_box *ns_box_find_by_dom(const ns_box *root, const ns_node *target);
 uint32_t ns_js_array_length(JSContext *ctx, JSValueConst arr);
 gboolean ns_webaudio_render_offline(JSContext *ctx, JSValueConst destination,
