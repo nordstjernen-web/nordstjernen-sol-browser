@@ -33,7 +33,6 @@ typedef struct NsWebAuthnCall {
     gboolean       resident_key;
 } NsWebAuthnCall;
 
-gboolean ns_webauthn_platform_available(void);
 gboolean ns_webauthn_platform_uv_available(void);
 void     ns_webauthn_platform_run(NsWebAuthnCall *call);
 void     ns_webauthn_platform_cancel(NsWebAuthnCall *call);

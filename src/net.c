@@ -9544,19 +9544,6 @@ ns_multipart_boundary(void)
                            r[0], r[1], r[2], r[3]);
 }
 
-void
-ns_multipart_quote_field(GString *out, const char *s)
-{
-    if (!out || !s) return;
-    for (const char *p = s; *p; p++) {
-        unsigned char c = (unsigned char)*p;
-        if      (c == '"')  g_string_append(out, "%22");
-        else if (c == '\r') g_string_append(out, "%0D");
-        else if (c == '\n') g_string_append(out, "%0A");
-        else                g_string_append_c(out, (char)c);
-    }
-}
-
 static char *g_form_submission_charset;
 
 void

@@ -27,7 +27,6 @@ G_BEGIN_DECLS
 #  define NS_NAV_PLATFORM        "Linux armv8l"
 #  define NS_UA_HINT_PLATFORM    "Android"
 #  define NS_UA_HINT_MOBILE      1
-#  define NS_SEC_CH_UA_MOBILE    "?1"
 #  define NS_USER_AGENT \
        "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 " \
        "(KHTML, like Gecko) Chrome/" NS_CHROME_VERSION \
@@ -51,7 +50,6 @@ G_BEGIN_DECLS
 #    define NS_UA_HINT_PLATFORM  "Linux"
 #  endif
 #  define NS_UA_HINT_MOBILE      0
-#  define NS_SEC_CH_UA_MOBILE    "?0"
 #  define NS_USER_AGENT \
        "Mozilla/5.0 (" NS_UA_PLATFORM_TOKEN ") AppleWebKit/537.36 " \
        "(KHTML, like Gecko) Chrome/" NS_CHROME_VERSION \
@@ -364,7 +362,6 @@ const char *ns_net_policy_message(void);
 
 
 char *ns_multipart_boundary(void);
-void  ns_multipart_quote_field(GString *out, const char *s);
 
 void  ns_form_set_submission_charset(const char *charset);
 void  ns_form_urlencoded_append_pair(GString *out, gboolean *first,

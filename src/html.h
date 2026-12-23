@@ -24,7 +24,6 @@ typedef struct ns_html_stream ns_html_stream;
 ns_html_stream *ns_html_stream_new(gboolean scripting);
 void     ns_html_stream_feed(ns_html_stream *stream, const char *data,
                              gsize len);
-ns_node *ns_html_stream_document(const ns_html_stream *stream);
 ns_node *ns_html_stream_finish(ns_html_stream *stream);
 void     ns_html_stream_cancel(ns_html_stream *stream);
 

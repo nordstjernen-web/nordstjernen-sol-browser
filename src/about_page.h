@@ -14,8 +14,6 @@ G_BEGIN_DECLS
 
 char *ns_about_read_first(const char *const *rel_paths, gsize *out_len);
 char *ns_about_logo_markup(void);
-char *ns_about_substitute(const char *template_text,
-                          const char *placeholder, const char *value);
 char *ns_about_localize(const char *template_text);
 char *ns_about_fill(const char *template_text, const char *const *keys,
                     char **values, gsize n);

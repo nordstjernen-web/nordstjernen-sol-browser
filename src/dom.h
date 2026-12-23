@@ -173,7 +173,6 @@ ns_node_src_col(const ns_node *n)
 }
 
 ns_node_extra *ns_node_extra_get(ns_node *n);
-void ns_node_set_tpl_content(ns_node *n, ns_node *content);
 void ns_node_set_source_position(ns_node *n, int line, int col);
 void ns_node_arm_invalidator(ns_node *n, ns_node_invalidator invalidate);
 void ns_node_disarm_invalidator(ns_node *n);
@@ -189,7 +188,6 @@ void ns_node_set_name_borrow(ns_node *n, const char *name);
 void ns_node_set_name_owned(ns_node *n, char *name);
 void ns_node_set_name_borrow_tag(ns_node *n, const char *name, ns_tag tag);
 ns_tag ns_tag_lookup(const char *name);
-const char *ns_tag_name(ns_tag tag);
 const char *ns_element_namespace_uri(const ns_node *n);
 void ns_node_set_text_borrow(ns_node *n, const char *text);
 guint64 ns_node_text_hash(ns_node *n);

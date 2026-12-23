@@ -426,12 +426,6 @@ ns_webauthn_free(NsWebAuthn *w)
 
 #if !defined(G_OS_WIN32)
 gboolean
-ns_webauthn_platform_available(void)
-{
-    return FALSE;
-}
-
-gboolean
 ns_webauthn_platform_uv_available(void)
 {
     return FALSE;

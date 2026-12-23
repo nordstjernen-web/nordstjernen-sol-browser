@@ -85,16 +85,6 @@ ns_about_logo_markup(void)
                            about_logo_data_uri());
 }
 
-char *
-ns_about_substitute(const char *template_text,
-                 const char *placeholder, const char *value)
-{
-    char **parts = g_strsplit(template_text, placeholder, -1);
-    char *joined = g_strjoinv(value, parts);
-    g_strfreev(parts);
-    return joined;
-}
-
 static void
 about_append_js_escaped(GString *out, const char *s)
 {

@@ -108,14 +108,6 @@
         replaceCtor(name, ctor);
     }
 
-    function idlConstants(ctor, table) {
-        Object.keys(table).forEach(function (key) {
-            var desc = { value: table[key], writable: false, enumerable: true, configurable: false };
-            Object.defineProperty(ctor, key, desc);
-            Object.defineProperty(ctor.prototype, key, desc);
-        });
-    }
-
     function idlEventHandlers(proto, types, stateOf) {
         types.forEach(function (type) {
             var name = 'on' + type;
@@ -210,7 +202,6 @@
     }
     globalThis.__ndNewDOMStringList = newDOMStringList;
 
-    function normHeader(k) { return String(k).toLowerCase(); }
     var HTTP_WS = /^[\t\n\r ]+|[\t\n\r ]+$/g;
     var HDR_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
     var HDR_BADVAL = /[\0\n\r]/;
@@ -4746,11 +4737,6 @@
             if (query === undefined || query === null) return null;
             if (keyRanges.has(query)) return query;
             return newKeyRange(query, query, false, false);
-        }
-
-        function unsignedLong(value) {
-            value = Number(value);
-            return isFinite(value) ? Math.floor(Math.abs(value)) % 4294967296 : 0;
         }
 
         function oneOf(value, allowed, iface, member, attribute) {
@@ -11937,15 +11923,6 @@
                 err.name = name;
                 return err;
             }
-        }
-
-        function rangeEx(code) {
-            var err = new Error('RangeException ' + code);
-            err.name = 'RangeException';
-            err.code = code;
-            err.BAD_BOUNDARYPOINTS_ERR = 1;
-            err.INVALID_NODE_TYPE_ERR = 2;
-            return err;
         }
 
         function isCharData(n) {
