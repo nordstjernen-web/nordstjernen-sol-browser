@@ -662,9 +662,7 @@ on_image_fetched(GObject *src, GAsyncResult *result, gpointer user_data)
         pending->img->error = err && err->message
             ? g_strdup(err->message) : g_strdup("fetch failed");
         g_clear_error(&err);
-        if (pending->cb) pending->cb(pending->img, pending->user_data);
-        g_ptr_array_remove_fast(pending->cache->pending, pending);
-        g_free(pending);
+        ns_image_fire_pending(pending);
         return;
     }
     pending->img->http_status = resp->status;
