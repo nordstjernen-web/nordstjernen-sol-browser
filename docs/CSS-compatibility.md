@@ -280,7 +280,7 @@ again, with a headless probe page and against the source: the animation,
 | Forms `:checked`/`:default`/`:indeterminate`/`:disabled`/`:enabled`/`:required`/`:optional`/`:valid`/`:invalid`/`:in-range`/`:out-of-range`/`:read-only`/`:read-write`/`:placeholder-shown`/`:blank` | ✅ | `:checked` matches an `option` by its live selectedness — including the implicitly selected first option of a non-`multiple` select — not just the `selected` content attribute |
 | `:lang()` / `:dir()` / `:defined` / `:open` / `:popover-open` / `:modal` / `:scope` | ✅ |
 | Shadow DOM `:host` / `:host()` / `:host-context()` / `::slotted()` / `::part()` | ✅ |
-| `:state()` | ❌ | the selector is not parsed; `ElementInternals.states` is a plain set that matches nothing |
+| `:state()` | ✅ | matches the names in `ElementInternals.states`, also inside `:host()`, `:not()`, `:is()` and `:has()` and after `::part()` |
 | Pseudo-elements `::before`/`::after`/`::first-letter`/`::first-line`/`::marker`/`::placeholder`/`::selection`/`::backdrop` | ✅ (`::backdrop` partial) |
 | `::-webkit-slider-thumb`/`::-webkit-slider-runnable-track` | ✅ (real boxes inside `input[type=range]`: size, margin, border, radius, shadow, background; the thumb needs `appearance: none`) |
 
@@ -343,7 +343,7 @@ pass. What that check found and is still open:
 | CSS Speech 1 | ❌ | no `speak`, `voice-*`, `pause`, `rest`, `cue` |
 | `text-box-trim` / `text-box-edge` / `text-box` | 🟡 | block containers, flex and grid items, inline-blocks, buttons and table cells, also when the first or last line belongs to a nested block; inline boxes, `::first-line` and columns are not trimmed |
 | Ruby layout | ❌ | `<rt>` renders inline after its base |
-| `:state()` | ❌ | the selector is not parsed; `ElementInternals.states` holds the names but nothing matches them |
+| `:state()` | ✅ | matches the names in `ElementInternals.states`; adding or deleting one restyles the element and what depends on it |
 | Parsed without effect | ❌ | `mask-border`, `font-palette`, `font-synthesis`, `font-optical-sizing`, `image-orientation`, `display: run-in`, `view-transition-name` |
 | View Transitions 1 | 🟡 | `document.startViewTransition()` cross-fades the whole page over 250 ms; elements with `view-transition-name` are not animated separately and the `::view-transition-*` pseudo-elements cannot be styled |
 
@@ -362,9 +362,7 @@ Ordered by how often they block ordinary browsing:
 
 1. `writing-mode` / full bidi — partial (no orthogonal-flow layout or
    full bidi override); affects CJK and some RTL layouts.
-2. `:state()`: custom elements that style themselves by custom state
-   get none of those rules.
-4. View timelines (`animation-timeline: view()`), which run on the
+2. View timelines (`animation-timeline: view()`), which run on the
    document clock instead of following the element through the viewport.
 
 (`border-image`, `border-collapse` shared-edge de-duplication, exact

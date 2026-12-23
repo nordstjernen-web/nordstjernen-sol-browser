@@ -33,6 +33,7 @@ typedef enum ns_node_kind {
 #define NS_MEDIA_STREAM_ATTR "data-nd-media-stream"
 #define NS_MEDIA_SIZE_ATTR "data-nd-media-size"
 #define NS_SPELLCHECK_ARMED_ATTR "data-nd-spellchecked"
+#define NS_CUSTOM_STATES_ATTR "data-nd-custom-states"
 #define NS_DOM_MAX_DEPTH 512
 
 typedef struct ns_attr {

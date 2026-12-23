@@ -66845,16 +66845,28 @@ ns_clipboard_item_ctor(JSContext *ctx, JSValueConst this_val,
 }
 
 static JSValue
-ns_custom_state_set_ctor(JSContext *ctx, JSValueConst this_val,
-                         int argc, JSValueConst *argv)
+ns_window_set_custom_states(JSContext *ctx, JSValueConst this_val,
+                            int argc, JSValueConst *argv)
 {
-    (void)this_val; (void)argc; (void)argv;
-    JSValue global = JS_GetGlobalObject(ctx);
-    JSValue set_ctor = JS_GetPropertyStr(ctx, global, "Set");
-    JS_FreeValue(ctx, global);
-    JSValue set = JS_CallConstructor(ctx, set_ctor, 0, NULL);
-    JS_FreeValue(ctx, set_ctor);
-    return set;
+    (void)this_val;
+    ns_js *js = js_from_ctx(ctx);
+    ns_node *el = argc >= 2 ? ns_unwrap_element_mut(argv[0]) : NULL;
+    if (!js || !el || el->kind != NS_NODE_ELEMENT) return JS_UNDEFINED;
+    const char *states = JS_ToCString(ctx, argv[1]);
+    if (!states) return JS_EXCEPTION;
+    char *before = g_strdup(ns_element_get_attr(el, NS_CUSTOM_STATES_ATTR));
+    if (g_strcmp0(before ? before : "", states) != 0) {
+        if (*states) ns_element_set_attr(el, NS_CUSTOM_STATES_ATTR, states);
+        else ns_element_remove_attr(el, NS_CUSTOM_STATES_ATTR);
+        if (ns_css_attr_may_affect_style(el, NS_CUSTOM_STATES_ATTR)) {
+            ns_css_mark_attr_dirty(el, NS_CUSTOM_STATES_ATTR, before);
+            js->mutated = TRUE;
+            if (js->repaint_cb) js->repaint_cb(js->repaint_user_data);
+        }
+    }
+    g_free(before);
+    JS_FreeCString(ctx, states);
+    return JS_UNDEFINED;
 }
 
 static gboolean
@@ -69481,7 +69493,8 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
     ns_bind_ctor(ctx, global, "StaticRange",  ns_static_range_ctor,   1);
     ns_bind_ctor(ctx, global, "VTTCue",       ns_vtt_cue_ctor,        3);
     ns_bind_ctor(ctx, global, "ClipboardItem", ns_clipboard_item_ctor, 1);
-    ns_bind_ctor(ctx, global, "CustomStateSet", ns_custom_state_set_ctor, 0);
+    ns_bind_fn(ctx, global, "__ndSetCustomStates",
+               ns_window_set_custom_states, 2);
     ns_webgl_install(ctx, global);
     ns_bind_ctor(ctx, global, "Audio",           ns_window_audio_ctor,           1);
     ns_bind_ctor(ctx, global, "AudioContext",    ns_audio_context_ctor,          1);
