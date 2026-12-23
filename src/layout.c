@@ -14170,6 +14170,15 @@ flex_item_keyword_width(ns_box *c, const ns_css_value *v, double cw,
                                    inherited ? inherited : c->style, inner);
 }
 
+static double
+flex_basis_keyword_width(ns_box *c, const ns_css_value *b, double cw,
+                         const ns_style *inherited)
+{
+    if (keyword_is(b, "content"))
+        return measure_max_content_width(c, inherited ? inherited : c->style);
+    return flex_item_keyword_width(c, b, cw, inherited);
+}
+
 static gboolean
 flex_main_basis_explicit(ns_box *c, double cw, const ns_style *inherited,
                          double *out)
@@ -14181,7 +14190,7 @@ flex_main_basis_explicit(ns_box *c, double cw, const ns_style *inherited,
         *out = flex_border_box_to_content(c, length_resolve(b, cw, 0));
         return TRUE;
     }
-    double keyword_basis = flex_item_keyword_width(c, b, cw, inherited);
+    double keyword_basis = flex_basis_keyword_width(c, b, cw, inherited);
     if (keyword_basis >= 0) {
         *out = keyword_basis;
         return TRUE;
@@ -14655,6 +14664,16 @@ flex_main_height_outer(const ns_box *c, const ns_css_value *v,
     return out;
 }
 
+static gboolean
+flex_basis_is_content_height(const ns_box *c)
+{
+    const ns_css_value *b = c->style ? c->style->values[NS_CSS_FLEX_BASIS] : NULL;
+    return keyword_is(b, "content") || size_keyword_is_intrinsic(b);
+}
+
+static double flex_item_stretch_main_height(const ns_box *c,
+                                            double container_main_size);
+
 static double
 flex_basis_main_height(const ns_box *c, double cross_size,
                        double container_main_size, gboolean *out_explicit)
@@ -14662,7 +14681,16 @@ flex_basis_main_height(const ns_box *c, double cross_size,
     *out_explicit = FALSE;
     const ns_style *s = c->style;
     if (!s) return 0;
+    if (flex_basis_is_content_height(c)) {
+        *out_explicit = c->measured_content_height >= 0;
+        return c->measured_content_height + c->padding.top + c->padding.bottom +
+               c->border.top + c->border.bottom;
+    }
     const ns_css_value *b = s->values[NS_CSS_FLEX_BASIS];
+    if (height_keyword_stretches(b) && container_main_size >= 0) {
+        *out_explicit = TRUE;
+        return flex_item_stretch_main_height(c, container_main_size);
+    }
     if (b && (b->kind == NS_CSS_V_LENGTH || b->kind == NS_CSS_V_CALC)) {
         if (value_is_percent(b) && container_main_size < 0) return 0;
         *out_explicit = TRUE;
@@ -15669,7 +15697,8 @@ flex_column_item_layout_deferrable(const ns_box *c, double pct_basis)
 {
     if (c->kind != NS_BOX_BLOCK || !c->first_child || !c->style) return FALSE;
     if (!flex_item_height_is_definite(c, pct_basis)) return FALSE;
-    if (size_keyword_is_intrinsic(c->style->values[NS_CSS_MAX_HEIGHT]))
+    if (size_keyword_is_intrinsic(c->style->values[NS_CSS_MAX_HEIGHT]) ||
+        flex_basis_is_content_height(c))
         return FALSE;
     return !box_inside_indefinite_measure(c);
 }

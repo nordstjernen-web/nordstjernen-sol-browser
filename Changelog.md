@@ -30,6 +30,10 @@ Changelog:
   contents, the technical details in `about:nordstjernen` and rare
   internal errors stay in English. Unused entries are gone from every
   catalogue.
+* Flexbox: `flex: 1 0 max-content` and the other content keywords
+  (`content`, `min-content`, `fit-content`, `stretch`) work, in the `flex`
+  shorthand and in `flex-basis`, for rows and columns. The shorthand
+  dropped them and used `0%`.
 
 1.0.60:
 ======
