@@ -158,6 +158,13 @@ typedef struct ns_box_media {
     GPtrArray *svg_images;
 } ns_box_media;
 
+typedef struct ns_column_set {
+    double y, height;
+    double first_x, stride, col_w;
+    int columns;
+    gboolean fills_box;
+} ns_column_set;
+
 typedef struct ns_grid_track_edges {
     double start, end;
 } ns_grid_track_edges;
@@ -191,6 +198,10 @@ typedef struct ns_box {
     gboolean inline_split_head;
     guint8 text_box_trimmed;
     gboolean inline_split_tail;
+    gboolean fragment_tail;
+    gboolean spans_columns;
+    struct ns_box *next_fragment;
+    GArray *column_sets;
     double line_continuation_x;
     gboolean phantom_line;
     double margin_top_through;
@@ -245,8 +256,6 @@ typedef struct ns_box {
 
     int colspan;
     int rowspan;
-    int columns;
-
     guint order_epoch;
     guint order_rank;
     guint order_end;

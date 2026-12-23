@@ -145,11 +145,12 @@ again, with a headless probe page and against the source: the animation,
 
 | Topic | Status | Notes |
 |-------|:--:|------|
-| `column-count` | ✅ | distributes block-level children across balanced columns |
-| `column-width` / `columns` shorthand | ✅ | used column count derived per spec (`floor((avail+gap)/(width+gap))`); verified on `<ol>`/`<ul>` reference lists |
+| `column-count` / `column-width` / `columns` | ✅ | used count per spec, `column-count` limited by `column-width` |
 | `column-gap` | ✅ | |
-| `column-rule` (`-width`/`-style`/`-color`) | ✅ | divider painted between filled columns (`src/paint.c`) |
-| Fragmenting a single inline/text run across columns | ✅ | plain inline text runs are split by wrapped line into balanced column fragments; links and text-style ranges are preserved |
+| `column-rule` (`-width`/`-style`/`-color`) | ✅ | drawn between filled columns of each column set (`src/paint.c`) |
+| Breaking content across columns | 🟡 | lines, blocks and empty boxes break, with `break-before` / `-after` / `-inside`, `orphans` and `widows`; tables, floats, nested multi-column boxes and absolutely positioned boxes move as a whole |
+| `column-fill` | ✅ | |
+| `column-span: all` | ✅ | direct children and elements nested in ordinary blocks |
 
 ## Tables (Tables 3)
 
@@ -339,7 +340,6 @@ pass. What that check found and is still open:
 | Flow-relative properties and `direction` | ✅ | the inline sides (`margin-inline-start`, `padding-inline-end`, `inset-inline-*`, `border-inline-*`, the shorthands, flow-relative radii) follow the element's `direction` in the cascade; `float` / `clear` take `inline-start` / `inline-end`. The block axis still maps to top/bottom in a vertical writing mode |
 | CSS Speech 1 | ❌ | no `speak`, `voice-*`, `pause`, `rest`, `cue` |
 | `text-box-trim` / `text-box-edge` / `text-box` | 🟡 | block containers, flex and grid items, inline-blocks, buttons and table cells, also when the first or last line belongs to a nested block; inline boxes, `::first-line` and columns are not trimmed |
-| `column-span: all` | ❌ | parsed, the element stays in its column |
 | Ruby layout | ❌ | `<rt>` renders inline after its base |
 | `:state()` | ❌ | the selector is not parsed; `ElementInternals.states` holds the names but nothing matches them |
 | Parsed without effect | ❌ | `mask-border`, `font-palette`, `font-synthesis`, `font-optical-sizing`, `image-orientation`, `display: run-in`, `view-transition-name` |
@@ -362,10 +362,9 @@ Ordered by how often they block ordinary browsing:
    full bidi override); affects CJK and some RTL layouts.
 2. Container `style()` queries never match, so a rule inside one is
    never applied.
-3. `column-span: all` — the element stays in its column.
-4. `:state()` — custom elements that style themselves by custom state
+3. `:state()`: custom elements that style themselves by custom state
    get none of those rules.
-5. View timelines (`animation-timeline: view()`), which run on the
+4. View timelines (`animation-timeline: view()`), which run on the
    document clock instead of following the element through the viewport.
 
 (`border-image`, `border-collapse` shared-edge de-duplication, exact

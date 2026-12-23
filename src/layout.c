@@ -666,12 +666,22 @@ reorder_children_by_order(ns_box *box)
     g_free(arr);
 }
 
+typedef struct column_flow {
+    const ns_box *root;
+    double x, w;
+} column_flow;
+
+static __thread column_flow g_column_flow;
+static __thread gboolean g_columns_fragmented;
+
+static gboolean box_fragments_in_columns(const ns_box *b);
+
 static gboolean
 style_is_multicol(const ns_style *s)
 {
     if (!s) return FALSE;
     const ns_css_value *cc = s->values[NS_CSS_COLUMN_COUNT];
-    if (cc && cc->kind == NS_CSS_V_LENGTH && cc->u.length.v >= 2) return TRUE;
+    if (cc && cc->kind == NS_CSS_V_LENGTH && cc->u.length.v >= 1) return TRUE;
     const ns_css_value *cw = s->values[NS_CSS_COLUMN_WIDTH];
     return cw && cw->kind == NS_CSS_V_LENGTH && cw->u.length.v > 0;
 }
@@ -1014,6 +1024,36 @@ inline_run_split(ns_box *run, gsize split)
 }
 
 static void
+box_adopt_children(ns_box *parent, ns_box *first)
+{
+    if (!first) return;
+    if (parent->last_child) parent->last_child->next_sibling = first;
+    else parent->first_child = first;
+    for (ns_box *c = first; c; c = c->next_sibling) {
+        c->parent = parent;
+        parent->last_child = c;
+    }
+}
+
+static void
+box_join_fragments(ns_box *box)
+{
+    for (ns_box *head = box->first_child; head; head = head->next_sibling) {
+        ns_box *tail;
+        while ((tail = head->next_fragment) && tail == head->next_sibling) {
+            box_adopt_children(head, tail->first_child);
+            tail->first_child = NULL;
+            head->next_fragment = tail->next_fragment;
+            head->next_sibling = tail->next_sibling;
+            if (box->last_child == tail) box->last_child = head;
+            tail->next_sibling = NULL;
+            ns_box_free(tail);
+        }
+        head->next_fragment = NULL;
+    }
+}
+
+static void
 inline_runs_join_splits(ns_box *box)
 {
     ns_box *prev = NULL;
@@ -1127,6 +1167,7 @@ ns_box_free(ns_box *box)
         if (cur->table_col_hints) g_array_free(cur->table_col_hints, TRUE);
         if (cur->grid_col_tracks) g_array_free(cur->grid_col_tracks, TRUE);
         if (cur->grid_row_tracks) g_array_free(cur->grid_row_tracks, TRUE);
+        if (cur->column_sets) g_array_free(cur->column_sets, TRUE);
         if (cur->inline_atomics) {
             for (guint i = 0; i < cur->inline_atomics->len; i++) {
                 ns_inline_atomic *ia = &g_array_index(cur->inline_atomics,
@@ -10255,222 +10296,6 @@ inline_box_form_hit(const ns_box *box, double local_x, double local_y,
     return field_hit;
 }
 
-static gboolean
-inline_attr_can_fragment(ns_inline_attr_kind k)
-{
-    switch (k) {
-    case NS_INLINE_INPUT_FIELD:
-    case NS_INLINE_INPUT_FIELD_FOCUSED:
-    case NS_INLINE_BUTTON:
-    case NS_INLINE_CHECKBOX:
-    case NS_INLINE_CHECKBOX_CHECKED:
-    case NS_INLINE_RADIO:
-    case NS_INLINE_RADIO_CHECKED:
-    case NS_INLINE_PROGRESS:
-    case NS_INLINE_METER:
-    case NS_INLINE_RANGE:
-    case NS_INLINE_CARET:
-    case NS_INLINE_SELECTION:
-    case NS_INLINE_FIELD_TEXT:
-        return FALSE;
-    default:
-        return TRUE;
-    }
-}
-
-static gboolean
-inline_box_can_fragment_multicol(const ns_box *box, const ns_style *style,
-                                 double basis)
-{
-    if (!box || box->kind != NS_BOX_INLINE || !box->text || !*box->text)
-        return FALSE;
-    if (box->inline_atomics && box->inline_atomics->len > 0)
-        return FALSE;
-    if (keyword_is(style ? style->values[NS_CSS_WHITE_SPACE] : NULL, "nowrap") ||
-        keyword_is(style ? style->values[NS_CSS_WHITE_SPACE] : NULL, "pre"))
-        return FALSE;
-    if (ns_paint_text_ellipsizes(style))
-        return FALSE;
-    if (ns_style_line_clamp(style))
-        return FALSE;
-    if (fabs(ns_text_indent_px(style, basis)) > 0.01)
-        return FALSE;
-    if (box->attrs) {
-        for (guint i = 0; i < box->attrs->len; i++) {
-            const ns_inline_attr *a =
-                &g_array_index(box->attrs, ns_inline_attr, i);
-            if (!inline_attr_can_fragment(a->kind)) return FALSE;
-        }
-    }
-    return TRUE;
-}
-
-static gsize
-range_end_clamped(gsize start, gsize len, gsize cap)
-{
-    gsize end = len > G_MAXSIZE - start ? G_MAXSIZE : start + len;
-    return end > cap ? cap : end;
-}
-
-static ns_box *
-inline_box_clone_range(const ns_box *src, gsize start, gsize end)
-{
-    gsize text_len = src && src->text ? strlen(src->text) : 0;
-    if (!src || start >= text_len || end <= start) return NULL;
-    if (end > text_len) end = text_len;
-
-    ns_box *out = box_new_inline();
-    out->dom = src->dom;
-    out->style = src->style;
-    out->text = g_strndup(src->text + start, end - start);
-    out->run_first = src->run_first;
-    out->run_end = src->run_end;
-    out->run_lead = src->run_lead - MIN(start, src->run_lead);
-    out->run_offset = src->run_offset + start - MIN(start, src->run_lead);
-
-    if (src->attrs) {
-        for (guint i = 0; i < src->attrs->len; i++) {
-            const ns_inline_attr *a =
-                &g_array_index(src->attrs, ns_inline_attr, i);
-            gsize a_end = range_end_clamped(a->start, a->len, text_len);
-            gsize is = MAX(a->start, start);
-            gsize ie = MIN(a_end, end);
-            gboolean marker_here = a->kind == NS_INLINE_EMPTY_ELEMENT &&
-                a->start >= start &&
-                (a->start < end || a->start == text_len);
-            if (ie <= is && !marker_here) continue;
-            ns_inline_attr copy = *a;
-            copy.start = is - start;
-            copy.len = ie - is;
-            g_array_append_val(out->attrs, copy);
-            if (inline_attr_clones_edges(&copy)) out->clones_edges = TRUE;
-            if (copy.bg_image_src) {
-                ns_box_media *m = ns_box_media_ensure(out);
-                if (!m->bg_image_src) {
-                    m->bg_image_src = g_strdup(copy.bg_image_src);
-                    m->bg_image = copy.bg_image;
-                }
-            }
-        }
-    }
-
-    if (src->links) {
-        for (guint i = 0; i < src->links->len; i++) {
-            const ns_link_range *r =
-                &g_array_index(src->links, ns_link_range, i);
-            gsize r_end = range_end_clamped(r->start, r->len, text_len);
-            gsize is = MAX(r->start, start);
-            gsize ie = MIN(r_end, end);
-            if (ie <= is) continue;
-            ns_link_range copy = {
-                .start = is - start,
-                .len = ie - is,
-                .href = r->href ? g_strdup(r->href) : NULL,
-                .target = r->target ? g_strdup(r->target) : NULL,
-                .dom = r->dom,
-            };
-            g_array_append_val(inline_links_ensure(out), copy);
-        }
-    }
-
-    return out;
-}
-
-static NsPangoLayout *
-inline_box_layout_for_multicol(const ns_box *box, double content_width,
-                               const ns_style *parent_style)
-{
-    NsPangoLayout *layout = make_pango_layout(parent_style);
-    ns_pango_layout_set_width(layout, ns_paint_layout_width_units(content_width));
-    ns_pango_layout_set_wrap(layout, ns_paint_wrap_mode_for_box(box, parent_style));
-    if (!(box->inline_atomics && box->inline_atomics->len > 0))
-        ns_paint_apply_css_line_spacing(layout, parent_style);
-    ns_pango_layout_set_text(layout, box->text, -1);
-
-    NsPangoAttrList *i18n = ns_pango_attr_list_new();
-    ns_paint_apply_wrap_attrs(i18n, box, parent_style);
-    ns_paint_apply_i18n(layout, i18n, box);
-    ns_paint_apply_font_features(i18n, parent_style, 0, G_MAXUINT);
-    ns_inline_apply_spacing(i18n, parent_style, box->text);
-    apply_inline_layout_attrs(i18n, box);
-    ns_inline_layout_set_attrs(layout, i18n, box);
-    ns_pango_attr_list_unref(i18n);
-    return layout;
-}
-
-static gboolean
-layout_multicol_single_inline(ns_box *box, double inner_x, double inner_y,
-                              double col_w, double col_gap, int n_cols,
-                              const ns_style *child_inherited,
-                              double *cursor_y)
-{
-    ns_box *src = box ? box->first_child : NULL;
-    if (!src || src->next_sibling || n_cols < 2)
-        return FALSE;
-    if (!inline_box_can_fragment_multicol(src, child_inherited, col_w))
-        return FALSE;
-
-    NsPangoLayout *layout = inline_box_layout_for_multicol(src, col_w,
-                                                         child_inherited);
-    int line_count = ns_pango_layout_get_line_count(layout);
-    if (line_count <= 1) {
-        g_object_unref(layout);
-        return FALSE;
-    }
-
-    GPtrArray *fragments = g_ptr_array_new();
-    int per_col = line_count / n_cols + (line_count % n_cols != 0);
-    gsize text_len = strlen(src->text);
-    for (int col = 0; col < n_cols; col++) {
-        int first_line = col * per_col;
-        int after_line = first_line + per_col;
-        if (first_line >= line_count) break;
-        if (after_line > line_count) after_line = line_count;
-        NsPangoLayoutLine *first =
-            ns_pango_layout_get_line_readonly(layout, first_line);
-        NsPangoLayoutLine *after =
-            after_line < line_count
-            ? ns_pango_layout_get_line_readonly(layout, after_line) : NULL;
-        if (!first) continue;
-        gsize start = (gsize)first->start_index;
-        gsize end = after ? (gsize)after->start_index : text_len;
-        ns_box *frag = inline_box_clone_range(src, start, end);
-        if (!frag) continue;
-        frag->x = inner_x + col * (col_w + col_gap);
-        frag->y = inner_y;
-        layout_box(frag, col_w, child_inherited);
-        g_ptr_array_add(fragments, frag);
-    }
-    g_object_unref(layout);
-
-    if (fragments->len < 2) {
-        for (guint i = 0; i < fragments->len; i++)
-            ns_box_free(g_ptr_array_index(fragments, i));
-        g_ptr_array_free(fragments, TRUE);
-        return FALSE;
-    }
-
-    box->first_child = NULL;
-    box->last_child = NULL;
-    for (guint i = 0; i < fragments->len; i++) {
-        ns_box *frag = g_ptr_array_index(fragments, i);
-        frag->next_sibling = NULL;
-        box_link_child(box, frag);
-    }
-    g_ptr_array_free(fragments, TRUE);
-    src->parent = NULL;
-    src->next_sibling = NULL;
-    ns_box_free(src);
-
-    double max_h = 0;
-    for (ns_box *c = box->first_child; c; c = c->next_sibling) {
-        if (c->content_height > max_h) max_h = c->content_height;
-    }
-    box->content_width = col_w * n_cols + col_gap * (n_cols - 1);
-    *cursor_y = inner_y + max_h;
-    return TRUE;
-}
-
 static const char *
 overflow_axis_keyword(const ns_style *s, ns_css_prop axis)
 {
@@ -11179,34 +11004,6 @@ float_side_of(const ns_style *s)
     if (strcmp(v->u.keyword, "left") == 0) return 0;
     if (strcmp(v->u.keyword, "right") == 0) return 1;
     return -1;
-}
-
-static int
-multicol_distributable_children(const ns_box *box)
-{
-    int n = 0;
-    for (const ns_box *c = box->first_child; c; c = c->next_sibling) {
-        if (c->kind != NS_BOX_BLOCK && c->kind != NS_BOX_TABLE) continue;
-        if (style_is_absolute_or_fixed(c->style)) continue;
-        if (float_side_of(c->style) >= 0) continue;
-        if (++n >= 2) break;
-    }
-    return n;
-}
-
-static ns_box *
-multicol_column_host(ns_box *box)
-{
-    ns_box *only = NULL;
-    for (ns_box *c = box->first_child; c; c = c->next_sibling) {
-        if (c->kind != NS_BOX_BLOCK) continue;
-        if (style_is_absolute_or_fixed(c->style)) continue;
-        if (float_side_of(c->style) >= 0) continue;
-        if (only) return NULL;
-        only = c;
-    }
-    if (!only || multicol_distributable_children(only) < 2) return NULL;
-    return only;
 }
 
 static int
@@ -14480,6 +14277,9 @@ layout_box(ns_box *box, double parent_content_width, const ns_style *inherited_s
     if (box_is_query_container(box)) g_cq_seen_container = TRUE;
     if (g_cq_seen_container) cq_set_dims_from_ancestors(box);
     box->text_box_trimmed = 0;
+    column_flow outer_flow = g_column_flow;
+    if (outer_flow.root && !box_fragments_in_columns(box))
+        g_column_flow.root = NULL;
     if (box->kind == NS_BOX_BLOCK) {
         layout_block(box, parent_content_width, inherited_style);
     } else if (box->kind == NS_BOX_INLINE) {
@@ -14506,6 +14306,7 @@ layout_box(ns_box *box, double parent_content_width, const ns_style *inherited_s
         box->content_width = parent_content_width;
         box->content_height = 0;
     }
+    g_column_flow = outer_flow;
 }
 
 static gboolean
@@ -20033,52 +19834,733 @@ block_align_content_shift(const ns_box *box, double free_space)
     return 0;
 }
 
-static double
-multicol_child_height(const ns_box *c)
+static gboolean
+box_is_promoted_inline(const ns_box *b)
 {
-    if (c->kind == NS_BOX_BLOCK || c->kind == NS_BOX_TABLE)
-        return c->content_height + c->padding.top + c->padding.bottom +
-               c->border.top + c->border.bottom;
-    return c->content_height;
+    if (!b || b->kind != NS_BOX_BLOCK || !b->style || !b->dom) return FALSE;
+    ns_display d = ns_css_display_of(b->style);
+    return d.box == NS_DISPLAY_BOX_NORMAL && d.outer == NS_DISPLAY_OUTER_INLINE &&
+           d.inner == NS_DISPLAY_INNER_FLOW &&
+           d.internal == NS_DISPLAY_INTERNAL_NONE && !d.list_item &&
+           float_side_of(b->style) < 0 && !style_is_absolute_or_fixed(b->style);
 }
 
-static double
-multicol_child_gap(const ns_box *prev, const ns_box *c)
+static gboolean
+box_fragments_in_columns(const ns_box *b)
 {
-    return collapsed_margin(prev ? prev->margin.bottom : 0, c->margin.top);
+    if (b->kind != NS_BOX_BLOCK || b->is_rendered_legend || box_is_iframe(b) ||
+        box_is_flex_container(b) || box_is_grid_container(b) ||
+        node_is_form_hit_target(b->dom) || ns_node_is_tag(b->dom, NS_TAG_FIELDSET))
+        return FALSE;
+    static const char *const sized[] = { "size" };
+    const ns_style *s = b->style;
+    if (!s) return TRUE;
+    if (style_is_absolute_or_fixed(s) || float_side_of(s) >= 0 ||
+        keyword_list_has(s->values[NS_CSS_CONTAIN], sized, G_N_ELEMENTS(sized)) ||
+        style_is_multicol(s) || style_has_layer_transform(s) ||
+        style_has_containment_layer(s) || style_differs_from(s, NS_CSS_FILTER, "none") ||
+        ns_css_writing_mode(s) || ns_style_line_clamp(s) ||
+        overflow_establishes_bfc(s))
+        return FALSE;
+    ns_display d = ns_css_display_of(s);
+    return d.outer != NS_DISPLAY_OUTER_INLINE || box_is_promoted_inline(b);
 }
 
-static double
-multicol_balanced_height(const ns_box *host, int n_cols)
+static gboolean
+child_spans_columns(const ns_box *c)
 {
-    double total_h = 0;
-    const ns_box *prev = NULL;
-    for (const ns_box *c = host->first_child; c; c = c->next_sibling) {
-        total_h += multicol_child_gap(prev, c) + multicol_child_height(c);
-        prev = c;
+    return c->style && keyword_is(c->style->values[NS_CSS_COLUMN_SPAN], "all") &&
+           (c->kind == NS_BOX_BLOCK || c->kind == NS_BOX_TABLE ||
+            box_is_block_level_replaced(c)) &&
+           style_is_block_level(c->style) && float_side_of(c->style) < 0 &&
+           !style_is_absolute_or_fixed(c->style);
+}
+
+typedef enum {
+    COLUMN_PIECE_SOLID,
+    COLUMN_PIECE_SLICEABLE,
+    COLUMN_PIECE_SPANNER,
+} column_piece_kind;
+
+typedef struct {
+    ns_box *box;
+    double top, bottom;
+    double lead, trail;
+    double edge_top, edge_bottom;
+    column_piece_kind kind;
+    gboolean forced, avoid;
+} column_piece;
+
+typedef struct {
+    double start, dx, dy;
+    double head_bottom;
+    ns_box *spanner;
+} column_slot;
+
+#define COLUMN_EPS 0.01
+#define COLUMN_SLOTS_MAX 1000
+
+static void
+box_flow_extent(const ns_box *b, double *top, double *bottom)
+{
+    if (b->kind == NS_BOX_INLINE) {
+        *top = b->y;
+        *bottom = b->y + b->content_height;
+        return;
     }
-    double h = MAX(0, total_h / n_cols);
-    for (int iter = 0; iter < 256; iter++) {
-        int col = 0;
-        double y = 0, min_excess = -1;
-        prev = NULL;
-        for (const ns_box *c = host->first_child; c; c = c->next_sibling) {
-            double ch = multicol_child_height(c);
-            double gap = multicol_child_gap(prev, c);
-            if (y > 0 && y + gap + ch > h + 0.01) {
-                double excess = y + gap + ch - h;
-                if (min_excess < 0 || excess < min_excess) min_excess = excess;
-                col++;
-                y = 0;
-                gap = 0;
-            }
-            y += gap + ch;
-            prev = c;
+    *top = b->y + b->margin.top;
+    *bottom = *top + b->content_height + b->padding.top + b->padding.bottom +
+              b->border.top + b->border.bottom;
+}
+
+static const char *
+box_break_keyword(const ns_box *b, ns_css_prop prop)
+{
+    const char *kw = b->style ? ns_style_keyword(b->style, prop) : NULL;
+    return kw ? kw : "auto";
+}
+
+static gboolean
+forces_column_break(const char *kw)
+{
+    return strcmp(kw, "column") == 0 || strcmp(kw, "always") == 0 ||
+           strcmp(kw, "all") == 0;
+}
+
+static gboolean
+avoids_column_break(const char *kw)
+{
+    return strcmp(kw, "avoid") == 0 || strcmp(kw, "avoid-column") == 0;
+}
+
+static guint
+style_line_minimum(const ns_style *s, ns_css_prop prop)
+{
+    const ns_css_value *v = s ? s->values[prop] : NULL;
+    return v && v->kind == NS_CSS_V_LENGTH ? (guint)CLAMP(v->u.length.v, 1, 64) : 2;
+}
+
+typedef struct {
+    double top, height;
+    gsize start;
+} run_line;
+
+static GArray *
+inline_run_lines(const ns_box *run)
+{
+    GArray *lines = g_array_new(FALSE, FALSE, sizeof(run_line));
+    NsPangoLayout *layout = run->vertical_wm
+        ? NULL : ns_paint_build_inline_layout(NULL, run);
+    if (!layout) {
+        run_line whole = { run->y, run->content_height, 0 };
+        g_array_append_val(lines, whole);
+        return lines;
+    }
+    const GArray *heights = run->inline_atomics && run->inline_atomics->len > 0
+        ? run->atomic_line_heights : NULL;
+    double atomic_top = 0;
+    guint i = 0;
+    NsPangoLayoutIter *iter = ns_pango_layout_get_iter(layout);
+    do {
+        NsPangoRectangle logical;
+        ns_pango_layout_iter_get_line_extents(iter, NULL, &logical);
+        run_line line = {
+            .top = run->y + (double)logical.y / NS_PANGO_SCALE,
+            .height = (double)logical.height / NS_PANGO_SCALE,
+            .start = (gsize)ns_pango_layout_iter_get_line_readonly(iter)->start_index,
+        };
+        if (heights && i < heights->len) {
+            line.top = run->y + atomic_top;
+            line.height = g_array_index(heights, double, i);
+            atomic_top += line.height;
         }
-        if (col < n_cols || min_excess <= 0) return h;
-        h += min_excess;
+        g_array_append_val(lines, line);
+        i++;
+    } while (ns_pango_layout_iter_next_line(iter));
+    ns_pango_layout_iter_free(iter);
+    g_object_unref(layout);
+    return lines;
+}
+
+static gboolean
+edge_child_forces_break(const ns_box *b, gboolean last)
+{
+    for (int depth = 0; depth < NS_LAYOUT_MAX_DEPTH; depth++) {
+        if (b->kind != NS_BOX_BLOCK || box_is_flex_container(b) ||
+            box_is_grid_container(b))
+            return FALSE;
+        const ns_box *edge = NULL;
+        for (const ns_box *c = b->first_child; c; c = c->next_sibling) {
+            if (style_is_absolute_or_fixed(c->style) || float_side_of(c->style) >= 0)
+                continue;
+            edge = c;
+            if (!last) break;
+        }
+        if (!edge || edge->kind == NS_BOX_INLINE) return FALSE;
+        if (forces_column_break(box_break_keyword(
+                edge, last ? NS_CSS_BREAK_AFTER : NS_CSS_BREAK_BEFORE)))
+            return TRUE;
+        b = edge;
     }
-    return h;
+    return FALSE;
+}
+
+typedef struct {
+    GArray *pieces;
+    gboolean break_next;
+    gboolean avoid_next;
+} column_scan;
+
+static void
+column_scan_add(column_scan *scan, column_piece piece)
+{
+    piece.forced |= scan->break_next;
+    piece.avoid |= scan->avoid_next;
+    scan->break_next = scan->avoid_next = FALSE;
+    g_array_append_val(scan->pieces, piece);
+}
+
+static void
+column_scan_run(column_scan *scan, ns_box *run, const ns_style *inherited)
+{
+    if (run->phantom_line || run->content_height <= 0) return;
+    guint orphans = style_line_minimum(inherited, NS_CSS_ORPHANS);
+    guint widows = style_line_minimum(inherited, NS_CSS_WIDOWS);
+    GArray *lines = inline_run_lines(run);
+    for (guint i = 0; i < lines->len; i++) {
+        const run_line *line = &g_array_index(lines, run_line, i);
+        column_scan_add(scan, (column_piece){
+            .box = run, .top = line->top, .bottom = line->top + line->height,
+            .kind = COLUMN_PIECE_SOLID,
+            .avoid = i > 0 && (i < orphans ||
+                               (lines->len >= orphans + widows &&
+                                lines->len - i < widows)),
+        });
+    }
+    g_array_free(lines, TRUE);
+}
+
+static void
+column_scan_box(column_scan *scan, ns_box *b, const ns_style *inherited,
+                int depth)
+{
+    double top, bottom;
+    box_flow_extent(b, &top, &bottom);
+    if (style_is_absolute_or_fixed(b->style)) return;
+    if (b->kind == NS_BOX_INLINE) {
+        column_scan_run(scan, b, inherited);
+        return;
+    }
+    if (float_side_of(b->style) >= 0) {
+        top -= b->margin.top;
+        bottom += b->margin.bottom;
+        if (bottom <= top) return;
+    }
+    if (b->spans_columns) {
+        column_scan_add(scan, (column_piece){
+            .box = b, .top = top, .bottom = bottom, .lead = b->margin.top,
+            .trail = b->margin.bottom, .kind = COLUMN_PIECE_SPANNER,
+        });
+        return;
+    }
+    const char *before = box_break_keyword(b, NS_CSS_BREAK_BEFORE);
+    const char *after = box_break_keyword(b, NS_CSS_BREAK_AFTER);
+    scan->break_next |= forces_column_break(before);
+    scan->avoid_next |= avoids_column_break(before);
+    guint first = scan->pieces->len;
+    gboolean whole = depth >= NS_LAYOUT_MAX_DEPTH || !box_fragments_in_columns(b);
+    gboolean kept = avoids_column_break(box_break_keyword(b, NS_CSS_BREAK_INSIDE));
+    scan->break_next |= whole && edge_child_forces_break(b, FALSE);
+    for (ns_box *c = whole ? NULL : b->first_child; c; c = c->next_sibling)
+        column_scan_box(scan, c, b->style ? b->style : inherited, depth + 1);
+    if (scan->pieces->len == first && bottom > top) {
+        column_scan_add(scan, (column_piece){
+            .box = b, .top = top, .bottom = bottom,
+            .edge_top = b->border.top + b->padding.top,
+            .edge_bottom = b->border.bottom + b->padding.bottom,
+            .kind = whole || kept ? COLUMN_PIECE_SOLID : COLUMN_PIECE_SLICEABLE,
+        });
+    } else if (scan->pieces->len > first) {
+        column_piece *p = &g_array_index(scan->pieces, column_piece, first);
+        if (p->kind != COLUMN_PIECE_SPANNER) p->top = MIN(p->top, top);
+        p = &g_array_index(scan->pieces, column_piece, scan->pieces->len - 1);
+        double end = b->padding.bottom + b->border.bottom;
+        double inner = p->kind == COLUMN_PIECE_SPANNER ? p->bottom + p->trail
+                                                       : p->bottom;
+        if (bottom - end > inner + 1)
+            column_scan_add(scan, (column_piece){
+                .box = b, .top = inner, .bottom = bottom,
+                .kind = COLUMN_PIECE_SLICEABLE,
+            });
+        else if (p->kind != COLUMN_PIECE_SPANNER)
+            p->bottom = MAX(p->bottom, bottom);
+    }
+    if (scan->pieces->len > first)
+        g_array_index(scan->pieces, column_piece, first).lead = b->margin.top;
+    for (guint i = first; kept && i < scan->pieces->len; i++) {
+        column_piece *p = &g_array_index(scan->pieces, column_piece, i);
+        if (i > first) p->avoid = TRUE;
+        if (p->kind == COLUMN_PIECE_SLICEABLE) p->kind = COLUMN_PIECE_SOLID;
+    }
+    scan->break_next |= forces_column_break(after) ||
+                        (whole && edge_child_forces_break(b, TRUE));
+    scan->avoid_next |= avoids_column_break(after);
+}
+
+static void
+column_slots_add(GArray *slots, double start, double head_bottom)
+{
+    column_slot slot = { .start = start, .head_bottom = head_bottom };
+    g_array_append_val(slots, slot);
+}
+
+static double
+column_slots_fill(const GArray *pieces, guint from, guint to, double start,
+                  double height, GArray *slots)
+{
+    double shortage = 0;
+    guint first = from;
+    for (guint i = from; i < to; i++) {
+        const column_piece *p = &g_array_index(pieces, column_piece, i);
+        if (p->forced && i > first) {
+            double head_bottom = start + height;
+            start = p->top - p->lead;
+            column_slots_add(slots, start, head_bottom);
+            first = i;
+        }
+        while (p->bottom > start + height + COLUMN_EPS &&
+               slots->len < COLUMN_SLOTS_MAX) {
+            double over = p->bottom - start - height;
+            double limit = start + height;
+            gboolean slices = p->kind == COLUMN_PIECE_SLICEABLE && height >= 1 &&
+                              p->top + p->edge_top < limit - COLUMN_EPS;
+            if (slices && limit > p->bottom - p->edge_bottom + COLUMN_EPS)
+                limit = MAX(p->bottom - p->edge_bottom, start + 1);
+            if (!slices && (i == first || p->top <= start + COLUMN_EPS)) break;
+            if (shortage <= 0 || over < shortage) shortage = over;
+            if (slices) {
+                start = limit;
+            } else {
+                guint at = i;
+                while (at > first && g_array_index(pieces, column_piece, at).avoid)
+                    at--;
+                if (at == first ||
+                    g_array_index(pieces, column_piece, at).top <= start + COLUMN_EPS)
+                    at = i;
+                i = at;
+                p = &g_array_index(pieces, column_piece, i);
+                start = p->top;
+                limit = MAX(limit, g_array_index(pieces, column_piece, i - 1).bottom);
+            }
+            first = i;
+            column_slots_add(slots, start, limit);
+        }
+    }
+    return shortage;
+}
+
+static double
+column_least_height(const GArray *pieces, guint from, guint to, double start,
+                    double end, int n_cols)
+{
+    GArray *runs = g_array_new(FALSE, FALSE, sizeof(double));
+    double tallest = 0, kept_from = start;
+    for (guint i = from; i < to; i++) {
+        const column_piece *p = &g_array_index(pieces, column_piece, i);
+        if (i == from) kept_from = start;
+        else if (!p->avoid) kept_from = p->forced ? p->top - p->lead : p->top;
+        if (p->kind == COLUMN_PIECE_SOLID)
+            tallest = MAX(tallest, p->bottom - kept_from);
+        if (!p->forced || i == from) continue;
+        double run = p->top - p->lead - start;
+        g_array_append_val(runs, run);
+        start = p->top - p->lead;
+    }
+    double run = end - start;
+    g_array_append_val(runs, run);
+    guint *parts = g_new(guint, runs->len);
+    for (guint i = 0; i < runs->len; i++) parts[i] = 1;
+    double height = 0;
+    for (guint extra = (guint)n_cols > runs->len ? (guint)n_cols - runs->len : 0;; extra--) {
+        guint most = 0;
+        height = -1;
+        for (guint i = 0; i < runs->len; i++) {
+            double h = g_array_index(runs, double, i) / parts[i];
+            if (h > height) {
+                height = h;
+                most = i;
+            }
+        }
+        if (extra == 0) break;
+        parts[most]++;
+    }
+    g_free(parts);
+    g_array_free(runs, TRUE);
+    return MAX(height, tallest);
+}
+
+static double
+column_balanced_height(const GArray *pieces, guint from, guint to, double start,
+                       double end, int n_cols, double limit)
+{
+    double height = column_least_height(pieces, from, to, start, end, n_cols);
+    guint forced = 0;
+    for (guint i = from + 1; i < to; i++)
+        if (g_array_index(pieces, column_piece, i).forced) forced++;
+    guint allowed = MAX((guint)n_cols, forced + 1);
+    GArray *slots = g_array_new(FALSE, FALSE, sizeof(column_slot));
+    for (int pass = 0; pass < 256 && (limit < 0 || height < limit); pass++) {
+        g_array_set_size(slots, 0);
+        double shortage = column_slots_fill(pieces, from, to, start, height, slots);
+        if (slots->len + 1 <= allowed || shortage <= 0) break;
+        height += MAX(shortage, 0.05);
+    }
+    g_array_free(slots, TRUE);
+    return limit >= 0 ? MIN(height, limit) : height;
+}
+
+static double
+multicol_height_limit(const ns_box *box, double width_basis, double extras)
+{
+    static const ns_css_prop props[] = { NS_CSS_HEIGHT, NS_CSS_MAX_HEIGHT };
+    double limit = -1;
+    if (box->kind == NS_BOX_TABLE_CELL) return limit;
+    for (guint i = 0; i < G_N_ELEMENTS(props); i++) {
+        const ns_css_value *v = box->style->values[props[i]];
+        if (!v || (v->kind != NS_CSS_V_LENGTH && v->kind != NS_CSS_V_CALC)) continue;
+        double h = resolve_used_height(box, v, width_basis, -1);
+        if (h < 0) continue;
+        h = MAX(h - extras, 0);
+        if (limit < 0 || h < limit) limit = h;
+    }
+    return limit;
+}
+
+static ns_box *
+box_fragment_after(ns_box *b, double cut, double head_bottom,
+                   const ns_style *inherited, int depth);
+
+static void
+run_fragment_layout(ns_box *run, double y, const ns_style *inherited)
+{
+    run->y = y;
+    layout_box(run, run->content_width, inherited);
+}
+
+static ns_box *
+run_fragment_after(ns_box *run, double cut, const ns_style *inherited)
+{
+    GArray *lines = inline_run_lines(run);
+    gsize split = 0;
+    double top = 0;
+    for (guint i = 1; i < lines->len && !split; i++) {
+        const run_line *line = &g_array_index(lines, run_line, i);
+        if (line->top < cut - COLUMN_EPS) continue;
+        split = line->start;
+        top = line->top;
+    }
+    g_array_free(lines, TRUE);
+    if (split == 0 || split >= strlen(run->text)) return NULL;
+    ns_box *tail = inline_run_split(run, split);
+    tail->x = run->x;
+    tail->content_width = run->content_width;
+    run_fragment_layout(run, run->y, inherited);
+    run_fragment_layout(tail, top, inherited);
+    return tail;
+}
+
+static void
+box_insert_after(ns_box *b, ns_box *added)
+{
+    added->parent = b->parent;
+    added->next_sibling = b->next_sibling;
+    b->next_sibling = added;
+    if (b->parent && b->parent->last_child == b) b->parent->last_child = added;
+}
+
+static ns_box *
+block_fragment_after(ns_box *b, double cut, double head_bottom,
+                     const ns_style *inherited, int depth)
+{
+    double top, bottom;
+    box_flow_extent(b, &top, &bottom);
+    ns_box *tail = box_new(NS_BOX_BLOCK);
+    tail->dom = b->dom;
+    tail->style = b->style;
+    tail->fragment_tail = TRUE;
+    tail->pseudo_after = b->pseudo_after;
+    tail->pseudo_host = b->pseudo_host;
+    tail->margin = b->margin;
+    tail->padding = b->padding;
+    tail->border = b->border;
+    tail->margin.top = tail->padding.top = tail->border.top = 0;
+    tail->x = b->x;
+    tail->y = cut;
+    tail->content_width = b->content_width;
+    tail->content_height = MAX(bottom - cut - tail->padding.bottom -
+                               tail->border.bottom, 0);
+    if (b->media) collect_box_bg_image(tail, tail->style);
+    b->margin.bottom = b->padding.bottom = b->border.bottom = 0;
+    b->content_height = MAX(head_bottom - top - b->padding.top - b->border.top, 0);
+
+    const ns_style *own = b->style ? b->style : inherited;
+    ns_box *prev = NULL;
+    for (ns_box *c = b->first_child; c; ) {
+        ns_box *next = c->next_sibling;
+        double c_top, c_bottom;
+        box_flow_extent(c, &c_top, &c_bottom);
+        if (c_top < cut - COLUMN_EPS) {
+            ns_box *rest = c_bottom > cut + COLUMN_EPS
+                ? box_fragment_after(c, cut, head_bottom, own, depth + 1) : NULL;
+            if (!rest) {
+                prev = c;
+                c = next;
+                continue;
+            }
+            prev = c;
+            c = rest;
+            next = rest->next_sibling;
+        }
+        if (prev) prev->next_sibling = next;
+        else b->first_child = next;
+        if (b->last_child == c) b->last_child = prev;
+        c->next_sibling = NULL;
+        box_link_child(tail, c);
+        c = next;
+    }
+    tail->next_fragment = b->next_fragment;
+    b->next_fragment = tail;
+    box_insert_after(b, tail);
+    g_columns_fragmented = TRUE;
+    return tail;
+}
+
+static ns_box *
+box_fragment_after(ns_box *b, double cut, double head_bottom,
+                   const ns_style *inherited, int depth)
+{
+    if (b->kind == NS_BOX_INLINE) return run_fragment_after(b, cut, inherited);
+    if (depth >= NS_LAYOUT_MAX_DEPTH || !box_fragments_in_columns(b)) return NULL;
+    return block_fragment_after(b, cut, head_bottom, inherited, depth);
+}
+
+static const column_slot *
+column_slot_holding(const GArray *slots, const ns_box *c)
+{
+    if (c->spans_columns) {
+        for (guint i = 1; i < slots->len; i++) {
+            const column_slot *slot = &g_array_index(slots, column_slot, i);
+            if (slot->spanner == c) return slot;
+        }
+        return &g_array_index(slots, column_slot, 0);
+    }
+    double top, bottom;
+    box_flow_extent(c, &top, &bottom);
+    guint lo = 0, hi = slots->len;
+    while (hi - lo > 1) {
+        guint mid = lo + (hi - lo) / 2;
+        if (g_array_index(slots, column_slot, mid).start <= top + COLUMN_EPS) lo = mid;
+        else hi = mid;
+    }
+    while (lo > 0 && g_array_index(slots, column_slot, lo).spanner) lo--;
+    return &g_array_index(slots, column_slot, lo);
+}
+
+static void
+column_spanner_leave_parents(const ns_box *root, const ns_box *spanner,
+                             double after)
+{
+    for (ns_box *p = spanner->parent; p && p != root; p = p->parent) {
+        double moved = after - (p->y + p->margin.top);
+        p->content_height = MAX(p->content_height - moved, 0);
+        p->y = after - p->margin.top;
+    }
+}
+
+typedef struct {
+    ns_box *last_fragment;
+    double least_top_from_here;
+} column_child;
+
+static GArray *
+column_children_in_order(ns_box *root)
+{
+    GArray *order = g_array_new(FALSE, FALSE, sizeof(column_child));
+    for (ns_box *c = root->first_child; c; c = c->next_sibling) {
+        double top, bottom;
+        box_flow_extent(c, &top, &bottom);
+        column_child child = { c, top };
+        g_array_append_val(order, child);
+    }
+    double least = G_MAXDOUBLE;
+    for (guint i = order->len; i-- > 0; ) {
+        column_child *child = &g_array_index(order, column_child, i);
+        least = MIN(least, child->least_top_from_here);
+        child->least_top_from_here = least;
+    }
+    return order;
+}
+
+static void
+column_slots_apply(ns_box *root, const GArray *slots, const ns_style *inherited)
+{
+    GArray *order = column_children_in_order(root);
+    guint from = 0;
+    for (guint i = 1; i < slots->len; i++) {
+        const column_slot *slot = &g_array_index(slots, column_slot, i);
+        for (guint k = from; k < order->len; k++) {
+            column_child *child = &g_array_index(order, column_child, k);
+            if (child->least_top_from_here >= slot->start - COLUMN_EPS) break;
+            ns_box *c = child->last_fragment;
+            double top, bottom;
+            box_flow_extent(c, &top, &bottom);
+            if (c->spans_columns || bottom <= slot->start + COLUMN_EPS) {
+                if (k == from) from++;
+                continue;
+            }
+            if (top >= slot->start - COLUMN_EPS) continue;
+            ns_box *tail = box_fragment_after(c, slot->start, slot->head_bottom,
+                                              inherited, 0);
+            if (tail) child->last_fragment = tail;
+        }
+        if (slot->spanner && i + 1 < slots->len)
+            column_spanner_leave_parents(
+                root, slot->spanner,
+                g_array_index(slots, column_slot, i + 1).start);
+    }
+    g_array_free(order, TRUE);
+    for (guint i = 1; i < slots->len; i++) {
+        const column_slot *slot = &g_array_index(slots, column_slot, i);
+        const ns_box *outer = slot->spanner;
+        while (outer && outer->parent != root) outer = outer->parent;
+        if (!outer || outer == slot->spanner) continue;
+        const column_slot *in = column_slot_holding(slots, outer);
+        shift_box_tree(slot->spanner, slot->dx - in->dx, slot->dy - in->dy);
+    }
+    for (ns_box *c = root->first_child; c; c = c->next_sibling) {
+        const column_slot *in = column_slot_holding(slots, c);
+        shift_box_tree(c, in->dx, in->dy);
+    }
+}
+
+typedef struct {
+    double first_x, y, stride, col_w;
+    int n_cols;
+    double height;
+    gboolean fill_auto;
+} column_geometry;
+
+static double
+column_set_place(ns_box *root, const GArray *pieces, guint from, guint to,
+                 double start, double end, double y, gboolean last,
+                 const column_geometry *g, GArray *slots)
+{
+    double limit = g->height >= 0 ? MAX(g->height - (y - g->y), 1) : -1;
+    double height = last && g->fill_auto && limit >= 0 ? limit
+        : column_balanced_height(pieces, from, to, start, end, g->n_cols, limit);
+    guint first = slots->len;
+    double head_bottom = start;
+    if (first > 0) {
+        guint before = from > 0 ? from - 1 : 0;
+        head_bottom = g_array_index(pieces, column_piece, before).bottom;
+    }
+    column_slots_add(slots, start, head_bottom);
+    if (last && g->fill_auto && limit < 0)
+        height = column_least_height(pieces, from, to, start, end, 1);
+    column_slots_fill(pieces, from, to, start, height, slots);
+    for (guint i = first; i < slots->len; i++) {
+        column_slot *slot = &g_array_index(slots, column_slot, i);
+        slot->dx = g->first_x + (i - first) * g->stride;
+        slot->dy = y - slot->start;
+    }
+    ns_column_set set = {
+        .y = y - g->y, .height = height, .first_x = g->first_x, .stride = g->stride,
+        .col_w = g->col_w,
+        .columns = (int)(slots->len - first), .fills_box = last,
+    };
+    if (!root->column_sets)
+        root->column_sets = g_array_new(FALSE, FALSE, sizeof(ns_column_set));
+    g_array_append_val(root->column_sets, set);
+    return y + height;
+}
+
+static double
+layout_columns(ns_box *root, const column_geometry *g, double end,
+               const ns_style *inherited)
+{
+    column_scan scan = {
+        .pieces = g_array_new(FALSE, FALSE, sizeof(column_piece)),
+    };
+    for (ns_box *c = root->first_child; c; c = c->next_sibling)
+        column_scan_box(&scan, c, inherited, 0);
+    GArray *slots = g_array_new(FALSE, FALSE, sizeof(column_slot));
+    double start = g->y, y = g->y;
+    guint from = 0;
+    for (guint i = 0; i < scan.pieces->len; i++) {
+        const column_piece *p = &g_array_index(scan.pieces, column_piece, i);
+        if (p->kind != COLUMN_PIECE_SPANNER) continue;
+        double before = p->top - p->lead;
+        double content_bottom = i > 0
+            ? g_array_index(scan.pieces, column_piece, i - 1).bottom : start;
+        if (i > from) {
+            y = column_set_place(root, scan.pieces, from, i, start,
+                                 p->box->parent == root ? before : content_bottom,
+                                 y, FALSE, g, slots);
+            start = before;
+        } else if (slots->len == 0) {
+            column_slots_add(slots, start, start);
+        }
+        column_slot slot = {
+            .start = p->top, .head_bottom = content_bottom, .spanner = p->box,
+            .dy = y - start,
+        };
+        g_array_append_val(slots, slot);
+        gboolean spanner_next = i + 1 < scan.pieces->len &&
+            g_array_index(scan.pieces, column_piece, i + 1).kind == COLUMN_PIECE_SPANNER;
+        double after = i + 1 == scan.pieces->len
+            ? end : p->bottom + (spanner_next ? 0 : p->trail);
+        y += after - start;
+        start = after;
+        from = i + 1;
+    }
+    if (from < scan.pieces->len || from == 0) {
+        y = column_set_place(root, scan.pieces, from, scan.pieces->len, start,
+                             end, y, TRUE, g, slots);
+    } else {
+        column_slot slot = { .start = start, .head_bottom = start, .dy = y - start };
+        g_array_append_val(slots, slot);
+    }
+    column_slots_apply(root, slots, inherited);
+    g_array_free(slots, TRUE);
+    g_array_free(scan.pieces, TRUE);
+    return y;
+}
+
+static void
+layout_column_spanner(ns_box *c, const GArray *floats, gboolean after_spanner,
+                      const ns_style *inherited, double *cursor_y,
+                      double *prev_margin_bottom)
+{
+    column_flow flow = g_column_flow;
+    edges_from_style(c->style, flow.w, &c->margin, &c->padding, &c->border);
+    double top = after_spanner
+        ? *cursor_y + collapsed_margin(*prev_margin_bottom, c->margin.top)
+        : MAX(*cursor_y + *prev_margin_bottom, floats_max_bottom(floats)) +
+          c->margin.top;
+    c->x = flow.x;
+    c->y = top - c->margin.top;
+    g_column_flow.root = NULL;
+    layout_box(c, flow.w, inherited);
+    g_column_flow = flow;
+    double outer = c->content_width + c->margin.left + c->margin.right +
+                   c->padding.left + c->padding.right +
+                   c->border.left + c->border.right;
+    if (keyword_is(flow.root->style->values[NS_CSS_DIRECTION], "rtl"))
+        shift_box_tree(c, flow.w - outer, 0);
+    double bottom;
+    box_flow_extent(c, &top, &bottom);
+    *cursor_y = bottom;
+    *prev_margin_bottom = c->margin.bottom;
 }
 
 static gboolean
@@ -20154,17 +20636,6 @@ center_form_control_content(ns_box *box, double measured)
         c->y += shift;
 }
 
-static gboolean
-box_is_promoted_inline(const ns_box *b)
-{
-    if (!b || b->kind != NS_BOX_BLOCK || !b->style || !b->dom) return FALSE;
-    ns_display d = ns_css_display_of(b->style);
-    return d.box == NS_DISPLAY_BOX_NORMAL && d.outer == NS_DISPLAY_OUTER_INLINE &&
-           d.inner == NS_DISPLAY_INNER_FLOW &&
-           d.internal == NS_DISPLAY_INTERNAL_NONE && !d.list_item &&
-           float_side_of(b->style) < 0 && !style_is_absolute_or_fixed(b->style);
-}
-
 static void
 box_edges_for_layout(const ns_box *b, double basis, ns_edges *margin,
                      ns_edges *padding, ns_edges *border)
@@ -20219,6 +20690,7 @@ box_takes_iframe_default_width(const ns_box *box)
 static void
 layout_block(ns_box *box, double parent_content_width, const ns_style *inherited_style)
 {
+    if (g_columns_fragmented) box_join_fragments(box);
     inline_runs_join_splits(box);
     double cb_pct_basis = box_cb_basis(box, parent_content_width);
     box_edges_for_layout(box, cb_pct_basis,
@@ -20463,26 +20935,19 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
     }
 
     double col_gap = 16;
-    int n_cols = box->style ? ns_css_used_column_count(box->style, cw, &col_gap)
-                            : 1;
-    ns_box *column_host = NULL;
-    if (n_cols > 1) {
-        int distributable = multicol_distributable_children(box);
-        gboolean single_fragmentable_inline =
-            box->first_child && !box->first_child->next_sibling &&
-            inline_box_can_fragment_multicol(box->first_child,
-                                             child_inherited, cw);
-        if (distributable < 2 && !single_fragmentable_inline) {
-            column_host = multicol_column_host(box);
-            if (!column_host) n_cols = 1;
-        }
-    }
-    if (n_cols > 1) {
+    double full_w = cw;
+    int n_cols = 1;
+    column_flow outer_flow = g_column_flow;
+    gboolean multicol = box->style && style_is_multicol(box->style);
+    if (multicol) {
+        n_cols = ns_css_used_column_count(box->style, cw, &col_gap);
         double col_w = (cw - col_gap * (n_cols - 1)) / n_cols;
         if (col_w > 1) cw = col_w;
         else n_cols = 1;
+        g_column_flow = (column_flow){ box, inner_x, full_w };
+        if (box->column_sets) g_array_set_size(box->column_sets, 0);
     }
-    box->columns = n_cols;
+    gboolean after_spanner = FALSE;
 
     GArray *floats = g_array_new(FALSE, FALSE, sizeof(float_ref));
     if (g_inherited_floats.box == box)
@@ -20504,6 +20969,28 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
     for (ns_box *c = box->first_child; c; c = c->next_sibling) {
         c->x = inner_x;
         double region_x = inner_x, region_w = cw;
+        c->spans_columns = g_column_flow.root && child_spans_columns(c);
+        if (c->spans_columns) {
+            layout_column_spanner(c, floats, after_spanner, child_inherited,
+                                  &cursor_y, &prev_margin_bottom);
+            if (trims_start) {
+                double trimmed = c->margin.top;
+                shift_box_tree(c, 0, -trimmed);
+                cursor_y -= trimmed;
+                trims_start = FALSE;
+            }
+            after_content = c->next_sibling;
+            after_spanner = TRUE;
+            collapse_top_with_parent = FALSE;
+            inline_line_top = -1;
+            line_run = continued_run = NULL;
+            continue;
+        }
+        if (after_spanner && !style_is_absolute_or_fixed(c->style)) {
+            cursor_y += prev_margin_bottom;
+            prev_margin_bottom = 0;
+            after_spanner = FALSE;
+        }
         int fside = float_side_of(c->style);
         int clr = clear_kind_of(c->style);
         if (box_floats_in_block(c)) {
@@ -20884,6 +21371,10 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
         prev_margin_bottom = 0;
         collapsed_blocks_move_to(after_content, NULL, cursor_y);
     }
+    if (after_spanner) {
+        cursor_y += prev_margin_bottom;
+        prev_margin_bottom = 0;
+    }
     if (collapse_bottom_with_parent) {
         box->margin.bottom = collapsed_margin(box->margin.bottom,
                                               prev_margin_bottom);
@@ -20897,53 +21388,6 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
     }
     g_array_free(floats, TRUE);
 
-    if (n_cols > 1 &&
-        !layout_multicol_single_inline(box, inner_x, inner_y, cw, col_gap,
-                                       n_cols, child_inherited, &cursor_y)) {
-        ns_box *host = column_host ? column_host : box;
-        double flow_x = column_host && host->first_child
-            ? host->first_child->x : inner_x;
-        double flow_y = column_host && host->first_child
-            ? host->first_child->y : inner_y;
-        double target_h = multicol_balanced_height(host, n_cols);
-        double cur_y = 0;
-        double max_col_h = 0;
-        int cur_col = 0;
-        const ns_box *prev = NULL;
-        for (ns_box *c = host->first_child; c; c = c->next_sibling) {
-            double c_full_h = multicol_child_height(c);
-            double gap = multicol_child_gap(prev, c);
-            if (cur_col < n_cols - 1 &&
-                cur_y > 0 && cur_y + gap + c_full_h > target_h + 0.01) {
-                cur_col++;
-                cur_y = 0;
-                gap = 0;
-            }
-            cur_y += gap;
-            double target_x = flow_x + cur_col * (cw + col_gap);
-            double target_y = flow_y + cur_y - c->margin.top;
-            double dx = target_x - c->x;
-            double dy = target_y - c->y;
-            if (dx != 0 || dy != 0) shift_box_tree(c, dx, dy);
-            cur_y += c_full_h;
-            if (cur_y > max_col_h) max_col_h = cur_y;
-            prev = c;
-        }
-        if (!column_host && !collapse_bottom_with_parent && prev)
-            max_col_h = MAX(max_col_h, cur_y + prev->margin.bottom);
-        box->content_width = cw * n_cols + col_gap * (n_cols - 1);
-        if (column_host) {
-            column_host->content_width = box->content_width;
-            column_host->content_height = max_col_h;
-            cursor_y = flow_y + max_col_h +
-                       column_host->padding.bottom +
-                       column_host->border.bottom +
-                       column_host->margin.bottom;
-        } else {
-            cursor_y = inner_y + max_col_h;
-        }
-    }
-
     if (box->style && box->style->values[NS_CSS_TEXT_BOX_TRIM]) {
         int trim = style_text_box_trim(box->style);
         if (trim & TEXT_BOX_TRIM_START)
@@ -20951,6 +21395,23 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
         if (trim & TEXT_BOX_TRIM_END)
             cursor_y -= text_box_trim_edge(box, child_inherited, TEXT_BOX_TRIM_END, 0);
         cursor_y = MAX(cursor_y, inner_y);
+    }
+
+    if (multicol) {
+        g_column_flow = outer_flow;
+        if (n_cols > 1) {
+            gboolean rtl = keyword_is(box->style->values[NS_CSS_DIRECTION], "rtl");
+            column_geometry columns = {
+                .first_x = rtl ? full_w - cw : 0, .y = inner_y,
+                .stride = rtl ? -(cw + col_gap) : cw + col_gap, .col_w = cw,
+                .n_cols = n_cols,
+                .height = multicol_height_limit(box, parent_content_width,
+                                                border_box ? vert_extras : 0),
+                .fill_auto = keyword_is(box->style->values[NS_CSS_COLUMN_FILL],
+                                        "auto"),
+            };
+            cursor_y = layout_columns(box, &columns, cursor_y, child_inherited);
+        }
     }
 
 flex_done: ;
@@ -21296,6 +21757,7 @@ ns_layout_build(const ns_node *doc, GHashTable *styles, double viewport_width,
         g_hash_table_destroy(g_counters_for_layout);
         g_counters_for_layout = NULL;
     }
+    g_columns_fragmented = FALSE;
     record_frame_viewports(root);
     ns_paint_i18n_memo_end();
     return root;

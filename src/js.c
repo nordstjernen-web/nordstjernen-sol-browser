@@ -21801,7 +21801,7 @@ static const char *const ns_css_computed_props[] = {
     "border-top-right-radius", "border-top-style", "border-top-width", "bottom",
     "box-decoration-break", "box-shadow", "box-sizing", "break-after", "break-before",
     "break-inside", "clear", "clip", "clip-path", "column-count", "column-gap", "column-height",
-    "column-span", "column-width", "contain", "contain-intrinsic-height",
+    "column-fill", "column-span", "column-width", "contain", "contain-intrinsic-height",
     "contain-intrinsic-width", "container-name", "container-type", "content",
     "content-visibility", "corner-bottom-left-shape", "corner-bottom-right-shape",
     "corner-end-end-shape", "corner-end-start-shape", "corner-start-end-shape",
@@ -46673,6 +46673,24 @@ ns_block_box_for_this(JSContext *ctx, JSValueConst this_val)
     return ns_box_wraps_blocks_in_inline(b) ? NULL : b;
 }
 
+static void
+ns_box_fragments_union(const ns_box *b, double *x, double *y,
+                       double *w, double *h)
+{
+    ns_box_visual_border_box(b, x, y, w, h);
+    double x1 = *x + *w, y1 = *y + *h;
+    for (b = b->next_fragment; b; b = b->next_fragment) {
+        double fx, fy, fw, fh;
+        ns_box_visual_border_box(b, &fx, &fy, &fw, &fh);
+        *x = MIN(*x, fx);
+        *y = MIN(*y, fy);
+        x1 = MAX(x1, fx + fw);
+        y1 = MAX(y1, fy + fh);
+    }
+    *w = x1 - *x;
+    *h = y1 - *y;
+}
+
 static gboolean
 ns_element_page_rect(JSContext *ctx, JSValueConst this_val,
                      double *x, double *y, double *w, double *h)
@@ -46684,7 +46702,9 @@ ns_element_page_rect(JSContext *ctx, JSValueConst this_val,
         return ns_svg_client_rect(ctx, node, x, y, w, h) ||
                ns_row_group_rect_for_this(ctx, this_val, x, y, w, h) ||
                ns_inline_rect_for_this(ctx, this_val, x, y, w, h);
-    if (!ns_block_in_inline_rect(b, TRUE, x, y, w, h))
+    if (b->next_fragment)
+        ns_box_fragments_union(b, x, y, w, h);
+    else if (!ns_block_in_inline_rect(b, TRUE, x, y, w, h))
         ns_box_visual_border_box(b, x, y, w, h);
     return TRUE;
 }
@@ -49593,6 +49613,14 @@ ns_element_collect_page_rects(JSContext *ctx, JSValueConst this_val, GArray *out
             !ns_inline_rect_for_this(ctx, this_val, &rect[0], &rect[1],
                                      &rect[2], &rect[3]))
             return;
+    }
+    const ns_box *box = ns_box_for_this(ctx, this_val);
+    if (box && box->next_fragment) {
+        for (; box; box = box->next_fragment) {
+            ns_box_visual_border_box(box, &rect[0], &rect[1], &rect[2], &rect[3]);
+            g_array_append_vals(out, rect, G_N_ELEMENTS(rect));
+        }
+        return;
     }
     ns_element_page_rect(ctx, this_val, &rect[0], &rect[1], &rect[2], &rect[3]);
     g_array_append_vals(out, rect, G_N_ELEMENTS(rect));

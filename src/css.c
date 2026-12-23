@@ -506,6 +506,7 @@ static const char *kProp[NS_CSS_PROP_COUNT] = {
     [NS_CSS_MAX_LINES]            = "max-lines",
     [NS_CSS_HYPHENATE_LIMIT_LINES] = "hyphenate-limit-lines",
     [NS_CSS_COLUMN_SPAN]          = "column-span",
+    [NS_CSS_COLUMN_FILL]          = "column-fill",
     [NS_CSS_BREAK_BEFORE]         = "break-before",
     [NS_CSS_BREAK_AFTER]          = "break-after",
     [NS_CSS_BREAK_INSIDE]         = "break-inside",
@@ -1496,17 +1497,20 @@ ns_css_used_column_count(const ns_style *s, double avail_w, double *out_gap)
     }
     if (out_gap) *out_gap = gap;
     int n = 1;
+    gboolean counted = FALSE;
     if (s && s->values[NS_CSS_COLUMN_COUNT] &&
         s->values[NS_CSS_COLUMN_COUNT]->kind == NS_CSS_V_LENGTH) {
         double v = s->values[NS_CSS_COLUMN_COUNT]->u.length.v;
-        if (v >= 2) n = (int)(v + 0.5);
+        counted = v >= 1;
+        if (v >= 2) n = (int)(MIN(v, 1000) + 0.5);
     }
-    if (n == 1 && s && s->values[NS_CSS_COLUMN_WIDTH] &&
+    if (s && s->values[NS_CSS_COLUMN_WIDTH] &&
         s->values[NS_CSS_COLUMN_WIDTH]->kind == NS_CSS_V_LENGTH) {
         double colw = column_len_px(s->values[NS_CSS_COLUMN_WIDTH], avail_w, 0);
-        if (colw > 1 && avail_w > colw + gap) {
-            int fit = (int)((avail_w + gap) / (colw + gap));
-            if (fit > 1) n = fit;
+        if (colw > 0) {
+            double fit = floor((avail_w + gap) / (MAX(colw, 1) + gap));
+            int widest = (int)CLAMP(fit, 1, 1000);
+            n = counted ? MIN(n, widest) : widest;
         }
     }
     return n;
@@ -10583,6 +10587,7 @@ ns_css_initial_value_text(const char *name)
         { "column-count",               "auto" },
         { "column-gap",                 "normal" },
         { "column-span",                "none" },
+        { "column-fill",                "balance" },
         { "column-width",               "auto" },
         { "break-before",               "auto" },
         { "break-after",                "auto" },
@@ -16013,6 +16018,9 @@ parse_value_for(ns_css_prop prop, const char *text)
             }
         }
         break;
+    case NS_CSS_COLUMN_FILL:
+        v = parse_keyword_choice(t, "auto balance");
+        break;
     case NS_CSS_COLUMN_SPAN:
         if (g_ascii_strcasecmp(t, "none") == 0 ||
             g_ascii_strcasecmp(t, "all") == 0) {
@@ -20855,18 +20863,34 @@ parse_declaration_block(const char **pp, const char *end,
         if (strcmp(pname, "columns") == 0) {
             char *tokens[4] = {0};
             int n = split_ws(vtext, tokens);
-            for (int i = 0; i < n; i++) {
+            ns_css_value *width = NULL, *count = NULL;
+            gboolean valid = n == 1 || n == 2;
+            for (int i = 0; i < n && valid; i++) {
+                if (g_ascii_strcasecmp(tokens[i], "auto") == 0) continue;
                 double num; ns_css_unit u;
-                if (parse_length(tokens[i], &num, &u)) {
-                    ns_css_prop prop = (u == NS_CSS_UNIT_NUMBER)
-                        ? NS_CSS_COLUMN_COUNT : NS_CSS_COLUMN_WIDTH;
-                    ns_css_value *v = parse_value_for(prop, tokens[i]);
-                    if (v) {
-                        ns_css_decl d = { .prop = prop, .value = v,
-                                          .important = important };
-                        g_array_append_val(decls_out, d);
-                    }
-                }
+                gboolean counts = parse_length(tokens[i], &num, &u) &&
+                                  u == NS_CSS_UNIT_NUMBER && num != 0;
+                ns_css_value **slot = counts ? &count : &width;
+                valid = !*slot && !(counts && num < 1);
+                if (valid) *slot = parse_value_for(counts ? NS_CSS_COLUMN_COUNT
+                                                          : NS_CSS_COLUMN_WIDTH,
+                                                   tokens[i]);
+                valid = valid && *slot;
+            }
+            if (valid) {
+                ns_css_decl w = {
+                    .prop = NS_CSS_COLUMN_WIDTH, .important = important,
+                    .value = width ? width : parse_value_for(NS_CSS_COLUMN_WIDTH, "auto"),
+                };
+                ns_css_decl c = {
+                    .prop = NS_CSS_COLUMN_COUNT, .important = important,
+                    .value = count ? count : parse_value_for(NS_CSS_COLUMN_COUNT, "auto"),
+                };
+                g_array_append_val(decls_out, w);
+                g_array_append_val(decls_out, c);
+            } else {
+                ns_css_value_free(width);
+                ns_css_value_free(count);
             }
             for (int i = 0; i < n; i++) g_free(tokens[i]);
             g_free(pname);
