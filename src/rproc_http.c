@@ -319,7 +319,7 @@ spawn_common(const char *renderer_path, int max_width, int max_height, int shm,
     r->wfd = sv[0];
     http_conn_init(&r->conn, sv[0]);
     r->rxbuf = rxbuf;
-    r->rxcap = size;
+    r->rxcap = rxbuf ? size : 0;
     r->shm = shm;
     r->map = map;
     r->map_size = size;
@@ -491,7 +491,7 @@ spawn_common(const char *renderer_path, int max_width, int max_height, int shm,
     r->sock = _open_osfhandle((intptr_t)parent_out, _O_BINARY);
     http_conn_init(&r->conn, r->sock);
     r->rxbuf = rxbuf;
-    r->rxcap = size;
+    r->rxcap = rxbuf ? size : 0;
     r->shm = shm;
     r->map = map;
     r->map_size = size;
@@ -929,7 +929,9 @@ render_read_reply(ns_rproc_http *r, http_head *head)
 {
     if (http_read_head(&r->conn, head) != 0)
         return -1;
-    if (head->content_length < 0 || (size_t)head->content_length > r->rxcap) {
+    if (head->content_length < 0 ||
+        (head->content_length > 0 &&
+         (!r->rxbuf || (size_t)head->content_length > r->rxcap))) {
         if (head->content_length > 0)
             http_skip_body(&r->conn, head->content_length);
         return -1;
