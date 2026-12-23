@@ -145,6 +145,7 @@ typedef struct ns_box_media {
     gboolean declared_image_size;
     gboolean placeholder_image_size;
     gboolean intrinsic_ratio_only;
+    const ns_node *listbox_chosen;
     double   image_density;
     GPtrArray *svg_foreign;
     double    *svg_foreign_xform;

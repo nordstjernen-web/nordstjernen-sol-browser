@@ -4260,21 +4260,6 @@ emit_open_select_option(collector_ctx *ctx, const ns_node *option)
                          start, ctx->out->len, option, ctx->styles);
 }
 
-static void
-emit_listbox_option(collector_ctx *ctx, const ns_node *option, gboolean first)
-{
-    if (!option) return;
-    if (!first) g_string_append(ctx->out, "\xe2\x80\xa8");
-    gsize start = ctx->out->len;
-    g_string_append(ctx->out, "\xc2\xa0\xc2\xa0");
-    char *t = ns_option_label_dup(option);
-    if (t && *t) g_string_append(ctx->out, t);
-    g_free(t);
-    g_string_append(ctx->out, "\xc2\xa0\xc2\xa0");
-    emit_form_attr_sized(ctx->attrs, NS_INLINE_INPUT_FIELD,
-                         start, ctx->out->len, option, ctx->styles);
-}
-
 static const ns_node *
 find_datalist_by_id(const ns_node *node, const char *id, int depth)
 {
@@ -4968,45 +4953,6 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
         return;
     }
     if (ns_node_is_tag(n, NS_TAG_SELECT)) {
-        gboolean multi = ns_element_get_attr(n, "multiple") != NULL;
-        const char *size_attr = ns_element_get_attr(n, "size");
-        int size_n = size_attr ? ns_parse_int(size_attr, 0, 0, 1000) : 0;
-        gboolean listbox = multi || size_n > 1;
-        if (listbox) {
-            int shown = 0;
-            int cap = size_n > 0 ? size_n : 6;
-            gboolean first = TRUE;
-            for (const ns_node *c = n->first_child; c && shown < cap; c = c->next_sibling) {
-                if (c->kind != NS_NODE_ELEMENT || !c->name) continue;
-                if (ns_node_is_tag(c, NS_TAG_OPTGROUP)) {
-                    const char *gl = ns_element_get_attr(c, "label");
-                    if (gl && *gl) {
-                        if (!first) g_string_append(ctx->out, "\xe2\x80\xa8");
-                        g_string_append_printf(ctx->out, "\xc2\xa0%s\xc2\xa0", gl);
-                        first = FALSE;
-                        shown++;
-                    }
-                    for (const ns_node *opt = c->first_child;
-                         opt && shown < cap; opt = opt->next_sibling) {
-                        if (!ns_node_is_tag(opt, NS_TAG_OPTION)) continue;
-                        emit_listbox_option(ctx, opt, first);
-                        first = FALSE;
-                        shown++;
-                    }
-                } else if (ns_node_is_tag(c, NS_TAG_OPTION)) {
-                    emit_listbox_option(ctx, c, first);
-                    first = FALSE;
-                    shown++;
-                }
-            }
-            if (shown == 0) {
-                gsize start = ctx->out->len;
-                g_string_append(ctx->out, "\xc2\xa0\xc2\xa0");
-                emit_form_attr_sized(ctx->attrs, NS_INLINE_INPUT_FIELD,
-                                     start, ctx->out->len, n, ctx->styles);
-            }
-            return;
-        }
         const ns_node *chosen = ns_select_chosen_option(n);
         char *label = chosen ? ns_node_collect_text(chosen) : g_strdup("");
         if (!label) label = g_strdup("");
@@ -6120,6 +6066,48 @@ build_form_control_block(const ns_node *n, const ns_style *s, GHashTable *styles
         ns_box_free(run);
     }
     return block;
+}
+
+static void
+append_listbox_rows(ns_box *box, const ns_node *parent, GHashTable *styles)
+{
+    for (const ns_node *c = parent->first_child; c; c = c->next_sibling) {
+        ns_box *row = NULL;
+        const ns_style *s = c->kind == NS_NODE_ELEMENT
+            ? g_hash_table_lookup(styles, c) : NULL;
+        if (!s || style_is_none(s)) continue;
+        if (ns_node_is_tag(c, NS_TAG_OPTION)) {
+            g_autofree char *label = ns_option_label_dup(c);
+            row = pseudo_block_with_text(s, label);
+            row->dom = c;
+        } else if (ns_node_is_tag(c, NS_TAG_OPTGROUP) &&
+                   ns_node_is_tag(parent, NS_TAG_SELECT)) {
+            row = box_new(NS_BOX_BLOCK);
+            row->dom = c;
+            row->style = s;
+            const char *label = ns_element_get_attr(c, "label");
+            if (s->before)
+                box_append_child(row, pseudo_block_with_text(s->before, label));
+            append_listbox_rows(row, c, styles);
+        } else if (ns_node_is_tag(c, NS_TAG_HR)) {
+            row = build_block(c, styles);
+        }
+        if (row) box_append_child(box, row);
+    }
+}
+
+static ns_box *
+build_listbox_block(const ns_node *select, const ns_style *s,
+                    GHashTable *styles)
+{
+    ns_box *box = box_new(NS_BOX_BLOCK);
+    box->dom = select;
+    box->style = s;
+    collect_box_bg_image(box, s);
+    ns_box_media_ensure(box)->listbox_chosen =
+        ns_select_first_selected_option(select);
+    append_listbox_rows(box, select, styles);
+    return box;
 }
 
 typedef struct {
@@ -7506,6 +7494,8 @@ build_block_impl(const ns_node *n, GHashTable *styles)
     }
 
     if (ns_node_is_tag(n, NS_TAG_SELECT)) {
+        if (s && ns_select_is_listbox(n))
+            return build_listbox_block(n, s, styles);
         if (s && (style_is_absolute_or_fixed(s) || style_is_block(s)))
             return build_form_control_block(n, s, styles);
         ns_box *ir = build_inline_run(n, n->next_sibling, styles);
@@ -9806,7 +9796,8 @@ inline_box_form_hit(const ns_box *box, double local_x, double local_y,
                 if (!a->box || idx < a->byte_off || idx >= a->byte_off + 3)
                     continue;
                 if (!g_form_hit_dropdown_only &&
-                    node_is_form_hit_target(a->box->dom))
+                    node_is_form_hit_target(a->box->dom) &&
+                    !ns_select_is_listbox(a->box->dom))
                     atomic_hit = a->box->dom;
             }
         }
@@ -10742,7 +10733,9 @@ ns_form_hit_walk(const ns_box *box, double x, double y,
     if (!box_hit_untransform_point(box, &x, &y)) return NULL;
     const ns_style *child_inherited = box->style ? box->style : inherited;
     const ns_node *self_hit = NULL;
-    if (!g_form_hit_dropdown_only && node_is_form_hit_target(box->dom) &&
+    if (!g_form_hit_dropdown_only &&
+        (node_is_form_hit_target(box->dom) ||
+         ns_node_is_tag(box->dom, NS_TAG_OPTION)) &&
         box_border_contains(box, x, y) &&
         !box_blocks_hit_testing(box))
         self_hit = box->dom;
@@ -12489,8 +12482,18 @@ menulist_label_width(const ns_box *box)
 }
 
 static double
+vertical_listbox_row_width(const ns_style *s)
+{
+    return length_or(s->values[NS_CSS_FONT_SIZE], 16) * 1.2 + 1;
+}
+
+static double
 menulist_intrinsic_width(const ns_box *box)
 {
+    if (box->style && ns_css_writing_mode(box->style) != 0 &&
+        ns_select_is_listbox(box->dom))
+        return ns_select_listbox_rows(box->dom) *
+               vertical_listbox_row_width(box->style);
     const char *size = ns_element_get_attr(box->dom, "size");
     if (!box->style || ns_css_writing_mode(box->style) != 0 ||
         ns_element_get_attr(box->dom, "multiple") ||
@@ -19534,12 +19537,111 @@ menulist_content_height(const ns_style *s)
     return line + (menulist_themed(s) ? 2.0 : 0.0);
 }
 
+static double
+box_border_height(const ns_box *b)
+{
+    return b->border.top + b->padding.top + b->content_height +
+           b->padding.bottom + b->border.bottom;
+}
+
+static double
+listbox_row_height(const ns_box *box)
+{
+    double tallest = 0;
+    for (const ns_box *c = box->first_child; c; c = c->next_sibling) {
+        if (ns_node_is_tag(c->dom, NS_TAG_OPTGROUP))
+            tallest = MAX(tallest, listbox_row_height(c));
+        else if (!ns_node_is_tag(c->dom, NS_TAG_HR))
+            tallest = MAX(tallest, box_border_height(c));
+    }
+    return tallest;
+}
+
+static gboolean
+box_listbox_height(const ns_box *box, double *out)
+{
+    if (box->kind != NS_BOX_BLOCK || !box->style ||
+        !ns_select_is_listbox(box->dom) ||
+        style_field_sizing_content(box->style))
+        return FALSE;
+    double row = listbox_row_height(box);
+    if (ns_css_writing_mode(box->style) != 0) {
+        *out = row;
+        return TRUE;
+    }
+    if (row <= 0) row = length_or(box->style->values[NS_CSS_FONT_SIZE], 16) * 1.2;
+    *out = row * ns_select_listbox_rows(box->dom);
+    return TRUE;
+}
+
+static void
+listbox_place_rows_across(ns_box *box, double *edge, double top, double height,
+                          gboolean leftwards)
+{
+    for (ns_box *c = box->first_child; c; c = c->next_sibling) {
+        double start = *edge;
+        c->content_height = MAX(height - box_border_height(c) +
+                                c->content_height, 0);
+        if (ns_node_is_tag(c->dom, NS_TAG_OPTGROUP)) {
+            listbox_place_rows_across(c, edge, top, height, leftwards);
+            c->content_width = fabs(*edge - start);
+            c->x = MIN(start, *edge);
+            c->y = top;
+            continue;
+        }
+        double width = vertical_listbox_row_width(c->style);
+        c->content_width = MAX(width - c->padding.left - c->padding.right -
+                               c->border.left - c->border.right, 0);
+        double x = leftwards ? *edge - width : *edge;
+        shift_box_tree(c, x - c->x, top - c->y);
+        *edge = leftwards ? x : x + width;
+    }
+}
+
+static void
+layout_vertical_listbox(ns_box *box, double inner_x, double inner_y)
+{
+    gboolean leftwards = ns_css_writing_mode(box->style) == 1;
+    double edge = leftwards ? inner_x + box->content_width : inner_x;
+    listbox_place_rows_across(box, &edge, inner_y, box->content_height,
+                              leftwards);
+    box->scroll_max_y = 0;
+    if (!leftwards)
+        box->scroll_max_x = MAX(edge - inner_x - box->content_width, 0);
+}
+
+static const ns_box *
+listbox_option_box(const ns_box *box, const ns_node *option)
+{
+    for (const ns_box *c = box->first_child; c; c = c->next_sibling) {
+        if (c->dom == option) return c;
+        if (ns_node_is_tag(c->dom, NS_TAG_OPTGROUP)) {
+            const ns_box *found = listbox_option_box(c, option);
+            if (found) return found;
+        }
+    }
+    return NULL;
+}
+
+static void
+listbox_reveal_option(ns_box *box, const ns_node *option)
+{
+    const ns_box *row = option ? listbox_option_box(box, option) : NULL;
+    if (!row) return;
+    double top = row->y - box->y - box->margin.top - box->border.top -
+                 box->padding.top;
+    double bottom = top + box_border_height(row);
+    double y = MIN(MAX(box->scroll_y, bottom - box->content_height), top);
+    box->scroll_y = CLAMP(round(y * 64) / 64, 0.0, MAX(box->scroll_max_y, 0.0));
+}
+
 static gboolean
 box_content_independent_height(const ns_box *box, double *out)
 {
     if (style_block_size_contained(box->style, out)) return TRUE;
     if (box_iframe_default_size(box, TRUE, out)) return TRUE;
     if (box_textarea_fixed_size(box, TRUE, out)) return TRUE;
+    if (box_listbox_height(box, out)) return TRUE;
     if (!box_is_menulist_select(box)) return FALSE;
     *out = menulist_content_height(box->style);
     return TRUE;
@@ -20522,6 +20624,10 @@ flex_done: ;
                 box->scroll_max_y = overflow;
         }
     }
+    if (ns_select_is_listbox(box->dom) && ns_css_writing_mode(box->style) != 0)
+        layout_vertical_listbox(box, inner_x, inner_y);
+    if (box->scroll_max_y > 0 && box->media && box->media->listbox_chosen)
+        listbox_reveal_option(box, box->media->listbox_chosen);
     if (overflow_scrolls_x || overflow_hidden_x) {
         double content_right = inner_x + box->content_width;
         double padding_right = content_right + box->padding.right;
@@ -24109,16 +24215,21 @@ ns_box_hit_viewport(double *scroll_x, double *scroll_y)
     *scroll_y = g_hit_vp_y;
 }
 
-typedef struct { double x, y; } box_scroll_pos;
+typedef struct {
+    double x, y;
+    const ns_node *chosen;
+} box_scroll_pos;
 
 static void
 box_collect_scroll(const ns_box *b, GHashTable *map)
 {
     if (!b) return;
-    if (b->dom && (b->scroll_y != 0.0 || b->scroll_x != 0.0)) {
+    const ns_node *chosen = b->media ? b->media->listbox_chosen : NULL;
+    if (b->dom && (b->scroll_y != 0.0 || b->scroll_x != 0.0 || chosen)) {
         box_scroll_pos *p = g_new(box_scroll_pos, 1);
         p->x = b->scroll_x;
         p->y = b->scroll_y;
+        p->chosen = chosen;
         g_hash_table_insert(map, (gpointer)b->dom, p);
     }
     for (const ns_box *c = b->first_child; c; c = c->next_sibling)
@@ -24136,6 +24247,8 @@ box_restore_scroll(ns_box *b, GHashTable *map)
     if (p) {
         b->scroll_y = CLAMP(p->y, 0.0, MAX(b->scroll_max_y, 0.0));
         b->scroll_x = CLAMP(p->x, 0.0, MAX(b->scroll_max_x, 0.0));
+        if (b->media && p->chosen != b->media->listbox_chosen)
+            listbox_reveal_option(b, b->media->listbox_chosen);
     }
     for (ns_box *c = b->first_child; c; c = c->next_sibling)
         box_restore_scroll(c, map);
