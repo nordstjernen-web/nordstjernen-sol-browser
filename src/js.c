@@ -27111,11 +27111,37 @@ ns_js_blob_url_lookup(ns_js *js, const char *url, char **out_type)
 }
 
 typedef struct ns_filereader_idle {
-    ns_js  *js;
-    JSValue self;
-    guint   source;
-    gint64  gen;
+    ns_js     *js;
+    JSContext *ctx;
+    JSValue    self;
+    guint      source;
+    gint64     gen;
 } ns_filereader_idle;
+
+static void
+ns_js_cancel_filereader_idles(ns_js *js, gboolean free_array)
+{
+    if (!js || !js->filereader_idles) return;
+    for (guint i = 0; i < js->filereader_idles->len; i++) {
+        ns_filereader_idle *fr = g_ptr_array_index(js->filereader_idles, i);
+        if (!fr) continue;
+        if (fr->source) {
+            ns_js_source_remove(js, fr->source);
+            fr->source = 0;
+        }
+        if (fr->ctx) {
+            JS_FreeValue(fr->ctx, fr->self);
+            fr->ctx = NULL;
+        }
+        g_free(fr);
+    }
+    if (free_array) {
+        g_ptr_array_free(js->filereader_idles, TRUE);
+        js->filereader_idles = NULL;
+    } else {
+        g_ptr_array_set_size(js->filereader_idles, 0);
+    }
+}
 
 static gboolean
 ns_filereader_current(JSContext *ctx, JSValueConst self, gint64 gen)
@@ -27161,18 +27187,21 @@ static gboolean
 ns_filereader_complete(gpointer ud)
 {
     ns_filereader_idle *fr = ud;
+    if (!fr || !fr->ctx) { g_free(fr); return G_SOURCE_REMOVE; }
+    fr->source = 0;
     ns_js *js = fr->js;
     if (js && ns_js_page_tasks_held(js)) {
         fr->source = ns_js_attach_timeout(js, 4, ns_filereader_complete, fr);
         return G_SOURCE_REMOVE;
     }
-    JSContext *ctx = js->ctx;
-    JSValue self = fr->self;
-    ns_filereader_run(ctx, self, fr->gen);
-    JS_FreeValue(ctx, self);
-    if (js->filereader_idles)
+    if (js && js->filereader_idles)
         g_ptr_array_remove_fast(js->filereader_idles, fr);
+    JSContext *ctx = fr->ctx;
+    JSValue self = fr->self;
+    gint64 gen = fr->gen;
     g_free(fr);
+    ns_filereader_run(ctx, self, gen);
+    JS_FreeValue(ctx, self);
     return G_SOURCE_REMOVE;
 }
 
@@ -27183,6 +27212,7 @@ ns_filereader_schedule(JSContext *ctx, JSValueConst self, gint64 gen)
     if (!js) return;
     ns_filereader_idle *fr = g_new0(ns_filereader_idle, 1);
     fr->js = js;
+    fr->ctx = ctx;
     fr->self = JS_DupValue(ctx, self);
     fr->gen = gen;
     if (!js->filereader_idles)
@@ -73775,6 +73805,7 @@ ns_js_reset_runtime_state(ns_js *js)
     ns_js_drop_remote_helper(js);
     ns_js_drop_webdriver_helper(js);
     ns_js_cancel_pending_aborts(js, FALSE);
+    ns_js_cancel_filereader_idles(js, FALSE);
     if (js->frame_ctxs) {
         for (guint i = 0; i < js->frame_ctxs->len; i++)
             JS_FreeContext(g_ptr_array_index(js->frame_ctxs, i));
@@ -74638,17 +74669,7 @@ ns_js_free(ns_js *js)
         g_source_remove(js->async_script_source);
         js->async_script_source = 0;
     }
-    if (js->filereader_idles) {
-        for (guint i = 0; i < js->filereader_idles->len; i++) {
-            ns_filereader_idle *fr = g_ptr_array_index(js->filereader_idles, i);
-            if (!fr) continue;
-            ns_js_source_remove(js, fr->source);
-            JS_FreeValue(js->ctx, fr->self);
-            g_free(fr);
-        }
-        g_ptr_array_free(js->filereader_idles, TRUE);
-        js->filereader_idles = NULL;
-    }
+    ns_js_cancel_filereader_idles(js, TRUE);
     ns_attr_detach_all(js);
     if (js->attr_wrappers) {
         g_hash_table_destroy(js->attr_wrappers);
@@ -79123,6 +79144,10 @@ ns_js_realm_has_pending_work(ns_js *js, JSContext *realm)
     }
     for (guint i = 0; js->pending_aborts && i < js->pending_aborts->len; i++)
         if (((ns_abort_timeout *)g_ptr_array_index(js->pending_aborts, i))->ctx ==
+            realm)
+            return TRUE;
+    for (guint i = 0; js->filereader_idles && i < js->filereader_idles->len; i++)
+        if (((ns_filereader_idle *)g_ptr_array_index(js->filereader_idles, i))->ctx ==
             realm)
             return TRUE;
     for (guint i = 0; js->pending_ws && i < js->pending_ws->len; i++) {
