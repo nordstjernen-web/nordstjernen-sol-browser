@@ -2896,6 +2896,7 @@ ns_browser_set_device_pixel_ratio(ns_browser *browser, double dppx)
     ns_css_set_device_pixel_ratio(dppx);
     if (!browser || !browser->doc || browser->dppx == dppx) return 0;
     browser->dppx = dppx;
+    ns_css_mark_subtree_dirty(browser->doc);
     if (browser->js) {
         ns_js_sync_window_metrics(browser->js);
         ns_js_reeval_media_queries(browser->js);

@@ -34531,7 +34531,11 @@ resolve_own_var(var_resolution *r, const char *name)
     g_ptr_array_add(r->names, (gpointer)name);
     gboolean outer_reads_attr = g_if_reads_attr;
     g_if_reads_attr = FALSE;
+    guint outer_cycle = r->cycle_from;
+    r->cycle_from = G_MAXUINT;
     char *value = substitute_vars_with(raw, r->map, 0);
+    guint own_cycle = r->cycle_from;
+    r->cycle_from = MIN(outer_cycle, own_cycle < index ? own_cycle : G_MAXUINT);
     gboolean reads_attr = g_if_reads_attr;
     g_if_reads_attr |= outer_reads_attr;
     g_ptr_array_set_size(r->names, index);
@@ -34546,10 +34550,7 @@ resolve_own_var(var_resolution *r, const char *name)
                                                          g_free, NULL);
         g_hash_table_add(r->map->attr_tainted, g_strdup(name));
     }
-    if (r->cycle_from <= index) {
-        g_clear_pointer(&value, g_free);
-        if (r->cycle_from == index) r->cycle_from = G_MAXUINT;
-    }
+    if (own_cycle <= index) g_clear_pointer(&value, g_free);
     store_own_var(r, name, value);
 }
 
@@ -36127,7 +36128,7 @@ css_math_arg_saturate(css_math_arg *a, const css_math_basis *basis)
 static gboolean
 css_math_arg_not_finite(const css_math_arg *a)
 {
-    return !isfinite(a->px) || !isfinite(a->pct);
+    return !isfinite(a->px) || !isfinite(a->pct) || !isfinite(a->scale);
 }
 
 static void
@@ -36136,6 +36137,7 @@ css_math_arg_clamp_finite(css_math_arg *a, const css_math_basis *basis)
     (void)basis;
     a->px = calc_clamp_finite(a->px);
     a->pct = calc_clamp_finite(a->pct);
+    a->scale = calc_clamp_finite(a->scale);
 }
 
 static gboolean

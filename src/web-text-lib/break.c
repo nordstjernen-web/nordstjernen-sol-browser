@@ -2669,7 +2669,7 @@ handle_hyphens (const char    *text,
         if (end >= offset + length)
           end_pos = log_attrs_len;
         else
-          end_pos = char_position_at (&position, end - offset);
+          end_pos = char_position_at (&position, end - offset) + 1;
 
         p = g_utf8_offset_to_pointer (text, start_pos);
         for (pos = start_pos + 1; pos < end_pos; pos++)

@@ -354,7 +354,7 @@ path_walk(const cairo_path_t *path, double target, motion_point *point,
 static char *
 shape_text_centered(const char *text, const ns_box *b, motion_rect reference)
 {
-    const char *end = strchr(text, ')');
+    const char *end = strrchr(text, ')');
     if (!end || strstr(text, " at ") || strstr(text, "(at ") || (!g_str_has_prefix(text, "circle(") &&
                                          !g_str_has_prefix(text, "ellipse(")))
         return g_strdup(text);

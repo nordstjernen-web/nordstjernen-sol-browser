@@ -4143,9 +4143,10 @@ get_break_glue (const char      *text,
     {
       const NsPangoAttribute *attr = g_ptr_array_index (attrs->attributes, i);
 
+      if (attr->start_index >= (guint) (start + length))
+        break;
       if (attr->klass->type != NS_PANGO_ATTR_BREAK_GLUE ||
-          attr->start_index < (guint) start ||
-          attr->start_index >= (guint) (start + length))
+          attr->start_index < (guint) start)
         continue;
 
       if (!glue)
@@ -4231,6 +4232,7 @@ get_items_log_attrs (const char    *text,
                      int            start,
                      int            length,
                      GList         *items,
+                     NsPangoAttrList *glue_attrs,
                      NsPangoAttrList *attrs,
                      NsPangoLogAttr  *log_attrs,
                      int            log_attrs_len)
@@ -4238,7 +4240,7 @@ get_items_log_attrs (const char    *text,
   int offset = 0;
   GList *l;
   int n_chars = 0;
-  guint8 *glue = get_break_glue (text, start, length, attrs, log_attrs_len - 1, &n_chars);
+  guint8 *glue = get_break_glue (text, start, length, glue_attrs, log_attrs_len - 1, &n_chars);
 
   if (glue)
     break_around_glue (text + start, length, glue, n_chars, log_attrs);
@@ -4349,7 +4351,6 @@ affects_break_or_shape (NsPangoAttribute *attr,
     {
     /* Affects breaks */
     case NS_PANGO_ATTR_ALLOW_BREAKS:
-    case NS_PANGO_ATTR_BREAK_GLUE:
     case NS_PANGO_ATTR_LINE_BREAK:
     case NS_PANGO_ATTR_WORD:
     case NS_PANGO_ATTR_SENTENCE:
@@ -4361,6 +4362,13 @@ affects_break_or_shape (NsPangoAttribute *attr,
     default:
       return FALSE;
     }
+}
+
+static gboolean
+is_break_glue (NsPangoAttribute *attr,
+               gpointer          data)
+{
+  return attr->klass->type == NS_PANGO_ATTR_BREAK_GLUE;
 }
 
 static gboolean
@@ -4527,6 +4535,7 @@ ns_pango_layout_check_lines (NsPangoLayout *layout)
   NsPangoAttrList *attrs;
   NsPangoAttrList *itemize_attrs;
   NsPangoAttrList *shape_attrs;
+  NsPangoAttrList *glue_attrs = NULL;
   NsPangoAttrIterator iter;
   NsPangoDirection prev_base_dir = NS_PANGO_DIRECTION_NEUTRAL;
   NsPangoDirection base_dir = NS_PANGO_DIRECTION_NEUTRAL;
@@ -4548,6 +4557,7 @@ ns_pango_layout_check_lines (NsPangoLayout *layout)
   if (attrs)
     {
       state.break_spaces = ns_pango_attr_list_filter (attrs, is_break_space, NULL);
+      glue_attrs = ns_pango_attr_list_filter (attrs, is_break_glue, NULL);
       shape_attrs = ns_pango_attr_list_filter (attrs, affects_break_or_shape, NULL);
       itemize_attrs = ns_pango_attr_list_filter (attrs, affects_itemization, NULL);
 
@@ -4667,6 +4677,7 @@ ns_pango_layout_check_lines (NsPangoLayout *layout)
                              start - layout->text,
                              delimiter_index + delim_len,
                              state.items,
+                             glue_attrs,
                              shape_attrs,
                              layout->log_attrs + start_offset,
                              layout->n_chars + 1 - start_offset);
@@ -4743,6 +4754,7 @@ ns_pango_layout_check_lines (NsPangoLayout *layout)
       _ns_pango_attr_iterator_destroy (&iter);
     }
 
+  ns_pango_attr_list_unref (glue_attrs);
   ns_pango_attr_list_unref (shape_attrs);
   ns_pango_attr_list_unref (attrs);
 
@@ -5249,7 +5261,7 @@ ns_pango_font_get_em_box (NsPangoFont *font,
           int typo_ascent = (gint16) (data[68] << 8 | data[69]);
           int typo_descent = -(gint16) (data[70] << 8 | data[71]);
 
-          if (typo_ascent > 0 && typo_ascent + typo_descent > 0)
+          if (typo_ascent > 0 && typo_descent >= 0)
             {
               above = (double) typo_ascent / (typo_ascent + typo_descent);
               below = 1.0 - above;

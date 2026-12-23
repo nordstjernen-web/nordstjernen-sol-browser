@@ -3,6 +3,20 @@ Changelog:
 
 1.0.61-dev:
 ======
+* Security: scrolling an element into view no longer reads its style after
+  a `scroll` handler has changed the page and freed it, and removing an
+  option through a collection that belongs to no `<select>` throws instead
+  of crashing the page.
+* Strike-throughs and overlines show again on inline text that is moved
+  with `position: relative` and has a background, `outline-width: 0`
+  hides the focus ring again, and `offsetHeight` counts every part of an
+  element that is split over columns.
+* Smaller fixes to the new text and layout features: indented vertical
+  text no longer wraps its last character into an extra column, a styled
+  slider thumb can be grabbed where it is taller than the slider, text
+  selection keeps following a drag out of a clipped field, long
+  highlighted code blocks lay out faster, and a custom property next to a
+  `var()` cycle keeps its value.
 * Security: cleaning up a refused download or a staged plug-in no longer
   follows a symbolic link put in place of the staging directory, which
   let a compromised page process make the browser delete files that the
