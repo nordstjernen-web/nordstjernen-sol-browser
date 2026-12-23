@@ -596,6 +596,20 @@ render_vars_equal(const struct ns_var_map *a, const struct ns_var_map *b)
     return equal;
 }
 
+static gboolean render_style_equal(const ns_style *a, const ns_style *b);
+
+static gboolean
+render_scrollbars_equal(const ns_scrollbar_styles *a, const ns_scrollbar_styles *b)
+{
+    if (a == b) return TRUE;
+    if (!a || !b) return FALSE;
+    for (int axis = 0; axis < 2; axis++)
+        for (int part = 0; part < 3; part++)
+            if (!render_style_equal(a->part[axis][part], b->part[axis][part]))
+                return FALSE;
+    return TRUE;
+}
+
 static gboolean
 render_style_equal(const ns_style *a, const ns_style *b)
 {
@@ -619,7 +633,8 @@ render_style_equal(const ns_style *a, const ns_style *b)
            render_style_equal(a->backdrop, b->backdrop) &&
            render_style_equal(a->file_selector_button,
                               b->file_selector_button) &&
-           render_style_equal(a->progress_value, b->progress_value);
+           render_style_equal(a->progress_value, b->progress_value) &&
+           render_scrollbars_equal(a->scrollbars, b->scrollbars);
 }
 
 static gboolean

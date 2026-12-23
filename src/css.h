@@ -942,14 +942,24 @@ typedef enum ns_css_pseudo_element {
     NS_CSS_PE_PLACEHOLDER,
     NS_CSS_PE_FILE_SELECTOR_BUTTON,
     NS_CSS_PE_PROGRESS_VALUE,
+    NS_CSS_PE_SCROLLBAR,
+    NS_CSS_PE_SCROLLBAR_TRACK,
+    NS_CSS_PE_SCROLLBAR_THUMB,
     NS_CSS_PE_HIGHLIGHT,
 } ns_css_pseudo_element;
+
+typedef enum ns_css_scrollbar_axis {
+    NS_CSS_SCROLLBAR_ANY,
+    NS_CSS_SCROLLBAR_VERTICAL,
+    NS_CSS_SCROLLBAR_HORIZONTAL,
+} ns_css_scrollbar_axis;
 
 typedef struct ns_css_selector {
     GPtrArray *compounds;
     GArray    *combinators;
 
     ns_css_pseudo_element pseudo_element;
+    ns_css_scrollbar_axis scrollbar_axis;
     char *highlight_name;
 
     int spec_a, spec_b, spec_c;
@@ -1192,6 +1202,11 @@ typedef struct ns_display {
     guint8 list_item;
 } ns_display;
 
+typedef struct ns_scrollbar_styles {
+    int ref;
+    struct ns_style *part[2][3];
+} ns_scrollbar_styles;
+
 typedef struct ns_style {
     ns_css_value *values[NS_CSS_PROP_COUNT];
     ns_display display;
@@ -1210,6 +1225,7 @@ typedef struct ns_style {
     struct ns_style *progress_value;
     struct ns_style *hidden_before;
     struct ns_style *hidden_after;
+    ns_scrollbar_styles *scrollbars;
     guint64 share_id;
     int   ref;
     guint32 currentcolor_bits;
@@ -1221,6 +1237,9 @@ typedef struct ns_style {
     struct ns_var_map *vars;
 } ns_style;
 
+const ns_style *ns_style_scrollbar_part(const ns_style *s,
+                                        ns_css_scrollbar_axis axis,
+                                        ns_css_pseudo_element part);
 gboolean ns_style_prop_from_currentcolor(const ns_style *s, int prop);
 gboolean ns_style_prop_inherited(const ns_style *s, int prop);
 void     ns_css_value_absolutize(ns_css_value *v, int prop, const ns_style *st);

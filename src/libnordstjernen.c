@@ -4196,6 +4196,18 @@ sb_vgeom(const ns_box *b, double *track_x, double *track_w,
          double *track_y, double *track_h, double *thumb_y, double *thumb_h)
 {
     if (!b || b->scroll_max_y <= 0) return FALSE;
+    if (ns_style_has_custom_scrollbars(b->style)) {
+        ns_scrollbar_geometry g;
+        if (!ns_box_custom_scrollbar_geometry(b, NS_CSS_SCROLLBAR_VERTICAL, &g))
+            return FALSE;
+        *track_x = g.x;
+        *track_w = g.w;
+        *track_y = g.y + g.track_start;
+        *track_h = g.track_length;
+        *thumb_y = g.y + g.thumb_start;
+        *thumb_h = g.thumb_length;
+        return TRUE;
+    }
     double py = b->y + b->margin.top + b->border.top;
     double ph = b->content_height + b->padding.top + b->padding.bottom;
     if (ph <= 16.0) return FALSE;
