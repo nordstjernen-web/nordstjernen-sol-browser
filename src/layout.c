@@ -11195,13 +11195,21 @@ typedef struct float_ref {
     ns_box *box;
     int side;
     double top, bottom;
-    double outer_w;
+    double edge;
 } float_ref;
+
+#define FLOAT_TAKES_NO_SPACE (-G_MAXDOUBLE)
+
+static double
+float_edge(double inset, double outer_w)
+{
+    return outer_w > 0 ? inset + outer_w : FLOAT_TAKES_NO_SPACE;
+}
 
 static gboolean
 float_is_outside_band(const float_ref *f)
 {
-    return !f->box && f->outer_w <= 0;
+    return !f->box && f->edge <= 0;
 }
 
 static gboolean
@@ -11273,11 +11281,16 @@ box_establishes_bfc(const ns_box *box)
 }
 
 static void
-collect_escaping_floats(ns_box *box, GArray *floats, int depth)
+collect_escaping_floats(ns_box *box, GArray *floats, double inner_x, double cw,
+                        int depth)
 {
     if (!box || !floats || depth >= NS_LAYOUT_MAX_DEPTH) return;
     int side = float_side_of(box->style);
     if (side >= 0) {
+        double outer_w = box->content_width
+            + box->padding.left + box->padding.right
+            + box->border.left + box->border.right
+            + box->margin.left + box->margin.right;
         float_ref ref = {
             .box = box,
             .side = side,
@@ -11286,10 +11299,9 @@ collect_escaping_floats(ns_box *box, GArray *floats, int depth)
                 + box->padding.top + box->padding.bottom
                 + box->border.top + box->border.bottom
                 + box->margin.bottom,
-            .outer_w = box->content_width
-                + box->padding.left + box->padding.right
-                + box->border.left + box->border.right
-                + box->margin.left + box->margin.right,
+            .edge = float_edge(side == 0
+                               ? box->x - inner_x
+                               : inner_x + cw - box->x - outer_w, outer_w),
         };
         g_array_append_val(floats, ref);
         return;
@@ -11297,24 +11309,7 @@ collect_escaping_floats(ns_box *box, GArray *floats, int depth)
     if (box_establishes_bfc(box)) return;
     for (ns_box *child = box->first_child; child;
          child = child->next_sibling)
-        collect_escaping_floats(child, floats, depth + 1);
-}
-
-static void
-floats_offsets_at(const GArray *floats, double y,
-                  double *left_out, double *right_out)
-{
-    double l = 0, r = 0;
-    if (floats) {
-        for (guint i = 0; i < floats->len; i++) {
-            const float_ref *f = &g_array_index(floats, float_ref, i);
-            if (y < f->top || y >= f->bottom || float_is_outside_band(f)) continue;
-            if (f->side == 0) l += f->outer_w;
-            else              r += f->outer_w;
-        }
-    }
-    *left_out = l;
-    *right_out = r;
+        collect_escaping_floats(child, floats, inner_x, cw, depth + 1);
 }
 
 static void
@@ -11322,19 +11317,22 @@ floats_offsets_over(const GArray *floats, double top, double bottom,
                     double *left_out, double *right_out)
 {
     double l = 0, r = 0;
-    floats_offsets_at(floats, top, &l, &r);
-    if (floats && bottom > top) {
-        for (guint i = 0; i < floats->len; i++) {
-            const float_ref *f = &g_array_index(floats, float_ref, i);
-            if (f->top <= top || f->top >= bottom) continue;
-            double bl = 0, br = 0;
-            floats_offsets_at(floats, f->top, &bl, &br);
-            if (bl > l) l = bl;
-            if (br > r) r = br;
-        }
+    for (guint i = 0; floats && i < floats->len; i++) {
+        const float_ref *f = &g_array_index(floats, float_ref, i);
+        if (f->bottom <= top || f->bottom <= f->top) continue;
+        if (f->top > top && f->top >= bottom) continue;
+        double *offset = f->side == 0 ? &l : &r;
+        if (f->edge > *offset) *offset = f->edge;
     }
     *left_out = l;
     *right_out = r;
+}
+
+static void
+floats_offsets_at(const GArray *floats, double y,
+                  double *left_out, double *right_out)
+{
+    floats_offsets_over(floats, y, y, left_out, right_out);
 }
 
 static gboolean
@@ -11345,14 +11343,15 @@ float_fits_at(const GArray *floats, double y, double cw, double outer_w,
     gboolean has_other_outside = FALSE, has_same_outside = FALSE;
     for (guint i = 0; i < floats->len; i++) {
         const float_ref *f = &g_array_index(floats, float_ref, i);
-        if (y < f->top || y >= f->bottom) continue;
+        if (y < f->top || y >= f->bottom || f->edge == FLOAT_TAKES_NO_SPACE)
+            continue;
         if (!float_is_outside_band(f)) {
-            if (f->side == side) same += f->outer_w;
-            else                 other += f->outer_w;
+            if (f->side == side) same = MAX(same, f->edge);
+            else                 other = MAX(other, f->edge);
         } else if (f->side == side) {
             has_same_outside = TRUE;
         } else {
-            double beyond = -f->outer_w;
+            double beyond = -f->edge;
             if (!has_other_outside || beyond < other_outside)
                 other_outside = beyond;
             has_other_outside = TRUE;
@@ -11375,7 +11374,6 @@ floats_clear_y(const GArray *floats, double y, int clear)
         const float_ref *f = &g_array_index(floats, float_ref, i);
         if (clear == 1 && f->side != 0) continue;
         if (clear == 2 && f->side != 1) continue;
-        if (float_is_outside_band(f)) continue;
         if (f->bottom > out) out = f->bottom;
     }
     return out;
@@ -11388,8 +11386,17 @@ floats_max_bottom(const GArray *floats)
     if (!floats) return y;
     for (guint i = 0; i < floats->len; i++) {
         const float_ref *f = &g_array_index(floats, float_ref, i);
-        if (!float_is_outside_band(f) && f->bottom > y) y = f->bottom;
+        if (f->bottom > y) y = f->bottom;
     }
+    return y;
+}
+
+static double
+floats_lowest_top(const GArray *floats)
+{
+    double y = -G_MAXDOUBLE;
+    for (guint i = 0; i < floats->len; i++)
+        y = MAX(y, g_array_index(floats, float_ref, i).top);
     return y;
 }
 
@@ -11459,46 +11466,24 @@ typedef struct inherited_floats {
 
 static __thread inherited_floats g_inherited_floats;
 
-static gint
-double_cmp(gconstpointer a, gconstpointer b)
-{
-    double x = *(const double *)a, y = *(const double *)b;
-    return x < y ? -1 : x > y ? 1 : 0;
-}
-
 static void
 floats_inherit(GArray *floats, const inherited_floats *from, double inner_x,
                double cw, double from_y)
 {
     const GArray *src = from->floats;
-    if (!src || src->len == 0) return;
-    GArray *edges = g_array_sized_new(FALSE, FALSE, sizeof(double),
-                                      src->len * 2);
-    for (guint i = 0; i < src->len; i++) {
+    double left_shift = from->inner_x - inner_x;
+    double right_shift = inner_x + cw - (from->inner_x + from->cw);
+    for (guint i = 0; src && i < src->len; i++) {
         const float_ref *f = &g_array_index(src, float_ref, i);
         if (f->bottom <= from_y) continue;
-        g_array_append_val(edges, f->top);
-        g_array_append_val(edges, f->bottom);
+        float_ref inherited = {
+            .side = f->side, .top = f->top, .bottom = f->bottom,
+            .edge = f->edge,
+        };
+        if (f->edge != FLOAT_TAKES_NO_SPACE)
+            inherited.edge += f->side == 0 ? left_shift : right_shift;
+        g_array_append_val(floats, inherited);
     }
-    g_array_sort(edges, double_cmp);
-    for (guint i = 0; i + 1 < edges->len; i++) {
-        double top = g_array_index(edges, double, i);
-        double bottom = g_array_index(edges, double, i + 1);
-        if (bottom <= top || bottom <= from_y) continue;
-        double l = 0, r = 0;
-        floats_offsets_at(src, top, &l, &r);
-        double left_in = from->inner_x + l - inner_x;
-        double right_in = inner_x + cw - (from->inner_x + from->cw - r);
-        if (l > 0) {
-            float_ref band = { NULL, 0, top, bottom, left_in };
-            g_array_append_val(floats, band);
-        }
-        if (r > 0) {
-            float_ref band = { NULL, 1, top, bottom, right_in };
-            g_array_append_val(floats, band);
-        }
-    }
-    g_array_free(edges, TRUE);
 }
 
 static void
@@ -20352,6 +20337,7 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
                 double y_after_clear = floats_clear_y(floats, float_y, clr);
                 if (y_after_clear > float_y) float_y = y_after_clear;
             }
+            float_y = MAX(float_y, floats_lowest_top(floats));
             double left_off = 0, right_off = 0;
             floats_offsets_at(floats, float_y, &left_off, &right_off);
             while (floats->len > 0 &&
@@ -20412,7 +20398,8 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
                     + c->padding.top + c->padding.bottom
                     + c->border.top + c->border.bottom
                     + c->margin.bottom,
-                .outer_w = actual_outer,
+                .edge = float_edge(fside == 0 ? left_off : right_off,
+                                   actual_outer),
             };
             g_array_append_val(floats, fr);
             if (continued_run) {
@@ -20533,7 +20520,7 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
             if (c->kind == NS_BOX_BLOCK)
                 legacy_align_block_child(c, inner_x + left_off, cw_avail,
                                          child_inherited);
-            collect_escaping_floats(c, floats, 0);
+            collect_escaping_floats(c, floats, inner_x, cw, 0);
             if (empty_block_collapses_through(c, clearance)) {
                 cursor_y -= gap;
                 if (collapses_through_top) top_through = 0;
@@ -20615,7 +20602,7 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
                                           &left_off, &right_off, &cw_avail,
                                           child_inherited);
             if (c->phantom_line) {
-                collect_escaping_floats(c, floats, 0);
+                collect_escaping_floats(c, floats, inner_x, cw, 0);
                 continue;
             }
             cursor_y = line_y;
@@ -20630,7 +20617,7 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
                     g_inline_atomic_cb_w = 0;
                 }
             }
-            collect_escaping_floats(c, floats, 0);
+            collect_escaping_floats(c, floats, inner_x, cw, 0);
             double line_height = inline_line_height(child_inherited);
             double last_top = MAX(0, c->content_height - line_height);
             double last_h = MIN(line_height, c->content_height);
