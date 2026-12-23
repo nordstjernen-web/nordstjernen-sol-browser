@@ -2058,6 +2058,81 @@ box_color_is_on_canvas(const ns_box *b, rgba color)
            color.a == g_paint_canvas_color.a;
 }
 
+static double
+inline_side_px(const ns_style *s, ns_css_prop width, ns_css_prop style)
+{
+    return style_side_visible(s, width, style)
+        ? MAX(length_or(s->values[width], 0), 0) : 0;
+}
+
+static void
+stroke_border_dashes(cairo_t *cr, int side, double width, gboolean dotted,
+                     const double outer[4][2], const double inner[4][2])
+{
+    int next = (side + 1) % 4, across = side % 2 == 0 ? 1 : 0;
+    double from[2] = { outer[side][0], outer[side][1] };
+    double to[2] = { outer[next][0], outer[next][1] };
+    from[across] = to[across] = (outer[side][across] + inner[side][across]) / 2;
+    double dashes[2] = { dotted ? width : 3 * width, dotted ? width : 2 * width };
+    cairo_save(cr);
+    cairo_set_dash(cr, dashes, 2, 0);
+    cairo_set_line_width(cr, fabs(inner[side][across] - outer[side][across]));
+    cairo_new_path(cr);
+    cairo_move_to(cr, from[0], from[1]);
+    cairo_line_to(cr, to[0], to[1]);
+    cairo_stroke(cr);
+    cairo_restore(cr);
+}
+
+static void
+paint_inline_square_border(cairo_t *cr, const ns_style *s, const ns_box *frame,
+                           double x, double y, double w, double h)
+{
+    static const struct { ns_css_prop style, color; } props[4] = {
+        { NS_CSS_BORDER_TOP_STYLE, NS_CSS_BORDER_TOP_COLOR },
+        { NS_CSS_BORDER_RIGHT_STYLE, NS_CSS_BORDER_RIGHT_COLOR },
+        { NS_CSS_BORDER_BOTTOM_STYLE, NS_CSS_BORDER_BOTTOM_COLOR },
+        { NS_CSS_BORDER_LEFT_STYLE, NS_CSS_BORDER_LEFT_COLOR },
+    };
+    const double widths[4] = { frame->border.top, frame->border.right,
+                               frame->border.bottom, frame->border.left };
+    if (widths[0] + widths[1] + widths[2] + widths[3] <= 0) return;
+    double left = x, top = y, right = x + w, bottom = y + h;
+    double in_left = left + widths[3], in_top = top + widths[0];
+    double in_right = MAX(in_left, right - widths[1]);
+    double in_bottom = MAX(in_top, bottom - widths[2]);
+    snap_border_edges(cr, &left, &top, &right, &bottom, &in_left, &in_top,
+                      &in_right, &in_bottom, frame);
+    const double outer[4][2] = {
+        { left, top }, { right, top }, { right, bottom }, { left, bottom },
+    };
+    const double inner[4][2] = {
+        { in_left, in_top }, { in_right, in_top },
+        { in_right, in_bottom }, { in_left, in_bottom },
+    };
+    if (paint_uniform_square_border(cr, frame, s, outer, inner)) return;
+    for (int i = 0; i < 4; i++) {
+        const ns_css_value *own = s->values[props[i].color];
+        rgba c = rgba_of(own ? own : s->values[NS_CSS_COLOR], 0, 0, 0, 1);
+        const char *style = ns_style_keyword(s, props[i].style);
+        if (widths[i] <= 0 || c.a <= 0 || !style) continue;
+        gboolean dotted = strcmp(style, "dotted") == 0;
+        int next = (i + 1) % 4;
+        if (border_style_is_3d(style)) {
+            gboolean current = !own ||
+                ns_style_prop_from_currentcolor(s, props[i].color);
+            paint_3d_border_side(cr, i, style, c, current, outer, inner);
+        } else if (strcmp(style, "double") == 0) {
+            paint_double_border_side(cr, i, widths[i], c, outer, inner);
+        } else if (dotted || strcmp(style, "dashed") == 0) {
+            set_source_rgba(cr, c);
+            stroke_border_dashes(cr, i, widths[i], dotted, outer, inner);
+        } else {
+            fill_border_band(cr, outer[i], outer[next], inner[next], inner[i], c);
+        }
+    }
+}
+
 static void
 paint_inline_css_chrome(cairo_t *cr, const ns_inline_attr *r, double x, double y,
                         double w, double h)
@@ -2087,33 +2162,19 @@ paint_inline_css_chrome(cairo_t *cr, const ns_inline_attr *r, double x, double y
         cairo_restore(cr);
         return;
     }
-    const struct {
-        ns_css_prop width;
-        ns_css_prop style;
-        ns_css_prop color;
-        double x1, y1, x2, y2;
-    } sides[4] = {
-        { NS_CSS_BORDER_TOP_WIDTH, NS_CSS_BORDER_TOP_STYLE,
-          NS_CSS_BORDER_TOP_COLOR, x, y, x + w, y },
-        { NS_CSS_BORDER_RIGHT_WIDTH, NS_CSS_BORDER_RIGHT_STYLE,
-          NS_CSS_BORDER_RIGHT_COLOR, x + w, y, x + w, y + h },
-        { NS_CSS_BORDER_BOTTOM_WIDTH, NS_CSS_BORDER_BOTTOM_STYLE,
-          NS_CSS_BORDER_BOTTOM_COLOR, x, y + h, x + w, y + h },
-        { NS_CSS_BORDER_LEFT_WIDTH, NS_CSS_BORDER_LEFT_STYLE,
-          NS_CSS_BORDER_LEFT_COLOR, x, y, x, y + h },
-    };
-    for (int i = 0; i < 4; i++) {
-        double bw = length_or(s->values[sides[i].width], 0);
-        if (bw <= 0 || !style_side_visible(s, sides[i].width, sides[i].style))
-            continue;
-        rgba c = rgba_of(s->values[sides[i].color] ? s->values[sides[i].color]
-                                                   : s->values[NS_CSS_COLOR], 0, 0, 0, 1);
-        set_source_rgba(cr, c);
-        cairo_set_line_width(cr, bw);
-        cairo_move_to(cr, sides[i].x1, sides[i].y1);
-        cairo_line_to(cr, sides[i].x2, sides[i].y2);
-        cairo_stroke(cr);
-    }
+    ns_box frame = { .border = {
+        .top = inline_side_px(s, NS_CSS_BORDER_TOP_WIDTH,
+                              NS_CSS_BORDER_TOP_STYLE),
+        .right = inline_side_px(s, NS_CSS_BORDER_RIGHT_WIDTH,
+                                NS_CSS_BORDER_RIGHT_STYLE),
+        .bottom = inline_side_px(s, NS_CSS_BORDER_BOTTOM_WIDTH,
+                                 NS_CSS_BORDER_BOTTOM_STYLE),
+        .left = inline_side_px(s, NS_CSS_BORDER_LEFT_WIDTH,
+                               NS_CSS_BORDER_LEFT_STYLE),
+    } };
+    if (corner_radii_zero(radii) ||
+        !paint_rounded_mixed_border(cr, &frame, s, x, y, w, h, radii))
+        paint_inline_square_border(cr, s, &frame, x, y, w, h);
     cairo_restore(cr);
 }
 
