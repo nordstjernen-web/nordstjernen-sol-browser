@@ -103,9 +103,11 @@ typedef struct ns_inline_attr {
     const char *font_features;
     const char *font_variations;
     double box_w, box_h;
+    double box_w_rtl;
     double rise_px;
     gboolean native_chrome;
     gboolean closes_box;
+    gboolean two_sided;
     guint8 r, g, b, a;
     ns_field_text_map value_map;
     gsize value_skip;

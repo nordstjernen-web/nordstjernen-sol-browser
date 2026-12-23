@@ -2574,8 +2574,17 @@ build_anonymous_table(const ns_node *start, const ns_node *end,
     return NULL;
 }
 
+typedef enum run_bidi {
+    RUN_BIDI_UNKNOWN,
+    RUN_BIDI_NONE,
+    RUN_BIDI_MIXED,
+} run_bidi;
+
 typedef struct collector_ctx {
     GHashTable *styles;
+    const ns_node *first;
+    const ns_node *last_excl;
+    run_bidi    bidi;
     const char *active_href;
     const char *active_target;
     const ns_node *active_link_node;
@@ -2654,6 +2663,104 @@ inline_box_side_px(const ns_style *s, ns_css_prop padding,
     if (s->values[border_style])
         side += border_side_width(s, border_width, border_style);
     return side;
+}
+
+static guint8 *
+inline_text_bidi_levels(const char *text, gsize len, const ns_style *block)
+{
+    guint8 *levels = g_new0(guint8, len + 1);
+    gboolean rtl = block && keyword_is(block->values[NS_CSS_DIRECTION], "rtl");
+#ifdef NS_USE_WEB_TEXT_LIB
+    NsPangoDirection dir =
+        block && keyword_is(block->values[NS_CSS_UNICODE_BIDI], "plaintext")
+            ? NS_PANGO_DIRECTION_NEUTRAL
+            : rtl ? NS_PANGO_DIRECTION_RTL : NS_PANGO_DIRECTION_LTR;
+    guint n_chars = (guint)g_utf8_strlen(text, (gssize)len);
+    guint8 *by_char = g_new0(guint8, n_chars + 1);
+    ns_pango_log2vis_fill_embedding_levels(text, (int)len, n_chars, by_char,
+                                           &dir);
+    guint k = 0;
+    for (const char *p = text; k < n_chars; p = g_utf8_next_char(p))
+        levels[p - text] = by_char[k++];
+    g_free(by_char);
+#else
+    (void)text;
+    memset(levels, rtl ? 1 : 0, len);
+#endif
+    return levels;
+}
+
+static gboolean
+char_is_rtl(gunichar c)
+{
+    return c >= 0x0590 &&
+           (c <= 0x08FF || c == 0x200F || c == 0x202B || c == 0x202E ||
+            c == 0x2067 || (c >= 0xFB1D && c <= 0xFDFF) ||
+            (c >= 0xFE70 && c <= 0xFEFF) || (c >= 0x10800 && c <= 0x10FFF) ||
+            (c >= 0x1E800 && c <= 0x1EFFF));
+}
+
+static gboolean
+node_has_rtl_text(const ns_node *n, int depth)
+{
+    if (!n || depth >= NS_LAYOUT_MAX_DEPTH) return FALSE;
+    if (n->kind == NS_NODE_TEXT) {
+        for (const char *p = n->text; p && *p; p = g_utf8_next_char(p))
+            if ((guchar)*p >= 0xD6 && char_is_rtl(g_utf8_get_char(p)))
+                return TRUE;
+        return FALSE;
+    }
+    for (const ns_node *c = n->first_child; c; c = c->next_sibling)
+        if (node_has_rtl_text(c, depth + 1)) return TRUE;
+    return FALSE;
+}
+
+static gboolean
+collector_may_be_bidi(collector_ctx *ctx, const ns_style *s)
+{
+    if (ctx->bidi == RUN_BIDI_UNKNOWN) {
+        ctx->bidi = RUN_BIDI_NONE;
+        for (const ns_node *n = ctx->first; n && n != ctx->last_excl;
+             n = n->next_sibling)
+            if (node_has_rtl_text(n, 0)) {
+                ctx->bidi = RUN_BIDI_MIXED;
+                break;
+            }
+    }
+    return ctx->bidi == RUN_BIDI_MIXED ||
+           keyword_is(s->values[NS_CSS_DIRECTION], "rtl");
+}
+
+static void
+append_inline_edge(collector_ctx *ctx, const ns_style *s, double left,
+                   double right, gboolean opens)
+{
+    double ltr = MAX(opens ? left : right, 0);
+    double rtl = MAX(opens ? right : left, 0);
+    if (ltr == rtl || !s || !collector_may_be_bidi(ctx, s)) {
+        append_inline_spacer(ctx, ltr, !opens);
+        return;
+    }
+    append_inline_spacer(ctx, MAX(ltr, rtl), !opens);
+    ns_inline_attr *spacer = &g_array_index(ctx->attrs, ns_inline_attr,
+                                            ctx->attrs->len - 1);
+    spacer->box_w = ltr;
+    spacer->box_w_rtl = rtl;
+    spacer->two_sided = TRUE;
+}
+
+static void
+resolve_two_sided_spacers(ns_box *run, const ns_style *block)
+{
+    gsize len = strlen(run->text);
+    guint8 *levels = NULL;
+    for (guint i = 0; i < run->attrs->len; i++) {
+        ns_inline_attr *r = &g_array_index(run->attrs, ns_inline_attr, i);
+        if (!r->two_sided || r->start >= len) continue;
+        if (!levels) levels = inline_text_bidi_levels(run->text, len, block);
+        if (levels[r->start] & 1) r->box_w = r->box_w_rtl;
+    }
+    g_free(levels);
 }
 
 static int
@@ -4220,8 +4327,11 @@ append_pseudo_inline_box(collector_ctx *ctx, const ns_style *ps,
     const ns_style *host_style = g_hash_table_lookup(ctx->styles, host);
     double own_rise = pseudo_vertical_align_rise(ps, host_style);
     gsize box_start = ctx->out->len;
-    append_inline_spacer(ctx, inline_box_side_px(ps, NS_CSS_PADDING_LEFT,
-        NS_CSS_BORDER_LEFT_WIDTH, NS_CSS_BORDER_LEFT_STYLE), FALSE);
+    double left = inline_box_side_px(ps, NS_CSS_PADDING_LEFT,
+        NS_CSS_BORDER_LEFT_WIDTH, NS_CSS_BORDER_LEFT_STYLE);
+    double right = inline_box_side_px(ps, NS_CSS_PADDING_RIGHT,
+        NS_CSS_BORDER_RIGHT_WIDTH, NS_CSS_BORDER_RIGHT_STYLE);
+    append_inline_edge(ctx, ps, left, right, TRUE);
     ctx->rise += own_rise;
     gsize start = ctx->out->len;
     append_pseudo_content(ctx->out, ps->values[NS_CSS_CONTENT], host, ps);
@@ -4229,8 +4339,7 @@ append_pseudo_inline_box(collector_ctx *ctx, const ns_style *ps,
     emit_pseudo_text_attrs(ctx->attrs, ps, host_style, start,
                            ctx->out->len);
     emit_rise_attr(ctx, start, own_rise);
-    append_inline_spacer(ctx, inline_box_side_px(ps, NS_CSS_PADDING_RIGHT,
-        NS_CSS_BORDER_RIGHT_WIDTH, NS_CSS_BORDER_RIGHT_STYLE), TRUE);
+    append_inline_edge(ctx, ps, left, right, FALSE);
     ns_inline_attr box = {
         .kind = ctx->out->len > box_start ? NS_INLINE_ELEMENT
                                           : NS_INLINE_EMPTY_ELEMENT,
@@ -4285,11 +4394,11 @@ append_pseudo_inline(collector_ctx *ctx, const ns_style *ps,
         g_array_append_val(ctx->atomics, rec);
         return;
     }
-    append_inline_spacer(ctx, length_or(ps->values[NS_CSS_MARGIN_LEFT], 0),
-                         FALSE);
+    double left = length_or(ps->values[NS_CSS_MARGIN_LEFT], 0);
+    double right = length_or(ps->values[NS_CSS_MARGIN_RIGHT], 0);
+    append_inline_edge(ctx, ps, left, right, TRUE);
     append_pseudo_inline_box(ctx, ps, host);
-    append_inline_spacer(ctx, length_or(ps->values[NS_CSS_MARGIN_RIGHT], 0),
-                         TRUE);
+    append_inline_edge(ctx, ps, left, right, FALSE);
 }
 
 static void
@@ -5235,9 +5344,9 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
             g_string_append(ctx->out, rtl ? "\xe2\x80\xae"
                                            : "\xe2\x80\xad");
     }
-    append_inline_spacer(ctx, ml, FALSE);
+    append_inline_edge(ctx, s, ml, mr, TRUE);
     gsize elem_start = ctx->out->len;
-    append_inline_spacer(ctx, pl, FALSE);
+    append_inline_edge(ctx, s, pl, pr, TRUE);
     gboolean bold   = !s && tag_is_bold(n->name);
     gboolean italic = !s && tag_is_italic(n->name);
     gboolean mono   = tag_is_monospace(n->name);
@@ -5430,7 +5539,7 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
         g_string_append(ctx->out, close_q);
         g_free(close_q);
     }
-    append_inline_spacer(ctx, pr, TRUE);
+    append_inline_edge(ctx, s, pl, pr, FALSE);
     ns_inline_attr elem = {
         .kind = ctx->out->len > elem_start ? NS_INLINE_ELEMENT
                                            : NS_INLINE_EMPTY_ELEMENT,
@@ -5444,7 +5553,7 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
     elem.bg_image = collect_peek_image(elem.bg_image_src);
     g_array_append_val(ctx->attrs, elem);
     ctx->rise = outer_rise;
-    append_inline_spacer(ctx, mr, TRUE);
+    append_inline_edge(ctx, s, ml, mr, FALSE);
     if (bidi_override)
         g_string_append(ctx->out, "\xe2\x80\xac");
     if (bidi_isolate || bidi_plaintext)
@@ -5961,10 +6070,12 @@ build_inline_run_impl(const ns_node *first, const ns_node *last_excl,
     collector_ctx ctx = {
         .styles = styles, .out = buf, .links = raw_links, .attrs = raw_attrs,
         .atomics = raw_atomics, .abs_placeholders = abs_placeholders,
-        .ws_ranges = ws_ranges,
+        .ws_ranges = ws_ranges, .first = first, .last_excl = last_excl,
     };
+    const ns_style *block = NULL;
     if (first && first->parent) {
         const ns_style *ps = g_hash_table_lookup(styles, first->parent);
+        block = ps;
         if (ps && ps->values[NS_CSS_TEXT_TRANSFORM] &&
             ps->values[NS_CSS_TEXT_TRANSFORM]->kind == NS_CSS_V_KEYWORD) {
             const char *kw = ps->values[NS_CSS_TEXT_TRANSFORM]->u.keyword;
@@ -6156,6 +6267,7 @@ build_inline_run_impl(const ns_node *first, const ns_node *last_excl,
     box->text = g_string_free(collapsed, FALSE);
     box->run_first = first;
     box->run_end = last_excl;
+    resolve_two_sided_spacers(box, block);
     if (first_letter_style_for(first, styles, FALSE))
         run_style_first_letter(box, first, styles,
                                marker_end ? text_prefix_len(box->text, marker)
@@ -6792,12 +6904,13 @@ pseudo_block_with_text(const ns_style *ps, const char *txt)
 static void
 pseudo_box_add_edge_spacers(ns_box *box, const ns_style *ps)
 {
-    double edges[4] = {
-        length_or(ps->values[NS_CSS_MARGIN_LEFT], 0),
-        length_or(ps->values[NS_CSS_PADDING_LEFT], 0),
-        length_or(ps->values[NS_CSS_PADDING_RIGHT], 0),
-        length_or(ps->values[NS_CSS_MARGIN_RIGHT], 0),
-    };
+    gboolean rtl = keyword_is(ps->values[NS_CSS_DIRECTION], "rtl");
+    double left[2] = { length_or(ps->values[NS_CSS_MARGIN_LEFT], 0),
+                       length_or(ps->values[NS_CSS_PADDING_LEFT], 0) };
+    double right[2] = { length_or(ps->values[NS_CSS_MARGIN_RIGHT], 0),
+                        length_or(ps->values[NS_CSS_PADDING_RIGHT], 0) };
+    const double *start = rtl ? right : left, *stop = rtl ? left : right;
+    double edges[4] = { start[0], start[1], stop[1], stop[0] };
     static const char spacer[] = "\xef\xbf\xbc";
     gsize slen = sizeof spacer - 1;
     gsize lead = (edges[0] > 0 ? slen : 0) + (edges[1] > 0 ? slen : 0);
