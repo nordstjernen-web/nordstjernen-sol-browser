@@ -18,6 +18,8 @@
 #define ns_pango_attr_font_features_new                   pango_attr_font_features_new
 #define ns_pango_attr_foreground_alpha_new                pango_attr_foreground_alpha_new
 #define ns_pango_attr_foreground_new                      pango_attr_foreground_new
+#define ns_pango_attr_gravity_hint_new                    pango_attr_gravity_hint_new
+#define ns_pango_attr_gravity_new                         pango_attr_gravity_new
 #define ns_pango_attr_insert_hyphens_new                  pango_attr_insert_hyphens_new
 #define ns_pango_attr_language_new                        pango_attr_language_new
 #define ns_pango_attr_letter_spacing_new                  pango_attr_letter_spacing_new
@@ -94,6 +96,7 @@
 #define ns_pango_font_description_set_weight              pango_font_description_set_weight
 #define ns_pango_font_description_to_string               pango_font_description_to_string
 #define ns_pango_font_family_get_name                     pango_font_family_get_name
+#define ns_pango_font_get_glyph_extents                   pango_font_get_glyph_extents
 #define ns_pango_font_map_create_context                  pango_font_map_create_context
 #define ns_pango_font_map_get_serial                      pango_font_map_get_serial
 #define ns_pango_font_map_list_families                   pango_font_map_list_families
@@ -101,6 +104,8 @@
 #define ns_pango_font_metrics_get_ascent                  pango_font_metrics_get_ascent
 #define ns_pango_font_metrics_get_descent                 pango_font_metrics_get_descent
 #define ns_pango_font_metrics_get_height                  pango_font_metrics_get_height
+#define ns_pango_font_metrics_get_underline_position      pango_font_metrics_get_underline_position
+#define ns_pango_font_metrics_get_underline_thickness     pango_font_metrics_get_underline_thickness
 #define ns_pango_font_metrics_unref                       pango_font_metrics_unref
 #define NS_PANGO_GLYPH_EMPTY                              PANGO_GLYPH_EMPTY
 #define ns_pango_glyph_item_get_logical_widths            pango_glyph_item_get_logical_widths
@@ -111,6 +116,8 @@
 #define ns_pango_glyph_string_new                         pango_glyph_string_new
 #define ns_pango_glyph_string_set_size                    pango_glyph_string_set_size
 #define NS_PANGO_GLYPH_UNKNOWN_FLAG                       PANGO_GLYPH_UNKNOWN_FLAG
+#define NS_PANGO_GRAVITY_EAST                             PANGO_GRAVITY_EAST
+#define NS_PANGO_GRAVITY_HINT_STRONG                      PANGO_GRAVITY_HINT_STRONG
 #define NS_PANGO_IS_FC_FONT_MAP                           PANGO_IS_FC_FONT_MAP
 #define ns_pango_language_from_string                     pango_language_from_string
 #define ns_pango_language_to_string                       pango_language_to_string
@@ -143,6 +150,7 @@
 #define ns_pango_layout_get_wrap                          pango_layout_get_wrap
 #define ns_pango_layout_index_to_line_x                   pango_layout_index_to_line_x
 #define ns_pango_layout_index_to_pos                      pango_layout_index_to_pos
+#define ns_pango_layout_is_ellipsized                     pango_layout_is_ellipsized
 #define ns_pango_layout_iter_free                         pango_layout_iter_free
 #define ns_pango_layout_iter_get_baseline                 pango_layout_iter_get_baseline
 #define ns_pango_layout_iter_get_index                    pango_layout_iter_get_index
@@ -168,6 +176,7 @@
 #define ns_pango_layout_set_wrap                          pango_layout_set_wrap
 #define ns_pango_layout_xy_to_index                       pango_layout_xy_to_index
 #define NS_PANGO_OVERLINE_SINGLE                          PANGO_OVERLINE_SINGLE
+#define NS_PANGO_PIXELS                                   PANGO_PIXELS
 #define NS_PANGO_SCALE                                    PANGO_SCALE
 #define NS_PANGO_STRETCH_CONDENSED                        PANGO_STRETCH_CONDENSED
 #define NS_PANGO_STRETCH_EXPANDED                         PANGO_STRETCH_EXPANDED
@@ -228,6 +237,7 @@
 #define NsPangoAttrString                                 PangoAttrString
 #define NsPangoContext                                    PangoContext
 #define NsPangoDirection                                  PangoDirection
+#define NsPangoFont                                       PangoFont
 #define NsPangoFontDescription                            PangoFontDescription
 #define NsPangoFontFamily                                 PangoFontFamily
 #define NsPangoFontMap                                    PangoFontMap

@@ -28,11 +28,6 @@
 #include <web-text-lib/pango-utils.h>
 
 
-void ns_pango_log2vis_fill_embedding_levels (const char     *text,
-                                          int             length,
-                                          unsigned int    n_chars,
-                                          guint8         *embedding_levels,
-                                          NsPangoDirection *pbase_dir);
 
 
 G_END_DECLS
