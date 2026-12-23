@@ -1598,6 +1598,13 @@ paint_square_border(cairo_t *cr, const border_side sides[4], gboolean plain_3d,
 }
 
 static gboolean
+node_is_table_or_cell(const ns_node *n)
+{
+    return ns_node_is_tag(n, NS_TAG_TABLE) || ns_node_is_tag(n, NS_TAG_TD) ||
+           ns_node_is_tag(n, NS_TAG_TH);
+}
+
+static gboolean
 box_border_sides(const ns_box *b, const ns_style *s, border_side out[4])
 {
     const double widths[4] = { b->border.top, b->border.right,
@@ -1622,7 +1629,8 @@ box_border_sides(const ns_box *b, const ns_style *s, border_side out[4])
         out[i].style = drawn ? style->u.keyword : "none";
         out[i].color = rgba_of(color ? color : s->values[NS_CSS_COLOR],
                                0, 0, 0, 1);
-        out[i].current = !color || ns_style_prop_from_currentcolor(s, colors[i]);
+        out[i].current = !node_is_table_or_cell(b->dom) &&
+            (!color || ns_style_prop_from_currentcolor(s, colors[i]));
         if (border_style_is_3d(out[i].style)) any_3d = TRUE;
     }
     return any_3d;
