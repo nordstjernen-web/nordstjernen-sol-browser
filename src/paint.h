@@ -26,6 +26,12 @@ ns_paint_int_saturate(double v)
     return (int)v;
 }
 
+static inline int
+ns_paint_layout_width_units(double px)
+{
+    return ns_paint_int_saturate(round(px * NS_PANGO_SCALE));
+}
+
 struct ns_selection;
 struct ns_anim;
 typedef struct ns_paint_stats {
