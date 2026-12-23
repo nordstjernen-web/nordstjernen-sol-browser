@@ -1024,6 +1024,15 @@ ns_pango_layout_get_ellipsize (NsPangoLayout *layout)
   return layout->ellipsize;
 }
 
+gboolean
+ns_pango_layout_is_ellipsized (NsPangoLayout *layout)
+{
+  g_return_val_if_fail (NS_PANGO_IS_LAYOUT (layout), FALSE);
+
+  ns_pango_layout_check_lines (layout);
+  return layout->is_ellipsized;
+}
+
 /**
  * ns_pango_layout_set_text:
  * @layout: a `NsPangoLayout`

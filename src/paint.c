@@ -4278,10 +4278,14 @@ ns_paint_apply_font_features(NsPangoAttrList *attrs, const ns_style *s,
 static gboolean
 ns_paint_font_available(const char *family)
 {
-    static GHashTable *avail;
-    static guint cached_serial;
     if (!family || !*family) return TRUE;
     NsPangoFontMap *fm = ns_pango_cairo_font_map_get_default();
+#ifdef NS_USE_WEB_TEXT_LIB
+    gboolean has = fm && ns_pango_fc_font_map_has_family(
+                             NS_PANGO_FC_FONT_MAP(fm), family);
+#else
+    static GHashTable *avail;
+    static guint cached_serial;
     guint serial = fm ? ns_pango_font_map_get_serial(fm) : 0;
     if (!avail || serial != cached_serial) {
         if (avail) g_hash_table_remove_all(avail);
@@ -4301,8 +4305,8 @@ ns_paint_font_available(const char *family)
     char *lo = g_ascii_strdown(family, -1);
     gboolean has = g_hash_table_contains(avail, lo);
     g_free(lo);
-    if (!has) has = ns_font_family_loaded(family);
-    return has;
+#endif
+    return has || ns_font_family_loaded(family);
 }
 
 #define NS_FONT_ALIAS_CACHE_MAX 1024
@@ -4702,7 +4706,7 @@ apply_nowrap_align_width(NsPangoLayout *layout, const ns_box *b)
     int pw, ph;
     ns_pango_layout_get_pixel_size(layout, &pw, &ph);
     if (pw <= b->content_width)
-        ns_pango_layout_set_width(layout, ns_paint_int_saturate(b->content_width * NS_PANGO_SCALE));
+        ns_pango_layout_set_width(layout, ns_paint_layout_width_units(b->content_width));
 }
 
 static void paint_walk(cairo_t *cr, const ns_box *b, const char *highlight);
@@ -5825,7 +5829,7 @@ inline_layout_begin(const ns_box *b, const ns_style *s,
     if (ns_style_is_nowrap(s) && !ns_paint_text_ellipsizes(s))
         ns_pango_layout_set_width(layout, -1);
     else
-        ns_pango_layout_set_width(layout, ns_paint_int_saturate(b->content_width * NS_PANGO_SCALE));
+        ns_pango_layout_set_width(layout, ns_paint_layout_width_units(b->content_width));
     ns_pango_layout_set_wrap(layout, ns_paint_wrap_mode_for_box(b, s));
     if (!(b->inline_atomics && b->inline_atomics->len > 0))
         ns_paint_apply_css_line_spacing(layout, s);
@@ -6147,6 +6151,14 @@ paint_inline_lines_at_layout_heights(cairo_t *cr, const ns_box *b,
     return TRUE;
 }
 
+static double
+inline_laid_out_line_height(const ns_box *b, guint i)
+{
+    const GArray *heights = b->atomic_line_heights;
+    return i < heights->len ? g_array_index(heights, double, i)
+                            : ns_paint_css_line_height_px(inherited_style(b));
+}
+
 static double *
 paint_inline_line_baselines(const ns_box *b, NsPangoLayout *layout,
                             double y_origin)
@@ -6154,8 +6166,8 @@ paint_inline_line_baselines(const ns_box *b, NsPangoLayout *layout,
     int n = ns_pango_layout_get_line_count(layout);
     double *out = g_new0(double, n > 0 ? n : 1);
     const GArray *heights = b->atomic_line_heights;
-    gboolean by_layout = heights && heights->len >= 2 &&
-                         heights->len == (guint)n;
+    gboolean by_layout = heights && heights->len > 0 && n >= 2 &&
+                         heights->len <= (guint)n;
     NsPangoLayoutIter *it = ns_pango_layout_get_iter(layout);
     double line_top = b->y;
     int i = 0;
@@ -6164,7 +6176,7 @@ paint_inline_line_baselines(const ns_box *b, NsPangoLayout *layout,
         ns_pango_layout_iter_get_line_extents(it, NULL, &logical);
         int baseline = ns_pango_layout_iter_get_baseline(it);
         if (by_layout) {
-            double line_h = g_array_index(heights, double, i);
+            double line_h = inline_laid_out_line_height(b, (guint)i);
             out[i] = line_top +
                 inline_line_offset(b, (guint)i, line_h,
                                    (double)logical.height / NS_PANGO_SCALE) +
@@ -6230,21 +6242,28 @@ ns_paint_style_font_metrics(const ns_style *s, ns_css_font_metrics *m)
 }
 
 static gboolean
-inline_box_vertical_reach(const ns_style *s, double *above, double *below)
+inline_text_vertical_reach(const ns_style *s, double *above, double *below)
 {
     if (!s) return FALSE;
-    double ascent = 0, descent = 0;
+    *above = *below = 0;
     if (length_or(s->values[NS_CSS_FONT_SIZE], 16) > 0) {
         ns_css_font_metrics m = { 0 };
         if (!ns_paint_style_font_metrics(s, &m)) return FALSE;
-        ascent = m.ascent_px;
-        descent = m.descent_px;
+        *above = m.ascent_px;
+        *below = m.descent_px;
     }
-    *above = ascent + length_or(s->values[NS_CSS_PADDING_TOP], 0) +
-             inline_border_px(s, NS_CSS_BORDER_TOP_WIDTH, NS_CSS_BORDER_TOP_STYLE);
-    *below = descent + length_or(s->values[NS_CSS_PADDING_BOTTOM], 0) +
-             inline_border_px(s, NS_CSS_BORDER_BOTTOM_WIDTH,
-                              NS_CSS_BORDER_BOTTOM_STYLE);
+    return TRUE;
+}
+
+static gboolean
+inline_box_vertical_reach(const ns_style *s, double *above, double *below)
+{
+    if (!inline_text_vertical_reach(s, above, below)) return FALSE;
+    *above += length_or(s->values[NS_CSS_PADDING_TOP], 0) +
+              inline_border_px(s, NS_CSS_BORDER_TOP_WIDTH, NS_CSS_BORDER_TOP_STYLE);
+    *below += length_or(s->values[NS_CSS_PADDING_BOTTOM], 0) +
+              inline_border_px(s, NS_CSS_BORDER_BOTTOM_WIDTH,
+                               NS_CSS_BORDER_BOTTOM_STYLE);
     return TRUE;
 }
 
@@ -6279,13 +6298,14 @@ typedef struct inline_range {
     const ns_style *box_style;
     double rise;
     double dx, dy;
+    const ns_style *text_style;
 } inline_range;
 
 static inline_range
 inline_range_for(const ns_box *b, gsize start, gsize len,
                  const ns_inline_attr *element)
 {
-    inline_range range = { start, len, element, NULL, 0, 0, 0 };
+    inline_range range = { start, len, element, NULL, 0, 0, 0, NULL };
     if (!element) {
         ns_inline_offset_at(b, start, &range.dx, &range.dy);
         return range;
@@ -6319,8 +6339,9 @@ inline_range_fragments(const ns_box *b, NsPangoLayout *layout, double y_origin,
                        gpointer data)
 {
     double above = 0, below = 0;
-    gboolean own_box =
-        inline_box_vertical_reach(range->box_style, &above, &below);
+    gboolean own_box = range->text_style
+        ? inline_text_vertical_reach(range->text_style, &above, &below)
+        : inline_box_vertical_reach(range->box_style, &above, &below);
     gboolean rtl = range->box_style &&
         keyword_is(range->box_style->values[NS_CSS_DIRECTION], "rtl");
     gboolean adds_edges = b->clones_edges && range->element && !b->vertical_wm;
@@ -7836,6 +7857,86 @@ ns_paint_inline_word_range(const ns_box *b, gsize byte,
     return ok;
 }
 
+#define NS_MEASURE_KEEPS_LAYOUT_ATTRS 8
+
+static NsPangoLayout *
+measured_inline_layout(const ns_box *b)
+{
+    const ns_style *s = inherited_style(b);
+    return b->attrs && b->attrs->len >= NS_MEASURE_KEEPS_LAYOUT_ATTRS
+        ? paint_inline_layout(b, s, NULL)
+        : paint_inline_make_layout(b, s, NULL);
+}
+
+typedef struct inline_geometry {
+    NsPangoLayout *layout;
+    double y_origin, dx;
+    gboolean truncated;
+} inline_geometry;
+
+static void
+inline_geometry_show_all_text(const ns_box *b, inline_geometry *g)
+{
+    ns_pango_layout_set_ellipsize(g->layout, NS_PANGO_ELLIPSIZE_NONE);
+    ns_pango_layout_set_height(g->layout, -1);
+    if (!ns_style_is_nowrap(inherited_style(b))) return;
+    ns_pango_layout_set_width(g->layout, -1);
+    if (ns_pango_context_get_base_dir(ns_pango_layout_get_context(g->layout)) !=
+        NS_PANGO_DIRECTION_RTL)
+        return;
+    int width;
+    ns_pango_layout_get_size(g->layout, &width, NULL);
+    g->dx = b->content_width - (double)width / NS_PANGO_SCALE;
+}
+
+static gboolean
+inline_geometry_open(const ns_box *b, gboolean element_box, inline_geometry *g)
+{
+    g->layout = element_box ? measured_inline_layout(b)
+                            : ns_paint_build_inline_layout(NULL, b);
+    if (!g->layout) return FALSE;
+    g->y_origin = b->y + ns_paint_inline_y_offset_for_layout(b, g->layout);
+    g->dx = 0;
+    g->truncated =
+        ns_pango_layout_get_ellipsize(g->layout) != NS_PANGO_ELLIPSIZE_NONE &&
+        ns_pango_layout_is_ellipsized(g->layout);
+    if (g->truncated) {
+        if (element_box) {
+            g_object_unref(g->layout);
+            g->layout = paint_inline_make_layout(b, inherited_style(b), NULL);
+        }
+        inline_geometry_show_all_text(b, g);
+    }
+    return TRUE;
+}
+
+gboolean
+ns_paint_inline_truncated_text_extents(const ns_box *b, double *x0, double *x1,
+                                       double *y1)
+{
+    if (!b || b->kind != NS_BOX_INLINE || !b->text || !*b->text ||
+        b->vertical_wm)
+        return FALSE;
+    const ns_style *s = inherited_style(b);
+    if (!ns_paint_text_ellipsizes(s) && !ns_style_line_clamp(s)) return FALSE;
+    inline_geometry g;
+    if (!inline_geometry_open(b, FALSE, &g)) return FALSE;
+    int width, height;
+    ns_pango_layout_get_size(g.layout, &width, &height);
+    guint lines = (guint)ns_pango_layout_get_line_count(g.layout);
+    g_object_unref(g.layout);
+    if (!g.truncated) return FALSE;
+    *x0 = b->x + g.dx;
+    *x1 = *x0 + (double)width / NS_PANGO_SCALE;
+    *y1 = g.y_origin + (double)height / NS_PANGO_SCALE;
+    if (b->atomic_line_heights && lines > b->atomic_line_heights->len) {
+        *y1 = b->y;
+        for (guint i = 0; i < lines; i++)
+            *y1 += inline_laid_out_line_height(b, i);
+    }
+    return TRUE;
+}
+
 typedef struct inline_union {
     double x0, y0, x1, y1;
     gboolean any;
@@ -7874,18 +7975,49 @@ ns_paint_inline_range_rects(const ns_box *b, gsize start, gsize len,
     if (start + len > text_len) len = text_len - start;
     const ns_style *box_style =
         element && !b->vertical_wm ? element->style : NULL;
-    NsPangoLayout *layout = box_style
-        ? paint_inline_make_layout(b, inherited_style(b), NULL)
-        : ns_paint_build_inline_layout(NULL, b);
-    if (!layout) return FALSE;
-    double y_origin = b->y + ns_paint_inline_y_offset_for_layout(b, layout);
+    inline_geometry g;
+    if (!inline_geometry_open(b, box_style != NULL, &g)) return FALSE;
     guint before = out->len;
     inline_range range =
         inline_range_for(b, start, len, box_style ? element : NULL);
-    inline_range_fragments(b, layout, y_origin, &range, inline_rects_add, out);
-    g_object_unref(layout);
+    range.dx += g.dx;
+    inline_range_fragments(b, g.layout, g.y_origin, &range, inline_rects_add,
+                           out);
+    g_object_unref(g.layout);
     for (guint i = before; i + 3 < out->len; i += 4)
         g_array_index(out, double, i + 1) -= b->y;
+    return out->len > before;
+}
+
+gboolean
+ns_paint_inline_text_rects(const ns_box *b, gsize start, gsize len,
+                           const ns_style *text_style, double rise, GArray *out)
+{
+    if (!b || !b->text || !*b->text || b->vertical_wm || !out) return FALSE;
+    gsize text_len = strlen(b->text);
+    if (start > text_len || len > text_len - start) return FALSE;
+    gboolean caret = len == 0;
+    gboolean caret_after = caret && start == text_len;
+    if (caret_after)
+        start = (gsize)(g_utf8_find_prev_char(b->text, b->text + start) -
+                        b->text);
+    if (caret)
+        len = (gsize)(g_utf8_next_char(b->text + start) - b->text) - start;
+    inline_geometry g;
+    if (!inline_geometry_open(b, TRUE, &g)) return FALSE;
+    guint before = out->len;
+    inline_range range = inline_range_for(b, start, len, NULL);
+    range.text_style = text_style;
+    range.rise = rise;
+    range.dx += g.dx;
+    inline_range_fragments(b, g.layout, g.y_origin, &range, inline_rects_add, out);
+    g_object_unref(g.layout);
+    for (guint i = before; i + 3 < out->len; i += 4) {
+        double *rect = &g_array_index(out, double, i);
+        rect[1] -= b->y;
+        if (caret_after) rect[0] += rect[2];
+        if (caret) rect[2] = 0;
+    }
     return out->len > before;
 }
 
@@ -7902,16 +8034,15 @@ ns_paint_inline_range_extents(const ns_box *b, gsize start, gsize len,
 
     const ns_style *box_style =
         element && !b->vertical_wm ? element->style : NULL;
-    NsPangoLayout *layout = box_style
-        ? paint_inline_make_layout(b, inherited_style(b), NULL)
-        : ns_paint_build_inline_layout(NULL, b);
-    if (!layout) return FALSE;
-    double y_origin = b->y + ns_paint_inline_y_offset_for_layout(b, layout);
+    inline_geometry g;
+    if (!inline_geometry_open(b, box_style != NULL, &g)) return FALSE;
     inline_union u = { 0 };
     inline_range range =
         inline_range_for(b, start, len, box_style ? element : NULL);
-    inline_range_fragments(b, layout, y_origin, &range, inline_union_add, &u);
-    g_object_unref(layout);
+    range.dx += g.dx;
+    inline_range_fragments(b, g.layout, g.y_origin, &range, inline_union_add,
+                           &u);
+    g_object_unref(g.layout);
     if (!u.any) return FALSE;
     if (out_x) *out_x = u.x0;
     if (out_y) *out_y = u.y0 - b->y;
@@ -7931,12 +8062,12 @@ ns_paint_inline_empty_rect(const ns_box *b, const ns_inline_attr *r,
         ns_pango_context_set_base_dir(ns_paint_text_context(),
                                       NS_PANGO_DIRECTION_LTR);
     const ns_inline_attr *element = b->vertical_wm ? NULL : r;
-    NsPangoLayout *layout = element
-        ? paint_inline_make_layout(b, inherited_style(b), NULL)
-        : ns_paint_build_inline_layout(NULL, b);
-    if (!layout) return FALSE;
-    double y_origin = b->y + ns_paint_inline_y_offset_for_layout(b, layout);
+    inline_geometry g;
+    if (!inline_geometry_open(b, element != NULL, &g)) return FALSE;
+    NsPangoLayout *layout = g.layout;
+    double y_origin = g.y_origin;
     inline_range range = inline_range_for(b, r->start, 0, element);
+    range.dx += g.dx;
     NsPangoRectangle pos;
     ns_pango_layout_index_to_pos(layout, (int)r->start, &pos);
     int line_no = 0, line_x = 0;
@@ -9340,7 +9471,7 @@ paint_image_alt_text(cairo_t *cr, const ns_box *b, const char *alt,
     g_string_free(text, TRUE);
     if (wrap)
         ns_pango_layout_set_width(layout,
-            ns_paint_int_saturate(b->content_width * NS_PANGO_SCALE));
+            ns_paint_layout_width_units(b->content_width));
     ns_pango_layout_set_indent(layout, ns_paint_int_saturate(indent * NS_PANGO_SCALE));
     rgba fg = rgba_anim(b, NS_CSS_ANIM_TARGET_COLOR,
                         b->style ? b->style->values[NS_CSS_COLOR] : NULL,

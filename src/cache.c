@@ -21,6 +21,7 @@ static char    *g_cache_dir;
 static sqlite3 *g_cache_db;
 static gboolean g_cache_disabled;
 static GMutex   g_cache_mutex;
+static guint64  g_cache_unswept_bytes;
 
 #ifdef G_OS_WIN32
 static gboolean
@@ -180,6 +181,12 @@ cache_cap_bytes(void)
     int mb = c ? c->cache_cap_mb : 256;
     if (mb <= 0) mb = 256;
     return (guint64)mb * 1024ULL * 1024ULL;
+}
+
+static guint64
+cache_slack_bytes(void)
+{
+    return cache_cap_bytes() / 64;
 }
 
 static char *
@@ -871,7 +878,8 @@ ns_cache_put(const char *url,
         return;
     }
     recent_put(key, body ? body : "", body_len, now);
-    evict_to_cap();
+    g_cache_unswept_bytes += body_len;
+    if (g_cache_unswept_bytes >= cache_slack_bytes()) evict_to_cap();
 }
 
 void
@@ -958,15 +966,31 @@ evict_aged_out(void)
                     TRUE, now_seconds() - NS_CACHE_MAX_AGE_SECONDS);
 }
 
+static gint64
+stored_bytes(void)
+{
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(g_cache_db, "SELECT SUM(body_size) FROM entries",
+                           -1, &st, NULL) != SQLITE_OK)
+        return G_MAXINT64;
+    gint64 total = sqlite3_step(st) == SQLITE_ROW ? sqlite3_column_int64(st, 0)
+                                                  : G_MAXINT64;
+    sqlite3_finalize(st);
+    return total;
+}
+
 static void
 evict_to_cap(void)
 {
     if (!g_cache_db) return;
+    g_cache_unswept_bytes = 0;
     evict_aged_out();
+    gint64 limit = (gint64)(cache_cap_bytes() - cache_slack_bytes());
+    if (stored_bytes() <= limit) return;
     evict_by_select(
         "SELECT key FROM ("
         "SELECT key, SUM(body_size) OVER "
         "(ORDER BY last_used DESC, key DESC) AS running FROM entries"
         ") WHERE running > ?",
-        TRUE, (gint64)cache_cap_bytes());
+        TRUE, limit);
 }
