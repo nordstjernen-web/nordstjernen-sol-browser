@@ -3,6 +3,18 @@ Changelog:
 
 1.0.61-dev:
 ======
+* Security: a file read with `FileReader` in a frame reports its events in
+  that frame. They came from the top page, which gave a cross-origin frame
+  access to the page's own objects. Pending reads are also cancelled when
+  the page is left.
+* Security: a video loaded without `crossorigin` stays unreadable through
+  a canvas when a script adds the attribute afterwards.
+* Security: a cross-origin response fetched with credentials, or one
+  fetched by a sandboxed frame, is stored as a compression dictionary only
+  if the page is allowed to read it.
+* The window process checks the length of each render request it builds,
+  and skips an unexpected reply body from the page process so that the
+  next reply is read correctly.
 * Security: scrolling an element into view no longer reads its style after
   a `scroll` handler has changed the page and freed it, and removing an
   option through a collection that belongs to no `<select>` throws instead
