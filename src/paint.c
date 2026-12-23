@@ -6463,6 +6463,15 @@ style_text_stroke(const ns_style *s, text_stroke *out)
     return out->color.a > 0;
 }
 
+static gboolean
+style_strokes_before_fill(const ns_style *s)
+{
+    const char *order = s ? ns_style_keyword(s, NS_CSS_PAINT_ORDER) : NULL;
+    const char *stroke = order ? strstr(order, "stroke") : NULL;
+    const char *fill = order ? strstr(order, "fill") : NULL;
+    return stroke && (!fill || stroke < fill);
+}
+
 static gsize
 text_style_attr_rank(const ns_inline_attr *r)
 {
@@ -6515,7 +6524,7 @@ typedef struct text_stroke_walk {
     gsize n;
     NsPangoGlyphString *one;
     const ns_style *style;
-    gboolean active;
+    gboolean active, under_fill;
     text_stroke cur;
 } text_stroke_walk;
 
@@ -6547,7 +6556,8 @@ text_stroke_glyph(text_stroke_walk *w, const NsPangoLayoutRun *run, int g,
     if (s != w->style) {
         text_stroke_flush(w);
         w->style = s;
-        w->active = style_text_stroke(s, &w->cur);
+        w->active = style_text_stroke(s, &w->cur) &&
+                    style_strokes_before_fill(s) == w->under_fill;
     }
     if (!w->active) return;
     w->one->glyphs[0] = run->glyphs->glyphs[g];
@@ -6631,14 +6641,13 @@ inline_lines_runs_visit(const ns_box *b, NsPangoLayout *layout,
 static void
 paint_inline_text_strokes(cairo_t *cr, const ns_box *b,
                           const inline_text_src *src, double text_x,
-                          double y_origin)
+                          double y_origin, gboolean under_fill)
 {
     const ns_style *base = inherited_style(b);
-    if (!inline_text_has_stroke(b, base)) return;
     gsize n = strlen(ns_pango_layout_get_text(src->layout));
     text_stroke_walk w = {
         .cr = cr, .owner = inline_byte_styles(b, base, n), .n = n,
-        .one = ns_pango_glyph_string_new(),
+        .one = ns_pango_glyph_string_new(), .under_fill = under_fill,
     };
     ns_pango_glyph_string_set_size(w.one, 1);
     cairo_save(cr);
@@ -6659,6 +6668,8 @@ paint_inline_text(cairo_t *cr, const ns_box *b, const inline_text_src *src,
                   double text_x, double y_origin, rgba color)
 {
     paint_mark_text(ns_pango_layout_get_text(src->layout));
+    gboolean stroked = inline_text_has_stroke(b, inherited_style(b));
+    if (stroked) paint_inline_text_strokes(cr, b, src, text_x, y_origin, TRUE);
     cairo_save(cr);
     set_source_rgba(cr, color);
     if (src->layers) {
@@ -6672,7 +6683,7 @@ paint_inline_text(cairo_t *cr, const ns_box *b, const inline_text_src *src,
         ns_pango_cairo_show_layout(cr, src->layout);
     }
     cairo_restore(cr);
-    paint_inline_text_strokes(cr, b, src, text_x, y_origin);
+    if (stroked) paint_inline_text_strokes(cr, b, src, text_x, y_origin, FALSE);
 }
 
 static const ns_css_shadow_list *
