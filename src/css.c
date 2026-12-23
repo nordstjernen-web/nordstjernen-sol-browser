@@ -1978,8 +1978,8 @@ ns_css_resolving_dark_scheme(void)
 }
 
 static const struct { const char *n; guint8 r, g, b; } dark_system_colors[] = {
-    { "activetext",    255, 158, 158 },
-    { "buttonborder",  133, 133, 133 },
+    { "activetext",    255, 0,   0   },
+    { "buttonborder",  255, 255, 255 },
     { "buttonface",    107, 107, 107 },
     { "buttontext",    255, 255, 255 },
     { "canvas",        18,  18,  18  },
@@ -1988,7 +1988,35 @@ static const struct { const char *n; guint8 r, g, b; } dark_system_colors[] = {
     { "fieldtext",     255, 255, 255 },
     { "graytext",      128, 128, 128 },
     { "linktext",      158, 158, 255 },
+    { "selecteditem",  153, 200, 255 },
+    { "selecteditemtext", 59, 59, 59 },
     { "visitedtext",   208, 173, 240 },
+};
+
+static const struct { const char *legacy, *current; } legacy_system_colors[] = {
+    { "activeborder",        "buttonborder" },
+    { "activecaption",       "canvas" },
+    { "appworkspace",        "canvas" },
+    { "background",          "canvas" },
+    { "buttonhighlight",     "buttonface" },
+    { "buttonshadow",        "buttonface" },
+    { "captiontext",         "canvastext" },
+    { "inactiveborder",      "buttonborder" },
+    { "inactivecaption",     "canvas" },
+    { "inactivecaptiontext", "graytext" },
+    { "infobackground",      "canvas" },
+    { "infotext",            "canvastext" },
+    { "menu",                "canvas" },
+    { "menutext",            "canvastext" },
+    { "scrollbar",           "canvas" },
+    { "threeddarkshadow",    "buttonborder" },
+    { "threedface",          "buttonface" },
+    { "threedhighlight",     "buttonborder" },
+    { "threedlightshadow",   "buttonborder" },
+    { "threedshadow",        "buttonborder" },
+    { "window",              "canvas" },
+    { "windowframe",         "buttonborder" },
+    { "windowtext",          "canvastext" },
 };
 
 static const char *const scheme_color_words[] = {
@@ -2000,18 +2028,29 @@ static const char *const scheme_color_words[] = {
 };
 
 static gboolean
+word_is_scheme_color(const char *word, gsize len)
+{
+    for (gsize i = 0; i < G_N_ELEMENTS(scheme_color_words); i++)
+        if (g_ascii_strncasecmp(word, scheme_color_words[i], len) == 0 &&
+            scheme_color_words[i][len] == '\0')
+            return TRUE;
+    for (gsize i = 0; i < G_N_ELEMENTS(legacy_system_colors); i++)
+        if (g_ascii_strncasecmp(word, legacy_system_colors[i].legacy, len) == 0 &&
+            legacy_system_colors[i].legacy[len] == '\0')
+            return TRUE;
+    return FALSE;
+}
+
+static gboolean
 color_text_depends_on_scheme(const char *text)
 {
-    g_autofree char *lower = g_ascii_strdown(text, -1);
-    for (gsize i = 0; i < G_N_ELEMENTS(scheme_color_words); i++) {
-        const char *word = scheme_color_words[i];
-        gsize len = strlen(word);
-        for (const char *hit = strstr(lower, word); hit;
-             hit = strstr(hit + 1, word)) {
-            gboolean starts = hit == lower || !(g_ascii_isalnum(hit[-1]) || hit[-1] == '-');
-            gboolean ends = !(g_ascii_isalnum(hit[len]) || hit[len] == '-');
-            if (starts && ends) return TRUE;
-        }
+    while (*text) {
+        gsize len = 0;
+        while (g_ascii_isalnum(text[len]) || text[len] == '-') len++;
+        if (len > 0 && g_ascii_isalpha(*text) &&
+            word_is_scheme_color(text, len))
+            return TRUE;
+        text += MAX(len, 1);
     }
     return FALSE;
 }
@@ -2177,11 +2216,11 @@ ns_css_named_color(const char *name, guint8 *r, guint8 *g, guint8 *b)
         { "yellow",          255, 255, 0   },
         { "yellowgreen",     154, 205, 50  },
         { "transparent",     0,   0,   0   },
-        { "accentcolor",     0,   120, 215 },
+        { "accentcolor",     0,   117, 255 },
         { "accentcolortext", 255, 255, 255 },
         { "activetext",      255, 0,   0   },
-        { "buttonborder",    140, 140, 140 },
-        { "buttonface",      240, 240, 240 },
+        { "buttonborder",    0,   0,   0   },
+        { "buttonface",      239, 239, 239 },
         { "buttontext",      0,   0,   0   },
         { "canvas",          255, 255, 255 },
         { "canvastext",      0,   0,   0   },
@@ -2193,32 +2232,9 @@ ns_css_named_color(const char *name, guint8 *r, guint8 *g, guint8 *b)
         { "linktext",        0,   0,   238 },
         { "mark",            255, 255, 0   },
         { "marktext",        0,   0,   0   },
-        { "selecteditem",    51,  153, 255 },
-        { "selecteditemtext",255, 255, 255 },
+        { "selecteditem",    179, 215, 255 },
+        { "selecteditemtext",0,   0,   0   },
         { "visitedtext",     85,  26,  139 },
-        { "window",          255, 255, 255 },
-        { "windowtext",      0,   0,   0   },
-        { "activeborder",    140, 140, 140 },
-        { "activecaption",   255, 255, 255 },
-        { "appworkspace",    255, 255, 255 },
-        { "background",      255, 255, 255 },
-        { "buttonhighlight", 240, 240, 240 },
-        { "buttonshadow",    240, 240, 240 },
-        { "captiontext",     0,   0,   0   },
-        { "inactiveborder",  140, 140, 140 },
-        { "inactivecaption", 255, 255, 255 },
-        { "inactivecaptiontext", 128, 128, 128 },
-        { "infobackground",  255, 255, 255 },
-        { "infotext",        0,   0,   0   },
-        { "menu",            255, 255, 255 },
-        { "menutext",        0,   0,   0   },
-        { "scrollbar",       255, 255, 255 },
-        { "threeddarkshadow",140, 140, 140 },
-        { "threedface",      140, 140, 140 },
-        { "threedhighlight", 140, 140, 140 },
-        { "threedlightshadow",140, 140, 140 },
-        { "threedshadow",    140, 140, 140 },
-        { "windowframe",     140, 140, 140 },
         { NULL, 0, 0, 0 },
     };
     for (int i = 0; table[i].n; i++) {
@@ -2227,6 +2243,9 @@ ns_css_named_color(const char *name, guint8 *r, guint8 *g, guint8 *b)
             return TRUE;
         }
     }
+    for (gsize i = 0; i < G_N_ELEMENTS(legacy_system_colors); i++)
+        if (g_ascii_strcasecmp(legacy_system_colors[i].legacy, name) == 0)
+            return ns_css_named_color(legacy_system_colors[i].current, r, g, b);
     return FALSE;
 }
 
