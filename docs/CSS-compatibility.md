@@ -59,7 +59,7 @@ again, with a headless probe page and against the source: the animation,
 | `inherit` / `initial` / `unset` / `revert` | ✅ | CSS-wide keywords honoured in the cascade; `revert` rolls author declarations back to lower-origin UA results, while `revert-layer` remains folded into the simplified layer model |
 | CSS Nesting (`&`, nested rules) | ✅ | verified |
 | Shorthand expansion | ✅ | `margin`/`padding`/`border`/`background`/`font`/`flex`/`grid`/`gap`/`place-*`/`columns`/`outline`/`column-rule`/`inset`/`text-decoration` and the logical-property shorthands |
-| Custom properties (`--x`) + `var()` | ✅ | registered and substituted; `@property` and `CSS.registerProperty()` register `initial-value`/`inherits`/`syntax`; the initial value and declared values are validated against the `syntax` grammar (`src/css_prop_syntax.c`), and an invalid declaration falls back to the inherited or initial value |
+| Custom properties (`--x`) + `var()` | ✅ | registered and substituted; `@property` and `CSS.registerProperty()` register `initial-value`/`inherits`/`syntax`; the initial value and declared values are validated against the `syntax` grammar (`src/css_prop_syntax.c`), and an invalid declaration falls back to the inherited or initial value. A `var()` inside a custom property resolves on the element that declares it and descendants inherit the result; properties in a cycle are invalid, so `var()` takes its fallback |
 
 ## Values & units (Values 4)
 

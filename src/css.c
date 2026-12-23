@@ -17154,6 +17154,8 @@ typedef struct ns_var_map {
     GHashTable *own;
     struct ns_var_map *parent;
     GPtrArray *names;
+    gboolean own_resolved;
+    gboolean repeats_parent;
 } ns_var_map;
 
 static __thread GHashTable *g_registered_props;
@@ -17254,6 +17256,71 @@ var_budget_take(ns_var_budget *b, gsize n, gboolean *valid)
     return TRUE;
 }
 
+typedef struct {
+    ns_var_map *map;
+    GPtrArray  *names;
+    guint       cycle_from;
+    ns_style   *style;
+    double      root_px;
+    gboolean    font_known;
+    gboolean    postponed;
+    char       *deferred;
+    GHashTable *late;
+    gsize       work;
+} var_resolution;
+
+#define VAR_RESOLUTION_DEPTH     64
+#define VAR_RESOLUTION_WORK      ((gsize)32 * 1024 * 1024)
+#define VAR_RESOLUTION_CALL_WORK 64
+
+static __thread var_resolution *g_var_resolution;
+static __thread ns_var_budget *g_var_budget;
+
+static void resolve_own_var(var_resolution *r, const char *name);
+
+static const ns_css_property_rule *
+typed_custom_property(const char *name)
+{
+    const ns_css_property_rule *pr = g_registered_props
+        ? g_hash_table_lookup(g_registered_props, name) : NULL;
+    return pr && pr->syntax && !ns_css_syntax_def_universal(pr->syntax)
+        ? pr : NULL;
+}
+
+static gboolean
+value_has_var(const char *text)
+{
+    return strstr(text, "var(") &&
+           css_find_function(text, text + strlen(text), "var") != NULL;
+}
+
+static const char *
+var_map_value(const ns_var_map *map, const char *name)
+{
+    const char *value = ns_var_map_lookup(map, name);
+    var_resolution *r = g_var_resolution;
+    if (!value || !r || r->map != map) return value;
+    if ((!r->font_known && typed_custom_property(name)) ||
+        (r->late && g_hash_table_contains(r->late, name))) {
+        r->postponed = TRUE;
+        return value;
+    }
+    if (!value_has_var(value)) return value;
+    for (guint i = 0; i < r->names->len; i++)
+        if (strcmp(g_ptr_array_index(r->names, i), name) == 0) {
+            r->cycle_from = MIN(r->cycle_from, i);
+            return NULL;
+        }
+    if (r->names->len >= VAR_RESOLUTION_DEPTH && !r->deferred)
+        r->deferred = g_strdup(name);
+    if (r->deferred) {
+        g_var_budget->overflow = TRUE;
+        return NULL;
+    }
+    resolve_own_var(r, name);
+    return ns_var_map_lookup(map, name);
+}
+
 static char *
 substitute_vars_with_valid(const char *vtext, const ns_var_map *map, int depth,
                            gboolean *valid, ns_var_budget *b)
@@ -17293,7 +17360,7 @@ substitute_vars_with_valid(const char *vtext, const ns_var_map *map, int depth,
         char *name = css_trim_dup_range(args_start, name_end);
         const char *replacement = NULL;
         if (map && name[0] == '-' && name[1] == '-')
-            replacement = ns_var_map_lookup(map, name);
+            replacement = var_map_value(map, name);
         if (replacement && !custom_prop_value_invalid(replacement)) {
             gboolean sub_valid = TRUE;
             char *sub = substitute_vars_with_valid(replacement, map,
@@ -17352,8 +17419,12 @@ static char *
 substitute_vars_with(const char *vtext, const ns_var_map *map, int depth)
 {
     gboolean valid = TRUE;
-    ns_var_budget budget = { 0, 0, FALSE };
-    char *out = substitute_vars_with_valid(vtext, map, depth, &valid, &budget);
+    ns_var_budget own_budget = { 0, 0, FALSE };
+    ns_var_budget *outer_budget = g_var_budget;
+    if (!outer_budget) g_var_budget = &own_budget;
+    char *out = substitute_vars_with_valid(vtext, map, depth, &valid,
+                                           g_var_budget);
+    g_var_budget = outer_budget;
     if (!valid) {
         g_free(out);
         return NULL;
@@ -32845,6 +32916,115 @@ compute_registered_vars(ns_style *s, const ns_style *parent_style,
     g_free(current_color);
 }
 
+static char *
+registered_value_computed(const ns_css_property_rule *pr, const char *value,
+                          const ns_style *s, double root_px)
+{
+    ns_css_syntax_ctx ctx;
+    syntax_ctx_for_style(&ctx, s, root_px,
+                         syntax_value_may_use_font_units(value));
+    char *color = ns_css_value_serialize(s->values[NS_CSS_COLOR]);
+    ctx.current_color = color;
+    char *computed = ns_css_syntax_def_compute(pr->syntax, value, &ctx);
+    g_free(color);
+    return computed;
+}
+
+static void
+var_resolution_postpone(var_resolution *r, const char *name)
+{
+    if (!r->late)
+        r->late = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+    g_hash_table_add(r->late, g_strdup(name));
+}
+
+static void
+store_own_var(var_resolution *r, const char *name, char *value)
+{
+    GHashTable *own = r->map->own;
+    const ns_css_property_rule *typed = typed_custom_property(name);
+    if (value && typed) {
+        char *computed = registered_value_computed(typed, value, r->style,
+                                                   r->root_px);
+        g_free(value);
+        value = computed;
+    }
+    const ns_css_property_rule *pr = g_registered_props
+        ? g_hash_table_lookup(g_registered_props, name) : NULL;
+    if (value)
+        g_hash_table_replace(own, g_strdup(name), value);
+    else if (pr)
+        var_map_restore_default(own, r->map->parent, name, pr, pr->inherits);
+    else
+        g_hash_table_replace(own, g_strdup(name), g_strdup("initial"));
+}
+
+static void
+resolve_own_var(var_resolution *r, const char *name)
+{
+    const char *raw = g_hash_table_lookup(r->map->own, name);
+    if (!raw) return;
+    guint index = r->names->len;
+    g_ptr_array_add(r->names, (gpointer)name);
+    char *value = substitute_vars_with(raw, r->map, 0);
+    g_ptr_array_set_size(r->names, index);
+    if (r->deferred || r->postponed) {
+        if (r->postponed) var_resolution_postpone(r, name);
+        g_free(value);
+        return;
+    }
+    if (r->cycle_from <= index) {
+        g_clear_pointer(&value, g_free);
+        if (r->cycle_from == index) r->cycle_from = G_MAXUINT;
+    }
+    store_own_var(r, name, value);
+}
+
+static gboolean
+var_name_is_listed(const GPtrArray *names, const char *name)
+{
+    for (guint i = 0; i < names->len; i++)
+        if (strcmp(g_ptr_array_index(names, i), name) == 0) return TRUE;
+    return FALSE;
+}
+
+static void
+resolve_own_var_chain(var_resolution *r, const char *name)
+{
+    GPtrArray *waiting = g_ptr_array_new_with_free_func(g_free);
+    g_ptr_array_add(waiting, g_strdup(name));
+    while (waiting->len > 0) {
+        const char *next = g_ptr_array_index(waiting, waiting->len - 1);
+        if (r->work > VAR_RESOLUTION_WORK) {
+            store_own_var(r, next, NULL);
+        } else {
+            ns_var_budget budget = { 0, 0, FALSE };
+            g_var_budget = &budget;
+            r->cycle_from = G_MAXUINT;
+            resolve_own_var(r, next);
+            g_var_budget = NULL;
+            r->work += budget.out_bytes +
+                       (gsize)budget.calls * VAR_RESOLUTION_CALL_WORK;
+        }
+        char *deferred = g_steal_pointer(&r->deferred);
+        if (r->postponed) {
+            for (guint i = 0; i < waiting->len; i++)
+                var_resolution_postpone(r, g_ptr_array_index(waiting, i));
+            g_free(deferred);
+            break;
+        }
+        if (!deferred) {
+            g_ptr_array_set_size(waiting, waiting->len - 1);
+        } else if (var_name_is_listed(waiting, deferred)) {
+            store_own_var(r, deferred, NULL);
+            g_free(deferred);
+        } else {
+            g_ptr_array_add(waiting, deferred);
+        }
+    }
+    g_ptr_array_free(waiting, TRUE);
+}
+
 static gboolean
 var_own_matches_parent(GHashTable *own, const ns_var_map *parent)
 {
@@ -32855,6 +33035,64 @@ var_own_matches_parent(GHashTable *own, const ns_var_map *parent)
     while (g_hash_table_iter_next(&it, &k, &v))
         if (g_strcmp0(ns_var_map_lookup(parent, k), v) != 0) return FALSE;
     return TRUE;
+}
+
+static GPtrArray *
+own_vars_to_resolve(const ns_var_map *map)
+{
+    GPtrArray *names = NULL;
+    GHashTableIter it;
+    gpointer k, v;
+    g_hash_table_iter_init(&it, map->own);
+    while (g_hash_table_iter_next(&it, &k, &v)) {
+        if (!value_has_var(v)) continue;
+        if (!names) names = g_ptr_array_new_with_free_func(g_free);
+        g_ptr_array_add(names, g_strdup(k));
+    }
+    return names;
+}
+
+static void
+resolve_own_vars(ns_style *s, double root_px, gboolean font_known)
+{
+    ns_var_map *map = s->vars;
+    if (!map || !map->own) return;
+    if (!map->own_resolved) {
+        map->own_resolved = TRUE;
+        GPtrArray *names = own_vars_to_resolve(map);
+        if (!names) return;
+        gboolean postponed = FALSE;
+        var_resolution resolution = {
+            .map = map,
+            .names = g_ptr_array_new(),
+            .cycle_from = G_MAXUINT,
+            .style = s,
+            .root_px = root_px,
+            .font_known = font_known,
+        };
+        g_var_resolution = &resolution;
+        for (guint i = 0; i < names->len; i++) {
+            const char *name = g_ptr_array_index(names, i);
+            const char *value = g_hash_table_lookup(map->own, name);
+            if (!value || !value_has_var(value)) continue;
+            resolution.postponed =
+                (!font_known && typed_custom_property(name)) ||
+                (resolution.late && g_hash_table_contains(resolution.late, name));
+            if (!resolution.postponed) resolve_own_var_chain(&resolution, name);
+            postponed = postponed || resolution.postponed;
+        }
+        g_var_resolution = NULL;
+        g_ptr_array_free(resolution.names, TRUE);
+        g_clear_pointer(&resolution.late, g_hash_table_destroy);
+        g_ptr_array_free(names, TRUE);
+        map->own_resolved = !postponed;
+        map->repeats_parent = map->parent && !postponed &&
+                              var_own_matches_parent(map->own, map->parent);
+    }
+    if (map->repeats_parent) {
+        s->vars = ns_var_map_ref(map->parent);
+        ns_var_map_unref(map);
+    }
 }
 
 static ns_var_map *
@@ -32885,13 +33123,44 @@ var_build_key(const ns_var_map *parent, GArray *var_matches)
 static ns_var_map *build_vars_for_element_uncached(const ns_style *parent_style,
                                                    GArray *var_matches);
 
+static gboolean
+value_references_typed_property(const char *text)
+{
+    const char *end = text + strlen(text);
+    for (const char *p = css_find_function(text, end, "var"); p;
+         p = css_find_function(p, end, "var")) {
+        p = css_skip_ws_comments(p + 4, end);
+        char *name = read_css_ident(&p, end);
+        gboolean typed = typed_custom_property(name) != NULL;
+        g_free(name);
+        if (typed) return TRUE;
+    }
+    return FALSE;
+}
+
+static gboolean
+var_match_reads_element(const var_match *vm)
+{
+    if (vm->inline_style) return TRUE;
+    if (!vm->name || !vm->text || !g_registered_props ||
+        g_hash_table_size(g_registered_props) == 0)
+        return FALSE;
+    const ns_css_property_rule *typed = typed_custom_property(vm->name);
+    gboolean has_var = strstr(vm->text, "var(") != NULL;
+    if (!typed) return has_var && value_references_typed_property(vm->text);
+    GHashTable *context_free = g_reg_compute_memo
+        ? g_hash_table_lookup(g_reg_compute_memo, typed) : NULL;
+    return has_var || !context_free ||
+           !g_hash_table_contains(context_free, vm->text);
+}
+
 static ns_var_map *
 build_vars_for_element(const ns_style *parent_style, GArray *var_matches)
 {
     if (!g_var_build_cache || !var_matches || var_matches->len == 0)
         return build_vars_for_element_uncached(parent_style, var_matches);
     for (guint i = 0; i < var_matches->len; i++)
-        if (g_array_index(var_matches, var_match, i).inline_style)
+        if (var_match_reads_element(&g_array_index(var_matches, var_match, i)))
             return build_vars_for_element_uncached(parent_style, var_matches);
     g_array_sort(var_matches, var_match_cmp);
     GBytes *key = var_build_key(parent_style ? parent_style->vars : NULL,
@@ -40218,6 +40487,7 @@ cascade_walk(ns_node *node,
         } else {
             s->share_id = ++g_style_share_next_id;
             s->vars = build_vars_for_element(parent_style, var_matches);
+            resolve_own_vars(s, *root_px, FALSE);
             resolve_pending_into_matches(pending_matches, s->vars,
                                          matches, owned_values, node,
                                          *root_px);
@@ -40227,6 +40497,7 @@ cascade_walk(ns_node *node,
                     node->parent &&
                         node->parent->kind == NS_NODE_DOCUMENT, *root_px);
             compute_registered_vars(s, parent_style, *root_px);
+            resolve_own_vars(s, *root_px, TRUE);
             strip_native_widget_decorations(node, s);
             if (display_contents_to_none(node, s)) have_key = FALSE;
             button_inline_to_inline_block(node, s);
@@ -40247,6 +40518,7 @@ cascade_walk(ns_node *node,
                         (GDestroyNotify)ns_css_value_free);
                 ns_style *ps = ns_style_alloc();
                 ps->vars = build_vars_for_element(s, pe_vars);
+                resolve_own_vars(ps, *root_px, FALSE);
                 resolve_pending_into_matches(pe_pending, ps->vars, pm, pe_owned,
                                              node, *root_px);
                 cascade_drop_quirk_declarations(pm, node);
@@ -40255,6 +40527,7 @@ cascade_walk(ns_node *node,
                                 ? s : NULL,
                             FALSE, *root_px);
                 compute_registered_vars(ps, s, *root_px);
+                resolve_own_vars(ps, *root_px, TRUE);
                 gboolean keep = TRUE;
                 if (pe == NS_CSS_PE_BEFORE || pe == NS_CSS_PE_AFTER)
                     keep = ps->values[NS_CSS_CONTENT] != NULL;
