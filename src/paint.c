@@ -10987,7 +10987,7 @@ static double g_paint_cull_margin = 400.0;
 static gboolean
 mask_layer_is_gradient(const ns_css_value *v)
 {
-    return v && v->kind == NS_CSS_V_GRADIENT && !v->u.gradient->conic;
+    return v && v->kind == NS_CSS_V_GRADIENT;
 }
 
 static gboolean
@@ -11060,6 +11060,8 @@ mask_clip_box_path(cairo_t *cr, const ns_box *b, const ns_css_value *clip)
                       corner_radii_inset(radii, t, r, bo, l));
 }
 
+#define NS_MASK_LAYERS_MAX 256
+
 static cairo_pattern_t *
 mask_layers_pattern(cairo_t *cr, const ns_box *b, const cairo_matrix_t *tf,
                     double alpha)
@@ -11067,7 +11069,9 @@ mask_layers_pattern(cairo_t *cr, const ns_box *b, const cairo_matrix_t *tf,
     const ns_style *s = b->style;
     const ns_css_value *mask = s->values[NS_CSS_MASK_IMAGE];
     int n = 0;
-    for (const ns_css_value *l = mask; l; l = l->next_layer) n++;
+    for (const ns_css_value *l = mask; l && n < NS_MASK_LAYERS_MAX;
+         l = l->next_layer)
+        n++;
     double bx = b->x + b->margin.left, by = b->y + b->margin.top;
     double bw = b->content_width + b->padding.left + b->padding.right +
                 b->border.left + b->border.right;
@@ -11081,14 +11085,16 @@ mask_layers_pattern(cairo_t *cr, const ns_box *b, const cairo_matrix_t *tf,
     for (int i = n - 1; i >= 0; i--) {
         const ns_css_value *layer = ns_css_value_layer(mask, i);
         corner_radii square = { 0 };
+        cairo_operator_t composite = i == n - 1 ? CAIRO_OPERATOR_OVER
+            : mask_composite_operator(ns_css_value_layer(
+                  s->values[NS_CSS_MASK_COMPOSITE], i));
+        if (composite != CAIRO_OPERATOR_OVER)
+            cairo_push_group_with_content(cr, CAIRO_CONTENT_ALPHA);
         cairo_save(cr);
         cairo_new_path(cr);
         mask_clip_box_path(cr, b, ns_css_value_layer(
             s->values[NS_CSS_MASK_CLIP], i));
         cairo_clip(cr);
-        cairo_set_operator(cr, i == n - 1 ? CAIRO_OPERATOR_OVER
-            : mask_composite_operator(ns_css_value_layer(
-                  s->values[NS_CSS_MASK_COMPOSITE], i)));
         if (layer->kind == NS_CSS_V_URL) {
             ns_image *img = mask_layer_image(b, layer);
             if (img)
@@ -11110,6 +11116,12 @@ mask_layers_pattern(cairo_t *cr, const ns_box *b, const cairo_matrix_t *tf,
             cairo_paint(cr);
         }
         cairo_restore(cr);
+        if (composite != CAIRO_OPERATOR_OVER) {
+            cairo_pop_group_to_source(cr);
+            cairo_set_operator(cr, composite);
+            cairo_paint(cr);
+            cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+        }
     }
     if (tf) cairo_restore(cr);
     if (alpha < 0.999) {
