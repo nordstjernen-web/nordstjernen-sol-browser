@@ -1116,7 +1116,7 @@ run_load_keyframes(ns_anim *a, ns_anim_run *r, const ns_css_anim_entry *e,
     ns_css_keyframes_resolved_free(r->kf);
     anim_stops_free(r->stops);
     const ns_css_keyframes *gkf = g_hash_table_lookup(a->keyframes, e->name);
-    r->kf = gkf ? ns_css_keyframes_resolve(gkf, style->vars) : NULL;
+    r->kf = gkf ? ns_css_keyframes_resolve(gkf, style) : NULL;
     r->stops = anim_stops_build(r->kf ? r->kf : gkf);
     if (r->values) g_hash_table_remove_all(r->values);
     if (r->partials) g_hash_table_remove_all(r->partials);

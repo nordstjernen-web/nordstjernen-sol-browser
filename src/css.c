@@ -8425,6 +8425,19 @@ image_set_resolution_canonical(const char *tok, gboolean computed)
 }
 
 static char *
+image_set_url_canonical(const char *url)
+{
+    char *inner = css_trim_dup_range(url + 4, url + strlen(url) - 1);
+    char *text = content_is_string_token(inner)
+        ? content_string_canonical(inner + 1, strlen(inner) - 2)
+        : content_string_canonical(inner, strlen(inner));
+    char *out = g_strdup_printf("url(%s)", text);
+    g_free(text);
+    g_free(inner);
+    return out;
+}
+
+static char *
 image_set_canonical(const char *text, gboolean computed)
 {
     const char *p = text;
@@ -8456,8 +8469,10 @@ image_set_canonical(const char *text, gboolean computed)
                     char *inner = content_string_canonical(t + 1, strlen(t) - 2);
                     image = g_strdup_printf("url(%s)", inner);
                     g_free(inner);
-                } else if (g_ascii_strncasecmp(t, "url(", 4) == 0 ||
-                           g_ascii_strncasecmp(t, "src(", 4) == 0 ||
+                } else if (g_ascii_strncasecmp(t, "url(", 4) == 0 &&
+                           g_str_has_suffix(t, ")")) {
+                    image = image_set_url_canonical(t);
+                } else if (g_ascii_strncasecmp(t, "src(", 4) == 0 ||
                            g_ascii_strncasecmp(t, "image(", 6) == 0 ||
                            g_ascii_strncasecmp(t, "cross-fade(", 11) == 0) {
                     image = g_strdup(t);
@@ -16730,11 +16745,34 @@ ns_css_prop_id(const char *name)
     return name ? prop_id(name) : -1;
 }
 
+static gboolean g_ancestor_styles_queried;
+static gboolean g_if_functions_seen;
+
+static gboolean
+css_value_has_if_function(const char *text)
+{
+    for (const char *p = strchr(text, '('); p; p = strchr(p + 1, '('))
+        if (p - text >= 2 && g_ascii_tolower(p[-1]) == 'f' &&
+            g_ascii_tolower(p[-2]) == 'i' &&
+            (p - text == 2 || !is_ident(p[-3])))
+            return TRUE;
+    return FALSE;
+}
+
+static gboolean
+css_value_has_substitution(const char *text)
+{
+    return strstr(text, "var(") != NULL || css_value_has_if_function(text);
+}
+
+static gboolean if_functions_syntax_valid(const char *text, int depth);
+
 static gboolean
 ns_css_declaration_valid(int prop, const char *text)
 {
     if (prop < 0 || !text || !*text) return TRUE;
     if (strstr(text, "attr(") && !attr_functions_syntax_valid(text)) return FALSE;
+    if (css_value_has_if_function(text)) return if_functions_syntax_valid(text, 0);
     if (strstr(text, "var(") || strstr(text, "attr(")) return TRUE;
     ns_css_value *v = parse_value_for((ns_css_prop)prop, text);
     if (!v) return FALSE;
@@ -16768,12 +16806,14 @@ ns_css_named_declaration_valid(const char *name, const char *text)
 {
     if (!name || !text || !*text) return TRUE;
     if (!ns_css_named_property_supported(name)) return FALSE;
+    if (css_value_has_if_function(text) && !if_functions_syntax_valid(text, 0))
+        return FALSE;
     if (name[0] == '-' && name[1] == '-')
         return css_declaration_value_syntax_valid(text);
     if (g_ascii_strcasecmp(name, "border-image") == 0 ||
         g_ascii_strcasecmp(name, "-webkit-border-image") == 0 ||
         g_ascii_strcasecmp(name, "mask-border") == 0) {
-        if (strstr(text, "var(")) return TRUE;
+        if (css_value_has_substitution(text)) return TRUE;
         GArray *decls = g_array_new(FALSE, FALSE, sizeof(ns_css_decl));
         expand_border_image(decls, text, FALSE,
                             g_ascii_strcasecmp(name, "mask-border") == 0
@@ -16790,7 +16830,8 @@ ns_css_named_declaration_valid(const char *name, const char *text)
         g_free(canon);
         return ok;
     }
-    if (g_ascii_strcasecmp(name, "animation-range") == 0 && !strstr(text, "var(")) {
+    if (g_ascii_strcasecmp(name, "animation-range") == 0 &&
+        !css_value_has_substitution(text)) {
         ns_css_value *wide = parse_css_wide_keyword(text);
         if (wide) {
             ns_css_value_free(wide);
@@ -16807,7 +16848,7 @@ ns_css_named_declaration_valid(const char *name, const char *text)
         if (prop >= 0 && ns_css_declaration_valid(prop, text)) return TRUE;
         return ns_css_supports_declaration(name, text);
     }
-    if (strstr(text, "var(")) return TRUE;
+    if (css_value_has_substitution(text)) return TRUE;
     ns_css_value *wide = parse_css_wide_keyword(text);
     if (!wide) return FALSE;
     ns_css_value_free(wide);
@@ -17156,6 +17197,7 @@ typedef struct ns_var_map {
     GPtrArray *names;
     gboolean own_resolved;
     gboolean repeats_parent;
+    GHashTable *attr_tainted;
 } ns_var_map;
 
 static __thread GHashTable *g_registered_props;
@@ -17184,6 +17226,7 @@ ns_var_map_unref(ns_var_map *m)
         ns_var_map *parent = m->parent;
         if (m->own) g_hash_table_destroy(m->own);
         if (m->names) g_ptr_array_unref(m->names);
+        g_clear_pointer(&m->attr_tainted, g_hash_table_destroy);
         g_free(m);
         m = parent;
     }
@@ -17287,17 +17330,40 @@ typed_custom_property(const char *name)
         ? pr : NULL;
 }
 
-static gboolean
-value_has_var(const char *text)
+static const char *
+css_find_reference(const char *p, const char *end, gboolean *is_if)
 {
-    return strstr(text, "var(") &&
-           css_find_function(text, text + strlen(text), "var") != NULL;
+    const char *var = css_find_function(p, end, "var");
+    const char *branch = g_if_functions_seen
+        ? css_find_function(p, var ? var : end, "if") : NULL;
+    *is_if = branch != NULL;
+    return branch ? branch : var;
+}
+
+static gboolean
+value_has_reference(const char *text)
+{
+    gboolean is_if = FALSE;
+    return (strstr(text, "var(") ||
+            (g_if_functions_seen && css_value_has_if_function(text))) &&
+           css_find_reference(text, text + strlen(text), &is_if) != NULL;
+}
+
+static __thread gboolean g_if_reads_attr;
+
+static gboolean
+var_map_is_attr_tainted(const ns_var_map *m, const char *name)
+{
+    while (m && !(m->own && g_hash_table_contains(m->own, name))) m = m->parent;
+    return m && m->attr_tainted && g_hash_table_contains(m->attr_tainted, name);
 }
 
 static const char *
 var_map_value(const ns_var_map *map, const char *name)
 {
     const char *value = ns_var_map_lookup(map, name);
+    if (value && g_if_functions_seen && var_map_is_attr_tainted(map, name))
+        g_if_reads_attr = TRUE;
     var_resolution *r = g_var_resolution;
     if (!value || !r || r->map != map) return value;
     if ((!r->font_known && typed_custom_property(name)) ||
@@ -17305,7 +17371,7 @@ var_map_value(const ns_var_map *map, const char *name)
         r->postponed = TRUE;
         return value;
     }
-    if (!value_has_var(value)) return value;
+    if (!value_has_reference(value)) return value;
     for (guint i = 0; i < r->names->len; i++)
         if (strcmp(g_ptr_array_index(r->names, i), name) == 0) {
             r->cycle_from = MIN(r->cycle_from, i);
@@ -17320,6 +17386,10 @@ var_map_value(const ns_var_map *map, const char *name)
     resolve_own_var(r, name);
     return ns_var_map_lookup(map, name);
 }
+
+static char *if_function_value(const char *p, const char *end,
+                               const ns_var_map *map, int depth,
+                               ns_var_budget *b);
 
 static char *
 substitute_vars_with_valid(const char *vtext, const ns_var_map *map, int depth,
@@ -17337,7 +17407,8 @@ substitute_vars_with_valid(const char *vtext, const ns_var_map *map, int depth,
     const char *end = vtext + strlen(vtext);
     gboolean after_var = FALSE;
     while (p < end) {
-        const char *fn = css_find_function(p, end, "var");
+        gboolean is_if = FALSE;
+        const char *fn = css_find_reference(p, end, &is_if);
         if (!fn) {
             if (!var_budget_take(b, (gsize)(end - p), valid)) break;
             var_append_separated(out, p, (gsize)(end - p), after_var);
@@ -17346,12 +17417,21 @@ substitute_vars_with_valid(const char *vtext, const ns_var_map *map, int depth,
         if (!var_budget_take(b, (gsize)(fn - p), valid)) break;
         var_append_separated(out, p, (gsize)(fn - p), after_var);
         after_var = TRUE;
-        const char *args_start = fn + 4;
+        const char *args_start = fn + (is_if ? 3 : 4);
         char term = 0;
         const char *args_end = css_scan_until(args_start, end, ")", &term);
         if (term != ')') {
             p = end;
             break;
+        }
+        if (is_if) {
+            char *chosen = if_function_value(args_start, args_end, map,
+                                             depth, b);
+            if (chosen) var_append_separated(out, chosen, strlen(chosen), TRUE);
+            else if (valid) *valid = FALSE;
+            g_free(chosen);
+            p = args_end + 1;
+            continue;
         }
         char comma_term = 0;
         const char *comma = css_scan_until(args_start, args_end, ",",
@@ -17432,10 +17512,13 @@ substitute_vars_with(const char *vtext, const ns_var_map *map, int depth)
     return out;
 }
 
+static char *substitute_vars_on_style(const char *text, const ns_style *style);
+
 char *
 ns_css_resolve_style_vars(const char *text, const ns_style *style)
 {
-    return substitute_vars_with(text, style ? style->vars : NULL, 0);
+    return style ? substitute_vars_on_style(text, style)
+                 : substitute_vars_with(text, NULL, 0);
 }
 
 static gboolean
@@ -19904,6 +19987,15 @@ parse_declaration_block(const char **pp, const char *end,
             raw_vtext = without_env;
         }
 
+        gboolean has_if = css_value_has_if_function(raw_vtext);
+        if (has_if && !if_functions_syntax_valid(raw_vtext, 0)) {
+            g_free(raw_vtext);
+            g_free(pname);
+            if (p < end && *p == ';') p++;
+            continue;
+        }
+        if (has_if) g_if_functions_seen = g_ancestor_styles_queried = TRUE;
+
         if (capture && pname[0] == '-' && pname[1] == '-' && pname[2]) {
             char *trimmed = g_strstrip(g_strdup(raw_vtext));
             gboolean is_important = FALSE;
@@ -19933,6 +20025,7 @@ parse_declaration_block(const char **pp, const char *end,
             continue;
         }
         if (capture && (strstr(raw_vtext, "var(") || strstr(raw_vtext, "attr(") ||
+                        has_if ||
                         css_value_has_container_unit(raw_vtext) ||
                         css_value_has_element_function(raw_vtext))) {
             if (!capture->pending) {
@@ -22177,8 +22270,7 @@ keyframes_clear(gpointer data)
 }
 
 ns_css_keyframes *
-ns_css_keyframes_resolve(const ns_css_keyframes *kf,
-                         const struct ns_var_map *vars)
+ns_css_keyframes_resolve(const ns_css_keyframes *kf, const ns_style *style)
 {
     if (!kf) return NULL;
     gboolean any_raw = FALSE;
@@ -22193,7 +22285,7 @@ ns_css_keyframes_resolve(const ns_css_keyframes *kf,
     for (int i = 0; i < out->n_stops; i++) {
         ns_css_keyframe_stop *s = &out->stops[i];
         if (s->raw_props)
-            s->raw_props = substitute_vars_with(s->raw_props, vars, 0);
+            s->raw_props = substitute_vars_on_style(s->raw_props, style);
     }
     return out;
 }
@@ -22585,6 +22677,7 @@ typedef struct {
 typedef struct {
     ns_node        *node;
     const ns_style *style;
+    const ns_style *metrics;
     double          root_px;
     guint           outer_sizes;
     gboolean        sized;
@@ -22594,7 +22687,6 @@ static __thread GHashTable *g_cq_map;
 static __thread GArray     *g_cq_stack;
 static __thread GArray     *g_cq_ancestors;
 static __thread guint       g_cq_ancestors_base;
-static gboolean             g_ancestor_styles_queried;
 static __thread GHashTable *g_var_adjust_cache;
 static __thread GHashTable *g_reg_reset_cache;
 static __thread GHashTable *g_var_build_cache;
@@ -22821,7 +22913,15 @@ typedef enum {
     CQ_NODE_STYLE,
     CQ_NODE_STYLE_FEATURE,
     CQ_NODE_STYLE_RANGE,
+    CQ_NODE_MEDIA,
+    CQ_NODE_SUPPORTS,
 } cq_node_kind;
+
+typedef enum {
+    CQ_IN_CONTAINER,
+    CQ_IN_STYLE,
+    CQ_IN_IF,
+} cq_syntax;
 
 typedef struct cq_node {
     cq_node_kind kind;
@@ -23170,7 +23270,7 @@ cq_parse_style_feature(const char *text)
 }
 
 static cq_node *cq_parse_query(const char *p, const char *end, gboolean *ok,
-                               int depth, gboolean in_style);
+                               int depth, cq_syntax syntax);
 
 static cq_node *
 cq_parse_style_function(const char *inner, const char *end, int depth)
@@ -23180,7 +23280,7 @@ cq_parse_style_function(const char *inner, const char *end, int depth)
     cq_node *query = NULL;
     if (inner < end && (*inner == '(' || cq_word_at(inner, end, "not"))) {
         gboolean ok = TRUE;
-        query = cq_parse_query(inner, end, &ok, depth + 1, TRUE);
+        query = cq_parse_query(inner, end, &ok, depth + 1, CQ_IN_STYLE);
         if (query && !ok) g_clear_pointer(&query, cq_node_free);
     }
     if (!query) {
@@ -23195,15 +23295,39 @@ cq_parse_style_function(const char *inner, const char *end, int depth)
     return n;
 }
 
-static gboolean
-cq_style_function_at(const char *p, const char *end)
+static cq_node *
+cq_text_node(cq_node_kind kind, const char *start, const char *end)
 {
-    return end - p > 5 && g_ascii_strncasecmp(p, "style(", 6) == 0;
+    cq_node *n = cq_node_new(kind);
+    n->text = css_trim_dup_range(start, end);
+    return n;
+}
+
+static cq_node *
+cq_parse_function(const char *name, const char *open, const char *close,
+                  int depth, cq_syntax syntax)
+{
+    gsize len = (gsize)(open - name);
+    if (syntax != CQ_IN_STYLE && css_name_is(name, len, "style"))
+        return cq_parse_style_function(open + 1, close, depth);
+    if (syntax == CQ_IN_IF && css_name_is(name, len, "media"))
+        return cq_text_node(CQ_NODE_MEDIA, open + 1, close);
+    if (syntax == CQ_IN_IF && css_name_is(name, len, "supports"))
+        return cq_text_node(CQ_NODE_SUPPORTS, open + 1, close);
+    return NULL;
+}
+
+static gboolean
+cq_function_at(const char *p, const char *end)
+{
+    const char *start = p;
+    while (p < end && is_ident(*p)) p++;
+    return p > start && p < end && *p == '(';
 }
 
 static cq_node *
 cq_parse_in_parens(const char **pp, const char *end, gboolean *ok, int depth,
-                   gboolean in_style)
+                   cq_syntax syntax)
 {
     const char *p = cq_skip_ws(*pp, end);
     if (p < end && *p == '(') {
@@ -23215,10 +23339,10 @@ cq_parse_in_parens(const char **pp, const char *end, gboolean *ok, int depth,
         *pp = close + 1;
         if (inner >= inner_end) { *ok = FALSE; return NULL; }
         if (*inner == '(' || cq_word_at(inner, inner_end, "not") ||
-            (!in_style && cq_style_function_at(inner, inner_end))) {
+            (syntax != CQ_IN_STYLE && cq_function_at(inner, inner_end))) {
             gboolean sub_ok = TRUE;
             cq_node *q = cq_parse_query(inner, inner_end, &sub_ok, depth + 1,
-                                        in_style);
+                                        syntax);
             if (q && sub_ok) {
                 cq_node *g = cq_node_new(CQ_NODE_GROUP);
                 g_ptr_array_add(g->children, q);
@@ -23227,8 +23351,8 @@ cq_parse_in_parens(const char **pp, const char *end, gboolean *ok, int depth,
             cq_node_free(q);
         }
         char *text = g_strndup(inner, (gsize)(inner_end - inner));
-        cq_node *f = in_style ? cq_parse_style_feature(text)
-                              : cq_parse_feature(text);
+        cq_node *f = syntax == CQ_IN_STYLE ? cq_parse_style_feature(text)
+                   : syntax == CQ_IN_CONTAINER ? cq_parse_feature(text) : NULL;
         if (!f) {
             f = cq_node_new(CQ_NODE_GENERAL);
             f->text = g_strndup(p, (gsize)(close + 1 - p));
@@ -23243,8 +23367,7 @@ cq_parse_in_parens(const char **pp, const char *end, gboolean *ok, int depth,
         const char *close = cq_match_paren(p, end);
         if (!close) { *ok = FALSE; return NULL; }
         *pp = close + 1;
-        cq_node *g = !in_style && cq_style_function_at(s, end)
-            ? cq_parse_style_function(p + 1, close, depth) : NULL;
+        cq_node *g = cq_parse_function(s, p, close, depth, syntax);
         if (g) return g;
         g = cq_node_new(CQ_NODE_GENERAL);
         g->text = g_strndup(s, (gsize)(close + 1 - s));
@@ -23256,13 +23379,13 @@ cq_parse_in_parens(const char **pp, const char *end, gboolean *ok, int depth,
 
 static cq_node *
 cq_parse_query(const char *p, const char *end, gboolean *ok, int depth,
-               gboolean in_style)
+               cq_syntax syntax)
 {
     if (depth > NS_CSS_MAX_AT_NESTING) { *ok = FALSE; return NULL; }
     p = cq_skip_ws(p, end);
     if (cq_word_at(p, end, "not")) {
         p += 3;
-        cq_node *child = cq_parse_in_parens(&p, end, ok, depth, in_style);
+        cq_node *child = cq_parse_in_parens(&p, end, ok, depth, syntax);
         if (!child) { *ok = FALSE; return NULL; }
         p = cq_skip_ws(p, end);
         if (p < end) { cq_node_free(child); *ok = FALSE; return NULL; }
@@ -23270,7 +23393,7 @@ cq_parse_query(const char *p, const char *end, gboolean *ok, int depth,
         g_ptr_array_add(n->children, child);
         return n;
     }
-    cq_node *first = cq_parse_in_parens(&p, end, ok, depth, in_style);
+    cq_node *first = cq_parse_in_parens(&p, end, ok, depth, syntax);
     if (!first) { *ok = FALSE; return NULL; }
     cq_node *list = NULL;
     while (TRUE) {
@@ -23288,7 +23411,7 @@ cq_parse_query(const char *p, const char *end, gboolean *ok, int depth,
             *ok = FALSE;
             break;
         }
-        cq_node *next = cq_parse_in_parens(&p, end, ok, depth, in_style);
+        cq_node *next = cq_parse_in_parens(&p, end, ok, depth, syntax);
         if (!next) { *ok = FALSE; break; }
         g_ptr_array_add(list->children, next);
     }
@@ -23348,7 +23471,7 @@ cq_parse_condition(const char *cond, char **out_name, cq_node **out_query)
     }
     if (p >= end) return FALSE;
     gboolean ok = TRUE;
-    cq_node *n = cq_parse_query(p, end, &ok, 0, FALSE);
+    cq_node *n = cq_parse_query(p, end, &ok, 0, CQ_IN_CONTAINER);
     if (!n || !ok) {
         cq_node_free(n);
         g_free(*out_name);
@@ -23402,6 +23525,8 @@ cq_serialize(const cq_node *n, GString *out)
         g_string_append_c(out, ')');
         break;
     case CQ_NODE_GENERAL:
+    case CQ_NODE_MEDIA:
+    case CQ_NODE_SUPPORTS:
         g_string_append(out, n->text);
         break;
     case CQ_NODE_NOT:
@@ -23602,6 +23727,21 @@ cq_ancestor_size(guint ancestor)
 }
 
 static cq_tri
+cq_eval_media(const char *condition)
+{
+    if (css_find_top_level_char(condition, condition + strlen(condition), ','))
+        return CQ_TRI_UNKNOWN;
+    char *query = g_strdup_printf("(%s)", condition);
+    char *negated = g_strdup_printf("not (%s)", condition);
+    cq_tri result = ns_css_media_query_matches(query) ? CQ_TRI_TRUE
+                  : ns_css_media_query_matches(negated) ? CQ_TRI_FALSE
+                                                        : CQ_TRI_UNKNOWN;
+    g_free(query);
+    g_free(negated);
+    return result;
+}
+
+static cq_tri
 cq_eval(const cq_node *n, guint c)
 {
     switch (n->kind) {
@@ -23612,8 +23752,15 @@ cq_eval(const cq_node *n, guint c)
     case CQ_NODE_STYLE_FEATURE: return cq_eval_style_feature(n, c);
     case CQ_NODE_STYLE_RANGE: return cq_eval_style_range(n, c);
     case CQ_NODE_GENERAL: return CQ_TRI_UNKNOWN;
+    case CQ_NODE_MEDIA: return cq_eval_media(n->text);
+    case CQ_NODE_SUPPORTS:
+        return ns_css_supports_condition(n->text, TRUE) ? CQ_TRI_TRUE
+                                                        : CQ_TRI_FALSE;
     case CQ_NODE_STYLE:
-    case CQ_NODE_GROUP: return cq_eval(n->children->pdata[0], c);
+        if (c >= g_cq_ancestors->len) return CQ_TRI_UNKNOWN;
+        return cq_eval(n->children->pdata[0], c);
+    case CQ_NODE_GROUP:
+        return cq_eval(n->children->pdata[0], c);
     case CQ_NODE_NOT: {
         cq_tri r = cq_eval(n->children->pdata[0], c);
         if (r == CQ_TRI_UNKNOWN) return r;
@@ -23834,6 +23981,7 @@ cq_ancestor_push(ns_node *node, const ns_style *style, double root_px)
         cq_ancestor a = {
             .node = node,
             .style = style,
+            .metrics = style,
             .root_px = root_px,
             .outer_sizes = g_cq_stack->len,
             .sized = info != NULL,
@@ -23859,6 +24007,181 @@ cq_ancestors_restore(cq_ancestors_mark mark)
 {
     g_array_set_size(g_cq_ancestors, mark.ancestors);
     g_array_set_size(g_cq_stack, mark.sizes);
+}
+
+static __thread guint g_if_subject = G_MAXUINT;
+static __thread guint g_if_evaluations;
+
+static void
+if_subject_push(ns_node *node, const ns_style *style, const ns_style *parent,
+                double root_px)
+{
+    if (!g_if_functions_seen) return;
+    cq_ancestor a = {
+        .node = node,
+        .style = style,
+        .metrics = parent,
+        .root_px = root_px,
+        .outer_sizes = g_cq_stack->len,
+    };
+    g_if_subject = g_cq_ancestors->len;
+    g_array_append_val(g_cq_ancestors, a);
+}
+
+static void
+if_subject_pop(cq_ancestors_mark mark)
+{
+    g_if_subject = G_MAXUINT;
+    cq_ancestors_restore(mark);
+}
+
+static char *
+substitute_vars_on_style(const char *text, const ns_style *style)
+{
+    if (!g_if_functions_seen || !g_cq_ancestors)
+        return substitute_vars_with(text, style->vars, 0);
+    cq_ancestors_mark outside = cq_ancestors_save();
+    guint outer_subject = g_if_subject;
+    if_subject_push(NULL, style, style, g_root_font_px);
+    char *value = substitute_vars_with(text, style->vars, 0);
+    if_subject_pop(outside);
+    g_if_subject = outer_subject;
+    return value;
+}
+
+#define IF_CONDITION_CACHE_MAX 512
+#define IF_EVALUATION_DEPTH    64
+
+static const cq_node *
+if_condition_parsed(const char *condition)
+{
+    static __thread GHashTable *cache;
+    if (!cache)
+        cache = g_hash_table_new_full(g_str_hash, g_str_equal, g_free,
+                                      (GDestroyNotify)cq_node_free);
+    gpointer known = NULL;
+    if (g_hash_table_lookup_extended(cache, condition, NULL, &known))
+        return known;
+    if (g_hash_table_size(cache) >= IF_CONDITION_CACHE_MAX &&
+        g_if_evaluations == 0)
+        g_hash_table_remove_all(cache);
+    gboolean ok = TRUE;
+    cq_node *parsed = cq_parse_query(condition, condition + strlen(condition),
+                                     &ok, 0, CQ_IN_IF);
+    if (!ok) g_clear_pointer(&parsed, cq_node_free);
+    g_hash_table_insert(cache, g_strdup(condition), parsed);
+    return parsed;
+}
+
+static gboolean
+if_condition_is_valid(const char *condition)
+{
+    return g_ascii_strcasecmp(condition, "else") == 0 ||
+           if_condition_parsed(condition) != NULL;
+}
+
+static gboolean
+if_branches_valid(const char *p, const char *end, int depth)
+{
+    gboolean any = FALSE;
+    while (p < end) {
+        char term = 0;
+        const char *branch_end = css_scan_until(p, end, ";", &term);
+        const char *colon = css_find_top_level_char(p, branch_end, ':');
+        if (!colon)
+            return any && !term && css_skip_ws_comments(p, end) == end;
+        char *condition = css_trim_dup_range(p, colon);
+        char *value = css_trim_dup_range(colon + 1, branch_end);
+        gboolean ok = *condition && if_condition_is_valid(condition) &&
+            !css_find_top_level_char(value, value + strlen(value), '!') &&
+            if_functions_syntax_valid(value, depth + 1);
+        g_free(condition);
+        g_free(value);
+        if (!ok) return FALSE;
+        any = TRUE;
+        p = term ? branch_end + 1 : end;
+    }
+    return any;
+}
+
+static gboolean
+if_functions_syntax_valid(const char *text, int depth)
+{
+    if (depth > NS_CSS_MAX_AT_NESTING) return FALSE;
+    if (!css_value_has_if_function(text)) return TRUE;
+    const char *end = text + strlen(text);
+    for (const char *fn = css_find_function(text, end, "if"); fn;
+         fn = css_find_function(fn, end, "if")) {
+        char term = 0;
+        const char *close = css_scan_until(fn + 3, end, ")", &term);
+        if (term != ')' || !if_branches_valid(fn + 3, close, depth))
+            return FALSE;
+        fn = close + 1;
+    }
+    return TRUE;
+}
+
+static gboolean
+var_cycle_is_open(void)
+{
+    return g_var_resolution && g_var_resolution->cycle_from != G_MAXUINT;
+}
+
+static gboolean
+if_condition_is_else(const char *condition, const ns_var_map *map, int depth,
+                     ns_var_budget *b)
+{
+    if (g_ascii_strncasecmp(condition, "var(", 4) != 0)
+        return g_ascii_strcasecmp(condition, "else") == 0;
+    gboolean valid = TRUE;
+    char *resolved = substitute_vars_with_valid(condition, map, depth + 1,
+                                                &valid, b);
+    gboolean is_else = valid &&
+                       g_ascii_strcasecmp(g_strstrip(resolved), "else") == 0;
+    g_free(resolved);
+    return is_else;
+}
+
+static gboolean
+if_condition_matches(const char *condition, const ns_var_map *map, int depth,
+                     ns_var_budget *b)
+{
+    if (if_condition_is_else(condition, map, depth, b)) return TRUE;
+    if (g_if_evaluations >= IF_EVALUATION_DEPTH) return FALSE;
+    const cq_node *query = if_condition_parsed(condition);
+    if (!query) return FALSE;
+    g_if_evaluations++;
+    gboolean matches = cq_eval(query, g_if_subject) == CQ_TRI_TRUE;
+    g_if_evaluations--;
+    return matches;
+}
+
+static char *
+if_function_value(const char *p, const char *end, const ns_var_map *map,
+                  int depth, ns_var_budget *b)
+{
+    while (p < end) {
+        char term = 0;
+        const char *branch_end = css_scan_until(p, end, ";", &term);
+        const char *colon = css_find_top_level_char(p, branch_end, ':');
+        if (!colon) return NULL;
+        char *condition = css_trim_dup_range(p, colon);
+        gboolean matches = if_condition_matches(condition, map, depth, b);
+        g_free(condition);
+        if (var_cycle_is_open()) return NULL;
+        if (matches) {
+            const char *start = cq_skip_ws(colon + 1, branch_end);
+            char *raw = g_strndup(start, (gsize)(branch_end - start));
+            gboolean valid = TRUE;
+            char *value = substitute_vars_with_valid(raw, map, depth + 1,
+                                                     &valid, b);
+            g_free(raw);
+            if (!valid) g_clear_pointer(&value, g_free);
+            return value;
+        }
+        p = term ? branch_end + 1 : end;
+    }
+    return NULL;
 }
 
 static char *
@@ -28490,7 +28813,7 @@ typedef struct {
 static void
 inline_pending_note(inline_pending_scan *st, gboolean own, char *value)
 {
-    gboolean has_var = strstr(value, "var(") != NULL;
+    gboolean has_var = css_value_has_substitution(value);
     st->touched = TRUE;
     if (own) {
         g_free(st->last_own);
@@ -28498,7 +28821,8 @@ inline_pending_note(inline_pending_scan *st, gboolean own, char *value)
         st->pending_after_own = has_var;
         return;
     }
-    gboolean own_has_var = st->last_own && strstr(st->last_own, "var(");
+    gboolean own_has_var = st->last_own &&
+                           css_value_has_substitution(st->last_own);
     st->pending_after_own = st->pending_after_own || has_var || own_has_var;
     if (own_has_var) g_clear_pointer(&st->last_own, g_free);
     g_free(value);
@@ -28519,7 +28843,7 @@ static gboolean
 inline_pending_substitution_value(const char *style, const char *prop,
                                   char **out)
 {
-    if (!strstr(style, "var(") || (prop[0] == '-' && prop[1] == '-'))
+    if (!css_value_has_substitution(style) || (prop[0] == '-' && prop[1] == '-'))
         return FALSE;
     inline_pending_scan st = { .prop = prop, .want = inline_longhands_of(prop) };
     inline_scan_declarations(style, inline_pending_visit, &st);
@@ -28527,7 +28851,7 @@ inline_pending_substitution_value(const char *style, const char *prop,
         g_free(st.last_own);
         return FALSE;
     }
-    if (st.last_own && strstr(st.last_own, "var(")) {
+    if (st.last_own && css_value_has_substitution(st.last_own)) {
         *out = st.last_own;
         return TRUE;
     }
@@ -29291,7 +29615,7 @@ ns_inline_style_get(const char *style, const char *prop)
     }
     if ((g_ascii_strcasecmp(prop, "grid") == 0 ||
          g_ascii_strcasecmp(prop, "grid-template") == 0) &&
-        !strstr(style, "var(")) {
+        !css_value_has_substitution(style)) {
         char *r = inline_grid_value(style, prop[4] == '\0');
         if (r) return inline_get_memo_keep(style, prop, r);
     }
@@ -29467,7 +29791,7 @@ ns_inline_style_serialize(const char *style)
             gboolean member = strcmp(decl->name, quad_names[q]) == 0;
             for (int side = 0; side < 4; side++)
                 if (id == ids[side]) member = TRUE;
-            if (member && strstr(decl->value, "var(")) pending = TRUE;
+            if (member && css_value_has_substitution(decl->value)) pending = TRUE;
         }
         for (guint i = 0; i < decls->len && !pending; i++) {
             ns_inline_decl *decl = g_ptr_array_index(decls, i);
@@ -32607,7 +32931,7 @@ var_prefill_plain_values(GHashTable *own, GArray *matches)
     for (guint i = 0; i < matches->len; i++) {
         var_match *vm = &g_array_index(matches, var_match, i);
         if (!vm->name || !vm->text) continue;
-        gboolean plain = !strstr(vm->text, "var(") &&
+        gboolean plain = !css_value_has_substitution(vm->text) &&
             custom_prop_wide_kind(vm->text) == NS_CUSTOM_WIDE_NONE &&
             !(g_registered_props &&
               g_hash_table_lookup(g_registered_props, vm->name));
@@ -32808,6 +33132,7 @@ var_map_apply_registered(GHashTable *vars, const ns_var_map *parent,
         var_map_restore_default(vars, parent, current->name, pr,
                                 !pr || pr->inherits);
     } else if (pr && pr->syntax && !ns_css_syntax_def_universal(pr->syntax) &&
+               !css_value_has_if_function(value_text) &&
                !ns_css_syntax_def_matches(pr->syntax,
                                           expanded ? expanded : value_text)) {
         var_map_restore_default(vars, parent, current->name, pr, pr->inherits);
@@ -33256,7 +33581,13 @@ store_own_var(var_resolution *r, const char *name, char *value)
     }
     const ns_css_property_rule *pr = g_registered_props
         ? g_hash_table_lookup(g_registered_props, name) : NULL;
-    if (value)
+    ns_custom_prop_wide wide = custom_prop_wide_kind(value);
+    if (wide != NS_CUSTOM_WIDE_NONE && wide != NS_CUSTOM_WIDE_INITIAL) {
+        g_free(value);
+        var_map_restore_default(own, r->map->parent, name, pr,
+                                wide == NS_CUSTOM_WIDE_INHERIT || !pr ||
+                                    pr->inherits);
+    } else if (value)
         g_hash_table_replace(own, g_strdup(name), value);
     else if (pr)
         var_map_restore_default(own, r->map->parent, name, pr, pr->inherits);
@@ -33271,12 +33602,22 @@ resolve_own_var(var_resolution *r, const char *name)
     if (!raw) return;
     guint index = r->names->len;
     g_ptr_array_add(r->names, (gpointer)name);
+    gboolean outer_reads_attr = g_if_reads_attr;
+    g_if_reads_attr = FALSE;
     char *value = substitute_vars_with(raw, r->map, 0);
+    gboolean reads_attr = g_if_reads_attr;
+    g_if_reads_attr |= outer_reads_attr;
     g_ptr_array_set_size(r->names, index);
     if (r->deferred || r->postponed) {
         if (r->postponed) var_resolution_postpone(r, name);
         g_free(value);
         return;
+    }
+    if (reads_attr) {
+        if (!r->map->attr_tainted)
+            r->map->attr_tainted = g_hash_table_new_full(g_str_hash, g_str_equal,
+                                                         g_free, NULL);
+        g_hash_table_add(r->map->attr_tainted, g_strdup(name));
     }
     if (r->cycle_from <= index) {
         g_clear_pointer(&value, g_free);
@@ -33350,7 +33691,7 @@ own_vars_to_resolve(const ns_var_map *map)
     gpointer k, v;
     g_hash_table_iter_init(&it, map->own);
     while (g_hash_table_iter_next(&it, &k, &v)) {
-        if (!value_has_var(v)) continue;
+        if (!value_has_reference(v)) continue;
         if (!names) names = g_ptr_array_new_with_free_func(g_free);
         g_ptr_array_add(names, g_strdup(k));
     }
@@ -33379,7 +33720,7 @@ resolve_own_vars(ns_style *s, double root_px, gboolean font_known)
         for (guint i = 0; i < names->len; i++) {
             const char *name = g_ptr_array_index(names, i);
             const char *value = g_hash_table_lookup(map->own, name);
-            if (!value || !value_has_var(value)) continue;
+            if (!value || !value_has_reference(value)) continue;
             resolution.postponed =
                 (!font_known && typed_custom_property(name)) ||
                 (resolution.late && g_hash_table_contains(resolution.late, name));
@@ -33391,7 +33732,7 @@ resolve_own_vars(ns_style *s, double root_px, gboolean font_known)
         g_clear_pointer(&resolution.late, g_hash_table_destroy);
         g_ptr_array_free(names, TRUE);
         map->own_resolved = !postponed;
-        map->repeats_parent = map->parent && !postponed &&
+        map->repeats_parent = map->parent && !postponed && !map->attr_tainted &&
                               var_own_matches_parent(map->own, map->parent);
     }
     if (map->repeats_parent) {
@@ -33451,6 +33792,7 @@ var_match_reads_element(const var_match *vm)
         g_hash_table_size(g_registered_props) == 0)
         return FALSE;
     const ns_css_property_rule *typed = typed_custom_property(vm->name);
+    if (css_value_has_if_function(vm->text)) return TRUE;
     gboolean has_var = strstr(vm->text, "var(") != NULL;
     if (!typed) return has_var && value_references_typed_property(vm->text);
     GHashTable *context_free = g_reg_compute_memo
@@ -33698,6 +34040,18 @@ done:
     g_free(head);
     g_free(fallback);
     return result;
+}
+
+static gboolean text_has_url_function(const char *text);
+
+static char *
+substitute_untainted(const char *text, const ns_var_map *vars)
+{
+    g_if_reads_attr = FALSE;
+    char *value = substitute_vars_with(text, vars, 0);
+    if (value && g_if_reads_attr && text_has_url_function(value))
+        g_clear_pointer(&value, g_free);
+    return value;
 }
 
 static gboolean
@@ -34157,7 +34511,8 @@ container_substituted_value(const char *text, const cq_ancestor *c)
         char *with_attrs = substitute_attrs(value, c->node, 0, NULL);
         g_free(value);
         value = with_attrs;
-        c->node->flags |= NS_NODE_STYLE_USES_ATTR;
+        if (g_if_evaluations > 0) g_if_reads_attr = TRUE;
+        if (c->node) c->node->flags |= NS_NODE_STYLE_USES_ATTR;
     }
     if (value && css_find_function(value, value + strlen(value), "env")) {
         char *without_env = substitute_env_functions(value, 0);
@@ -34172,7 +34527,9 @@ container_computed_value(const ns_css_syntax_def *syntax, const char *value,
                          const cq_ancestor *c)
 {
     ns_css_syntax_ctx ctx;
-    syntax_ctx_for_style(&ctx, c->style, c->root_px,
+    const ns_style *metrics = c->style->values[NS_CSS_FONT_SIZE] ? c->style
+                                                                 : c->metrics;
+    syntax_ctx_for_style(&ctx, metrics, c->root_px,
                          syntax_value_may_use_font_units(value));
     if (css_value_has_container_unit(value)) {
         guint sizes = g_cq_stack->len;
@@ -34181,7 +34538,9 @@ container_computed_value(const ns_css_syntax_def *syntax, const char *value,
         ctx.container_h = container_unit_resolve(100, NS_CSS_UNIT_CQH);
         g_cq_stack->len = sizes;
     }
-    char *color = ns_css_value_serialize(c->style->values[NS_CSS_COLOR]);
+    const ns_css_value *text_color = metrics
+        ? metrics->values[NS_CSS_COLOR] : NULL;
+    char *color = text_color ? ns_css_value_serialize(text_color) : NULL;
     ctx.current_color = color;
     char *computed = ns_css_syntax_def_compute(syntax, value, &ctx);
     g_free(color);
@@ -34215,7 +34574,7 @@ container_custom_value(const char *name, guint ancestor)
 {
     const cq_ancestor *c = &g_array_index(g_cq_ancestors, cq_ancestor, ancestor);
     const ns_css_property_rule *pr = registered_property(name);
-    const char *raw = ns_var_map_lookup(c->style->vars, name);
+    const char *raw = var_map_value(c->style->vars, name);
     char *value = raw && !custom_prop_value_invalid(raw)
         ? container_substituted_value(raw, c) : NULL;
     if (value && custom_prop_value_invalid(value))
@@ -34235,13 +34594,14 @@ style_query_wanted_value(const cq_node *n, guint ancestor, char **out)
     const ns_css_property_rule *pr = registered_property(n->name);
     char *text = g_strdup(n->val1);
     ns_custom_prop_wide kind = custom_prop_wide_kind(text);
+    *out = NULL;
     if (kind == NS_CUSTOM_WIDE_NONE) {
         char *substituted = container_substituted_value(text, c);
         g_free(text);
         text = substituted;
         kind = custom_prop_wide_kind(text);
+        if (!text && ancestor == g_if_subject) return FALSE;
     }
-    *out = NULL;
     if (kind == NS_CUSTOM_WIDE_UNSET)
         kind = !pr || pr->inherits ? NS_CUSTOM_WIDE_INHERIT
                                    : NS_CUSTOM_WIDE_INITIAL;
@@ -34377,7 +34737,7 @@ pending_substituted_value(const pending_match *pm, const ns_var_map *vars,
                           const ns_node *node)
 {
     gboolean custom = pm->pd->pname[0] == '-' && pm->pd->pname[1] == '-';
-    char *substituted = substitute_vars_with(pm->pd->raw_vtext, vars, 0);
+    char *substituted = substitute_untainted(pm->pd->raw_vtext, vars);
     if (substituted && strstr(substituted, "attr(")) {
         gboolean tainted = FALSE;
         char *with_attrs = substitute_attrs(substituted, node, 0, &tainted);
@@ -41068,6 +41428,8 @@ cascade_walk(ns_node *node,
         } else {
             s->share_id = ++g_style_share_next_id;
             s->vars = build_vars_for_element(parent_style, var_matches);
+            cq_ancestors_mark outside_if = cq_ancestors_save();
+            if_subject_push(node, s, parent_style, *root_px);
             resolve_own_vars(s, *root_px, FALSE);
             resolve_pending_into_matches(pending_matches, s->vars,
                                          matches, owned_values, node,
@@ -41079,6 +41441,7 @@ cascade_walk(ns_node *node,
                         node->parent->kind == NS_NODE_DOCUMENT, *root_px);
             compute_registered_vars(s, parent_style, *root_px);
             resolve_own_vars(s, *root_px, TRUE);
+            if_subject_pop(outside_if);
             strip_native_widget_decorations(node, s);
             if (display_contents_to_none(node, s)) have_key = FALSE;
             button_inline_to_inline_block(node, s);
@@ -41114,6 +41477,8 @@ cascade_walk(ns_node *node,
                         (GDestroyNotify)ns_css_value_free);
                 ns_style *ps = ns_style_alloc();
                 ps->vars = build_vars_for_element(s, pe_vars);
+                if_subject_push(node, s, s, *root_px);
+                if_subject_push(node, ps, s, *root_px);
                 resolve_own_vars(ps, *root_px, FALSE);
                 resolve_pending_into_matches(pe_pending, ps->vars, pm, pe_owned,
                                              node, *root_px);
@@ -41124,6 +41489,7 @@ cascade_walk(ns_node *node,
                             FALSE, *root_px);
                 compute_registered_vars(ps, s, *root_px);
                 resolve_own_vars(ps, *root_px, TRUE);
+                if_subject_pop(outside_if);
                 gboolean keep = TRUE;
                 if (pe == NS_CSS_PE_BEFORE || pe == NS_CSS_PE_AFTER)
                     keep = ps->values[NS_CSS_CONTENT] != NULL;
