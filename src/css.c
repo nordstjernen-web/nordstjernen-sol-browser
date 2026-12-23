@@ -2914,6 +2914,34 @@ css_attr_value_hash(const char *name, const char *value, gsize value_len)
     return h;
 }
 
+static gboolean g_scrollbar_axis_rules_seen;
+
+static ns_css_pseudo_element
+scrollbar_pseudo_element(const char *name, gsize n)
+{
+    return css_name_is(name, n, "-webkit-scrollbar") ? NS_CSS_PE_SCROLLBAR
+         : css_name_is(name, n, "-webkit-scrollbar-track")
+             ? NS_CSS_PE_SCROLLBAR_TRACK
+         : css_name_is(name, n, "-webkit-scrollbar-thumb")
+             ? NS_CSS_PE_SCROLLBAR_THUMB
+             : NS_CSS_PE_NONE;
+}
+
+static gboolean
+is_scrollbar_pseudo_element(ns_css_pseudo_element pe)
+{
+    return pe == NS_CSS_PE_SCROLLBAR || pe == NS_CSS_PE_SCROLLBAR_TRACK ||
+           pe == NS_CSS_PE_SCROLLBAR_THUMB;
+}
+
+static ns_css_scrollbar_axis
+scrollbar_axis_of(const char *name, gsize n)
+{
+    return css_name_is(name, n, "vertical") ? NS_CSS_SCROLLBAR_VERTICAL
+         : css_name_is(name, n, "horizontal") ? NS_CSS_SCROLLBAR_HORIZONTAL
+                                              : NS_CSS_SCROLLBAR_ANY;
+}
+
 static gboolean
 css_attr_pred_filterable(const ns_css_attr_pred *a)
 {
@@ -3286,6 +3314,10 @@ parse_one_selector_rel(const char **pp, const char *end, int depth,
                     } else if (css_name_is(name_s, name_n, "-webkit-progress-bar")) {
                         sel->pseudo_element = NS_CSS_PE_PROGRESS_BAR;
                         sel->spec_c += 1;
+                    } else if (scrollbar_pseudo_element(name_s, name_n)) {
+                        sel->pseudo_element =
+                            scrollbar_pseudo_element(name_s, name_n);
+                        sel->spec_c += 1;
                     } else {
                         cmp->never_match = TRUE;
                         if (name_s[0] != '-'
@@ -3294,6 +3326,13 @@ parse_one_selector_rel(const char **pp, const char *end, int depth,
                         else if (name_s[0] != '-')
                             cmp->known_unmatched = TRUE;
                     }
+                } else if (is_scrollbar_pseudo_element(sel->pseudo_element)) {
+                    sel->scrollbar_axis = scrollbar_axis_of(name_s, name_n);
+                    g_scrollbar_axis_rules_seen = TRUE;
+                    if (sel->scrollbar_axis == NS_CSS_SCROLLBAR_ANY)
+                        cmp->never_match = cmp->known_unmatched = TRUE;
+                    else
+                        sel->spec_b += 1;
                 } else if (name_n == 3 && arg_s &&
                            g_ascii_strncasecmp(name_s, "has", 3) == 0 &&
                            g_sel_has_depth > 0) {
@@ -30936,6 +30975,26 @@ ns_style_alloc(void)
     return g_new0(ns_style, 1);
 }
 
+static void
+ns_scrollbar_styles_unref(ns_scrollbar_styles *bars)
+{
+    if (!bars || --bars->ref > 0) return;
+    for (int axis = 0; axis < 2; axis++)
+        for (int part = 0; part < 3; part++)
+            ns_style_free(bars->part[axis][part]);
+    g_free(bars);
+}
+
+const ns_style *
+ns_style_scrollbar_part(const ns_style *s, ns_css_scrollbar_axis axis,
+                        ns_css_pseudo_element part)
+{
+    return s && s->scrollbars && axis != NS_CSS_SCROLLBAR_ANY
+        ? s->scrollbars->part[axis - NS_CSS_SCROLLBAR_VERTICAL]
+                             [part - NS_CSS_PE_SCROLLBAR]
+        : NULL;
+}
+
 void
 ns_style_free(ns_style *s)
 {
@@ -30958,6 +31017,7 @@ ns_style_free(ns_style *s)
     ns_style_free(s->progress_bar);
     ns_style_free(s->hidden_before);
     ns_style_free(s->hidden_after);
+    ns_scrollbar_styles_unref(s->scrollbars);
     if (s->vars) ns_var_map_unref(s->vars);
     if (g_style_pool_n < (int)G_N_ELEMENTS(g_style_pool))
         g_style_pool[g_style_pool_n++] = s;
@@ -31003,6 +31063,7 @@ ns_style_clone(const ns_style *src)
     };
     for (gsize i = 0; i < G_N_ELEMENTS(pseudos); i++)
         if (*pseudos[i]) (*pseudos[i])->ref++;
+    if (c->scrollbars) c->scrollbars->ref++;
     if (c->vars) ns_var_map_ref(c->vars);
     c->shared = FALSE;
     return c;
@@ -32603,8 +32664,10 @@ match_cmp(gconstpointer a_, gconstpointer b_)
     return a->decl_order < b->decl_order ? -1 : 1;
 }
 
-#define CSS_GATHER_DESTS_MAX (NS_CSS_PE_PROGRESS_BAR + 1)
+#define CSS_GATHER_DESTS_MAX (NS_CSS_PE_SCROLLBAR_THUMB + 1)
 #define NS_PSEUDO_STYLE_COUNT 13
+
+static __thread ns_css_scrollbar_axis g_gather_scrollbar_axis;
 
 typedef struct css_rule_match_accum {
     guint epoch;
@@ -33019,6 +33082,9 @@ gather_matches_multi(const ns_css_stylesheet *sheet, int origin,
                 continue;
             ns_css_selector *sel = cand_sel;
             if (sel && sel->pseudo_element != pe) continue;
+            if (sel && sel->scrollbar_axis &&
+                sel->scrollbar_axis != g_gather_scrollbar_axis)
+                continue;
             int scope_order = 0;
             gboolean matched = FALSE;
             if (!selector_cache_lookup(r, sel, el, pe, &matched,
@@ -41457,6 +41523,98 @@ shadow_own_sheets(const ns_node *wrapper,
     *n_author = own ? own->len : 0;
 }
 
+#define SCROLLBAR_PSEUDO_BITS ((1u << NS_CSS_PE_SCROLLBAR) | \
+                               (1u << NS_CSS_PE_SCROLLBAR_TRACK) | \
+                               (1u << NS_CSS_PE_SCROLLBAR_THUMB))
+
+static gboolean
+style_shows_scrollbars(const ns_style *s)
+{
+    static const ns_css_prop axes[] = { NS_CSS_OVERFLOW_X, NS_CSS_OVERFLOW_Y };
+    for (gsize i = 0; i < G_N_ELEMENTS(axes); i++) {
+        const char *overflow = ns_style_overflow_keyword(s, axes[i]);
+        if (strcmp(overflow, "auto") == 0 || strcmp(overflow, "scroll") == 0)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static ns_style *
+scrollbar_part_style(ns_pe_gather *g, ns_style *s, ns_node *node,
+                     double root_px)
+{
+    if (g->m->len == 0 && g->p->len == 0) return NULL;
+    GPtrArray *owned = g_ptr_array_new_with_free_func(
+        (GDestroyNotify)ns_css_value_free);
+    ns_style *part = ns_style_alloc();
+    part->vars = build_vars_for_element(s, g->v);
+    cq_ancestors_mark outside = cq_ancestors_save();
+    if_subject_push(node, s, s, root_px);
+    if_subject_push(node, part, s, root_px);
+    resolve_own_vars(part, root_px, FALSE);
+    resolve_pending_into_matches(g->p, part->vars, g->m, owned, node, root_px);
+    cascade_for(g->m, part, s, NULL, FALSE, root_px);
+    compute_registered_vars(part, s, root_px);
+    resolve_own_vars(part, root_px, TRUE);
+    if_subject_pop(outside);
+    g_ptr_array_free(owned, TRUE);
+    return part;
+}
+
+static void
+compute_scrollbar_styles(ns_style *s, ns_node *node,
+                         const ns_css_stylesheet *const *author, gsize n_author,
+                         GHashTable *layer_ranks, double root_px)
+{
+    ns_scrollbar_styles *bars = g_new0(ns_scrollbar_styles, 1);
+    bars->ref = 1;
+    ns_pe_gather parts[3];
+    for (int i = 0; i < 3; i++) {
+        parts[i].pe = NS_CSS_PE_SCROLLBAR + i;
+        parts[i].m = g_array_new(FALSE, FALSE, sizeof(match_entry));
+        parts[i].v = g_array_new(FALSE, FALSE, sizeof(var_match));
+        parts[i].p = g_array_new(FALSE, FALSE, sizeof(pending_match));
+    }
+    g_ancestor_filter_subject = node;
+    cq_ancestors_mark outside = cq_ancestors_save();
+    cq_ancestor_push(node, s, root_px);
+    g_gather_pseudo_containers = TRUE;
+    for (int axis = 0; axis < 2; axis++) {
+        if (axis == 1 && !g_scrollbar_axis_rules_seen) {
+            for (int i = 0; i < 3; i++) {
+                bars->part[1][i] = bars->part[0][i];
+                if (bars->part[1][i]) bars->part[1][i]->ref++;
+            }
+            break;
+        }
+        gather_dest dests[3];
+        for (int i = 0; i < 3; i++) {
+            g_array_set_size(parts[i].m, 0);
+            g_array_set_size(parts[i].v, 0);
+            g_array_set_size(parts[i].p, 0);
+            dests[i] = (gather_dest){ .pe = parts[i].pe, .out = parts[i].m,
+                                      .var_out = parts[i].v,
+                                      .pending_out = parts[i].p };
+        }
+        g_gather_scrollbar_axis = NS_CSS_SCROLLBAR_VERTICAL + axis;
+        for (gsize i = 0; i < n_author; i++)
+            gather_matches_multi(author[i], NS_CSS_ORIGIN_AUTHOR, (int)(i + 1),
+                                 node, dests, 3, layer_ranks);
+        for (int i = 0; i < 3; i++)
+            bars->part[axis][i] = scrollbar_part_style(&parts[i], s, node,
+                                                       root_px);
+    }
+    g_gather_scrollbar_axis = NS_CSS_SCROLLBAR_ANY;
+    g_gather_pseudo_containers = FALSE;
+    cq_ancestors_restore(outside);
+    for (int i = 0; i < 3; i++) {
+        g_array_free(parts[i].m, TRUE);
+        g_array_free(parts[i].v, TRUE);
+        g_array_free(parts[i].p, TRUE);
+    }
+    s->scrollbars = bars;
+}
+
 static const ns_style *
 css_flat_tree_parent_style(const ns_node *child, const ns_node *shadow_root,
                            GHashTable *styles, const ns_style *fallback)
@@ -42045,6 +42203,11 @@ cascade_walk(ns_node *node,
                 shared = NULL;
             }
         }
+        if (shared && (pe_mask & SCROLLBAR_PSEUDO_BITS) &&
+            style_shows_scrollbars(shared)) {
+            have_key = FALSE;
+            shared = NULL;
+        }
         if (shared) {
             ns_style_free(s);
             if (shared_style_fits_element(node, shared)) {
@@ -42163,6 +42326,9 @@ cascade_walk(ns_node *node,
                 }
                 g_ptr_array_free(pe_owned, TRUE);
             }
+            if ((pe_mask & SCROLLBAR_PSEUDO_BITS) && style_shows_scrollbars(s))
+                compute_scrollbar_styles(s, node, author, n_author, layer_ranks,
+                                         *root_px);
             if (have_key) {
                 share_key_t *k = g_new(share_key_t, 1);
                 k->len  = probe.len;

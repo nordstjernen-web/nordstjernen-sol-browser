@@ -817,6 +817,14 @@ edges_from_style(const ns_style *s, double basis,
                                        NS_CSS_BORDER_LEFT_STYLE);
 }
 
+ns_edges
+ns_style_border_edges(const ns_style *s)
+{
+    ns_edges margin, padding, border;
+    edges_from_style(s, 0, &margin, &padding, &border);
+    return border;
+}
+
 static ns_box *g_box_pool[16384];
 static int g_box_pool_n;
 
@@ -25486,6 +25494,111 @@ ns_box_scroll_snap(ns_box *scroller)
     if (scroller)
         ns_box_scroll_snap_from(scroller, scroller->scroll_x,
                                 scroller->scroll_y);
+}
+
+gboolean
+ns_style_has_custom_scrollbars(const ns_style *s)
+{
+    if (!ns_style_scrollbar_part(s, NS_CSS_SCROLLBAR_VERTICAL,
+                                 NS_CSS_PE_SCROLLBAR) &&
+        !ns_style_scrollbar_part(s, NS_CSS_SCROLLBAR_HORIZONTAL,
+                                 NS_CSS_PE_SCROLLBAR))
+        return FALSE;
+    const ns_css_value *width = s->values[NS_CSS_SCROLLBAR_WIDTH];
+    const ns_css_value *color = s->values[NS_CSS_SCROLLBAR_COLOR];
+    return (!width || ns_css_keyword_is(width, "auto")) &&
+           (!color || ns_css_keyword_is(color, "auto"));
+}
+
+#define CUSTOM_SCROLLBAR_AUTO_THICKNESS 16.0
+#define CUSTOM_SCROLLBAR_MIN_THUMB 26.0
+
+static double
+custom_scrollbar_thickness(const ns_box *b, ns_css_scrollbar_axis axis)
+{
+    gboolean vertical = axis == NS_CSS_SCROLLBAR_VERTICAL;
+    const char *overflow = overflow_axis_keyword(
+        b->style, vertical ? NS_CSS_OVERFLOW_Y : NS_CSS_OVERFLOW_X);
+    double max = vertical ? b->scroll_max_y : b->scroll_max_x;
+    if (!overflow_kw_scrolls(overflow) ||
+        (max <= 0 && g_ascii_strcasecmp(overflow, "scroll") != 0))
+        return 0;
+    const ns_style *bar = ns_style_scrollbar_part(b->style, axis,
+                                                  NS_CSS_PE_SCROLLBAR);
+    if (!bar || ns_display_is_none(ns_css_display_of(bar))) return 0;
+    double basis = vertical ? b->content_width : b->content_height;
+    double size = length_resolve_nonnegative(
+        bar->values[vertical ? NS_CSS_WIDTH : NS_CSS_HEIGHT], basis,
+        CUSTOM_SCROLLBAR_AUTO_THICKNESS);
+    double most = length_resolve_nonnegative(
+        bar->values[vertical ? NS_CSS_MAX_WIDTH : NS_CSS_MAX_HEIGHT], basis, size);
+    double least = length_resolve_nonnegative(
+        bar->values[vertical ? NS_CSS_MIN_WIDTH : NS_CSS_MIN_HEIGHT], basis, 0);
+    return MAX(MIN(size, most), least);
+}
+
+static void
+custom_scrollbar_place_thumb(const ns_box *b, ns_css_scrollbar_axis axis,
+                             double visible, ns_scrollbar_geometry *g)
+{
+    gboolean vertical = axis == NS_CSS_SCROLLBAR_VERTICAL;
+    double max = vertical ? b->scroll_max_y : b->scroll_max_x;
+    if (max <= 0) return;
+    const ns_style *thumb = ns_style_scrollbar_part(b->style, axis,
+                                                    NS_CSS_PE_SCROLLBAR_THUMB);
+    double least = CUSTOM_SCROLLBAR_MIN_THUMB;
+    if (thumb) {
+        least = length_resolve_nonnegative(
+            thumb->values[vertical ? NS_CSS_HEIGHT : NS_CSS_WIDTH],
+            g->track_length, least);
+        least = MAX(least, length_resolve_nonnegative(
+            thumb->values[vertical ? NS_CSS_MIN_HEIGHT : NS_CSS_MIN_WIDTH],
+            g->track_length, 0));
+    }
+    double length = g->track_length * visible / (visible + max);
+    g->thumb_length = MIN(MAX(length, least), g->track_length);
+    double progress = (vertical ? b->scroll_y : b->scroll_x) / max;
+    g->thumb_start = g->track_start + (g->track_length - g->thumb_length) *
+                                      CLAMP(progress, 0.0, 1.0);
+}
+
+gboolean
+ns_box_custom_scrollbar_geometry(const ns_box *b, ns_css_scrollbar_axis axis,
+                                 ns_scrollbar_geometry *out)
+{
+    if (!b || !ns_style_has_custom_scrollbars(b->style)) return FALSE;
+    gboolean vertical = axis == NS_CSS_SCROLLBAR_VERTICAL;
+    double size = custom_scrollbar_thickness(b, axis);
+    double corner = custom_scrollbar_thickness(
+        b, vertical ? NS_CSS_SCROLLBAR_HORIZONTAL : NS_CSS_SCROLLBAR_VERTICAL);
+    double port_w = b->content_width + b->padding.left + b->padding.right;
+    double port_h = b->content_height + b->padding.top + b->padding.bottom;
+    double length = (vertical ? port_h : port_w) - corner;
+    if (size <= 0 || length <= 0) return FALSE;
+    ns_scrollbar_geometry g = {
+        .x = b->x + b->margin.left + b->border.left,
+        .y = b->y + b->margin.top + b->border.top,
+        .w = vertical ? size : length,
+        .h = vertical ? length : size,
+        .track_length = length,
+    };
+    if (vertical) g.x += port_w - size;
+    else g.y += port_h - size;
+    const ns_style *track = ns_style_scrollbar_part(b->style, axis,
+                                                    NS_CSS_PE_SCROLLBAR_TRACK);
+    if (track) {
+        double start = length_resolve_nonnegative(
+            track->values[vertical ? NS_CSS_MARGIN_TOP : NS_CSS_MARGIN_LEFT],
+            length, 0);
+        double end = length_resolve_nonnegative(
+            track->values[vertical ? NS_CSS_MARGIN_BOTTOM : NS_CSS_MARGIN_RIGHT],
+            length, 0);
+        g.track_start = MIN(start, length);
+        g.track_length = MAX(length - start - end, 0.0);
+    }
+    custom_scrollbar_place_thumb(b, axis, length, &g);
+    *out = g;
+    return TRUE;
 }
 
 ns_box *

@@ -12374,6 +12374,41 @@ static void box_overflow_clip_path(cairo_t *cr, const ns_box *b, double px,
                                    double py, double pw, double ph);
 
 static void
+paint_scrollbar_part(cairo_t *cr, const ns_style *style, double x, double y,
+                     double w, double h)
+{
+    if (!style || w <= 0 || h <= 0 ||
+        ns_display_is_none(ns_css_display_of(style)))
+        return;
+    ns_box part = { .kind = NS_BOX_BLOCK, .style = style, .x = x, .y = y };
+    part.border = ns_style_border_edges(style);
+    part.content_width = MAX(w - part.border.left - part.border.right, 0.0);
+    part.content_height = MAX(h - part.border.top - part.border.bottom, 0.0);
+    paint_block(cr, &part);
+}
+
+static void
+paint_custom_scrollbar(cairo_t *cr, const ns_box *b, ns_css_scrollbar_axis axis)
+{
+    ns_scrollbar_geometry g;
+    if (!ns_box_custom_scrollbar_geometry(b, axis, &g)) return;
+    gboolean vertical = axis == NS_CSS_SCROLLBAR_VERTICAL;
+    paint_scrollbar_part(
+        cr, ns_style_scrollbar_part(b->style, axis, NS_CSS_PE_SCROLLBAR),
+        g.x, g.y, g.w, g.h);
+    paint_scrollbar_part(
+        cr, ns_style_scrollbar_part(b->style, axis, NS_CSS_PE_SCROLLBAR_TRACK),
+        vertical ? g.x : g.x + g.track_start,
+        vertical ? g.y + g.track_start : g.y,
+        vertical ? g.w : g.track_length, vertical ? g.track_length : g.h);
+    paint_scrollbar_part(
+        cr, ns_style_scrollbar_part(b->style, axis, NS_CSS_PE_SCROLLBAR_THUMB),
+        vertical ? g.x : g.x + g.thumb_start,
+        vertical ? g.y + g.thumb_start : g.y,
+        vertical ? g.w : g.thumb_length, vertical ? g.thumb_length : g.h);
+}
+
+static void
 paint_box_scrollbars(cairo_t *cr, const ns_box *b, gboolean scrolled)
 {
     const char *sbw_kw = b->style && b->style->values[NS_CSS_SCROLLBAR_WIDTH] &&
@@ -12400,8 +12435,9 @@ paint_box_scrollbars(cairo_t *cr, const ns_box *b, gboolean scrolled)
         }
         g_strfreev(ct);
     }
+    gboolean custom = ns_style_has_custom_scrollbars(b->style);
     if (b->scrolls && !sb_hidden &&
-        (b->scroll_max_x > 0 || b->scroll_max_y > 0)) {
+        (custom || b->scroll_max_x > 0 || b->scroll_max_y > 0)) {
         double px = b->x + b->margin.left + b->border.left;
         double py = b->y + b->margin.top  + b->border.top;
         double pw = b->content_width + b->padding.left + b->padding.right;
@@ -12409,7 +12445,11 @@ paint_box_scrollbars(cairo_t *cr, const ns_box *b, gboolean scrolled)
         cairo_save(cr);
         if (scrolled && (b->scroll_x != 0 || b->scroll_y != 0))
             cairo_translate(cr, b->scroll_x, b->scroll_y);
-        if (b->scroll_max_y > 0 && ph > 16) {
+        if (custom) {
+            paint_custom_scrollbar(cr, b, NS_CSS_SCROLLBAR_VERTICAL);
+            paint_custom_scrollbar(cr, b, NS_CSS_SCROLLBAR_HORIZONTAL);
+        }
+        if (b->scroll_max_y > 0 && ph > 16 && !custom) {
             double track_w = sb_size;
             double track_x = px + pw - track_w - 1.0;
             double track_y = py + 1.0;
@@ -12429,7 +12469,7 @@ paint_box_scrollbars(cairo_t *cr, const ns_box *b, gboolean scrolled)
             cairo_fill(cr);
             cairo_restore(cr);
         }
-        if (b->scroll_max_x > 0 && pw > 16) {
+        if (b->scroll_max_x > 0 && pw > 16 && !custom) {
             double track_h = sb_size;
             double track_x = px + 1.0;
             double track_y = py + ph - track_h - 1.0;

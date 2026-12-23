@@ -577,6 +577,23 @@ render_value_equal(const ns_css_value *a, const ns_css_value *b)
     return equal && render_value_equal(a->next_layer, b->next_layer);
 }
 
+static gboolean render_style_equal(const ns_style *a, const ns_style *b,
+                                   GHashTable *equal_vars);
+
+static gboolean
+render_scrollbars_equal(const ns_scrollbar_styles *a, const ns_scrollbar_styles *b,
+                        GHashTable *equal_vars)
+{
+    if (a == b) return TRUE;
+    if (!a || !b) return FALSE;
+    for (int axis = 0; axis < 2; axis++)
+        for (int part = 0; part < 3; part++)
+            if (!render_style_equal(a->part[axis][part], b->part[axis][part],
+                                    equal_vars))
+                return FALSE;
+    return TRUE;
+}
+
 static gboolean
 render_style_equal(const ns_style *a, const ns_style *b,
                    GHashTable *equal_vars)
@@ -604,7 +621,8 @@ render_style_equal(const ns_style *a, const ns_style *b,
            render_style_equal(a->progress_value, b->progress_value, equal_vars) &&
            render_style_equal(a->slider_track, b->slider_track, equal_vars) &&
            render_style_equal(a->slider_thumb, b->slider_thumb, equal_vars) &&
-           render_style_equal(a->progress_bar, b->progress_bar, equal_vars);
+           render_style_equal(a->progress_bar, b->progress_bar, equal_vars) &&
+           render_scrollbars_equal(a->scrollbars, b->scrollbars, equal_vars);
 }
 
 static gboolean

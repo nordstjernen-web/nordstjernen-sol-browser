@@ -21640,6 +21640,15 @@ ns_pseudo_substyle(const ns_style *s, const char *pseudo)
         return s->slider_track;
     if (strcmp(pseudo, "-webkit-slider-thumb") == 0) return s->slider_thumb;
     if (strcmp(pseudo, "-webkit-progress-bar") == 0) return s->progress_bar;
+    if (strcmp(pseudo, "-webkit-scrollbar") == 0)
+        return ns_style_scrollbar_part(s, NS_CSS_SCROLLBAR_VERTICAL,
+                                       NS_CSS_PE_SCROLLBAR);
+    if (strcmp(pseudo, "-webkit-scrollbar-track") == 0)
+        return ns_style_scrollbar_part(s, NS_CSS_SCROLLBAR_VERTICAL,
+                                       NS_CSS_PE_SCROLLBAR_TRACK);
+    if (strcmp(pseudo, "-webkit-scrollbar-thumb") == 0)
+        return ns_style_scrollbar_part(s, NS_CSS_SCROLLBAR_VERTICAL,
+                                       NS_CSS_PE_SCROLLBAR_THUMB);
     return NULL;
 }
 
@@ -21983,7 +21992,8 @@ ns_cssom_pseudo_supported(const char *name, int colon_count)
     };
     static const char *const modern[] = {
         "selection", "marker", "placeholder", "backdrop",
-        "file-selector-button",
+        "file-selector-button", "-webkit-scrollbar", "-webkit-scrollbar-track",
+        "-webkit-scrollbar-thumb",
     };
     for (gsize i = 0; i < G_N_ELEMENTS(legacy); i++)
         if (strcmp(name, legacy[i]) == 0) return TRUE;

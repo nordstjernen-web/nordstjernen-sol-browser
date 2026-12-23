@@ -410,6 +410,18 @@ ns_box *ns_box_hit_scrollable(ns_box *root, double x, double y);
 void ns_box_scroll_snap(ns_box *scroller);
 ns_edges ns_style_scroll_margin(const ns_style *s, double port_w, double port_h);
 ns_edges ns_style_scroll_padding(const ns_style *s, double port_w, double port_h);
+ns_edges ns_style_border_edges(const ns_style *s);
+
+typedef struct ns_scrollbar_geometry {
+    double x, y, w, h;
+    double track_start, track_length;
+    double thumb_start, thumb_length;
+} ns_scrollbar_geometry;
+
+gboolean ns_style_has_custom_scrollbars(const ns_style *s);
+gboolean ns_box_custom_scrollbar_geometry(const ns_box *b,
+                                          ns_css_scrollbar_axis axis,
+                                          ns_scrollbar_geometry *out);
 void ns_box_scroll_snap_from(ns_box *scroller, double prev_x, double prev_y);
 
 gboolean ns_box_scroll_snap_viewport(ns_box *root, const ns_style *s,
