@@ -197,19 +197,21 @@ again, with a headless probe page and against the source: the animation,
 |-------|:--:|------|
 | `color`, `font-family`/`size`/`weight`/`style`/`stretch`/`kerning`/`variant`, `line-height` | ✅ | Pango-backed; inline font/style ranges participate in width and line-height measurement; `font-stretch` keywords and percentages map to Pango's stretch buckets; `font-kerning`, ligature controls, raw `font-feature-settings`, and `font-variation-settings` map to OpenType features |
 | `text-align` (`left`/`right`/`center`/`justify`/`start`/`end`) | ✅ | |
-| `text-decoration` (line/style/color), `text-shadow` | ✅ | the `text-decoration-line` longhand is parsed and feeds the same line state as the shorthand |
-| `text-decoration-skip-ink` | ✅ | `auto` breaks solid underlines around glyph descenders; `none` draws straight through. Overlines are not skipped |
-| `text-transform` (uppercase/lowercase/capitalize) | ✅ | |
+| `text-decoration` (line/style/color/thickness), `text-underline-offset`, `text-underline-position`, `text-shadow` | ✅ | lines, dots, dashes and waves are painted on whole device pixels. `from-font` and `under` are supported. An inline inside another decorated inline adds no second line of the same kind |
+| `text-decoration-skip-ink` | ✅ | `auto` breaks underlines and overlines of every style around glyphs, except in Chinese, Japanese and Korean text; `all` includes those; `none` draws straight through |
+| `text-transform` (uppercase/lowercase/capitalize) | ✅ | with the rules of Turkish, Azerbaijani, Greek and Dutch, chosen by the `lang` of the element |
+| `text-emphasis` (`-style`/`-color`/`-position`) | ✅ | dot, circle, double-circle, triangle and sesame marks, filled or open, and strings; spaces and punctuation are skipped; a line grows for its marks only when the leading, margin or padding next to it has no room. Marks in vertical text are turned with the text |
 | `text-indent` (incl. negative sprite-hiding) | ✅ | |
 | `letter-spacing` / `word-spacing` / `tab-size` | ✅ | |
 | `white-space` (`normal`/`nowrap`/`pre`/`pre-wrap`/`pre-line`/`break-spaces`) | ✅ | |
-| `word-break` / `overflow-wrap` / `text-wrap`(`-mode`) / `hyphens` | ✅ | wrapping keywords mapped; `hyphens:auto` enables Pango inserted hyphens using the element language, while `manual`/`none` keep automatic insertion disabled |
+| `word-break` / `overflow-wrap` / `text-wrap`(`-mode`) / `hyphens` | ✅ | wrapping keywords mapped; soft hyphens show a hyphen where a line breaks at them, or the text of `hyphenate-character`, and `hyphens: none` turns those breaks off. `hyphens:auto` has no dictionaries: it only adds hyphens where a long word has to be broken. `hyphenate-limit-chars` is parsed without effect |
+| `line-break` | ✅ | `anywhere` breaks between any two characters without a hyphen; `strict`, `normal` and `loose` decide whether a line may start with small kana, iteration marks and, for Chinese and Japanese, other marks. `auto` allows small kana at the start of a line |
 | `font-variant: small-caps`, `font-variant-ligatures`, `font-feature-settings`, `font-variation-settings` | ✅ | common/discretionary/historical/contextual ligature keywords, quoted four-character feature tags, and variable-font axes map to Pango OpenType settings |
-| `font-size-adjust` | 🟡 | parsed with metric keywords, `from-font` and `calc()`; inherited, computed (from-font resolves through font metrics), interpolated and composited as a number; not yet applied when sizing glyphs |
+| `font-size-adjust` | ✅ | number, `from-font` and the metric keywords, with `calc()`; text, `line-height: normal` and the `ex`/`ch`/`cap`/`ic` units use the adjusted size, `em` does not. The first available font sets the scale for the whole run, fallback glyphs included |
 | `text-align-last`, `text-justify` | 🟡 | last-line alignment of justified text (including `justify` via Pango's justify-last-line), `text-justify: none`, and a block whose text fits on one line takes `text-align-last`; the last line of a multi-line, non-justified block keeps the `text-align` alignment |
 | `contain: size`/`inline-size`/`strict`, `contain-intrinsic-size` | ✅ | size containment sizes the box as if empty or from `contain-intrinsic-*` (`auto` treated as its length; no last-remembered size) |
 | `direction` / `unicode-bidi`, `:dir()` | 🟡 | base direction drives Pango + `text-align:start/end`; full bidi override partial |
-| `writing-mode` (vertical-rl/lr, sideways) | 🟡 | vertical inline runs are measured and painted in right-to-left or left-to-right columns; `text-orientation:upright` stacks glyphs and `mixed`/`sideways` rotate the run. Orthogonal-flow box layout and full vertical line breaking remain limited; invalid values are rejected |
+| `writing-mode` (vertical-rl/lr, sideways) | 🟡 | vertical text runs in right-to-left or left-to-right columns that wrap at the height of the box. `text-orientation: mixed` sets Chinese, Japanese and Korean text upright and turns other scripts, `upright` sets all of it upright, `sideways` turns all of it. `text-combine-upright: all` puts a run into one square. Lines with inline boxes stay horizontal, and blocks are still stacked from top to bottom |
 | Ruby (`display:ruby`) | 🟡 | parsed; no ruby positioning |
 
 ## Backgrounds & borders (Backgrounds 3)
@@ -223,6 +225,7 @@ again, with a headless probe page and against the source: the animation,
 | `box-shadow` (incl. inset, multiple) | ✅ | |
 | `border-image` | ✅ | the five longhands (`-source`/`-slice`/`-width`/`-outset`/`-repeat`), the `border-image` shorthand and the `-webkit-border-image` alias parse, cascade and serialize canonically (`getComputedStyle` reports each longhand, and the `border` shorthand resets them). `paint_border_image` in `src/paint.c` nine-slices the source — a `url()` raster image or a gradient rasterized to the border-image area — honouring `fill`, number and percentage slices, `auto`/length/percentage/number widths, outsets, and `stretch`/`repeat`/`round`/`space` on both axes; while it renders it replaces the element's border style. Block-level boxes only — an inline box's border image is not painted
 | `outline` (`-width`/`-style`/`-color`/`-offset`) | ✅ | |
+| `box-decoration-break` | 🟡 | `clone` gives every line of an inline box its own margin, padding, border, background, radius and shadow; a box split across columns, and vertical text, are still sliced |
 
 ## Color (Color 4/5)
 
@@ -255,10 +258,10 @@ again, with a headless probe page and against the source: the animation,
 | `filter` (grayscale/sepia/invert/brightness/contrast/saturate/blur/drop-shadow) · `backdrop-filter` | ✅ | on images and on whole elements, which are painted to a layer and filtered; `blur()` is a separable box blur; `drop-shadow()` uses the alpha mask, CSS lengths, and parsed colors/currentColor |
 | `mix-blend-mode` | ✅ | |
 | `background-blend-mode` | ✅ | per-layer, isolated to the element's own background |
-| `clip-path` (basic shapes) | ✅ | `circle()`, `ellipse()`, `inset()`, `rect()`, `xywh()`, `polygon()`, `path()`, `shape()` with geometry boxes; canonical specified and computed serialization; interpolation and `add` composition |
+| `clip-path` (basic shapes) | 🟡 | `circle()`, `ellipse()`, `inset()`, `rect()`, `xywh()`, `polygon()`, `path()`, `shape()` with geometry boxes; canonical specified and computed serialization; interpolation and `add` composition; clicks and `elementFromPoint()` follow the painted shape, except for an absolutely positioned child of a clipped element that is not its containing block |
 | `shape-outside` / `shape-margin` / `shape-image-threshold` | 🟡 | lines wrap around `circle()`, `ellipse()`, `inset()`, `rect()`, `xywh()`, `polygon()`, `path()`, `shape()`, the shape boxes with their corner radii, and the alpha of a `url()` or gradient image (`src/float_shape.c`); cross-origin images need CORS. Interpolation and `add` composition. Vertical writing modes ignore the shape |
 | `offset-path` / `offset-distance` / `offset-rotate` / `offset-anchor` / `offset-position` / `offset` | 🟡 | `path()`, `ray()`, basic shapes and coord boxes move and turn the box between `scale` and `transform` (`src/motion_path.c`); `url()` and SVG elements are not moved |
-| `mask-image` (`url()` + linear/radial gradient) | ✅ | gradient masks composite the whole element through the gradient's alpha (fade effects); `mask`/`-webkit-mask` aliased; conic masks skipped |
+| `mask-image` (`url()` + linear/radial/conic gradient) | ✅ | gradient masks composite the whole element through the gradient's alpha (fade effects, progress rings); `mask`/`-webkit-mask` aliased |
 | `mask-border` (+ longhands) | 🟡 | parsed, computed and animated like `border-image`; not painted yet |
 | `image-rendering` (`pixelated`/`crisp-edges`) | ✅ | nearest-neighbour upscaling for raster `<img>` |
 | `-webkit-line-clamp` | ✅ | |
@@ -339,7 +342,7 @@ pass. What that check found and is still open:
 | `text-box-trim` / `text-box-edge` / `text-box` | 🟡 | block containers, flex and grid items, inline-blocks, buttons and table cells, also when the first or last line belongs to a nested block; inline boxes, `::first-line` and columns are not trimmed |
 | Ruby layout | ❌ | `<rt>` renders inline after its base |
 | `:state()` | ❌ | the selector is not parsed; `ElementInternals.states` holds the names but nothing matches them |
-| Parsed without effect | ❌ | `text-emphasis`, `box-decoration-break`, `text-combine-upright`, `mask-border`, `font-palette`, `font-size-adjust`, `font-synthesis`, `font-optical-sizing`, `hyphenate-character`, `line-break`, `image-orientation`, `display: run-in`, `view-transition-name` |
+| Parsed without effect | ❌ | `mask-border`, `font-palette`, `font-synthesis`, `font-optical-sizing`, `image-orientation`, `display: run-in`, `view-transition-name` |
 | View Transitions 1 | 🟡 | `document.startViewTransition()` cross-fades the whole page over 250 ms; elements with `view-transition-name` are not animated separately and the `::view-transition-*` pseudo-elements cannot be styled |
 
 ## Design constraints
