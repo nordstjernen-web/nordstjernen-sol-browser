@@ -743,6 +743,10 @@ static const prop_def kPropDefs[] = {
       "0px", "thin | medium | thick | <length [0,inf]>" },
     { NS_CSS_WEBKIT_TEXT_STROKE_COLOR, "-webkit-text-stroke-color", PROP_DEF_COLOR, TRUE,
       "currentcolor", "currentcolor | <color>" },
+    { NS_CSS_TEXT_BOX_TRIM, "text-box-trim", PROP_DEF_KEYWORDS, FALSE,
+      "none", "none | trim-start | trim-end | trim-both" },
+    { NS_CSS_TEXT_BOX_EDGE, "text-box-edge", PROP_DEF_KEYWORDS, TRUE,
+      "auto", "auto | text" },
     { NS_CSS_OFFSET_PATH, "offset-path", PROP_DEF_KEYWORDS, FALSE,
       "none", "none" },
     { NS_CSS_OFFSET_DISTANCE, "offset-distance", PROP_DEF_LENGTH, FALSE,
@@ -15234,6 +15238,24 @@ font_language_override_trim(char *canon)
 }
 
 static char *
+text_box_edge_canonical(const char *t)
+{
+    char *low = ascii_lower(t, strlen(t));
+    char *tok[4] = { 0 };
+    int n = split_ws(low, tok);
+    char *out = NULL;
+    if (n == 1 && keyword_choice_valid(tok[0], "auto text"))
+        out = g_strdup(tok[0]);
+    else if (n == 2 && keyword_choice_valid(tok[0], "text cap ex") &&
+             keyword_choice_valid(tok[1], "text alphabetic"))
+        out = strcmp(tok[0], "text") == 0 && strcmp(tok[1], "text") == 0
+            ? g_strdup("text") : g_strdup_printf("%s %s", tok[0], tok[1]);
+    for (int i = 0; i < n; i++) g_free(tok[i]);
+    g_free(low);
+    return out;
+}
+
+static char *
 def_keyword_canonical(const prop_def *def, const char *t)
 {
     switch (def->prop) {
@@ -15246,6 +15268,8 @@ def_keyword_canonical(const prop_def *def, const char *t)
     case NS_CSS_OFFSET_ANCHOR:
     case NS_CSS_OFFSET_POSITION:
         return offset_prop_canonical(def->prop, t);
+    case NS_CSS_TEXT_BOX_EDGE:
+        return text_box_edge_canonical(t);
     default:
         break;
     }
@@ -19351,6 +19375,7 @@ static const keyword_shorthand kKeywordShorthands[] = {
                                NS_CSS_PROP_COUNT } },
     { "offset", { NS_CSS_OFFSET_POSITION, NS_CSS_OFFSET_PATH, NS_CSS_OFFSET_DISTANCE,
                   NS_CSS_OFFSET_ROTATE, NS_CSS_OFFSET_ANCHOR, NS_CSS_PROP_COUNT } },
+    { "text-box", { NS_CSS_TEXT_BOX_TRIM, NS_CSS_TEXT_BOX_EDGE, NS_CSS_PROP_COUNT } },
 };
 
 static const struct { const char *keyword; const char *collapse; const char *mode; }
@@ -19404,6 +19429,48 @@ offset_position_prefix(char **tok, int n)
         if (ok) return len;
     }
     return 0;
+}
+
+static gboolean
+text_box_shorthand_values(const char *vtext, char **values)
+{
+    char *tok[4] = { 0 };
+    int n = split_ws(vtext, tok);
+    gboolean ok = n >= 1 && n <= 3;
+    char *trim = NULL;
+    GString *edge = g_string_new(NULL);
+    for (int i = 0; i < n && ok; i++) {
+        if (n == 1 && g_ascii_strcasecmp(tok[i], "normal") == 0) {
+            trim = g_strdup("none");
+        } else if (token_parses_as(NS_CSS_TEXT_BOX_TRIM, tok[i])) {
+            ok = !trim && (i == 0 || i == n - 1);
+            if (ok) trim = ascii_lower(tok[i], strlen(tok[i]));
+        } else {
+            if (edge->len) g_string_append_c(edge, ' ');
+            g_string_append(edge, tok[i]);
+        }
+    }
+    if (ok && edge->len) ok = token_parses_as(NS_CSS_TEXT_BOX_EDGE, edge->str);
+    for (int i = 0; i < n; i++) g_free(tok[i]);
+    if (!ok) {
+        g_free(trim);
+        g_string_free(edge, TRUE);
+        return FALSE;
+    }
+    values[0] = trim ? trim : g_strdup("trim-both");
+    if (!edge->len) g_string_append(edge, "auto");
+    values[1] = g_string_free(edge, FALSE);
+    return TRUE;
+}
+
+static char *
+text_box_compose(char *const *values)
+{
+    gboolean plain_edge = strcmp(values[1], "auto") == 0;
+    if (plain_edge)
+        return g_strdup(strcmp(values[0], "none") == 0 ? "normal" : values[0]);
+    if (strcmp(values[0], "trim-both") == 0) return g_strdup(values[1]);
+    return g_strdup_printf("%s %s", values[0], values[1]);
 }
 
 static gboolean
@@ -19472,6 +19539,7 @@ keyword_shorthand_values(const keyword_shorthand *sh, const char *vtext, char **
 {
     int n = keyword_shorthand_count(sh);
     if (strcmp(sh->name, "offset") == 0) return offset_shorthand_values(vtext, values);
+    if (strcmp(sh->name, "text-box") == 0) return text_box_shorthand_values(vtext, values);
     gboolean white_space = strcmp(sh->name, "white-space") == 0;
     if (white_space) {
         for (gsize i = 0; i < G_N_ELEMENTS(kWhiteSpaceLegacy); i++) {
@@ -19649,6 +19717,7 @@ ns_css_keyword_shorthand_compose(const char *name, char *const *values)
     if (strcmp(sh->name, "font-variant") == 0) return font_variant_compose(values, n);
     if (strcmp(sh->name, "font-synthesis") == 0) return font_synthesis_compose(values, n);
     if (strcmp(sh->name, "offset") == 0) return offset_compose(values);
+    if (strcmp(sh->name, "text-box") == 0) return text_box_compose(values);
     if (strcmp(sh->name, "overscroll-behavior") == 0 && strcmp(values[0], values[1]) == 0)
         return g_strdup(values[0]);
     if (strcmp(sh->name, "text-wrap") == 0) {

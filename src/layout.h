@@ -189,6 +189,7 @@ typedef struct ns_box {
     gboolean inline_stretch;
     gboolean is_rendered_legend;
     gboolean inline_split_head;
+    guint8 text_box_trimmed;
     gboolean inline_split_tail;
     double line_continuation_x;
     gboolean phantom_line;
