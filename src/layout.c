@@ -990,7 +990,9 @@ inline_run_split(ns_box *run, gsize split)
     ns_box *tail = box_new_inline();
     tail->dom = run->dom;
     tail->style = run->style;
+    tail->inline_split_head = run->inline_split_head;
     tail->inline_split_tail = TRUE;
+    run->inline_split_head = TRUE;
     tail->text = g_strdup(run->text + split);
     tail->run_first = run->run_first;
     tail->run_end = run->run_end;
@@ -1039,6 +1041,9 @@ inline_runs_join_splits(ns_box *box)
 static double
 inline_run_first_line_height(const ns_box *run)
 {
+    if (run->inline_atomics && run->inline_atomics->len > 0 &&
+        run->atomic_line_heights && run->atomic_line_heights->len > 0)
+        return g_array_index(run->atomic_line_heights, double, 0);
     NsPangoLayout *layout = ns_paint_build_inline_layout(NULL, run);
     if (!layout) return run->content_height;
     NsPangoLayoutIter *iter = ns_pango_layout_get_iter(layout);
@@ -8127,6 +8132,7 @@ typedef struct text_measure_head {
     int   base_dir;
     int   width, height, indent, spacing, strut_line_height;
     int   emphasis_above, emphasis_below;
+    gboolean continues;
     float line_spacing;
     guint flags;
     guint tabs_len;
@@ -8268,6 +8274,7 @@ text_measure_key_build(NsPangoLayout *layout, text_measure_key *probe)
     head.strut_line_height = ns_pango_layout_get_strut_line_height(layout);
     ns_pango_layout_get_emphasis_space(layout, &head.emphasis_above,
                                        &head.emphasis_below);
+    head.continues = ns_pango_layout_get_continues(layout);
 #endif
     head.flags = (guint)ns_pango_layout_get_justify(layout) |
                  (guint)ns_pango_layout_get_single_paragraph_mode(layout) << 2 |
@@ -8902,6 +8909,17 @@ inline_restore_strut_lines(NsPangoLayout *layout, NsPangoAttrList *list,
     ns_pango_attr_list_unref(with_struts);
 }
 
+static gboolean
+inline_text_ends_with_break(const char *text)
+{
+    if (!text) return FALSE;
+    gsize len = strlen(text);
+    while (len > 0 && (text[len - 1] == ' ' || text[len - 1] == '\t' ||
+                       text[len - 1] == '\n' || text[len - 1] == '\r'))
+        len--;
+    return len >= 3 && memcmp(text + len - 3, "\xe2\x80\xa8", 3) == 0;
+}
+
 #ifdef NS_USE_WEB_TEXT_LIB
 static void
 inline_glue_placeholder(NsPangoAttrList *list, gsize start, int glue)
@@ -8925,6 +8943,14 @@ inline_glue_box_edges(NsPangoAttrList *list, const ns_box *box)
             inline_glue_placeholder(list, a->byte_off, NS_PANGO_GLUE_NEXT);
     }
 }
+
+static gboolean
+inline_run_continues_in_split(const ns_box *run)
+{
+    return run && run->inline_split_head &&
+           (g_str_has_suffix(run->text, "\n") ||
+            !inline_text_ends_with_break(run->text));
+}
 #endif
 
 void
@@ -8942,6 +8968,7 @@ ns_inline_layout_set_attrs(NsPangoLayout *layout, NsPangoAttrList *list,
         has_shorter = FALSE;
     }
     if (list && box) inline_glue_box_edges(list, box);
+    ns_pango_layout_set_continues(layout, inline_run_continues_in_split(box));
 #endif
     ns_pango_layout_set_attributes(layout, list);
     if (!box || !box->attrs) return;
@@ -19420,16 +19447,26 @@ inline_run_break_before_float_change(const ns_box *run, const GArray *floats,
     NsPangoLayout *layout = ns_paint_build_inline_layout(NULL, run);
     if (!layout) return 0;
     gsize split = 0;
+    const GArray *heights = run->inline_atomics && run->inline_atomics->len > 0
+        ? run->atomic_line_heights : NULL;
+    double atomic_top = heights && heights->len > 0
+        ? g_array_index(heights, double, 0) : 0;
     NsPangoLayoutIter *iter = ns_pango_layout_get_iter(layout);
-    while (ns_pango_layout_iter_next_line(iter)) {
+    for (guint line = 1; ns_pango_layout_iter_next_line(iter); line++) {
         NsPangoRectangle logical;
         ns_pango_layout_iter_get_line_extents(iter, NULL, &logical);
-        double top = run->y + (double)logical.y / NS_PANGO_SCALE;
-        double bottom = top + MAX((double)logical.height / NS_PANGO_SCALE - 0.5, 0);
+        double top = (double)logical.y / NS_PANGO_SCALE;
+        double height = (double)logical.height / NS_PANGO_SCALE;
+        if (heights && line < heights->len) {
+            top = atomic_top;
+            height = g_array_index(heights, double, line);
+            atomic_top += height;
+        }
         double l = 0, r = 0;
-        floats_offsets_over(floats, top, bottom, &l, &r);
+        floats_offsets_over(floats, run->y + top,
+                            run->y + top + MAX(height - 0.5, 0), &l, &r);
         if (fabs(l - left_off) > 0.5 || fabs(r - right_off) > 0.5) {
-            split = (gsize)ns_pango_layout_iter_get_index(iter);
+            split = (gsize)ns_pango_layout_iter_get_line_readonly(iter)->start_index;
             break;
         }
     }
@@ -19496,7 +19533,8 @@ inline_run_fit_first_line(ns_box *run, const GArray *floats, double inner_x,
         double l = 0, r = 0;
         floats_offsets_over(floats, *line_y, *line_y + line_h, &l, &r);
         if (l <= *left_off + 0.5 && r <= *right_off + 0.5) return;
-        double need = inline_run_first_word_width(run, inherited);
+        double need = style_lines_never_wrap(inherited)
+            ? 0 : inline_run_first_word_width(run, inherited);
         if (cw - l - r + 0.5 < need)
             floats_advance_line_to_fit(floats, cw, need, line_h, line_y, &l, &r);
         *left_off = l;
@@ -19927,17 +19965,6 @@ center_form_control_content(ns_box *box, double measured)
     double shift = (box->content_height - measured) * 0.5;
     for (ns_box *c = box->first_child; c; c = c->next_sibling)
         c->y += shift;
-}
-
-static gboolean
-inline_text_ends_with_break(const char *text)
-{
-    if (!text) return FALSE;
-    gsize len = strlen(text);
-    while (len > 0 && (text[len - 1] == ' ' || text[len - 1] == '\t' ||
-                       text[len - 1] == '\n' || text[len - 1] == '\r'))
-        len--;
-    return len >= 3 && memcmp(text + len - 3, "\xe2\x80\xa8", 3) == 0;
 }
 
 static gboolean
@@ -20564,8 +20591,9 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
             }
             g_inline_atomic_cb_w = 0;
             gboolean wraps_around_floats = c->kind == NS_BOX_INLINE && c->text &&
-                !style_lines_never_wrap(box->style) &&
-                floats_reach_below(floats, line_y);
+                floats_reach_below(floats, line_y) &&
+                (!style_lines_never_wrap(box->style) ||
+                 strchr(c->text, '\n') || strstr(c->text, "\xe2\x80\xa8"));
             if (wraps_around_floats && !c->phantom_line)
                 inline_run_fit_first_line(c, floats, inner_x, cw, &line_y,
                                           &left_off, &right_off, &cw_avail,

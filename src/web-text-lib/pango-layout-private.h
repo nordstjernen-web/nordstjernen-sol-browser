@@ -62,6 +62,7 @@ struct _PangoLayout
 
   guint justify : 1;
   guint justify_last_line : 1;
+  guint continues : 1;
   guint alignment : 2;
   guint single_paragraph : 1;
   guint auto_dir : 1;
