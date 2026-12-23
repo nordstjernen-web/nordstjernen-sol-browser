@@ -1423,6 +1423,7 @@ int           ns_css_font_face_weight(const char *val);
 ns_font_slant ns_css_font_face_slant(const char *val);
 char         *ns_css_font_face_src_url(const char *src);
 void ns_css_set_doc_language(const char *lang);
+const char *ns_css_node_language(const ns_node *el);
 
 const char *ns_style_keyword(const ns_style *s, ns_css_prop p);
 const char *ns_style_overflow_keyword(const ns_style *s, ns_css_prop axis);
