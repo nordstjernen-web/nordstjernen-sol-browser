@@ -4667,6 +4667,45 @@ ns_date_indicator_extent(const ns_node *n, const ns_style *s)
     return node_is_time_input(n) ? fs * 1.05 + 14.0 : fs + 4.0;
 }
 
+static gboolean
+node_is_color_input(const ns_node *n)
+{
+    if (!ns_node_is_tag(n, NS_TAG_INPUT)) return FALSE;
+    const char *type = ns_element_get_attr(n, "type");
+    return type && g_ascii_strcasecmp(type, "color") == 0;
+}
+
+static void
+color_input_rgb(const ns_node *n, guint8 rgb[3])
+{
+    const char *value = ns_input_used_value(n);
+    if (!value || !*value) value = ns_element_get_attr(n, "value");
+    unsigned int r = 0, g = 0, b = 0;
+    if (!value || value[0] != '#' || strlen(value) < 7 ||
+        sscanf(value + 1, "%2x%2x%2x", &r, &g, &b) != 3)
+        r = g = b = 0;
+    rgb[0] = (guint8)r;
+    rgb[1] = (guint8)g;
+    rgb[2] = (guint8)b;
+}
+
+enum { NS_SWATCH_PAD_X = 2, NS_SWATCH_PAD_Y = 4 };
+
+gboolean
+ns_box_color_swatch(const ns_box *box, double rect[4], guint8 rgb[3])
+{
+    if (box->kind != NS_BOX_BLOCK || !node_is_color_input(box->dom))
+        return FALSE;
+    rect[0] = box->x + box->margin.left + box->border.left +
+              box->padding.left + NS_SWATCH_PAD_X;
+    rect[1] = box->y + box->margin.top + box->border.top + box->padding.top +
+              NS_SWATCH_PAD_Y;
+    rect[2] = MAX(box->content_width - 2 * NS_SWATCH_PAD_X, 2);
+    rect[3] = MAX(box->content_height - 2 * NS_SWATCH_PAD_Y, 2);
+    color_input_rgb(box->dom, rgb);
+    return TRUE;
+}
+
 static void collect_walk(const ns_node *n, collector_ctx *ctx, int depth);
 
 static gboolean
@@ -5106,9 +5145,6 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
             emit_form_attr_sized(ctx->attrs, NS_INLINE_BUTTON, start, ctx->out->len, n, ctx->styles);
             g_string_append(ctx->out, " (no file chosen)");
         } else if (type && g_ascii_strcasecmp(type, "color") == 0) {
-            const char *v = ns_input_used_value(n);
-            if (!v || !*v) v = ns_element_get_attr(n, "value");
-            const char *hex = v && *v ? v : "#000000";
             gsize start = ctx->out->len;
             g_string_append(ctx->out, "\xc2\xa0");
             gsize swatch_start = ctx->out->len;
@@ -5117,17 +5153,12 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
             gsize swatch_end = ctx->out->len;
             g_string_append(ctx->out, "\xc2\xa0");
             emit_form_attr_sized(ctx->attrs, NS_INLINE_BUTTON, start, ctx->out->len, n, ctx->styles);
-            guint8 r8 = 0, g8 = 0, b8 = 0;
-            if (hex[0] == '#' && strlen(hex) >= 7) {
-                unsigned int rv, gv, bv;
-                if (sscanf(hex + 1, "%2x%2x%2x", &rv, &gv, &bv) == 3) {
-                    r8 = (guint8)rv; g8 = (guint8)gv; b8 = (guint8)bv;
-                }
-            }
+            guint8 rgb[3];
+            color_input_rgb(n, rgb);
             ns_inline_attr swatch = {
                 .kind = NS_INLINE_BG_COLOR,
                 .start = swatch_start, .len = swatch_end - swatch_start,
-                .r = r8, .g = g8, .b = b8, .a = 255,
+                .r = rgb[0], .g = rgb[1], .b = rgb[2], .a = 255,
             };
             g_array_append_val(ctx->attrs, swatch);
         } else if (ns_dt_input_type(type)) {
@@ -6335,6 +6366,7 @@ build_form_control_block(const ns_node *n, const ns_style *s, GHashTable *styles
     block->dom = n;
     block->style = s;
     collect_box_bg_image(block, s);
+    if (node_is_color_input(n)) return block;
     const ns_node *prev_fc = g_form_control_inline;
     g_form_control_inline = n;
     ns_box *run = build_inline_run(n, n->next_sibling, styles);
@@ -9861,6 +9893,12 @@ inline_atomic_baseline(const ns_box *ab, double *out)
     if (ns_box_is_range(ab)) {
         *out = ab->margin.top + ab->border.top + ab->padding.top +
                ab->content_height + ab->padding.bottom + ab->border.bottom;
+        return TRUE;
+    }
+    double swatch[4];
+    guint8 rgb[3];
+    if (ns_box_color_swatch(ab, swatch, rgb)) {
+        *out = swatch[1] + swatch[3] - ab->y;
         return TRUE;
     }
     if (box_clips_children(ab) && !box_is_flex_container(ab) &&
