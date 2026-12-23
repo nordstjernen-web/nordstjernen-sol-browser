@@ -18,6 +18,8 @@
 #define ns_pango_attr_font_features_new                   pango_attr_font_features_new
 #define ns_pango_attr_foreground_alpha_new                pango_attr_foreground_alpha_new
 #define ns_pango_attr_foreground_new                      pango_attr_foreground_new
+#define ns_pango_attr_gravity_hint_new                    pango_attr_gravity_hint_new
+#define ns_pango_attr_gravity_new                         pango_attr_gravity_new
 #define ns_pango_attr_insert_hyphens_new                  pango_attr_insert_hyphens_new
 #define ns_pango_attr_language_new                        pango_attr_language_new
 #define ns_pango_attr_letter_spacing_new                  pango_attr_letter_spacing_new
@@ -114,6 +116,8 @@
 #define ns_pango_glyph_string_new                         pango_glyph_string_new
 #define ns_pango_glyph_string_set_size                    pango_glyph_string_set_size
 #define NS_PANGO_GLYPH_UNKNOWN_FLAG                       PANGO_GLYPH_UNKNOWN_FLAG
+#define NS_PANGO_GRAVITY_EAST                             PANGO_GRAVITY_EAST
+#define NS_PANGO_GRAVITY_HINT_STRONG                      PANGO_GRAVITY_HINT_STRONG
 #define NS_PANGO_IS_FC_FONT_MAP                           PANGO_IS_FC_FONT_MAP
 #define ns_pango_language_from_string                     pango_language_from_string
 #define ns_pango_language_to_string                       pango_language_to_string

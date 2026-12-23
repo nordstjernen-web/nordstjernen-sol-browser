@@ -210,7 +210,7 @@ again, with a headless probe page and against the source: the animation,
 | `text-align-last`, `text-justify` | 🟡 | last-line alignment of justified text (including `justify` via Pango's justify-last-line), `text-justify: none`, and a block whose text fits on one line takes `text-align-last`; the last line of a multi-line, non-justified block keeps the `text-align` alignment |
 | `contain: size`/`inline-size`/`strict`, `contain-intrinsic-size` | ✅ | size containment sizes the box as if empty or from `contain-intrinsic-*` (`auto` treated as its length; no last-remembered size) |
 | `direction` / `unicode-bidi`, `:dir()` | 🟡 | base direction drives Pango + `text-align:start/end`; full bidi override partial |
-| `writing-mode` (vertical-rl/lr, sideways) | 🟡 | vertical inline runs are measured and painted in right-to-left or left-to-right columns; `text-orientation:upright` stacks glyphs and `mixed`/`sideways` rotate the run. Orthogonal-flow box layout and full vertical line breaking remain limited; invalid values are rejected |
+| `writing-mode` (vertical-rl/lr, sideways) | 🟡 | vertical text runs in right-to-left or left-to-right columns that wrap at the height of the box. `text-orientation: mixed` sets Chinese, Japanese and Korean text upright and turns other scripts, `upright` sets all of it upright, `sideways` turns all of it. `text-combine-upright: all` puts a run into one square. Lines with inline boxes stay horizontal, and blocks are still stacked from top to bottom |
 | Ruby (`display:ruby`) | 🟡 | parsed; no ruby positioning |
 
 ## Backgrounds & borders (Backgrounds 3)
@@ -343,7 +343,7 @@ pass. What that check found and is still open:
 | `offset-path` (Motion Path 1) | ❌ | parsed, the box is not moved |
 | Ruby layout | ❌ | `<rt>` renders inline after its base |
 | `:state()` | ❌ | the selector is not parsed; `ElementInternals.states` holds the names but nothing matches them |
-| Parsed without effect | ❌ | `text-combine-upright`, `mask-border`, `font-palette`, `font-synthesis`, `font-optical-sizing`, `image-orientation`, `margin-trim`, `display: run-in`, `view-transition-name` |
+| Parsed without effect | ❌ | `mask-border`, `font-palette`, `font-synthesis`, `font-optical-sizing`, `image-orientation`, `margin-trim`, `display: run-in`, `view-transition-name` |
 | View Transitions 1 | 🟡 | `document.startViewTransition()` cross-fades the whole page over 250 ms; elements with `view-transition-name` are not animated separately and the `::view-transition-*` pseudo-elements cannot be styled |
 
 ## Design constraints

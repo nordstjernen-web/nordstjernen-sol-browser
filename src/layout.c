@@ -1916,19 +1916,6 @@ ns_layout_set_date_entry(const ns_node *input, const char *digits)
               sizeof g_date_entry_digits_for_layout);
 }
 
-char *
-ns_vertical_stack_text(const char *text)
-{
-    if (!text) return g_strdup("");
-    GString *out = g_string_new(NULL);
-    for (const char *p = text; *p; ) {
-        const char *next = g_utf8_next_char(p);
-        if (out->len) g_string_append_c(out, '\n');
-        g_string_append_len(out, p, (gssize)(next - p));
-        p = next;
-    }
-    return g_string_free(out, FALSE);
-}
 static struct ns_image_cache *g_image_cache_for_layout;
 static const char    *g_base_url_for_layout;
 static GHashTable    *g_counters_for_layout;
@@ -9532,36 +9519,49 @@ measure_inline_ascii_min_width(ns_box *box, const ns_style *parent_style)
 
 static void shift_box_tree(ns_box *b, double dx, double dy);
 
+static double
+vertical_available_extent(const ns_box *box)
+{
+    double extent = box_viewport_height(box);
+    const ns_box *p = box->parent;
+    while (p && (!p->style || ns_css_writing_mode(p->style))) p = p->parent;
+    const ns_css_value *max = p ? p->style->values[NS_CSS_MAX_HEIGHT] : NULL;
+    if (max && max->kind == NS_CSS_V_LENGTH &&
+        max->u.length.unit == NS_CSS_UNIT_PX && max->u.length.v > 0)
+        extent = MIN(extent, max->u.length.v);
+    return extent;
+}
+
 static void
 ns_vertical_measure(ns_box *box, const ns_style *ps,
                     double *thickness, double *length)
 {
-    int orient = ns_css_text_orientation(ps);
+    box->vertical_wm = ns_css_writing_mode(ps);
+    box->text_orient = ns_css_text_orientation(ps);
+    double height = containing_block_definite_height(box);
+    const ns_css_value *ws = ps ? ps->values[NS_CSS_WHITE_SPACE] : NULL;
+    double extent = keyword_is(ws, "nowrap") || keyword_is(ws, "pre") ? 0
+        : height > 0 ? height : vertical_available_extent(box);
     NsPangoLayout *layout = make_pango_layout(ps);
+    ns_pango_layout_set_width(layout, extent > 0
+        ? ns_paint_int_saturate(extent * NS_PANGO_SCALE) : -1);
+    ns_pango_layout_set_wrap(layout, ns_paint_wrap_mode_for_box(box, ps));
+    ns_paint_apply_css_line_spacing(layout, ps);
+    NsPangoAttrList *attrs = ns_pango_attr_list_new();
+    ns_paint_apply_wrap_attrs(attrs, box, ps);
+    ns_paint_apply_i18n(layout, attrs, box);
+    ns_paint_apply_font_features(attrs, ps, 0, G_MAXUINT);
+    ns_inline_apply_atomic_shapes(attrs, box);
+    ns_inline_apply_spacing(attrs, ps, box->text);
+    apply_inline_layout_attrs(attrs, box);
+    ns_inline_layout_set_attrs(layout, attrs, box);
+    ns_pango_attr_list_unref(attrs);
+    ns_paint_layout_set_inline_text(layout, box->text);
     int pw = 0, ph = 0;
-    if (orient == 1) {
-        char *stacked = ns_vertical_stack_text(box->text);
-        ns_pango_layout_set_width(layout, -1);
-        ns_pango_layout_set_alignment(layout, NS_PANGO_ALIGN_CENTER);
-        ns_pango_layout_set_text(layout, stacked, -1);
-        g_free(stacked);
-        ns_pango_layout_get_pixel_size(layout, &pw, &ph);
-        *thickness = pw;
-        *length = ph;
-    } else {
-        ns_pango_layout_set_width(layout, -1);
-        ns_paint_apply_css_line_spacing(layout, ps);
-        NsPangoAttrList *i18n = ns_pango_attr_list_new();
-        ns_paint_apply_i18n(layout, i18n, box);
-        ns_paint_apply_font_features(i18n, ps, 0, G_MAXUINT);
-        ns_inline_apply_spacing(i18n, ps, box->text);
-        ns_inline_layout_set_attrs(layout, i18n, box);
-        ns_pango_attr_list_unref(i18n);
-        ns_pango_layout_set_text(layout, box->text, -1);
-        ns_pango_layout_get_pixel_size(layout, &pw, &ph);
-        *thickness = ph;
-        *length = pw;
-    }
+    ns_pango_layout_get_pixel_size(layout, &pw, &ph);
+    box->vertical_extent = height > 0 ? extent : extent > 0 ? pw : 0;
+    *thickness = ph;
+    *length = pw;
     g_object_unref(layout);
 }
 
@@ -9762,8 +9762,6 @@ inline_layout(ns_box *box, double content_width, const ns_style *parent_style)
     box->text_orient = 0;
     if (ns_css_writing_mode(parent_style) &&
         !(box->inline_atomics && box->inline_atomics->len > 0)) {
-        box->vertical_wm = ns_css_writing_mode(parent_style);
-        box->text_orient = ns_css_text_orientation(parent_style);
         double thickness = 0, length = 0;
         ns_vertical_measure(box, parent_style, &thickness, &length);
         box->content_width  = thickness;

@@ -1171,6 +1171,32 @@ ns_pango_attr_allow_breaks_new (gboolean allow_breaks)
 }
 
 NsPangoAttribute *
+ns_pango_attr_gravity_new (NsPangoGravity gravity)
+{
+  static const NsPangoAttrClass klass = {
+    NS_PANGO_ATTR_GRAVITY,
+    ns_pango_attr_int_copy,
+    ns_pango_attr_int_destroy,
+    ns_pango_attr_int_equal,
+  };
+
+  return ns_pango_attr_int_new (&klass, (int)gravity);
+}
+
+NsPangoAttribute *
+ns_pango_attr_gravity_hint_new (NsPangoGravityHint hint)
+{
+  static const NsPangoAttrClass klass = {
+    NS_PANGO_ATTR_GRAVITY_HINT,
+    ns_pango_attr_int_copy,
+    ns_pango_attr_int_destroy,
+    ns_pango_attr_int_equal,
+  };
+
+  return ns_pango_attr_int_new (&klass, (int)hint);
+}
+
+NsPangoAttribute *
 ns_pango_attr_line_break_new (int rules)
 {
   static const NsPangoAttrClass klass = {

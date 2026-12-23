@@ -211,6 +211,7 @@ typedef struct ns_box {
     gboolean inline_layout_cache_valid;
     int vertical_wm;
     int text_orient;
+    double vertical_extent;
     const ns_style *inline_natural_cache_style;
     double inline_natural_cache_width;
     gboolean inline_natural_cache_valid;
@@ -322,7 +323,6 @@ void ns_layout_set_date_picker(const ns_node *input, int year, int month);
 void ns_layout_set_date_entry(const ns_node *input, const char *digits);
 int ns_layout_date_picker_hit(const struct ns_box *root, double x, double y,
                               const ns_node *input);
-char *ns_vertical_stack_text(const char *text);
 
 gboolean ns_box_skips_contents(const ns_box *b);
 void ns_layout_set_concealed_content(gboolean build);

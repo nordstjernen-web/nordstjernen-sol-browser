@@ -623,6 +623,10 @@ NsPangoAttribute *        ns_pango_attr_background_alpha_new         (guint16   
 
 NS_PANGO_AVAILABLE_IN_1_44
 NsPangoAttribute *        ns_pango_attr_allow_breaks_new             (gboolean                     allow_breaks);
+NS_PANGO_AVAILABLE_IN_1_16
+NsPangoAttribute *        ns_pango_attr_gravity_new                  (NsPangoGravity               gravity);
+NS_PANGO_AVAILABLE_IN_1_16
+NsPangoAttribute *        ns_pango_attr_gravity_hint_new             (NsPangoGravityHint           hint);
 
 #define NS_PANGO_LINE_BREAK_STRICT (1 << 0)
 #define NS_PANGO_LINE_BREAK_LOOSE  (1 << 1)
