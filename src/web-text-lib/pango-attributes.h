@@ -139,6 +139,7 @@ typedef enum
   NS_PANGO_ATTR_BREAK_GLUE,
   NS_PANGO_ATTR_BREAK_SPACE_LEFT,
   NS_PANGO_ATTR_BREAK_SPACE_RIGHT,
+  NS_PANGO_ATTR_LINE_BREAK,
 } NsPangoAttrType;
 
 /**
@@ -618,6 +619,13 @@ NsPangoAttribute *        ns_pango_attr_background_alpha_new         (guint16   
 
 NS_PANGO_AVAILABLE_IN_1_44
 NsPangoAttribute *        ns_pango_attr_allow_breaks_new             (gboolean                     allow_breaks);
+
+#define NS_PANGO_LINE_BREAK_STRICT (1 << 0)
+#define NS_PANGO_LINE_BREAK_LOOSE  (1 << 1)
+#define NS_PANGO_LINE_BREAK_CJK    (1 << 2)
+
+NS_PANGO_AVAILABLE_IN_ALL
+NsPangoAttribute *        ns_pango_attr_line_break_new               (int                          rules);
 
 
 NS_PANGO_AVAILABLE_IN_1_44

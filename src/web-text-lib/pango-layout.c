@@ -4258,6 +4258,7 @@ affects_break_or_shape (NsPangoAttribute *attr,
     /* Affects breaks */
     case NS_PANGO_ATTR_ALLOW_BREAKS:
     case NS_PANGO_ATTR_BREAK_GLUE:
+    case NS_PANGO_ATTR_LINE_BREAK:
     case NS_PANGO_ATTR_WORD:
     case NS_PANGO_ATTR_SENTENCE:
     /* Affects shaping */
