@@ -7474,6 +7474,17 @@ ns_paint_inline_word_range(const ns_box *b, gsize byte,
     return ok;
 }
 
+#define NS_MEASURE_KEEPS_LAYOUT_ATTRS 8
+
+static NsPangoLayout *
+measured_inline_layout(const ns_box *b)
+{
+    const ns_style *s = inherited_style(b);
+    return b->attrs && b->attrs->len >= NS_MEASURE_KEEPS_LAYOUT_ATTRS
+        ? paint_inline_layout(b, s, NULL)
+        : paint_inline_make_layout(b, s, NULL);
+}
+
 typedef struct inline_geometry {
     NsPangoLayout *layout;
     double y_origin, dx;
@@ -7498,16 +7509,21 @@ inline_geometry_show_all_text(const ns_box *b, inline_geometry *g)
 static gboolean
 inline_geometry_open(const ns_box *b, gboolean element_box, inline_geometry *g)
 {
-    g->layout = element_box
-        ? paint_inline_make_layout(b, inherited_style(b), NULL)
-        : ns_paint_build_inline_layout(NULL, b);
+    g->layout = element_box ? measured_inline_layout(b)
+                            : ns_paint_build_inline_layout(NULL, b);
     if (!g->layout) return FALSE;
     g->y_origin = b->y + ns_paint_inline_y_offset_for_layout(b, g->layout);
     g->dx = 0;
     g->truncated =
         ns_pango_layout_get_ellipsize(g->layout) != NS_PANGO_ELLIPSIZE_NONE &&
         ns_pango_layout_is_ellipsized(g->layout);
-    if (g->truncated) inline_geometry_show_all_text(b, g);
+    if (g->truncated) {
+        if (element_box) {
+            g_object_unref(g->layout);
+            g->layout = paint_inline_make_layout(b, inherited_style(b), NULL);
+        }
+        inline_geometry_show_all_text(b, g);
+    }
     return TRUE;
 }
 

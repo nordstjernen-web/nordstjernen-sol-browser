@@ -9511,6 +9511,7 @@ inline_layout(ns_box *box, double content_width, const ns_style *parent_style)
         return;
     }
 
+    if (box->paint_layout) ns_paint_drop_box_cache(box);
     box->phantom_line = FALSE;
     box->content_width = content_width;
     NsPangoLayout *layout = make_pango_layout(parent_style);
