@@ -94,6 +94,7 @@
 #define ns_pango_font_description_set_weight              pango_font_description_set_weight
 #define ns_pango_font_description_to_string               pango_font_description_to_string
 #define ns_pango_font_family_get_name                     pango_font_family_get_name
+#define ns_pango_font_get_glyph_extents                   pango_font_get_glyph_extents
 #define ns_pango_font_map_create_context                  pango_font_map_create_context
 #define ns_pango_font_map_get_serial                      pango_font_map_get_serial
 #define ns_pango_font_map_list_families                   pango_font_map_list_families
@@ -170,6 +171,7 @@
 #define ns_pango_layout_set_wrap                          pango_layout_set_wrap
 #define ns_pango_layout_xy_to_index                       pango_layout_xy_to_index
 #define NS_PANGO_OVERLINE_SINGLE                          PANGO_OVERLINE_SINGLE
+#define NS_PANGO_PIXELS                                   PANGO_PIXELS
 #define NS_PANGO_SCALE                                    PANGO_SCALE
 #define NS_PANGO_STRETCH_CONDENSED                        PANGO_STRETCH_CONDENSED
 #define NS_PANGO_STRETCH_EXPANDED                         PANGO_STRETCH_EXPANDED
@@ -230,6 +232,7 @@
 #define NsPangoAttrString                                 PangoAttrString
 #define NsPangoContext                                    PangoContext
 #define NsPangoDirection                                  PangoDirection
+#define NsPangoFont                                       PangoFont
 #define NsPangoFontDescription                            PangoFontDescription
 #define NsPangoFontFamily                                 PangoFontFamily
 #define NsPangoFontMap                                    PangoFontMap

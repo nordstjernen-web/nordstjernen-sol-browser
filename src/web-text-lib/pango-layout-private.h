@@ -57,6 +57,8 @@ struct _PangoLayout
   int spacing;			/* spacing between lines */
   float line_spacing;           /* factor to apply to line height */
   int strut_line_height;
+  int emphasis_space_above;
+  int emphasis_space_below;
 
   guint justify : 1;
   guint justify_last_line : 1;

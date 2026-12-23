@@ -141,6 +141,7 @@ typedef enum
   NS_PANGO_ATTR_BREAK_SPACE_RIGHT,
   NS_PANGO_ATTR_LINE_BREAK,
   NS_PANGO_ATTR_HYPHEN_TEXT,
+  NS_PANGO_ATTR_EMPHASIS_ROOM,
 } NsPangoAttrType;
 
 /**
@@ -576,6 +577,8 @@ NsPangoAttribute *        ns_pango_attr_break_glue_new               (int       
 NS_PANGO_AVAILABLE_IN_ALL
 NsPangoAttribute *        ns_pango_attr_break_space_new              (gboolean                    left,
                                                                  int                         space);
+NS_PANGO_AVAILABLE_IN_ALL
+NsPangoAttribute *        ns_pango_attr_emphasis_room_new            (int                         room);
 NS_PANGO_AVAILABLE_IN_ALL
 NsPangoAttribute *        ns_pango_attr_shape_new                    (const NsPangoRectangle        *ink_rect,
                                                                  const NsPangoRectangle        *logical_rect);

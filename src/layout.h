@@ -446,6 +446,7 @@ guint ns_box_match_ordinal(const ns_box *root,
 char *ns_layout_grid_resolved_tracks(const ns_box *box, gboolean columns);
 char *ns_layout_pseudo_content_text(const ns_style *pseudo,
                                    const ns_node *host);
+gsize ns_text_cluster_end(const char *t, gsize len, gsize i);
 
 G_END_DECLS
 

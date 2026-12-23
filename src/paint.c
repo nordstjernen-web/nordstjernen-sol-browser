@@ -2440,7 +2440,7 @@ bg_layer_keyword(const ns_style *s, ns_css_prop prop, int li)
     return v && v->kind == NS_CSS_V_KEYWORD ? v->u.keyword : NULL;
 }
 
-static void paint_box_text_path(cairo_t *cr, const ns_box *b, int depth);
+static void paint_box_text_shape(cairo_t *cr, const ns_box *b, int depth);
 
 static gboolean
 style_background_clips_to_text(const ns_style *s)
@@ -2456,13 +2456,14 @@ static void
 paint_background_clipped_to_text(cairo_t *cr, const ns_box *b,
                                  cairo_pattern_t *background)
 {
+    cairo_push_group_with_content(cr, CAIRO_CONTENT_ALPHA);
+    paint_box_text_shape(cr, b, 0);
+    cairo_pattern_t *text = cairo_pop_group(cr);
     cairo_save(cr);
-    cairo_new_path(cr);
-    paint_box_text_path(cr, b, 0);
-    cairo_clip(cr);
     cairo_set_source(cr, background);
-    cairo_paint(cr);
+    cairo_mask(cr, text);
     cairo_restore(cr);
+    cairo_pattern_destroy(text);
     cairo_pattern_destroy(background);
 }
 
@@ -4075,6 +4076,9 @@ apply_hyphen_attrs(NsPangoAttrList *attrs, const ns_box *b, const ns_style *s)
     }
 }
 
+static void apply_emphasis_room(NsPangoLayout *layout, NsPangoAttrList *attrs,
+                                const ns_box *b, const ns_style *base);
+
 void
 ns_paint_apply_i18n(NsPangoLayout *layout, NsPangoAttrList *attrs,
                     const ns_box *b)
@@ -4088,6 +4092,7 @@ ns_paint_apply_i18n(NsPangoLayout *layout, NsPangoAttrList *attrs,
     }
     if (!dn && !st) return;
     if (attrs) apply_hyphen_attrs(attrs, b, st);
+    if (attrs && st) apply_emphasis_room(layout, attrs, b, st);
     const paint_i18n_attrs *memo = dn && g_i18n_memo
         ? paint_i18n_attrs_for(dn) : NULL;
     const char *lang = memo ? memo->lang
@@ -4118,6 +4123,144 @@ ns_paint_apply_i18n(NsPangoLayout *layout, NsPangoAttrList *attrs,
         ns_pango_layout_set_auto_dir(layout, FALSE);
         ns_pango_context_set_base_dir(ns_pango_layout_get_context(layout), bd);
     }
+}
+
+static gboolean
+style_has_emphasis(const ns_style *s)
+{
+    const char *mark = ns_style_keyword(s, NS_CSS_TEXT_EMPHASIS_STYLE);
+    return mark && strcmp(mark, "none") != 0;
+}
+
+static gboolean
+inline_attr_styles_text(const ns_inline_attr *r)
+{
+    return r->style && r->len > 0 &&
+           (r->kind == NS_INLINE_ELEMENT || r->kind == NS_INLINE_GENERATED);
+}
+
+static gboolean
+inline_text_has_emphasis(const ns_box *b, const ns_style *base)
+{
+    if (style_has_emphasis(base)) return TRUE;
+    for (guint i = 0; b->attrs && i < b->attrs->len; i++) {
+        const ns_inline_attr *r = &g_array_index(b->attrs, ns_inline_attr, i);
+        if (inline_attr_styles_text(r) && style_has_emphasis(r->style))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static gboolean
+emphasis_is_under(const ns_style *s, const ns_box *b)
+{
+    const char *position = ns_style_keyword(s, NS_CSS_TEXT_EMPHASIS_POSITION);
+    if (position && strcmp(position, "auto") == 0 && !ns_css_writing_mode(s)) {
+        while (b && !b->dom) b = b->parent;
+        const char *lang = b ? ns_css_node_language(b->dom) : NULL;
+        return lang && g_ascii_strncasecmp(lang, "zh", 2) == 0 &&
+               !g_ascii_isalpha(lang[2]);
+    }
+    return position &&
+           strstr(position, ns_css_writing_mode(s) ? "left" : "under") != NULL;
+}
+
+static double
+emphasis_mark_em(const ns_style *s)
+{
+    return length_or(s->values[NS_CSS_FONT_SIZE], 16) / 2.0;
+}
+
+#ifdef NS_USE_WEB_TEXT_LIB
+#define NS_EMPHASIS_SIBLING_SCAN_MAX 1024
+
+static double
+style_leading_below(const ns_style *s)
+{
+    double line = ns_paint_css_line_height_px(s);
+    ns_css_font_metrics m = { 0 };
+    if (line < 0 || !ns_paint_style_font_metrics(s, &m)) return 0;
+    double content = m.ascent_px + m.descent_px;
+    return MAX(line - content - floor((line - content) / 2.0), 0);
+}
+
+static const ns_box *
+box_previous_sibling(const ns_box *b)
+{
+    const ns_box *prev = b->parent ? b->parent->first_child : NULL;
+    int n = 0;
+    while (prev && prev->next_sibling != b &&
+           n++ < NS_EMPHASIS_SIBLING_SCAN_MAX)
+        prev = prev->next_sibling;
+    return prev && prev->next_sibling == b ? prev : NULL;
+}
+
+static double
+box_free_space_below(const ns_box *b)
+{
+    if (b->kind == NS_BOX_INLINE)
+        return style_leading_below(inherited_style(b));
+    if (b->kind != NS_BOX_BLOCK || b->padding.bottom > 0 || b->border.bottom > 0 ||
+        !b->last_child || b->last_child->kind != NS_BOX_INLINE)
+        return 0;
+    return style_leading_below(b->style);
+}
+
+static double
+emphasis_space_above(const ns_box *b)
+{
+    double margin = 0;
+    for (const ns_box *p = b; p->parent; p = p->parent) {
+        const ns_box *prev = box_previous_sibling(p);
+        if (prev)
+            return MAX(margin, MAX(prev->margin.bottom, 0)) +
+                   box_free_space_below(prev);
+        const ns_box *block = p->parent;
+        if (block->kind != NS_BOX_BLOCK || block->first_child != p) return margin;
+        if (block->padding.top > 0 || block->border.top > 0)
+            return p == b ? block->padding.top : margin;
+        if (ns_box_is_flex_or_grid_item(block)) return margin;
+        margin = MAX(margin, block->margin.top);
+    }
+    return margin;
+}
+
+static double
+emphasis_space_below(const ns_box *b)
+{
+    const ns_box *block = b->parent;
+    return block && block->kind == NS_BOX_BLOCK && block->last_child == b
+        ? block->padding.bottom : 0;
+}
+#endif
+
+static void
+apply_emphasis_room(NsPangoLayout *layout, NsPangoAttrList *attrs,
+                    const ns_box *b, const ns_style *base)
+{
+#ifdef NS_USE_WEB_TEXT_LIB
+    if (!inline_text_has_emphasis(b, base)) return;
+    if (layout)
+        ns_pango_layout_set_emphasis_space(layout,
+            ns_paint_int_saturate(emphasis_space_above(b) * NS_PANGO_SCALE),
+            ns_paint_int_saturate(emphasis_space_below(b) * NS_PANGO_SCALE));
+    guint n = b->attrs ? b->attrs->len : 0;
+    for (guint i = n + 1; i-- > 0;) {
+        const ns_inline_attr *r =
+            i < n ? &g_array_index(b->attrs, ns_inline_attr, i) : NULL;
+        const ns_style *s = r ? r->style : base;
+        if (r ? !inline_attr_styles_text(r) : !s) continue;
+        double room = !style_has_emphasis(s) ? 0
+            : emphasis_is_under(s, b) ? -emphasis_mark_em(s) : emphasis_mark_em(s);
+        NsPangoAttribute *a = ns_pango_attr_emphasis_room_new(
+            ns_paint_int_saturate(room * NS_PANGO_SCALE));
+        a->start_index = r ? (guint)r->start : 0;
+        a->end_index = r ? (guint)(r->start + r->len) : G_MAXUINT;
+        ns_pango_attr_list_insert(attrs, a);
+    }
+#else
+    (void)layout; (void)attrs; (void)b; (void)base;
+#endif
 }
 
 static void
@@ -6766,6 +6909,212 @@ paint_inline_text_strokes(cairo_t *cr, const ns_box *b,
     g_free(w.owner);
 }
 
+#define EMPHASIS_MARK_MAX 64
+
+static const char *
+emphasis_mark_text(const ns_style *s, char buf[EMPHASIS_MARK_MAX])
+{
+    static const struct { const char *shape, *filled, *open; } marks[] = {
+        { "double-circle", "\xe2\x97\x89", "\xe2\x97\x8e" },
+        { "circle",        "\xe2\x97\x8f", "\xe2\x97\x8b" },
+        { "dot",           "\xe2\x80\xa2", "\xe2\x97\xa6" },
+        { "triangle",      "\xe2\x96\xb2", "\xe2\x96\xb3" },
+        { "sesame",        "\xef\xb9\x85", "\xef\xb9\x86" },
+    };
+    const char *kw = ns_style_keyword(s, NS_CSS_TEXT_EMPHASIS_STYLE);
+    if (!kw || strcmp(kw, "none") == 0) return NULL;
+    if (*kw == '"' || *kw == '\'') {
+        char *mark = ns_css_string_text(kw);
+        gsize n = mark && *mark ? ns_text_cluster_end(mark, strlen(mark), 0) : 0;
+        if (n >= EMPHASIS_MARK_MAX) n = (gsize)(g_utf8_next_char(mark) - mark);
+        if (n) memcpy(buf, mark, n);
+        buf[n] = '\0';
+        g_free(mark);
+        return n ? buf : NULL;
+    }
+    gboolean open = strstr(kw, "open") != NULL;
+    for (gsize i = 0; i < G_N_ELEMENTS(marks); i++)
+        if (strstr(kw, marks[i].shape))
+            return open ? marks[i].open : marks[i].filled;
+    return open ? marks[1].open : marks[1].filled;
+}
+
+static gboolean
+char_takes_emphasis(gunichar c)
+{
+    switch (g_unichar_type(c)) {
+    case G_UNICODE_CONTROL:
+    case G_UNICODE_FORMAT:
+    case G_UNICODE_UNASSIGNED:
+    case G_UNICODE_SPACE_SEPARATOR:
+    case G_UNICODE_LINE_SEPARATOR:
+    case G_UNICODE_PARAGRAPH_SEPARATOR:
+        return FALSE;
+    case G_UNICODE_CONNECT_PUNCTUATION:
+    case G_UNICODE_DASH_PUNCTUATION:
+    case G_UNICODE_OPEN_PUNCTUATION:
+    case G_UNICODE_CLOSE_PUNCTUATION:
+    case G_UNICODE_INITIAL_PUNCTUATION:
+    case G_UNICODE_FINAL_PUNCTUATION:
+    case G_UNICODE_OTHER_PUNCTUATION:
+        switch (c) {
+        case '#': case '%': case '&': case '@': case 0x00A7: case 0x00B6:
+        case 0x0609: case 0x060A: case 0x066A: case 0x2030: case 0x2031:
+        case 0x204A: case 0x303D: case 0xFE5F: case 0xFE60: case 0xFE6A:
+        case 0xFE6B: case 0xFF03: case 0xFF05: case 0xFF06: case 0xFF20:
+            return TRUE;
+        default:
+            return FALSE;
+        }
+    default:
+        return c != 0xFFFC;
+    }
+}
+
+typedef struct emphasis_walk {
+    cairo_t *cr;
+    const ns_box *box;
+    const char *text;
+    const ns_style **owner;
+    gsize n;
+    const ns_style *style;
+    NsPangoLayout *mark;
+    double mark_width;
+    int mark_ascent, mark_descent;
+    gboolean opaque;
+} emphasis_walk;
+
+static void
+emphasis_walk_enter_style(emphasis_walk *w, const ns_style *s)
+{
+    w->style = s;
+    g_clear_object(&w->mark);
+    char buf[EMPHASIS_MARK_MAX];
+    const char *mark = s ? emphasis_mark_text(s, buf) : NULL;
+    if (!mark || inline_box_is_hidden(s)) return;
+    double em = emphasis_mark_em(s);
+    if (!(em > 0)) return;
+    w->mark = paint_create_layout();
+    ns_paint_apply_inline_font(w->mark, s);
+    NsPangoFontDescription *font = ns_pango_font_description_copy(
+        ns_pango_layout_get_font_description(w->mark));
+    ns_pango_font_description_set_absolute_size(font,
+                                                ns_paint_pango_font_size(em));
+    ns_pango_layout_set_font_description(w->mark, font);
+    ns_pango_layout_set_text(w->mark, mark, -1);
+    int width = 0;
+    ns_pango_layout_get_size(w->mark, &width, NULL);
+    w->mark_width = (double)width / NS_PANGO_SCALE;
+    w->mark_ascent = (int)ceil(em * 0.88);
+    w->mark_descent = (int)ceil(em * 0.12);
+#ifdef NS_USE_WEB_TEXT_LIB
+    NsPangoFont *loaded = ns_pango_context_load_font(
+        ns_pango_layout_get_context(w->mark), font);
+    ns_pango_font_get_em_box(loaded, ns_paint_pango_font_size(em),
+                             &w->mark_ascent, &w->mark_descent);
+    w->mark_ascent = NS_PANGO_PIXELS(w->mark_ascent);
+    w->mark_descent = NS_PANGO_PIXELS(w->mark_descent);
+    g_clear_object(&loaded);
+#endif
+    ns_pango_font_description_free(font);
+}
+
+static double
+emphasis_mark_baseline(const emphasis_walk *w, NsPangoFont *font)
+{
+    if (emphasis_is_under(w->style, w->box)) {
+        NsPangoRectangle extents = { 0 };
+        ns_pango_font_get_glyph_extents(font, NS_PANGO_GLYPH_EMPTY, NULL,
+                                        &extents);
+        return NS_PANGO_PIXELS(extents.y + extents.height) + w->mark_ascent;
+    }
+    double em = 2.0 * emphasis_mark_em(w->style);
+    int ascent = (int)ceil(em * 0.88);
+#ifdef NS_USE_WEB_TEXT_LIB
+    int descent = 0;
+    ns_pango_font_get_em_box(font, ns_paint_pango_font_size(em), &ascent,
+                             &descent);
+    ascent = NS_PANGO_PIXELS(ascent);
+#endif
+    return -(ascent + w->mark_descent);
+}
+
+static void
+emphasis_draw_mark(const emphasis_walk *w, double center, double y)
+{
+    const ns_css_value *c = w->style->values[NS_CSS_TEXT_EMPHASIS_COLOR];
+    if (!c || c->kind != NS_CSS_V_COLOR) c = w->style->values[NS_CSS_COLOR];
+    set_source_rgba(w->cr, w->opaque ? (rgba){ 0, 0, 0, 1 }
+                                     : rgba_of(c, 0, 0, 0, 1));
+    cairo_move_to(w->cr, center - w->mark_width / 2.0, y);
+    ns_pango_cairo_show_layout_line(
+        w->cr, ns_pango_layout_get_line_readonly(w->mark, 0));
+}
+
+static void
+emphasis_run(const NsPangoLayoutRun *run, double x, double y, gpointer data)
+{
+    emphasis_walk *w = data;
+    const NsPangoGlyphString *gs = run->glyphs;
+    for (int g = 0; g < gs->num_glyphs;) {
+        int next = g + 1;
+        double width = (double)gs->glyphs[g].geometry.width / NS_PANGO_SCALE;
+        for (; next < gs->num_glyphs &&
+               gs->log_clusters[next] == gs->log_clusters[g]; next++)
+            width += (double)gs->glyphs[next].geometry.width / NS_PANGO_SCALE;
+        gsize byte = (gsize)(run->item->offset + gs->log_clusters[g]);
+        const ns_style *s = w->owner[MIN(byte, w->n)];
+        if (s != w->style) emphasis_walk_enter_style(w, s);
+        if (w->mark && byte < w->n &&
+            char_takes_emphasis(g_utf8_get_char(w->text + byte))) {
+            double spacing = length_or(s->values[NS_CSS_LETTER_SPACING], 0);
+            emphasis_draw_mark(w, x + (width - spacing) / 2.0,
+                y + emphasis_mark_baseline(w, run->item->analysis.font));
+        }
+        x += width;
+        g = next;
+    }
+}
+
+static gboolean
+emphasis_walk_begin(emphasis_walk *w, cairo_t *cr, const ns_box *b,
+                    NsPangoLayout *layout)
+{
+    const ns_style *base = inherited_style(b);
+    if (!inline_text_has_emphasis(b, base)) return FALSE;
+    memset(w, 0, sizeof *w);
+    w->cr = cr;
+    w->box = b;
+    w->text = ns_pango_layout_get_text(layout);
+    w->n = strlen(w->text);
+    w->owner = inline_byte_styles(b, base, w->n);
+    return TRUE;
+}
+
+static void
+emphasis_walk_end(emphasis_walk *w)
+{
+    g_clear_object(&w->mark);
+    g_free(w->owner);
+}
+
+static void
+paint_inline_emphasis(cairo_t *cr, const ns_box *b, const inline_text_src *src,
+                      double text_x, double y_origin, gboolean opaque)
+{
+    emphasis_walk w;
+    if (!emphasis_walk_begin(&w, cr, b, src->layout)) return;
+    w.opaque = opaque;
+    cairo_save(cr);
+    if (src->layers)
+        inline_layer_runs_visit(b, src, text_x, y_origin, emphasis_run, &w);
+    else
+        inline_lines_runs_visit(b, src->layout, text_x, y_origin, emphasis_run,
+                                &w);
+    cairo_restore(cr);
+    emphasis_walk_end(&w);
+}
+
 static void
 paint_inline_text(cairo_t *cr, const ns_box *b, const inline_text_src *src,
                   double text_x, double y_origin, rgba color)
@@ -6787,6 +7136,7 @@ paint_inline_text(cairo_t *cr, const ns_box *b, const inline_text_src *src,
     }
     cairo_restore(cr);
     if (stroked) paint_inline_text_strokes(cr, b, src, text_x, y_origin, FALSE);
+    paint_inline_emphasis(cr, b, src, text_x, y_origin, FALSE);
 }
 
 static const ns_css_shadow_list *
@@ -7037,19 +7387,26 @@ paint_inline_layout(const ns_box *b, const ns_style *s, const char *highlight)
 }
 
 static void
-paint_box_text_path(cairo_t *cr, const ns_box *b, int depth)
+paint_box_text_shape(cairo_t *cr, const ns_box *b, int depth)
 {
     if (!b || depth > NS_DOM_MAX_DEPTH) return;
     if (b->kind == NS_BOX_INLINE && b->text && *b->text && !b->vertical_wm) {
         const ns_style *s = inherited_style(b);
         NsPangoLayout *layout = paint_inline_layout(b, s, NULL);
-        cairo_move_to(cr, paint_inline_text_x(b, s),
-                      b->y + ns_paint_inline_y_offset_for_layout(b, layout));
+        double x = paint_inline_text_x(b, s);
+        double y = b->y + ns_paint_inline_y_offset_for_layout(b, layout);
+        const rgba opaque = { 0, 0, 0, 1 };
+        set_source_rgba(cr, opaque);
+        cairo_new_path(cr);
+        cairo_move_to(cr, x, y);
         ns_pango_cairo_layout_path(cr, layout);
+        cairo_fill(cr);
+        inline_text_src src = inline_text_src_of(b, layout, k_inline_all_layers);
+        paint_inline_emphasis(cr, b, &src, x, y, TRUE);
         g_object_unref(layout);
     }
     for (const ns_box *c = b->first_child; c; c = c->next_sibling)
-        paint_box_text_path(cr, c, depth + 1);
+        paint_box_text_shape(cr, c, depth + 1);
 }
 
 typedef struct inline_layer_place {
@@ -7177,6 +7534,8 @@ paint_inline(cairo_t *cr, const ns_box *b, const char *highlight)
         }
         NsPangoLayout *layout = paint_inline_make_layout(b, s, highlight);
         ns_pango_layout_set_width(layout, -1);
+        emphasis_walk emphasis;
+        gboolean emphasized = emphasis_walk_begin(&emphasis, cr, b, layout);
         gboolean decorated = inline_has_decorations(b, DECORATIONS_SHADOW);
         NsPangoLayoutIter *it = ns_pango_layout_get_iter(layout);
         double acc = 0;
@@ -7199,7 +7558,11 @@ paint_inline(cairo_t *cr, const ns_box *b, const char *highlight)
                                        DECORATIONS_UNDER_TEXT);
             set_source_rgba(cr, color);
             cairo_move_to(cr, 0, ascent);
+            set_source_rgba(cr, color);
             ns_pango_cairo_show_layout_line(cr, line);
+            if (emphasized)
+                inline_runs_visit(line->runs, NULL, 0, ascent, emphasis_run,
+                                  &emphasis);
             if (decorated)
                 paint_line_decorations(cr, NULL, line, 0, &at, s,
                                        DECORATIONS_OVER_TEXT);
@@ -7207,6 +7570,7 @@ paint_inline(cairo_t *cr, const ns_box *b, const char *highlight)
             acc += line_h;
         } while (ns_pango_layout_iter_next_line(it));
         ns_pango_layout_iter_free(it);
+        if (emphasized) emphasis_walk_end(&emphasis);
         g_object_unref(layout);
         return;
     }

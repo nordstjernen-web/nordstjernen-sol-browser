@@ -119,6 +119,7 @@ struct _ItemProperties
   NsPangoRectangle *shape_logical_rect;
   double line_height;
   int    absolute_line_height;
+  int    emphasis_room;
 };
 
 typedef struct _PangoLayoutLinePrivate NsPangoLayoutLinePrivate;
@@ -142,6 +143,8 @@ struct _PangoLayoutLinePrivate
   NsPangoRectangle ink_rect;
   NsPangoRectangle logical_rect;
   int height;
+  int emphasis_above;
+  int emphasis_below;
 };
 
 struct _PangoLayoutClass
@@ -204,6 +207,8 @@ static void ns_pango_layout_get_empty_extents_and_height_at_index (NsPangoLayout
                                                                 NsPangoRectangle *logical_rect,
                                                                 gboolean        apply_line_height,
                                                                 int            *height);
+
+static void ns_pango_layout_add_emphasis_room (NsPangoLayout *layout);
 
 static int ns_pango_layout_line_get_width (NsPangoLayoutLine *line);
 
@@ -550,6 +555,32 @@ ns_pango_layout_get_strut_line_height (NsPangoLayout *layout)
 {
   g_return_val_if_fail (layout != NULL, 0);
   return layout->strut_line_height;
+}
+
+void
+ns_pango_layout_set_emphasis_space (NsPangoLayout *layout,
+                                    int            above,
+                                    int            below)
+{
+  g_return_if_fail (layout != NULL);
+
+  above = MAX (above, 0);
+  below = MAX (below, 0);
+  if (above != layout->emphasis_space_above || below != layout->emphasis_space_below)
+    {
+      layout->emphasis_space_above = above;
+      layout->emphasis_space_below = below;
+      layout_changed (layout);
+    }
+}
+
+void
+ns_pango_layout_get_emphasis_space (NsPangoLayout *layout,
+                                    int           *above,
+                                    int           *below)
+{
+  *above = layout->emphasis_space_above;
+  *below = layout->emphasis_space_below;
 }
 
 /**
@@ -2550,6 +2581,7 @@ struct _ParaBreakState
   int glyph_num_chars;
   gboolean can_reuse;
   gboolean disable_reuse;
+  gboolean has_emphasis;
   int start_offset;             /* Character offset of first item in state->items in layout->text */
   ItemProperties properties;    /* Properties for the first item in state->items */
   int *log_widths;              /* Logical widths for first item in state->items.. */
@@ -3454,6 +3486,7 @@ process_item (NsPangoLayout     *layout,
   if (!state->glyphs)
     {
       ns_pango_layout_get_item_properties (item, &state->properties);
+      state->has_emphasis |= state->properties.emphasis_room != 0;
       state->glyph_offset = item->offset;
       state->glyph_start_offset = state->start_offset;
       state->glyph_length = item->length;
@@ -4248,6 +4281,7 @@ affects_itemization (NsPangoAttribute *attr,
     case NS_PANGO_ATTR_LETTER_SPACING:
     case NS_PANGO_ATTR_WORD_SPACING:
     case NS_PANGO_ATTR_HYPHEN_TEXT:
+    case NS_PANGO_ATTR_EMPHASIS_ROOM:
     case NS_PANGO_ATTR_SHAPE:
     case NS_PANGO_ATTR_RISE:
     case NS_PANGO_ATTR_BASELINE_SHIFT:
@@ -4518,6 +4552,7 @@ ns_pango_layout_check_lines (NsPangoLayout *layout)
    * included, so that the output can be compared against shaping everything.
    */
   state.disable_reuse = !ns_pango_caches_enabled ();
+  state.has_emphasis = FALSE;
   state.log_widths = NULL;
   state.num_log_widths = 0;
   state.baseline_shifts = NULL;
@@ -4649,6 +4684,8 @@ ns_pango_layout_check_lines (NsPangoLayout *layout)
       ns_pango_attr_list_unref (state.break_spaces);
     }
   layout->lines = g_slist_reverse (layout->lines);
+  if (state.has_emphasis)
+    ns_pango_layout_add_emphasis_room (layout);
 
   if (itemize_attrs)
     {
@@ -5139,6 +5176,139 @@ ns_pango_font_get_legacy_ascent (NsPangoFont *font,
   (void) content_height;
   return 0;
 #endif
+}
+
+void
+ns_pango_font_get_em_box (NsPangoFont *font,
+                          int          em_size,
+                          int         *ascent,
+                          int         *descent)
+{
+  hb_font_t *hb_font = font ? ns_pango_font_get_hb_font (font) : NULL;
+  double above = 0.88;
+  double below = 0.12;
+
+  if (hb_font)
+    {
+      hb_blob_t *blob = hb_face_reference_table (hb_font_get_face (hb_font), HB_TAG ('O','S','/','2'));
+      unsigned int length;
+      const guint8 *data = (const guint8 *) hb_blob_get_data (blob, &length);
+
+      if (data && length >= 72)
+        {
+          int typo_ascent = (gint16) (data[68] << 8 | data[69]);
+          int typo_descent = -(gint16) (data[70] << 8 | data[71]);
+
+          if (typo_ascent > 0 && typo_ascent + typo_descent > 0)
+            {
+              above = (double) typo_ascent / (typo_ascent + typo_descent);
+              below = 1.0 - above;
+            }
+        }
+      hb_blob_destroy (blob);
+    }
+
+  *ascent = NS_PANGO_UNITS_CEIL ((int) (above * em_size));
+  *descent = NS_PANGO_UNITS_CEIL ((int) (below * em_size));
+}
+
+void
+ns_pango_layout_line_get_emphasis (NsPangoLayoutLine *line,
+                                   int               *above,
+                                   int               *below)
+{
+  *above = 0;
+  *below = 0;
+
+  for (GSList *l = line->runs; l; l = l->next)
+    {
+      NsPangoLayoutRun *run = l->data;
+      ItemProperties properties;
+
+      ns_pango_layout_get_item_properties (run->item, &properties);
+      if (properties.shape_set)
+        continue;
+      if (properties.emphasis_room > 0)
+        {
+          int ascent, descent;
+
+          ns_pango_font_get_em_box (run->item->analysis.font, 2 * properties.emphasis_room, &ascent, &descent);
+          *above = MAX (*above, ascent + properties.emphasis_room + run->y_offset);
+        }
+      else if (properties.emphasis_room < 0)
+        {
+          NsPangoRectangle extents;
+
+          ns_pango_font_get_glyph_extents (run->item->analysis.font, NS_PANGO_GLYPH_EMPTY, NULL, &extents);
+          *below = MAX (*below, NS_PANGO_UNITS_ROUND (extents.y + extents.height) -
+                                properties.emphasis_room - run->y_offset);
+        }
+    }
+}
+
+static void
+ns_pango_line_get_text_em_box (NsPangoLayoutLine *line,
+                               int               *above,
+                               int               *below)
+{
+  *above = 0;
+  *below = 0;
+
+  for (GSList *l = line->runs; l; l = l->next)
+    {
+      NsPangoLayoutRun *run = l->data;
+      hb_font_t *hb_font;
+      ItemProperties properties;
+      int x_scale = 0, y_scale = 0;
+      int ascent, descent;
+
+      ns_pango_layout_get_item_properties (run->item, &properties);
+      hb_font = run->item->analysis.font ? ns_pango_font_get_hb_font (run->item->analysis.font) : NULL;
+      if (properties.shape_set || !hb_font)
+        continue;
+      hb_font_get_scale (hb_font, &x_scale, &y_scale);
+      y_scale = ABS (y_scale);
+      ns_pango_font_get_em_box (run->item->analysis.font, y_scale, &ascent, &descent);
+      *above = MAX (*above, ascent + run->y_offset);
+      *below = MAX (*below, y_scale - ascent - run->y_offset);
+    }
+}
+
+static void
+ns_pango_layout_add_emphasis_room (NsPangoLayout *layout)
+{
+  int space = layout->emphasis_space_above;
+  NsPangoLayoutLinePrivate *prev = NULL;
+  int prev_under = 0;
+
+  for (GSList *l = layout->lines; l; l = l->next)
+    {
+      NsPangoLayoutLine *line = l->data;
+      NsPangoLayoutLinePrivate *private = (NsPangoLayoutLinePrivate *) line;
+      NsPangoRectangle logical;
+      int mark_above, mark_below, text_above, text_below, over, under;
+
+      ns_pango_layout_line_get_extents (line, NULL, &logical);
+      ns_pango_layout_line_get_emphasis (line, &mark_above, &mark_below);
+      ns_pango_line_get_text_em_box (line, &text_above, &text_below);
+      over = MAX (mark_above + logical.y, 0);
+      under = MAX (mark_below - (logical.y + logical.height), 0);
+
+      private->emphasis_above = MAX (over - space, 0);
+      if (prev && prev_under > 0)
+        {
+          prev->emphasis_below = MAX (prev_under - MAX (- logical.y - MAX (text_above, mark_above), 0), 0);
+          prev->cache_status = NOT_CACHED;
+        }
+
+      space = MAX (logical.y + logical.height - MAX (text_below, mark_below), 0);
+      prev = private;
+      prev_under = under;
+      private->cache_status = NOT_CACHED;
+    }
+
+  if (prev)
+    prev->emphasis_below = MAX (prev_under - layout->emphasis_space_below, 0);
 }
 
 static void
@@ -5753,7 +5923,11 @@ ns_pango_layout_line_get_extents_and_height (NsPangoLayoutLine *line,
     }
 
   if (logical_rect)
-    ns_pango_layout_unite_strut (line->layout, logical_rect);
+    {
+      ns_pango_layout_unite_strut (line->layout, logical_rect);
+      logical_rect->y -= private->emphasis_above;
+      logical_rect->height += private->emphasis_above + private->emphasis_below;
+    }
 
   if (caching)
     {
@@ -5798,6 +5972,8 @@ ns_pango_layout_line_new (NsPangoLayout *layout)
   private->line.runs = NULL;
   private->line.length = 0;
   private->cache_status = NOT_CACHED;
+  private->emphasis_above = 0;
+  private->emphasis_below = 0;
 
   /* Note that we leave start_index, resolved_dir, and is_paragraph_start
    *  uninitialized */
@@ -6569,6 +6745,7 @@ ns_pango_layout_get_item_properties (NsPangoItem      *item,
   properties->shape_logical_rect = NULL;
   properties->line_height = 0.0;
   properties->absolute_line_height = 0;
+  properties->emphasis_room = 0;
 
   while (tmp_list)
     {
@@ -6640,6 +6817,10 @@ ns_pango_layout_get_item_properties (NsPangoItem      *item,
 
         case NS_PANGO_ATTR_ABSOLUTE_LINE_HEIGHT:
           properties->absolute_line_height = ((NsPangoAttrInt *)attr)->value;
+          break;
+
+        case NS_PANGO_ATTR_EMPHASIS_ROOM:
+          properties->emphasis_room = CLAMP (((NsPangoAttrInt *)attr)->value, -(1 << 28), 1 << 28);
           break;
 
         case NS_PANGO_ATTR_SHOW:
