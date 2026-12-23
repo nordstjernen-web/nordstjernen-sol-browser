@@ -43,6 +43,8 @@ typedef struct ns_anim_chan {
 typedef struct ns_anim_kf_stop {
     double  pct;
     GArray *decls;
+    ns_css_range_name range;
+    double  range_pct;
 } ns_anim_kf_stop;
 
 #define NS_ANIM_SCRIPT_BASE 1000
@@ -82,6 +84,12 @@ typedef struct ns_anim_run {
     const ns_node *tl_source;
     int            tl_axis;
     double         tl_progress;
+    int            tl_phase;
+    gboolean       tl_view;
+    gboolean       tl_ranged_stops;
+    const ns_node *tl_subject;
+    ns_css_timeline_offset tl_inset[2];
+    ns_css_anim_range      tl_range[2];
 } ns_anim_run;
 
 enum { NS_ANIM_COMPOSITE_REPLACE, NS_ANIM_COMPOSITE_ADD,
@@ -129,6 +137,13 @@ typedef struct {
     double max[2];
 } ns_anim_scroll_pos;
 
+typedef struct {
+    const ns_node *node;
+    char          *name;
+    gboolean       view;
+    int            index;
+} ns_anim_named_timeline;
+
 struct ns_anim {
     GHashTable *states;
     GHashTable *active;
@@ -147,6 +162,11 @@ struct ns_anim {
     int         scroll_root_runs;
     guint       scroll_epoch;
     gboolean    scroll_fresh;
+    GHashTable *view_nodes;
+    GHashTable *view_boxes;
+    gboolean    views_stale;
+    double      viewport_size[2];
+    GArray     *named_timelines;
     ns_anim_scroll_lookup_cb scroll_lookup;
     gpointer    scroll_lookup_user;
     ns_anim_size_visit_cb size_visit;
@@ -191,6 +211,15 @@ style_part(const ns_style *s, ns_anim_part part)
 {
     if (!s || part == NS_ANIM_ELEMENT) return s;
     return *style_part_slot((ns_style *)s, part);
+}
+
+static void
+anim_forget_named_timelines(ns_anim *a)
+{
+    if (!a->named_timelines) return;
+    for (guint i = 0; i < a->named_timelines->len; i++)
+        g_free(g_array_index(a->named_timelines, ns_anim_named_timeline, i).name);
+    g_clear_pointer(&a->named_timelines, g_array_unref);
 }
 
 static gint64
@@ -353,6 +382,9 @@ ns_anim_new(void)
     a->keyframes = g_hash_table_new_full(g_str_hash, g_str_equal,
                                          g_free, ns_anim_keyframes_free);
     a->scroll_sources = g_hash_table_new(g_direct_hash, g_direct_equal);
+    a->view_nodes = g_hash_table_new(g_direct_hash, g_direct_equal);
+    a->view_boxes = g_hash_table_new_full(g_direct_hash, g_direct_equal,
+                                          NULL, g_free);
     a->scroll_known = g_hash_table_new_full(g_direct_hash, g_direct_equal,
                                             NULL, g_free);
     ns_anim_load_from_stylesheet(a, ns_css_ua_stylesheet());
@@ -372,6 +404,9 @@ ns_anim_free(ns_anim *a)
     g_hash_table_destroy(a->states);
     g_hash_table_destroy(a->keyframes);
     g_hash_table_destroy(a->scroll_sources);
+    g_hash_table_destroy(a->view_nodes);
+    g_hash_table_destroy(a->view_boxes);
+    anim_forget_named_timelines(a);
     g_hash_table_destroy(a->scroll_known);
     if (a->events) {
         for (guint i = 0; i < a->events->len; i++)
@@ -1097,8 +1132,13 @@ anim_stops_build(const ns_css_keyframes *kf)
     GArray *stops = g_array_new(FALSE, TRUE, sizeof(ns_anim_kf_stop));
     if (!kf) return stops;
     for (int i = 0; i < kf->n_stops; i++) {
-        ns_anim_kf_stop st = { kf->stops[i].pct,
-                               ns_css_parse_declarations(kf->stops[i].raw_props) };
+        ns_css_range_name range = kf->stops[i].range;
+        ns_anim_kf_stop st = {
+            .pct = range ? NAN : kf->stops[i].pct,
+            .decls = ns_css_parse_declarations(kf->stops[i].raw_props),
+            .range = range,
+            .range_pct = kf->stops[i].pct,
+        };
         if (st.decls)
             for (guint d = st.decls->len; d > 0; d--) {
                 ns_css_decl *decl = &g_array_index(st.decls, ns_css_decl, d - 1);
@@ -1186,6 +1226,10 @@ run_load_keyframes(ns_anim *a, ns_anim_run *r, const ns_css_anim_entry *e,
     const ns_css_keyframes *gkf = g_hash_table_lookup(a->keyframes, e->name);
     r->kf = gkf ? ns_css_keyframes_resolve(gkf, style) : NULL;
     r->stops = anim_stops_build(r->kf ? r->kf : gkf);
+    r->tl_ranged_stops = FALSE;
+    for (guint i = 0; i < r->stops->len && !r->tl_ranged_stops; i++)
+        r->tl_ranged_stops =
+            g_array_index(r->stops, ns_anim_kf_stop, i).range != NS_CSS_RANGE_NONE;
     if (r->values) g_hash_table_remove_all(r->values);
     if (r->partials) g_hash_table_remove_all(r->partials);
 }
@@ -1204,7 +1248,8 @@ static gboolean
 entry_progress_based(const ns_css_anim_entry *e)
 {
     return e->timeline.kind == NS_CSS_TIMELINE_SCROLL ||
-           e->timeline.kind == NS_CSS_TIMELINE_NAMED;
+           e->timeline.kind == NS_CSS_TIMELINE_NAMED ||
+           e->timeline.kind == NS_CSS_TIMELINE_VIEW;
 }
 
 static gboolean
@@ -1339,9 +1384,6 @@ flat_ancestor_hidden(ns_anim *a, GHashTable *styles, const ns_node *dom, int dep
     return hidden;
 }
 
-static void anim_resolve_timelines(ns_css_anim_list *av, GHashTable *styles,
-                                   const ns_node *dom, const ns_style *style);
-
 static gboolean
 part_is_rendered(const ns_node *dom, ns_anim_part part, const ns_style *style,
                  GHashTable *styles)
@@ -1372,7 +1414,8 @@ anim_observe_one(ns_anim *a, const ns_node *dom, ns_anim_part part,
     ns_css_anim_list tv, av;
     ns_css_anim_effective(style, FALSE, &tv);
     ns_css_anim_effective(style, TRUE, &av);
-    anim_resolve_timelines(&av, styles, dom, style);
+    for (int i = 0; i < av.n; i++)
+        av.entries[i].paused |= av.entries[i].timeline.kind == NS_CSS_TIMELINE_NONE;
     if (!s) {
         if (tv.n == 0 && av.n == 0) {
             ns_css_anim_list_clear(&tv);
@@ -1468,6 +1511,7 @@ ns_anim_observe_all(ns_anim *a, GHashTable *styles, gint64 now_us)
     }
     g_array_sort(items, observe_item_cmp);
     a->parent_hidden = g_hash_table_new(g_direct_hash, g_direct_equal);
+    anim_forget_named_timelines(a);
     for (guint i = 0; i < items->len; i++) {
         const ns_anim_observe_item *item = &g_array_index(items, ns_anim_observe_item, i);
         const ns_style *style = g_hash_table_lookup(styles, item->node);
@@ -1478,6 +1522,7 @@ ns_anim_observe_all(ns_anim *a, GHashTable *styles, gint64 now_us)
     g_clear_pointer(&a->parent_hidden, g_hash_table_destroy);
     ns_anim_prune(a, styles);
     anim_scroll_bind(a, styles);
+    anim_forget_named_timelines(a);
     ns_anim_apply(a, styles);
 }
 
@@ -1811,7 +1856,7 @@ advance_chan(ns_anim *a, ns_anim_state *s, ns_anim_chan *ch, gint64 now_us)
 static const ns_css_value *
 stop_value(const ns_anim_kf_stop *st, int prop)
 {
-    if (!st->decls) return NULL;
+    if (!st->decls || isnan(st->pct)) return NULL;
     const ns_css_value *found = NULL;
     for (guint i = 0; i < st->decls->len; i++) {
         const ns_css_decl *d = &g_array_index(st->decls, ns_css_decl, i);
@@ -2468,18 +2513,87 @@ node_root_element(const ns_node *n)
     return n;
 }
 
-static const ns_node *
-timeline_named_source(GHashTable *styles, const ns_node *n, const char *name,
-                      int *index)
+static void
+anim_index_timelines_of(GArray *out, const ns_node *n, const ns_style *st,
+                        ns_css_prop prop, gboolean view)
 {
-    for (const ns_node *p = n; p; p = p->parent) {
-        int i = ns_css_timeline_name_index(g_hash_table_lookup(styles, p),
-                                           NS_CSS_SCROLL_TIMELINE_NAME, name);
-        if (i < 0) continue;
-        *index = i;
-        return p;
+    char *name;
+    for (int i = 0; (name = ns_css_timeline_declared_name_at(st, prop, i)); i++) {
+        ns_anim_named_timeline t = { n, name, view, i };
+        g_array_append_val(out, t);
     }
-    return NULL;
+}
+
+static const GArray *
+anim_named_timelines(ns_anim *a, GHashTable *styles, const ns_node *from)
+{
+    if (a->named_timelines) return a->named_timelines;
+    a->named_timelines = g_array_new(FALSE, FALSE,
+                                     sizeof(ns_anim_named_timeline));
+    const ns_node *root = from;
+    while (root->parent) root = root->parent;
+    for (const ns_node *n = root; n; n = ns_node_next_in_subtree(n, root, TRUE)) {
+        const ns_style *st = g_hash_table_lookup(styles, n);
+        if (!st) continue;
+        anim_index_timelines_of(a->named_timelines, n, st,
+                                NS_CSS_VIEW_TIMELINE_NAME, TRUE);
+        anim_index_timelines_of(a->named_timelines, n, st,
+                                NS_CSS_SCROLL_TIMELINE_NAME, FALSE);
+    }
+    return a->named_timelines;
+}
+
+static gboolean
+style_scopes_timeline(const ns_style *st, const char *name)
+{
+    return ns_css_timeline_name_index(st, NS_CSS_TIMELINE_SCOPE, name) >= 0 ||
+           ns_css_timeline_name_index(st, NS_CSS_TIMELINE_SCOPE, "all") >= 0;
+}
+
+static const ns_node *
+timeline_scope_of(GHashTable *styles, const ns_node *n, const char *name)
+{
+    while (n && !style_scopes_timeline(g_hash_table_lookup(styles, n), name))
+        n = n->parent;
+    return n;
+}
+
+static gboolean
+node_declares_timeline(GHashTable *styles, const ns_node *n, const char *name,
+                       ns_anim_named_timeline *out)
+{
+    const ns_style *st = g_hash_table_lookup(styles, n);
+    int scroll = ns_css_timeline_name_index(st, NS_CSS_SCROLL_TIMELINE_NAME, name);
+    int view = scroll >= 0 ? -1
+        : ns_css_timeline_name_index(st, NS_CSS_VIEW_TIMELINE_NAME, name);
+    if (scroll < 0 && view < 0) return FALSE;
+    out->node = n;
+    out->view = view >= 0;
+    out->index = MAX(scroll, view);
+    return TRUE;
+}
+
+static gboolean
+timeline_lookup(ns_anim *a, GHashTable *styles, const ns_node *target,
+                const char *name, ns_anim_named_timeline *out)
+{
+    if (!styles || !name) return FALSE;
+    const ns_node *scope = target;
+    for (; scope; scope = scope->parent) {
+        if (node_declares_timeline(styles, scope, name, out)) return TRUE;
+        if (style_scopes_timeline(g_hash_table_lookup(styles, scope), name)) break;
+    }
+    const GArray *all = anim_named_timelines(a, styles, target);
+    for (guint i = all->len; i > 0; i--) {
+        const ns_anim_named_timeline *t =
+            &g_array_index(all, ns_anim_named_timeline, i - 1);
+        if (strcmp(t->name, name) != 0 ||
+            timeline_scope_of(styles, t->node, name) != scope)
+            continue;
+        *out = *t;
+        return TRUE;
+    }
+    return FALSE;
 }
 
 static const ns_node *
@@ -2498,72 +2612,6 @@ timeline_nearest_source(GHashTable *styles, const ns_node *n)
     return p;
 }
 
-static gboolean
-style_declares_view_name(const ns_style *st, const char *name)
-{
-    return ns_css_timeline_name_index(st, NS_CSS_VIEW_TIMELINE_NAME, name) >= 0 ||
-           ns_css_timeline_name_index(st, NS_CSS_TIMELINE_SCOPE, name) >= 0 ||
-           ns_css_timeline_name_index(st, NS_CSS_TIMELINE_SCOPE, "all") >= 0;
-}
-
-static gboolean
-timeline_view_declared(GHashTable *styles, const ns_node *n, const char *name)
-{
-    for (const ns_node *p = n; p; p = p->parent)
-        if (style_declares_view_name(g_hash_table_lookup(styles, p), name))
-            return TRUE;
-    return FALSE;
-}
-
-static ns_css_timeline_kind
-timeline_name_kind(GHashTable *styles, const ns_node *dom, const char *name)
-{
-    int index = 0;
-    if (!styles || !name) return NS_CSS_TIMELINE_NONE;
-    if (timeline_named_source(styles, dom, name, &index))
-        return NS_CSS_TIMELINE_NAMED;
-    return timeline_view_declared(styles, dom, name) ? NS_CSS_TIMELINE_VIEW
-                                                     : NS_CSS_TIMELINE_NONE;
-}
-
-static void
-entry_resolve_timeline(ns_css_anim_entry *e, GHashTable *styles,
-                       const ns_node *dom, const ns_style *style, int index)
-{
-    if (e->timeline.kind == NS_CSS_TIMELINE_NAMED) {
-        char *name = ns_css_timeline_name_at(style, index);
-        e->timeline.kind = timeline_name_kind(styles, dom, name);
-        g_free(name);
-    }
-    e->paused |= e->timeline.kind == NS_CSS_TIMELINE_NONE;
-}
-
-static void
-anim_resolve_timelines(ns_css_anim_list *av, GHashTable *styles,
-                       const ns_node *dom, const ns_style *style)
-{
-    for (int i = 0; i < av->n; i++)
-        entry_resolve_timeline(&av->entries[i], styles, dom, style, i);
-}
-
-static const ns_node *
-timeline_source_node(GHashTable *styles, const ns_node *n, const char *name,
-                     const ns_css_timeline *t, ns_css_scroll_axis *axis)
-{
-    int index = 0;
-    *axis = t->axis;
-    if (t->kind == NS_CSS_TIMELINE_NAMED) {
-        const ns_node *src = name ? timeline_named_source(styles, n, name, &index)
-                                  : NULL;
-        if (src) *axis = ns_css_timeline_axis_at(g_hash_table_lookup(styles, src), index);
-        return src;
-    }
-    if (t->kind != NS_CSS_TIMELINE_SCROLL) return NULL;
-    if (t->scroller == NS_CSS_SCROLLER_SELF) return n;
-    if (t->scroller == NS_CSS_SCROLLER_ROOT) return node_root_element(n);
-    return timeline_nearest_source(styles, n);
-}
-
 static int
 timeline_physical_axis(const ns_style *st, ns_css_scroll_axis axis)
 {
@@ -2573,18 +2621,153 @@ timeline_physical_axis(const ns_style *st, ns_css_scroll_axis axis)
     return (axis == NS_CSS_SCROLL_AXIS_BLOCK) != vertical ? 1 : 0;
 }
 
+typedef struct {
+    double start;
+    double end;
+} anim_interval;
+
+#define TIMELINE_EPSILON 1e-6
+
 static double
-run_scroll_progress(const ns_anim *a, const ns_anim_run *r)
+timeline_offset_px(const ns_css_timeline_offset *o, double basis)
 {
-    const ns_anim_scroll_pos *pos = r->tl_root
-        ? (a->viewport_known ? &a->viewport : NULL)
-        : g_hash_table_lookup(a->scroll_known, r->tl_source);
-    double max = pos ? pos->max[r->tl_axis] : 0;
-    if (!r->tl_source && !r->tl_root) return -1;
-    if (r->tl_inactive) return -1;
-    if (!pos) return 0.0;
-    if (!(max > 0)) return -1;
-    return CLAMP(pos->pos[r->tl_axis] / max, 0.0, 1.0);
+    return o->is_auto ? 0 : o->px + o->pct / 100.0 * basis;
+}
+
+static anim_interval
+view_named_range(const anim_interval *cover, double align_start, double align_end,
+                 ns_css_range_name name)
+{
+    double contain_start = MIN(align_start, align_end);
+    double contain_end = MAX(align_start, align_end);
+    switch (name) {
+    case NS_CSS_RANGE_CONTAIN:
+        return (anim_interval){ contain_start, contain_end };
+    case NS_CSS_RANGE_ENTRY:
+        return (anim_interval){ cover->start, contain_start };
+    case NS_CSS_RANGE_EXIT:
+        return (anim_interval){ contain_end, cover->end };
+    case NS_CSS_RANGE_ENTRY_CROSSING:
+        return (anim_interval){ cover->start, align_end };
+    case NS_CSS_RANGE_EXIT_CROSSING:
+        return (anim_interval){ align_start, cover->end };
+    case NS_CSS_RANGE_NONE:
+    case NS_CSS_RANGE_COVER:
+    case NS_CSS_RANGE_SCROLL:
+        break;
+    }
+    return *cover;
+}
+
+static gboolean
+run_view_range(const ns_anim *a, const ns_anim_run *r, ns_css_range_name name,
+               anim_interval *out)
+{
+    const ns_anim_view_box *subject =
+        g_hash_table_lookup(a->view_boxes, r->tl_subject);
+    const ns_anim_view_box *source = r->tl_root
+        ? NULL : g_hash_table_lookup(a->view_boxes, r->tl_source);
+    int axis = r->tl_axis;
+    if (!subject || (!source && !r->tl_root)) return FALSE;
+    double port = source ? source->port_size[axis] : a->viewport_size[axis];
+    double start = subject->pos[axis] - (source ? source->port_pos[axis] : 0);
+    double end = start + subject->size[axis];
+    double inset_start = timeline_offset_px(&r->tl_inset[0], port);
+    double inset_end = timeline_offset_px(&r->tl_inset[1], port);
+    anim_interval cover = { start - port + inset_end, end - inset_start };
+    *out = view_named_range(&cover, start - inset_start, end - port + inset_end,
+                            name);
+    return TRUE;
+}
+
+static gboolean
+run_timeline_range(const ns_anim *a, const ns_anim_run *r, double max,
+                   ns_css_range_name name, anim_interval *out)
+{
+    *out = (anim_interval){ 0, max };
+    return !r->tl_view || name == NS_CSS_RANGE_SCROLL ||
+           run_view_range(a, r, name, out);
+}
+
+static gboolean
+run_attachment(const ns_anim *a, const ns_anim_run *r, double max,
+               anim_interval *out)
+{
+    double edges[2];
+    for (int i = 0; i < 2; i++) {
+        const ns_css_anim_range *range = &r->tl_range[i];
+        anim_interval named;
+        if (!run_timeline_range(a, r, max, range->name, &named)) return FALSE;
+        edges[i] = range->at.is_auto
+            ? (i ? named.end : named.start)
+            : named.start + timeline_offset_px(&range->at, named.end - named.start);
+    }
+    *out = (anim_interval){ edges[0], edges[1] };
+    return TRUE;
+}
+
+static const ns_anim_scroll_pos *
+run_scroll_pos(const ns_anim *a, const ns_anim_run *r)
+{
+    if (r->tl_root) return a->viewport_known ? &a->viewport : NULL;
+    return r->tl_source ? g_hash_table_lookup(a->scroll_known, r->tl_source) : NULL;
+}
+
+static int
+run_timeline_phase(const ns_anim *a, const ns_anim_run *r, double *progress)
+{
+    *progress = 0;
+    if ((!r->tl_source && !r->tl_root) || r->tl_inactive)
+        return NS_ANIM_PHASE_IDLE;
+    const ns_anim_scroll_pos *pos = run_scroll_pos(a, r);
+    if (!pos) return r->tl_view ? NS_ANIM_PHASE_IDLE : NS_ANIM_PHASE_ACTIVE;
+    double max = pos->max[r->tl_axis], at = pos->pos[r->tl_axis];
+    anim_interval active;
+    if ((!r->tl_view && !(max > 0)) || !run_attachment(a, r, max, &active))
+        return NS_ANIM_PHASE_IDLE;
+    if (at < active.start - TIMELINE_EPSILON) return NS_ANIM_PHASE_BEFORE;
+    if (at > active.end - TIMELINE_EPSILON) {
+        *progress = 1;
+        gboolean ends_with_scroller = active.end >= max - TIMELINE_EPSILON;
+        return ends_with_scroller ? NS_ANIM_PHASE_ACTIVE : NS_ANIM_PHASE_AFTER;
+    }
+    double length = active.end - active.start;
+    *progress = length > 0 ? CLAMP((at - active.start) / length, 0.0, 1.0) : 0;
+    return NS_ANIM_PHASE_ACTIVE;
+}
+
+static int
+anim_kf_stop_cmp(gconstpointer x, gconstpointer y)
+{
+    double a = ((const ns_anim_kf_stop *)x)->pct;
+    double b = ((const ns_anim_kf_stop *)y)->pct;
+    if (isnan(a) || isnan(b)) return isnan(a) - isnan(b);
+    return (a > b) - (a < b);
+}
+
+static gboolean
+run_place_ranged_stops(const ns_anim *a, ns_anim_run *r)
+{
+    const ns_anim_scroll_pos *pos = run_scroll_pos(a, r);
+    anim_interval active = { 0, 0 };
+    gboolean known = pos && r->tl_view &&
+                     run_attachment(a, r, pos->max[r->tl_axis], &active) &&
+                     active.end > active.start;
+    gboolean moved = FALSE;
+    for (guint i = 0; i < r->stops->len; i++) {
+        ns_anim_kf_stop *st = &g_array_index(r->stops, ns_anim_kf_stop, i);
+        anim_interval named;
+        if (!st->range) continue;
+        double pct = NAN;
+        if (known && run_view_range(a, r, st->range, &named))
+            pct = (named.start + st->range_pct / 100.0 * (named.end - named.start) -
+                   active.start) / (active.end - active.start) * 100.0;
+        moved |= isnan(pct) != isnan(st->pct) ||
+                 (!isnan(pct) && fabs(pct - st->pct) > TIMELINE_EPSILON);
+        st->pct = pct;
+    }
+    if (moved) g_array_sort(r->stops, anim_kf_stop_cmp);
+    return moved;
 }
 
 static gboolean
@@ -2621,13 +2804,30 @@ run_clear_values(ns_anim_run *r)
 }
 
 static gboolean
+run_applies_in_phase(const ns_anim_run *r, int phase)
+{
+    gboolean backwards = r->fill == NS_CSS_ANIM_FILL_BACKWARDS ||
+                         r->fill == NS_CSS_ANIM_FILL_BOTH;
+    if (phase == NS_ANIM_PHASE_BEFORE) return backwards;
+    if (phase == NS_ANIM_PHASE_AFTER || run_timeline_zero(r))
+        return phase != NS_ANIM_PHASE_IDLE && run_fills_forwards(r);
+    return phase == NS_ANIM_PHASE_ACTIVE;
+}
+
+static gboolean
 run_scroll_sample(ns_anim *a, ns_anim_run *r)
 {
-    double p = run_scroll_progress(a, r);
-    if (p == r->tl_progress) return FALSE;
+    double p = 0;
+    int phase = run_timeline_phase(a, r, &p);
+    gboolean moved = r->tl_ranged_stops && run_place_ranged_stops(a, r);
+    if (!moved && p == r->tl_progress && phase == r->tl_phase) return FALSE;
     r->tl_progress = p;
-    if (p < 0 || (run_timeline_zero(r) && !run_fills_forwards(r)))
-        return run_clear_values(r);
+    r->tl_phase = phase;
+    if (!run_applies_in_phase(r, phase)) return run_clear_values(r);
+    if (phase == NS_ANIM_PHASE_BEFORE)
+        return run_resample(r, directed_progress(0, 0, r->direction));
+    if (phase == NS_ANIM_PHASE_AFTER)
+        return run_resample(r, run_end_progress(r));
     return run_resample(r, run_timeline_progress(r, p));
 }
 
@@ -2644,22 +2844,83 @@ anim_scroll_lookup(ns_anim *a, const ns_node *src)
 }
 
 static void
+run_bind_view(ns_anim_run *r, const ns_style *source_style,
+              const ns_style *declared_on, ns_css_prop inset_prop, int index)
+{
+    static const ns_css_prop padding[2][2] = {
+        { NS_CSS_SCROLL_PADDING_LEFT, NS_CSS_SCROLL_PADDING_RIGHT },
+        { NS_CSS_SCROLL_PADDING_TOP, NS_CSS_SCROLL_PADDING_BOTTOM },
+    };
+    ns_css_view_timeline_insets_at(declared_on, inset_prop, index, r->tl_inset);
+    for (int i = 0; i < 2; i++)
+        if (r->tl_inset[i].is_auto)
+            ns_css_scroll_padding_offset(source_style, padding[r->tl_axis][i],
+                                         &r->tl_inset[i]);
+}
+
+static void
+anim_watch_view_box(ns_anim *a, const ns_node *node)
+{
+    if (node) g_hash_table_add(a->view_nodes, (gpointer)node);
+}
+
+static const ns_node *
+run_timeline_source(ns_anim *a, ns_anim_run *r, GHashTable *styles,
+                    const ns_node *n, const ns_anim_named_timeline *named,
+                    ns_css_scroll_axis *axis)
+{
+    r->tl_subject = NULL;
+    *axis = r->timeline.axis;
+    if (named) {
+        const ns_style *st = g_hash_table_lookup(styles, named->node);
+        *axis = ns_css_timeline_axis_at(st, named->view
+                                            ? NS_CSS_VIEW_TIMELINE_AXIS
+                                            : NS_CSS_SCROLL_TIMELINE_AXIS,
+                                        named->index);
+    }
+    if (r->timeline.kind == NS_CSS_TIMELINE_NAMED && !r->tl_view)
+        return named ? named->node : NULL;
+    if (r->tl_view) {
+        r->tl_subject = named ? named->node : n;
+        anim_watch_view_box(a, r->tl_subject);
+        return timeline_nearest_source(styles, r->tl_subject);
+    }
+    if (r->timeline.scroller == NS_CSS_SCROLLER_SELF) return n;
+    if (r->timeline.scroller == NS_CSS_SCROLLER_ROOT) return node_root_element(n);
+    return timeline_nearest_source(styles, n);
+}
+
+static void
 run_bind_timeline(ns_anim *a, ns_anim_run *r, GHashTable *styles,
                   const ns_node *n)
 {
     ns_css_scroll_axis axis = NS_CSS_SCROLL_AXIS_BLOCK;
-    char *name = ns_css_timeline_name_at(g_hash_table_lookup(styles, n), r->index);
-    const ns_node *src = timeline_source_node(styles, n, name, &r->timeline, &axis);
+    const ns_style *own = g_hash_table_lookup(styles, n);
+    char *name = ns_css_timeline_name_at(own, r->index);
+    ns_anim_named_timeline found;
+    const ns_anim_named_timeline *named =
+        timeline_lookup(a, styles, n, name, &found) ? &found : NULL;
+    r->tl_view = named ? named->view : r->timeline.kind == NS_CSS_TIMELINE_VIEW;
+    const ns_node *src = run_timeline_source(a, r, styles, n, named, &axis);
     const ns_style *src_style = src ? g_hash_table_lookup(styles, src) : NULL;
-    g_free(name);
     r->tl_root = src && node_is_root_element(src);
     r->tl_source = src && !r->tl_root ? src : NULL;
     r->tl_inactive = r->tl_source && !node_is_scroll_container(styles, src);
     r->tl_axis = timeline_physical_axis(src_style, axis);
+    ns_css_animation_range_at(own, r->index, r->tl_range);
+    if (r->tl_view) {
+        run_bind_view(r, src_style,
+                      named ? g_hash_table_lookup(styles, named->node) : own,
+                      named ? NS_CSS_VIEW_TIMELINE_INSET : NS_CSS_ANIMATION_TIMELINE,
+                      named ? named->index : r->index);
+        anim_watch_view_box(a, r->tl_source);
+        a->views_stale = a->scroll_fresh = TRUE;
+    }
+    g_free(name);
     if (r->tl_source) g_hash_table_add(a->scroll_sources, (gpointer)r->tl_source);
     anim_scroll_lookup(a, r->tl_source);
     a->scroll_fresh |= r->tl_root && !a->viewport_known;
-    r->tl_progress = -2;
+    r->tl_progress = -1;
     a->scroll_runs++;
     a->scroll_root_runs += r->tl_root;
     run_scroll_sample(a, r);
@@ -2671,6 +2932,8 @@ anim_scroll_bind(ns_anim *a, GHashTable *styles)
     GHashTableIter it;
     gpointer key, val;
     g_hash_table_remove_all(a->scroll_sources);
+    g_hash_table_remove_all(a->view_nodes);
+    a->views_stale = FALSE;
     a->scroll_runs = 0;
     a->scroll_root_runs = 0;
     g_hash_table_iter_init(&it, a->states);
@@ -2698,6 +2961,46 @@ run_touches_layout(const ns_anim_run *r)
             if (anim_prop_needs_relayout(GPOINTER_TO_INT(key))) return TRUE;
     }
     return FALSE;
+}
+
+gboolean
+ns_anim_views_stale(const ns_anim *a)
+{
+    return a && a->views_stale;
+}
+
+void
+ns_anim_views_reset(ns_anim *a, double viewport_w, double viewport_h)
+{
+    g_hash_table_remove_all(a->view_boxes);
+    a->viewport_size[0] = viewport_w;
+    a->viewport_size[1] = viewport_h;
+    a->views_stale = FALSE;
+}
+
+gboolean
+ns_anim_is_view_node(const ns_anim *a, const ns_node *node)
+{
+    return g_hash_table_contains(a->view_nodes, node);
+}
+
+void
+ns_anim_note_view_box(ns_anim *a, const ns_node *node, const ns_anim_view_box *box)
+{
+    if (g_hash_table_contains(a->view_boxes, node)) return;
+    g_hash_table_insert(a->view_boxes, (gpointer)node,
+                        g_memdup2(box, sizeof *box));
+}
+
+void
+ns_anim_each_view_node_without_box(ns_anim *a, ns_anim_view_each_fn fn,
+                                   gpointer user)
+{
+    GHashTableIter it;
+    gpointer node;
+    g_hash_table_iter_init(&it, a->view_nodes);
+    while (g_hash_table_iter_next(&it, &node, NULL))
+        if (!g_hash_table_contains(a->view_boxes, node)) fn(node, user);
 }
 
 void
@@ -3106,8 +3409,10 @@ ns_anim_script_start(ns_anim *a, const ns_node *node,
     anim_stops_free(r->stops);
     r->stops = g_array_new(FALSE, TRUE, sizeof(ns_anim_kf_stop));
     for (int i = 0; i < n_stops; i++) {
-        ns_anim_kf_stop st = { stop_pct[i] * 100.0,
-                               ns_css_parse_declarations(stop_css[i]) };
+        ns_anim_kf_stop st = {
+            .pct = stop_pct[i] * 100.0,
+            .decls = ns_css_parse_declarations(stop_css[i]),
+        };
         g_array_append_val(r->stops, st);
     }
     gint64 now = anim_now(a);
@@ -3166,7 +3471,8 @@ ns_anim_keyframes_visit(ns_anim *a, gconstpointer key, int prop,
         const ns_anim_kf_stop *st = &g_array_index(r->stops, ns_anim_kf_stop, i);
         ns_css_timing tm;
         if (!stop_timing(st, &tm)) tm = r->timing;
-        ns_anim_kf_stop copy = { st->pct, anim_decls_ref(st->decls) };
+        ns_anim_kf_stop copy = { .pct = st->pct,
+                                 .decls = anim_decls_ref(st->decls) };
         g_array_append_val(stops, copy);
         g_ptr_array_add(easings, ns_css_timing_serialize(&tm));
     }

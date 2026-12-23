@@ -105,6 +105,20 @@ void     ns_anim_note_scroll(ns_anim *a, const ns_node *node, double x,
 gboolean ns_anim_scroll_resample(ns_anim *a, gboolean *out_layout);
 typedef gboolean (*ns_anim_scroll_lookup_cb)(const ns_node *node, double pos[2],
                                              double max[2], gpointer user);
+typedef struct ns_anim_view_box {
+    double pos[2];
+    double size[2];
+    double port_pos[2];
+    double port_size[2];
+} ns_anim_view_box;
+typedef void (*ns_anim_view_each_fn)(const ns_node *node, gpointer user);
+gboolean ns_anim_views_stale(const ns_anim *a);
+void     ns_anim_views_reset(ns_anim *a, double viewport_w, double viewport_h);
+gboolean ns_anim_is_view_node(const ns_anim *a, const ns_node *node);
+void     ns_anim_note_view_box(ns_anim *a, const ns_node *node,
+                               const ns_anim_view_box *box);
+void     ns_anim_each_view_node_without_box(ns_anim *a, ns_anim_view_each_fn fn,
+                                            gpointer user);
 void     ns_anim_set_scroll_lookup(ns_anim *a, ns_anim_scroll_lookup_cb cb,
                                    gpointer user);
 typedef void (*ns_anim_size_each_fn)(const ns_node *node, double width,

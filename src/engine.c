@@ -2267,6 +2267,40 @@ engine_scroll_note_box(const ns_box *b, gpointer user)
     return FALSE;
 }
 
+typedef struct {
+    ns_anim      *anim;
+    const ns_box *layout;
+} engine_view_notes;
+
+static gboolean
+engine_view_note_box(const ns_box *b, gpointer user)
+{
+    engine_view_notes *notes = user;
+    if (!b->dom || !ns_anim_is_view_node(notes->anim, b->dom)) return FALSE;
+    double x = b->x + b->margin.left, y = b->y + b->margin.top;
+    double port_w = b->content_width + b->padding.left + b->padding.right;
+    double port_h = b->content_height + b->padding.top + b->padding.bottom;
+    ns_anim_view_box box = {
+        .pos = { x, y },
+        .size = { port_w + b->border.left + b->border.right,
+                  port_h + b->border.top + b->border.bottom },
+        .port_pos = { x + b->border.left, y + b->border.top },
+        .port_size = { port_w, port_h },
+    };
+    ns_anim_note_view_box(notes->anim, b->dom, &box);
+    return FALSE;
+}
+
+static void
+engine_view_note_inline(const ns_node *node, gpointer user)
+{
+    engine_view_notes *notes = user;
+    ns_anim_view_box box = { 0 };
+    if (ns_box_inline_rect_for_dom(notes->layout, node, &box.pos[0], &box.pos[1],
+                                   &box.size[0], &box.size[1]))
+        ns_anim_note_view_box(notes->anim, node, &box);
+}
+
 static void
 engine_scroll_note_root(ns_anim *anim, const ns_box *layout, double vw,
                         double vh)
@@ -2325,6 +2359,12 @@ ns_engine_anim_scroll_sync(ns_anim *anim, const ns_box *layout, double vw,
         engine_scroll_note_root(anim, layout, vw, vh);
     if (ns_anim_scroll_has_sources(anim))
         engine_box_walk(layout, engine_scroll_note_box, anim);
+    if (ns_anim_views_stale(anim)) {
+        engine_view_notes notes = { anim, layout };
+        ns_anim_views_reset(anim, vw, vh);
+        engine_box_walk(layout, engine_view_note_box, &notes);
+        ns_anim_each_view_node_without_box(anim, engine_view_note_inline, &notes);
+    }
     return ns_anim_scroll_resample(anim, out_layout);
 }
 

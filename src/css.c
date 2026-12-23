@@ -476,6 +476,8 @@ static const char *kProp[NS_CSS_PROP_COUNT] = {
     [NS_CSS_SCROLL_TIMELINE_NAME] = "scroll-timeline-name",
     [NS_CSS_SCROLL_TIMELINE_AXIS] = "scroll-timeline-axis",
     [NS_CSS_VIEW_TIMELINE_NAME]   = "view-timeline-name",
+    [NS_CSS_VIEW_TIMELINE_AXIS]   = "view-timeline-axis",
+    [NS_CSS_VIEW_TIMELINE_INSET]  = "view-timeline-inset",
     [NS_CSS_TIMELINE_SCOPE]       = "timeline-scope",
     [NS_CSS_ANCHOR_NAME]          = "anchor-name",
     [NS_CSS_ANCHOR_SCOPE]         = "anchor-scope",
@@ -9740,14 +9742,16 @@ anim_longhand_item_valid(ns_css_prop prop, const char *item)
 
 static const char *const kTimelineRangeNames[] = {
     "cover", "contain", "entry", "exit", "entry-crossing", "exit-crossing",
+    "scroll",
 };
 
-static gboolean
-anim_range_is_name(const char *tok)
+static ns_css_range_name
+anim_range_name(const char *tok)
 {
-    for (gsize i = 0; i < G_N_ELEMENTS(kTimelineRangeNames); i++)
-        if (g_ascii_strcasecmp(tok, kTimelineRangeNames[i]) == 0) return TRUE;
-    return FALSE;
+    for (gsize i = 0; tok && i < G_N_ELEMENTS(kTimelineRangeNames); i++)
+        if (g_ascii_strcasecmp(tok, kTimelineRangeNames[i]) == 0)
+            return (ns_css_range_name)(NS_CSS_RANGE_COVER + i);
+    return NS_CSS_RANGE_NONE;
 }
 
 static char *
@@ -9796,13 +9800,13 @@ anim_range_item_canonical(const char *item, gboolean is_end, char **out)
     if (n == 1 && g_ascii_strcasecmp(toks[0], "normal") == 0) {
         ok = TRUE;
         result = g_strdup("normal");
-    } else if (n == 1 && anim_range_is_name(toks[0])) {
+    } else if (n == 1 && anim_range_name(toks[0])) {
         ok = TRUE;
         result = g_ascii_strdown(toks[0], -1);
     } else if (n == 1) {
         result = anim_range_lp_canonical(toks[0]);
         ok = result != NULL;
-    } else if (n == 2 && anim_range_is_name(toks[0])) {
+    } else if (n == 2 && anim_range_name(toks[0])) {
         char *lp = anim_range_lp_canonical(toks[1]);
         if (lp) {
             ok = TRUE;
@@ -9882,14 +9886,82 @@ scroll_notation_parse(const char *item, gsize len, ns_css_timeline *t)
     return ok;
 }
 
+static char *
+view_inset_canonical(char *const *toks, int n)
+{
+    char *sides[2] = { NULL, NULL };
+    gboolean ok = n == 1 || n == 2;
+    for (int i = 0; i < n && ok; i++) {
+        sides[i] = g_ascii_strcasecmp(toks[i], "auto") == 0
+            ? g_strdup("auto") : anim_range_lp_canonical(toks[i]);
+        ok = sides[i] != NULL;
+    }
+    char *out = !ok ? NULL
+              : n == 1 || strcmp(sides[0], sides[1]) == 0
+                  ? g_strdup(sides[0])
+                  : g_strconcat(sides[0], " ", sides[1], NULL);
+    g_free(sides[0]);
+    g_free(sides[1]);
+    return out;
+}
+
+static gboolean
+view_axis_inset_parse(char *const *toks, int n, ns_css_scroll_axis *axis,
+                      char **inset)
+{
+    *axis = NS_CSS_SCROLL_AXIS_BLOCK;
+    *inset = NULL;
+    if (n == 0) return TRUE;
+    if (ns_css_scroll_axis_parse(toks[0], axis)) {
+        toks++;
+        n--;
+    } else if (ns_css_scroll_axis_parse(toks[n - 1], axis)) {
+        n--;
+    }
+    if (n == 0) return TRUE;
+    *inset = view_inset_canonical(toks, n);
+    return *inset != NULL;
+}
+
+static gboolean
+view_notation_parse(const char *item, ns_css_scroll_axis *axis, char **inset)
+{
+    char *args = g_strndup(item + 5, strlen(item) - 6);
+    char *toks[4] = { 0 };
+    int n = split_ws_limit(args, toks, 4);
+    gboolean ok = n <= 3 && view_axis_inset_parse(toks, n, axis, inset);
+    for (int i = 0; i < n; i++) g_free(toks[i]);
+    g_free(args);
+    return ok;
+}
+
+static char *
+view_notation_serialize(const char *item)
+{
+    ns_css_scroll_axis axis;
+    char *inset = NULL;
+    if (!view_notation_parse(item, &axis, &inset)) return NULL;
+    gboolean has_axis = axis != NS_CSS_SCROLL_AXIS_BLOCK;
+    gboolean has_inset = inset && strcmp(inset, "auto") != 0;
+    char *out = g_strdup_printf("view(%s%s%s)",
+                                has_axis ? kScrollAxisNames[axis] : "",
+                                has_axis && has_inset ? " " : "",
+                                has_inset ? inset : "");
+    g_free(inset);
+    return out;
+}
+
 static gboolean
 timeline_function_parse(const char *item, ns_css_timeline *t)
 {
     gsize len = strlen(item);
     if (len < 2 || item[len - 1] != ')') return FALSE;
     if (g_ascii_strncasecmp(item, "view(", 5) == 0) {
+        char *inset = NULL;
         t->kind = NS_CSS_TIMELINE_VIEW;
-        return TRUE;
+        gboolean ok = view_notation_parse(item, &t->axis, &inset);
+        g_free(inset);
+        return ok;
     }
     if (g_ascii_strncasecmp(item, "scroll(", 7) != 0) return FALSE;
     t->kind = NS_CSS_TIMELINE_SCROLL;
@@ -9933,6 +10005,7 @@ anim_timeline_item_canonical(const char *item)
     ns_css_timeline t;
     if (!ns_css_timeline_parse(item, &t)) return NULL;
     if (t.kind == NS_CSS_TIMELINE_SCROLL) return timeline_scroll_serialize(&t);
+    if (t.kind == NS_CSS_TIMELINE_VIEW) return view_notation_serialize(item);
     if (t.kind == NS_CSS_TIMELINE_NAMED) return g_strdup(item);
     return g_ascii_strdown(item, -1);
 }
@@ -9971,7 +10044,8 @@ parse_scroll_timeline_longhand(ns_css_prop prop, const char *t)
 {
     char *items[NS_CSS_ANIM_ENTRIES_MAX * 4];
     int n = anim_list_split(t, items, (int)G_N_ELEMENTS(items));
-    gboolean names = prop != NS_CSS_SCROLL_TIMELINE_AXIS;
+    gboolean names = prop != NS_CSS_SCROLL_TIMELINE_AXIS &&
+                     prop != NS_CSS_VIEW_TIMELINE_AXIS;
     gboolean ok = n > 0;
     GString *canon = g_string_new(NULL);
     for (int i = 0; i < n; i++) {
@@ -9983,6 +10057,27 @@ parse_scroll_timeline_longhand(ns_css_prop prop, const char *t)
             g_string_append(canon, items[i]);
         else
             g_string_append(canon, names ? "none" : kScrollAxisNames[axis]);
+        g_free(items[i]);
+    }
+    return keyword_value_take(canon, ok);
+}
+
+static ns_css_value *
+parse_view_timeline_inset(const char *t)
+{
+    char *items[NS_CSS_ANIM_ENTRIES_MAX * 4];
+    int n = anim_list_split(t, items, (int)G_N_ELEMENTS(items));
+    gboolean ok = n > 0;
+    GString *canon = g_string_new(NULL);
+    for (int i = 0; i < n; i++) {
+        char *toks[3] = { 0 };
+        int nt = ok ? split_ws_limit(items[i], toks, 3) : 0;
+        char *inset = ok ? view_inset_canonical(toks, nt) : NULL;
+        ok = inset != NULL;
+        if (i) g_string_append(canon, ", ");
+        if (ok) g_string_append(canon, inset);
+        for (int k = 0; k < nt; k++) g_free(toks[k]);
+        g_free(inset);
         g_free(items[i]);
     }
     return keyword_value_take(canon, ok);
@@ -10047,16 +10142,133 @@ ns_css_timeline_name_at(const ns_style *s, int index)
     return name;
 }
 
-ns_css_scroll_axis
-ns_css_timeline_axis_at(const ns_style *s, int index)
+static char *
+style_list_item_at(const ns_style *s, ns_css_prop prop, int index)
 {
     char *items[NS_CSS_ANIM_ENTRIES_MAX * 4];
-    int n = style_list_items(s, NS_CSS_SCROLL_TIMELINE_AXIS, items,
-                             (int)G_N_ELEMENTS(items));
-    ns_css_scroll_axis axis = NS_CSS_SCROLL_AXIS_BLOCK;
-    if (n > 0 && index >= 0) ns_css_scroll_axis_parse(items[index % n], &axis);
+    int n = style_list_items(s, prop, items, (int)G_N_ELEMENTS(items));
+    char *item = n > 0 && index >= 0 ? g_strdup(items[index % n]) : NULL;
     for (int i = 0; i < n; i++) g_free(items[i]);
+    return item;
+}
+
+ns_css_scroll_axis
+ns_css_timeline_axis_at(const ns_style *s, ns_css_prop prop, int index)
+{
+    char *item = style_list_item_at(s, prop, index);
+    ns_css_scroll_axis axis = NS_CSS_SCROLL_AXIS_BLOCK;
+    if (item) ns_css_scroll_axis_parse(item, &axis);
+    g_free(item);
     return axis;
+}
+
+char *
+ns_css_timeline_declared_name_at(const ns_style *s, ns_css_prop prop, int index)
+{
+    char *items[NS_CSS_ANIM_ENTRIES_MAX * 4] = { NULL };
+    int n = style_list_items(s, prop, items, (int)G_N_ELEMENTS(items));
+    char *name = index >= 0 && index < n ? g_strdup(items[index]) : NULL;
+    for (int i = 0; i < n; i++) g_free(items[i]);
+    return name;
+}
+
+static gboolean
+timeline_offset_of_value(ns_css_value *v, const ns_style *s,
+                         ns_css_timeline_offset *out)
+{
+    ns_css_value_absolutize(v, NS_CSS_TOP, s);
+    if (v && v->kind == NS_CSS_V_LENGTH) {
+        gboolean percent = v->u.length.unit == NS_CSS_UNIT_PERCENT;
+        out->px = percent ? 0 : v->u.length.v;
+        out->pct = percent ? v->u.length.v : 0;
+        return TRUE;
+    }
+    if (ns_css_calc_is_math_fn(v)) {
+        out->px = ns_css_calc_math_fn_px(v, 0);
+        out->pct = ns_css_calc_math_fn_px(v, 100) - out->px;
+        return TRUE;
+    }
+    if (v && v->kind == NS_CSS_V_CALC) {
+        out->px = v->u.calc.px;
+        out->pct = v->u.calc.pct;
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static ns_css_timeline_offset
+timeline_offset_parse(const char *tok, const ns_style *s)
+{
+    ns_css_timeline_offset out = { .is_auto = TRUE };
+    if (!tok || g_ascii_strcasecmp(tok, "auto") == 0) return out;
+    ns_css_value *v = parse_value_for(NS_CSS_TOP, tok);
+    out.is_auto = !timeline_offset_of_value(v, s, &out);
+    ns_css_value_free(v);
+    return out;
+}
+
+gboolean
+ns_css_scroll_padding_offset(const ns_style *s, ns_css_prop prop,
+                             ns_css_timeline_offset *out)
+{
+    *out = (ns_css_timeline_offset){ .is_auto = TRUE };
+    const ns_css_value *v = s ? s->values[prop] : NULL;
+    if (!v || v->kind == NS_CSS_V_KEYWORD) return FALSE;
+    ns_css_value *own = ns_css_value_dup((ns_css_value *)v);
+    out->is_auto = !timeline_offset_of_value(own, s, out);
+    ns_css_value_free(own);
+    return !out->is_auto;
+}
+
+void
+ns_css_view_timeline_insets_at(const ns_style *s, ns_css_prop prop, int index,
+                               ns_css_timeline_offset out[2])
+{
+    char *item = style_list_item_at(s, prop, index);
+    char *inset = NULL;
+    if (item && prop == NS_CSS_ANIMATION_TIMELINE) {
+        ns_css_scroll_axis axis;
+        if (g_ascii_strncasecmp(item, "view(", 5) == 0)
+            view_notation_parse(item, &axis, &inset);
+        g_free(item);
+    } else {
+        inset = item;
+    }
+    char *toks[2] = { 0 };
+    int n = inset ? split_ws_limit(inset, toks, 2) : 0;
+    out[0] = timeline_offset_parse(n > 0 ? toks[0] : NULL, s);
+    out[1] = timeline_offset_parse(n > 1 ? toks[1] : n > 0 ? toks[0] : NULL, s);
+    for (int i = 0; i < n; i++) g_free(toks[i]);
+    g_free(inset);
+}
+
+static ns_css_anim_range
+anim_range_parse(const char *item, gboolean is_end, const ns_style *s)
+{
+    ns_css_anim_range range = { .at = { .is_auto = TRUE } };
+    char *toks[2] = { 0 };
+    int n = item ? split_ws_limit(item, toks, 2) : 0;
+    range.name = n > 0 ? anim_range_name(toks[0]) : NS_CSS_RANGE_NONE;
+    const char *offset = range.name ? (n > 1 ? toks[1] : NULL)
+                                    : (n > 0 ? toks[0] : NULL);
+    if (range.name && !offset)
+        range.at = (ns_css_timeline_offset){ .pct = is_end ? 100 : 0 };
+    else if (offset && g_ascii_strcasecmp(offset, "normal") != 0)
+        range.at = timeline_offset_parse(offset, s);
+    for (int i = 0; i < n; i++) g_free(toks[i]);
+    return range;
+}
+
+void
+ns_css_animation_range_at(const ns_style *s, int index, ns_css_anim_range out[2])
+{
+    static const ns_css_prop props[2] = { NS_CSS_ANIMATION_RANGE_START,
+                                          NS_CSS_ANIMATION_RANGE_END };
+    for (int i = 0; i < 2; i++) {
+        char *item = style_list_item_at(s, props[i], index);
+        out[i] = anim_range_parse(item, i == 1, s);
+        g_free(item);
+    }
 }
 
 static ns_css_value *
@@ -10741,6 +10953,8 @@ ns_css_initial_value_text(const char *name)
         { "scroll-timeline-name",       "none" },
         { "scroll-timeline-axis",       "block" },
         { "view-timeline-name",         "none" },
+        { "view-timeline-axis",         "block" },
+        { "view-timeline-inset",        "auto" },
         { "timeline-scope",             "none" },
         { "anchor-name",                "none" },
         { "anchor-scope",               "none" },
@@ -11970,6 +12184,7 @@ ns_css_specified_canonical(const char *prop, const char *value)
     if (prop && (strcmp(prop, "animation-range-start") == 0 ||
                  strcmp(prop, "animation-range-end") == 0 ||
                  strcmp(prop, "animation-timeline") == 0 ||
+                 strcmp(prop, "view-timeline-inset") == 0 ||
                  strcmp(prop, "animation-name") == 0 ||
                  strcmp(prop, "transition-property") == 0 ||
                  strcmp(prop, "animation-timing-function") == 0 ||
@@ -14203,7 +14418,8 @@ prop_is_timeline_list(ns_css_prop prop)
 {
     return prop == NS_CSS_SCROLL_TIMELINE_NAME ||
            prop == NS_CSS_SCROLL_TIMELINE_AXIS ||
-           prop == NS_CSS_VIEW_TIMELINE_NAME;
+           prop == NS_CSS_VIEW_TIMELINE_NAME ||
+           prop == NS_CSS_VIEW_TIMELINE_AXIS;
 }
 
 static gboolean
@@ -14211,6 +14427,10 @@ parse_keyword_special(ns_css_prop prop, const char *t, ns_css_value **out)
 {
     if (prop_is_timeline_list(prop)) {
         *out = parse_scroll_timeline_longhand(prop, t);
+        return TRUE;
+    }
+    if (prop == NS_CSS_VIEW_TIMELINE_INSET) {
+        *out = parse_view_timeline_inset(t);
         return TRUE;
     }
     if (prop == NS_CSS_TIMELINE_SCOPE) {
@@ -17873,63 +18093,81 @@ ns_css_scroll_timeline_compose(const char *names, const char *axes)
 }
 
 static gboolean
-view_timeline_inset_valid(const char *tok)
+view_timeline_item_split(const char *item, GString *names, GString *axes,
+                         GString *insets)
 {
-    char *lp = g_ascii_strcasecmp(tok, "auto") == 0 ? NULL
-                                                     : anim_range_lp_canonical(tok);
-    gboolean ok = g_ascii_strcasecmp(tok, "auto") == 0 || lp;
-    g_free(lp);
-    return ok;
-}
-
-static gboolean
-view_timeline_tail_valid(char **toks, int n)
-{
-    int axes = 0, insets = 0;
-    gboolean closed = FALSE;
-    for (int i = 1; i < n; i++) {
-        if (ns_css_scroll_axis_parse(toks[i], NULL)) {
-            axes++;
-            closed = insets > 0;
-        } else if (!closed && view_timeline_inset_valid(toks[i])) {
-            insets++;
-        } else {
-            return FALSE;
-        }
-    }
-    return axes <= 1 && insets <= 2;
-}
-
-static gboolean
-view_timeline_item_name(const char *item, GString *names)
-{
-    char *toks[6] = { 0 };
-    int n = split_ws_limit(item, toks, 6);
+    char *toks[5] = { 0 };
+    int n = split_ws_limit(item, toks, 5);
+    ns_css_scroll_axis axis = NS_CSS_SCROLL_AXIS_BLOCK;
+    char *inset = NULL;
     gboolean ok = n >= 1 && n <= 4 && scroll_timeline_name_item_valid(toks[0]) &&
-                  view_timeline_tail_valid(toks, n);
-    if (ok && names->len) g_string_append(names, ", ");
-    if (ok) g_string_append(names, toks[0]);
+                  view_axis_inset_parse(toks + 1, n - 1, &axis, &inset);
+    if (ok) {
+        const char *comma = names->len ? ", " : "";
+        g_string_append_printf(names, "%s%s", comma, toks[0]);
+        g_string_append_printf(axes, "%s%s", comma, kScrollAxisNames[axis]);
+        g_string_append_printf(insets, "%s%s", comma, inset ? inset : "auto");
+    }
     for (int i = 0; i < n; i++) g_free(toks[i]);
+    g_free(inset);
     return ok;
+}
+
+static gboolean
+view_timeline_split(const char *vtext, char *out[3])
+{
+    char *items[NS_CSS_ANIM_ENTRIES_MAX * 4];
+    int n = anim_list_split(vtext, items, (int)G_N_ELEMENTS(items));
+    GString *parts[3] = { g_string_new(NULL), g_string_new(NULL),
+                          g_string_new(NULL) };
+    gboolean ok = n > 0;
+    for (int i = 0; i < n; i++) {
+        if (ok)
+            ok = view_timeline_item_split(items[i], parts[0], parts[1], parts[2]);
+        g_free(items[i]);
+    }
+    for (int i = 0; i < 3; i++) out[i] = g_string_free(parts[i], !ok);
+    return ok;
+}
+
+char *
+ns_css_view_timeline_compose(const char *names, const char *axes,
+                             const char *insets)
+{
+    const char *const texts[3] = { names, axes, insets };
+    char *items[3][NS_CSS_ANIM_ENTRIES_MAX * 4];
+    int n[3];
+    for (int i = 0; i < 3; i++)
+        n[i] = texts[i] ? anim_list_split(texts[i], items[i],
+                                          (int)G_N_ELEMENTS(items[i])) : 0;
+    GString *out = g_string_new(NULL);
+    for (int i = 0; n[0] == n[1] && n[1] == n[2] && i < n[0]; i++) {
+        scroll_timeline_compose_item(out, items[0][i], items[1][i]);
+        if (strcmp(items[2][i], "auto") != 0)
+            g_string_append_printf(out, " %s", items[2][i]);
+    }
+    for (int i = 0; i < 3; i++)
+        for (int k = 0; k < n[i]; k++) g_free(items[i][k]);
+    return g_string_free(out, FALSE);
 }
 
 static void
 expand_view_timeline(GArray *decls_out, const char *vtext, gboolean important)
 {
-    char *items[NS_CSS_ANIM_ENTRIES_MAX * 4];
+    static const ns_css_prop props[3] = {
+        NS_CSS_VIEW_TIMELINE_NAME, NS_CSS_VIEW_TIMELINE_AXIS,
+        NS_CSS_VIEW_TIMELINE_INSET,
+    };
+    char *parts[3] = { NULL, NULL, NULL };
     ns_css_value *wide = parse_css_wide_keyword(vtext);
-    int n = wide ? 0 : anim_list_split(vtext, items, (int)G_N_ELEMENTS(items));
-    GString *names = g_string_new(NULL);
-    gboolean ok = wide || n > 0;
+    gboolean ok = wide || view_timeline_split(vtext, parts);
     ns_css_value_free(wide);
-    for (int i = 0; i < n; i++) {
-        if (ok) ok = view_timeline_item_name(items[i], names);
-        g_free(items[i]);
+    for (int i = 0; i < 3; i++) {
+        if (ok)
+            emit_longhand(decls_out, props[i], parts[i] ? parts[i] : vtext,
+                          important);
+        g_free(parts[i]);
     }
-    if (ok)
-        emit_longhand(decls_out, NS_CSS_VIEW_TIMELINE_NAME,
-                      names->len ? names->str : vtext, important);
-    g_string_free(names, TRUE);
 }
 
 static void
@@ -18254,7 +18492,7 @@ anim_range_shorthand_split(const char *item, char **out_start, char **out_end)
         if (g_ascii_strcasecmp(toks[0], "normal") == 0) {
             start = g_strdup("normal");
             used = 1;
-        } else if (anim_range_is_name(toks[0])) {
+        } else if (anim_range_name(toks[0])) {
             char *lp = n >= 2 ? anim_range_lp_canonical(toks[1]) : NULL;
             char *joined = lp ? g_strconcat(toks[0], " ", toks[1], NULL) : g_strdup(toks[0]);
             used = lp ? 2 : 1;
@@ -18271,7 +18509,7 @@ anim_range_shorthand_split(const char *item, char **out_start, char **out_end)
         if (rest == 0) {
             const char *sp = strchr(start, ' ');
             char *nm = sp ? g_strndup(start, sp - start) : g_strdup(start);
-            if (anim_range_is_name(nm)) end = nm;
+            if (anim_range_name(nm)) end = nm;
             else {
                 g_free(nm);
                 end = g_strdup("normal");
@@ -18279,7 +18517,7 @@ anim_range_shorthand_split(const char *item, char **out_start, char **out_end)
             ok = TRUE;
         } else if (rest == 1) {
             ok = anim_range_item_canonical(toks[used], TRUE, &end);
-        } else if (rest == 2 && anim_range_is_name(toks[used])) {
+        } else if (rest == 2 && anim_range_name(toks[used])) {
             char *joined = g_strconcat(toks[used], " ", toks[used + 1], NULL);
             ok = anim_range_item_canonical(joined, TRUE, &end);
             g_free(joined);
@@ -18339,7 +18577,7 @@ ns_css_animation_range_serialize(const char *start_list, const char *end_list)
             g_string_append(out, starts[i]);
             const char *sp = strchr(starts[i], ' ');
             char *start_name = sp ? g_strndup(starts[i], sp - starts[i]) : g_strdup(starts[i]);
-            gboolean named = anim_range_is_name(start_name);
+            gboolean named = anim_range_name(start_name);
             gboolean omit = strcmp(ends[i], "normal") == 0 ? !named
                           : named ? strcmp(ends[i], start_name) == 0
                           : strcmp(ends[i], "100%") == 0;
@@ -22377,6 +22615,23 @@ keyframe_stop_cmp(gconstpointer a, gconstpointer b)
     return 0;
 }
 
+static gboolean parse_keyframe_stop_pct(const char *sel, double *out_pct);
+
+static gboolean
+parse_keyframe_stop(const char *sel, ns_css_keyframe_stop *out)
+{
+    char *toks[3] = { 0 };
+    int n = split_ws_limit(sel, toks, 3);
+    ns_css_range_name range = n == 2 ? anim_range_name(toks[0])
+                                     : NS_CSS_RANGE_NONE;
+    gboolean ok = range ? g_str_has_suffix(toks[1], "%") &&
+                          parse_keyframe_stop_pct(toks[1], &out->pct)
+                        : parse_keyframe_stop_pct(sel, &out->pct);
+    out->range = range;
+    for (int i = 0; i < n; i++) g_free(toks[i]);
+    return ok;
+}
+
 static gboolean
 parse_keyframe_stop_pct(const char *sel, double *out_pct)
 {
@@ -25433,13 +25688,10 @@ parse_rules_until(const char **pp, const char *end,
                             const char *one_end =
                                 css_scan_until(sel_p, sel_all_end, ",", &cterm);
                             char *one = css_trim_dup_range(sel_p, one_end);
-                            double pct = 0;
-                            if (parse_keyframe_stop_pct(one, &pct)) {
-                                ns_css_keyframe_stop s = {
-                                    .pct = pct,
-                                    .raw_props = raw && raw->len
-                                        ? g_strdup(raw->str) : NULL,
-                                };
+                            ns_css_keyframe_stop s = { 0 };
+                            if (parse_keyframe_stop(one, &s)) {
+                                if (raw && raw->len)
+                                    s.raw_props = g_strdup(raw->str);
                                 g_array_append_val(stops, s);
                             }
                             g_free(one);
@@ -28580,6 +28832,16 @@ scroll_timeline_shorthand_canonical(const char *text)
     return out;
 }
 
+static char *
+view_timeline_shorthand_canonical(const char *text)
+{
+    char *parts[3] = { NULL, NULL, NULL };
+    if (!view_timeline_split(text, parts)) return NULL;
+    char *out = ns_css_view_timeline_compose(parts[0], parts[1], parts[2]);
+    for (int i = 0; i < 3; i++) g_free(parts[i]);
+    return out;
+}
+
 typedef char *(*css_canonical_fn)(const char *text);
 
 static css_canonical_fn
@@ -28587,6 +28849,7 @@ inline_shorthand_canonicalizer(const char *prop)
 {
     if (strcmp(prop, "container") == 0) return ns_css_container_shorthand_canonical;
     if (strcmp(prop, "scroll-timeline") == 0) return scroll_timeline_shorthand_canonical;
+    if (strcmp(prop, "view-timeline") == 0) return view_timeline_shorthand_canonical;
     return NULL;
 }
 
@@ -29611,6 +29874,27 @@ inline_declared_winner(const char *style, const char *prop)
     return w.winner;
 }
 
+static char *
+inline_timeline_shorthand(const char *style, const char *prop)
+{
+    char *axis_prop = g_strconcat(prop, "-axis", NULL);
+    char *name_prop = g_strconcat(prop, "-name", NULL);
+    char *names = ns_inline_style_get(style, name_prop);
+    char *axes = ns_inline_style_get(style, axis_prop);
+    char *insets = prop[0] == 'v' ? ns_inline_style_get(style, "view-timeline-inset")
+                                  : NULL;
+    char *out = !names || !axes || (prop[0] == 'v' && !insets) ? NULL
+              : insets ? ns_css_view_timeline_compose(names, axes, insets)
+                       : ns_css_scroll_timeline_compose(names, axes);
+    g_free(axis_prop);
+    g_free(name_prop);
+    g_free(names);
+    g_free(axes);
+    g_free(insets);
+    if (out && !*out) g_clear_pointer(&out, g_free);
+    return out;
+}
+
 char *
 ns_inline_style_get(const char *style, const char *prop)
 {
@@ -29658,6 +29942,10 @@ ns_inline_style_get(const char *style, const char *prop)
         g_free(pos);
         g_free(img);
         return inline_get_memo_keep(style, prop, r);
+    }
+    if (timeline_shorthand_name(prop)) {
+        char *r = inline_timeline_shorthand(style, prop);
+        if (r) return inline_get_memo_keep(style, prop, r);
     }
     if (g_ascii_strcasecmp(prop, "animation-range") == 0) {
         char *st = ns_inline_style_get(style, "animation-range-start");
@@ -30165,6 +30453,17 @@ inline_anim_member_ids(const char *prop, int out[16])
         out[1] = NS_CSS_ANIMATION_RANGE_END;
         return 2;
     }
+    if (strcmp(prop, "scroll-timeline") == 0) {
+        out[0] = NS_CSS_SCROLL_TIMELINE_NAME;
+        out[1] = NS_CSS_SCROLL_TIMELINE_AXIS;
+        return 2;
+    }
+    if (strcmp(prop, "view-timeline") == 0) {
+        out[0] = NS_CSS_VIEW_TIMELINE_NAME;
+        out[1] = NS_CSS_VIEW_TIMELINE_AXIS;
+        out[2] = NS_CSS_VIEW_TIMELINE_INSET;
+        return 3;
+    }
     if (strcmp(prop, "list-style") == 0) {
         out[0] = NS_CSS_LIST_STYLE_TYPE;
         out[1] = NS_CSS_LIST_STYLE_POSITION;
@@ -30283,7 +30582,10 @@ ns_inline_style_set(const char *style, const char *prop, const char *value)
     gboolean append_after_all = active_all != NULL;
     g_free(active_all);
     int anim_member_ids[16] = {0};
-    int n_anim_members = inline_anim_member_ids(prop, anim_member_ids);
+    gboolean keeps_reference = value && strstr(value, "var(") &&
+                               timeline_shorthand_name(prop);
+    int n_anim_members = keeps_reference
+        ? 0 : inline_anim_member_ids(prop, anim_member_ids);
     char *anim_expanded = NULL;
     if (n_anim_members > 0 && value && *value) {
         anim_expanded = inline_anim_expanded(prop, value);
