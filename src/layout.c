@@ -5359,7 +5359,7 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
         }
         emit_field_text(ctx->attrs, n, val_start, any ? disp_end : val_start,
                         NS_FIELD_TEXT_LINES, 0);
-        g_string_append(ctx->out, "\xc2\xa0");
+        g_string_append(ctx->out, "\xe2\x80\x8b");
         ns_inline_attr_kind ta_kind = focused
                                        ? NS_INLINE_INPUT_FIELD_FOCUSED
                                        : NS_INLINE_INPUT_FIELD;
@@ -10043,14 +10043,7 @@ inline_layout(ns_box *box, double content_width, const ns_style *parent_style)
 
     if (box->inline_atomics && box->inline_atomics->len > 0) {
         ns_pango_layout_set_text(layout, box->text, -1);
-        if (ns_pango_layout_get_width(layout) < 0 &&
-            ns_pango_layout_get_alignment(layout) != NS_PANGO_ALIGN_LEFT) {
-            int pw, ph;
-            ns_pango_layout_get_pixel_size(layout, &pw, &ph);
-            if (pw <= content_width)
-                ns_pango_layout_set_width(layout,
-                                          ns_paint_layout_width_units(content_width));
-        }
+        ns_paint_align_unwrapped_lines(layout, content_width);
         double *line_tops = g_new0(double, line_count);
         double *line_pango_h = g_new0(double, line_count);
         NsPangoLayoutIter *iter = ns_pango_layout_get_iter(layout);

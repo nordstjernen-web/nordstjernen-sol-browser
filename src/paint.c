@@ -5366,16 +5366,22 @@ ns_paint_start_align_overflow(NsPangoLayout *layout)
         ns_pango_layout_set_alignment(layout, start);
 }
 
-static void
-apply_nowrap_align_width(NsPangoLayout *layout, const ns_box *b)
+void
+ns_paint_align_unwrapped_lines(NsPangoLayout *layout, double content_width)
 {
-    if (ns_pango_layout_get_width(layout) >= 0) return;
-    NsPangoAlignment al = ns_pango_layout_get_alignment(layout);
-    if (al == NS_PANGO_ALIGN_LEFT) return;
-    int pw, ph;
-    ns_pango_layout_get_pixel_size(layout, &pw, &ph);
-    if (pw <= b->content_width)
-        ns_pango_layout_set_width(layout, ns_paint_layout_width_units(b->content_width));
+    if (ns_pango_layout_get_width(layout) >= 0 ||
+        ns_pango_layout_get_alignment(layout) == NS_PANGO_ALIGN_LEFT)
+        return;
+    int natural_width, natural_height;
+    ns_pango_layout_get_pixel_size(layout, &natural_width, &natural_height);
+    if (natural_width > content_width) {
+#ifdef NS_USE_WEB_TEXT_LIB
+        ns_pango_layout_set_wrap(layout, NS_PANGO_WRAP_NONE);
+#else
+        return;
+#endif
+    }
+    ns_pango_layout_set_width(layout, ns_paint_layout_width_units(content_width));
 }
 
 static void paint_walk(cairo_t *cr, const ns_box *b, const char *highlight);
@@ -6627,7 +6633,7 @@ paint_inline_make_layout(const ns_box *b, const ns_style *s,
     ns_pango_attr_list_unref(attrs);
 
     ns_paint_apply_text_align(layout, s);
-    apply_nowrap_align_width(layout, b);
+    ns_paint_align_unwrapped_lines(layout, b->content_width);
     ns_paint_start_align_overflow(layout);
     return layout;
 }
@@ -8530,7 +8536,7 @@ ns_paint_build_inline_layout(cairo_t *cr, const ns_box *b)
     ns_pango_attr_list_unref(attrs);
 
     ns_paint_apply_text_align(layout, s);
-    apply_nowrap_align_width(layout, b);
+    ns_paint_align_unwrapped_lines(layout, b->content_width);
     ns_paint_start_align_overflow(layout);
     return layout;
 }

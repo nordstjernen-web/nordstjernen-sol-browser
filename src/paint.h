@@ -199,6 +199,7 @@ typedef struct ns_css_line_height {
 void ns_paint_apply_css_line_spacing(NsPangoLayout *layout,
                                      const ns_style *style);
 void ns_paint_start_align_overflow(NsPangoLayout *layout);
+void ns_paint_align_unwrapped_lines(NsPangoLayout *layout, double content_width);
 
 gboolean ns_paint_li_is_inside(const ns_style *li_style);
 void     ns_paint_list_ordinals_begin(void);
