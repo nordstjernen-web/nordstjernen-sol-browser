@@ -18,6 +18,11 @@ Changelog:
 * Settings: the confirmation names settings as the page does, and is
   skipped for the cache switch and for changes that only make the
   browser safer, such as turning on "Do Not Track" or turning off WebGL.
+* A line that holds an icon or another inline box keeps the page's
+  `line-height` on the first layout. The first time a text was measured
+  such a line took the font's own height, and only the next layout of the
+  same text got it right, so headlines on lemonde.fr, elpais.com and
+  theguardian.com were a few pixels too tall.
 * Settings: cancelling the uBlock Origin Lite installation makes its
   button usable again, clearing browsing data no longer reports the
   history as cleared before that is confirmed, and custom home page and
