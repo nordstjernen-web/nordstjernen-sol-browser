@@ -136,6 +136,7 @@ typedef enum
   NS_PANGO_ATTR_WIDTH,             /* NsPangoAttrInt */
   NS_PANGO_ATTR_WORD_SPACING,      /* NsPangoAttrInt */
   NS_PANGO_ATTR_SKIP_INK,          /* NsPangoAttrInt */
+  NS_PANGO_ATTR_BREAK_GLUE,
 } NsPangoAttrType;
 
 /**
@@ -563,6 +564,11 @@ NS_PANGO_AVAILABLE_IN_1_4
 NsPangoAttribute *        ns_pango_attr_fallback_new                 (gboolean                    enable_fallback);
 NS_PANGO_AVAILABLE_IN_1_6
 NsPangoAttribute *        ns_pango_attr_letter_spacing_new           (int                         letter_spacing);
+#define NS_PANGO_GLUE_NEXT 1
+#define NS_PANGO_GLUE_PREVIOUS 2
+
+NS_PANGO_AVAILABLE_IN_ALL
+NsPangoAttribute *        ns_pango_attr_break_glue_new               (int                         glue);
 NS_PANGO_AVAILABLE_IN_ALL
 NsPangoAttribute *        ns_pango_attr_shape_new                    (const NsPangoRectangle        *ink_rect,
                                                                  const NsPangoRectangle        *logical_rect);

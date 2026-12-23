@@ -105,6 +105,7 @@ typedef struct ns_inline_attr {
     double box_w, box_h;
     double rise_px;
     gboolean native_chrome;
+    gboolean closes_box;
     guint8 r, g, b, a;
     ns_field_text_map value_map;
     gsize value_skip;
@@ -122,6 +123,7 @@ typedef struct ns_inline_atomic {
     double owner_offset_x;
     double owner_offset_y;
     double rise_px;
+    gboolean out_of_flow;
 } ns_inline_atomic;
 
 typedef struct ns_box_media {
