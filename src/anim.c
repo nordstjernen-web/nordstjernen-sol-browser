@@ -105,6 +105,7 @@ typedef struct ns_anim_state {
     GPtrArray     *scripts;
     GHashTable    *base_values;
     ns_style      *prev_style;
+    ns_style      *parent_style;
     guint          run_generation;
     gboolean       watch_size;
     gboolean       has_used_size;
@@ -231,6 +232,7 @@ ns_anim_state_free(gpointer data)
     if (s->scripts) g_ptr_array_free(s->scripts, TRUE);
     if (s->base_values) g_hash_table_destroy(s->base_values);
     ns_style_free(s->prev_style);
+    ns_style_free(s->parent_style);
     g_free(s);
 }
 
@@ -250,6 +252,8 @@ static gboolean advance_run(ns_anim *a, ns_anim_run *r, gint64 now_us);
 static void partial_free(gpointer data);
 static void chan_cancel(ns_anim *a, ns_anim_state *s, ns_anim_chan *ch, gint64 now_us);
 static double run_active_ms(const ns_anim_run *r);
+static void run_resolve_partials(const ns_anim_state *s, ns_anim_run *r,
+                                 const ns_style *st);
 static void ns_anim_apply(ns_anim *a, GHashTable *styles);
 static gboolean advance_chan(ns_anim *a, ns_anim_state *s, ns_anim_chan *ch, gint64 now_us);
 static void run_emit_progress(ns_anim *a, ns_anim_state *s, ns_anim_run *r, gint64 now_us);
@@ -1453,17 +1457,15 @@ ns_anim_base_value(ns_anim *a, const ns_node *node, int prop)
 static gboolean value_is_wide_keyword(const ns_css_value *v);
 
 static ns_css_value *
-resolve_wide_keyword(const ns_css_value *v, int prop, GHashTable *styles,
-                     const ns_node *node, const ns_css_value *under)
+resolve_wide_keyword(const ns_css_value *v, int prop, const ns_style *parent,
+                     const ns_css_value *under)
 {
     if (!value_is_wide_keyword(v)) return ns_css_value_dup((ns_css_value *)v);
     const char *k = v->u.keyword;
     gboolean unset = strcmp(k, "unset") == 0;
-    if (strcmp(k, "inherit") == 0 || (unset && ns_css_prop_inherits(prop))) {
-        const ns_style *ps = node && node->parent
-            ? g_hash_table_lookup(styles, node->parent) : NULL;
-        if (ps && ps->values[prop]) return ns_css_value_dup(ps->values[prop]);
-    }
+    if ((strcmp(k, "inherit") == 0 || (unset && ns_css_prop_inherits(prop))) &&
+        parent && parent->values[prop])
+        return ns_css_value_dup(parent->values[prop]);
     if (strcmp(k, "inherit") == 0 || strcmp(k, "initial") == 0 || unset) {
         ns_css_value *init = initial_value_for(prop);
         return init ? init : ns_css_value_dup((ns_css_value *)v);
@@ -1472,18 +1474,16 @@ resolve_wide_keyword(const ns_css_value *v, int prop, GHashTable *styles,
 }
 
 static ns_css_value *
-resolve_stop_value(const ns_css_value *v, int prop, GHashTable *styles,
-                   const ns_node *node, const ns_css_value *under, const ns_style *st)
+resolve_stop_value(const ns_css_value *v, int prop, const ns_style *parent,
+                   const ns_css_value *under, const ns_style *st)
 {
     if (prop == NS_CSS_COLOR && ns_css_keyword_is(v, "currentcolor")) {
-        const ns_style *ps = node && node->parent
-            ? g_hash_table_lookup(styles, node->parent) : NULL;
-        if (ps && ps->values[NS_CSS_COLOR] &&
-            !ns_css_keyword_is(ps->values[NS_CSS_COLOR], "currentcolor"))
-            return ns_css_value_dup(ps->values[NS_CSS_COLOR]);
+        if (parent && parent->values[NS_CSS_COLOR] &&
+            !ns_css_keyword_is(parent->values[NS_CSS_COLOR], "currentcolor"))
+            return ns_css_value_dup(parent->values[NS_CSS_COLOR]);
         return initial_value_for(NS_CSS_COLOR);
     }
-    return currentcolor_used(prop, resolve_wide_keyword(v, prop, styles, node, under), st);
+    return currentcolor_used(prop, resolve_wide_keyword(v, prop, parent, under), st);
 }
 
 static gboolean
@@ -1502,6 +1502,60 @@ composite_onto(int prop, const ns_css_value *under, const ns_css_value *v, int c
     return out ? out : ns_css_value_dup(v);
 }
 
+static ns_css_value *
+partial_resolve(const ns_anim_partial *pa, int prop, const ns_css_value *base,
+                const ns_style *parent, const ns_style *st)
+{
+    ns_css_value *under = value_or_initial_used(prop, base, st);
+    ns_css_value *rfrom = pa->from
+        ? resolve_stop_value(pa->from, prop, parent, under, st) : NULL;
+    ns_css_value *rto = pa->to
+        ? resolve_stop_value(pa->to, prop, parent, under, st) : NULL;
+    ns_css_value *cfrom = composite_onto(prop, under, rfrom, pa->from_composite);
+    ns_css_value *cto = composite_onto(prop, under, rto, pa->to_composite);
+    const ns_css_value *from = cfrom ? cfrom : under;
+    const ns_css_value *to = cto ? cto : under;
+    ns_css_value *out = from && to
+        ? ns_css_value_interpolate_prop(prop, from, to, pa->t) : NULL;
+    ns_css_value_clamp_animated(prop, out);
+    if (!out && from && to) out = ns_css_value_dup(pa->t < 0.5 ? from : to);
+    ns_css_value_free(rfrom);
+    ns_css_value_free(rto);
+    ns_css_value_free(cfrom);
+    ns_css_value_free(cto);
+    ns_css_value_free(under);
+    return out;
+}
+
+static void
+run_resolve_partials(const ns_anim_state *s, ns_anim_run *r, const ns_style *st)
+{
+    if (!st || !r->partials || g_hash_table_size(r->partials) == 0) return;
+    GHashTableIter it;
+    gpointer key, val;
+    g_hash_table_iter_init(&it, r->partials);
+    while (g_hash_table_iter_next(&it, &key, &val)) {
+        int prop = GPOINTER_TO_INT(key);
+        const ns_css_value *base = s->base_values
+            ? g_hash_table_lookup(s->base_values, key) : NULL;
+        if (!base) base = st->values[prop];
+        else if (base->kind == 0 && !base->u.keyword) base = NULL;
+        ns_css_value *out = partial_resolve(val, prop, base, s->parent_style, st);
+        if (out) g_hash_table_insert(r->values, key, out);
+    }
+}
+
+static void
+state_note_parent(ns_anim_state *s, GHashTable *styles)
+{
+    ns_style *parent = s->node->parent
+        ? g_hash_table_lookup(styles, s->node->parent) : NULL;
+    if (parent == s->parent_style) return;
+    ns_style_free(s->parent_style);
+    s->parent_style = parent;
+    if (parent) parent->ref++;
+}
+
 static void
 ns_anim_apply(ns_anim *a, GHashTable *styles)
 {
@@ -1516,6 +1570,7 @@ ns_anim_apply(ns_anim *a, GHashTable *styles)
         st = ns_style_unshare(styles, key, st);
         gboolean mutated = FALSE;
         if (s->base_values) g_hash_table_remove_all(s->base_values);
+        state_note_parent(s, styles);
         if (s->chans)
             for (guint i = 0; i < s->chans->len; i++) {
                 ns_anim_chan *ch = s->chans->pdata[i];
@@ -1528,41 +1583,7 @@ ns_anim_apply(ns_anim *a, GHashTable *styles)
             if (!runs) continue;
             for (guint i = 0; i < runs->len; i++) {
                 ns_anim_run *r = runs->pdata[i];
-                if (r->partials && g_hash_table_size(r->partials) > 0) {
-                    GHashTableIter pit;
-                    gpointer pk, pv;
-                    g_hash_table_iter_init(&pit, r->partials);
-                    while (g_hash_table_iter_next(&pit, &pk, &pv)) {
-                        int prop = GPOINTER_TO_INT(pk);
-                        ns_anim_partial *pa = pv;
-                        const ns_css_value *base = s->base_values
-                            ? g_hash_table_lookup(s->base_values, pk) : NULL;
-                        if (base && base->kind == 0 && !base->u.keyword) base = NULL;
-                        if (!base) base = st->values[prop];
-                        ns_css_value *init = value_or_initial_used(prop, base, st);
-                        const ns_css_value *under = init;
-                        ns_css_value *rfrom = pa->from
-                            ? resolve_stop_value(pa->from, prop, styles, s->node, under, st) : NULL;
-                        ns_css_value *rto = pa->to
-                            ? resolve_stop_value(pa->to, prop, styles, s->node, under, st) : NULL;
-                        ns_css_value *cfrom = composite_onto(prop, under, rfrom,
-                                                             pa->from_composite);
-                        ns_css_value *cto = composite_onto(prop, under, rto, pa->to_composite);
-                        ns_css_value_free(rfrom);
-                        ns_css_value_free(rto);
-                        const ns_css_value *from = cfrom ? cfrom : under;
-                        const ns_css_value *to = cto ? cto : under;
-                        ns_css_value *out = from && to
-                            ? ns_css_value_interpolate_prop(prop, from, to, pa->t) : NULL;
-                        ns_css_value_clamp_animated(prop, out);
-                        if (!out && from && to)
-                            out = ns_css_value_dup(pa->t < 0.5 ? from : to);
-                        ns_css_value_free(cfrom);
-                        ns_css_value_free(cto);
-                        ns_css_value_free(init);
-                        if (out) g_hash_table_insert(r->values, pk, out);
-                    }
-                }
+                run_resolve_partials(s, r, st);
                 if (!r->values) continue;
                 GHashTableIter vit;
                 gpointer vk, vv;
@@ -2044,6 +2065,7 @@ ns_anim_tick(ns_anim *a, gint64 now_us)
                     r->start_us = now_us;
                 }
                 if (advance_run(a, r, now_us) && visible) any = TRUE;
+                run_resolve_partials(s, r, s->prev_style);
                 run_emit_progress(a, s, r, now_us);
             }
         }
@@ -2623,8 +2645,10 @@ ns_anim_scroll_resample(ns_anim *a, gboolean *out_layout)
     g_hash_table_iter_init(&it, a->states);
     while (g_hash_table_iter_next(&it, &key, &val)) {
         ns_anim_state *s = val;
-        for (guint i = 0; s->runs && i < s->runs->len; i++)
+        for (guint i = 0; s->runs && i < s->runs->len; i++) {
             any |= run_scroll_resample(a, s->runs->pdata[i], &layout);
+            run_resolve_partials(s, s->runs->pdata[i], s->prev_style);
+        }
     }
     if (out_layout) *out_layout = layout;
     return any;
