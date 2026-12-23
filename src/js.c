@@ -61,6 +61,7 @@ JSClassID ns_new_class_id(JSClassID *pclass_id)
 #include "config.h"
 #include "cookies.h"
 #include "css.h"
+#include "text_case.h"
 #include "css_anchor.h"
 #include "css_color.h"
 #include "datetime.h"
@@ -72,6 +73,7 @@ JSClassID ns_new_class_id(JSClassID *pclass_id)
 #include "image.h"
 #include "js_brand.h"
 #include "js_realm.h"
+#include "motion_path.h"
 #include "layout.h"
 #include "net.h"
 #include "paint.h"
@@ -4011,6 +4013,7 @@ typedef enum {
     NS_LIVE_TABLE_TBODIES,
     NS_LIVE_ROW_CELLS,
     NS_LIVE_MAP_AREAS,
+    NS_LIVE_OPTIONS,
 } ns_live_kind;
 
 typedef struct {
@@ -8464,42 +8467,23 @@ ns_inner_text_emit_tab(ns_inner_text_ctx *c)
     c->have_text = TRUE;
 }
 
-static char *
-ns_inner_text_apply_transform(const char *src, const char *tt)
+static gunichar
+ns_inner_text_char_before(const ns_inner_text_ctx *c)
 {
-    if (!src || !tt) return NULL;
-    if (strcmp(tt, "uppercase") == 0) return g_utf8_strup(src, -1);
-    if (strcmp(tt, "lowercase") == 0) return g_utf8_strdown(src, -1);
-    if (strcmp(tt, "capitalize") == 0) {
-        GString *out = g_string_new(NULL);
-        gboolean at_word_start = TRUE;
-        for (const char *p = src; *p; ) {
-            gunichar ch = g_utf8_get_char(p);
-            const char *next = g_utf8_next_char(p);
-            if (g_unichar_isspace(ch) || ch == '-' || ch == '/') {
-                g_string_append_len(out, p, next - p);
-                at_word_start = TRUE;
-            } else if (at_word_start) {
-                char buf[8];
-                gint nb = g_unichar_to_utf8(g_unichar_totitle(ch), buf);
-                g_string_append_len(out, buf, nb);
-                at_word_start = FALSE;
-            } else {
-                g_string_append_len(out, p, next - p);
-            }
-            p = next;
-        }
-        return g_string_free(out, FALSE);
-    }
-    return NULL;
+    if (c->pending_space || c->pending_breaks > 0 || c->out->len == 0) return 0;
+    const char *end = c->out->str + c->out->len;
+    return g_utf8_get_char(g_utf8_prev_char(end));
 }
 
 static void
-ns_inner_text_emit_text(ns_inner_text_ctx *c, const char *t,
+ns_inner_text_emit_text(ns_inner_text_ctx *c, const ns_node *node,
                         ns_inner_text_ws ws, const char *tt)
 {
+    const char *t = node->text;
     if (!t) return;
-    char *xf = tt ? ns_inner_text_apply_transform(t, tt) : NULL;
+    char *xf = tt
+        ? ns_text_transform(t, tt, ns_css_node_language(node),
+                            ns_inner_text_char_before(c)) : NULL;
     const char *src = xf ? xf : t;
     for (const char *p = src; *p; p++) {
         unsigned char ch = (unsigned char)*p;
@@ -8578,7 +8562,7 @@ ns_inner_text_collect_svg(const ns_node *n, ns_inner_text_ctx *c,
     if (depth >= 512) return;
     for (const ns_node *ch = n->first_child; ch; ch = ch->next_sibling) {
         if (ch->kind == NS_NODE_TEXT) {
-            if (in_text) ns_inner_text_emit_text(c, ch->text, NS_IT_WS_NORMAL, tt);
+            if (in_text) ns_inner_text_emit_text(c, ch, NS_IT_WS_NORMAL, tt);
         } else if (ch->kind == NS_NODE_ELEMENT &&
                    !ns_inner_text_svg_unrendered(ch->name)) {
             gboolean text = in_text ||
@@ -8640,7 +8624,7 @@ ns_inner_text_collect(ns_js *js, const ns_node *n, ns_inner_text_ctx *c,
                 ? g_hash_table_lookup(js->style_table, n->parent) : NULL;
             if (ns_inner_text_table_container(ps, n->parent->name)) return;
         }
-        ns_inner_text_emit_text(c, n->text, ws, tt);
+        ns_inner_text_emit_text(c, n, ws, tt);
         return;
     }
     if (n->kind != NS_NODE_ELEMENT) return;
@@ -18874,14 +18858,155 @@ ns_make_dom_rect(JSContext *ctx, double x, double y, double w, double h)
     return r;
 }
 
+typedef struct ns_range_bounds {
+    const ns_node *start, *end;
+    int start_offset, end_offset;
+} ns_range_bounds;
+
+static const ns_node *
+ns_range_boundary(JSContext *ctx, JSValueConst range, const char *container,
+                  const char *offset_name, int *offset)
+{
+    JSValue node = JS_GetPropertyStr(ctx, range, container);
+    JSValue at = JS_GetPropertyStr(ctx, range, offset_name);
+    const ns_node *n = ns_unwrap_element(node);
+    if (JS_ToInt32(ctx, offset, at) < 0) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        *offset = 0;
+    }
+    JS_FreeValue(ctx, at);
+    JS_FreeValue(ctx, node);
+    return n;
+}
+
+static gboolean
+ns_range_read_bounds(JSContext *ctx, JSValueConst range, ns_range_bounds *b)
+{
+    b->start = ns_range_boundary(ctx, range, "startContainer", "startOffset",
+                                 &b->start_offset);
+    b->end = ns_range_boundary(ctx, range, "endContainer", "endOffset",
+                               &b->end_offset);
+    return b->start && b->end;
+}
+
+static const ns_node *
+ns_range_node_at(const ns_node *container, int offset, gboolean is_end)
+{
+    const ns_node *root = ns_node_root(container);
+    if (container->kind == NS_NODE_TEXT)
+        return is_end ? ns_node_next_in_subtree(container, root, FALSE)
+                      : container;
+    const ns_node *c = container->first_child;
+    while (c && offset-- > 0) c = c->next_sibling;
+    return c ? c : ns_node_next_in_subtree(container, root, FALSE);
+}
+
+static gboolean
+ns_node_is_inclusive_ancestor(const ns_node *a, const ns_node *n)
+{
+    while (n && n != a) n = n->parent;
+    return n != NULL;
+}
+
+static gboolean
+ns_range_selects(const ns_range_bounds *b, const ns_node *n)
+{
+    return n && n->kind == NS_NODE_ELEMENT &&
+           !ns_node_is_inclusive_ancestor(n, b->start) &&
+           !ns_node_is_inclusive_ancestor(n, b->end);
+}
+
+static void ns_element_collect_page_rects(JSContext *ctx, JSValueConst this_val,
+                                          GArray *out);
+static JSValue ns_client_rect_list(JSContext *ctx, const GArray *rects,
+                                   double dx, double dy);
+static void ns_point_to_client(JSContext *ctx, const ns_node *node,
+                               double *x, double *y);
+static gsize ns_text_byte_offset(const ns_node *text, glong utf16_offset);
+
+static void
+ns_range_add_element_rects(JSContext *ctx, const ns_node *element, GArray *out)
+{
+    JSValue wrapper = ns_make_element(ctx, element);
+    ns_element_collect_page_rects(ctx, wrapper, out);
+    JS_FreeValue(ctx, wrapper);
+}
+
+static void
+ns_range_add_text_rects(ns_js *js, const ns_range_bounds *b,
+                        const ns_node *text, GArray *out)
+{
+    if (!js->layout_root || !text->text) return;
+    gsize start = text == b->start ? ns_text_byte_offset(text, b->start_offset) : 0;
+    gsize end = text == b->end ? ns_text_byte_offset(text, b->end_offset)
+                               : strlen(text->text);
+    GArray *rects = ns_box_text_rects(js->layout_root, text, start, end,
+                                      js->style_table);
+    if (!rects) return;
+    g_array_append_vals(out, rects->data, rects->len);
+    g_array_free(rects, TRUE);
+}
+
+static GArray *
+ns_range_collect_rects(JSContext *ctx, ns_js *js, JSValueConst range,
+                       double *dx, double *dy)
+{
+    ns_range_bounds b;
+    if (!js || !ns_range_read_bounds(ctx, range, &b)) return NULL;
+    ns_js_flush_layout(js);
+    ns_point_to_client(ctx, b.start, dx, dy);
+    ns_js_flush_layout(js);
+    GArray *out = g_array_new(FALSE, FALSE, sizeof(double));
+    const ns_node *root = ns_node_root(b.start);
+    const ns_node *stop = ns_range_node_at(b.end, b.end_offset, TRUE);
+    for (const ns_node *n = ns_range_node_at(b.start, b.start_offset, FALSE);
+         n && n != stop; n = ns_node_next_in_subtree(n, root, TRUE)) {
+        if (n->kind == NS_NODE_TEXT)
+            ns_range_add_text_rects(js, &b, n, out);
+        else if (ns_range_selects(&b, n) && !ns_range_selects(&b, n->parent))
+            ns_range_add_element_rects(ctx, n, out);
+    }
+    return out;
+}
+
+static void
+ns_rects_union(const GArray *rects, double *x, double *y, double *w, double *h)
+{
+    double x1 = 0, y1 = 0;
+    gboolean any = FALSE;
+    for (guint i = 0; i + 3 < rects->len; i += 4) {
+        const double *r = &g_array_index(rects, double, i);
+        if (any && r[2] == 0 && r[3] == 0) continue;
+        if (!any || (*w == 0 && *h == 0)) {
+            *x = r[0]; *y = r[1]; x1 = r[0] + r[2]; y1 = r[1] + r[3];
+            any = TRUE;
+        } else {
+            *x = MIN(*x, r[0]);
+            *y = MIN(*y, r[1]);
+            x1 = MAX(x1, r[0] + r[2]);
+            y1 = MAX(y1, r[1] + r[3]);
+        }
+        *w = x1 - *x;
+        *h = y1 - *y;
+    }
+}
+
 static JSValue
 ns_range_get_bounding_client_rect(JSContext *ctx, JSValueConst this_val,
                                   int argc, JSValueConst *argv)
 {
-    (void)this_val; (void)argc; (void)argv;
+    (void)argc; (void)argv;
     ns_js *js = js_from_ctx(ctx);
-    double x = 0, y = 0, w = 0, h = 0;
-    if (js && js->selection_has_range) {
+    double x = 0, y = 0, w = 0, h = 0, dx = 0, dy = 0;
+    GArray *rects = ns_range_collect_rects(ctx, js, this_val, &dx, &dy);
+    if (rects) {
+        ns_rects_union(rects, &x, &y, &w, &h);
+        if (rects->len > 0) {
+            x += dx;
+            y += dy;
+        }
+        g_array_free(rects, TRUE);
+    } else if (js && js->selection_has_range) {
         x = js->selection_x; y = js->selection_y;
         w = js->selection_w; h = js->selection_h;
     }
@@ -18893,6 +19018,13 @@ ns_range_get_client_rects(JSContext *ctx, JSValueConst this_val,
                           int argc, JSValueConst *argv)
 {
     ns_js *js = js_from_ctx(ctx);
+    double dx = 0, dy = 0;
+    GArray *rects = ns_range_collect_rects(ctx, js, this_val, &dx, &dy);
+    if (rects) {
+        JSValue list = ns_client_rect_list(ctx, rects, dx, dy);
+        g_array_free(rects, TRUE);
+        return list;
+    }
     JSValue arr = JS_NewArray(ctx);
     if (js && js->selection_has_range) {
         JSValue r = ns_range_get_bounding_client_rect(ctx, this_val, argc, argv);
@@ -21504,6 +21636,10 @@ ns_pseudo_substyle(const ns_style *s, const char *pseudo)
     if (strcmp(pseudo, "-webkit-progress-value") == 0 ||
         strcmp(pseudo, "-moz-progress-bar") == 0)
         return s->progress_value;
+    if (strcmp(pseudo, "-webkit-slider-runnable-track") == 0)
+        return s->slider_track;
+    if (strcmp(pseudo, "-webkit-slider-thumb") == 0) return s->slider_thumb;
+    if (strcmp(pseudo, "-webkit-progress-bar") == 0) return s->progress_bar;
     return NULL;
 }
 
@@ -21643,7 +21779,7 @@ static const char *const ns_css_computed_props[] = {
     "ruby-position", "scrollbar-color", "shape-rendering", "stroke", "stroke-dasharray",
     "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
     "stroke-opacity", "stroke-width", "tab-size", "text-align", "text-align-last",
-    "text-anchor", "text-combine-upright", "text-decoration-line", "text-decoration-skip-ink",
+    "text-anchor", "text-box-edge", "text-box-trim", "text-combine-upright", "text-decoration-line", "text-decoration-skip-ink",
     "text-decoration-skip-spaces", "text-emphasis-color", "text-emphasis-position",
     "text-emphasis-style", "text-indent", "text-justify", "text-rendering", "text-shadow",
     "text-size-adjust", "text-transform", "text-underline-offset", "text-underline-position",
@@ -21670,7 +21806,7 @@ static const char *const ns_css_computed_props[] = {
     "border-top-right-radius", "border-top-style", "border-top-width", "bottom",
     "box-decoration-break", "box-shadow", "box-sizing", "break-after", "break-before",
     "break-inside", "clear", "clip", "clip-path", "column-count", "column-gap", "column-height",
-    "column-span", "column-width", "contain", "contain-intrinsic-height",
+    "column-fill", "column-span", "column-width", "contain", "contain-intrinsic-height",
     "contain-intrinsic-width", "container-name", "container-type", "content",
     "content-visibility", "corner-bottom-left-shape", "corner-bottom-right-shape",
     "corner-end-end-shape", "corner-end-start-shape", "corner-start-end-shape",
@@ -46200,13 +46336,10 @@ ns_box_accumulate_transform(const ns_box *box, ns_mat4 *out)
         ns_mat4_identity(&m);
         gboolean local = FALSE;
         if (b->style &&
-            (b->style->values[NS_CSS_TRANSFORM] ||
-             b->style->values[NS_CSS_TRANSLATE] ||
-             b->style->values[NS_CSS_ROTATE] ||
-             b->style->values[NS_CSS_SCALE])) {
+            ns_box_has_transform_values(b)) {
             ns_css_transform eff;
             eff.n_ops = 0;
-            ns_css_style_effective_transform(b->style, NULL, &eff);
+            ns_box_effective_transform(b, NULL, &eff);
             if (eff.n_ops > 0) {
                 double bx, by, bw, bh;
                 ns_box_border_box(b, &bx, &by, &bw, &bh);
@@ -46545,28 +46678,50 @@ ns_block_box_for_this(JSContext *ctx, JSValueConst this_val)
     return ns_box_wraps_blocks_in_inline(b) ? NULL : b;
 }
 
+static void
+ns_box_fragments_union(const ns_box *b, double *x, double *y,
+                       double *w, double *h)
+{
+    ns_box_visual_border_box(b, x, y, w, h);
+    double x1 = *x + *w, y1 = *y + *h;
+    for (b = b->next_fragment; b; b = b->next_fragment) {
+        double fx, fy, fw, fh;
+        ns_box_visual_border_box(b, &fx, &fy, &fw, &fh);
+        *x = MIN(*x, fx);
+        *y = MIN(*y, fy);
+        x1 = MAX(x1, fx + fw);
+        y1 = MAX(y1, fy + fh);
+    }
+    *w = x1 - *x;
+    *h = y1 - *y;
+}
+
+static gboolean
+ns_element_page_rect(JSContext *ctx, JSValueConst this_val,
+                     double *x, double *y, double *w, double *h)
+{
+    const ns_node *node = ns_unwrap_element(this_val);
+    if (ns_svg_foreign_client_rect(ctx, node, x, y, w, h)) return TRUE;
+    const ns_box *b = ns_box_for_this(ctx, this_val);
+    if (!b)
+        return ns_svg_client_rect(ctx, node, x, y, w, h) ||
+               ns_row_group_rect_for_this(ctx, this_val, x, y, w, h) ||
+               ns_inline_rect_for_this(ctx, this_val, x, y, w, h);
+    if (b->next_fragment)
+        ns_box_fragments_union(b, x, y, w, h);
+    else if (!ns_block_in_inline_rect(b, TRUE, x, y, w, h))
+        ns_box_visual_border_box(b, x, y, w, h);
+    return TRUE;
+}
+
 static JSValue
 ns_element_getBoundingClientRect(JSContext *ctx, JSValueConst this_val,
                                  int argc, JSValueConst *argv)
 {
     (void)argc; (void)argv;
     double x = 0, y = 0, w = 0, h = 0;
-    const ns_node *node = ns_unwrap_element(this_val);
-    if (ns_svg_foreign_client_rect(ctx, node, &x, &y, &w, &h)) {
-        ns_point_to_client(ctx, node, &x, &y);
-        return ns_make_dom_rect(ctx, x, y, w, h);
-    }
-    const ns_box *b = ns_box_for_this(ctx, this_val);
-    gboolean got_box = b != NULL;
-    if (!b && ns_svg_client_rect(ctx, node, &x, &y, &w, &h))
-        got_box = TRUE;
-    else if (!b && ns_row_group_rect_for_this(ctx, this_val, &x, &y, &w, &h))
-        got_box = TRUE;
-    else if (!b && ns_inline_rect_for_this(ctx, this_val, &x, &y, &w, &h))
-        got_box = TRUE;
-    if (b && !ns_block_in_inline_rect(b, TRUE, &x, &y, &w, &h))
-        ns_box_visual_border_box(b, &x, &y, &w, &h);
-    if (got_box) ns_point_to_client(ctx, node, &x, &y);
+    if (ns_element_page_rect(ctx, this_val, &x, &y, &w, &h))
+        ns_point_to_client(ctx, ns_unwrap_element(this_val), &x, &y);
     return ns_make_dom_rect(ctx, x, y, w, h);
 }
 
@@ -48677,7 +48832,7 @@ ns_input_set_files(JSContext *ctx, JSValueConst this_val, JSValueConst val)
 static ns_node *
 ns_element_find_shadow_child(const ns_node *host)
 {
-    if (!host) return NULL;
+    if (!host || !ns_dom_shadow_marker_seen()) return NULL;
     for (ns_node *c = host->first_child; c; c = c->next_sibling) {
         if (c->kind != NS_NODE_ELEMENT) continue;
         if (ns_element_has_shadow_marker(c))
@@ -49440,44 +49595,67 @@ ns_element_isDefaultNamespace(JSContext *ctx, JSValueConst this_val,
     return JS_NewBool(ctx, eq);
 }
 
+static void
+ns_element_collect_page_rects(JSContext *ctx, JSValueConst this_val, GArray *out)
+{
+    ns_js *js = js_from_ctx(ctx);
+    const ns_node *node = ns_unwrap_element(this_val);
+    double rect[4] = { 0 };
+    if (!ns_box_for_this(ctx, this_val)) {
+        if (js && node && node->kind == NS_NODE_ELEMENT &&
+            !ns_svg_foreign_ancestor(node)) {
+            ns_js_flush_layout(js);
+            if (ns_element_is_display_contents(js, node)) return;
+            GArray *rects = js->layout_root
+                ? ns_box_inline_rects_for_dom(js->layout_root, node) : NULL;
+            gboolean fragmented = rects && rects->len >= 8;
+            if (fragmented) g_array_append_vals(out, rects->data, rects->len);
+            if (rects) g_array_free(rects, TRUE);
+            if (fragmented) return;
+        }
+        if (!ns_svg_client_rect(ctx, node, &rect[0], &rect[1],
+                                &rect[2], &rect[3]) &&
+            !ns_inline_rect_for_this(ctx, this_val, &rect[0], &rect[1],
+                                     &rect[2], &rect[3]))
+            return;
+    }
+    const ns_box *box = ns_box_for_this(ctx, this_val);
+    if (box && box->next_fragment) {
+        for (; box; box = box->next_fragment) {
+            ns_box_visual_border_box(box, &rect[0], &rect[1], &rect[2], &rect[3]);
+            g_array_append_vals(out, rect, G_N_ELEMENTS(rect));
+        }
+        return;
+    }
+    ns_element_page_rect(ctx, this_val, &rect[0], &rect[1], &rect[2], &rect[3]);
+    g_array_append_vals(out, rect, G_N_ELEMENTS(rect));
+}
+
+static JSValue
+ns_client_rect_list(JSContext *ctx, const GArray *rects, double dx, double dy)
+{
+    JSValue arr = JS_NewArray(ctx);
+    for (guint i = 0; i + 3 < rects->len; i += 4) {
+        const double *r = &g_array_index(rects, double, i);
+        JS_SetPropertyUint32(ctx, arr, i / 4,
+                             ns_make_dom_rect(ctx, r[0] + dx, r[1] + dy,
+                                              r[2], r[3]));
+    }
+    return arr;
+}
+
 static JSValue
 ns_element_getClientRects(JSContext *ctx, JSValueConst this_val,
                           int argc, JSValueConst *argv)
 {
     (void)argc; (void)argv;
-    JSValue arr = JS_NewArray(ctx);
-    if (!ns_box_for_this(ctx, this_val)) {
-        ns_js *js = js_from_ctx(ctx);
-        const ns_node *node = ns_unwrap_element(this_val);
-        if (js && node && node->kind == NS_NODE_ELEMENT &&
-            !ns_svg_foreign_ancestor(node)) {
-            ns_js_flush_layout(js);
-            if (ns_element_is_display_contents(js, node)) return arr;
-            GArray *rects = js->layout_root
-                ? ns_box_inline_rects_for_dom(js->layout_root, node) : NULL;
-            if (rects && rects->len >= 8) {
-                for (guint i = 0; i + 3 < rects->len; i += 4) {
-                    double rx = g_array_index(rects, double, i);
-                    double ry = g_array_index(rects, double, i + 1);
-                    ns_point_to_client(ctx, node, &rx, &ry);
-                    JS_SetPropertyUint32(ctx, arr, i / 4,
-                        ns_make_dom_rect(ctx, rx, ry,
-                                         g_array_index(rects, double, i + 2),
-                                         g_array_index(rects, double, i + 3)));
-                }
-                g_array_free(rects, TRUE);
-                return arr;
-            }
-            if (rects) g_array_free(rects, TRUE);
-        }
-        double x, y, w, h;
-        if (!ns_svg_client_rect(ctx, ns_unwrap_element(this_val),
-                                &x, &y, &w, &h) &&
-            !ns_inline_rect_for_this(ctx, this_val, &x, &y, &w, &h))
-            return arr;
-    }
-    JSValue rect = ns_element_getBoundingClientRect(ctx, this_val, 0, NULL);
-    JS_SetPropertyUint32(ctx, arr, 0, rect);
+    double dx = 0, dy = 0;
+    GArray *rects = g_array_new(FALSE, FALSE, sizeof(double));
+    ns_element_collect_page_rects(ctx, this_val, rects);
+    if (rects->len > 0)
+        ns_point_to_client(ctx, ns_unwrap_element(this_val), &dx, &dy);
+    JSValue arr = ns_client_rect_list(ctx, rects, dx, dy);
+    g_array_free(rects, TRUE);
     return arr;
 }
 
@@ -49560,6 +49738,10 @@ ns_scrollable_overflow_walk(const ns_box *b, double *max_r, double *max_btm,
         if (ns_paint_inline_moved_extents(c, &mx0, &my0, &mx1, &my1))
             ns_scrollable_overflow_add(max_r, max_btm, min_l, min_t,
                                        mx0, my0, mx1, my1);
+        double tx0, tx1, ty1;
+        if (ns_paint_inline_truncated_text_extents(c, &tx0, &tx1, &ty1))
+            ns_scrollable_overflow_add(max_r, max_btm, min_l, min_t,
+                                       tx0, y, tx1, ty1);
         gboolean clips = FALSE;
         if (c->style) {
             static const int oprops[3] = {
@@ -49603,6 +49785,12 @@ ns_scrollable_overflow_size(const ns_box *b, double *out_w, double *out_h)
             continue;
         double x, y, w, h;
         ns_box_border_box(c, &x, &y, &w, &h);
+        double tx0, tx1, ty1;
+        if (ns_paint_inline_truncated_text_extents(c, &tx0, &tx1, &ty1)) {
+            w = MAX(x + w, tx1) - MIN(x, tx0);
+            h = MAX(y + h, ty1) - y;
+            x = MIN(x, tx0);
+        }
         if (w <= 0 && h <= 0) continue;
         double mr = MIN(x + w + c->margin.right, MAX(x + w, content_r));
         double mb = MIN(y + h + c->margin.bottom, MAX(y + h, content_btm));
@@ -50732,6 +50920,11 @@ ns_live_build(JSContext *ctx, ns_live_back *b)
     case NS_LIVE_MAP_AREAS:
         ns_live_collect_descendants(root, "area", ctx, arr, &i, 0);
         break;
+    case NS_LIVE_OPTIONS:
+        for (const ns_node *o = ns_select_next_option(root, NULL); o;
+             o = ns_select_next_option(root, o))
+            JS_SetPropertyUint32(ctx, arr, i++, ns_make_element(ctx, o));
+        break;
     }
     return arr;
 }
@@ -50807,12 +51000,33 @@ ns_live_named(JSContext *ctx, ns_live_back *b, JSValueConst snap, uint32_t len,
     return JS_UNDEFINED;
 }
 
+static gboolean
+ns_live_stale_option_count(JSContext *ctx, const ns_live_back *b,
+                           uint32_t *count)
+{
+    ns_js *js = js_from_ctx(ctx);
+    if (b->kind != NS_LIVE_OPTIONS ||
+        (js && b->has_cache && b->cache_gen == js->dom_gen))
+        return FALSE;
+    const ns_node *select = ns_unwrap_element(b->owner);
+    *count = 0;
+    for (const ns_node *o = select ? ns_select_next_option(select, NULL) : NULL;
+         o; o = ns_select_next_option(select, o))
+        (*count)++;
+    return TRUE;
+}
+
 static int
 ns_live_get_own(JSContext *ctx, JSPropertyDescriptor *desc,
                 JSValueConst obj, JSAtom prop)
 {
     ns_live_back *b = JS_GetOpaque(obj, ns_live_class_id);
     if (!b) return 0;
+    uint32_t wanted = 0, option_count = 0;
+    if (b->kind == NS_LIVE_OPTIONS && JS_AtomIsArrayIndex(ctx, &wanted, prop) &&
+        ns_live_stale_option_count(ctx, b, &option_count) &&
+        wanted >= option_count)
+        return 0;
     const char *name = JS_AtomToCString(ctx, prop);
     if (!name) return 0;
     JSValue snap = ns_live_snapshot(ctx, b);
@@ -50826,7 +51040,8 @@ ns_live_get_own(JSContext *ctx, JSPropertyDescriptor *desc,
             return 0;
         }
         if (desc) {
-            desc->flags  = JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE;
+            desc->flags  = JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE |
+                (b->kind == NS_LIVE_OPTIONS ? JS_PROP_WRITABLE : 0);
             desc->value  = JS_GetPropertyUint32(ctx, snap, idx);
             desc->getter = JS_UNDEFINED;
             desc->setter = JS_UNDEFINED;
@@ -51040,6 +51255,89 @@ ns_live_delete_property(JSContext *ctx, JSValueConst obj, JSAtom prop)
     return ret;
 }
 
+static JSValue ns_select_add(JSContext *ctx, JSValueConst this_val,
+                             int argc, JSValueConst *argv);
+
+enum { NS_SELECT_OPTIONS_MAX = 100000 };
+
+static JSValue
+ns_select_remove_option(JSContext *ctx, JSValueConst select, int index)
+{
+    ns_node *option = ns_select_option_at(ns_unwrap_element(select), index);
+    if (!option) return JS_UNDEFINED;
+    JSValue wrapper = ns_make_element(ctx, option);
+    JSValue result = ns_element_remove_self(ctx, wrapper, 0, NULL);
+    JS_FreeValue(ctx, wrapper);
+    return result;
+}
+
+static void
+ns_select_append_blank_options(JSContext *ctx, ns_node *select, uint32_t count)
+{
+    ns_js *js = js_from_ctx(ctx);
+    while (count-- > 0) {
+        ns_node *option = ns_node_new_element(g_strdup("option"));
+        ns_node_append_child(select, option);
+        if (!js) continue;
+        ns_js_record_child_change(js, select, option, NULL,
+                                  option->prev_sibling, NULL);
+        ns_js_note_mutation(js, select);
+    }
+}
+
+static void
+ns_select_resize_options(JSContext *ctx, JSValueConst select, uint32_t length)
+{
+    ns_node *sel = ns_unwrap_element_mut(select);
+    if (!sel) return;
+    uint32_t count = 0;
+    JSValue options = JS_NewArray(ctx);
+    for (const ns_node *o = ns_select_next_option(sel, NULL); o;
+         o = ns_select_next_option(sel, o))
+        JS_SetPropertyUint32(ctx, options, count++, ns_make_element(ctx, o));
+    if (length > count && length <= NS_SELECT_OPTIONS_MAX)
+        ns_select_append_blank_options(ctx, sel, length - count);
+    while (count > length) {
+        JSValue option = JS_GetPropertyUint32(ctx, options, --count);
+        JS_FreeValue(ctx, ns_element_remove_self(ctx, option, 0, NULL));
+        JS_FreeValue(ctx, option);
+    }
+    JS_FreeValue(ctx, options);
+}
+
+static int
+ns_select_store_option(JSContext *ctx, JSValueConst select, uint32_t index,
+                       JSValueConst val)
+{
+    ns_node *sel = ns_unwrap_element_mut(select);
+    if (!sel) return FALSE;
+    if (JS_IsNull(val) || JS_IsUndefined(val)) {
+        if (index <= NS_SELECT_OPTIONS_MAX)
+            JS_FreeValue(ctx, ns_select_remove_option(ctx, select, (int)index));
+        return TRUE;
+    }
+    if (!ns_node_is_tag(ns_unwrap_element(val), NS_TAG_OPTION)) {
+        JS_ThrowTypeError(ctx, "The value is not an option element");
+        return -1;
+    }
+    if (index >= NS_SELECT_OPTIONS_MAX) return TRUE;
+    JSValue length = ns_element_get_select_length(ctx, select);
+    uint32_t count = (uint32_t)MAX(JS_VALUE_GET_INT(length), 0);
+    ns_node *replaced = ns_select_option_at(sel, (int)index);
+    if (replaced && replaced == ns_unwrap_element(val)) return TRUE;
+    if (index > count)
+        ns_select_append_blank_options(ctx, sel, index - count);
+    JSValue old = replaced ? ns_make_element(ctx, replaced) : JS_NULL;
+    JSValueConst args[2] = { val, old };
+    JSValue added = ns_select_add(ctx, select, 2, args);
+    gboolean failed = JS_IsException(added);
+    if (!failed && replaced)
+        JS_FreeValue(ctx, ns_element_remove_self(ctx, old, 0, NULL));
+    JS_FreeValue(ctx, added);
+    JS_FreeValue(ctx, old);
+    return failed ? -1 : TRUE;
+}
+
 static int
 ns_live_define_own_property(JSContext *ctx, JSValueConst this_obj, JSAtom prop,
                             JSValueConst val, JSValueConst getter,
@@ -51048,7 +51346,9 @@ ns_live_define_own_property(JSContext *ctx, JSValueConst this_obj, JSAtom prop,
     ns_live_back *b = JS_GetOpaque(this_obj, ns_live_class_id);
     if (b) {
         uint32_t idx = 0;
-        if (JS_AtomIsArrayIndex(ctx, &idx, prop)) return 0;
+        if (JS_AtomIsArrayIndex(ctx, &idx, prop))
+            return b->kind == NS_LIVE_OPTIONS
+                ? ns_select_store_option(ctx, b->owner, idx, val) : 0;
         const char *name = JS_AtomToCString(ctx, prop);
         if (name) {
             int reject = 0;
@@ -51081,6 +51381,9 @@ ns_live_length_get(JSContext *ctx, JSValueConst this_val,
     (void)argv;
     ns_live_back *b = JS_GetOpaque(this_val, ns_live_class_id);
     if (!b) return JS_ThrowTypeError(ctx, "Illegal invocation");
+    uint32_t option_count;
+    if (ns_live_stale_option_count(ctx, b, &option_count))
+        return JS_NewInt64(ctx, option_count);
     JSValue snap = ns_live_snapshot(ctx, b);
     uint32_t len = ns_js_array_length(ctx, snap);
     JS_FreeValue(ctx, snap);
@@ -51163,6 +51466,7 @@ ns_make_live2(JSContext *ctx, JSValueConst owner, ns_live_kind kind,
     if (jsx && jsx->live_protos_set) {
         JSValue proto = (kind == NS_LIVE_RADIO_NODE_LIST)
             ? jsx->live_radionode_proto
+            : kind == NS_LIVE_OPTIONS ? jsx->live_options_proto
             : (b->html_collection ? jsx->live_html_proto : jsx->live_node_proto);
         JS_SetPrototype(ctx, obj, ns_js_ctx_proto(jsx, ctx, proto));
     }
@@ -51889,6 +52193,20 @@ ns_element_named_get_own(JSContext *ctx, JSPropertyDescriptor *desc,
                          JSValueConst obj, JSAtom prop)
 {
     const ns_node *n = ns_unwrap_element(obj);
+    uint32_t option_index;
+    if (ns_node_is_tag(n, NS_TAG_SELECT) &&
+        JS_AtomIsArrayIndex(ctx, &option_index, prop)) {
+        const ns_node *option = option_index < NS_SELECT_OPTIONS_MAX
+            ? ns_select_option_at(n, (int)option_index) : NULL;
+        if (option && desc) {
+            desc->flags = JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE |
+                          JS_PROP_WRITABLE;
+            desc->value = ns_make_element(ctx, option);
+            desc->getter = JS_UNDEFINED;
+            desc->setter = JS_UNDEFINED;
+        }
+        return option != NULL;
+    }
     if (!n || n->kind != NS_NODE_ELEMENT || !n->name ||
         !ns_node_is_tag(n, NS_TAG_FORM))
         return 0;
@@ -51999,6 +52317,10 @@ ns_element_define_own_property(JSContext *ctx, JSValueConst this_obj, JSAtom pro
                                JSValueConst setter, int flags)
 {
     const ns_node *n = ns_unwrap_element(this_obj);
+    uint32_t index;
+    if (ns_node_is_tag(n, NS_TAG_SELECT) &&
+        JS_AtomIsArrayIndex(ctx, &index, prop))
+        return ns_select_store_option(ctx, this_obj, index, val);
     if (n && n->kind == NS_NODE_ELEMENT && ns_node_is_tag(n, NS_TAG_FORM)) {
         const char *name = JS_AtomToCString(ctx, prop);
         if (name) {
@@ -52019,51 +52341,87 @@ ns_element_define_own_property(JSContext *ctx, JSValueConst this_obj, JSAtom pro
                              flags | JS_PROP_NO_EXOTIC);
 }
 
+static JSValueConst
+ns_options_select(JSValueConst options)
+{
+    ns_live_back *b = JS_GetOpaque(options, ns_live_class_id);
+    return b && b->kind == NS_LIVE_OPTIONS ? b->owner : JS_UNDEFINED;
+}
+
 static JSValue
 ns_options_get_selectedIndex(JSContext *ctx, JSValueConst this_val)
 {
-    JSValue sel = JS_GetPropertyStr(ctx, this_val, "__ns_select");
-    JSValue r = ns_element_get_selectedIndex(ctx, sel);
-    JS_FreeValue(ctx, sel);
-    return r;
+    return ns_element_get_selectedIndex(ctx, ns_options_select(this_val));
 }
 
 static JSValue
 ns_options_set_selectedIndex(JSContext *ctx, JSValueConst this_val,
                              JSValueConst val)
 {
-    JSValue sel = JS_GetPropertyStr(ctx, this_val, "__ns_select");
-    JSValue r = ns_element_set_selectedIndex(ctx, sel, val);
-    JS_FreeValue(ctx, sel);
-    return r;
+    return ns_element_set_selectedIndex(ctx, ns_options_select(this_val), val);
 }
+
+static JSValue
+ns_element_set_select_length(JSContext *ctx, JSValueConst this_val,
+                             JSValueConst val)
+{
+    if (!ns_node_is_tag(ns_unwrap_element(this_val), NS_TAG_SELECT))
+        return JS_UNDEFINED;
+    uint32_t length;
+    if (JS_ToUint32(ctx, &length, val)) return JS_EXCEPTION;
+    ns_select_resize_options(ctx, this_val, length);
+    return JS_UNDEFINED;
+}
+
+static JSValue
+ns_options_get_length(JSContext *ctx, JSValueConst this_val)
+{
+    return ns_live_length_get(ctx, this_val, 0, NULL);
+}
+
+static JSValue
+ns_options_set_length(JSContext *ctx, JSValueConst this_val, JSValueConst val)
+{
+    return ns_element_set_select_length(ctx, ns_options_select(this_val), val);
+}
+
+static JSValue
+ns_options_add(JSContext *ctx, JSValueConst this_val, int argc,
+               JSValueConst *argv)
+{
+    return ns_select_add(ctx, ns_options_select(this_val), argc, argv);
+}
+
+static JSValue
+ns_options_remove(JSContext *ctx, JSValueConst this_val, int argc,
+                  JSValueConst *argv)
+{
+    int32_t index = -1;
+    if (argc < 1) return JS_ThrowTypeError(ctx, "remove: 1 argument required");
+    if (JS_ToInt32(ctx, &index, argv[0])) return JS_EXCEPTION;
+    return ns_select_remove_option(ctx, ns_options_select(this_val), index);
+}
+
+static const JSCFunctionListEntry ns_options_proto_funcs[] = {
+    JS_CGETSET_DEF("length", ns_options_get_length, ns_options_set_length),
+    JS_CGETSET_DEF("selectedIndex", ns_options_get_selectedIndex,
+                   ns_options_set_selectedIndex),
+    JS_CFUNC_DEF("add", 1, ns_options_add),
+    JS_CFUNC_DEF("remove", 1, ns_options_remove),
+};
 
 static JSValue
 ns_element_get_options(JSContext *ctx, JSValueConst this_val)
 {
-    const ns_node *el = ns_unwrap_element(this_val);
-    JSValue arr = JS_NewArray(ctx);
-    if (!el || !el->name || !ns_node_is_tag(el, NS_TAG_SELECT)) goto bind;
-    uint32_t i = 0;
-    for (const ns_node *o = ns_select_next_option(el, NULL); o;
-         o = ns_select_next_option(el, o))
-        JS_SetPropertyUint32(ctx, arr, i++, ns_make_element(ctx, o));
-bind:
-    JS_DefinePropertyValueStr(ctx, arr, "item",
-        JS_NewCFunction(ctx, ns_array_item,      "item",      1), 0);
-    JS_DefinePropertyValueStr(ctx, arr, "namedItem",
-        JS_NewCFunction(ctx, ns_array_namedItem, "namedItem", 1), 0);
-    if (el) {
-        JS_DefinePropertyValueStr(ctx, arr, "__ns_select",
-                                  ns_make_element(ctx, el), 0);
-        static const JSCFunctionListEntry options_props[] = {
-            JS_CGETSET_DEF("selectedIndex", ns_options_get_selectedIndex,
-                           ns_options_set_selectedIndex),
-        };
-        JS_SetPropertyFunctionList(ctx, arr, options_props,
-                                   G_N_ELEMENTS(options_props));
-    }
-    return arr;
+    if (!ns_node_is_tag(ns_unwrap_element(this_val), NS_TAG_SELECT))
+        return JS_UNDEFINED;
+    JSValue cached = JS_GetPropertyStr(ctx, this_val, "__ndOptions");
+    if (JS_IsObject(cached)) return cached;
+    JS_FreeValue(ctx, cached);
+    JSValue options = ns_make_live(ctx, this_val, NS_LIVE_OPTIONS, NULL);
+    JS_DefinePropertyValueStr(ctx, this_val, "__ndOptions",
+                              JS_DupValue(ctx, options), 0);
+    return options;
 }
 
 static JSValue
@@ -52725,9 +53083,42 @@ ns_element_blur(JSContext *ctx, JSValueConst this_val,
     return JS_UNDEFINED;
 }
 
+typedef struct {
+    double start, size;
+    double margin_start, margin_end;
+    double port, padding_start, padding_end;
+} ns_scroll_axis_target;
+
+static double
+ns_scroll_axis_align(const char *mode, const ns_scroll_axis_target *t,
+                     double current)
+{
+    double start = t->start - t->margin_start - t->padding_start;
+    double end = t->start + t->size + t->margin_end + t->padding_end - t->port;
+    if (strcmp(mode, "start") == 0) return start;
+    if (strcmp(mode, "end") == 0) return end;
+    if (strcmp(mode, "center") == 0) return (start + end) / 2.0;
+    if (strcmp(mode, "if-needed") == 0)
+        return end <= current && current <= start ? current : (start + end) / 2.0;
+    gboolean before = start < current, after = end > current;
+    gboolean fits = end <= start;
+    if (before == after) return current;
+    return before == fits ? start : end;
+}
+
+static const ns_style *
+ns_js_viewport_scroll_style(const ns_js *js)
+{
+    const ns_node *root = js->current_doc ? js->current_doc->first_child : NULL;
+    while (root && root->kind != NS_NODE_ELEMENT) root = root->next_sibling;
+    return root && js->style_table ? g_hash_table_lookup(js->style_table, root)
+                                   : NULL;
+}
+
 static JSValue
-ns_element_scrollIntoView(JSContext *ctx, JSValueConst this_val,
-                          int argc, JSValueConst *argv)
+ns_element_scroll_into_view(JSContext *ctx, JSValueConst this_val,
+                            int argc, JSValueConst *argv,
+                            const char *both_modes)
 {
     const ns_node *el = ns_unwrap_element(this_val);
     ns_js *js = js_from_ctx(ctx);
@@ -52739,40 +53130,58 @@ ns_element_scrollIntoView(JSContext *ctx, JSValueConst this_val,
         block = ns_js_get_string_prop(ctx, argv[0], "block");
         inline_align = ns_js_get_string_prop(ctx, argv[0], "inline");
     }
-    const char *block_mode = block ? block : "start";
+    const char *block_mode = block && (strcmp(block, "center") == 0 ||
+                                       strcmp(block, "end") == 0 ||
+                                       strcmp(block, "nearest") == 0)
+        ? block : "start";
     const char *inline_mode = inline_align ? inline_align : "nearest";
     gboolean smooth = FALSE;
     if (argc >= 1 && JS_IsBool(argv[0]) && !JS_ToBool(ctx, argv[0]))
         block_mode = "end";
+    if (both_modes) block_mode = inline_mode = both_modes;
 
     el = ns_unwrap_element(this_val);
     ns_js_flush_layout(js);
     ns_box *target = el && js->layout_root
         ? (ns_box *)ns_box_find_by_dom(js->layout_root, el) : NULL;
-    if (!target) {
+    double target_x, target_y, target_w, target_h;
+    ns_box *outer = NULL;
+    if (target) {
+        ns_box_border_box(target, &target_x, &target_y, &target_w, &target_h);
+        outer = target->parent;
+    } else if (el && js->layout_root &&
+               ns_box_inline_rect_for_dom(js->layout_root, el, &target_x,
+                                          &target_y, &target_w, &target_h)) {
+        for (const ns_node *p = el->parent; p && !outer; p = p->parent)
+            outer = (ns_box *)ns_box_find_by_dom(js->layout_root, p);
+        for (const ns_box *p = outer; p; p = p->parent) {
+            target_x += p->scroll_x;
+            target_y += p->scroll_y;
+        }
+    }
+    if (!target && !outer) {
         g_free(block);
         g_free(inline_align);
         return JS_UNDEFINED;
     }
-
-    double target_x, target_y, target_w, target_h;
-    ns_box_border_box(target, &target_x, &target_y, &target_w, &target_h);
+    const ns_style *target_style = target ? target->style
+        : js->style_table ? g_hash_table_lookup(js->style_table, el) : NULL;
     gboolean changed = FALSE;
     gboolean fixed = FALSE;
-    for (ns_box *p = target; p; p = p->parent) {
+    for (ns_box *p = target ? target : outer; p; p = p->parent) {
         const char *position = p->style
             ? ns_style_keyword(p->style, NS_CSS_POSITION) : NULL;
         if (position && strcmp(position, "fixed") == 0)
             fixed = TRUE;
     }
     GPtrArray *scrolled = g_ptr_array_new();
-    for (ns_box *p = target->parent; p; p = p->parent) {
+    for (ns_box *p = outer; p; p = p->parent) {
         if (!p->scrolls || (p->scroll_max_x <= 0 && p->scroll_max_y <= 0))
             continue;
 
         double x = target_x;
         double y = target_y;
-        for (ns_box *q = target->parent; q && q != p; q = q->parent) {
+        for (ns_box *q = outer; q && q != p; q = q->parent) {
             x -= q->scroll_x;
             y -= q->scroll_y;
         }
@@ -52780,37 +53189,20 @@ ns_element_scrollIntoView(JSContext *ctx, JSValueConst this_val,
         double top = p->y + p->margin.top + p->border.top;
         double width = p->content_width + p->padding.left + p->padding.right;
         double height = p->content_height + p->padding.top + p->padding.bottom;
-        double next_x = p->scroll_x;
-        double next_y = p->scroll_y;
-        double start_x = x - left;
-        double start_y = y - top;
-        double end_x = start_x + target_w;
-        double end_y = start_y + target_h;
-
-        if (strcmp(inline_mode, "start") == 0)
-            next_x = start_x;
-        else if (strcmp(inline_mode, "center") == 0)
-            next_x = start_x - (width - target_w) / 2.0;
-        else if (strcmp(inline_mode, "end") == 0)
-            next_x = end_x - width;
-        else if (start_x < p->scroll_x)
-            next_x = start_x;
-        else if (end_x > p->scroll_x + width)
-            next_x = end_x - width;
-
-        if (strcmp(block_mode, "center") == 0)
-            next_y = start_y - (height - target_h) / 2.0;
-        else if (strcmp(block_mode, "end") == 0)
-            next_y = end_y - height;
-        else if (strcmp(block_mode, "nearest") == 0) {
-            if (start_y < p->scroll_y)
-                next_y = start_y;
-            else if (end_y > p->scroll_y + height)
-                next_y = end_y - height;
-        } else {
-            next_y = start_y;
-        }
-
+        ns_edges margin = ns_style_scroll_margin(target_style, width, height);
+        ns_edges padding = ns_style_scroll_padding(p->style, width, height);
+        double next_x = ns_scroll_axis_align(
+            inline_mode,
+            &(ns_scroll_axis_target){ x - left, target_w, margin.left,
+                                      margin.right, width, padding.left,
+                                      padding.right },
+            p->scroll_x);
+        double next_y = ns_scroll_axis_align(
+            block_mode,
+            &(ns_scroll_axis_target){ y - top, target_h, margin.top,
+                                      margin.bottom, height, padding.top,
+                                      padding.bottom },
+            p->scroll_y);
         next_x = CLAMP(next_x, 0.0, MAX(0.0, p->scroll_max_x));
         next_y = CLAMP(next_y, 0.0, MAX(0.0, p->scroll_max_y));
         if (next_x != p->scroll_x || next_y != p->scroll_y) {
@@ -52823,7 +53215,7 @@ ns_element_scrollIntoView(JSContext *ctx, JSValueConst this_val,
     }
     double view_x = target_x;
     double view_y = target_y;
-    for (ns_box *p = target->parent; p; p = p->parent) {
+    for (ns_box *p = outer; p; p = p->parent) {
         view_x -= p->scroll_x;
         view_y -= p->scroll_y;
     }
@@ -52842,30 +53234,19 @@ ns_element_scrollIntoView(JSContext *ctx, JSValueConst this_val,
         double vh = ns_css_viewport_h();
         double sx = ns_window_scroll_prop(top_ctx, "scrollX");
         double sy = ns_window_scroll_prop(top_ctx, "scrollY");
-        double next_x = sx;
-        double next_y = sy;
-        if (strcmp(inline_mode, "start") == 0)
-            next_x = x;
-        else if (strcmp(inline_mode, "center") == 0)
-            next_x = x - (vw - target_w) / 2.0;
-        else if (strcmp(inline_mode, "end") == 0)
-            next_x = x + target_w - vw;
-        else if (x < sx)
-            next_x = x;
-        else if (x + target_w > sx + vw)
-            next_x = x + target_w - vw;
-        if (strcmp(block_mode, "center") == 0)
-            next_y = y - (vh - target_h) / 2.0;
-        else if (strcmp(block_mode, "end") == 0)
-            next_y = y + target_h - vh;
-        else if (strcmp(block_mode, "nearest") == 0) {
-            if (y < sy)
-                next_y = y;
-            else if (y + target_h > sy + vh)
-                next_y = y + target_h - vh;
-        } else {
-            next_y = y;
-        }
+        ns_edges margin = ns_style_scroll_margin(target_style, vw, vh);
+        ns_edges padding = ns_style_scroll_padding(
+            ns_js_viewport_scroll_style(js), vw, vh);
+        double next_x = ns_scroll_axis_align(
+            inline_mode,
+            &(ns_scroll_axis_target){ x, target_w, margin.left, margin.right, vw,
+                                      padding.left, padding.right },
+            sx);
+        double next_y = ns_scroll_axis_align(
+            block_mode,
+            &(ns_scroll_axis_target){ y, target_h, margin.top, margin.bottom, vh,
+                                      padding.top, padding.bottom },
+            sy);
         next_x = MAX(0.0, next_x);
         next_y = MAX(0.0, next_y);
         smooth = (next_x != sx || next_y != sy) &&
@@ -52886,11 +53267,28 @@ ns_element_scrollIntoView(JSContext *ctx, JSValueConst this_val,
 
     if (changed && js->repaint_cb)
         js->repaint_cb(js->repaint_user_data);
-    if (js->scroll_to_cb && !smooth)
+    if (js->scroll_to_cb && !js->viewport_scroll_cb && !smooth)
         js->scroll_to_cb(el, js->scroll_to_user_data);
     g_free(block);
     g_free(inline_align);
     return JS_UNDEFINED;
+}
+
+static JSValue
+ns_element_scrollIntoView(JSContext *ctx, JSValueConst this_val,
+                          int argc, JSValueConst *argv)
+{
+    return ns_element_scroll_into_view(ctx, this_val, argc, argv, NULL);
+}
+
+static JSValue
+ns_element_scrollIntoViewIfNeeded(JSContext *ctx, JSValueConst this_val,
+                                  int argc, JSValueConst *argv)
+{
+    gboolean center = argc < 1 || JS_IsUndefined(argv[0]) ||
+                      JS_ToBool(ctx, argv[0]) != 0;
+    return ns_element_scroll_into_view(ctx, this_val, 0, argv,
+                                       center ? "if-needed" : "nearest");
 }
 
 static JSValue
@@ -57497,7 +57895,11 @@ ns_select_add(JSContext *ctx, JSValueConst this_val,
         if (_j) g_hash_table_remove(_j->orphan_nodes, opt);
         ns_node_append_child(sel, opt);
     }
-    if (_j) _j->mutated = TRUE;
+    if (_j) {
+        ns_js_record_child_change(_j, parent, opt, NULL, opt->prev_sibling,
+                                  opt->next_sibling);
+        _j->mutated = TRUE;
+    }
     return JS_UNDEFINED;
 }
 
@@ -60599,6 +61001,7 @@ static const size_t ns_realm_state_fields[] = {
     G_STRUCT_OFFSET(ns_js, live_html_proto),
     G_STRUCT_OFFSET(ns_js, live_node_proto),
     G_STRUCT_OFFSET(ns_js, live_radionode_proto),
+    G_STRUCT_OFFSET(ns_js, live_options_proto),
     G_STRUCT_OFFSET(ns_js, navigator_brand),
     G_STRUCT_OFFSET(ns_js, navigation),
 };
@@ -61823,7 +62226,7 @@ static const JSCFunctionListEntry ns_element_proto_funcs[] = {
     JS_CFUNC_DEF("scrollBy",                2, ns_element_scroll_by),
     JS_CFUNC_DEF("scrollTo",                2, ns_element_scroll_to),
     JS_CFUNC_DEF("scroll",                  2, ns_element_scroll_to),
-    JS_CFUNC_DEF("scrollIntoViewIfNeeded",  1, ns_element_scrollIntoView),
+    JS_CFUNC_DEF("scrollIntoViewIfNeeded",  1, ns_element_scrollIntoViewIfNeeded),
     JS_CFUNC_DEF("requestPointerLock",      0, ns_element_requestPointerLock),
     JS_CFUNC_DEF("releasePointerLock",      0, ns_event_noop),
     JS_CFUNC_DEF("releaseCapture",          0, ns_event_noop),
@@ -61833,7 +62236,8 @@ static const JSCFunctionListEntry ns_element_proto_funcs[] = {
     JS_CFUNC_DEF("syncInputValidity",       1, ns_event_noop),
     JS_CFUNC_DEF("_connect",                0, ns_event_noop),
     JS_CFUNC_DEF("_disconnect",             0, ns_event_noop),
-    JS_CGETSET_DEF("length",            ns_element_get_text_length, NULL),
+    JS_CGETSET_DEF("length",            ns_element_get_text_length,
+                   ns_element_set_select_length),
     JS_CFUNC_DEF("substringData", 2, ns_element_substring_data),
     JS_CFUNC_DEF("appendData",    1, ns_element_append_data),
     JS_CFUNC_DEF("deleteData",    2, ns_element_delete_data),
@@ -68550,6 +68954,11 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
                                G_N_ELEMENTS(ns_nodelist_proto_funcs));
     JSValue rnl_proto = JS_NewObject(ctx);
     JS_SetPrototype(ctx, rnl_proto, nl_proto);
+    JSValue options_proto = JS_NewObject(ctx);
+    JS_SetPrototype(ctx, options_proto, hc_proto);
+    JS_SetPropertyFunctionList(ctx, options_proto, ns_options_proto_funcs,
+                               G_N_ELEMENTS(ns_options_proto_funcs));
+    ns_set_tostring_tag(ctx, options_proto, "HTMLOptionsCollection");
     {
         JSAtom len_atom = JS_NewAtom(ctx, "length");
         JS_DefinePropertyGetSet(ctx, hc_proto, len_atom,
@@ -68604,6 +69013,7 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
     js->live_html_proto      = JS_DupValue(ctx, hc_proto);
     js->live_node_proto      = JS_DupValue(ctx, nl_proto);
     js->live_radionode_proto = JS_DupValue(ctx, rnl_proto);
+    js->live_options_proto   = options_proto;
     js->live_protos_set      = 1;
     JS_SetClassProto(ctx, ns_live_class_id, JS_DupValue(ctx, hc_proto));
     JS_FreeValue(ctx, hc_proto);
@@ -73545,8 +73955,11 @@ ns_js_setup_document_interfaces(ns_js *js, JSContext *ctx, JSValueConst global)
         JS_FreeValue(ctx, tree_walker_proto);
     }
     if (js->live_protos_set) {
-        static const char *const names[] = { "HTMLCollection", "NodeList", "RadioNodeList" };
-        JSValueConst protos[] = { js->live_html_proto, js->live_node_proto, js->live_radionode_proto };
+        static const char *const names[] = { "HTMLCollection", "NodeList", "RadioNodeList",
+                                             "HTMLOptionsCollection" };
+        JSValueConst protos[] = { js->live_html_proto, js->live_node_proto,
+                                  js->live_radionode_proto,
+                                  js->live_options_proto };
         for (gsize i = 0; i < G_N_ELEMENTS(names); i++) {
             JSValue ctor = JS_GetPropertyStr(ctx, global, names[i]);
             if (JS_IsObject(ctor)) {
@@ -74291,6 +74704,7 @@ ns_js_free(ns_js *js)
         JS_FreeValue(js->ctx, js->live_html_proto);
         JS_FreeValue(js->ctx, js->live_node_proto);
         JS_FreeValue(js->ctx, js->live_radionode_proto);
+        JS_FreeValue(js->ctx, js->live_options_proto);
         js->live_protos_set = 0;
     }
     if (js->computed_style_proxy_set) {

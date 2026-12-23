@@ -18,8 +18,10 @@
 #include "image.h"
 #include "svg.h"
 #include "mathml.h"
+#include "motion_path.h"
 #include "net.h"
 #include "paint.h"
+#include "text_case.h"
 
 static double ns_text_indent_px(const ns_style *s, double basis);
 
@@ -558,13 +560,50 @@ style_is_grid_container(const ns_style *s)
     return ns_display_is_grid_container(ns_css_display_of(s));
 }
 
+enum { NS_TOGGLE_SIDE = 13 };
+
+static gboolean
+node_is_toggle_input(const ns_node *n)
+{
+    if (!ns_node_is_tag(n, NS_TAG_INPUT)) return FALSE;
+    const char *type = ns_element_get_attr(n, "type");
+    return type && (g_ascii_strcasecmp(type, "checkbox") == 0 ||
+                    g_ascii_strcasecmp(type, "radio") == 0);
+}
+
+static gboolean
+style_paints_native_toggle(const ns_style *s)
+{
+    return s && !keyword_is(s->values[NS_CSS_APPEARANCE], "none");
+}
+
+gboolean
+ns_box_is_native_toggle(const ns_box *box)
+{
+    return box && box->kind == NS_BOX_BLOCK && node_is_toggle_input(box->dom) &&
+           style_paints_native_toggle(box->style);
+}
+
+static gboolean
+node_is_gauge(const ns_node *n)
+{
+    return ns_node_is_tag(n, NS_TAG_PROGRESS) || ns_node_is_tag(n, NS_TAG_METER);
+}
+
+static gboolean
+box_is_gauge(const ns_box *box)
+{
+    return box && box->kind == NS_BOX_BLOCK && node_is_gauge(box->dom);
+}
+
 static gboolean
 box_is_form_widget(const ns_box *box)
 {
     if (!box || box->kind != NS_BOX_BLOCK || !box->dom ||
         box->dom->kind != NS_NODE_ELEMENT || !box->dom->name)
         return FALSE;
-    return ns_node_is_tag(box->dom, NS_TAG_INPUT) ||
+    return (ns_node_is_tag(box->dom, NS_TAG_INPUT) &&
+            !node_is_toggle_input(box->dom)) ||
            ns_node_is_tag(box->dom, NS_TAG_TEXTAREA) ||
            ns_node_is_tag(box->dom, NS_TAG_SELECT);
 }
@@ -664,12 +703,22 @@ reorder_children_by_order(ns_box *box)
     g_free(arr);
 }
 
+typedef struct column_flow {
+    const ns_box *root;
+    double x, w;
+} column_flow;
+
+static __thread column_flow g_column_flow;
+static __thread gboolean g_columns_fragmented;
+
+static gboolean box_fragments_in_columns(const ns_box *b);
+
 static gboolean
 style_is_multicol(const ns_style *s)
 {
     if (!s) return FALSE;
     const ns_css_value *cc = s->values[NS_CSS_COLUMN_COUNT];
-    if (cc && cc->kind == NS_CSS_V_LENGTH && cc->u.length.v >= 2) return TRUE;
+    if (cc && cc->kind == NS_CSS_V_LENGTH && cc->u.length.v >= 1) return TRUE;
     const ns_css_value *cw = s->values[NS_CSS_COLUMN_WIDTH];
     return cw && cw->kind == NS_CSS_V_LENGTH && cw->u.length.v > 0;
 }
@@ -818,6 +867,15 @@ inline_merge_prefix(ns_box *prefix, ns_box *suffix)
     combined[plen + slen] = '\0';
     g_free(suffix->text);
     suffix->text = combined;
+    if (prefix->run_first && (!suffix->run_first ||
+                              suffix->run_first == prefix->run_first)) {
+        suffix->run_first = prefix->run_first;
+        suffix->run_end = prefix->run_end;
+        suffix->run_offset = prefix->run_offset;
+        suffix->run_lead = prefix->run_lead;
+    } else {
+        suffix->run_lead += plen;
+    }
 
     if (suffix->attrs) {
         for (guint i = 0; i < suffix->attrs->len; i++) {
@@ -980,8 +1038,13 @@ inline_run_split(ns_box *run, gsize split)
     ns_box *tail = box_new_inline();
     tail->dom = run->dom;
     tail->style = run->style;
+    tail->inline_split_head = run->inline_split_head;
     tail->inline_split_tail = TRUE;
+    run->inline_split_head = TRUE;
     tail->text = g_strdup(run->text + split);
+    tail->run_first = run->run_first;
+    tail->run_end = run->run_end;
+    tail->run_offset = run->run_offset + split - MIN(split, run->run_lead);
     run->text[split] = '\0';
 
     inline_split_attrs(run, tail, split);
@@ -995,6 +1058,36 @@ inline_run_split(ns_box *run, gsize split)
         run->parent->last_child = tail;
     inline_run_drop_caches(run);
     return tail;
+}
+
+static void
+box_adopt_children(ns_box *parent, ns_box *first)
+{
+    if (!first) return;
+    if (parent->last_child) parent->last_child->next_sibling = first;
+    else parent->first_child = first;
+    for (ns_box *c = first; c; c = c->next_sibling) {
+        c->parent = parent;
+        parent->last_child = c;
+    }
+}
+
+static void
+box_join_fragments(ns_box *box)
+{
+    for (ns_box *head = box->first_child; head; head = head->next_sibling) {
+        ns_box *tail;
+        while ((tail = head->next_fragment) && tail == head->next_sibling) {
+            box_adopt_children(head, tail->first_child);
+            tail->first_child = NULL;
+            head->next_fragment = tail->next_fragment;
+            head->next_sibling = tail->next_sibling;
+            if (box->last_child == tail) box->last_child = head;
+            tail->next_sibling = NULL;
+            ns_box_free(tail);
+        }
+        head->next_fragment = NULL;
+    }
 }
 
 static void
@@ -1026,6 +1119,9 @@ inline_runs_join_splits(ns_box *box)
 static double
 inline_run_first_line_height(const ns_box *run)
 {
+    if (run->inline_atomics && run->inline_atomics->len > 0 &&
+        run->atomic_line_heights && run->atomic_line_heights->len > 0)
+        return g_array_index(run->atomic_line_heights, double, 0);
     NsPangoLayout *layout = ns_paint_build_inline_layout(NULL, run);
     if (!layout) return run->content_height;
     NsPangoLayoutIter *iter = ns_pango_layout_get_iter(layout);
@@ -1108,6 +1204,7 @@ ns_box_free(ns_box *box)
         if (cur->table_col_hints) g_array_free(cur->table_col_hints, TRUE);
         if (cur->grid_col_tracks) g_array_free(cur->grid_col_tracks, TRUE);
         if (cur->grid_row_tracks) g_array_free(cur->grid_row_tracks, TRUE);
+        if (cur->column_sets) g_array_free(cur->column_sets, TRUE);
         if (cur->inline_atomics) {
             for (guint i = 0; i < cur->inline_atomics->len; i++) {
                 ns_inline_atomic *ia = &g_array_index(cur->inline_atomics,
@@ -1128,6 +1225,7 @@ ns_box_free(ns_box *box)
             g_free(cur->media->marker_image_src);
             g_free(cur->media->border_image_src);
             g_free(cur->media->mask_image_src);
+            g_free(cur->media->shape_image_src);
             if (cur->media->bg_layer_srcs)
                 g_ptr_array_free(cur->media->bg_layer_srcs, TRUE);
             if (cur->media->bg_layer_images)
@@ -1161,6 +1259,7 @@ ns_box_free(ns_box *box)
 static gboolean box_clips_children(const ns_box *b);
 static gboolean box_first_baseline(const ns_box *b, double *out);
 static gboolean inline_atomic_baseline(const ns_box *ab, double *out);
+static gboolean box_is_scroll_container(const ns_box *b);
 static gboolean node_is_form_hit_target(const ns_node *n);
 static gboolean style_has_layout_containment(const ns_style *s);
 
@@ -1325,7 +1424,7 @@ child_makes_block_media(const ns_node *c, GHashTable *styles, int depth)
     if (node_has_media_metadata(c) ||
         (is_replaced_block_tag(c->name) &&
          !is_inline_level_replaced(c, styles)) ||
-        ns_node_is_tag(c, NS_TAG_IFRAME))
+        (!cs && ns_node_is_tag(c, NS_TAG_IFRAME)))
         return TRUE;
     if (cs) {
         if (style_is_block_level(cs)) return TRUE;
@@ -1807,6 +1906,29 @@ style_has_atomic_inline_box(const ns_style *s)
     return bg && bg->kind == NS_CSS_V_COLOR && bg->u.color.a > 0;
 }
 
+enum {
+    NS_RANGE_LENGTH = 129,
+    NS_RANGE_THUMB = 16,
+};
+
+static gboolean
+node_is_range(const ns_node *n)
+{
+    if (!ns_node_is_tag(n, NS_TAG_INPUT)) return FALSE;
+    const char *type = ns_element_get_attr(n, "type");
+    return type && g_ascii_strcasecmp(type, "range") == 0;
+}
+
+enum { NS_FILE_INPUT_COLUMNS = 34 };
+
+static gboolean
+node_is_file_input(const ns_node *n)
+{
+    if (!ns_node_is_tag(n, NS_TAG_INPUT)) return FALSE;
+    const char *type = ns_element_get_attr(n, "type");
+    return type && g_ascii_strcasecmp(type, "file") == 0;
+}
+
 static gboolean
 is_atomic_inline(const ns_node *n, GHashTable *styles)
 {
@@ -1836,31 +1958,21 @@ is_atomic_inline(const ns_node *n, GHashTable *styles)
         strcmp(nm, "math") == 0 || strcmp(nm, "canvas") == 0)
         return is_inline_level_replaced(n, styles);
     if (strcmp(nm, "input") == 0 || strcmp(nm, "textarea") == 0 ||
-        strcmp(nm, "select") == 0 ||
-        strcmp(nm, "progress") == 0 || strcmp(nm, "meter") == 0) {
+        strcmp(nm, "select") == 0) {
         const ns_style *s = styles ? g_hash_table_lookup(styles, n) : NULL;
+        if (node_is_range(n)) return TRUE;
+        if (node_is_file_input(n)) return TRUE;
         gboolean atomic_display =
             display_is_atomic_inline_container(ns_css_display_of(s));
-        if (atomic_display && strcmp(nm, "input") == 0) {
-            const char *type = ns_element_get_attr(n, "type");
-            if (type && (g_ascii_strcasecmp(type, "radio") == 0 ||
-                         g_ascii_strcasecmp(type, "checkbox") == 0)) {
-                const ns_css_value *ap = s ? s->values[NS_CSS_APPEARANCE] : NULL;
-                const ns_css_value *w = s ? s->values[NS_CSS_WIDTH]  : NULL;
-                const ns_css_value *h = s ? s->values[NS_CSS_HEIGHT] : NULL;
-                gboolean styled =
-                    keyword_is(ap, "none") ||
-                    (w && (w->kind == NS_CSS_V_LENGTH || w->kind == NS_CSS_V_CALC)) ||
-                    (h && (h->kind == NS_CSS_V_LENGTH || h->kind == NS_CSS_V_CALC));
-                if (!styled) return FALSE;
-            }
-        }
+        if (node_is_toggle_input(n) && style_paints_native_toggle(s))
+            return TRUE;
         return atomic_display;
     }
     if (strcmp(nm, "br") == 0 || strcmp(nm, "wbr") == 0)
         return FALSE;
     const ns_style *s = styles ? g_hash_table_lookup(styles, n) : NULL;
     if (!s) return FALSE;
+    if (node_is_gauge(n)) return TRUE;
     return display_is_atomic_inline_container(ns_css_display_of(s));
 }
 static const ns_node *g_focused_input_for_layout;
@@ -1915,21 +2027,9 @@ ns_layout_set_date_entry(const ns_node *input, const char *digits)
               sizeof g_date_entry_digits_for_layout);
 }
 
-char *
-ns_vertical_stack_text(const char *text)
-{
-    if (!text) return g_strdup("");
-    GString *out = g_string_new(NULL);
-    for (const char *p = text; *p; ) {
-        const char *next = g_utf8_next_char(p);
-        if (out->len) g_string_append_c(out, '\n');
-        g_string_append_len(out, p, (gssize)(next - p));
-        p = next;
-    }
-    return g_string_free(out, FALSE);
-}
 static struct ns_image_cache *g_image_cache_for_layout;
 static const char    *g_base_url_for_layout;
+static const char    *g_document_url_for_layout;
 static GHashTable    *g_counters_for_layout;
 static ns_box *ns_layout_build_(const ns_node *doc, GHashTable *styles, double viewport_width);
 
@@ -2562,8 +2662,17 @@ build_anonymous_table(const ns_node *start, const ns_node *end,
     return NULL;
 }
 
+typedef enum run_bidi {
+    RUN_BIDI_UNKNOWN,
+    RUN_BIDI_NONE,
+    RUN_BIDI_MIXED,
+} run_bidi;
+
 typedef struct collector_ctx {
     GHashTable *styles;
+    const ns_node *first;
+    const ns_node *last_excl;
+    run_bidi    bidi;
     const char *active_href;
     const char *active_target;
     const ns_node *active_link_node;
@@ -2601,7 +2710,25 @@ typedef struct ns_atomic_raw {
     gsize start;
     ns_box *box;
     double rise;
+    gboolean out_of_flow;
+    const ns_style *parent_style;
 } ns_atomic_raw;
+
+static gunichar
+collector_char_before(const collector_ctx *ctx)
+{
+    static const char placeholder[] = "\xef\xbf\xbc";
+    gsize box_end = 0;
+    if (ctx->atomics && ctx->atomics->len > 0)
+        box_end = g_array_index(ctx->atomics, ns_atomic_raw,
+                                ctx->atomics->len - 1).start + 3;
+    gsize end = ctx->out->len;
+    while (end >= 3 && end > box_end &&
+           memcmp(ctx->out->str + end - 3, placeholder, 3) == 0)
+        end -= 3;
+    if (end == 0 || end == box_end) return 0;
+    return g_utf8_get_char(g_utf8_prev_char(ctx->out->str + end));
+}
 
 static void
 collector_note_ws(collector_ctx *ctx, const ns_node *parent, gsize start)
@@ -2617,7 +2744,7 @@ collector_note_ws(collector_ctx *ctx, const ns_node *parent, gsize start)
 }
 
 static void
-append_inline_spacer(collector_ctx *ctx, double width)
+append_inline_spacer(collector_ctx *ctx, double width, gboolean closes_box)
 {
     if (!(width > 0)) return;
     gsize start = ctx->out->len;
@@ -2627,6 +2754,7 @@ append_inline_spacer(collector_ctx *ctx, double width)
         .start = start,
         .len = 3,
         .box_w = width,
+        .closes_box = closes_box,
     };
     g_array_append_val(ctx->attrs, spacer);
 }
@@ -2640,6 +2768,161 @@ inline_box_side_px(const ns_style *s, ns_css_prop padding,
     if (s->values[border_style])
         side += border_side_width(s, border_width, border_style);
     return side;
+}
+
+static guint8 *
+inline_text_bidi_levels(const char *text, gsize len, const ns_style *block)
+{
+    guint8 *levels = g_new0(guint8, len + 1);
+    gboolean rtl = block && keyword_is(block->values[NS_CSS_DIRECTION], "rtl");
+#ifdef NS_USE_WEB_TEXT_LIB
+    NsPangoDirection dir =
+        block && keyword_is(block->values[NS_CSS_UNICODE_BIDI], "plaintext")
+            ? NS_PANGO_DIRECTION_NEUTRAL
+            : rtl ? NS_PANGO_DIRECTION_RTL : NS_PANGO_DIRECTION_LTR;
+    guint n_chars = (guint)g_utf8_strlen(text, (gssize)len);
+    guint8 *by_char = g_new0(guint8, n_chars + 1);
+    ns_pango_log2vis_fill_embedding_levels(text, (int)len, n_chars, by_char,
+                                           &dir);
+    guint k = 0;
+    for (const char *p = text; k < n_chars; p = g_utf8_next_char(p))
+        levels[p - text] = by_char[k++];
+    g_free(by_char);
+#else
+    (void)text;
+    memset(levels, rtl ? 1 : 0, len);
+#endif
+    return levels;
+}
+
+static gboolean
+char_is_rtl(gunichar c)
+{
+    return c >= 0x0590 &&
+           (c <= 0x08FF || c == 0x200F || c == 0x202B || c == 0x202E ||
+            c == 0x2067 || (c >= 0xFB1D && c <= 0xFDFF) ||
+            (c >= 0xFE70 && c <= 0xFEFF) || (c >= 0x10800 && c <= 0x10FFF) ||
+            (c >= 0x1E800 && c <= 0x1EFFF));
+}
+
+static gboolean
+node_has_rtl_text(const ns_node *n, int depth)
+{
+    if (!n || depth >= NS_LAYOUT_MAX_DEPTH) return FALSE;
+    if (n->kind == NS_NODE_TEXT) {
+        for (const char *p = n->text; p && *p; p = g_utf8_next_char(p))
+            if ((guchar)*p >= 0xD6 && char_is_rtl(g_utf8_get_char(p)))
+                return TRUE;
+        return FALSE;
+    }
+    for (const ns_node *c = n->first_child; c; c = c->next_sibling)
+        if (node_has_rtl_text(c, depth + 1)) return TRUE;
+    return FALSE;
+}
+
+static gboolean
+collector_may_be_bidi(collector_ctx *ctx, const ns_style *s)
+{
+    if (ctx->bidi == RUN_BIDI_UNKNOWN) {
+        ctx->bidi = RUN_BIDI_NONE;
+        for (const ns_node *n = ctx->first; n && n != ctx->last_excl;
+             n = n->next_sibling)
+            if (node_has_rtl_text(n, 0)) {
+                ctx->bidi = RUN_BIDI_MIXED;
+                break;
+            }
+    }
+    return ctx->bidi == RUN_BIDI_MIXED ||
+           keyword_is(s->values[NS_CSS_DIRECTION], "rtl");
+}
+
+static void
+append_inline_edge(collector_ctx *ctx, const ns_style *s, double left,
+                   double right, gboolean opens)
+{
+    double ltr = MAX(opens ? left : right, 0);
+    double rtl = MAX(opens ? right : left, 0);
+    if (ltr == rtl || !s || !collector_may_be_bidi(ctx, s)) {
+        append_inline_spacer(ctx, ltr, !opens);
+        return;
+    }
+    append_inline_spacer(ctx, MAX(ltr, rtl), !opens);
+    ns_inline_attr *spacer = &g_array_index(ctx->attrs, ns_inline_attr,
+                                            ctx->attrs->len - 1);
+    spacer->box_w = ltr;
+    spacer->box_w_rtl = rtl;
+    spacer->two_sided = TRUE;
+}
+
+static void
+resolve_two_sided_spacers(ns_box *run, const ns_style *block)
+{
+    gsize len = strlen(run->text);
+    guint8 *levels = NULL;
+    for (guint i = 0; i < run->attrs->len; i++) {
+        ns_inline_attr *r = &g_array_index(run->attrs, ns_inline_attr, i);
+        if (!r->two_sided || r->start >= len) continue;
+        if (!levels) levels = inline_text_bidi_levels(run->text, len, block);
+        if (levels[r->start] & 1) r->box_w = r->box_w_rtl;
+    }
+    g_free(levels);
+}
+
+static double
+inline_box_edge_px(const ns_style *s, gboolean left)
+{
+    return left
+        ? inline_box_side_px(s, NS_CSS_PADDING_LEFT, NS_CSS_BORDER_LEFT_WIDTH,
+                             NS_CSS_BORDER_LEFT_STYLE)
+        : inline_box_side_px(s, NS_CSS_PADDING_RIGHT, NS_CSS_BORDER_RIGHT_WIDTH,
+                             NS_CSS_BORDER_RIGHT_STYLE);
+}
+
+static double
+inline_margin_edge_px(const ns_style *s, gboolean left)
+{
+    double edge = inline_box_edge_px(s, left);
+    double margin = length_or(
+        s->values[left ? NS_CSS_MARGIN_LEFT : NS_CSS_MARGIN_RIGHT], 0);
+    return MAX(edge, 0) + MAX(margin, 0);
+}
+
+gboolean
+ns_style_clones_edges(const ns_style *s)
+{
+    return s && keyword_is(s->values[NS_CSS_BOX_DECORATION_BREAK], "clone");
+}
+
+static gboolean
+inline_attr_clones_edges(const ns_inline_attr *r)
+{
+    return r->kind == NS_INLINE_ELEMENT && ns_style_clones_edges(r->style);
+}
+
+double
+ns_inline_cloned_edge_px(const ns_box *box, const ns_inline_attr *element,
+                         gsize byte, gboolean left)
+{
+    double px = 0;
+    gboolean outside = FALSE;
+    for (guint i = 0; box->attrs && i < box->attrs->len; i++) {
+        const ns_inline_attr *r = &g_array_index(box->attrs, ns_inline_attr, i);
+        if (r == element) outside = TRUE;
+        if (byte <= r->start || byte >= r->start + r->len ||
+            !inline_attr_clones_edges(r))
+            continue;
+        if (r == element) {
+            px += MAX(inline_box_edge_px(r->style, left), 0);
+            continue;
+        }
+        if (element && (r->start < element->start ||
+                        r->start + r->len > element->start + element->len ||
+                        (outside && r->start == element->start &&
+                         r->len == element->len)))
+            continue;
+        px += inline_margin_edge_px(r->style, left);
+    }
+    return px;
 }
 
 static int
@@ -2881,10 +3164,12 @@ vertical_align_script_rise(const ns_style *s, const ns_style *ps)
 }
 
 static double
-atomic_vertical_align_rise(const ns_node *n, const ns_style *s,
-                           GHashTable *styles)
+atomic_vertical_align_rise(const ns_style *s, const ns_style *parent_style)
 {
-    return vertical_align_script_rise(s, inline_parent_box_style(n, styles));
+    const ns_css_value *va = s ? s->values[NS_CSS_VERTICAL_ALIGN] : NULL;
+    if (va && (va->kind == NS_CSS_V_LENGTH || va->kind == NS_CSS_V_CALC))
+        return inline_vertical_align_length(va, s);
+    return vertical_align_script_rise(s, parent_style);
 }
 
 static double
@@ -3068,6 +3353,12 @@ ns_control_css_extra_w(const ns_node *dom, const ns_style *s)
     return p.left + p.right + b.left + b.right;
 }
 
+static gboolean
+menulist_themed(const ns_style *s)
+{
+    return !keyword_is(s ? s->values[NS_CSS_APPEARANCE] : NULL, "none");
+}
+
 static double
 ns_control_css_extra_h(const ns_node *dom, const ns_style *s)
 {
@@ -3176,37 +3467,9 @@ style_field_sizing_content(const ns_style *s)
     return s && keyword_is(s->values[NS_CSS_FIELD_SIZING], "content");
 }
 
-static char *
-textarea_sizing_text(const ns_node *dom)
-{
-    char *value = ns_textarea_value_dup(dom);
-    if (value && *value) return value;
-    g_free(value);
-    return g_strdup(ns_element_get_attr(dom, "placeholder"));
-}
-
-static int
-textarea_content_columns(const ns_node *dom)
-{
-    g_autofree char *text = textarea_sizing_text(dom);
-    glong widest = 1;
-    g_auto(GStrv) lines = g_strsplit(text ? text : "", "\n", -1);
-    for (int i = 0; lines[i]; i++)
-        widest = MAX(widest, g_utf8_strlen(lines[i], -1));
-    return (int)MIN(widest + 1, 1000);
-}
-
-static int
-textarea_content_rows(const ns_node *dom, int columns)
-{
-    g_autofree char *text = textarea_sizing_text(dom);
-    if (columns < 1) columns = 1;
-    glong rows = 0;
-    g_auto(GStrv) lines = g_strsplit(text ? text : "", "\n", -1);
-    for (int i = 0; lines[i]; i++)
-        rows += MAX((g_utf8_strlen(lines[i], -1) + columns - 1) / columns, 1);
-    return (int)CLAMP(rows, 1, 1000);
-}
+static void
+textarea_intrinsic_size(const ns_node *dom, const ns_style *s,
+                        double *inline_size, double *block_size);
 
 static void
 emit_form_attr_sized(GArray *attrs, ns_inline_attr_kind k, gsize start, gsize end,
@@ -3232,24 +3495,13 @@ emit_form_attr_sized(GArray *attrs, ns_inline_attr_kind k, gsize start, gsize en
             bg_image_src = style_first_bg_url(s);
         }
     }
-    if (dom && ns_node_is_tag(dom, NS_TAG_TEXTAREA)) {
-        gboolean fit = style_field_sizing_content(s);
-        if (bw <= 0) {
-            const char *cols = ns_element_get_attr(dom, "cols");
-            int c = cols ? atoi(cols) : 20;
-            if (c <= 0) c = 20;
-            if (fit) c = textarea_content_columns(dom);
-            bw = c * (fs * 0.5) + 8.0;
-        }
-        if (bh <= 0) {
-            const char *rows = ns_element_get_attr(dom, "rows");
-            int r = rows ? atoi(rows) : 2;
-            if (r <= 0) r = 2;
-            if (fit)
-                r = textarea_content_rows(dom, (int)((bw - 8.0) / (fs * 0.5)));
-            double line_h = fs * 1.3;
-            bh = r * line_h + 6.0;
-        }
+    if (dom == g_form_control_inline && ns_node_is_tag(dom, NS_TAG_TEXTAREA)) {
+        bw = bh = 0;
+    } else if (s && ns_node_is_tag(dom, NS_TAG_TEXTAREA)) {
+        double natural_w, natural_h;
+        textarea_intrinsic_size(dom, s, &natural_w, &natural_h);
+        if (bw <= 0) bw = natural_w + ns_control_css_extra_w(dom, s);
+        if (bh <= 0) bh = natural_h + ns_control_css_extra_h(dom, s);
     }
     ns_inline_attr a = {
         .kind = k, .start = start, .len = end - start, .dom = dom,
@@ -3263,32 +3515,30 @@ emit_form_attr_sized(GArray *attrs, ns_inline_attr_kind k, gsize start, gsize en
 }
 
 static double select_widest_label(const ns_node *n, const ns_style *s);
+static char *apply_text_transform(const char *src, const char *tt,
+                                  const ns_node *owner, gunichar before);
+
+static char *
+menulist_label_text(const ns_node *option, const ns_style *s)
+{
+    char *label = ns_option_label_dup(option);
+    const ns_css_value *v = s ? s->values[NS_CSS_TEXT_TRANSFORM] : NULL;
+    char *cased = v && v->kind == NS_CSS_V_KEYWORD
+        ? apply_text_transform(label, v->u.keyword, option, 0) : NULL;
+    if (!cased) return label;
+    g_free(label);
+    return cased;
+}
 
 static void
-select_size_to_widest_option(collector_ctx *ctx, const ns_node *n,
-                             gsize start)
+select_size_to_widest_option(collector_ctx *ctx, const ns_node *n)
 {
     if (!ctx->attrs || ctx->attrs->len == 0) return;
     ns_inline_attr *field = &g_array_index(ctx->attrs, ns_inline_attr,
                                            ctx->attrs->len - 1);
-    if (field->dom != n || field->kind != NS_INLINE_INPUT_FIELD) return;
-    gsize end = ctx->out->len;
-    const char *text = ctx->out->str;
-    gsize arrow = end;
-    for (gsize i = start; i + 3 <= end; i++)
-        if (memcmp(text + i, "\xe2\x96\xbe", 3) == 0 ||
-            memcmp(text + i, "\xe2\x96\xb4", 3) == 0)
-            arrow = i;
-    if (arrow < end) {
-        ns_inline_attr hide = {
-            .kind = NS_INLINE_COLOR, .start = arrow, .len = 3,
-            .r = 0, .g = 0, .b = 0, .a = 0,
-        };
-        g_array_append_val(ctx->attrs, hide);
-        field = &g_array_index(ctx->attrs, ns_inline_attr,
-                               ctx->attrs->len - 2);
-    }
-    if (field->box_w > 0 || !field->style) return;
+    if (field->dom != n || field->kind != NS_INLINE_INPUT_FIELD ||
+        field->box_w > 0 || !field->style)
+        return;
     double widest = select_widest_label(n, field->style);
     if (widest > 0) field->box_w = widest;
 }
@@ -3297,10 +3547,10 @@ static void
 emit_control_text_style(GArray *attrs, const ns_style *s,
                         gsize field_start, gsize field_end,
                         gsize val_start, gsize val_end,
-                        gboolean is_placeholder, gboolean disabled)
+                        gboolean is_placeholder)
 {
     if (field_end > field_start) {
-        double ifs = s ? length_or(s->values[NS_CSS_FONT_SIZE], 0) : 0;
+        double ifs = s && s->values[NS_CSS_FONT_SIZE] ? ns_css_used_font_px(s) : 0;
         if (ifs > 0) {
             ns_inline_attr a = {
                 .kind = NS_INLINE_FONT_SIZE,
@@ -3340,7 +3590,6 @@ emit_control_text_style(GArray *attrs, const ns_style *s,
             have_color = TRUE;
         }
     }
-    if (disabled) { cr = cg = cb = 0x82; ca = 255; have_color = TRUE; }
     if (phs) {
         const ns_css_value *ov = phs->values[NS_CSS_OPACITY];
         if (ov && ov->kind == NS_CSS_V_LENGTH)
@@ -3564,7 +3813,7 @@ pseudo_font_matches_host(const ns_style *ps, const ns_style *host)
     if (!host) return FALSE;
     static const int props[] = {
         NS_CSS_FONT_SIZE, NS_CSS_FONT_WEIGHT, NS_CSS_FONT_STRETCH,
-        NS_CSS_FONT_STYLE,
+        NS_CSS_FONT_STYLE, NS_CSS_FONT_SIZE_ADJUST,
     };
     for (gsize i = 0; i < G_N_ELEMENTS(props); i++)
         if (!ns_css_value_equal(ps->values[props[i]], host->values[props[i]]))
@@ -3587,7 +3836,7 @@ emit_pseudo_text_attrs(GArray *attrs, const ns_style *ps,
     if (pseudo_font_matches_host(ps, host)) return;
     const ns_css_value *fs = ps->values[NS_CSS_FONT_SIZE];
     if (fs && fs->kind == NS_CSS_V_LENGTH && fs->u.length.unit == NS_CSS_UNIT_PX)
-        emit_font_size_attr(attrs, start, end, fs->u.length.v);
+        emit_font_size_attr(attrs, start, end, ns_css_used_font_px(ps));
     emit_font_weight_attr(attrs, start, end,
         ns_css_font_weight_number(ps->values[NS_CSS_FONT_WEIGHT], -1));
     if (ps->values[NS_CSS_FONT_STRETCH])
@@ -3981,38 +4230,10 @@ resolve_pseudo_content(const char *raw, const ns_node *host,
 }
 
 static char *
-apply_text_transform(const char *src, const char *tt)
+apply_text_transform(const char *src, const char *tt, const ns_node *owner,
+                     gunichar before)
 {
-    if (!src || !tt) return NULL;
-    if (strcmp(tt, "uppercase") == 0)
-        return g_utf8_strup(src, -1);
-    if (strcmp(tt, "lowercase") == 0)
-        return g_utf8_strdown(src, -1);
-    if (strcmp(tt, "capitalize") == 0) {
-        GString *out = g_string_new(NULL);
-        gboolean at_word_start = TRUE;
-        for (const char *p = src; p && *p; ) {
-            gunichar c = g_utf8_get_char(p);
-            const char *next = g_utf8_next_char(p);
-            if (g_unichar_isspace(c) || c == '-' || c == '/') {
-                g_string_append_len(out, p, next - p);
-                at_word_start = TRUE;
-            } else {
-                if (at_word_start) {
-                    gunichar uc = g_unichar_totitle(c);
-                    char buf[8];
-                    gint nb = g_unichar_to_utf8(uc, buf);
-                    g_string_append_len(out, buf, nb);
-                    at_word_start = FALSE;
-                } else {
-                    g_string_append_len(out, p, next - p);
-                }
-            }
-            p = next;
-        }
-        return g_string_free(out, FALSE);
-    }
-    return NULL;
+    return ns_text_transform(src, tt, ns_css_node_language(owner), before);
 }
 
 typedef struct ns_progress_state {
@@ -4092,16 +4313,8 @@ meter_state_for(const ns_node *n)
     return st;
 }
 
-static void
-meter_quality_rgb(int quality, guint8 *r, guint8 *g, guint8 *b)
-{
-    if (quality == 0) { *r = 0x2e; *g = 0x9d; *b = 0x54; }
-    else if (quality == 1) { *r = 0xd0; *g = 0xa4; *b = 0x1f; }
-    else { *r = 0xc4; *g = 0x43; *b = 0x3c; }
-}
-
 ns_gauge_kind
-ns_layout_gauge_state(const ns_node *n, double *frac, guint8 rgb[3])
+ns_layout_gauge_state(const ns_node *n, double *frac, int *quality)
 {
     if (ns_node_is_tag(n, NS_TAG_PROGRESS)) {
         *frac = progress_state_for(n).frac;
@@ -4110,10 +4323,71 @@ ns_layout_gauge_state(const ns_node *n, double *frac, guint8 rgb[3])
     if (ns_node_is_tag(n, NS_TAG_METER)) {
         ns_meter_state st = meter_state_for(n);
         *frac = st.frac;
-        meter_quality_rgb(st.quality, &rgb[0], &rgb[1], &rgb[2]);
+        *quality = st.quality;
         return NS_GAUGE_METER;
     }
     return NS_GAUGE_NONE;
+}
+
+gboolean
+ns_style_has_native_gauge(const ns_style *s)
+{
+    return s && !s->author_box_paint &&
+           !keyword_is(s->values[NS_CSS_APPEARANCE], "none");
+}
+
+static ns_box *
+build_gauge_part(const ns_style *s, ns_box *parent)
+{
+    ns_box *part = box_new(NS_BOX_BLOCK);
+    part->style = s;
+    collect_box_bg_image(part, s);
+    box_append_child(parent, part);
+    return part;
+}
+
+static ns_box *
+build_gauge_block(const ns_node *n, const ns_style *s)
+{
+    ns_box *block = box_new(NS_BOX_BLOCK);
+    block->dom = n;
+    block->style = s;
+    collect_box_bg_image(block, s);
+    if (!ns_node_is_tag(n, NS_TAG_PROGRESS) || !s->progress_bar ||
+        ns_style_has_native_gauge(s))
+        return block;
+    ns_box *bar = build_gauge_part(s->progress_bar, block);
+    if (s->progress_value && progress_state_for(n).determinate)
+        build_gauge_part(s->progress_value, bar);
+    return block;
+}
+
+static void
+gauge_part_fill(const ns_box *parent, ns_box *part, double frac, gboolean rtl)
+{
+    double w = parent->content_width * frac, h = parent->content_height;
+    edges_from_style(part->style, w, &part->margin, &part->padding,
+                     &part->border);
+    part->x = parent->x + parent->margin.left + parent->border.left +
+              parent->padding.left - part->margin.left +
+              (rtl ? parent->content_width - w : 0);
+    part->y = parent->y + parent->margin.top + parent->border.top +
+              parent->padding.top - part->margin.top;
+    part->content_width = MAX(w - part->padding.left - part->padding.right -
+                              part->border.left - part->border.right, 0);
+    part->content_height = MAX(h - part->padding.top - part->padding.bottom -
+                               part->border.top - part->border.bottom, 0);
+}
+
+static void
+gauge_place_parts(ns_box *box)
+{
+    ns_box *bar = box->first_child;
+    if (!bar) return;
+    gauge_part_fill(box, bar, 1.0, FALSE);
+    if (!bar->first_child) return;
+    gauge_part_fill(bar, bar->first_child, progress_state_for(box->dom).frac,
+                    keyword_is(box->style->values[NS_CSS_DIRECTION], "rtl"));
 }
 
 static char *
@@ -4184,14 +4458,18 @@ append_pseudo_content(GString *out, const ns_css_value *cv,
     g_free(resolved);
 }
 
-static ns_box *pseudo_block_with_text(const ns_style *ps, const char *txt);
+static ns_box *pseudo_block_with_text(const ns_style *ps, const char *txt,
+                                      const ns_node *owner);
+static char *pseudo_transformed_text(const ns_style *ps, const char *txt,
+                                     const ns_node *owner);
 
 static void
 append_abs_placeholder(collector_ctx *ctx, gconstpointer key)
 {
     if (!ctx->atomics || !ctx->abs_placeholders || !g_abs_ph_set) return;
     ns_box *ph = box_new(NS_BOX_BLOCK);
-    ns_atomic_raw rec = { .start = ctx->out->len, .box = ph };
+    ns_atomic_raw rec = { .start = ctx->out->len, .box = ph,
+                          .out_of_flow = TRUE };
     g_string_append(ctx->out, "\xef\xbf\xbc");
     g_array_append_val(ctx->atomics, rec);
     g_hash_table_insert(g_abs_ph_set, ph, (gpointer)key);
@@ -4205,17 +4483,23 @@ append_pseudo_inline_box(collector_ctx *ctx, const ns_style *ps,
     const ns_style *host_style = g_hash_table_lookup(ctx->styles, host);
     double own_rise = pseudo_vertical_align_rise(ps, host_style);
     gsize box_start = ctx->out->len;
-    append_inline_spacer(ctx, inline_box_side_px(ps, NS_CSS_PADDING_LEFT,
-        NS_CSS_BORDER_LEFT_WIDTH, NS_CSS_BORDER_LEFT_STYLE));
+    double left = inline_box_side_px(ps, NS_CSS_PADDING_LEFT,
+        NS_CSS_BORDER_LEFT_WIDTH, NS_CSS_BORDER_LEFT_STYLE);
+    double right = inline_box_side_px(ps, NS_CSS_PADDING_RIGHT,
+        NS_CSS_BORDER_RIGHT_WIDTH, NS_CSS_BORDER_RIGHT_STYLE);
+    append_inline_edge(ctx, ps, left, right, TRUE);
     ctx->rise += own_rise;
     gsize start = ctx->out->len;
     append_pseudo_content(ctx->out, ps->values[NS_CSS_CONTENT], host, ps);
+    char *text = pseudo_transformed_text(ps, ctx->out->str + start, host);
+    g_string_truncate(ctx->out, start);
+    g_string_append(ctx->out, text);
+    g_free(text);
     emit_generated_attr(ctx->attrs, start, ctx->out->len, ps);
     emit_pseudo_text_attrs(ctx->attrs, ps, host_style, start,
                            ctx->out->len);
     emit_rise_attr(ctx, start, own_rise);
-    append_inline_spacer(ctx, inline_box_side_px(ps, NS_CSS_PADDING_RIGHT,
-        NS_CSS_BORDER_RIGHT_WIDTH, NS_CSS_BORDER_RIGHT_STYLE));
+    append_inline_edge(ctx, ps, left, right, FALSE);
     ns_inline_attr box = {
         .kind = ctx->out->len > box_start ? NS_INLINE_ELEMENT
                                           : NS_INLINE_EMPTY_ELEMENT,
@@ -4238,7 +4522,12 @@ append_pseudo_image(collector_ctx *ctx, const ns_style *ps,
     if (!url) return FALSE;
     ns_box *image = build_image_box_for(host, url, 1.0);
     image->style = ps;
-    ns_atomic_raw rec = { .start = ctx->out->len, .box = image };
+    const ns_style *host_style = g_hash_table_lookup(ctx->styles, host);
+    ns_atomic_raw rec = {
+        .start = ctx->out->len, .box = image,
+        .rise = atomic_vertical_align_rise(ps, host_style),
+        .parent_style = host_style,
+    };
     g_string_append(ctx->out, "\xef\xbf\xbc");
     g_array_append_val(ctx->atomics, rec);
     return TRUE;
@@ -4259,20 +4548,23 @@ append_pseudo_inline(collector_ctx *ctx, const ns_style *ps,
     if (ctx->atomics && ns_display_is_atomic_inline(ns_css_display_of(ps))) {
         char *txt = resolve_pseudo_content(
             ps->values[NS_CSS_CONTENT]->u.keyword, host, ps);
+        const ns_style *host_style = g_hash_table_lookup(ctx->styles, host);
         ns_atomic_raw rec = {
             .start = ctx->out->len,
-            .box = pseudo_block_with_text(ps, txt),
-            .rise = vertical_align_script_rise(
-                ps, g_hash_table_lookup(ctx->styles, host)),
+            .box = pseudo_block_with_text(ps, txt, host),
+            .rise = atomic_vertical_align_rise(ps, host_style),
+            .parent_style = host_style,
         };
         g_free(txt);
         g_string_append(ctx->out, "\xef\xbf\xbc");
         g_array_append_val(ctx->atomics, rec);
         return;
     }
-    append_inline_spacer(ctx, length_or(ps->values[NS_CSS_MARGIN_LEFT], 0));
+    double left = length_or(ps->values[NS_CSS_MARGIN_LEFT], 0);
+    double right = length_or(ps->values[NS_CSS_MARGIN_RIGHT], 0);
+    append_inline_edge(ctx, ps, left, right, TRUE);
     append_pseudo_inline_box(ctx, ps, host);
-    append_inline_spacer(ctx, length_or(ps->values[NS_CSS_MARGIN_RIGHT], 0));
+    append_inline_edge(ctx, ps, left, right, FALSE);
 }
 
 static void
@@ -4280,21 +4572,6 @@ emit_open_select_option(collector_ctx *ctx, const ns_node *option)
 {
     if (!option) return;
     g_string_append(ctx->out, "\xe2\x80\xa8");
-    gsize start = ctx->out->len;
-    g_string_append(ctx->out, "\xc2\xa0\xc2\xa0");
-    char *t = ns_option_label_dup(option);
-    if (t && *t) g_string_append(ctx->out, t);
-    g_free(t);
-    g_string_append(ctx->out, "\xc2\xa0\xc2\xa0");
-    emit_form_attr_sized(ctx->attrs, NS_INLINE_INPUT_FIELD,
-                         start, ctx->out->len, option, ctx->styles);
-}
-
-static void
-emit_listbox_option(collector_ctx *ctx, const ns_node *option, gboolean first)
-{
-    if (!option) return;
-    if (!first) g_string_append(ctx->out, "\xe2\x80\xa8");
     gsize start = ctx->out->len;
     g_string_append(ctx->out, "\xc2\xa0\xc2\xa0");
     char *t = ns_option_label_dup(option);
@@ -4407,7 +4684,7 @@ emit_date_picker(collector_ctx *ctx, const ns_node *input)
     g_string_append(ctx->out, "\xe2\x80\xa8");
     emit_date_picker_cell(ctx, input, "\xe2\x97\x80", NS_DATE_PICKER_PREVIOUS);
     GDateTime *first = g_date_time_new_local(year, month, 1, 12, 0, 0);
-    char *title = first ? g_date_time_format(first, "%B %Y") : NULL;
+    char *title = first ? g_date_time_format(first, "%B\xc2\xa0%Y") : NULL;
     g_string_append_printf(ctx->out, "\xc2\xa0\xc2\xa0%s\xc2\xa0\xc2\xa0",
                            title ? title : "");
     g_free(title);
@@ -4455,6 +4732,83 @@ emit_date_picker(collector_ctx *ctx, const ns_node *input)
         }
     }
     g_string_append(ctx->out, "\xe2\x80\xa8");
+}
+
+enum { NS_DATE_FIELD_PAD = 1, NS_DATE_FIELDS_MAX = 8 };
+
+gboolean
+ns_node_is_date_input(const ns_node *n)
+{
+    return ns_node_is_tag(n, NS_TAG_INPUT) &&
+           ns_dt_input_type(ns_element_get_attr(n, "type"));
+}
+
+static gboolean
+node_is_time_input(const ns_node *n)
+{
+    return g_ascii_strcasecmp(ns_element_get_attr(n, "type"), "time") == 0;
+}
+
+double
+ns_date_indicator_extent(const ns_node *n, const ns_style *s)
+{
+    double fs = length_or(s ? s->values[NS_CSS_FONT_SIZE] : NULL, 16);
+    return node_is_time_input(n) ? fs * 1.05 + 14.0 : fs + 4.0;
+}
+
+static gboolean
+node_is_color_input(const ns_node *n)
+{
+    if (!ns_node_is_tag(n, NS_TAG_INPUT)) return FALSE;
+    const char *type = ns_element_get_attr(n, "type");
+    return type && g_ascii_strcasecmp(type, "color") == 0;
+}
+
+static void
+color_input_rgb(const ns_node *n, guint8 rgb[3])
+{
+    const char *value = ns_input_used_value(n);
+    if (!value || !*value) value = ns_element_get_attr(n, "value");
+    unsigned int r = 0, g = 0, b = 0;
+    if (!value || value[0] != '#' || strlen(value) < 7 ||
+        sscanf(value + 1, "%2x%2x%2x", &r, &g, &b) != 3)
+        r = g = b = 0;
+    rgb[0] = (guint8)r;
+    rgb[1] = (guint8)g;
+    rgb[2] = (guint8)b;
+}
+
+enum { NS_SWATCH_PAD_X = 2, NS_SWATCH_PAD_Y = 4 };
+
+gboolean
+ns_box_color_swatch(const ns_box *box, double rect[4], guint8 rgb[3])
+{
+    if (box->kind != NS_BOX_BLOCK || !node_is_color_input(box->dom))
+        return FALSE;
+    rect[0] = box->x + box->margin.left + box->border.left +
+              box->padding.left + NS_SWATCH_PAD_X;
+    rect[1] = box->y + box->margin.top + box->border.top + box->padding.top +
+              NS_SWATCH_PAD_Y;
+    rect[2] = MAX(box->content_width - 2 * NS_SWATCH_PAD_X, 2);
+    rect[3] = MAX(box->content_height - 2 * NS_SWATCH_PAD_Y, 2);
+    color_input_rgb(box->dom, rgb);
+    return TRUE;
+}
+
+static void
+append_file_input_content(collector_ctx *ctx, const ns_node *n,
+                          const ns_style *s)
+{
+    const ns_style *button = s ? s->file_selector_button : NULL;
+    if (ctx->atomics && button && !style_is_none(button)) {
+        const char *label = ns_element_get_attr(n, "multiple")
+            ? "Choose Files" : "Choose File";
+        ns_atomic_raw rec = { .start = ctx->out->len,
+                              .box = pseudo_block_with_text(button, label, n) };
+        g_string_append(ctx->out, "\xef\xbf\xbc");
+        g_array_append_val(ctx->atomics, rec);
+    }
+    g_string_append(ctx->out, "No file chosen");
 }
 
 static void collect_walk(const ns_node *n, collector_ctx *ctx, int depth);
@@ -4579,7 +4933,8 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
             return;
         }
         char *xformed = ctx->text_transform
-                        ? apply_text_transform(n->text, ctx->text_transform)
+                        ? apply_text_transform(n->text, ctx->text_transform, n,
+                                               collector_char_before(ctx))
                         : NULL;
         g_string_append(ctx->out, xformed ? xformed : n->text);
         if (!xformed || strlen(xformed) == strlen(n->text))
@@ -4626,9 +4981,11 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
         ns_box *sub = build_block(n, ctx->styles);
         g_inline_collect_depth = saved_collect_depth;
         if (sub) {
+            const ns_style *parent = inline_parent_box_style(n, ctx->styles);
             ns_atomic_raw rec = {
                 .start = ctx->out->len, .box = sub,
-                .rise = atomic_vertical_align_rise(n, s, ctx->styles),
+                .rise = atomic_vertical_align_rise(s, parent),
+                .parent_style = parent,
             };
             g_string_append(ctx->out, "\xef\xbf\xbc");
             g_array_append_val(ctx->atomics, rec);
@@ -4659,41 +5016,6 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
     }
     if (ns_node_is_tag(n, NS_TAG_WBR)) {
         g_string_append(ctx->out, "\xe2\x80\x8b");
-        return;
-    }
-    if (ns_node_is_tag(n, NS_TAG_PROGRESS) || ns_node_is_tag(n, NS_TAG_METER)) {
-        gboolean is_meter = ns_node_is_tag(n, NS_TAG_METER);
-        gsize start = ctx->out->len;
-        g_string_append(ctx->out, "\xef\xbf\xbc");
-        double fs = s ? length_or(s->values[NS_CSS_FONT_SIZE], 16) : 16;
-        double box_w = s ? control_dim_px_clamped(s, NS_CSS_WIDTH,
-                                                  NS_CSS_MIN_WIDTH,
-                                                  NS_CSS_MAX_WIDTH, fs, 0) : 0;
-        double box_h = s ? control_dim_px_clamped(s, NS_CSS_HEIGHT,
-                                                  NS_CSS_MIN_HEIGHT,
-                                                  NS_CSS_MAX_HEIGHT, fs, 0) : 0;
-        if (box_w <= 0) box_w = (is_meter ? 5 : 10) * fs;
-        if (box_h <= 0) box_h = fs;
-        double frac = 0;
-        guint8 r = 0, g = 0, b = 0, alpha = 0;
-        if (is_meter) {
-            ns_meter_state st = meter_state_for(n);
-            frac = st.frac;
-            meter_quality_rgb(st.quality, &r, &g, &b);
-            alpha = 255;
-        } else {
-            ns_progress_state st = progress_state_for(n);
-            frac = st.frac;
-        }
-        ns_inline_attr attr = {
-            .kind = is_meter ? NS_INLINE_METER : NS_INLINE_PROGRESS,
-            .start = start, .len = ctx->out->len - start,
-            .font_size_px = frac,
-            .box_w = box_w, .box_h = box_h, .rise_px = -0.2 * fs,
-            .r = r, .g = g, .b = b, .a = alpha,
-            .dom = n,
-        };
-        g_array_append_val(ctx->attrs, attr);
         return;
     }
     if (ns_node_is_tag(n, NS_TAG_INPUT)) {
@@ -4829,8 +5151,7 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
                                        : NS_INLINE_INPUT_FIELD;
             emit_form_attr_sized(ctx->attrs, kind, start, ctx->out->len, n, ctx->styles);
             emit_control_text_style(ctx->attrs, s, start, ctx->out->len,
-                                    val_start, disp_end, is_placeholder,
-                                    ns_element_get_attr(n, "disabled") != NULL);
+                                    val_start, disp_end, is_placeholder);
             if (!is_placeholder && disp_end > val_start &&
                 ns_element_get_attr(n, "disabled") == NULL &&
                 focused && ns_node_spellcheck_used(n) && ns_node_spellcheck_armed(n)) {
@@ -4858,6 +5179,10 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
                 v = g_ascii_strcasecmp(type, "submit") == 0 ? "Submit"
                   : g_ascii_strcasecmp(type, "reset")  == 0 ? "Reset"
                                                             : "Button";
+            if (n == g_form_control_inline) {
+                g_string_append(ctx->out, *v ? v : "\xe2\x80\x8b");
+                return;
+            }
             int lead  = control_pad_spaces(s, NS_CSS_PADDING_LEFT);
             int trail = control_pad_spaces(s, NS_CSS_PADDING_RIGHT);
             g_string_append(ctx->out, "\xc2\xa0");
@@ -4869,29 +5194,9 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
             g_string_append(ctx->out, "\xc2\xa0");
             emit_form_attr_sized(ctx->attrs, NS_INLINE_BUTTON, start, ctx->out->len, n, ctx->styles);
             g_string_append_c(ctx->out, ' ');
-        } else if (type && g_ascii_strcasecmp(type, "checkbox") == 0) {
-            gboolean checked = ns_input_is_checked(n);
-            gsize start = ctx->out->len;
-            g_string_append(ctx->out, "\xef\xbf\xbc");
-            emit_form_attr_sized(ctx->attrs,
-                checked ? NS_INLINE_CHECKBOX_CHECKED : NS_INLINE_CHECKBOX,
-                start, ctx->out->len, n, ctx->styles);
-        } else if (type && g_ascii_strcasecmp(type, "radio") == 0) {
-            gboolean checked = ns_input_is_checked(n);
-            gsize start = ctx->out->len;
-            g_string_append(ctx->out, "\xef\xbf\xbc");
-            emit_form_attr_sized(ctx->attrs,
-                checked ? NS_INLINE_RADIO_CHECKED : NS_INLINE_RADIO,
-                start, ctx->out->len, n, ctx->styles);
-        } else if (type && g_ascii_strcasecmp(type, "file") == 0) {
-            gsize start = ctx->out->len;
-            g_string_append(ctx->out, "\xc2\xa0" "Choose File" "\xc2\xa0");
-            emit_form_attr_sized(ctx->attrs, NS_INLINE_BUTTON, start, ctx->out->len, n, ctx->styles);
-            g_string_append(ctx->out, " (no file chosen)");
+        } else if (node_is_file_input(n)) {
+            append_file_input_content(ctx, n, s);
         } else if (type && g_ascii_strcasecmp(type, "color") == 0) {
-            const char *v = ns_input_used_value(n);
-            if (!v || !*v) v = ns_element_get_attr(n, "value");
-            const char *hex = v && *v ? v : "#000000";
             gsize start = ctx->out->len;
             g_string_append(ctx->out, "\xc2\xa0");
             gsize swatch_start = ctx->out->len;
@@ -4900,52 +5205,34 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
             gsize swatch_end = ctx->out->len;
             g_string_append(ctx->out, "\xc2\xa0");
             emit_form_attr_sized(ctx->attrs, NS_INLINE_BUTTON, start, ctx->out->len, n, ctx->styles);
-            guint8 r8 = 0, g8 = 0, b8 = 0;
-            if (hex[0] == '#' && strlen(hex) >= 7) {
-                unsigned int rv, gv, bv;
-                if (sscanf(hex + 1, "%2x%2x%2x", &rv, &gv, &bv) == 3) {
-                    r8 = (guint8)rv; g8 = (guint8)gv; b8 = (guint8)bv;
-                }
-            }
+            guint8 rgb[3];
+            color_input_rgb(n, rgb);
             ns_inline_attr swatch = {
                 .kind = NS_INLINE_BG_COLOR,
                 .start = swatch_start, .len = swatch_end - swatch_start,
-                .r = r8, .g = g8, .b = b8, .a = 255,
+                .r = rgb[0], .g = rgb[1], .b = rgb[2], .a = 255,
             };
             g_array_append_val(ctx->attrs, swatch);
-        } else if (type && (g_ascii_strcasecmp(type, "range") == 0)) {
-            const char *v = ns_input_used_value(n);
-            if (!v || !*v) v = ns_element_get_attr(n, "value");
-            const char *mn = ns_element_get_attr(n, "min");
-            const char *mx = ns_element_get_attr(n, "max");
-            double mnv = mn && *mn ? g_ascii_strtod(mn, NULL) : 0;
-            double mxv = mx && *mx ? g_ascii_strtod(mx, NULL) : 100;
-            if (mxv <= mnv) mxv = mnv + 1;
-            double vv = v && *v ? g_ascii_strtod(v, NULL)
-                                : mnv + (mxv - mnv) / 2;
-            double frac = (vv - mnv) / (mxv - mnv);
-            if (frac < 0) frac = 0;
-            if (frac > 1) frac = 1;
-            gsize start = ctx->out->len;
-            g_string_append(ctx->out, "\xef\xbf\xbc");
-            emit_form_attr_sized(ctx->attrs, NS_INLINE_RANGE, start, ctx->out->len, n, ctx->styles);
-            g_array_index(ctx->attrs, ns_inline_attr,
-                          ctx->attrs->len - 1).font_size_px = frac;
-        } else if (type && (g_ascii_strcasecmp(type, "date") == 0 ||
-                            g_ascii_strcasecmp(type, "datetime-local") == 0 ||
-                            g_ascii_strcasecmp(type, "time") == 0 ||
-                            g_ascii_strcasecmp(type, "month") == 0 ||
-                            g_ascii_strcasecmp(type, "week") == 0)) {
+        } else if (ns_dt_input_type(type)) {
             char **langs = ns_net_navigator_languages();
+            const char *value = ns_input_used_value(n);
             char *shown = n == g_date_entry_input_for_layout
                 ? ns_dt_date_entry_display(g_date_entry_digits_for_layout,
                                            langs[0])
-                : ns_dt_input_display(type, ns_input_used_value(n), langs[0]);
+                : ns_dt_input_display(type, value,
+                                      ns_dt_input_precision(type, value,
+                                          ns_element_get_attr(n, "step")),
+                                      langs[0]);
             g_strfreev(langs);
             gsize start = ctx->out->len;
-            g_string_append(ctx->out, "\xc2\xa0");
-            g_string_append(ctx->out, shown);
-            g_string_append(ctx->out, "\xc2\xa0");
+            for (const char *p = shown; *p; p++) {
+                if (*p == NS_DT_FIELD_OPEN || *p == NS_DT_FIELD_CLOSE)
+                    append_inline_spacer(ctx, NS_DATE_FIELD_PAD,
+                                         *p == NS_DT_FIELD_CLOSE);
+                else
+                    g_string_append_c(ctx->out, *p);
+            }
+            append_inline_spacer(ctx, ns_date_indicator_extent(n, s), TRUE);
             g_free(shown);
             emit_form_attr_sized(ctx->attrs, NS_INLINE_INPUT_FIELD, start, ctx->out->len, n, ctx->styles);
             if (n == g_date_picker_input_for_layout)
@@ -4992,62 +5279,18 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
         return;
     }
     if (ns_node_is_tag(n, NS_TAG_SELECT)) {
-        gboolean multi = ns_element_get_attr(n, "multiple") != NULL;
-        const char *size_attr = ns_element_get_attr(n, "size");
-        int size_n = size_attr ? ns_parse_int(size_attr, 0, 0, 1000) : 0;
-        gboolean listbox = multi || size_n > 1;
-        if (listbox) {
-            int shown = 0;
-            int cap = size_n > 0 ? size_n : 6;
-            gboolean first = TRUE;
-            for (const ns_node *c = n->first_child; c && shown < cap; c = c->next_sibling) {
-                if (c->kind != NS_NODE_ELEMENT || !c->name) continue;
-                if (ns_node_is_tag(c, NS_TAG_OPTGROUP)) {
-                    const char *gl = ns_element_get_attr(c, "label");
-                    if (gl && *gl) {
-                        if (!first) g_string_append(ctx->out, "\xe2\x80\xa8");
-                        g_string_append_printf(ctx->out, "\xc2\xa0%s\xc2\xa0", gl);
-                        first = FALSE;
-                        shown++;
-                    }
-                    for (const ns_node *opt = c->first_child;
-                         opt && shown < cap; opt = opt->next_sibling) {
-                        if (!ns_node_is_tag(opt, NS_TAG_OPTION)) continue;
-                        emit_listbox_option(ctx, opt, first);
-                        first = FALSE;
-                        shown++;
-                    }
-                } else if (ns_node_is_tag(c, NS_TAG_OPTION)) {
-                    emit_listbox_option(ctx, c, first);
-                    first = FALSE;
-                    shown++;
-                }
-            }
-            if (shown == 0) {
-                gsize start = ctx->out->len;
-                g_string_append(ctx->out, "\xc2\xa0\xc2\xa0");
-                emit_form_attr_sized(ctx->attrs, NS_INLINE_INPUT_FIELD,
-                                     start, ctx->out->len, n, ctx->styles);
-            }
-            return;
-        }
-        const ns_node *chosen = ns_select_chosen_option(n);
-        char *label = chosen ? ns_node_collect_text(chosen) : g_strdup("");
-        if (!label) label = g_strdup("");
-        gsize start = ctx->out->len;
         const ns_style *select_style = g_hash_table_lookup(ctx->styles, n);
-        gboolean plain = select_style &&
-            keyword_is(select_style->values[NS_CSS_APPEARANCE], "none");
-        if (!plain || !*label) g_string_append(ctx->out, "\xc2\xa0");
-        if (*label) g_string_append(ctx->out, label);
-        if (!plain)
-            g_string_append(ctx->out, n == g_open_select_for_layout
-                                      ? " \xe2\x96\xb4\xc2\xa0"
-                                      : " \xe2\x96\xbe\xc2\xa0");
+        g_autofree char *label = menulist_label_text(ns_select_chosen_option(n),
+                                                     select_style);
+        gsize start = ctx->out->len;
+        gboolean themed = menulist_themed(select_style);
+        if (themed) append_inline_spacer(ctx, NS_MENULIST_PAD_START, FALSE);
+        else if (!*label) g_string_append(ctx->out, "\xc2\xa0");
+        g_string_append(ctx->out, label);
+        if (themed) append_inline_spacer(ctx, NS_MENULIST_PAD_ARROW, TRUE);
         emit_form_attr_sized(ctx->attrs, NS_INLINE_INPUT_FIELD,
                              start, ctx->out->len, n, ctx->styles);
-        select_size_to_widest_option(ctx, n, start);
-        g_free(label);
+        select_size_to_widest_option(ctx, n);
         if (n == g_open_select_for_layout) {
             for (const ns_node *c = n->first_child; c; c = c->next_sibling) {
                 if (c->kind != NS_NODE_ELEMENT || !c->name) continue;
@@ -5107,8 +5350,6 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
         g_free(raw);
         gsize disp_end = ctx->out->len;
         gboolean is_placeholder = FALSE;
-        gboolean ta_sized = ns_element_get_attr(n, "rows") ||
-                            ns_element_get_attr(n, "cols");
         if (!any) {
             const char *ph = ns_element_get_attr(n, "placeholder");
             if (ph && *ph) {
@@ -5120,34 +5361,21 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
                 is_placeholder = TRUE;
                 if (focused) { caret_pos = val_start; anchor_pos = val_start; }
                 else         { caret_pos = 0; }
-            } else if (ta_sized) {
-                const char *rows_attr = ns_element_get_attr(n, "rows");
-                int row_lines = rows_attr ? atoi(rows_attr) : 2;
-                if (row_lines < 1) row_lines = 1;
-                if (row_lines > 1000) row_lines = 1000;
-                for (int r = 0; r < row_lines; r++) {
-                    if (r) g_string_append(ctx->out, "\xe2\x80\xa8");
-                    g_string_append(ctx->out, "\xc2\xa0");
-                }
-                if (focused) { caret_pos = val_start; anchor_pos = val_start; }
-                else         { caret_pos = 0; }
             } else {
-                for (int i = 0; i < 40; i++) g_string_append(ctx->out, "\xc2\xa0");
                 if (focused) { caret_pos = val_start; anchor_pos = val_start; }
                 else         { caret_pos = 0; }
             }
         }
         emit_field_text(ctx->attrs, n, val_start, any ? disp_end : val_start,
                         NS_FIELD_TEXT_LINES, 0);
-        g_string_append(ctx->out, "\xc2\xa0");
+        g_string_append(ctx->out, "\xe2\x80\x8b");
         ns_inline_attr_kind ta_kind = focused
                                        ? NS_INLINE_INPUT_FIELD_FOCUSED
                                        : NS_INLINE_INPUT_FIELD;
         emit_form_attr_sized(ctx->attrs, ta_kind, start, ctx->out->len,
                              n, ctx->styles);
         emit_control_text_style(ctx->attrs, s, start, ctx->out->len,
-                                val_start, disp_end, is_placeholder,
-                                ns_element_get_attr(n, "disabled") != NULL);
+                                val_start, disp_end, is_placeholder);
         if (!is_placeholder && disp_end > val_start &&
             ns_element_get_attr(n, "disabled") == NULL &&
             ns_node_spellcheck_used(n) && ns_node_spellcheck_armed(n)) {
@@ -5218,9 +5446,9 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
             g_string_append(ctx->out, rtl ? "\xe2\x80\xae"
                                            : "\xe2\x80\xad");
     }
-    append_inline_spacer(ctx, ml);
+    append_inline_edge(ctx, s, ml, mr, TRUE);
     gsize elem_start = ctx->out->len;
-    append_inline_spacer(ctx, pl);
+    append_inline_edge(ctx, s, pl, pr, TRUE);
     gboolean bold   = !s && tag_is_bold(n->name);
     gboolean italic = !s && tag_is_italic(n->name);
     gboolean mono   = tag_is_monospace(n->name);
@@ -5292,14 +5520,14 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
         ns_paint_font_variant(inline_parent_box_style(n, ctx->styles));
     gsize variant_start = ctx->out->len;
 
-    double font_size_self = 0;
+    double font_size_self = -1;
     if (s && s->values[NS_CSS_FONT_SIZE]) {
         const ns_css_value *fv = s->values[NS_CSS_FONT_SIZE];
         if (fv->kind == NS_CSS_V_LENGTH && fv->u.length.unit == NS_CSS_UNIT_PX)
-            font_size_self = fv->u.length.v;
+            font_size_self = ns_css_used_font_px(s);
     }
     gsize fs_start = ctx->out->len;
-    gboolean fs_active = font_size_self > 0;
+    gboolean fs_active = font_size_self >= 0;
     double letter_spacing_self = style_letter_spacing_px(s);
     gboolean letter_spacing_active = s && fabs(letter_spacing_self -
         style_letter_spacing_px(inline_parent_box_style(n, ctx->styles))) > 0.001;
@@ -5413,7 +5641,7 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
         g_string_append(ctx->out, close_q);
         g_free(close_q);
     }
-    append_inline_spacer(ctx, pr);
+    append_inline_edge(ctx, s, pl, pr, FALSE);
     ns_inline_attr elem = {
         .kind = ctx->out->len > elem_start ? NS_INLINE_ELEMENT
                                            : NS_INLINE_EMPTY_ELEMENT,
@@ -5427,7 +5655,7 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
     elem.bg_image = collect_peek_image(elem.bg_image_src);
     g_array_append_val(ctx->attrs, elem);
     ctx->rise = outer_rise;
-    append_inline_spacer(ctx, mr);
+    append_inline_edge(ctx, s, ml, mr, FALSE);
     if (bidi_override)
         g_string_append(ctx->out, "\xe2\x80\xac");
     if (bidi_isolate || bidi_plaintext)
@@ -5602,8 +5830,8 @@ first_letter_leads(gunichar c, gboolean punct_seen)
            !(punct_seen && c == 0x3000);
 }
 
-static gsize
-first_letter_cluster_end(const char *t, gsize len, gsize i)
+gsize
+ns_text_cluster_end(const char *t, gsize len, gsize i)
 {
     NsPangoLogAttr la[33] = { 0 };
     const char *s = t + i, *lim = s;
@@ -5655,7 +5883,7 @@ first_letter_skip_lead(const char *t, gsize len, gsize i)
         gunichar c = g_utf8_get_char(t + i);
         if (!first_letter_leads(c, punct_seen)) break;
         punct_seen = punct_seen || first_letter_is_punct(c);
-        i = first_letter_cluster_end(t, len, i);
+        i = ns_text_cluster_end(t, len, i);
     }
     return i;
 }
@@ -5664,7 +5892,7 @@ static gsize
 first_letter_skip_trail(const char *t, gsize len, gsize i)
 {
     while (i < len && first_letter_trails(g_utf8_get_char(t + i)))
-        i = first_letter_cluster_end(t, len, i);
+        i = ns_text_cluster_end(t, len, i);
     return i;
 }
 
@@ -5683,7 +5911,7 @@ first_letter_range(const ns_box *run, gsize from, first_letter_span *span)
         return FALSE;
     span->start = start;
     span->end = first_letter_skip_trail(t, len,
-                                        first_letter_cluster_end(t, len, i));
+                                        ns_text_cluster_end(t, len, i));
     return TRUE;
 }
 
@@ -5718,7 +5946,7 @@ style_px_font_size(const ns_style *st)
 {
     const ns_css_value *v = st ? st->values[NS_CSS_FONT_SIZE] : NULL;
     return v && v->kind == NS_CSS_V_LENGTH && v->u.length.unit == NS_CSS_UNIT_PX
-        ? v->u.length.v : -1;
+        ? ns_css_used_font_px(st) : -1;
 }
 
 static gboolean
@@ -5891,9 +6119,44 @@ append_first_letter_float(ns_box *parent, ns_box *run, const ns_node *start,
         !first_letter_range(run, run_marker_skip(run, start, styles), &sp))
         return;
     char *letter = g_strndup(run->text + sp.start, sp.end - sp.start);
-    box_append_child(parent, pseudo_block_with_text(fl, letter));
+    box_append_child(parent, pseudo_block_with_text(fl, letter, start));
     g_free(letter);
     run_erase_bytes(run, sp.start, sp.end);
+}
+
+static void
+collapsed_drop_space(GString *collapsed, gsize *map, gsize n_mapped,
+                     gsize space_end)
+{
+    g_string_erase(collapsed, (gssize)space_end - 1, 1);
+    for (gsize k = n_mapped; k > 0 && map[k - 1] >= space_end; k--)
+        map[k - 1]--;
+}
+
+typedef struct {
+    const GArray *attrs;
+    const GArray *atomics;
+    guint attr;
+    guint atomic;
+} placeholder_cursor;
+
+static gboolean
+placeholder_is_transparent(placeholder_cursor *c, gsize at)
+{
+    for (; c->attr < c->attrs->len; c->attr++) {
+        const ns_inline_attr *r =
+            &g_array_index(c->attrs, ns_inline_attr, c->attr);
+        if (r->kind != NS_INLINE_SPACER || r->dom || r->start < at) continue;
+        if (r->start == at) return TRUE;
+        break;
+    }
+    for (; c->atomic < c->atomics->len; c->atomic++) {
+        const ns_atomic_raw *r =
+            &g_array_index(c->atomics, ns_atomic_raw, c->atomic);
+        if (r->start < at) continue;
+        return r->start == at && r->out_of_flow;
+    }
+    return FALSE;
 }
 
 static ns_box *
@@ -5909,10 +6172,12 @@ build_inline_run_impl(const ns_node *first, const ns_node *last_excl,
     collector_ctx ctx = {
         .styles = styles, .out = buf, .links = raw_links, .attrs = raw_attrs,
         .atomics = raw_atomics, .abs_placeholders = abs_placeholders,
-        .ws_ranges = ws_ranges,
+        .ws_ranges = ws_ranges, .first = first, .last_excl = last_excl,
     };
+    const ns_style *block = NULL;
     if (first && first->parent) {
         const ns_style *ps = g_hash_table_lookup(styles, first->parent);
+        block = ps;
         if (ps && ps->values[NS_CSS_TEXT_TRANSFORM] &&
             ps->values[NS_CSS_TEXT_TRANSFORM]->kind == NS_CSS_V_KEYWORD) {
             const char *kw = ps->values[NS_CSS_TEXT_TRANSFORM]->u.keyword;
@@ -5943,8 +6208,8 @@ build_inline_run_impl(const ns_node *first, const ns_node *last_excl,
     GString *collapsed = g_string_new(NULL);
     gsize   *map = g_new(gsize, buf->len + 1);
     gboolean prev_ws = run_ws_mode != NS_WS_PRESERVE;
-    gboolean trailing_preserved = FALSE;
-    gsize collapsible_space_end = 0;
+    gsize hanging_space_end = 0;
+    placeholder_cursor placeholders = { raw_attrs, raw_atomics, 0, 0 };
     guint ri = 0;
     for (gsize i = 0; i < buf->len; i++) {
         char c = buf->str[i];
@@ -5956,17 +6221,26 @@ build_inline_run_impl(const ns_node *first, const ns_node *last_excl,
         if (ri < ws_ranges->len &&
             g_array_index(ws_ranges, ns_ws_range, ri).start <= i)
             ws_mode = g_array_index(ws_ranges, ns_ws_range, ri).mode;
-        trailing_preserved = ws_mode == NS_WS_PRESERVE;
+        if (bidi_control_len(buf->str + i, buf->len - i) ||
+            (i + 2 < buf->len && memcmp(buf->str + i, "\xef\xbf\xbc", 3) == 0 &&
+             placeholder_is_transparent(&placeholders, i))) {
+            for (int k = 0; k < 3; k++) map[i + k] = collapsed->len;
+            g_string_append_len(collapsed, buf->str + i, 3);
+            i += 2;
+            continue;
+        }
         if (ws_mode == NS_WS_PRESERVE) {
             map[i] = collapsed->len;
             g_string_append_c(collapsed, c);
             prev_ws = c == '\n';
+            hanging_space_end = 0;
             continue;
         }
         if (ws_mode == NS_WS_PRE_LINE && c == '\n') {
             map[i] = collapsed->len;
             g_string_append_c(collapsed, '\n');
             prev_ws = TRUE;
+            hanging_space_end = 0;
             continue;
         }
         gboolean ws = (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f');
@@ -5976,41 +6250,31 @@ build_inline_run_impl(const ns_node *first, const ns_node *last_excl,
             if (!prev_ws) {
                 map[i] = collapsed->len;
                 g_string_append_c(collapsed, ' ');
-                collapsible_space_end = collapsed->len;
+                hanging_space_end = collapsed->len;
             } else {
                 map[i] = collapsed->len;
             }
             prev_ws = TRUE;
         } else if (line_break) {
-            if (collapsed->len > 0 && collapsible_space_end == collapsed->len) {
-                g_string_set_size(collapsed, collapsed->len - 1);
-                for (gsize k = i; k > 0 && map[k - 1] > collapsed->len; k--)
-                    map[k - 1] = collapsed->len;
-            }
+            if (hanging_space_end > 0)
+                collapsed_drop_space(collapsed, map, i, hanging_space_end);
+            hanging_space_end = 0;
             for (int k = 0; k < 3; k++) map[i + k] = collapsed->len;
             g_string_append_len(collapsed, buf->str + i, 3);
             i += 2;
             prev_ws = TRUE;
-        } else if (bidi_control_len(buf->str + i, buf->len - i)) {
-            for (int k = 0; k < 3; k++) map[i + k] = collapsed->len;
-            g_string_append_len(collapsed, buf->str + i, 3);
-            i += 2;
         } else {
             map[i] = collapsed->len;
             g_string_append_c(collapsed, c);
             prev_ws = FALSE;
+            hanging_space_end = 0;
         }
     }
     map[buf->len] = collapsed->len;
 
     ns_box *box = box_new_inline();
-    gsize tail = collapsed->len;
-    while (tail >= 3 && bidi_control_len(collapsed->str + tail - 3, 3)) tail -= 3;
-    if (!trailing_preserved && tail > 0 && collapsed->str[tail - 1] == ' ') {
-        g_string_erase(collapsed, (gssize)tail - 1, 1);
-        for (gsize k = 0; k <= buf->len; k++)
-            if (map[k] >= tail) map[k]--;
-    }
+    if (hanging_space_end > 0)
+        collapsed_drop_space(collapsed, map, buf->len + 1, hanging_space_end);
     if (collapsed->len && collapsed->str[collapsed->len - 1] == '\n') {
         gsize end = collapsed->len;
         g_string_truncate(collapsed, end - 1);
@@ -6059,6 +6323,7 @@ build_inline_run_impl(const ns_node *first, const ns_node *last_excl,
         out.start = ns;
         out.len = ne - ns;
         g_array_append_val(box->attrs, out);
+        if (inline_attr_clones_edges(&out)) box->clones_edges = TRUE;
         if (out.bg_image_src) {
             ns_box_media *m = ns_box_media_ensure(box);
             if (!m->bg_image_src) {
@@ -6089,6 +6354,8 @@ build_inline_run_impl(const ns_node *first, const ns_node *last_excl,
             box->inline_atomics = g_array_new(FALSE, FALSE, sizeof(ns_inline_atomic));
         ns_inline_atomic ia = {
             .byte_off = ns, .box = rr->box, .rise_px = rr->rise,
+            .out_of_flow = rr->out_of_flow,
+            .parent_style = rr->parent_style,
         };
         if (rr->box && !rr->box->parent) rr->box->parent = box;
         g_array_append_val(box->inline_atomics, ia);
@@ -6102,6 +6369,9 @@ build_inline_run_impl(const ns_node *first, const ns_node *last_excl,
     g_string_free(buf, TRUE);
 
     box->text = g_string_free(collapsed, FALSE);
+    box->run_first = first;
+    box->run_end = last_excl;
+    resolve_two_sided_spacers(box, block);
     if (first_letter_style_for(first, styles, FALSE))
         run_style_first_letter(box, first, styles,
                                marker_end ? text_prefix_len(box->text, marker)
@@ -6147,6 +6417,7 @@ build_form_control_block(const ns_node *n, const ns_style *s, GHashTable *styles
     block->dom = n;
     block->style = s;
     collect_box_bg_image(block, s);
+    if (node_is_color_input(n)) return block;
     const ns_node *prev_fc = g_form_control_inline;
     g_form_control_inline = n;
     ns_box *run = build_inline_run(n, n->next_sibling, styles);
@@ -6157,6 +6428,222 @@ build_form_control_block(const ns_node *n, const ns_style *s, GHashTable *styles
         ns_box_free(run);
     }
     return block;
+}
+
+static void
+append_listbox_rows(ns_box *box, const ns_node *parent, GHashTable *styles)
+{
+    for (const ns_node *c = parent->first_child; c; c = c->next_sibling) {
+        ns_box *row = NULL;
+        const ns_style *s = c->kind == NS_NODE_ELEMENT
+            ? g_hash_table_lookup(styles, c) : NULL;
+        if (!s || style_is_none(s)) continue;
+        if (ns_node_is_tag(c, NS_TAG_OPTION)) {
+            g_autofree char *label = ns_option_label_dup(c);
+            row = pseudo_block_with_text(s, label, c);
+            row->dom = c;
+        } else if (ns_node_is_tag(c, NS_TAG_OPTGROUP) &&
+                   ns_node_is_tag(parent, NS_TAG_SELECT)) {
+            row = box_new(NS_BOX_BLOCK);
+            row->dom = c;
+            row->style = s;
+            const char *label = ns_element_get_attr(c, "label");
+            if (s->before)
+                box_append_child(row,
+                                 pseudo_block_with_text(s->before, label, c));
+            append_listbox_rows(row, c, styles);
+        } else if (ns_node_is_tag(c, NS_TAG_HR)) {
+            row = build_block(c, styles);
+        }
+        if (row) box_append_child(box, row);
+    }
+}
+
+static ns_box *
+build_listbox_block(const ns_node *select, const ns_style *s,
+                    GHashTable *styles)
+{
+    ns_box *box = box_new(NS_BOX_BLOCK);
+    box->dom = select;
+    box->style = s;
+    collect_box_bg_image(box, s);
+    ns_box_media_ensure(box)->listbox_chosen =
+        ns_select_first_selected_option(select);
+    append_listbox_rows(box, select, styles);
+    return box;
+}
+
+static ns_box *
+build_range_block(const ns_node *n, const ns_style *s)
+{
+    ns_box *block = box_new(NS_BOX_BLOCK);
+    block->dom = n;
+    block->style = s;
+    collect_box_bg_image(block, s);
+    if (!s->slider_track && !s->slider_thumb) return block;
+    const ns_style *part_styles[] = { s->slider_track, s->slider_thumb };
+    for (gsize i = 0; i < G_N_ELEMENTS(part_styles); i++) {
+        ns_box *part = box_new(NS_BOX_BLOCK);
+        part->style = part_styles[i];
+        collect_box_bg_image(part, part_styles[i]);
+        box_append_child(block, part);
+    }
+    return block;
+}
+
+gboolean
+ns_box_is_range(const ns_box *box)
+{
+    return box && box->kind == NS_BOX_BLOCK && node_is_range(box->dom);
+}
+
+static double
+range_fraction(const ns_node *n)
+{
+    double low = 0, high = 100, value;
+    ns_html_parse_float(ns_element_get_attr(n, "min"), &low);
+    ns_html_parse_float(ns_element_get_attr(n, "max"), &high);
+    if (high <= low) return 0;
+    if (!ns_html_parse_float(ns_input_used_value(n), &value)) return 0.5;
+    return CLAMP((value - low) / (high - low), 0.0, 1.0);
+}
+
+static double
+range_part_extent(const ns_style *s, ns_css_prop size, ns_css_prop min,
+                  ns_css_prop max, double basis, double edges, double fallback)
+{
+    if (!s) return fallback;
+    const ns_css_value *v = s->values[size];
+    if (!v || (v->kind != NS_CSS_V_LENGTH && v->kind != NS_CSS_V_CALC)) {
+        double fs = length_or(s->values[NS_CSS_FONT_SIZE], 16);
+        return MAX(fallback, ns_control_dim_px(s->values[min], fs, basis));
+    }
+    double extent = control_dim_px_clamped(s, size, min, max,
+                                           length_or(s->values[NS_CSS_FONT_SIZE], 16),
+                                           basis);
+    if (keyword_is(s->values[NS_CSS_BOX_SIZING], "content-box"))
+        return extent + edges;
+    return MAX(extent, edges);
+}
+
+static void
+range_part_edges(const ns_style *s, double basis, ns_edges *margin,
+                 ns_edges *inner)
+{
+    ns_edges padding = {0}, border = {0};
+    *margin = (ns_edges){0};
+    if (s) edges_from_style(s, basis, margin, &padding, &border);
+    inner->left = padding.left + border.left;
+    inner->right = padding.right + border.right;
+    inner->top = padding.top + border.top;
+    inner->bottom = padding.bottom + border.bottom;
+}
+
+static void
+range_parts_measure(const ns_box *box, double x, double y, double w, double h,
+                    ns_range_parts *out)
+{
+    const ns_style *track = box->first_child ? box->first_child->style : NULL;
+    const ns_style *thumb = box->last_child ? box->last_child->style : NULL;
+    gboolean vertical = ns_css_writing_mode(box->style) != 0;
+    ns_edges track_margin, track_inner, thumb_margin, thumb_inner;
+    range_part_edges(track, w, &track_margin, &track_inner);
+    range_part_edges(thumb, w, &thumb_margin, &thumb_inner);
+    double inner_w = track_inner.left + track_inner.right;
+    double inner_h = track_inner.top + track_inner.bottom;
+    double thumb_edges_w = thumb_inner.left + thumb_inner.right;
+    double thumb_edges_h = thumb_inner.top + thumb_inner.bottom;
+    gboolean drawn = !thumb || !keyword_is(thumb->values[NS_CSS_APPEARANCE], "none");
+    out->vertical = vertical;
+    out->frac = range_fraction(box->dom);
+    out->thumb_w = range_part_extent(thumb, NS_CSS_WIDTH, NS_CSS_MIN_WIDTH,
+                                     NS_CSS_MAX_WIDTH, w, thumb_edges_w,
+                                     drawn ? NS_RANGE_THUMB : thumb_edges_w);
+    out->thumb_h = range_part_extent(thumb, NS_CSS_HEIGHT, NS_CSS_MIN_HEIGHT,
+                                     NS_CSS_MAX_HEIGHT, h, thumb_edges_h,
+                                     drawn ? NS_RANGE_THUMB : thumb_edges_h);
+    double thumb_outer_w = out->thumb_w + thumb_margin.left + thumb_margin.right;
+    double thumb_outer_h = out->thumb_h + thumb_margin.top + thumb_margin.bottom;
+    double free_w = w - track_margin.left - track_margin.right;
+    double free_h = h - track_margin.top - track_margin.bottom;
+    out->track_w = range_part_extent(track, NS_CSS_WIDTH, NS_CSS_MIN_WIDTH,
+                                     NS_CSS_MAX_WIDTH, w, inner_w,
+                                     vertical ? thumb_outer_w + inner_w : free_w);
+    out->track_h = range_part_extent(track, NS_CSS_HEIGHT, NS_CSS_MIN_HEIGHT,
+                                     NS_CSS_MAX_HEIGHT, h, inner_h,
+                                     vertical ? free_h : thumb_outer_h + inner_h);
+    out->track_x = x + track_margin.left;
+    out->track_y = y + track_margin.top;
+    if (vertical) out->track_x += (free_w - out->track_w) / 2.0;
+    else          out->track_y += (free_h - out->track_h) / 2.0;
+    out->cross_extent = vertical
+        ? w - free_w + out->track_w : h - free_h + out->track_h;
+    double at = keyword_is(box->style->values[NS_CSS_DIRECTION], "rtl")
+        ? 1.0 - out->frac : out->frac;
+    double travel = vertical ? out->track_h - inner_h - thumb_outer_h
+                             : out->track_w - inner_w - thumb_outer_w;
+    travel = MAX(travel, 0) * at;
+    out->thumb_x = out->track_x + track_inner.left + thumb_margin.left +
+                   (vertical ? 0 : travel);
+    out->thumb_y = out->track_y + track_inner.top + thumb_margin.top +
+                   (vertical ? travel : 0);
+}
+
+void
+ns_box_range_parts(const ns_box *box, ns_range_parts *out)
+{
+    range_parts_measure(box,
+                        box->x + box->margin.left + box->border.left +
+                            box->padding.left,
+                        box->y + box->margin.top + box->border.top +
+                            box->padding.top,
+                        box->content_width, box->content_height, out);
+}
+
+double
+ns_box_range_fraction_at(const ns_box *box, double x, double y)
+{
+    ns_range_parts p;
+    ns_box_range_parts(box, &p);
+    double thumb = p.vertical ? p.thumb_h : p.thumb_w;
+    double travel = (p.vertical ? p.track_h : p.track_w) - thumb;
+    double at = (p.vertical ? y - p.track_y : x - p.track_x) - thumb / 2.0;
+    double frac = travel > 0 ? CLAMP(at / travel, 0.0, 1.0) : 0.5;
+    return keyword_is(box->style->values[NS_CSS_DIRECTION], "rtl")
+        ? 1.0 - frac : frac;
+}
+
+static void
+range_part_place(ns_box *part, double x, double y, double w, double h)
+{
+    edges_from_style(part->style, w, &part->margin, &part->padding,
+                     &part->border);
+    part->x = x - part->margin.left;
+    part->y = y - part->margin.top;
+    part->content_width = MAX(w - part->padding.left - part->padding.right -
+                              part->border.left - part->border.right, 0);
+    part->content_height = MAX(h - part->padding.top - part->padding.bottom -
+                               part->border.top - part->border.bottom, 0);
+}
+
+static void
+range_place_parts(ns_box *box)
+{
+    if (!box->first_child) return;
+    ns_range_parts p;
+    ns_box_range_parts(box, &p);
+    range_part_place(box->first_child, p.track_x, p.track_y, p.track_w, p.track_h);
+    range_part_place(box->last_child, p.thumb_x, p.thumb_y, p.thumb_w, p.thumb_h);
+}
+
+static gboolean
+box_range_fixed_size(const ns_box *box, gboolean height, double *out)
+{
+    if (!ns_box_is_range(box) || !box->style) return FALSE;
+    ns_range_parts p;
+    range_parts_measure(box, 0, 0, NS_RANGE_LENGTH, 0, &p);
+    *out = height != p.vertical ? p.cross_extent : NS_RANGE_LENGTH;
+    return TRUE;
 }
 
 typedef struct {
@@ -6689,18 +7176,20 @@ pseudo_text_collapses(const ns_style *ps)
 }
 
 static char *
-pseudo_transformed_text(const ns_style *ps, const char *txt)
+pseudo_transformed_text(const ns_style *ps, const char *txt,
+                        const ns_node *owner)
 {
     const char *tt = ns_style_keyword(ps, NS_CSS_TEXT_TRANSFORM);
     char *out = tt && strcmp(tt, "none") != 0
-        ? apply_text_transform(txt, tt) : NULL;
+        ? apply_text_transform(txt, tt, owner, 0) : NULL;
     return out ? out : g_strdup(txt);
 }
 
 static char *
-pseudo_block_text(const ns_style *ps, const char *txt)
+pseudo_block_text(const ns_style *ps, const char *txt, const ns_node *owner)
 {
-    if (!pseudo_text_collapses(ps)) return pseudo_transformed_text(ps, txt);
+    if (!pseudo_text_collapses(ps))
+        return pseudo_transformed_text(ps, txt, owner);
     GString *out = g_string_new(NULL);
     gboolean pending_space = FALSE;
     for (const char *p = txt; *p; p++) {
@@ -6713,18 +7202,19 @@ pseudo_block_text(const ns_style *ps, const char *txt)
         g_string_append_c(out, *p);
     }
     char *collapsed = g_string_free(out, FALSE);
-    char *transformed = pseudo_transformed_text(ps, collapsed);
+    char *transformed = pseudo_transformed_text(ps, collapsed, owner);
     g_free(collapsed);
     return transformed;
 }
 
 static ns_box *
-pseudo_block_with_text(const ns_style *ps, const char *txt)
+pseudo_block_with_text(const ns_style *ps, const char *txt,
+                       const ns_node *owner)
 {
     ns_box *block = box_new(NS_BOX_BLOCK);
     block->style = ps;
     collect_box_bg_image(block, ps);
-    char *text = txt ? pseudo_block_text(ps, txt) : NULL;
+    char *text = txt ? pseudo_block_text(ps, txt, owner) : NULL;
     if (text && *text) {
         ns_box *txtrun = box_new_inline();
         txtrun->text = text;
@@ -6738,12 +7228,13 @@ pseudo_block_with_text(const ns_style *ps, const char *txt)
 static void
 pseudo_box_add_edge_spacers(ns_box *box, const ns_style *ps)
 {
-    double edges[4] = {
-        length_or(ps->values[NS_CSS_MARGIN_LEFT], 0),
-        length_or(ps->values[NS_CSS_PADDING_LEFT], 0),
-        length_or(ps->values[NS_CSS_PADDING_RIGHT], 0),
-        length_or(ps->values[NS_CSS_MARGIN_RIGHT], 0),
-    };
+    gboolean rtl = keyword_is(ps->values[NS_CSS_DIRECTION], "rtl");
+    double left[2] = { length_or(ps->values[NS_CSS_MARGIN_LEFT], 0),
+                       length_or(ps->values[NS_CSS_PADDING_LEFT], 0) };
+    double right[2] = { length_or(ps->values[NS_CSS_MARGIN_RIGHT], 0),
+                        length_or(ps->values[NS_CSS_PADDING_RIGHT], 0) };
+    const double *start = rtl ? right : left, *stop = rtl ? left : right;
+    double edges[4] = { start[0], start[1], stop[1], stop[0] };
     static const char spacer[] = "\xef\xbf\xbc";
     gsize slen = sizeof spacer - 1;
     gsize lead = (edges[0] > 0 ? slen : 0) + (edges[1] > 0 ? slen : 0);
@@ -6759,6 +7250,7 @@ pseudo_box_add_edge_spacers(ns_box *box, const ns_style *ps)
             .start = text->len,
             .len = slen,
             .box_w = edges[e],
+            .closes_box = e >= 2,
         };
         g_string_append(text, spacer);
         g_array_append_val(box->attrs, a);
@@ -6802,7 +7294,7 @@ build_pseudo_inline_for(const ns_style *ps, const ns_node *host,
              strcmp(txt, "no-close-quote") == 0) { g_free(resolved); return NULL; }
 
     if (inline_atomic) {
-        ns_box *inner = pseudo_block_with_text(ps, txt);
+        ns_box *inner = pseudo_block_with_text(ps, txt, host);
         g_free(quote);
         g_free(resolved);
         ns_box *run = box_new_inline();
@@ -6811,7 +7303,8 @@ build_pseudo_inline_for(const ns_style *ps, const ns_node *host,
         run->inline_atomics = g_array_new(FALSE, FALSE, sizeof(ns_inline_atomic));
         ns_inline_atomic ia = {
             .byte_off = 0, .box = inner,
-            .rise_px = vertical_align_script_rise(ps, host_style),
+            .rise_px = atomic_vertical_align_rise(ps, host_style),
+            .parent_style = host_style,
         };
         inner->parent = run;
         g_array_append_val(run->inline_atomics, ia);
@@ -6819,7 +7312,7 @@ build_pseudo_inline_for(const ns_style *ps, const ns_node *host,
     }
 
     ns_box *box = box_new_inline();
-    box->text = pseudo_transformed_text(ps, txt);
+    box->text = pseudo_transformed_text(ps, txt, host);
     g_free(quote);
     g_free(resolved);
     box->style = ps;
@@ -7321,7 +7814,7 @@ pseudo_block_with_content(const ns_style *ps, const ns_node *host)
     else if (strcmp(txt, "no-open-quote") == 0 ||
              strcmp(txt, "no-close-quote") == 0)
         txt = "";
-    ns_box *pb = pseudo_block_with_text(ps, txt);
+    ns_box *pb = pseudo_block_with_text(ps, txt, host);
     g_free(quote);
     g_free(resolved);
     return pb;
@@ -7527,8 +8020,20 @@ build_block_impl(const ns_node *n, GHashTable *styles)
         return mb;
     }
 
-    if (ns_node_is_tag(n, NS_TAG_INPUT)) {
-        if (s && (style_is_absolute_or_fixed(s) || style_is_block(s)))
+    if (s && node_is_gauge(n)) return build_gauge_block(n, s);
+
+    if (s && node_is_range(n)) return build_range_block(n, s);
+
+    if (s && node_is_toggle_input(n) && style_paints_native_toggle(s)) {
+        ns_box *toggle = box_new(NS_BOX_BLOCK);
+        toggle->dom = n;
+        toggle->style = s;
+        return toggle;
+    }
+
+    if (ns_node_is_tag(n, NS_TAG_INPUT) && !node_is_toggle_input(n)) {
+        if (s && (style_is_absolute_or_fixed(s) || style_is_block(s) ||
+                  node_is_file_input(n)))
             return build_form_control_block(n, s, styles);
         ns_box *ir = build_inline_run(n, n->next_sibling, styles);
         if (ir) return ir;
@@ -7542,6 +8047,8 @@ build_block_impl(const ns_node *n, GHashTable *styles)
     }
 
     if (ns_node_is_tag(n, NS_TAG_SELECT)) {
+        if (s && ns_select_is_listbox(n))
+            return build_listbox_block(n, s, styles);
         if (s && (style_is_absolute_or_fixed(s) || style_is_block(s)))
             return build_form_control_block(n, s, styles);
         ns_box *ir = build_inline_run(n, n->next_sibling, styles);
@@ -7913,6 +8420,8 @@ typedef struct text_measure_head {
     guint serial;
     int   base_dir;
     int   width, height, indent, spacing, strut_line_height;
+    int   emphasis_above, emphasis_below;
+    gboolean continues;
     float line_spacing;
     guint flags;
     guint tabs_len;
@@ -8052,6 +8561,9 @@ text_measure_key_build(NsPangoLayout *layout, text_measure_key *probe)
     head.line_spacing = ns_pango_layout_get_line_spacing(layout);
 #ifdef NS_USE_WEB_TEXT_LIB
     head.strut_line_height = ns_pango_layout_get_strut_line_height(layout);
+    ns_pango_layout_get_emphasis_space(layout, &head.emphasis_above,
+                                       &head.emphasis_below);
+    head.continues = ns_pango_layout_get_continues(layout);
 #endif
     head.flags = (guint)ns_pango_layout_get_justify(layout) |
                  (guint)ns_pango_layout_get_single_paragraph_mode(layout) << 2 |
@@ -8188,7 +8700,7 @@ text_measure_lines(NsPangoLayout *layout, ns_text_measure *m,
     if (!keyed) {
         g_free(g_text_measure_uncached_heights);
         g_text_measure_uncached_heights = heights;
-        return heights;
+        return want_line_heights ? heights : NULL;
     }
     text_measure_key *key = g_new(text_measure_key, 1);
     key->hash = probe.hash;
@@ -8201,7 +8713,7 @@ text_measure_lines(NsPangoLayout *layout, ns_text_measure *m,
     entry->bytes = sizeof *key + key->len + sizeof *entry +
                    (gsize)MAX(m->lines, 1) * sizeof *heights;
     text_measure_cache_add(key, entry);
-    return heights;
+    return want_line_heights ? heights : NULL;
 }
 
 static void
@@ -8210,14 +8722,13 @@ text_measure(NsPangoLayout *layout, ns_text_measure *m)
     text_measure_lines(layout, m, FALSE);
 }
 
-static void
-text_measure_pixel_size(NsPangoLayout *layout, int *width, int *height)
+#define NS_LAYOUT_UNITS_PER_PX 64.0
+
+static double
+text_width_px(double pango_units)
 {
-    ns_text_measure m;
-    text_measure(layout, &m);
-    ns_pango_extents_to_pixels(&m.logical, NULL);
-    if (width) *width = m.logical.width;
-    if (height) *height = m.logical.height;
+    return ceil(pango_units * NS_LAYOUT_UNITS_PER_PX / NS_PANGO_SCALE) /
+           NS_LAYOUT_UNITS_PER_PX;
 }
 
 static void
@@ -8275,10 +8786,34 @@ layout_attr_insert_range(NsPangoAttrList *attrs, NsPangoAttribute *a,
     ns_pango_attr_list_insert(attrs, a);
 }
 
+void
+ns_inline_apply_cloned_edges(NsPangoAttrList *list, const ns_box *box)
+{
+#ifdef NS_USE_WEB_TEXT_LIB
+    if (!box->clones_edges || box->vertical_wm) return;
+    for (guint i = 0; i < box->attrs->len; i++) {
+        const ns_inline_attr *r = &g_array_index(box->attrs, ns_inline_attr, i);
+        if (!inline_attr_clones_edges(r)) continue;
+        for (int left = 0; left < 2; left++) {
+            double px = inline_margin_edge_px(r->style, left);
+            if (px > 0)
+                layout_attr_insert_range(list,
+                    ns_pango_attr_break_space_new(
+                        left, ns_paint_int_saturate(px * NS_PANGO_SCALE)),
+                    r->start, r->len);
+        }
+    }
+#else
+    (void)list;
+    (void)box;
+#endif
+}
+
 static void
 apply_inline_layout_attrs(NsPangoAttrList *attrs, const ns_box *box)
 {
     if (!attrs || !box || !box->attrs) return;
+    ns_inline_apply_cloned_edges(attrs, box);
     for (gint ii = (gint)box->attrs->len - 1; ii >= 0; ii--) {
         const ns_inline_attr *r =
             &g_array_index(box->attrs, ns_inline_attr, (guint)ii);
@@ -8312,46 +8847,6 @@ field_attr_is_text_input(const ns_inline_attr *r)
         g_ascii_strcasecmp(type, "password") == 0;
 }
 
-gboolean
-ns_inline_toggle_geometry(const ns_inline_attr *r, double *side,
-                          double margins[4])
-{
-    if (r->kind != NS_INLINE_CHECKBOX && r->kind != NS_INLINE_CHECKBOX_CHECKED &&
-        r->kind != NS_INLINE_RADIO && r->kind != NS_INLINE_RADIO_CHECKED)
-        return FALSE;
-    double edge = 13;
-    if (r->box_w > 0 || r->box_h > 0) {
-        double bw = r->box_w > 0 ? r->box_w : r->box_h;
-        double bh = r->box_h > 0 ? r->box_h : r->box_w;
-        edge = MIN(bw, bh);
-    }
-    *side = edge;
-    static const ns_css_prop sides[4] = {
-        NS_CSS_MARGIN_TOP, NS_CSS_MARGIN_RIGHT,
-        NS_CSS_MARGIN_BOTTOM, NS_CSS_MARGIN_LEFT,
-    };
-    for (int i = 0; i < 4; i++)
-        margins[i] = r->style ? length_or(r->style->values[sides[i]], 0) : 0;
-    return TRUE;
-}
-
-gboolean
-ns_inline_range_geometry(const ns_inline_attr *r, const ns_box *box,
-                         double *w, double *h, double margins[4])
-{
-    if (r->kind != NS_INLINE_RANGE) return FALSE;
-    double css_w = ns_inline_attr_control_width(r, box);
-    *w = css_w > 0 ? css_w : 129;
-    *h = r->box_h > 0 ? r->box_h : 16;
-    static const ns_css_prop sides[4] = {
-        NS_CSS_MARGIN_TOP, NS_CSS_MARGIN_RIGHT,
-        NS_CSS_MARGIN_BOTTOM, NS_CSS_MARGIN_LEFT,
-    };
-    for (int i = 0; i < 4; i++)
-        margins[i] = r->style ? length_or(r->style->values[sides[i]], 2) : 2;
-    return TRUE;
-}
-
 typedef enum inline_line_edge {
     INLINE_EDGE_NONE,
     INLINE_EDGE_TOP,
@@ -8370,67 +8865,64 @@ inline_atomic_edge_of(const ns_box *atomic)
     return INLINE_EDGE_NONE;
 }
 
+
+static double inline_atomic_outer_height(const ns_box *atomic);
+
 static void
-inline_apply_toggle_shapes(NsPangoAttrList *list, const ns_box *box)
+inline_atomic_parent_metrics(const ns_inline_atomic *a, double *ascent,
+                             double *descent, double *ex)
 {
-    if (!box->attrs) return;
-    for (guint i = 0; i < box->attrs->len; i++) {
-        const ns_inline_attr *r = &g_array_index(box->attrs, ns_inline_attr, i);
-        double side, m[4], ww, hh;
-        if (r->len == 0) continue;
-        if (ns_inline_toggle_geometry(r, &side, m)) {
-            ww = hh = side;
-        } else if (!ns_inline_range_geometry(r, box, &ww, &hh, m)) {
-            continue;
-        }
-        double w = MAX(0, m[3] + ww + m[1]);
-        double h = MAX(0, m[0] + hh + m[2]);
-        NsPangoRectangle rect = {
-            0, ns_paint_int_saturate(-(m[0] + hh) * NS_PANGO_SCALE),
-            ns_paint_int_saturate(w * NS_PANGO_SCALE), ns_paint_int_saturate(h * NS_PANGO_SCALE)
-        };
-        NsPangoAttribute *attr = ns_pango_attr_shape_new(&rect, &rect);
-        attr->start_index = (guint)r->start;
-        attr->end_index = (guint)(r->start + r->len);
-        ns_pango_attr_list_insert(list, attr);
+    const ns_style *s = a->parent_style ? a->parent_style : a->box->style;
+    double fs = length_or(s ? s->values[NS_CSS_FONT_SIZE] : NULL, 16);
+    ns_css_font_metrics fm = { 0 };
+    *ascent = fs * 0.8;
+    *descent = fs * 0.2;
+    *ex = fs * 0.5;
+    if (!s || !ns_paint_style_font_metrics(s, &fm)) return;
+    *ascent = fm.ascent_px;
+    *descent = fm.descent_px;
+    if (fm.ex_px > 0) *ex = fm.ex_px;
+}
+
+static double
+inline_atomic_ascent(const ns_inline_atomic *a)
+{
+    const ns_box *ab = a->box;
+    double h = MAX(inline_atomic_outer_height(ab), 0);
+    const char *va = ab->style
+        ? ns_style_keyword(ab->style, NS_CSS_VERTICAL_ALIGN) : NULL;
+    if (va && (strcmp(va, "middle") == 0 || g_str_has_prefix(va, "text-"))) {
+        double ascent, descent, ex;
+        inline_atomic_parent_metrics(a, &ascent, &descent, &ex);
+        return a->rise_px + (strcmp(va, "middle") == 0 ? (h + ex) / 2.0
+                             : strcmp(va, "text-top") == 0 ? ascent
+                                                           : h - descent);
     }
+    double baseline;
+    if (ab->kind == NS_BOX_MATH) {
+        double width = 0, ascent = 0, descent = 0;
+        ns_math_measure(ab->dom,
+                        length_or(ab->style ? ab->style->values[NS_CSS_FONT_SIZE]
+                                            : NULL, 16),
+                        &width, &ascent, &descent);
+        baseline = ab->margin.top + ab->border.top + ab->padding.top + ascent;
+    } else if (!inline_atomic_baseline(ab, &baseline)) {
+        baseline = h;
+    }
+    return baseline + a->rise_px;
 }
 
 void
 ns_inline_apply_atomic_shapes(NsPangoAttrList *list, const ns_box *box)
 {
     if (!box) return;
-    inline_apply_toggle_shapes(list, box);
     if (box->inline_atomics) {
-        double max_asc = 0;
+        double line_ascent = 0;
         for (guint i = 0; i < box->inline_atomics->len; i++) {
             const ns_inline_atomic *a =
                 &g_array_index(box->inline_atomics, ns_inline_atomic, i);
-            const ns_box *ab = a->box;
-            if (!ab) continue;
-            double h = ab->margin.top + ab->border.top + ab->padding.top +
-                       ab->content_height +
-                       ab->padding.bottom + ab->border.bottom + ab->margin.bottom;
-            if (h < 0) h = 0;
-            double fs = length_or(ab->style ? ab->style->values[NS_CSS_FONT_SIZE]
-                                            : NULL, 16);
-            double xh = fs * 0.5;
-            const char *va = ab->style
-                ? ns_style_keyword(ab->style, NS_CSS_VERTICAL_ALIGN) : NULL;
-            double a_asc = h;
-            double ab_baseline;
-            if (inline_atomic_baseline(ab, &ab_baseline))
-                a_asc = ab_baseline;
-            if (va) {
-                if (strcmp(va, "middle") == 0)      a_asc = h / 2 + xh / 2;
-                else if (a->rise_px != 0)           a_asc = h + a->rise_px;
-                else if (strcmp(va, "top") == 0 ||
-                         strcmp(va, "text-top") == 0 ||
-                         strcmp(va, "bottom") == 0 ||
-                         strcmp(va, "text-bottom") == 0)
-                    a_asc = fs * 0.8;
-            }
-            if (a_asc > max_asc) max_asc = a_asc;
+            if (a->box && inline_atomic_edge_of(a->box) == INLINE_EDGE_NONE)
+                line_ascent = MAX(line_ascent, inline_atomic_ascent(a));
         }
         for (guint i = 0; i < box->inline_atomics->len; i++) {
             const ns_inline_atomic *a =
@@ -8440,38 +8932,15 @@ ns_inline_apply_atomic_shapes(NsPangoAttrList *list, const ns_box *box)
             double w = ab->margin.left + ab->border.left + ab->padding.left +
                        ab->content_width +
                        ab->padding.right + ab->border.right + ab->margin.right;
-            double h = ab->margin.top + ab->border.top + ab->padding.top +
-                       ab->content_height +
-                       ab->padding.bottom + ab->border.bottom + ab->margin.bottom;
+            double h = MAX(inline_atomic_outer_height(ab), 0);
             if (w < 0) w = 0;
-            if (h < 0) h = 0;
-            double fs = length_or(ab->style ? ab->style->values[NS_CSS_FONT_SIZE]
-                                            : NULL, 16);
-            double asc = fs * 0.8, desc = fs * 0.2, xh = fs * 0.5;
-            ns_css_font_metrics fm = { 0 };
-            if (ab->style && ns_paint_style_font_metrics(ab->style, &fm)) {
-                asc = fm.ascent_px;
-                desc = fm.descent_px;
-            }
-            double top = -h;
-            double ab_baseline;
-            if (inline_atomic_baseline(ab, &ab_baseline))
-                top = -ab_baseline;
-            if (ab->kind == NS_BOX_MATH) {
-                double mw = 0, ma = 0, md = 0;
-                ns_math_measure(ab->dom, fs, &mw, &ma, &md);
-                top = -(ab->margin.top + ab->border.top + ab->padding.top + ma);
-            }
-            const char *va = ab->style
-                ? ns_style_keyword(ab->style, NS_CSS_VERTICAL_ALIGN) : NULL;
-            if (va) {
-                double line_asc = max_asc > asc ? max_asc : asc;
-                if (strcmp(va, "middle") == 0)           top = -(h / 2 + xh / 2);
-                else if (strcmp(va, "text-top") == 0)    top = -asc;
-                else if (strcmp(va, "top") == 0)         top = -line_asc;
-                else if (strcmp(va, "text-bottom") == 0) top = desc - h;
-                else if (strcmp(va, "bottom") == 0)      top = desc - h;
-                else if (a->rise_px != 0)                top -= a->rise_px;
+            double top = -inline_atomic_ascent(a);
+            inline_line_edge edge = inline_atomic_edge_of(ab);
+            if (edge != INLINE_EDGE_NONE) {
+                double ascent, descent, ex;
+                inline_atomic_parent_metrics(a, &ascent, &descent, &ex);
+                top = edge == INLINE_EDGE_TOP ? -MAX(line_ascent, ascent)
+                                              : descent - h;
             }
             NsPangoRectangle r = { 0, ns_paint_int_saturate(top * NS_PANGO_SCALE),
                                  ns_paint_int_saturate(w * NS_PANGO_SCALE), ns_paint_int_saturate(h * NS_PANGO_SCALE) };
@@ -8525,12 +8994,7 @@ inline_insert_spacer_line_heights(NsPangoAttrList *list, const ns_box *box)
     for (guint i = 0; i < box->attrs->len; i++) {
         const ns_inline_attr *r =
             &g_array_index(box->attrs, ns_inline_attr, i);
-        gboolean toggle = r->kind == NS_INLINE_CHECKBOX ||
-                          r->kind == NS_INLINE_CHECKBOX_CHECKED ||
-                          r->kind == NS_INLINE_RANGE ||
-                          r->kind == NS_INLINE_RADIO ||
-                          r->kind == NS_INLINE_RADIO_CHECKED;
-        if ((r->kind == NS_INLINE_SPACER || toggle) && r->len > 0)
+        if (r->kind == NS_INLINE_SPACER && r->len > 0)
             inline_insert_line_height_units(list, 0, (guint)r->start,
                                             (guint)(r->start + r->len));
     }
@@ -8663,6 +9127,50 @@ inline_restore_strut_lines(NsPangoLayout *layout, NsPangoAttrList *list,
     ns_pango_attr_list_unref(with_struts);
 }
 
+static gboolean
+inline_text_ends_with_break(const char *text)
+{
+    if (!text) return FALSE;
+    gsize len = strlen(text);
+    while (len > 0 && (text[len - 1] == ' ' || text[len - 1] == '\t' ||
+                       text[len - 1] == '\n' || text[len - 1] == '\r'))
+        len--;
+    return len >= 3 && memcmp(text + len - 3, "\xe2\x80\xa8", 3) == 0;
+}
+
+#ifdef NS_USE_WEB_TEXT_LIB
+static void
+inline_glue_placeholder(NsPangoAttrList *list, gsize start, int glue)
+{
+    layout_attr_insert_range(list, ns_pango_attr_break_glue_new(glue), start, 3);
+}
+
+static void
+inline_glue_box_edges(NsPangoAttrList *list, const ns_box *box)
+{
+    for (guint i = 0; box->attrs && i < box->attrs->len; i++) {
+        const ns_inline_attr *r = &g_array_index(box->attrs, ns_inline_attr, i);
+        if (r->kind == NS_INLINE_SPACER && !r->dom)
+            inline_glue_placeholder(list, r->start, r->closes_box
+                ? NS_PANGO_GLUE_PREVIOUS : NS_PANGO_GLUE_NEXT);
+    }
+    for (guint i = 0; box->inline_atomics && i < box->inline_atomics->len; i++) {
+        const ns_inline_atomic *a =
+            &g_array_index(box->inline_atomics, ns_inline_atomic, i);
+        if (a->out_of_flow)
+            inline_glue_placeholder(list, a->byte_off, NS_PANGO_GLUE_NEXT);
+    }
+}
+
+static gboolean
+inline_run_continues_in_split(const ns_box *run)
+{
+    return run && run->inline_split_head &&
+           (g_str_has_suffix(run->text, "\n") ||
+            !inline_text_ends_with_break(run->text));
+}
+#endif
+
 void
 ns_inline_layout_set_attrs(NsPangoLayout *layout, NsPangoAttrList *list,
                            const ns_box *box)
@@ -8677,6 +9185,8 @@ ns_inline_layout_set_attrs(NsPangoLayout *layout, NsPangoAttrList *list,
             layout, inline_line_height_units(strut->px));
         has_shorter = FALSE;
     }
+    if (list && box) inline_glue_box_edges(list, box);
+    ns_pango_layout_set_continues(layout, inline_run_continues_in_split(box));
 #endif
     ns_pango_layout_set_attributes(layout, list);
     if (!box || !box->attrs) return;
@@ -8794,13 +9304,6 @@ inline_attr_cacheable_kind(ns_inline_attr_kind k)
     case NS_INLINE_INPUT_FIELD:
     case NS_INLINE_INPUT_FIELD_FOCUSED:
     case NS_INLINE_BUTTON:
-    case NS_INLINE_CHECKBOX:
-    case NS_INLINE_CHECKBOX_CHECKED:
-    case NS_INLINE_RADIO:
-    case NS_INLINE_RADIO_CHECKED:
-    case NS_INLINE_PROGRESS:
-    case NS_INLINE_METER:
-    case NS_INLINE_RANGE:
     case NS_INLINE_CARET:
     case NS_INLINE_SELECTION:
         return FALSE;
@@ -8989,9 +9492,7 @@ inline_run_line_height(const ns_box *box, gsize offset, double line_height,
     for (guint i = 0; box->attrs && i < box->attrs->len; i++) {
         const ns_inline_attr *r = &g_array_index(box->attrs, ns_inline_attr, i);
         if (offset < r->start || offset >= r->start + r->len) continue;
-        if (r->kind == NS_INLINE_SPACER || r->kind == NS_INLINE_CHECKBOX ||
-            r->kind == NS_INLINE_CHECKBOX_CHECKED || r->kind == NS_INLINE_RANGE ||
-            r->kind == NS_INLINE_RADIO || r->kind == NS_INLINE_RADIO_CHECKED)
+        if (r->kind == NS_INLINE_SPACER)
             return -1;
         if (!inline_attr_sets_line_height(r)) continue;
         if (!inner || r->start > inner->start ||
@@ -9049,6 +9550,24 @@ inline_line_css_extent(const ns_box *box, NsPangoLayoutLine *line,
 }
 #endif
 
+#ifdef NS_USE_WEB_TEXT_LIB
+static void
+inline_line_add_emphasis(NsPangoLayout *layout, NsPangoLayoutLine *line,
+                         int index, double leading, double *above,
+                         double *below)
+{
+    int mark_above, mark_below, space_above, space_below;
+    ns_pango_layout_line_get_emphasis(line, &mark_above, &mark_below);
+    if (mark_above == 0 && mark_below == 0) return;
+    ns_pango_layout_get_emphasis_space(layout, &space_above, &space_below);
+    double space = index == 0 ? (double)space_above / NS_PANGO_SCALE
+                              : MAX(leading, 0);
+    double over = (double)mark_above / NS_PANGO_SCALE - *above;
+    *above += MAX(over - space, 0);
+    *below = MAX(*below, (double)mark_below / NS_PANGO_SCALE);
+}
+#endif
+
 static double *
 inline_atomic_line_offsets(const ns_box *box, NsPangoLayout *layout,
                            const ns_style *parent_style, double line_height,
@@ -9088,7 +9607,7 @@ inline_atomic_line_offsets(const ns_box *box, NsPangoLayout *layout,
     g_object_unref(strut);
     double strut_ascent = font_ascent + (line_height - font_height) / 2.0;
 #endif
-    if (font_height <= 0) return NULL;
+    if (font_height < 0) return NULL;
     double strut_descent = line_height - strut_ascent;
     gboolean *has_atomic = g_new0(gboolean, line_count);
     for (guint i = 0; i < box->inline_atomics->len; i++) {
@@ -9118,6 +9637,11 @@ inline_atomic_line_offsets(const ns_box *box, NsPangoLayout *layout,
         gboolean css_line = inline_line_css_extent(
             box, ns_pango_layout_iter_get_line_readonly(iter), line_height,
             ns_paint_css_line_height_is_normal(parent_style), &above, &below);
+        if (css_line)
+            inline_line_add_emphasis(
+                layout, ns_pango_layout_iter_get_line_readonly(iter), j,
+                strut_descent - (content_height - content_ascent), &above,
+                &below);
 #else
         double above = 0, below = 0;
         gboolean css_line = FALSE;
@@ -9231,7 +9755,7 @@ measure_inline_ascii_min_width(ns_box *box, const ns_style *parent_style)
             ns_pango_layout_set_text(layout, run, (int)run_len);
             ns_text_measure m;
             text_measure(layout, &m);
-            double w = ceil((double)m.logical.width / NS_PANGO_SCALE);
+            double w = text_width_px(m.logical.width);
             if (w > widest) widest = w;
         }
         run = NULL;
@@ -9244,36 +9768,49 @@ measure_inline_ascii_min_width(ns_box *box, const ns_style *parent_style)
 
 static void shift_box_tree(ns_box *b, double dx, double dy);
 
+static double
+vertical_available_extent(const ns_box *box)
+{
+    double extent = box_viewport_height(box);
+    const ns_box *p = box->parent;
+    while (p && (!p->style || ns_css_writing_mode(p->style))) p = p->parent;
+    const ns_css_value *max = p ? p->style->values[NS_CSS_MAX_HEIGHT] : NULL;
+    if (max && max->kind == NS_CSS_V_LENGTH &&
+        max->u.length.unit == NS_CSS_UNIT_PX && max->u.length.v > 0)
+        extent = MIN(extent, max->u.length.v);
+    return extent;
+}
+
 static void
 ns_vertical_measure(ns_box *box, const ns_style *ps,
                     double *thickness, double *length)
 {
-    int orient = ns_css_text_orientation(ps);
+    box->vertical_wm = ns_css_writing_mode(ps);
+    box->text_orient = ns_css_text_orientation(ps);
+    double height = containing_block_definite_height(box);
+    const ns_css_value *ws = ps ? ps->values[NS_CSS_WHITE_SPACE] : NULL;
+    double extent = keyword_is(ws, "nowrap") || keyword_is(ws, "pre") ? 0
+        : height > 0 ? height : vertical_available_extent(box);
     NsPangoLayout *layout = make_pango_layout(ps);
+    ns_pango_layout_set_width(layout, extent > 0
+        ? ns_paint_int_saturate(extent * NS_PANGO_SCALE) : -1);
+    ns_pango_layout_set_wrap(layout, ns_paint_wrap_mode_for_box(box, ps));
+    ns_paint_apply_css_line_spacing(layout, ps);
+    NsPangoAttrList *attrs = ns_pango_attr_list_new();
+    ns_paint_apply_wrap_attrs(attrs, box, ps);
+    ns_paint_apply_i18n(layout, attrs, box);
+    ns_paint_apply_font_features(attrs, ps, 0, G_MAXUINT);
+    ns_inline_apply_atomic_shapes(attrs, box);
+    ns_inline_apply_spacing(attrs, ps, box->text);
+    apply_inline_layout_attrs(attrs, box);
+    ns_inline_layout_set_attrs(layout, attrs, box);
+    ns_pango_attr_list_unref(attrs);
+    ns_paint_layout_set_inline_text(layout, box->text);
     int pw = 0, ph = 0;
-    if (orient == 1) {
-        char *stacked = ns_vertical_stack_text(box->text);
-        ns_pango_layout_set_width(layout, -1);
-        ns_pango_layout_set_alignment(layout, NS_PANGO_ALIGN_CENTER);
-        ns_pango_layout_set_text(layout, stacked, -1);
-        g_free(stacked);
-        ns_pango_layout_get_pixel_size(layout, &pw, &ph);
-        *thickness = pw;
-        *length = ph;
-    } else {
-        ns_pango_layout_set_width(layout, -1);
-        ns_paint_apply_css_line_spacing(layout, ps);
-        NsPangoAttrList *i18n = ns_pango_attr_list_new();
-        ns_paint_apply_i18n(layout, i18n, box);
-        ns_paint_apply_font_features(i18n, ps, 0, G_MAXUINT);
-        ns_inline_apply_spacing(i18n, ps, box->text);
-        ns_inline_layout_set_attrs(layout, i18n, box);
-        ns_pango_attr_list_unref(i18n);
-        ns_pango_layout_set_text(layout, box->text, -1);
-        ns_pango_layout_get_pixel_size(layout, &pw, &ph);
-        *thickness = ph;
-        *length = pw;
-    }
+    ns_pango_layout_get_pixel_size(layout, &pw, &ph);
+    box->vertical_extent = height > 0 ? extent : extent > 0 ? pw : 0;
+    *thickness = ph;
+    *length = pw;
     g_object_unref(layout);
 }
 
@@ -9356,15 +9893,27 @@ first_item_synthesized_baseline(const ns_box *container, double *out,
 static gboolean
 inline_atomic_baseline(const ns_box *ab, double *out)
 {
-    if (box_clips_children(ab) && !box_is_flex_container(ab) &&
-        !box_is_grid_container(ab))
+    if (ns_box_is_range(ab) || ns_box_is_native_toggle(ab)) {
+        *out = ab->margin.top + ab->border.top + ab->padding.top +
+               ab->content_height + ab->padding.bottom + ab->border.bottom;
+        return TRUE;
+    }
+    double swatch[4];
+    guint8 rgb[3];
+    if (ns_box_color_swatch(ab, swatch, rgb)) {
+        *out = swatch[1] + swatch[3] - ab->y;
+        return TRUE;
+    }
+    if ((box_is_scroll_container(ab) || box_is_closed_details_content(ab)) &&
+        !box_is_flex_container(ab) && !box_is_grid_container(ab))
         return FALSE;
     ns_display d = ns_css_display_of(ab->style);
     gboolean block_flow = ab->kind == NS_BOX_BLOCK &&
         (d.inner == NS_DISPLAY_INNER_FLOW || d.inner == NS_DISPLAY_INNER_FLOW_ROOT) &&
         !box_is_flex_container(ab) && !box_is_grid_container(ab) &&
         (!node_is_form_hit_target(ab->dom) ||
-         ns_node_is_tag(ab->dom, NS_TAG_BUTTON));
+         ns_node_is_tag(ab->dom, NS_TAG_BUTTON) ||
+         node_is_toggle_input(ab->dom));
     if (block_flow) return box_last_baseline(ab, out);
     if (box_first_baseline(ab, out)) return TRUE;
     return (box_is_flex_container(ab) || box_is_grid_container(ab)) &&
@@ -9474,8 +10023,6 @@ inline_layout(ns_box *box, double content_width, const ns_style *parent_style)
     box->text_orient = 0;
     if (ns_css_writing_mode(parent_style) &&
         !(box->inline_atomics && box->inline_atomics->len > 0)) {
-        box->vertical_wm = ns_css_writing_mode(parent_style);
-        box->text_orient = ns_css_text_orientation(parent_style);
         double thickness = 0, length = 0;
         ns_vertical_measure(box, parent_style, &thickness, &length);
         box->content_width  = thickness;
@@ -9511,17 +10058,18 @@ inline_layout(ns_box *box, double content_width, const ns_style *parent_style)
         return;
     }
 
+    if (box->paint_layout) ns_paint_drop_box_cache(box);
     box->phantom_line = FALSE;
     box->content_width = content_width;
     NsPangoLayout *layout = make_pango_layout(parent_style);
     gboolean ws_nowrap = keyword_is(
         parent_style ? parent_style->values[NS_CSS_WHITE_SPACE] : NULL, "nowrap") ||
         keyword_is(parent_style ? parent_style->values[NS_CSS_WHITE_SPACE] : NULL, "pre");
-    gboolean ellip = ns_paint_text_ellipsizes(parent_style);
+    gboolean ellip = ns_paint_run_ellipsizes(box, parent_style);
     if (ws_nowrap && !ellip)
         ns_pango_layout_set_width(layout, -1);
     else
-        ns_pango_layout_set_width(layout, ns_paint_int_saturate(content_width * NS_PANGO_SCALE));
+        ns_pango_layout_set_width(layout, ns_paint_layout_width_units(content_width));
     ns_pango_layout_set_wrap(layout, ns_paint_wrap_mode_for_box(box, parent_style));
     if (!(box->inline_atomics && box->inline_atomics->len > 0))
         ns_paint_apply_css_line_spacing(layout, parent_style);
@@ -9668,14 +10216,7 @@ inline_layout(ns_box *box, double content_width, const ns_style *parent_style)
 
     if (box->inline_atomics && box->inline_atomics->len > 0) {
         ns_pango_layout_set_text(layout, box->text, -1);
-        if (ns_pango_layout_get_width(layout) < 0 &&
-            ns_pango_layout_get_alignment(layout) != NS_PANGO_ALIGN_LEFT) {
-            int pw, ph;
-            ns_pango_layout_get_pixel_size(layout, &pw, &ph);
-            if (pw <= content_width)
-                ns_pango_layout_set_width(layout,
-                                          ns_paint_int_saturate(content_width * NS_PANGO_SCALE));
-        }
+        ns_paint_align_unwrapped_lines(layout, content_width);
         double *line_tops = g_new0(double, line_count);
         double *line_pango_h = g_new0(double, line_count);
         NsPangoLayoutIter *iter = ns_pango_layout_get_iter(layout);
@@ -9738,12 +10279,7 @@ inline_attr_is_form_hit(ns_inline_attr_kind k)
     return k == NS_INLINE_INPUT_FIELD ||
            k == NS_INLINE_INPUT_FIELD_FOCUSED ||
            k == NS_INLINE_PICKER_CELL ||
-           k == NS_INLINE_RANGE ||
-           k == NS_INLINE_BUTTON ||
-           k == NS_INLINE_CHECKBOX ||
-           k == NS_INLINE_CHECKBOX_CHECKED ||
-           k == NS_INLINE_RADIO ||
-           k == NS_INLINE_RADIO_CHECKED;
+           k == NS_INLINE_BUTTON;
 }
 
 static const ns_node *
@@ -9754,22 +10290,12 @@ inline_attr_hit_owner(const ns_inline_attr *r)
     return r->dom;
 }
 
-static gboolean
-inline_attr_is_button_hit(ns_inline_attr_kind k)
-{
-    return k == NS_INLINE_BUTTON ||
-           k == NS_INLINE_CHECKBOX ||
-           k == NS_INLINE_CHECKBOX_CHECKED ||
-           k == NS_INLINE_RADIO ||
-           k == NS_INLINE_RADIO_CHECKED;
-}
-
 static NsPangoLayout *
 inline_box_hit_layout(const ns_box *box, const ns_style *parent_style,
                       double *local_x, double *local_y)
 {
     NsPangoLayout *layout = make_pango_layout(parent_style);
-    ns_pango_layout_set_width(layout, ns_paint_int_saturate(box->content_width * NS_PANGO_SCALE));
+    ns_pango_layout_set_width(layout, ns_paint_layout_width_units(box->content_width));
     ns_pango_layout_set_wrap(layout, ns_paint_wrap_mode_for_box(box, parent_style));
     if (!(box->inline_atomics && box->inline_atomics->len > 0))
         ns_paint_apply_css_line_spacing(layout, parent_style);
@@ -9777,7 +10303,7 @@ inline_box_hit_layout(const ns_box *box, const ns_style *parent_style,
         double ti = ns_inline_text_indent_px(box, parent_style, box->content_width);
         if (ti > 0) ns_pango_layout_set_indent(layout, ns_paint_int_saturate(ti * NS_PANGO_SCALE));
     }
-    if (ns_paint_text_ellipsizes(parent_style))
+    if (ns_paint_run_ellipsizes(box, parent_style))
         ns_pango_layout_set_ellipsize(layout,
                                       ns_paint_ellipsize_mode(parent_style));
     ns_paint_layout_set_inline_text(layout, box->text);
@@ -9849,7 +10375,8 @@ inline_box_form_hit(const ns_box *box, double local_x, double local_y,
                 if (!a->box || idx < a->byte_off || idx >= a->byte_off + 3)
                     continue;
                 if (!g_form_hit_dropdown_only &&
-                    node_is_form_hit_target(a->box->dom))
+                    node_is_form_hit_target(a->box->dom) &&
+                    !ns_select_is_listbox(a->box->dom))
                     atomic_hit = a->box->dom;
             }
         }
@@ -9868,7 +10395,7 @@ inline_box_form_hit(const ns_box *box, double local_x, double local_y,
                 const ns_style *rs = r->style ? r->style : parent_style;
                 if (style_blocks_hit_testing(rs)) continue;
                 if (idx < r->start || idx >= r->start + r->len) continue;
-                if (inline_attr_is_button_hit(r->kind)) {
+                if (r->kind == NS_INLINE_BUTTON) {
                     button_hit = owner;
                 } else if (!field_hit) {
                     field_hit = owner;
@@ -9911,7 +10438,7 @@ inline_box_form_hit(const ns_box *box, double local_x, double local_y,
             }
             if (local_x < x0 || local_x > x1 || local_y < y0 || local_y > y1)
                 continue;
-            if (inline_attr_is_button_hit(r->kind)) {
+            if (r->kind == NS_INLINE_BUTTON) {
                 button_hit = r->dom;
             } else if (!field_hit) {
                 field_hit = r->dom;
@@ -9923,217 +10450,6 @@ inline_box_form_hit(const ns_box *box, double local_x, double local_y,
     if (atomic_hit) return atomic_hit;
     if (button_hit) return button_hit;
     return field_hit;
-}
-
-static gboolean
-inline_attr_can_fragment(ns_inline_attr_kind k)
-{
-    switch (k) {
-    case NS_INLINE_INPUT_FIELD:
-    case NS_INLINE_INPUT_FIELD_FOCUSED:
-    case NS_INLINE_BUTTON:
-    case NS_INLINE_CHECKBOX:
-    case NS_INLINE_CHECKBOX_CHECKED:
-    case NS_INLINE_RADIO:
-    case NS_INLINE_RADIO_CHECKED:
-    case NS_INLINE_PROGRESS:
-    case NS_INLINE_METER:
-    case NS_INLINE_RANGE:
-    case NS_INLINE_CARET:
-    case NS_INLINE_SELECTION:
-    case NS_INLINE_FIELD_TEXT:
-        return FALSE;
-    default:
-        return TRUE;
-    }
-}
-
-static gboolean
-inline_box_can_fragment_multicol(const ns_box *box, const ns_style *style,
-                                 double basis)
-{
-    if (!box || box->kind != NS_BOX_INLINE || !box->text || !*box->text)
-        return FALSE;
-    if (box->inline_atomics && box->inline_atomics->len > 0)
-        return FALSE;
-    if (keyword_is(style ? style->values[NS_CSS_WHITE_SPACE] : NULL, "nowrap") ||
-        keyword_is(style ? style->values[NS_CSS_WHITE_SPACE] : NULL, "pre"))
-        return FALSE;
-    if (ns_paint_text_ellipsizes(style))
-        return FALSE;
-    if (ns_style_line_clamp(style))
-        return FALSE;
-    if (fabs(ns_text_indent_px(style, basis)) > 0.01)
-        return FALSE;
-    if (box->attrs) {
-        for (guint i = 0; i < box->attrs->len; i++) {
-            const ns_inline_attr *a =
-                &g_array_index(box->attrs, ns_inline_attr, i);
-            if (!inline_attr_can_fragment(a->kind)) return FALSE;
-        }
-    }
-    return TRUE;
-}
-
-static gsize
-range_end_clamped(gsize start, gsize len, gsize cap)
-{
-    gsize end = len > G_MAXSIZE - start ? G_MAXSIZE : start + len;
-    return end > cap ? cap : end;
-}
-
-static ns_box *
-inline_box_clone_range(const ns_box *src, gsize start, gsize end)
-{
-    gsize text_len = src && src->text ? strlen(src->text) : 0;
-    if (!src || start >= text_len || end <= start) return NULL;
-    if (end > text_len) end = text_len;
-
-    ns_box *out = box_new_inline();
-    out->dom = src->dom;
-    out->style = src->style;
-    out->text = g_strndup(src->text + start, end - start);
-
-    if (src->attrs) {
-        for (guint i = 0; i < src->attrs->len; i++) {
-            const ns_inline_attr *a =
-                &g_array_index(src->attrs, ns_inline_attr, i);
-            gsize a_end = range_end_clamped(a->start, a->len, text_len);
-            gsize is = MAX(a->start, start);
-            gsize ie = MIN(a_end, end);
-            gboolean marker_here = a->kind == NS_INLINE_EMPTY_ELEMENT &&
-                a->start >= start &&
-                (a->start < end || a->start == text_len);
-            if (ie <= is && !marker_here) continue;
-            ns_inline_attr copy = *a;
-            copy.start = is - start;
-            copy.len = ie - is;
-            g_array_append_val(out->attrs, copy);
-            if (copy.bg_image_src) {
-                ns_box_media *m = ns_box_media_ensure(out);
-                if (!m->bg_image_src) {
-                    m->bg_image_src = g_strdup(copy.bg_image_src);
-                    m->bg_image = copy.bg_image;
-                }
-            }
-        }
-    }
-
-    if (src->links) {
-        for (guint i = 0; i < src->links->len; i++) {
-            const ns_link_range *r =
-                &g_array_index(src->links, ns_link_range, i);
-            gsize r_end = range_end_clamped(r->start, r->len, text_len);
-            gsize is = MAX(r->start, start);
-            gsize ie = MIN(r_end, end);
-            if (ie <= is) continue;
-            ns_link_range copy = {
-                .start = is - start,
-                .len = ie - is,
-                .href = r->href ? g_strdup(r->href) : NULL,
-                .target = r->target ? g_strdup(r->target) : NULL,
-                .dom = r->dom,
-            };
-            g_array_append_val(inline_links_ensure(out), copy);
-        }
-    }
-
-    return out;
-}
-
-static NsPangoLayout *
-inline_box_layout_for_multicol(const ns_box *box, double content_width,
-                               const ns_style *parent_style)
-{
-    NsPangoLayout *layout = make_pango_layout(parent_style);
-    ns_pango_layout_set_width(layout, ns_paint_int_saturate(content_width * NS_PANGO_SCALE));
-    ns_pango_layout_set_wrap(layout, ns_paint_wrap_mode_for_box(box, parent_style));
-    if (!(box->inline_atomics && box->inline_atomics->len > 0))
-        ns_paint_apply_css_line_spacing(layout, parent_style);
-    ns_pango_layout_set_text(layout, box->text, -1);
-
-    NsPangoAttrList *i18n = ns_pango_attr_list_new();
-    ns_paint_apply_wrap_attrs(i18n, box, parent_style);
-    ns_paint_apply_i18n(layout, i18n, box);
-    ns_paint_apply_font_features(i18n, parent_style, 0, G_MAXUINT);
-    ns_inline_apply_spacing(i18n, parent_style, box->text);
-    apply_inline_layout_attrs(i18n, box);
-    ns_inline_layout_set_attrs(layout, i18n, box);
-    ns_pango_attr_list_unref(i18n);
-    return layout;
-}
-
-static gboolean
-layout_multicol_single_inline(ns_box *box, double inner_x, double inner_y,
-                              double col_w, double col_gap, int n_cols,
-                              const ns_style *child_inherited,
-                              double *cursor_y)
-{
-    ns_box *src = box ? box->first_child : NULL;
-    if (!src || src->next_sibling || n_cols < 2)
-        return FALSE;
-    if (!inline_box_can_fragment_multicol(src, child_inherited, col_w))
-        return FALSE;
-
-    NsPangoLayout *layout = inline_box_layout_for_multicol(src, col_w,
-                                                         child_inherited);
-    int line_count = ns_pango_layout_get_line_count(layout);
-    if (line_count <= 1) {
-        g_object_unref(layout);
-        return FALSE;
-    }
-
-    GPtrArray *fragments = g_ptr_array_new();
-    int per_col = line_count / n_cols + (line_count % n_cols != 0);
-    gsize text_len = strlen(src->text);
-    for (int col = 0; col < n_cols; col++) {
-        int first_line = col * per_col;
-        int after_line = first_line + per_col;
-        if (first_line >= line_count) break;
-        if (after_line > line_count) after_line = line_count;
-        NsPangoLayoutLine *first =
-            ns_pango_layout_get_line_readonly(layout, first_line);
-        NsPangoLayoutLine *after =
-            after_line < line_count
-            ? ns_pango_layout_get_line_readonly(layout, after_line) : NULL;
-        if (!first) continue;
-        gsize start = (gsize)first->start_index;
-        gsize end = after ? (gsize)after->start_index : text_len;
-        ns_box *frag = inline_box_clone_range(src, start, end);
-        if (!frag) continue;
-        frag->x = inner_x + col * (col_w + col_gap);
-        frag->y = inner_y;
-        layout_box(frag, col_w, child_inherited);
-        g_ptr_array_add(fragments, frag);
-    }
-    g_object_unref(layout);
-
-    if (fragments->len < 2) {
-        for (guint i = 0; i < fragments->len; i++)
-            ns_box_free(g_ptr_array_index(fragments, i));
-        g_ptr_array_free(fragments, TRUE);
-        return FALSE;
-    }
-
-    box->first_child = NULL;
-    box->last_child = NULL;
-    for (guint i = 0; i < fragments->len; i++) {
-        ns_box *frag = g_ptr_array_index(fragments, i);
-        frag->next_sibling = NULL;
-        box_link_child(box, frag);
-    }
-    g_ptr_array_free(fragments, TRUE);
-    src->parent = NULL;
-    src->next_sibling = NULL;
-    ns_box_free(src);
-
-    double max_h = 0;
-    for (ns_box *c = box->first_child; c; c = c->next_sibling) {
-        if (c->content_height > max_h) max_h = c->content_height;
-    }
-    box->content_width = col_w * n_cols + col_gap * (n_cols - 1);
-    *cursor_y = inner_y + max_h;
-    return TRUE;
 }
 
 static const char *
@@ -10785,7 +11101,9 @@ ns_form_hit_walk(const ns_box *box, double x, double y,
     if (!box_hit_untransform_point(box, &x, &y)) return NULL;
     const ns_style *child_inherited = box->style ? box->style : inherited;
     const ns_node *self_hit = NULL;
-    if (!g_form_hit_dropdown_only && node_is_form_hit_target(box->dom) &&
+    if (!g_form_hit_dropdown_only &&
+        (node_is_form_hit_target(box->dom) ||
+         ns_node_is_tag(box->dom, NS_TAG_OPTION)) &&
         box_border_contains(box, x, y) &&
         !box_blocks_hit_testing(box))
         self_hit = box->dom;
@@ -10847,34 +11165,6 @@ float_side_of(const ns_style *s)
 }
 
 static int
-multicol_distributable_children(const ns_box *box)
-{
-    int n = 0;
-    for (const ns_box *c = box->first_child; c; c = c->next_sibling) {
-        if (c->kind != NS_BOX_BLOCK && c->kind != NS_BOX_TABLE) continue;
-        if (style_is_absolute_or_fixed(c->style)) continue;
-        if (float_side_of(c->style) >= 0) continue;
-        if (++n >= 2) break;
-    }
-    return n;
-}
-
-static ns_box *
-multicol_column_host(ns_box *box)
-{
-    ns_box *only = NULL;
-    for (ns_box *c = box->first_child; c; c = c->next_sibling) {
-        if (c->kind != NS_BOX_BLOCK) continue;
-        if (style_is_absolute_or_fixed(c->style)) continue;
-        if (float_side_of(c->style) >= 0) continue;
-        if (only) return NULL;
-        only = c;
-    }
-    if (!only || multicol_distributable_children(only) < 2) return NULL;
-    return only;
-}
-
-static int
 clear_kind_of(const ns_style *s)
 {
     if (!s) return 0;
@@ -10890,13 +11180,36 @@ typedef struct float_ref {
     ns_box *box;
     int side;
     double top, bottom;
+    double edge;
     double outer_w;
+    ns_float_shape *shape;
 } float_ref;
+
+#define FLOAT_TAKES_NO_SPACE (-G_MAXDOUBLE)
+
+static void
+float_ref_clear(gpointer data)
+{
+    ns_float_shape_unref(((float_ref *)data)->shape);
+}
+
+static void
+floats_append(GArray *floats, const float_ref *ref)
+{
+    if (ref->shape) g_array_set_clear_func(floats, float_ref_clear);
+    g_array_append_vals(floats, ref, 1);
+}
+
+static double
+float_edge(double inset, double outer_w)
+{
+    return outer_w > 0 ? inset + outer_w : FLOAT_TAKES_NO_SPACE;
+}
 
 static gboolean
 float_is_outside_band(const float_ref *f)
 {
-    return !f->box && f->outer_w <= 0;
+    return !f->box && f->edge <= 0;
 }
 
 static gboolean
@@ -10967,12 +11280,63 @@ box_establishes_bfc(const ns_box *box)
            !box_overflow_goes_to_viewport(box);
 }
 
+static const char *
+node_document_url(const ns_node *n)
+{
+    for (const ns_node *p = n ? n->parent : NULL; p; p = p->parent) {
+        const char *url = p->kind == NS_NODE_ELEMENT
+            ? ns_element_get_attr(p, "data-nd-frame-url") : NULL;
+        if (url && *url) return url;
+    }
+    return g_document_url_for_layout;
+}
+
+static gboolean
+shape_image_readable(const ns_node *n, const ns_image *img)
+{
+    const char *url = img->final_url ? img->final_url : img->url;
+    const char *doc_url = node_document_url(n);
+    if (!url || !doc_url) return FALSE;
+    if (g_str_has_prefix(url, "data:")) return TRUE;
+    if (g_str_has_prefix(url, "blob:"))
+        return ns_net_blob_url_visible_to(url, doc_url);
+    if (ns_url_same_origin(url, doc_url)) return TRUE;
+    if (!img->anonymous_fetch || !img->cors_allow_origin) return FALSE;
+    g_autofree char *allowed = g_strstrip(g_strdup(img->cors_allow_origin));
+    return strcmp(allowed, "*") == 0 || ns_url_same_origin(allowed, doc_url);
+}
+
 static void
-collect_escaping_floats(ns_box *box, GArray *floats, int depth)
+box_collect_shape_image(ns_box *box, const char *src)
+{
+    ns_box_media *m = ns_box_media_ensure(box);
+    if (!m->shape_image_src) m->shape_image_src = g_strdup(src);
+    ns_image *img = collect_peek_image(m->shape_image_src);
+    m->shape_image = img && shape_image_readable(box->dom, img) ? img : NULL;
+}
+
+static ns_float_shape *
+float_shape_of(ns_box *box)
+{
+    const ns_css_value *v = box->style ? box->style->values[NS_CSS_SHAPE_OUTSIDE]
+                                       : NULL;
+    if (!v) return NULL;
+    if (v->kind == NS_CSS_V_URL && v->u.url)
+        box_collect_shape_image(box, v->u.url);
+    return ns_paint_float_shape(box);
+}
+
+static void
+collect_escaping_floats(ns_box *box, GArray *floats, double inner_x, double cw,
+                        int depth)
 {
     if (!box || !floats || depth >= NS_LAYOUT_MAX_DEPTH) return;
     int side = float_side_of(box->style);
     if (side >= 0) {
+        double outer_w = box->content_width
+            + box->padding.left + box->padding.right
+            + box->border.left + box->border.right
+            + box->margin.left + box->margin.right;
         float_ref ref = {
             .box = box,
             .side = side,
@@ -10981,35 +11345,19 @@ collect_escaping_floats(ns_box *box, GArray *floats, int depth)
                 + box->padding.top + box->padding.bottom
                 + box->border.top + box->border.bottom
                 + box->margin.bottom,
-            .outer_w = box->content_width
-                + box->padding.left + box->padding.right
-                + box->border.left + box->border.right
-                + box->margin.left + box->margin.right,
+            .edge = float_edge(side == 0
+                               ? box->x - inner_x
+                               : inner_x + cw - box->x - outer_w, outer_w),
+            .outer_w = outer_w,
+            .shape = float_shape_of(box),
         };
-        g_array_append_val(floats, ref);
+        floats_append(floats, &ref);
         return;
     }
     if (box_establishes_bfc(box)) return;
     for (ns_box *child = box->first_child; child;
          child = child->next_sibling)
-        collect_escaping_floats(child, floats, depth + 1);
-}
-
-static void
-floats_offsets_at(const GArray *floats, double y,
-                  double *left_out, double *right_out)
-{
-    double l = 0, r = 0;
-    if (floats) {
-        for (guint i = 0; i < floats->len; i++) {
-            const float_ref *f = &g_array_index(floats, float_ref, i);
-            if (y < f->top || y >= f->bottom || float_is_outside_band(f)) continue;
-            if (f->side == 0) l += f->outer_w;
-            else              r += f->outer_w;
-        }
-    }
-    *left_out = l;
-    *right_out = r;
+        collect_escaping_floats(child, floats, inner_x, cw, depth + 1);
 }
 
 static void
@@ -11017,19 +11365,59 @@ floats_offsets_over(const GArray *floats, double top, double bottom,
                     double *left_out, double *right_out)
 {
     double l = 0, r = 0;
-    floats_offsets_at(floats, top, &l, &r);
-    if (floats && bottom > top) {
-        for (guint i = 0; i < floats->len; i++) {
-            const float_ref *f = &g_array_index(floats, float_ref, i);
-            if (f->top <= top || f->top >= bottom) continue;
-            double bl = 0, br = 0;
-            floats_offsets_at(floats, f->top, &bl, &br);
-            if (bl > l) l = bl;
-            if (br > r) r = br;
-        }
+    for (guint i = 0; floats && i < floats->len; i++) {
+        const float_ref *f = &g_array_index(floats, float_ref, i);
+        if (f->bottom <= top || f->bottom <= f->top) continue;
+        if (f->top > top && f->top >= bottom) continue;
+        double *offset = f->side == 0 ? &l : &r;
+        if (f->edge > *offset) *offset = f->edge;
     }
     *left_out = l;
     *right_out = r;
+}
+
+static void
+floats_offsets_at(const GArray *floats, double y,
+                  double *left_out, double *right_out)
+{
+    floats_offsets_over(floats, y, y, left_out, right_out);
+}
+
+static double
+float_shape_edge_beside(const float_ref *f, double top, double bottom)
+{
+    double from = 0, to = 0;
+    double height = f->bottom - f->top;
+    if (!ns_float_shape_extent(f->shape, MAX(top - f->top, 0),
+                               MIN(bottom - f->top, height), &from, &to))
+        return 0;
+    return f->side == 0 ? f->edge - f->outer_w + CLAMP(to, 0, f->outer_w)
+                        : f->edge - CLAMP(from, 0, f->outer_w);
+}
+
+static gboolean
+floats_line_offsets(const GArray *floats, double top, double line_h,
+                    double *left_out, double *right_out)
+{
+    double bottom = top + line_h;
+    double plain_bottom = top + MAX(line_h - 0.5, 0);
+    double l = 0, r = 0;
+    gboolean shaped = FALSE;
+    for (guint i = 0; floats && i < floats->len; i++) {
+        const float_ref *f = &g_array_index(floats, float_ref, i);
+        if (f->bottom <= top || f->bottom <= f->top) continue;
+        if (f->top > top && f->top >= (f->shape ? bottom : plain_bottom)) continue;
+        double edge = f->edge;
+        if (f->shape) {
+            shaped = TRUE;
+            edge = float_shape_edge_beside(f, top, bottom);
+        }
+        double *offset = f->side == 0 ? &l : &r;
+        if (edge > *offset) *offset = edge;
+    }
+    *left_out = l;
+    *right_out = r;
+    return shaped;
 }
 
 static gboolean
@@ -11040,14 +11428,15 @@ float_fits_at(const GArray *floats, double y, double cw, double outer_w,
     gboolean has_other_outside = FALSE, has_same_outside = FALSE;
     for (guint i = 0; i < floats->len; i++) {
         const float_ref *f = &g_array_index(floats, float_ref, i);
-        if (y < f->top || y >= f->bottom) continue;
+        if (y < f->top || y >= f->bottom || f->edge == FLOAT_TAKES_NO_SPACE)
+            continue;
         if (!float_is_outside_band(f)) {
-            if (f->side == side) same += f->outer_w;
-            else                 other += f->outer_w;
+            if (f->side == side) same = MAX(same, f->edge);
+            else                 other = MAX(other, f->edge);
         } else if (f->side == side) {
             has_same_outside = TRUE;
         } else {
-            double beyond = -f->outer_w;
+            double beyond = -f->edge;
             if (!has_other_outside || beyond < other_outside)
                 other_outside = beyond;
             has_other_outside = TRUE;
@@ -11070,7 +11459,6 @@ floats_clear_y(const GArray *floats, double y, int clear)
         const float_ref *f = &g_array_index(floats, float_ref, i);
         if (clear == 1 && f->side != 0) continue;
         if (clear == 2 && f->side != 1) continue;
-        if (float_is_outside_band(f)) continue;
         if (f->bottom > out) out = f->bottom;
     }
     return out;
@@ -11083,8 +11471,17 @@ floats_max_bottom(const GArray *floats)
     if (!floats) return y;
     for (guint i = 0; i < floats->len; i++) {
         const float_ref *f = &g_array_index(floats, float_ref, i);
-        if (!float_is_outside_band(f) && f->bottom > y) y = f->bottom;
+        if (f->bottom > y) y = f->bottom;
     }
+    return y;
+}
+
+static double
+floats_lowest_top(const GArray *floats)
+{
+    double y = -G_MAXDOUBLE;
+    for (guint i = 0; i < floats->len; i++)
+        y = MAX(y, g_array_index(floats, float_ref, i).top);
     return y;
 }
 
@@ -11099,44 +11496,6 @@ style_lines_never_wrap(const ns_style *s)
 {
     const ns_css_value *ws = s ? s->values[NS_CSS_WHITE_SPACE] : NULL;
     return keyword_is(ws, "nowrap") || keyword_is(ws, "pre");
-}
-
-static gboolean
-floats_advance_to_readable_width(const GArray *floats, double cw,
-                                 double *y, double *left_out,
-                                 double *right_out)
-{
-    if (!floats || floats->len == 0 || !y) return FALSE;
-    double min_w = cw * 0.40;
-    if (min_w > 260) min_w = 260;
-    if (min_w < 120) min_w = 120;
-    gboolean moved = FALSE;
-    for (;;) {
-        double left = 0, right = 0;
-        floats_offsets_at(floats, *y, &left, &right);
-        double avail = cw - left - right;
-        if (avail >= min_w || cw <= min_w) {
-            if (left_out) *left_out = left;
-            if (right_out) *right_out = right;
-            return moved;
-        }
-        double next_y = *y;
-        gboolean advanced = FALSE;
-        for (guint i = 0; i < floats->len; i++) {
-            const float_ref *f = &g_array_index(floats, float_ref, i);
-            if (f->bottom > *y && (!advanced || f->bottom < next_y)) {
-                next_y = f->bottom;
-                advanced = TRUE;
-            }
-        }
-        if (!advanced || next_y <= *y) {
-            if (left_out) *left_out = left;
-            if (right_out) *right_out = right;
-            return moved;
-        }
-        *y = next_y;
-        moved = TRUE;
-    }
 }
 
 typedef struct margin_above {
@@ -11154,46 +11513,25 @@ typedef struct inherited_floats {
 
 static __thread inherited_floats g_inherited_floats;
 
-static gint
-double_cmp(gconstpointer a, gconstpointer b)
-{
-    double x = *(const double *)a, y = *(const double *)b;
-    return x < y ? -1 : x > y ? 1 : 0;
-}
-
 static void
 floats_inherit(GArray *floats, const inherited_floats *from, double inner_x,
                double cw, double from_y)
 {
     const GArray *src = from->floats;
-    if (!src || src->len == 0) return;
-    GArray *edges = g_array_sized_new(FALSE, FALSE, sizeof(double),
-                                      src->len * 2);
-    for (guint i = 0; i < src->len; i++) {
+    double left_shift = from->inner_x - inner_x;
+    double right_shift = inner_x + cw - (from->inner_x + from->cw);
+    for (guint i = 0; src && i < src->len; i++) {
         const float_ref *f = &g_array_index(src, float_ref, i);
         if (f->bottom <= from_y) continue;
-        g_array_append_val(edges, f->top);
-        g_array_append_val(edges, f->bottom);
+        float_ref inherited = {
+            .side = f->side, .top = f->top, .bottom = f->bottom,
+            .edge = f->edge, .outer_w = f->outer_w,
+            .shape = ns_float_shape_ref(f->shape),
+        };
+        if (f->edge != FLOAT_TAKES_NO_SPACE)
+            inherited.edge += f->side == 0 ? left_shift : right_shift;
+        floats_append(floats, &inherited);
     }
-    g_array_sort(edges, double_cmp);
-    for (guint i = 0; i + 1 < edges->len; i++) {
-        double top = g_array_index(edges, double, i);
-        double bottom = g_array_index(edges, double, i + 1);
-        if (bottom <= top || bottom <= from_y) continue;
-        double l = 0, r = 0;
-        floats_offsets_at(src, top, &l, &r);
-        double left_in = from->inner_x + l - inner_x;
-        double right_in = inner_x + cw - (from->inner_x + from->cw - r);
-        if (l > 0) {
-            float_ref band = { NULL, 0, top, bottom, left_in };
-            g_array_append_val(floats, band);
-        }
-        if (r > 0) {
-            float_ref band = { NULL, 1, top, bottom, right_in };
-            g_array_append_val(floats, band);
-        }
-    }
-    g_array_free(edges, TRUE);
 }
 
 static void
@@ -11265,7 +11603,7 @@ inline_run_first_word_width(ns_box *run, const ns_style *style)
     ns_text_measure m;
     text_measure(layout, &m);
     g_object_unref(layout);
-    return ceil((double)m.logical.width / NS_PANGO_SCALE);
+    return text_width_px(m.logical.width);
 }
 
 static double
@@ -11274,7 +11612,8 @@ inline_run_narrow_for_float(ns_box *run, const GArray *floats, double inner_x,
                             const ns_style *inherited)
 {
     double left_off = 0, right_off = 0;
-    floats_offsets_at(floats, run->y, &left_off, &right_off);
+    floats_line_offsets(floats, run->y, run->content_height, &left_off,
+                        &right_off);
     double narrowed = MAX(cw - left_off - right_off, 0);
     double height = run->content_height;
     double x = run->x;
@@ -11291,34 +11630,7 @@ inline_run_narrow_for_float(ns_box *run, const GArray *floats, double inner_x,
     return narrowed;
 }
 
-static gboolean
-floats_advance_to_fit(const GArray *floats, double cw, double need,
-                      double *y, double *left_out, double *right_out)
-{
-    gboolean moved = FALSE;
-    for (;;) {
-        double left = 0, right = 0;
-        floats_offsets_at(floats, *y, &left, &right);
-        double next_y = *y;
-        gboolean advanced = FALSE;
-        if (cw - left - right + 0.5 < need) {
-            for (guint i = 0; i < floats->len; i++) {
-                const float_ref *f = &g_array_index(floats, float_ref, i);
-                if (f->bottom > *y && (!advanced || f->bottom < next_y)) {
-                    next_y = f->bottom;
-                    advanced = TRUE;
-                }
-            }
-        }
-        if (!advanced || next_y <= *y) {
-            *left_out = left;
-            *right_out = right;
-            return moved;
-        }
-        *y = next_y;
-        moved = TRUE;
-    }
-}
+#define FLOAT_SHAPE_STEPS 1024
 
 static gboolean
 floats_advance_line_to_fit(const GArray *floats, double cw, double need,
@@ -11328,7 +11640,7 @@ floats_advance_line_to_fit(const GArray *floats, double cw, double need,
     gboolean moved = FALSE;
     for (;;) {
         double left = 0, right = 0;
-        floats_offsets_over(floats, *y, *y + line_h, &left, &right);
+        gboolean shaped = floats_line_offsets(floats, *y, line_h, &left, &right);
         double next_y = *y;
         gboolean advanced = FALSE;
         if (cw - left - right + 0.5 < need) {
@@ -11340,6 +11652,8 @@ floats_advance_line_to_fit(const GArray *floats, double cw, double need,
                 }
             }
         }
+        if (shaped && advanced)
+            next_y = MIN(next_y, *y + MAX((next_y - *y) / FLOAT_SHAPE_STEPS, 1));
         if (!advanced || next_y <= *y) {
             *left_out = left;
             *right_out = right;
@@ -12419,7 +12733,6 @@ text_input_char_widths(const ns_style *s, double *avg, double *max)
 typedef struct select_width_entry {
     const ns_style *style;
     double widest;
-    double drawn;
 } select_width_entry;
 
 static double
@@ -12440,22 +12753,24 @@ letter_spacing_slack_px(const ns_style *s)
 }
 
 static double
-select_label_width(NsPangoLayout *l, const ns_style *s, const char *label)
+select_label_width(NsPangoLayout *l, const ns_style *s, const char *label,
+                   gboolean grouped)
 {
-    gboolean arrow = !keyword_is(s->values[NS_CSS_APPEARANCE], "none");
-    char *text = arrow ? g_strdup_printf("\xc2\xa0%s \xe2\x96\xbe\xc2\xa0", label)
-                       : g_strdup(*label ? label : "\xc2\xa0");
+    gboolean themed = menulist_themed(s);
+    g_autofree char *text = g_strconcat(
+        grouped ? "\xc2\xa0\xc2\xa0\xc2\xa0\xc2\xa0" : "",
+        *label || themed ? label : "\xc2\xa0", NULL);
     ns_pango_layout_set_text(l, text, -1);
     NsPangoAttrList *attrs = ns_pango_attr_list_new();
     ns_paint_apply_font_features(attrs, s, 0, G_MAXUINT);
     ns_inline_apply_spacing(attrs, s, text);
     ns_pango_layout_set_attributes(l, attrs);
     ns_pango_attr_list_unref(attrs);
-    g_free(text);
     ns_text_measure m;
     text_measure(l, &m);
     return ceil((double)m.logical.width / NS_PANGO_SCALE +
-                letter_spacing_slack_px(s));
+                letter_spacing_slack_px(s)) +
+           (themed ? NS_MENULIST_PAD_START + NS_MENULIST_PAD_ARROW : 0);
 }
 
 static void
@@ -12469,9 +12784,8 @@ select_widest_label_walk(const ns_node *n, const ns_style *s,
             continue;
         }
         if (!ns_node_is_tag(c, NS_TAG_OPTION)) continue;
-        char *label = ns_node_collect_text(c);
-        double w = select_label_width(l, s, label ? label : "");
-        g_free(label);
+        g_autofree char *label = menulist_label_text(c, s);
+        double w = select_label_width(l, s, label, depth > 0);
         if (w > *widest) *widest = w;
     }
 }
@@ -12481,7 +12795,15 @@ select_widest_label_measure(const ns_node *n, const ns_style *s)
 {
     NsPangoLayout *l = make_pango_layout(s);
     double widest = 0;
-    select_widest_label_walk(n, s, l, 0, &widest);
+    const ns_node *chosen = style_field_sizing_content(s)
+        ? ns_select_chosen_option(n) : NULL;
+    if (chosen) {
+        g_autofree char *label = menulist_label_text(chosen, s);
+        widest = select_label_width(l, s, label, FALSE);
+    } else {
+        select_widest_label_walk(n, s, l, 0, &widest);
+        if (widest <= 0) widest = select_label_width(l, s, "", FALSE);
+    }
     g_object_unref(l);
     return widest;
 }
@@ -12498,7 +12820,6 @@ select_width_entry_get(const ns_node *n, const ns_style *s)
     if (e->style != s) {
         e->style = s;
         e->widest = select_widest_label_measure(n, s);
-        e->drawn = -1;
     }
     return e;
 }
@@ -12511,35 +12832,24 @@ select_widest_label(const ns_node *n, const ns_style *s)
 }
 
 static double
-select_drawn_label_width(const ns_box *box)
+vertical_listbox_row_width(const ns_style *s)
 {
-    double w = 0;
-    for (ns_box *c = box->first_child; c; c = c->next_sibling)
-        if (c->kind == NS_BOX_INLINE)
-            w = MAX(w, measure_natural_width(c, box->style));
-    return w;
-}
-
-static double
-menulist_label_width(const ns_box *box)
-{
-    select_width_entry *e = select_width_entry_get(box->dom, box->style);
-    if (!e)
-        return MAX(select_widest_label_measure(box->dom, box->style),
-                   select_drawn_label_width(box));
-    if (e->drawn < 0) e->drawn = select_drawn_label_width(box);
-    return MAX(e->widest, e->drawn);
+    return length_or(s->values[NS_CSS_FONT_SIZE], 16) * 1.2 + 1;
 }
 
 static double
 menulist_intrinsic_width(const ns_box *box)
 {
+    if (box->style && ns_css_writing_mode(box->style) != 0 &&
+        ns_select_is_listbox(box->dom))
+        return ns_select_listbox_rows(box->dom) *
+               vertical_listbox_row_width(box->style);
     const char *size = ns_element_get_attr(box->dom, "size");
     if (!box->style || ns_css_writing_mode(box->style) != 0 ||
         ns_element_get_attr(box->dom, "multiple") ||
         (size && ns_parse_int(size, 0, 0, 1000) > 1))
         return 0;
-    return menulist_label_width(box);
+    return select_widest_label(box->dom, box->style);
 }
 
 static double
@@ -12563,8 +12873,134 @@ text_input_content_width(const ns_box *box)
 }
 
 static double
+textarea_scrollbar_px(const ns_style *s)
+{
+    const ns_css_value *width = s->values[NS_CSS_SCROLLBAR_WIDTH];
+    if (keyword_is(width, "none")) return 0;
+    return keyword_is(width, "thin") ? 14 : 16;
+}
+
+static int
+textarea_dimension_attr(const ns_node *dom, const char *name, int fallback)
+{
+    int value = ns_parse_int(ns_element_get_attr(dom, name), 0, 0, G_MAXINT16);
+    return value > 0 ? value : fallback;
+}
+
+static void
+textarea_intrinsic_size(const ns_node *dom, const ns_style *s,
+                        double *inline_size, double *block_size)
+{
+    double avg = 0, max = 0;
+    text_input_char_widths(s, &avg, &max);
+    *inline_size = ceil(avg * textarea_dimension_attr(dom, "cols", 20));
+    *block_size = textarea_dimension_attr(dom, "rows", 2) *
+                  inline_line_height(s);
+    if (overflow_kw_scrolls(overflow_axis_keyword(s, NS_CSS_OVERFLOW_Y)))
+        *inline_size += textarea_scrollbar_px(s);
+    if (keyword_is(s->values[NS_CSS_OVERFLOW_X], "scroll"))
+        *block_size += textarea_scrollbar_px(s);
+}
+
+static gboolean
+box_textarea_fixed_size(const ns_box *box, gboolean height, double *out)
+{
+    if (!box || box->kind != NS_BOX_BLOCK || !box->style ||
+        !ns_node_is_tag(box->dom, NS_TAG_TEXTAREA) ||
+        style_field_sizing_content(box->style))
+        return FALSE;
+    double inline_size, block_size;
+    textarea_intrinsic_size(box->dom, box->style, &inline_size, &block_size);
+    gboolean vertical = ns_css_writing_mode(box->style) != 0;
+    *out = height != vertical ? block_size : inline_size;
+    return TRUE;
+}
+
+static double
+date_fields_widen(NsPangoLayout *layout, const char *marked,
+                  double fields[NS_DATE_FIELDS_MAX])
+{
+    double separators = 0;
+    int field = 0;
+    for (const char *p = marked; *p;) {
+        gboolean in_field = *p == NS_DT_FIELD_OPEN;
+        if (in_field) p++;
+        const char *end = strchr(p, in_field ? NS_DT_FIELD_CLOSE
+                                             : NS_DT_FIELD_OPEN);
+        gsize len = end ? (gsize)(end - p) : strlen(p);
+        g_autofree char *text = g_strndup(p, len);
+        double width = text_glyph_advance_px(layout, text);
+        if (!in_field) separators += width;
+        else if (field < NS_DATE_FIELDS_MAX) {
+            fields[field] = MAX(fields[field], width + 2 * NS_DATE_FIELD_PAD);
+            field++;
+        }
+        p = !end ? p + len : in_field ? end + 1 : end;
+    }
+    return separators;
+}
+
+static double
+date_input_intrinsic_width(const ns_node *n, const ns_style *s)
+{
+    static const char *const samples[] = {
+        "", "275760-08-08", "08:08", "20:08", "275760-08-08T08:08",
+        "275760-08-08T20:08", "275760-W08", "275760-01", "2008-02", "2008-03",
+        "2008-04", "2008-05", "2008-06", "2008-07", "2008-08", "2008-09",
+        "2008-10", "2008-11", "2008-12",
+    };
+    const char *type = ns_element_get_attr(n, "type");
+    ns_dt_precision precision = ns_dt_input_precision(
+        type, ns_input_used_value(n), ns_element_get_attr(n, "step"));
+    double fields[NS_DATE_FIELDS_MAX] = {0}, width = 0;
+    NsPangoLayout *layout = make_pango_layout(s);
+    ns_pango_layout_set_width(layout, -1);
+    g_auto(GStrv) langs = ns_net_navigator_languages();
+    for (gsize i = 0; i < G_N_ELEMENTS(samples); i++) {
+        g_autofree char *marked = ns_dt_input_display(type, samples[i],
+                                                      precision, langs[0]);
+        width = date_fields_widen(layout, marked, fields);
+    }
+    g_object_unref(layout);
+    for (int i = 0; i < NS_DATE_FIELDS_MAX; i++) width += fields[i];
+    return ceil(width) + ns_date_indicator_extent(n, s);
+}
+
+static double
+date_input_content_height(const ns_node *n, const ns_style *s)
+{
+    double indicator = ns_date_indicator_extent(n, s) -
+                       (node_is_time_input(n) ? 8.0 : 0.0);
+    return MAX(inline_line_height(s) + 2 * NS_DATE_FIELD_PAD, indicator);
+}
+
+static gboolean
+box_is_date_input(const ns_box *box)
+{
+    return box && box->kind == NS_BOX_BLOCK && box->style &&
+           ns_node_is_date_input(box->dom) &&
+           ns_css_writing_mode(box->style) == 0;
+}
+
+static double
 text_input_intrinsic_width(const ns_box *box)
 {
+    double textarea_width;
+    if (box_textarea_fixed_size(box, FALSE, &textarea_width))
+        return textarea_width;
+    double range_width;
+    if (box_range_fixed_size(box, FALSE, &range_width)) return range_width;
+    if (box_is_date_input(box))
+        return date_input_intrinsic_width(box->dom, box->style);
+    if (box && box->style && node_is_file_input(box->dom) &&
+        ns_css_writing_mode(box->style) == 0) {
+        NsPangoLayout *layout = make_pango_layout(box->style);
+        ns_pango_layout_set_width(layout, -1);
+        double zero = text_glyph_advance_px(layout, "0");
+        g_object_unref(layout);
+        return ceil(zero * NS_FILE_INPUT_COLUMNS);
+    }
+    if (ns_box_is_native_toggle(box)) return NS_TOGGLE_SIDE;
     if (box && ns_node_is_tag(box->dom, NS_TAG_SELECT))
         return menulist_intrinsic_width(box);
     if (!box || !node_is_windowed_text_input(box->dom)) return 0;
@@ -12648,15 +13084,15 @@ measure_natural_width(ns_box *box, const ns_style *parent_style)
             if (r->kind == NS_INLINE_LETTER_SPACING)
                 slack = MAX(slack, letter_spacing_slack(r->letter_spacing_px));
         }
-        double pw = ceil((double)logical.width / NS_PANGO_SCALE + slack);
+        double pw = text_width_px(logical.width + slack * NS_PANGO_SCALE);
         double indent = ns_inline_text_indent_px(box, parent_style, 0);
         if (indent > 0) {
             NsPangoLayoutLine *first = ns_pango_layout_get_line_readonly(layout, 0);
             NsPangoRectangle line_rect;
             if (first) {
                 ns_pango_layout_line_get_extents(first, NULL, &line_rect);
-                double fw = ceil((double)line_rect.width / NS_PANGO_SCALE +
-                                 slack + indent);
+                double fw = text_width_px(line_rect.width +
+                                          (slack + indent) * NS_PANGO_SCALE);
                 if (fw > pw) pw = fw;
             }
         }
@@ -12667,8 +13103,7 @@ measure_natural_width(ns_box *box, const ns_style *parent_style)
                 if (!a->box) continue;
                 NsPangoRectangle pos;
                 ns_paint_atomic_index_pos(layout, (int)a->byte_off, &pos);
-                double end = (double)(pos.x + pos.width) / NS_PANGO_SCALE;
-                if (pw < end) pw = ceil(end);
+                pw = MAX(pw, text_width_px((double)pos.x + pos.width));
             }
         }
         measure_inline_atomics_end(saved);
@@ -12966,8 +13401,9 @@ min_width_of(ns_box *box, const ns_style *parent_style)
     return w;
 }
 
-static int
-layout_widest_unbreakable_px(NsPangoLayout *layout, NsPangoWrapMode wrap)
+static double
+layout_widest_unbreakable_px(NsPangoLayout *layout, NsPangoWrapMode wrap,
+                             const ns_box *box)
 {
     const char *text = ns_pango_layout_get_text(layout);
     int n_attrs = 0;
@@ -12977,25 +13413,38 @@ layout_widest_unbreakable_px(NsPangoLayout *layout, NsPangoWrapMode wrap)
     for (GSList *l = ns_pango_layout_get_lines_readonly(layout); l; l = l->next) {
         NsPangoLayoutLine *line = l->data;
         int unit = 0, spaces = 0;
+        double lead = 0, trail = 0;
+        gboolean ltr = line->resolved_dir != NS_PANGO_DIRECTION_RTL;
         for (GSList *r = line->runs; r; r = r->next) {
             NsPangoGlyphItem *run = r->data;
             int n = run->item->num_chars;
+            const char *p = text + run->item->offset;
             int *widths = g_new(int, n);
             ns_pango_glyph_item_get_logical_widths(run, text, widths);
             glong at = g_utf8_pointer_to_offset(text, text + run->item->offset);
             for (int i = 0; i < n && at + i < n_attrs; i++) {
                 const NsPangoLogAttr *a = &attrs[at + i];
                 if (wrap == NS_PANGO_WRAP_CHAR ? a->is_char_break
-                                               : a->is_line_break)
+                                               : a->is_line_break) {
                     unit = spaces = 0;
+                    if (box->clones_edges)
+                        lead = ns_inline_cloned_edge_px(box, NULL,
+                                                        (gsize)(p - text), ltr);
+                }
+                p = g_utf8_next_char(p);
+                if (box->clones_edges)
+                    trail = ns_inline_cloned_edge_px(box, NULL,
+                                                     (gsize)(p - text), !ltr);
                 unit += widths[i];
                 spaces = a->is_white ? spaces + widths[i] : 0;
-                if (unit - spaces > widest) widest = unit - spaces;
+                double needed = (double)unit - spaces +
+                                (lead + trail) * NS_PANGO_SCALE;
+                if (needed > widest) widest = ns_paint_int_saturate(needed);
             }
             g_free(widths);
         }
     }
-    return (int)ceil((double)widest / NS_PANGO_SCALE);
+    return text_width_px(widest);
 }
 
 static double
@@ -13054,11 +13503,14 @@ measure_min_width(ns_box *box, const ns_style *parent_style)
         apply_inline_layout_attrs(i18n, box);
         ns_inline_layout_set_attrs(layout, i18n, box);
         ns_pango_attr_list_unref(i18n);
-        int pw, ph;
-        if (by_units)
-            pw = layout_widest_unbreakable_px(layout, wrap);
-        else
-            text_measure_pixel_size(layout, &pw, &ph);
+        double pw;
+        if (by_units) {
+            pw = layout_widest_unbreakable_px(layout, wrap, box);
+        } else {
+            ns_text_measure m;
+            text_measure(layout, &m);
+            pw = text_width_px(m.logical.width);
+        }
         measure_inline_atomics_end(saved);
         g_object_unref(layout);
         if (cacheable || pass_cacheable) {
@@ -14104,6 +14556,10 @@ layout_box(ns_box *box, double parent_content_width, const ns_style *inherited_s
     box->last_layout_width = parent_content_width;
     if (box_is_query_container(box)) g_cq_seen_container = TRUE;
     if (g_cq_seen_container) cq_set_dims_from_ancestors(box);
+    box->text_box_trimmed = 0;
+    column_flow outer_flow = g_column_flow;
+    if (outer_flow.root && !box_fragments_in_columns(box))
+        g_column_flow.root = NULL;
     if (box->kind == NS_BOX_BLOCK) {
         layout_block(box, parent_content_width, inherited_style);
     } else if (box->kind == NS_BOX_INLINE) {
@@ -14130,6 +14586,7 @@ layout_box(ns_box *box, double parent_content_width, const ns_style *inherited_s
         box->content_width = parent_content_width;
         box->content_height = 0;
     }
+    g_column_flow = outer_flow;
 }
 
 static gboolean
@@ -14170,6 +14627,15 @@ flex_item_keyword_width(ns_box *c, const ns_css_value *v, double cw,
                                    inherited ? inherited : c->style, inner);
 }
 
+static double
+flex_basis_keyword_width(ns_box *c, const ns_css_value *b, double cw,
+                         const ns_style *inherited)
+{
+    if (keyword_is(b, "content"))
+        return measure_max_content_width(c, inherited ? inherited : c->style);
+    return flex_item_keyword_width(c, b, cw, inherited);
+}
+
 static gboolean
 flex_main_basis_explicit(ns_box *c, double cw, const ns_style *inherited,
                          double *out)
@@ -14181,7 +14647,7 @@ flex_main_basis_explicit(ns_box *c, double cw, const ns_style *inherited,
         *out = flex_border_box_to_content(c, length_resolve(b, cw, 0));
         return TRUE;
     }
-    double keyword_basis = flex_item_keyword_width(c, b, cw, inherited);
+    double keyword_basis = flex_basis_keyword_width(c, b, cw, inherited);
     if (keyword_basis >= 0) {
         *out = keyword_basis;
         return TRUE;
@@ -14655,6 +15121,16 @@ flex_main_height_outer(const ns_box *c, const ns_css_value *v,
     return out;
 }
 
+static gboolean
+flex_basis_is_content_height(const ns_box *c)
+{
+    const ns_css_value *b = c->style ? c->style->values[NS_CSS_FLEX_BASIS] : NULL;
+    return keyword_is(b, "content") || size_keyword_is_intrinsic(b);
+}
+
+static double flex_item_stretch_main_height(const ns_box *c,
+                                            double container_main_size);
+
 static double
 flex_basis_main_height(const ns_box *c, double cross_size,
                        double container_main_size, gboolean *out_explicit)
@@ -14662,7 +15138,16 @@ flex_basis_main_height(const ns_box *c, double cross_size,
     *out_explicit = FALSE;
     const ns_style *s = c->style;
     if (!s) return 0;
+    if (flex_basis_is_content_height(c)) {
+        *out_explicit = c->measured_content_height >= 0;
+        return c->measured_content_height + c->padding.top + c->padding.bottom +
+               c->border.top + c->border.bottom;
+    }
     const ns_css_value *b = s->values[NS_CSS_FLEX_BASIS];
+    if (height_keyword_stretches(b) && container_main_size >= 0) {
+        *out_explicit = TRUE;
+        return flex_item_stretch_main_height(c, container_main_size);
+    }
     if (b && (b->kind == NS_CSS_V_LENGTH || b->kind == NS_CSS_V_CALC)) {
         if (value_is_percent(b) && container_main_size < 0) return 0;
         *out_explicit = TRUE;
@@ -14732,10 +15217,27 @@ flex_relayout_after_cross_resize(ns_box *c, double layout_width,
     relayout_at_definite_height(c, layout_width, target_h, child_inherited);
 }
 
+static gboolean box_is_menulist_select(const ns_box *box);
+static void center_form_control_content(ns_box *box, double measured);
+
 static void
 flex_recenter_input_text(ns_box *c)
 {
-    if (!ns_node_is_tag(c->dom, NS_TAG_INPUT) || !c->first_child) return;
+    if (box_is_gauge(c)) {
+        gauge_place_parts(c);
+        return;
+    }
+    if (box_is_menulist_select(c)) {
+        center_form_control_content(c, c->content_height);
+        return;
+    }
+    if (ns_box_is_range(c)) {
+        range_place_parts(c);
+        return;
+    }
+    if (!ns_node_is_tag(c->dom, NS_TAG_INPUT) || !c->first_child ||
+        node_is_file_input(c->dom) || node_is_toggle_input(c->dom))
+        return;
     double top = G_MAXDOUBLE, bottom = -G_MAXDOUBLE;
     for (const ns_box *k = c->first_child; k; k = k->next_sibling) {
         if (style_is_absolute_or_fixed(k->style)) continue;
@@ -15669,7 +16171,8 @@ flex_column_item_layout_deferrable(const ns_box *c, double pct_basis)
 {
     if (c->kind != NS_BOX_BLOCK || !c->first_child || !c->style) return FALSE;
     if (!flex_item_height_is_definite(c, pct_basis)) return FALSE;
-    if (size_keyword_is_intrinsic(c->style->values[NS_CSS_MAX_HEIGHT]))
+    if (size_keyword_is_intrinsic(c->style->values[NS_CSS_MAX_HEIGHT]) ||
+        flex_basis_is_content_height(c))
         return FALSE;
     return !box_inside_indefinite_measure(c);
 }
@@ -16336,6 +16839,15 @@ grid_grow_tracks_equally(const double *room, int n, double amount,
     }
 }
 
+static double
+grid_track_min_floor(const ns_css_track *t, double pct_basis,
+                     double content_min, double content_max)
+{
+    if (t->min_kind == NS_CSS_TRACK_MAX_CONTENT) return content_max;
+    if (track_is_intrinsic(t->min_kind)) return content_min;
+    return track_min_px(t, pct_basis);
+}
+
 static void
 resolve_track_sizes_full(const ns_css_tracks *tr, double available_main,
                          double pct_basis,
@@ -16358,9 +16870,10 @@ resolve_track_sizes_full(const ns_css_tracks *tr, double available_main,
             fixed = grid_track_fixed_px(t, pct_basis);
             if (t->fit_content)
                 fixed = MIN(fixed, content_max ? content_max[i] : 0);
-            if (t->has_min && track_is_intrinsic(t->min_kind) &&
-                content_min && content_min[i] > fixed)
-                fixed = content_min[i];
+            if (t->has_min)
+                fixed = MAX(fixed, grid_track_min_floor(
+                    t, pct_basis, content_min ? content_min[i] : 0,
+                    content_max ? content_max[i] : 0));
             fixed_px[i] = fixed;
             total_fixed += fixed;
             break;
@@ -16546,6 +17059,8 @@ grid_expand_repeat_names(const ns_css_tracks *tr, int repeats,
                             tr->line_names[i].line + shift);
 }
 
+#define NS_GRID_REPEAT_TOLERANCE_PX (1.0 / 64.0)
+
 static ns_css_tracks
 expand_auto_repeat_ex(const ns_css_tracks *tr, double available_main, double gap,
                       int *fit_start, int *fit_count)
@@ -16589,9 +17104,8 @@ expand_auto_repeat_ex(const ns_css_tracks *tr, double available_main, double gap
     double room = available_main - others - (n_others - 1) * gap;
     int repeats = 1;
     if (pattern_with_gap > 0)
-        repeats = (int)(room / pattern_with_gap);
-    if (repeats < 1) repeats = 1;
-    if (repeats > NS_CSS_TRACKS_MAX) repeats = NS_CSS_TRACKS_MAX;
+        repeats = (int)CLAMP((room + NS_GRID_REPEAT_TOLERANCE_PX) /
+                             pattern_with_gap, 1, NS_CSS_TRACKS_MAX);
 
     int prefix = tr->auto_repeat_start;
     int suffix_start = tr->auto_repeat_start + tr->auto_repeat_count;
@@ -18949,6 +19463,13 @@ collapsed_margin(double a, double b)
     return positive + negative;
 }
 
+static gboolean
+style_trims_block_margin(const ns_style *s, const char *edge)
+{
+    const char *kw = s ? ns_style_keyword(s, NS_CSS_MARGIN_TRIM) : NULL;
+    return kw && (strcmp(kw, "block") == 0 || strcmp(kw, edge) == 0);
+}
+
 static void
 phantom_lines_move_to(ns_box *first, const ns_box *stop, double y)
 {
@@ -18981,59 +19502,109 @@ new_fc_definite_border_width(const ns_box *c, double cw)
     return border_w;
 }
 
+typedef struct new_fc_slot {
+    double left, right;
+    double left_float, right_float;
+} new_fc_slot;
+
 static gboolean
-new_fc_border_x_beside_floats(const ns_box *c, const GArray *floats,
-                              double y, double h, double cw, double border_w,
-                              gboolean rtl, double *border_x)
+new_fc_slot_beside_floats(const ns_edges *margin, const GArray *floats,
+                          double y, double h, double cw, new_fc_slot *slot)
 {
     double l = 0, r = 0;
     floats_offsets_over(floats, y, y + MAX(h - 0.5, 0), &l, &r);
-    if (!rtl) {
-        double start = c->margin.left;
-        if (l > 0 && start < l) start = l;
-        double limit = r > 0 ? cw - r : cw - MIN(c->margin.right, 0);
-        *border_x = start;
-        return start + border_w <= limit + NS_LAYOUT_UNIT;
-    }
-    double end = cw - c->margin.right;
-    if (r > 0 && end > cw - r) end = cw - r;
-    double limit = l > 0 ? l : MIN(c->margin.left, 0);
-    *border_x = end - border_w;
-    return *border_x >= limit - NS_LAYOUT_UNIT;
+    slot->left_float = l;
+    slot->right_float = r;
+    if (l <= 0 && r <= 0) return FALSE;
+    slot->left = MAX(MAX(margin->left, l), 0);
+    slot->right = cw - MAX(MAX(margin->right, r), 0);
+    return TRUE;
 }
 
-static double
-new_fc_advance_beside_floats(const ns_box *c, const GArray *floats,
-                             double *y, double h, double cw, double border_w,
-                             gboolean rtl)
+static gboolean
+new_fc_slot_holds(const new_fc_slot *slot, double cw, double border_w,
+                  gboolean rtl)
 {
-    double border_x = 0;
-    while (!new_fc_border_x_beside_floats(c, floats, *y, h, cw, border_w, rtl,
-                                          &border_x)) {
-        double next_y = -1;
-        for (guint i = 0; i < floats->len; i++) {
-            const float_ref *f = &g_array_index(floats, float_ref, i);
-            if (f->bottom > *y + 0.01 && (next_y < 0 || f->bottom < next_y))
-                next_y = f->bottom;
-        }
-        if (next_y < 0) break;
-        *y = next_y;
-    }
-    return border_x;
+    double l = slot->left_float, r = slot->right_float;
+    if (border_w > MAX(cw - l - r, 0) + NS_LAYOUT_UNIT) return FALSE;
+    if (rtl) return l <= 0 || slot->right - border_w >= l - NS_LAYOUT_UNIT;
+    return r <= 0 || slot->left + border_w <= cw - r + NS_LAYOUT_UNIT;
 }
 
 static gboolean
 new_fc_fits_beside_floats(const ns_box *c, const GArray *floats,
                           double y, double cw, gboolean rtl)
 {
-    double l = 0, r = 0;
-    floats_offsets_at(floats, y, &l, &r);
-    if (cw - l - r <= 0) return FALSE;
-    double border_w = new_fc_definite_border_width(c, cw);
-    double border_x = 0;
-    return border_w < 0 ||
-           new_fc_border_x_beside_floats(c, floats, y, 0, cw, border_w, rtl,
-                                         &border_x);
+    new_fc_slot slot;
+    if (!new_fc_slot_beside_floats(&c->margin, floats, y, 0, cw, &slot))
+        return TRUE;
+    if (cw - slot.left_float - slot.right_float <= 0) return FALSE;
+    return new_fc_slot_holds(&slot, cw,
+                             MAX(new_fc_definite_border_width(c, cw), 0), rtl);
+}
+
+static double
+floats_next_bottom(const GArray *floats, double y)
+{
+    double next_y = y;
+    for (guint i = 0; i < floats->len; i++) {
+        const float_ref *f = &g_array_index(floats, float_ref, i);
+        if (f->bottom > y + 0.01 && (next_y <= y || f->bottom < next_y))
+            next_y = f->bottom;
+    }
+    return next_y;
+}
+
+#define NEW_FC_LAYOUTS_MAX 4
+
+static void
+layout_new_fc_beside_floats(ns_box *c, const GArray *floats, double inner_x,
+                            double cw, gboolean rtl, const ns_style *inherited,
+                            double *border_y, double *region_x,
+                            double *region_w)
+{
+    const ns_edges margin = c->margin;
+    double border_w = MAX(new_fc_definite_border_width(c, cw), 0);
+    double border_h = 0;
+    double laid_x = 0, laid_w = -1;
+    c->cb_width_override = cw;
+    c->cb_width_set = TRUE;
+    for (int layouts = 0; layouts < NEW_FC_LAYOUTS_MAX; ) {
+        new_fc_slot slot;
+        gboolean beside = new_fc_slot_beside_floats(&margin, floats, *border_y,
+                                                    border_h, cw, &slot);
+        if (beside && !new_fc_slot_holds(&slot, cw, border_w, rtl)) {
+            double next_y = floats_next_bottom(floats, *border_y);
+            if (next_y > *border_y) {
+                *border_y = next_y;
+                border_h = 0;
+                continue;
+            }
+        }
+        double x = beside ? slot.left - margin.left : 0;
+        double w = beside ? slot.right - slot.left + margin.left + margin.right
+                          : cw;
+        c->x = inner_x + x;
+        double y = *border_y - margin.top;
+        if (layouts > 0 && x == laid_x && w == laid_w) {
+            if (c->y != y) shift_box_tree(c, 0, y - c->y);
+            break;
+        }
+        c->y = y;
+        layout_box(c, MAX(w, 0), inherited);
+        layouts++;
+        laid_x = x;
+        laid_w = w;
+        double laid_border_w = c->content_width +
+                               c->padding.left + c->padding.right +
+                               c->border.left + c->border.right;
+        if (laid_border_w > MAX(w - margin.left - margin.right, 0))
+            border_w = laid_border_w;
+        border_h = c->content_height + c->padding.top + c->padding.bottom +
+                   c->border.top + c->border.bottom;
+    }
+    *region_x = inner_x + laid_x;
+    *region_w = laid_w;
 }
 
 static gboolean
@@ -19062,16 +19633,25 @@ inline_run_break_before_float_change(const ns_box *run, const GArray *floats,
     NsPangoLayout *layout = ns_paint_build_inline_layout(NULL, run);
     if (!layout) return 0;
     gsize split = 0;
+    const GArray *heights = run->inline_atomics && run->inline_atomics->len > 0
+        ? run->atomic_line_heights : NULL;
+    double atomic_top = heights && heights->len > 0
+        ? g_array_index(heights, double, 0) : 0;
     NsPangoLayoutIter *iter = ns_pango_layout_get_iter(layout);
-    while (ns_pango_layout_iter_next_line(iter)) {
+    for (guint line = 1; ns_pango_layout_iter_next_line(iter); line++) {
         NsPangoRectangle logical;
         ns_pango_layout_iter_get_line_extents(iter, NULL, &logical);
-        double top = run->y + (double)logical.y / NS_PANGO_SCALE;
-        double bottom = top + MAX((double)logical.height / NS_PANGO_SCALE - 0.5, 0);
+        double top = (double)logical.y / NS_PANGO_SCALE;
+        double height = (double)logical.height / NS_PANGO_SCALE;
+        if (heights && line < heights->len) {
+            top = atomic_top;
+            height = g_array_index(heights, double, line);
+            atomic_top += height;
+        }
         double l = 0, r = 0;
-        floats_offsets_over(floats, top, bottom, &l, &r);
+        floats_line_offsets(floats, run->y + top, height, &l, &r);
         if (fabs(l - left_off) > 0.5 || fabs(r - right_off) > 0.5) {
-            split = (gsize)ns_pango_layout_iter_get_index(iter);
+            split = (gsize)ns_pango_layout_iter_get_line_readonly(iter)->start_index;
             break;
         }
     }
@@ -19128,27 +19708,53 @@ text_lines_can_continue(const ns_box *box, const ns_style *inherited)
 }
 
 static void
+inline_run_layout_in_band(ns_box *run, double x, double y, double avail,
+                          double cw, const ns_style *inherited)
+{
+    run->x = x;
+    run->y = y;
+    g_inline_atomic_cb_w = cw;
+    layout_box(run, avail, inherited);
+    g_inline_atomic_cb_w = 0;
+}
+
+static void
 inline_run_fit_first_line(ns_box *run, const GArray *floats, double inner_x,
                           double cw, double *line_y, double *left_off,
                           double *right_off, double *cw_avail,
                           const ns_style *inherited)
 {
+    double laid_h = 0;
     for (int attempt = 0; attempt < 8; attempt++) {
-        double line_h = MAX(inline_run_first_line_height(run) - 0.5, 0);
+        double line_h = inline_run_first_line_height(run);
         double l = 0, r = 0;
-        floats_offsets_over(floats, *line_y, *line_y + line_h, &l, &r);
-        if (l <= *left_off + 0.5 && r <= *right_off + 0.5) return;
-        double need = inline_run_first_word_width(run, inherited);
+        gboolean shaped = floats_line_offsets(floats, *line_y, line_h, &l, &r);
+        if (l <= *left_off + 0.5 && r <= *right_off + 0.5) {
+            if (!shaped || line_h >= laid_h || (l > *left_off - 0.5 &&
+                                                r > *right_off - 0.5))
+                return;
+            inline_run_layout_in_band(run, inner_x + l, *line_y, cw - l - r, cw,
+                                      inherited);
+            if (inline_run_first_line_height(run) > line_h + 0.01) {
+                inline_run_layout_in_band(run, inner_x + *left_off, *line_y,
+                                          *cw_avail, cw, inherited);
+                return;
+            }
+            *left_off = l;
+            *right_off = r;
+            *cw_avail = MAX(cw - l - r, 0);
+            return;
+        }
+        double need = style_lines_never_wrap(inherited)
+            ? 0 : inline_run_first_word_width(run, inherited);
         if (cw - l - r + 0.5 < need)
             floats_advance_line_to_fit(floats, cw, need, line_h, line_y, &l, &r);
         *left_off = l;
         *right_off = r;
         *cw_avail = MAX(cw - l - r, 0);
-        run->x = inner_x + l;
-        run->y = *line_y;
-        g_inline_atomic_cb_w = cw;
-        layout_box(run, *cw_avail, inherited);
-        g_inline_atomic_cb_w = 0;
+        laid_h = line_h;
+        inline_run_layout_in_band(run, inner_x + l, *line_y, *cw_avail, cw,
+                                  inherited);
     }
 }
 
@@ -19284,6 +19890,81 @@ block_height_is_auto(const ns_box *box, double width_basis)
     if (hv && (hv->kind == NS_CSS_V_LENGTH || hv->kind == NS_CSS_V_CALC))
         return resolve_used_height(box, hv, width_basis, -1) < 0;
     return TRUE;
+}
+
+enum {
+    TEXT_BOX_TRIM_START = 1,
+    TEXT_BOX_TRIM_END = 2,
+};
+
+static int
+style_text_box_trim(const ns_style *s)
+{
+    const char *kw = s && s->values[NS_CSS_TEXT_BOX_TRIM]
+        ? ns_style_keyword(s, NS_CSS_TEXT_BOX_TRIM) : NULL;
+    if (!kw || strcmp(kw, "none") == 0) return 0;
+    if (strcmp(kw, "trim-start") == 0) return TEXT_BOX_TRIM_START;
+    if (strcmp(kw, "trim-end") == 0) return TEXT_BOX_TRIM_END;
+    return TEXT_BOX_TRIM_START | TEXT_BOX_TRIM_END;
+}
+
+static double
+run_text_box_excess(const ns_box *run, const ns_style *s, int side)
+{
+    ns_css_font_metrics fm = { 0 };
+    if (run->vertical_wm || !s || !ns_paint_style_font_metrics(s, &fm)) return 0;
+    const char *edge = ns_style_keyword(s, NS_CSS_TEXT_BOX_EDGE);
+    if (side == TEXT_BOX_TRIM_START) {
+        double over = fm.ascent_px;
+        if (edge && g_str_has_prefix(edge, "cap")) over = fm.cap_px;
+        else if (edge && g_str_has_prefix(edge, "ex")) over = fm.ex_px;
+        return run->first_baseline - over;
+    }
+    double under = edge && g_str_has_suffix(edge, "alphabetic") ? 0 : fm.descent_px;
+    return run->content_height - run->last_baseline - under;
+}
+
+static ns_box *
+text_box_edge_child(const ns_box *box, int side)
+{
+    ns_box *edge = NULL;
+    for (ns_box *c = box->first_child; c; c = c->next_sibling) {
+        if (style_is_absolute_or_fixed(c->style) || float_side_of(c->style) >= 0 ||
+            (c->kind == NS_BOX_INLINE && (c->phantom_line || !c->text || !*c->text) &&
+             !inline_run_has_empty_elements(c)))
+            continue;
+        edge = c;
+        if (side == TEXT_BOX_TRIM_START) break;
+    }
+    return edge;
+}
+
+static double
+text_box_trim_edge(ns_box *box, const ns_style *inherited, int side, int depth)
+{
+    const ns_style *own = box->style ? box->style : inherited;
+    ns_box *edge = depth < NS_LAYOUT_MAX_DEPTH ? text_box_edge_child(box, side)
+                                               : NULL;
+    if (!edge || (edge->text_box_trimmed & side)) return 0;
+    double excess = 0;
+    if (edge->kind == NS_BOX_INLINE && edge->phantom_line) return 0;
+    if (edge->kind == NS_BOX_INLINE) {
+        excess = run_text_box_excess(edge, own, side);
+    } else if (edge->kind == NS_BOX_BLOCK && !box_is_flex_container(edge) &&
+               !box_is_grid_container(edge) && !style_is_multicol(edge->style) &&
+               (side == TEXT_BOX_TRIM_START
+                    ? edge->border.top + edge->padding.top
+                    : edge->border.bottom + edge->padding.bottom) <= 0) {
+        excess = text_box_trim_edge(edge, own, side, depth + 1);
+        if (!block_height_is_auto(edge, box->content_width)) excess = 0;
+        edge->content_height = MAX(edge->content_height - excess, 0);
+    }
+    edge->text_box_trimmed |= (guint8)side;
+    if (side == TEXT_BOX_TRIM_START && excess != 0)
+        for (ns_box *c = box->first_child; c; c = c->next_sibling)
+            if (c != edge || edge->kind == NS_BOX_INLINE)
+                shift_box_tree(c, 0, -excess);
+    return excess;
 }
 
 static ns_box *
@@ -19450,52 +20131,733 @@ block_align_content_shift(const ns_box *box, double free_space)
     return 0;
 }
 
-static double
-multicol_child_height(const ns_box *c)
+static gboolean
+box_is_promoted_inline(const ns_box *b)
 {
-    if (c->kind == NS_BOX_BLOCK || c->kind == NS_BOX_TABLE)
-        return c->content_height + c->padding.top + c->padding.bottom +
-               c->border.top + c->border.bottom;
-    return c->content_height;
+    if (!b || b->kind != NS_BOX_BLOCK || !b->style || !b->dom) return FALSE;
+    ns_display d = ns_css_display_of(b->style);
+    return d.box == NS_DISPLAY_BOX_NORMAL && d.outer == NS_DISPLAY_OUTER_INLINE &&
+           d.inner == NS_DISPLAY_INNER_FLOW &&
+           d.internal == NS_DISPLAY_INTERNAL_NONE && !d.list_item &&
+           float_side_of(b->style) < 0 && !style_is_absolute_or_fixed(b->style);
 }
 
-static double
-multicol_child_gap(const ns_box *prev, const ns_box *c)
+static gboolean
+box_fragments_in_columns(const ns_box *b)
 {
-    return collapsed_margin(prev ? prev->margin.bottom : 0, c->margin.top);
+    if (b->kind != NS_BOX_BLOCK || b->is_rendered_legend || box_is_iframe(b) ||
+        box_is_flex_container(b) || box_is_grid_container(b) ||
+        node_is_form_hit_target(b->dom) || ns_node_is_tag(b->dom, NS_TAG_FIELDSET))
+        return FALSE;
+    static const char *const sized[] = { "size" };
+    const ns_style *s = b->style;
+    if (!s) return TRUE;
+    if (style_is_absolute_or_fixed(s) || float_side_of(s) >= 0 ||
+        keyword_list_has(s->values[NS_CSS_CONTAIN], sized, G_N_ELEMENTS(sized)) ||
+        style_is_multicol(s) || style_has_layer_transform(s) ||
+        style_has_containment_layer(s) || style_differs_from(s, NS_CSS_FILTER, "none") ||
+        ns_css_writing_mode(s) || ns_style_line_clamp(s) ||
+        overflow_establishes_bfc(s))
+        return FALSE;
+    ns_display d = ns_css_display_of(s);
+    return d.outer != NS_DISPLAY_OUTER_INLINE || box_is_promoted_inline(b);
 }
 
-static double
-multicol_balanced_height(const ns_box *host, int n_cols)
+static gboolean
+child_spans_columns(const ns_box *c)
 {
-    double total_h = 0;
-    const ns_box *prev = NULL;
-    for (const ns_box *c = host->first_child; c; c = c->next_sibling) {
-        total_h += multicol_child_gap(prev, c) + multicol_child_height(c);
-        prev = c;
+    return c->style && keyword_is(c->style->values[NS_CSS_COLUMN_SPAN], "all") &&
+           (c->kind == NS_BOX_BLOCK || c->kind == NS_BOX_TABLE ||
+            box_is_block_level_replaced(c)) &&
+           style_is_block_level(c->style) && float_side_of(c->style) < 0 &&
+           !style_is_absolute_or_fixed(c->style);
+}
+
+typedef enum {
+    COLUMN_PIECE_SOLID,
+    COLUMN_PIECE_SLICEABLE,
+    COLUMN_PIECE_SPANNER,
+} column_piece_kind;
+
+typedef struct {
+    ns_box *box;
+    double top, bottom;
+    double lead, trail;
+    double edge_top, edge_bottom;
+    column_piece_kind kind;
+    gboolean forced, avoid;
+} column_piece;
+
+typedef struct {
+    double start, dx, dy;
+    double head_bottom;
+    ns_box *spanner;
+} column_slot;
+
+#define COLUMN_EPS 0.01
+#define COLUMN_SLOTS_MAX 1000
+
+static void
+box_flow_extent(const ns_box *b, double *top, double *bottom)
+{
+    if (b->kind == NS_BOX_INLINE) {
+        *top = b->y;
+        *bottom = b->y + b->content_height;
+        return;
     }
-    double h = MAX(0, total_h / n_cols);
-    for (int iter = 0; iter < 256; iter++) {
-        int col = 0;
-        double y = 0, min_excess = -1;
-        prev = NULL;
-        for (const ns_box *c = host->first_child; c; c = c->next_sibling) {
-            double ch = multicol_child_height(c);
-            double gap = multicol_child_gap(prev, c);
-            if (y > 0 && y + gap + ch > h + 0.01) {
-                double excess = y + gap + ch - h;
-                if (min_excess < 0 || excess < min_excess) min_excess = excess;
-                col++;
-                y = 0;
-                gap = 0;
-            }
-            y += gap + ch;
-            prev = c;
+    *top = b->y + b->margin.top;
+    *bottom = *top + b->content_height + b->padding.top + b->padding.bottom +
+              b->border.top + b->border.bottom;
+}
+
+static const char *
+box_break_keyword(const ns_box *b, ns_css_prop prop)
+{
+    const char *kw = b->style ? ns_style_keyword(b->style, prop) : NULL;
+    return kw ? kw : "auto";
+}
+
+static gboolean
+forces_column_break(const char *kw)
+{
+    return strcmp(kw, "column") == 0 || strcmp(kw, "always") == 0 ||
+           strcmp(kw, "all") == 0;
+}
+
+static gboolean
+avoids_column_break(const char *kw)
+{
+    return strcmp(kw, "avoid") == 0 || strcmp(kw, "avoid-column") == 0;
+}
+
+static guint
+style_line_minimum(const ns_style *s, ns_css_prop prop)
+{
+    const ns_css_value *v = s ? s->values[prop] : NULL;
+    return v && v->kind == NS_CSS_V_LENGTH ? (guint)CLAMP(v->u.length.v, 1, 64) : 2;
+}
+
+typedef struct {
+    double top, height;
+    gsize start;
+} run_line;
+
+static GArray *
+inline_run_lines(const ns_box *run)
+{
+    GArray *lines = g_array_new(FALSE, FALSE, sizeof(run_line));
+    NsPangoLayout *layout = run->vertical_wm
+        ? NULL : ns_paint_build_inline_layout(NULL, run);
+    if (!layout) {
+        run_line whole = { run->y, run->content_height, 0 };
+        g_array_append_val(lines, whole);
+        return lines;
+    }
+    const GArray *heights = run->inline_atomics && run->inline_atomics->len > 0
+        ? run->atomic_line_heights : NULL;
+    double atomic_top = 0;
+    guint i = 0;
+    NsPangoLayoutIter *iter = ns_pango_layout_get_iter(layout);
+    do {
+        NsPangoRectangle logical;
+        ns_pango_layout_iter_get_line_extents(iter, NULL, &logical);
+        run_line line = {
+            .top = run->y + (double)logical.y / NS_PANGO_SCALE,
+            .height = (double)logical.height / NS_PANGO_SCALE,
+            .start = (gsize)ns_pango_layout_iter_get_line_readonly(iter)->start_index,
+        };
+        if (heights && i < heights->len) {
+            line.top = run->y + atomic_top;
+            line.height = g_array_index(heights, double, i);
+            atomic_top += line.height;
         }
-        if (col < n_cols || min_excess <= 0) return h;
-        h += min_excess;
+        g_array_append_val(lines, line);
+        i++;
+    } while (ns_pango_layout_iter_next_line(iter));
+    ns_pango_layout_iter_free(iter);
+    g_object_unref(layout);
+    return lines;
+}
+
+static gboolean
+edge_child_forces_break(const ns_box *b, gboolean last)
+{
+    for (int depth = 0; depth < NS_LAYOUT_MAX_DEPTH; depth++) {
+        if (b->kind != NS_BOX_BLOCK || box_is_flex_container(b) ||
+            box_is_grid_container(b))
+            return FALSE;
+        const ns_box *edge = NULL;
+        for (const ns_box *c = b->first_child; c; c = c->next_sibling) {
+            if (style_is_absolute_or_fixed(c->style) || float_side_of(c->style) >= 0)
+                continue;
+            edge = c;
+            if (!last) break;
+        }
+        if (!edge || edge->kind == NS_BOX_INLINE) return FALSE;
+        if (forces_column_break(box_break_keyword(
+                edge, last ? NS_CSS_BREAK_AFTER : NS_CSS_BREAK_BEFORE)))
+            return TRUE;
+        b = edge;
     }
-    return h;
+    return FALSE;
+}
+
+typedef struct {
+    GArray *pieces;
+    gboolean break_next;
+    gboolean avoid_next;
+} column_scan;
+
+static void
+column_scan_add(column_scan *scan, column_piece piece)
+{
+    piece.forced |= scan->break_next;
+    piece.avoid |= scan->avoid_next;
+    scan->break_next = scan->avoid_next = FALSE;
+    g_array_append_val(scan->pieces, piece);
+}
+
+static void
+column_scan_run(column_scan *scan, ns_box *run, const ns_style *inherited)
+{
+    if (run->phantom_line || run->content_height <= 0) return;
+    guint orphans = style_line_minimum(inherited, NS_CSS_ORPHANS);
+    guint widows = style_line_minimum(inherited, NS_CSS_WIDOWS);
+    GArray *lines = inline_run_lines(run);
+    for (guint i = 0; i < lines->len; i++) {
+        const run_line *line = &g_array_index(lines, run_line, i);
+        column_scan_add(scan, (column_piece){
+            .box = run, .top = line->top, .bottom = line->top + line->height,
+            .kind = COLUMN_PIECE_SOLID,
+            .avoid = i > 0 && (i < orphans ||
+                               (lines->len >= orphans + widows &&
+                                lines->len - i < widows)),
+        });
+    }
+    g_array_free(lines, TRUE);
+}
+
+static void
+column_scan_box(column_scan *scan, ns_box *b, const ns_style *inherited,
+                int depth)
+{
+    double top, bottom;
+    box_flow_extent(b, &top, &bottom);
+    if (style_is_absolute_or_fixed(b->style)) return;
+    if (b->kind == NS_BOX_INLINE) {
+        column_scan_run(scan, b, inherited);
+        return;
+    }
+    if (float_side_of(b->style) >= 0) {
+        top -= b->margin.top;
+        bottom += b->margin.bottom;
+        if (bottom <= top) return;
+    }
+    if (b->spans_columns) {
+        column_scan_add(scan, (column_piece){
+            .box = b, .top = top, .bottom = bottom, .lead = b->margin.top,
+            .trail = b->margin.bottom, .kind = COLUMN_PIECE_SPANNER,
+        });
+        return;
+    }
+    const char *before = box_break_keyword(b, NS_CSS_BREAK_BEFORE);
+    const char *after = box_break_keyword(b, NS_CSS_BREAK_AFTER);
+    scan->break_next |= forces_column_break(before);
+    scan->avoid_next |= avoids_column_break(before);
+    guint first = scan->pieces->len;
+    gboolean whole = depth >= NS_LAYOUT_MAX_DEPTH || !box_fragments_in_columns(b);
+    gboolean kept = avoids_column_break(box_break_keyword(b, NS_CSS_BREAK_INSIDE));
+    scan->break_next |= whole && edge_child_forces_break(b, FALSE);
+    for (ns_box *c = whole ? NULL : b->first_child; c; c = c->next_sibling)
+        column_scan_box(scan, c, b->style ? b->style : inherited, depth + 1);
+    if (scan->pieces->len == first && bottom > top) {
+        column_scan_add(scan, (column_piece){
+            .box = b, .top = top, .bottom = bottom,
+            .edge_top = b->border.top + b->padding.top,
+            .edge_bottom = b->border.bottom + b->padding.bottom,
+            .kind = whole || kept ? COLUMN_PIECE_SOLID : COLUMN_PIECE_SLICEABLE,
+        });
+    } else if (scan->pieces->len > first) {
+        column_piece *p = &g_array_index(scan->pieces, column_piece, first);
+        if (p->kind != COLUMN_PIECE_SPANNER) p->top = MIN(p->top, top);
+        p = &g_array_index(scan->pieces, column_piece, scan->pieces->len - 1);
+        double end = b->padding.bottom + b->border.bottom;
+        double inner = p->kind == COLUMN_PIECE_SPANNER ? p->bottom + p->trail
+                                                       : p->bottom;
+        if (bottom - end > inner + 1)
+            column_scan_add(scan, (column_piece){
+                .box = b, .top = inner, .bottom = bottom,
+                .kind = COLUMN_PIECE_SLICEABLE,
+            });
+        else if (p->kind != COLUMN_PIECE_SPANNER)
+            p->bottom = MAX(p->bottom, bottom);
+    }
+    if (scan->pieces->len > first)
+        g_array_index(scan->pieces, column_piece, first).lead = b->margin.top;
+    for (guint i = first; kept && i < scan->pieces->len; i++) {
+        column_piece *p = &g_array_index(scan->pieces, column_piece, i);
+        if (i > first) p->avoid = TRUE;
+        if (p->kind == COLUMN_PIECE_SLICEABLE) p->kind = COLUMN_PIECE_SOLID;
+    }
+    scan->break_next |= forces_column_break(after) ||
+                        (whole && edge_child_forces_break(b, TRUE));
+    scan->avoid_next |= avoids_column_break(after);
+}
+
+static void
+column_slots_add(GArray *slots, double start, double head_bottom)
+{
+    column_slot slot = { .start = start, .head_bottom = head_bottom };
+    g_array_append_val(slots, slot);
+}
+
+static double
+column_slots_fill(const GArray *pieces, guint from, guint to, double start,
+                  double height, GArray *slots)
+{
+    double shortage = 0;
+    guint first = from;
+    for (guint i = from; i < to; i++) {
+        const column_piece *p = &g_array_index(pieces, column_piece, i);
+        if (p->forced && i > first) {
+            double head_bottom = start + height;
+            start = p->top - p->lead;
+            column_slots_add(slots, start, head_bottom);
+            first = i;
+        }
+        while (p->bottom > start + height + COLUMN_EPS &&
+               slots->len < COLUMN_SLOTS_MAX) {
+            double over = p->bottom - start - height;
+            double limit = start + height;
+            gboolean slices = p->kind == COLUMN_PIECE_SLICEABLE && height >= 1 &&
+                              p->top + p->edge_top < limit - COLUMN_EPS;
+            if (slices && limit > p->bottom - p->edge_bottom + COLUMN_EPS)
+                limit = MAX(p->bottom - p->edge_bottom, start + 1);
+            if (!slices && (i == first || p->top <= start + COLUMN_EPS)) break;
+            if (shortage <= 0 || over < shortage) shortage = over;
+            if (slices) {
+                start = limit;
+            } else {
+                guint at = i;
+                while (at > first && g_array_index(pieces, column_piece, at).avoid)
+                    at--;
+                if (at == first ||
+                    g_array_index(pieces, column_piece, at).top <= start + COLUMN_EPS)
+                    at = i;
+                i = at;
+                p = &g_array_index(pieces, column_piece, i);
+                start = p->top;
+                limit = MAX(limit, g_array_index(pieces, column_piece, i - 1).bottom);
+            }
+            first = i;
+            column_slots_add(slots, start, limit);
+        }
+    }
+    return shortage;
+}
+
+static double
+column_least_height(const GArray *pieces, guint from, guint to, double start,
+                    double end, int n_cols)
+{
+    GArray *runs = g_array_new(FALSE, FALSE, sizeof(double));
+    double tallest = 0, kept_from = start;
+    for (guint i = from; i < to; i++) {
+        const column_piece *p = &g_array_index(pieces, column_piece, i);
+        if (i == from) kept_from = start;
+        else if (!p->avoid) kept_from = p->forced ? p->top - p->lead : p->top;
+        if (p->kind == COLUMN_PIECE_SOLID)
+            tallest = MAX(tallest, p->bottom - kept_from);
+        if (!p->forced || i == from) continue;
+        double run = p->top - p->lead - start;
+        g_array_append_val(runs, run);
+        start = p->top - p->lead;
+    }
+    double run = end - start;
+    g_array_append_val(runs, run);
+    guint *parts = g_new(guint, runs->len);
+    for (guint i = 0; i < runs->len; i++) parts[i] = 1;
+    double height = 0;
+    for (guint extra = (guint)n_cols > runs->len ? (guint)n_cols - runs->len : 0;; extra--) {
+        guint most = 0;
+        height = -1;
+        for (guint i = 0; i < runs->len; i++) {
+            double h = g_array_index(runs, double, i) / parts[i];
+            if (h > height) {
+                height = h;
+                most = i;
+            }
+        }
+        if (extra == 0) break;
+        parts[most]++;
+    }
+    g_free(parts);
+    g_array_free(runs, TRUE);
+    return MAX(height, tallest);
+}
+
+static double
+column_balanced_height(const GArray *pieces, guint from, guint to, double start,
+                       double end, int n_cols, double limit)
+{
+    double height = column_least_height(pieces, from, to, start, end, n_cols);
+    guint forced = 0;
+    for (guint i = from + 1; i < to; i++)
+        if (g_array_index(pieces, column_piece, i).forced) forced++;
+    guint allowed = MAX((guint)n_cols, forced + 1);
+    GArray *slots = g_array_new(FALSE, FALSE, sizeof(column_slot));
+    for (int pass = 0; pass < 256 && (limit < 0 || height < limit); pass++) {
+        g_array_set_size(slots, 0);
+        double shortage = column_slots_fill(pieces, from, to, start, height, slots);
+        if (slots->len + 1 <= allowed || shortage <= 0) break;
+        height += MAX(shortage, 0.05);
+    }
+    g_array_free(slots, TRUE);
+    return limit >= 0 ? MIN(height, limit) : height;
+}
+
+static double
+multicol_height_limit(const ns_box *box, double width_basis, double extras)
+{
+    static const ns_css_prop props[] = { NS_CSS_HEIGHT, NS_CSS_MAX_HEIGHT };
+    double limit = -1;
+    if (box->kind == NS_BOX_TABLE_CELL) return limit;
+    for (guint i = 0; i < G_N_ELEMENTS(props); i++) {
+        const ns_css_value *v = box->style->values[props[i]];
+        if (!v || (v->kind != NS_CSS_V_LENGTH && v->kind != NS_CSS_V_CALC)) continue;
+        double h = resolve_used_height(box, v, width_basis, -1);
+        if (h < 0) continue;
+        h = MAX(h - extras, 0);
+        if (limit < 0 || h < limit) limit = h;
+    }
+    return limit;
+}
+
+static ns_box *
+box_fragment_after(ns_box *b, double cut, double head_bottom,
+                   const ns_style *inherited, int depth);
+
+static void
+run_fragment_layout(ns_box *run, double y, const ns_style *inherited)
+{
+    run->y = y;
+    layout_box(run, run->content_width, inherited);
+}
+
+static ns_box *
+run_fragment_after(ns_box *run, double cut, const ns_style *inherited)
+{
+    GArray *lines = inline_run_lines(run);
+    gsize split = 0;
+    double top = 0;
+    for (guint i = 1; i < lines->len && !split; i++) {
+        const run_line *line = &g_array_index(lines, run_line, i);
+        if (line->top < cut - COLUMN_EPS) continue;
+        split = line->start;
+        top = line->top;
+    }
+    g_array_free(lines, TRUE);
+    if (split == 0 || split >= strlen(run->text)) return NULL;
+    ns_box *tail = inline_run_split(run, split);
+    tail->x = run->x;
+    tail->content_width = run->content_width;
+    run_fragment_layout(run, run->y, inherited);
+    run_fragment_layout(tail, top, inherited);
+    return tail;
+}
+
+static void
+box_insert_after(ns_box *b, ns_box *added)
+{
+    added->parent = b->parent;
+    added->next_sibling = b->next_sibling;
+    b->next_sibling = added;
+    if (b->parent && b->parent->last_child == b) b->parent->last_child = added;
+}
+
+static ns_box *
+block_fragment_after(ns_box *b, double cut, double head_bottom,
+                     const ns_style *inherited, int depth)
+{
+    double top, bottom;
+    box_flow_extent(b, &top, &bottom);
+    ns_box *tail = box_new(NS_BOX_BLOCK);
+    tail->dom = b->dom;
+    tail->style = b->style;
+    tail->fragment_tail = TRUE;
+    tail->pseudo_after = b->pseudo_after;
+    tail->pseudo_host = b->pseudo_host;
+    tail->margin = b->margin;
+    tail->padding = b->padding;
+    tail->border = b->border;
+    tail->margin.top = tail->padding.top = tail->border.top = 0;
+    tail->x = b->x;
+    tail->y = cut;
+    tail->content_width = b->content_width;
+    tail->content_height = MAX(bottom - cut - tail->padding.bottom -
+                               tail->border.bottom, 0);
+    if (b->media) collect_box_bg_image(tail, tail->style);
+    b->margin.bottom = b->padding.bottom = b->border.bottom = 0;
+    b->content_height = MAX(head_bottom - top - b->padding.top - b->border.top, 0);
+
+    const ns_style *own = b->style ? b->style : inherited;
+    ns_box *prev = NULL;
+    for (ns_box *c = b->first_child; c; ) {
+        ns_box *next = c->next_sibling;
+        double c_top, c_bottom;
+        box_flow_extent(c, &c_top, &c_bottom);
+        if (c_top < cut - COLUMN_EPS) {
+            ns_box *rest = c_bottom > cut + COLUMN_EPS
+                ? box_fragment_after(c, cut, head_bottom, own, depth + 1) : NULL;
+            if (!rest) {
+                prev = c;
+                c = next;
+                continue;
+            }
+            prev = c;
+            c = rest;
+            next = rest->next_sibling;
+        }
+        if (prev) prev->next_sibling = next;
+        else b->first_child = next;
+        if (b->last_child == c) b->last_child = prev;
+        c->next_sibling = NULL;
+        box_link_child(tail, c);
+        c = next;
+    }
+    tail->next_fragment = b->next_fragment;
+    b->next_fragment = tail;
+    box_insert_after(b, tail);
+    g_columns_fragmented = TRUE;
+    return tail;
+}
+
+static ns_box *
+box_fragment_after(ns_box *b, double cut, double head_bottom,
+                   const ns_style *inherited, int depth)
+{
+    if (b->kind == NS_BOX_INLINE) return run_fragment_after(b, cut, inherited);
+    if (depth >= NS_LAYOUT_MAX_DEPTH || !box_fragments_in_columns(b)) return NULL;
+    return block_fragment_after(b, cut, head_bottom, inherited, depth);
+}
+
+static const column_slot *
+column_slot_holding(const GArray *slots, const ns_box *c)
+{
+    if (c->spans_columns) {
+        for (guint i = 1; i < slots->len; i++) {
+            const column_slot *slot = &g_array_index(slots, column_slot, i);
+            if (slot->spanner == c) return slot;
+        }
+        return &g_array_index(slots, column_slot, 0);
+    }
+    double top, bottom;
+    box_flow_extent(c, &top, &bottom);
+    guint lo = 0, hi = slots->len;
+    while (hi - lo > 1) {
+        guint mid = lo + (hi - lo) / 2;
+        if (g_array_index(slots, column_slot, mid).start <= top + COLUMN_EPS) lo = mid;
+        else hi = mid;
+    }
+    while (lo > 0 && g_array_index(slots, column_slot, lo).spanner) lo--;
+    return &g_array_index(slots, column_slot, lo);
+}
+
+static void
+column_spanner_leave_parents(const ns_box *root, const ns_box *spanner,
+                             double after)
+{
+    for (ns_box *p = spanner->parent; p && p != root; p = p->parent) {
+        double moved = after - (p->y + p->margin.top);
+        p->content_height = MAX(p->content_height - moved, 0);
+        p->y = after - p->margin.top;
+    }
+}
+
+typedef struct {
+    ns_box *last_fragment;
+    double least_top_from_here;
+} column_child;
+
+static GArray *
+column_children_in_order(ns_box *root)
+{
+    GArray *order = g_array_new(FALSE, FALSE, sizeof(column_child));
+    for (ns_box *c = root->first_child; c; c = c->next_sibling) {
+        double top, bottom;
+        box_flow_extent(c, &top, &bottom);
+        column_child child = { c, top };
+        g_array_append_val(order, child);
+    }
+    double least = G_MAXDOUBLE;
+    for (guint i = order->len; i-- > 0; ) {
+        column_child *child = &g_array_index(order, column_child, i);
+        least = MIN(least, child->least_top_from_here);
+        child->least_top_from_here = least;
+    }
+    return order;
+}
+
+static void
+column_slots_apply(ns_box *root, const GArray *slots, const ns_style *inherited)
+{
+    GArray *order = column_children_in_order(root);
+    guint from = 0;
+    for (guint i = 1; i < slots->len; i++) {
+        const column_slot *slot = &g_array_index(slots, column_slot, i);
+        for (guint k = from; k < order->len; k++) {
+            column_child *child = &g_array_index(order, column_child, k);
+            if (child->least_top_from_here >= slot->start - COLUMN_EPS) break;
+            ns_box *c = child->last_fragment;
+            double top, bottom;
+            box_flow_extent(c, &top, &bottom);
+            if (c->spans_columns || bottom <= slot->start + COLUMN_EPS) {
+                if (k == from) from++;
+                continue;
+            }
+            if (top >= slot->start - COLUMN_EPS) continue;
+            ns_box *tail = box_fragment_after(c, slot->start, slot->head_bottom,
+                                              inherited, 0);
+            if (tail) child->last_fragment = tail;
+        }
+        if (slot->spanner && i + 1 < slots->len)
+            column_spanner_leave_parents(
+                root, slot->spanner,
+                g_array_index(slots, column_slot, i + 1).start);
+    }
+    g_array_free(order, TRUE);
+    for (guint i = 1; i < slots->len; i++) {
+        const column_slot *slot = &g_array_index(slots, column_slot, i);
+        const ns_box *outer = slot->spanner;
+        while (outer && outer->parent != root) outer = outer->parent;
+        if (!outer || outer == slot->spanner) continue;
+        const column_slot *in = column_slot_holding(slots, outer);
+        shift_box_tree(slot->spanner, slot->dx - in->dx, slot->dy - in->dy);
+    }
+    for (ns_box *c = root->first_child; c; c = c->next_sibling) {
+        const column_slot *in = column_slot_holding(slots, c);
+        shift_box_tree(c, in->dx, in->dy);
+    }
+}
+
+typedef struct {
+    double first_x, y, stride, col_w;
+    int n_cols;
+    double height;
+    gboolean fill_auto;
+} column_geometry;
+
+static double
+column_set_place(ns_box *root, const GArray *pieces, guint from, guint to,
+                 double start, double end, double y, gboolean last,
+                 const column_geometry *g, GArray *slots)
+{
+    double limit = g->height >= 0 ? MAX(g->height - (y - g->y), 1) : -1;
+    double height = last && g->fill_auto && limit >= 0 ? limit
+        : column_balanced_height(pieces, from, to, start, end, g->n_cols, limit);
+    guint first = slots->len;
+    double head_bottom = start;
+    if (first > 0) {
+        guint before = from > 0 ? from - 1 : 0;
+        head_bottom = g_array_index(pieces, column_piece, before).bottom;
+    }
+    column_slots_add(slots, start, head_bottom);
+    if (last && g->fill_auto && limit < 0)
+        height = column_least_height(pieces, from, to, start, end, 1);
+    column_slots_fill(pieces, from, to, start, height, slots);
+    for (guint i = first; i < slots->len; i++) {
+        column_slot *slot = &g_array_index(slots, column_slot, i);
+        slot->dx = g->first_x + (i - first) * g->stride;
+        slot->dy = y - slot->start;
+    }
+    ns_column_set set = {
+        .y = y - g->y, .height = height, .first_x = g->first_x, .stride = g->stride,
+        .col_w = g->col_w,
+        .columns = (int)(slots->len - first), .fills_box = last,
+    };
+    if (!root->column_sets)
+        root->column_sets = g_array_new(FALSE, FALSE, sizeof(ns_column_set));
+    g_array_append_val(root->column_sets, set);
+    return y + height;
+}
+
+static double
+layout_columns(ns_box *root, const column_geometry *g, double end,
+               const ns_style *inherited)
+{
+    column_scan scan = {
+        .pieces = g_array_new(FALSE, FALSE, sizeof(column_piece)),
+    };
+    for (ns_box *c = root->first_child; c; c = c->next_sibling)
+        column_scan_box(&scan, c, inherited, 0);
+    GArray *slots = g_array_new(FALSE, FALSE, sizeof(column_slot));
+    double start = g->y, y = g->y;
+    guint from = 0;
+    for (guint i = 0; i < scan.pieces->len; i++) {
+        const column_piece *p = &g_array_index(scan.pieces, column_piece, i);
+        if (p->kind != COLUMN_PIECE_SPANNER) continue;
+        double before = p->top - p->lead;
+        double content_bottom = i > 0
+            ? g_array_index(scan.pieces, column_piece, i - 1).bottom : start;
+        if (i > from) {
+            y = column_set_place(root, scan.pieces, from, i, start,
+                                 p->box->parent == root ? before : content_bottom,
+                                 y, FALSE, g, slots);
+            start = before;
+        } else if (slots->len == 0) {
+            column_slots_add(slots, start, start);
+        }
+        column_slot slot = {
+            .start = p->top, .head_bottom = content_bottom, .spanner = p->box,
+            .dy = y - start,
+        };
+        g_array_append_val(slots, slot);
+        gboolean spanner_next = i + 1 < scan.pieces->len &&
+            g_array_index(scan.pieces, column_piece, i + 1).kind == COLUMN_PIECE_SPANNER;
+        double after = i + 1 == scan.pieces->len
+            ? end : p->bottom + (spanner_next ? 0 : p->trail);
+        y += after - start;
+        start = after;
+        from = i + 1;
+    }
+    if (from < scan.pieces->len || from == 0) {
+        y = column_set_place(root, scan.pieces, from, scan.pieces->len, start,
+                             end, y, TRUE, g, slots);
+    } else {
+        column_slot slot = { .start = start, .head_bottom = start, .dy = y - start };
+        g_array_append_val(slots, slot);
+    }
+    column_slots_apply(root, slots, inherited);
+    g_array_free(slots, TRUE);
+    g_array_free(scan.pieces, TRUE);
+    return y;
+}
+
+static void
+layout_column_spanner(ns_box *c, const GArray *floats, gboolean after_spanner,
+                      const ns_style *inherited, double *cursor_y,
+                      double *prev_margin_bottom)
+{
+    column_flow flow = g_column_flow;
+    edges_from_style(c->style, flow.w, &c->margin, &c->padding, &c->border);
+    double top = after_spanner
+        ? *cursor_y + collapsed_margin(*prev_margin_bottom, c->margin.top)
+        : MAX(*cursor_y + *prev_margin_bottom, floats_max_bottom(floats)) +
+          c->margin.top;
+    c->x = flow.x;
+    c->y = top - c->margin.top;
+    g_column_flow.root = NULL;
+    layout_box(c, flow.w, inherited);
+    g_column_flow = flow;
+    double outer = c->content_width + c->margin.left + c->margin.right +
+                   c->padding.left + c->padding.right +
+                   c->border.left + c->border.right;
+    if (keyword_is(flow.root->style->values[NS_CSS_DIRECTION], "rtl"))
+        shift_box_tree(c, flow.w - outer, 0);
+    double bottom;
+    box_flow_extent(c, &top, &bottom);
+    *cursor_y = bottom;
+    *prev_margin_bottom = c->margin.bottom;
 }
 
 static gboolean
@@ -19504,16 +20866,9 @@ box_is_menulist_select(const ns_box *box)
     if (!box || box->kind != NS_BOX_BLOCK ||
         !ns_node_is_tag(box->dom, NS_TAG_SELECT) ||
         ns_element_get_attr(box->dom, "multiple") ||
-        box->dom == g_open_select_for_layout ||
         ns_css_writing_mode(box->style) != 0)
         return FALSE;
     return ns_parse_int(ns_element_get_attr(box->dom, "size"), 0, 0, 1000) <= 1;
-}
-
-static gboolean
-menulist_themed(const ns_style *s)
-{
-    return !keyword_is(s ? s->values[NS_CSS_APPEARANCE] : NULL, "none");
 }
 
 static double
@@ -19530,11 +20885,120 @@ menulist_content_height(const ns_style *s)
     return line + (menulist_themed(s) ? 2.0 : 0.0);
 }
 
+static double
+box_border_height(const ns_box *b)
+{
+    return b->border.top + b->padding.top + b->content_height +
+           b->padding.bottom + b->border.bottom;
+}
+
+static double
+listbox_row_height(const ns_box *box)
+{
+    double tallest = 0;
+    for (const ns_box *c = box->first_child; c; c = c->next_sibling) {
+        if (ns_node_is_tag(c->dom, NS_TAG_OPTGROUP))
+            tallest = MAX(tallest, listbox_row_height(c));
+        else if (!ns_node_is_tag(c->dom, NS_TAG_HR))
+            tallest = MAX(tallest, box_border_height(c));
+    }
+    return tallest;
+}
+
+static gboolean
+box_listbox_height(const ns_box *box, double *out)
+{
+    if (box->kind != NS_BOX_BLOCK || !box->style ||
+        !ns_select_is_listbox(box->dom) ||
+        style_field_sizing_content(box->style))
+        return FALSE;
+    double row = listbox_row_height(box);
+    if (ns_css_writing_mode(box->style) != 0) {
+        *out = row;
+        return TRUE;
+    }
+    if (row <= 0) row = length_or(box->style->values[NS_CSS_FONT_SIZE], 16) * 1.2;
+    *out = row * ns_select_listbox_rows(box->dom);
+    return TRUE;
+}
+
+static void
+listbox_place_rows_across(ns_box *box, double *edge, double top, double height,
+                          gboolean leftwards)
+{
+    for (ns_box *c = box->first_child; c; c = c->next_sibling) {
+        double start = *edge;
+        c->content_height = MAX(height - box_border_height(c) +
+                                c->content_height, 0);
+        if (ns_node_is_tag(c->dom, NS_TAG_OPTGROUP)) {
+            listbox_place_rows_across(c, edge, top, height, leftwards);
+            c->content_width = fabs(*edge - start);
+            c->x = MIN(start, *edge);
+            c->y = top;
+            continue;
+        }
+        double width = vertical_listbox_row_width(c->style);
+        c->content_width = MAX(width - c->padding.left - c->padding.right -
+                               c->border.left - c->border.right, 0);
+        double x = leftwards ? *edge - width : *edge;
+        shift_box_tree(c, x - c->x, top - c->y);
+        *edge = leftwards ? x : x + width;
+    }
+}
+
+static void
+layout_vertical_listbox(ns_box *box, double inner_x, double inner_y)
+{
+    gboolean leftwards = ns_css_writing_mode(box->style) == 1;
+    double edge = leftwards ? inner_x + box->content_width : inner_x;
+    listbox_place_rows_across(box, &edge, inner_y, box->content_height,
+                              leftwards);
+    box->scroll_max_y = 0;
+    if (!leftwards)
+        box->scroll_max_x = MAX(edge - inner_x - box->content_width, 0);
+}
+
+static const ns_box *
+listbox_option_box(const ns_box *box, const ns_node *option)
+{
+    for (const ns_box *c = box->first_child; c; c = c->next_sibling) {
+        if (c->dom == option) return c;
+        if (ns_node_is_tag(c->dom, NS_TAG_OPTGROUP)) {
+            const ns_box *found = listbox_option_box(c, option);
+            if (found) return found;
+        }
+    }
+    return NULL;
+}
+
+static void
+listbox_reveal_option(ns_box *box, const ns_node *option)
+{
+    const ns_box *row = option ? listbox_option_box(box, option) : NULL;
+    if (!row) return;
+    double top = row->y - box->y - box->margin.top - box->border.top -
+                 box->padding.top;
+    double bottom = top + box_border_height(row);
+    double y = MIN(MAX(box->scroll_y, bottom - box->content_height), top);
+    box->scroll_y = CLAMP(round(y * 64) / 64, 0.0, MAX(box->scroll_max_y, 0.0));
+}
+
 static gboolean
 box_content_independent_height(const ns_box *box, double *out)
 {
     if (style_block_size_contained(box->style, out)) return TRUE;
     if (box_iframe_default_size(box, TRUE, out)) return TRUE;
+    if (box_textarea_fixed_size(box, TRUE, out)) return TRUE;
+    if (box_listbox_height(box, out)) return TRUE;
+    if (box_range_fixed_size(box, TRUE, out)) return TRUE;
+    if (box_is_date_input(box)) {
+        *out = date_input_content_height(box->dom, box->style);
+        return TRUE;
+    }
+    if (ns_box_is_native_toggle(box)) {
+        *out = NS_TOGGLE_SIDE;
+        return TRUE;
+    }
     if (!box_is_menulist_select(box)) return FALSE;
     *out = menulist_content_height(box->style);
     return TRUE;
@@ -19556,6 +21020,14 @@ menulist_baseline_target(const ns_box *box)
 static void
 center_form_control_content(ns_box *box, double measured)
 {
+    if (ns_box_is_range(box)) {
+        range_place_parts(box);
+        return;
+    }
+    if (box_is_gauge(box)) {
+        gauge_place_parts(box);
+        return;
+    }
     double baseline;
     if (box_is_menulist_select(box) && box_first_baseline(box, &baseline)) {
         double dy = menulist_baseline_target(box) - baseline;
@@ -19563,34 +21035,15 @@ center_form_control_content(ns_box *box, double measured)
             if (!style_is_absolute_or_fixed(c->style)) shift_box_tree(c, 0, dy);
         return;
     }
+    if (box_is_date_input(box)) measured = inline_line_height(box->style);
     if (!ns_node_is_tag(box->dom, NS_TAG_INPUT) ||
+        node_is_file_input(box->dom) ||
+        node_is_toggle_input(box->dom) ||
         box->content_height <= measured + 0.5)
         return;
     double shift = (box->content_height - measured) * 0.5;
     for (ns_box *c = box->first_child; c; c = c->next_sibling)
         c->y += shift;
-}
-
-static gboolean
-inline_text_ends_with_break(const char *text)
-{
-    if (!text) return FALSE;
-    gsize len = strlen(text);
-    while (len > 0 && (text[len - 1] == ' ' || text[len - 1] == '\t' ||
-                       text[len - 1] == '\n' || text[len - 1] == '\r'))
-        len--;
-    return len >= 3 && memcmp(text + len - 3, "\xe2\x80\xa8", 3) == 0;
-}
-
-static gboolean
-box_is_promoted_inline(const ns_box *b)
-{
-    if (!b || b->kind != NS_BOX_BLOCK || !b->style || !b->dom) return FALSE;
-    ns_display d = ns_css_display_of(b->style);
-    return d.box == NS_DISPLAY_BOX_NORMAL && d.outer == NS_DISPLAY_OUTER_INLINE &&
-           d.inner == NS_DISPLAY_INNER_FLOW &&
-           d.internal == NS_DISPLAY_INTERNAL_NONE && !d.list_item &&
-           float_side_of(b->style) < 0 && !style_is_absolute_or_fixed(b->style);
 }
 
 static void
@@ -19647,6 +21100,7 @@ box_takes_iframe_default_width(const ns_box *box)
 static void
 layout_block(ns_box *box, double parent_content_width, const ns_style *inherited_style)
 {
+    if (g_columns_fragmented) box_join_fragments(box);
     inline_runs_join_splits(box);
     double cb_pct_basis = box_cb_basis(box, parent_content_width);
     box_edges_for_layout(box, cb_pct_basis,
@@ -19857,6 +21311,8 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
         box->parent && !box_establishes_bfc(box) &&
         block_height_is_auto(box, parent_content_width);
 
+    if (ns_box_is_range(box)) goto flex_done;
+
     if (box_is_flex_container(box) || box_is_grid_container(box))
         reorder_children_by_order(box);
 
@@ -19891,26 +21347,19 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
     }
 
     double col_gap = 16;
-    int n_cols = box->style ? ns_css_used_column_count(box->style, cw, &col_gap)
-                            : 1;
-    ns_box *column_host = NULL;
-    if (n_cols > 1) {
-        int distributable = multicol_distributable_children(box);
-        gboolean single_fragmentable_inline =
-            box->first_child && !box->first_child->next_sibling &&
-            inline_box_can_fragment_multicol(box->first_child,
-                                             child_inherited, cw);
-        if (distributable < 2 && !single_fragmentable_inline) {
-            column_host = multicol_column_host(box);
-            if (!column_host) n_cols = 1;
-        }
-    }
-    if (n_cols > 1) {
+    double full_w = cw;
+    int n_cols = 1;
+    column_flow outer_flow = g_column_flow;
+    gboolean multicol = box->style && style_is_multicol(box->style);
+    if (multicol) {
+        n_cols = ns_css_used_column_count(box->style, cw, &col_gap);
         double col_w = (cw - col_gap * (n_cols - 1)) / n_cols;
         if (col_w > 1) cw = col_w;
         else n_cols = 1;
+        g_column_flow = (column_flow){ box, inner_x, full_w };
+        if (box->column_sets) g_array_set_size(box->column_sets, 0);
     }
-    box->columns = n_cols;
+    gboolean after_spanner = FALSE;
 
     GArray *floats = g_array_new(FALSE, FALSE, sizeof(float_ref));
     if (g_inherited_floats.box == box)
@@ -19926,9 +21375,34 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
     ns_box *line_run = NULL;
     double line_run_avail = 0;
     const ns_box *top_collapse_child = NULL;
+    gboolean trims_start = style_trims_block_margin(box->style, "block-start");
+    ns_box *after_content = box->first_child;
 
     for (ns_box *c = box->first_child; c; c = c->next_sibling) {
         c->x = inner_x;
+        double region_x = inner_x, region_w = cw;
+        c->spans_columns = g_column_flow.root && child_spans_columns(c);
+        if (c->spans_columns) {
+            layout_column_spanner(c, floats, after_spanner, child_inherited,
+                                  &cursor_y, &prev_margin_bottom);
+            if (trims_start) {
+                double trimmed = c->margin.top;
+                shift_box_tree(c, 0, -trimmed);
+                cursor_y -= trimmed;
+                trims_start = FALSE;
+            }
+            after_content = c->next_sibling;
+            after_spanner = TRUE;
+            collapse_top_with_parent = FALSE;
+            inline_line_top = -1;
+            line_run = continued_run = NULL;
+            continue;
+        }
+        if (after_spanner && !style_is_absolute_or_fixed(c->style)) {
+            cursor_y += prev_margin_bottom;
+            prev_margin_bottom = 0;
+            after_spanner = FALSE;
+        }
         int fside = float_side_of(c->style);
         int clr = clear_kind_of(c->style);
         if (box_floats_in_block(c)) {
@@ -19979,8 +21453,8 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
             double float_y = cursor_y + prev_margin_bottom;
             if (!clr && inline_line_top >= 0 && inline_line_top < cursor_y) {
                 double line_l = 0, line_r = 0;
-                floats_offsets_over(floats, inline_line_top,
-                                    MAX(inline_line_bottom - 0.5, inline_line_top),
+                floats_line_offsets(floats, inline_line_top,
+                                    inline_line_bottom - inline_line_top,
                                     &line_l, &line_r);
                 if (inline_line_used_w + avail <= cw - line_l - line_r + 0.5)
                     float_y = inline_line_top;
@@ -19991,6 +21465,7 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
                 double y_after_clear = floats_clear_y(floats, float_y, clr);
                 if (y_after_clear > float_y) float_y = y_after_clear;
             }
+            float_y = MAX(float_y, floats_lowest_top(floats));
             double left_off = 0, right_off = 0;
             floats_offsets_at(floats, float_y, &left_off, &right_off);
             while (floats->len > 0 &&
@@ -20051,9 +21526,12 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
                     + c->padding.top + c->padding.bottom
                     + c->border.top + c->border.bottom
                     + c->margin.bottom,
+                .edge = float_edge(fside == 0 ? left_off : right_off,
+                                   actual_outer),
                 .outer_w = actual_outer,
+                .shape = float_shape_of(c),
             };
-            g_array_append_val(floats, fr);
+            floats_append(floats, &fr);
             if (continued_run) {
                 floats_after_run = TRUE;
                 if (float_has_adjacent_space(c)) space_after_run = TRUE;
@@ -20070,12 +21548,13 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
             double mt = c->margin.top;
             double gap = collapsed_margin(mt, prev_margin_bottom);
             double c_margin_above = gap;
+            if (trims_start) gap = 0;
             gboolean container_rtl = keyword_is(
                 box->style ? box->style->values[NS_CSS_DIRECTION] : NULL, "rtl");
             gboolean new_fc_after_adjoining_floats =
                 box_establishes_bfc(c) && floats->len > own_floats_from &&
                 !new_fc_fits_beside_floats(c, floats, cursor_y, cw, container_rtl);
-            gboolean collapses_through_top =
+            gboolean collapses_through_top = !trims_start &&
                 collapse_top_with_parent && cursor_y == inner_y &&
                 !new_fc_after_adjoining_floats;
             if (collapses_through_top) {
@@ -20094,85 +21573,45 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
                     clearance = clr;
                 }
             }
-            double left_off = 0, right_off = 0;
             gboolean lines_wrap_floats = c->kind == NS_BOX_BLOCK &&
                                          floats_max_bottom(floats) > cursor_y &&
                                          !box_establishes_bfc(c);
-            double definite_border_w = !lines_wrap_floats && box_establishes_bfc(c) &&
-                floats->len > 0 ? new_fc_definite_border_width(c, cw) : -1;
-            double new_fc_border_x = 0;
-            if (!lines_wrap_floats) {
-                floats_offsets_at(floats, cursor_y, &left_off, &right_off);
-                if (definite_border_w >= 0) {
-                    new_fc_border_x = new_fc_advance_beside_floats(
-                        c, floats, &cursor_y, 0, cw, definite_border_w,
-                        container_rtl);
-                    floats_offsets_at(floats, cursor_y, &left_off, &right_off);
-                } else {
-                    floats_advance_to_readable_width(floats, cw, &cursor_y,
-                                                     &left_off, &right_off);
-                }
+            gboolean avoids_floats = !lines_wrap_floats &&
+                                     floats_max_bottom(floats) > cursor_y &&
+                                     !style_is_absolute_or_fixed(c->style);
+            if (avoids_floats) {
+                layout_new_fc_beside_floats(c, floats, inner_x, cw,
+                                            container_rtl, child_inherited,
+                                            &cursor_y, &region_x, &region_w);
+            } else {
+                c->cb_width_set = FALSE;
+                c->x = inner_x;
+                c->y = cursor_y - mt;
+                inherited_floats outer_floats = g_inherited_floats;
+                margin_above outer_above = g_margin_above;
+                if (lines_wrap_floats)
+                    g_inherited_floats = (inherited_floats){ c, floats, inner_x, cw };
+                g_margin_above = (margin_above){ c, c_margin_above };
+                layout_box(c, cw, child_inherited);
+                g_inherited_floats = outer_floats;
+                g_margin_above = outer_above;
             }
-            double cw_avail = cw - left_off - right_off;
-            if (cw_avail < 0) cw_avail = 0;
-            c->x = definite_border_w >= 0
-                ? inner_x + new_fc_border_x - c->margin.left
-                : inner_x + left_off;
-            c->y = cursor_y - mt;
-            inherited_floats outer_floats = g_inherited_floats;
-            margin_above outer_above = g_margin_above;
-            if (lines_wrap_floats)
-                g_inherited_floats = (inherited_floats){ c, floats, inner_x, cw };
-            g_margin_above = (margin_above){ c, c_margin_above };
-            layout_box(c, cw_avail, child_inherited);
-            g_inherited_floats = outer_floats;
-            g_margin_above = outer_above;
-            if (box_establishes_bfc(c) && cw_avail > 0) {
-                double span_l = 0, span_r = 0;
-                double c_h = c->content_height +
-                             c->padding.top + c->padding.bottom +
-                             c->border.top + c->border.bottom;
-                floats_offsets_over(floats, cursor_y, cursor_y + c_h,
-                                    &span_l, &span_r);
-                if (definite_border_w >= 0) {
-                    double placed_y = cursor_y;
-                    double placed_x = new_fc_advance_beside_floats(
-                        c, floats, &cursor_y, c_h, cw, definite_border_w,
-                        container_rtl);
-                    if (cursor_y != placed_y ||
-                        fabs(placed_x - new_fc_border_x) > 0.01) {
-                        floats_offsets_at(floats, cursor_y, &left_off, &right_off);
-                        cw_avail = MAX(cw - left_off - right_off, 0);
-                        c->x = inner_x + placed_x - c->margin.left;
-                        c->y = cursor_y - mt;
-                        layout_box(c, cw_avail, child_inherited);
-                    }
-                } else if (span_l > left_off || span_r > right_off) {
-                    double retry = cw - MAX(span_l, left_off)
-                                      - MAX(span_r, right_off);
-                    if (retry > 0 && retry < cw_avail) {
-                        left_off = MAX(span_l, left_off);
-                        right_off = MAX(span_r, right_off);
-                        cw_avail = retry;
-                        c->x = inner_x + left_off;
-                        c->y = cursor_y - mt;
-                        layout_box(c, cw_avail, child_inherited);
-                    }
-                }
-            }
-            if (container_rtl && definite_border_w < 0 &&
-                !style_is_absolute_or_fixed(c->style)) {
+            if (container_rtl && !style_is_absolute_or_fixed(c->style)) {
                 double outer = c->margin.left + c->margin.right +
                                c->content_width + c->padding.left +
                                c->padding.right + c->border.left +
                                c->border.right;
-                if (fabs(outer - cw_avail) > 0.01)
-                    shift_box_tree(c, cw_avail - outer, 0);
+                if (fabs(outer - region_w) > 0.01)
+                    shift_box_tree(c, region_w - outer, 0);
             }
             if (c->kind == NS_BOX_BLOCK)
-                legacy_align_block_child(c, inner_x + left_off, cw_avail,
+                legacy_align_block_child(c, region_x, region_w,
                                          child_inherited);
-            collect_escaping_floats(c, floats, 0);
+            if (trims_start && c->margin_top_through != 0) {
+                shift_box_tree(c, 0, -c->margin_top_through);
+                c->margin_top_through = 0;
+            }
+            collect_escaping_floats(c, floats, inner_x, cw, 0);
             if (empty_block_collapses_through(c, clearance)) {
                 cursor_y -= gap;
                 if (collapses_through_top) top_through = 0;
@@ -20182,6 +21621,8 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
             } else {
                 if (collapses_through_top) top_collapse_child = c;
                 collapse_top_with_parent = FALSE;
+                trims_start = FALSE;
+                after_content = c->next_sibling;
                 cursor_y += c->margin_top_through;
                 if (collapses_through_top) top_through += c->margin_top_through;
                 cursor_y += c->content_height +
@@ -20199,9 +21640,8 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
             if (continued_run && floats_after_run && c->kind == NS_BOX_INLINE &&
                 c->text && inline_line_top >= 0) {
                 double l = 0, r = 0;
-                floats_offsets_over(floats, inline_line_top,
-                                    MAX(inline_line_bottom - 0.5, inline_line_top),
-                                    &l, &r);
+                floats_line_offsets(floats, inline_line_top,
+                                    inline_line_bottom - inline_line_top, &l, &r);
                 double start_x = inner_x + l;
                 double end_x = continued_run->x + inline_line_used_w +
                     (space_after_run && !style_preserves_spaces(child_inherited)
@@ -20221,12 +21661,12 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
             floats_after_run = FALSE;
             space_after_run = FALSE;
             if (!continued)
-                floats_offsets_at(floats, line_y, &left_off, &right_off);
+                floats_line_offsets(floats, line_y, 0, &left_off, &right_off);
             if (!continued && !style_lines_never_wrap(box->style) &&
                 left_off + right_off > 0)
-                floats_advance_to_fit(floats, cw,
-                                      inline_run_first_word_width(c, child_inherited),
-                                      &line_y, &left_off, &right_off);
+                floats_advance_line_to_fit(
+                    floats, cw, inline_run_first_word_width(c, child_inherited),
+                    0, &line_y, &left_off, &right_off);
             double cw_avail = cw - left_off - right_off;
             if (cw_avail < 0) cw_avail = 0;
             c->x = inner_x + left_off;
@@ -20235,9 +21675,9 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
             layout_box(c, cw_avail, child_inherited);
             if (cw_avail < cw &&
                 inline_run_leading_atomic_outer_width(c) > cw_avail + 0.5 &&
-                floats_advance_to_fit(floats, cw,
-                                      inline_run_leading_atomic_outer_width(c),
-                                      &line_y, &left_off, &right_off)) {
+                floats_advance_line_to_fit(
+                    floats, cw, inline_run_leading_atomic_outer_width(c), 0,
+                    &line_y, &left_off, &right_off)) {
                 cw_avail = cw - left_off - right_off;
                 if (cw_avail < 0) cw_avail = 0;
                 c->x = inner_x + left_off;
@@ -20247,18 +21687,21 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
             }
             g_inline_atomic_cb_w = 0;
             gboolean wraps_around_floats = c->kind == NS_BOX_INLINE && c->text &&
-                !style_lines_never_wrap(box->style) &&
-                floats_reach_below(floats, line_y);
+                floats_reach_below(floats, line_y) &&
+                (!style_lines_never_wrap(box->style) ||
+                 strchr(c->text, '\n') || strstr(c->text, "\xe2\x80\xa8"));
             if (wraps_around_floats && !c->phantom_line)
                 inline_run_fit_first_line(c, floats, inner_x, cw, &line_y,
                                           &left_off, &right_off, &cw_avail,
                                           child_inherited);
             if (c->phantom_line) {
-                collect_escaping_floats(c, floats, 0);
+                collect_escaping_floats(c, floats, inner_x, cw, 0);
                 continue;
             }
             cursor_y = line_y;
             prev_margin_bottom = 0;
+            trims_start = FALSE;
+            after_content = c->next_sibling;
             if (wraps_around_floats) {
                 gsize split = inline_run_break_before_float_change(
                     c, floats, left_off, right_off);
@@ -20269,7 +21712,7 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
                     g_inline_atomic_cb_w = 0;
                 }
             }
-            collect_escaping_floats(c, floats, 0);
+            collect_escaping_floats(c, floats, inner_x, cw, 0);
             double line_height = inline_line_height(child_inherited);
             double last_top = MAX(0, c->content_height - line_height);
             double last_h = MIN(line_height, c->content_height);
@@ -20290,7 +21733,7 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
         }
         if ((c->kind == NS_BOX_IMAGE || c->kind == NS_BOX_VIDEO ||
              c->kind == NS_BOX_SVG || c->kind == NS_BOX_TABLE) &&
-            c->content_width < cw) {
+            c->content_width < region_w) {
             double outer = c->content_width;
             if (c->kind == NS_BOX_TABLE)
                 outer += c->padding.left + c->padding.right +
@@ -20313,18 +21756,18 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
                          c->border.left + c->border.right;
                 if (!keyword_is(ml, "auto")) outer += c->margin.left;
                 if (!keyword_is(mr, "auto")) outer += c->margin.right;
-                double free_w = cw - outer;
+                double free_w = region_w - outer;
                 double dx = keyword_is(ml, "auto") && keyword_is(mr, "auto")
                     ? free_w / 2.0
                     : keyword_is(ml, "auto") ? free_w : 0;
                 if (free_w > 0)
-                    shift_box_tree(c, inner_x + dx - c->x, 0);
+                    shift_box_tree(c, region_x + dx - c->x, 0);
                 continue;
             }
-            if ((keyword_is(ta, "center") || self_center) && outer < cw)
-                shift_box_tree(c, inner_x + (cw - outer) / 2.0 - c->x, 0);
-            else if ((keyword_is(ta, "right") || keyword_is(ta, "end") || self_right) && outer < cw)
-                shift_box_tree(c, inner_x + (cw - outer) - c->x, 0);
+            if ((keyword_is(ta, "center") || self_center) && outer < region_w)
+                shift_box_tree(c, region_x + (region_w - outer) / 2.0 - c->x, 0);
+            else if ((keyword_is(ta, "right") || keyword_is(ta, "end") || self_right) && outer < region_w)
+                shift_box_tree(c, region_x + (region_w - outer) - c->x, 0);
         }
     }
     if (top_through != 0) {
@@ -20335,6 +21778,14 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
         box->margin.top += top_through;
         box->margin_top_through = top_through;
         inner_y += top_through;
+    }
+    if (style_trims_block_margin(box->style, "block-end")) {
+        prev_margin_bottom = 0;
+        collapsed_blocks_move_to(after_content, NULL, cursor_y);
+    }
+    if (after_spanner) {
+        cursor_y += prev_margin_bottom;
+        prev_margin_bottom = 0;
     }
     if (collapse_bottom_with_parent) {
         box->margin.bottom = collapsed_margin(box->margin.bottom,
@@ -20349,50 +21800,29 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
     }
     g_array_free(floats, TRUE);
 
-    if (n_cols > 1 &&
-        !layout_multicol_single_inline(box, inner_x, inner_y, cw, col_gap,
-                                       n_cols, child_inherited, &cursor_y)) {
-        ns_box *host = column_host ? column_host : box;
-        double flow_x = column_host && host->first_child
-            ? host->first_child->x : inner_x;
-        double flow_y = column_host && host->first_child
-            ? host->first_child->y : inner_y;
-        double target_h = multicol_balanced_height(host, n_cols);
-        double cur_y = 0;
-        double max_col_h = 0;
-        int cur_col = 0;
-        const ns_box *prev = NULL;
-        for (ns_box *c = host->first_child; c; c = c->next_sibling) {
-            double c_full_h = multicol_child_height(c);
-            double gap = multicol_child_gap(prev, c);
-            if (cur_col < n_cols - 1 &&
-                cur_y > 0 && cur_y + gap + c_full_h > target_h + 0.01) {
-                cur_col++;
-                cur_y = 0;
-                gap = 0;
-            }
-            cur_y += gap;
-            double target_x = flow_x + cur_col * (cw + col_gap);
-            double target_y = flow_y + cur_y - c->margin.top;
-            double dx = target_x - c->x;
-            double dy = target_y - c->y;
-            if (dx != 0 || dy != 0) shift_box_tree(c, dx, dy);
-            cur_y += c_full_h;
-            if (cur_y > max_col_h) max_col_h = cur_y;
-            prev = c;
-        }
-        if (!column_host && !collapse_bottom_with_parent && prev)
-            max_col_h = MAX(max_col_h, cur_y + prev->margin.bottom);
-        box->content_width = cw * n_cols + col_gap * (n_cols - 1);
-        if (column_host) {
-            column_host->content_width = box->content_width;
-            column_host->content_height = max_col_h;
-            cursor_y = flow_y + max_col_h +
-                       column_host->padding.bottom +
-                       column_host->border.bottom +
-                       column_host->margin.bottom;
-        } else {
-            cursor_y = inner_y + max_col_h;
+    if (box->style && box->style->values[NS_CSS_TEXT_BOX_TRIM]) {
+        int trim = style_text_box_trim(box->style);
+        if (trim & TEXT_BOX_TRIM_START)
+            cursor_y -= text_box_trim_edge(box, child_inherited, TEXT_BOX_TRIM_START, 0);
+        if (trim & TEXT_BOX_TRIM_END)
+            cursor_y -= text_box_trim_edge(box, child_inherited, TEXT_BOX_TRIM_END, 0);
+        cursor_y = MAX(cursor_y, inner_y);
+    }
+
+    if (multicol) {
+        g_column_flow = outer_flow;
+        if (n_cols > 1) {
+            gboolean rtl = keyword_is(box->style->values[NS_CSS_DIRECTION], "rtl");
+            column_geometry columns = {
+                .first_x = rtl ? full_w - cw : 0, .y = inner_y,
+                .stride = rtl ? -(cw + col_gap) : cw + col_gap, .col_w = cw,
+                .n_cols = n_cols,
+                .height = multicol_height_limit(box, parent_content_width,
+                                                border_box ? vert_extras : 0),
+                .fill_auto = keyword_is(box->style->values[NS_CSS_COLUMN_FILL],
+                                        "auto"),
+            };
+            cursor_y = layout_columns(box, &columns, cursor_y, child_inherited);
         }
     }
 
@@ -20517,6 +21947,10 @@ flex_done: ;
                 box->scroll_max_y = overflow;
         }
     }
+    if (ns_select_is_listbox(box->dom) && ns_css_writing_mode(box->style) != 0)
+        layout_vertical_listbox(box, inner_x, inner_y);
+    if (box->scroll_max_y > 0 && box->media && box->media->listbox_chosen)
+        listbox_reveal_option(box, box->media->listbox_chosen);
     if (overflow_scrolls_x || overflow_hidden_x) {
         double content_right = inner_x + box->content_width;
         double padding_right = content_right + box->padding.right;
@@ -20658,8 +22092,7 @@ collect_text_input_columns(const ns_box *b, GHashTable *cols)
         glong shown = text_input_display_cps(b->dom);
         double cell = shown > 0 ? control_char_cell_px(b->style) : 0;
         if (cell > 0) {
-            int overhead = 2 + text_input_leading_spaces(b->style);
-            double cells = floor(b->content_width / cell) - overhead;
+            double cells = floor(b->content_width / cell + 0.01);
             int fit = cells < 1 ? 1
                     : cells > G_MAXINT16 ? G_MAXINT16 : (int)cells;
             gboolean grow = fit > have && shown > have;
@@ -20687,7 +22120,8 @@ ns_box *
 ns_layout_build(const ns_node *doc, GHashTable *styles, double viewport_width,
                 const ns_node *focused_input, gsize focused_caret_byte,
                 gsize focused_sel_anchor_byte,
-                struct ns_image_cache *image_cache, const char *base_url)
+                struct ns_image_cache *image_cache, const char *base_url,
+                const char *document_url)
 {
     g_focused_input_for_layout = focused_input;
     g_focused_is_contenteditable_for_layout =
@@ -20708,6 +22142,7 @@ ns_layout_build(const ns_node *doc, GHashTable *styles, double viewport_width,
     g_focused_sel_anchor_byte_for_layout = focused_sel_anchor_byte;
     g_image_cache_for_layout = image_cache;
     g_base_url_for_layout = base_url;
+    g_document_url_for_layout = document_url;
     ns_image_cache_begin_generation(image_cache);
     g_counters_for_layout = build_counter_snapshots(doc, styles);
     ns_paint_i18n_memo_begin();
@@ -20732,10 +22167,12 @@ ns_layout_build(const ns_node *doc, GHashTable *styles, double viewport_width,
     g_focused_sel_anchor_byte_for_layout = 0;
     g_image_cache_for_layout = NULL;
     g_base_url_for_layout = NULL;
+    g_document_url_for_layout = NULL;
     if (g_counters_for_layout) {
         g_hash_table_destroy(g_counters_for_layout);
         g_counters_for_layout = NULL;
     }
+    g_columns_fragmented = FALSE;
     record_frame_viewports(root);
     ns_paint_i18n_memo_end();
     return root;
@@ -22152,7 +23589,8 @@ box_has_transform_style(const ns_box *b)
     if (tv && tv->kind == NS_CSS_V_TRANSFORM && tv->u.transform->n_ops > 0)
         return TRUE;
     return s->values[NS_CSS_TRANSLATE] || s->values[NS_CSS_ROTATE] ||
-           s->values[NS_CSS_SCALE] || s->values[NS_CSS_PERSPECTIVE];
+           s->values[NS_CSS_SCALE] || s->values[NS_CSS_PERSPECTIVE] ||
+           style_differs_from(s, NS_CSS_OFFSET_PATH, "none");
 }
 
 static gboolean
@@ -22185,12 +23623,10 @@ box_local_transform(const ns_box *b, double dx, double dy, ns_mat4 *out)
 {
     const ns_style *s = b->style;
     if (!s) return FALSE;
-    if (!(s->values[NS_CSS_TRANSFORM] || s->values[NS_CSS_TRANSLATE] ||
-          s->values[NS_CSS_ROTATE] || s->values[NS_CSS_SCALE]))
-        return FALSE;
+    if (!ns_box_has_transform_values(b)) return FALSE;
     ns_css_transform eff;
     eff.n_ops = 0;
-    ns_css_style_effective_transform(s, NULL, &eff);
+    ns_box_effective_transform(b, NULL, &eff);
     if (eff.n_ops == 0) return FALSE;
     double bx = b->x + b->margin.left + dx;
     double by = b->y + b->margin.top + dy;
@@ -22222,13 +23658,13 @@ static gboolean
 box_hit_untransform_point(const ns_box *b, double *x, double *y)
 {
     ns_mat4 m;
-    if (!box_local_transform(b, 0, 0, &m)) return TRUE;
-    if (!ns_mat4_is_affine2d(&m)) return TRUE;
-    cairo_matrix_t cm;
-    cairo_matrix_init(&cm, m.m[0], m.m[4], m.m[1], m.m[5], m.m[3], m.m[7]);
-    if (cairo_matrix_invert(&cm) != CAIRO_STATUS_SUCCESS) return FALSE;
-    cairo_matrix_transform_point(&cm, x, y);
-    return TRUE;
+    if (box_local_transform(b, 0, 0, &m) && ns_mat4_is_affine2d(&m)) {
+        cairo_matrix_t cm;
+        cairo_matrix_init(&cm, m.m[0], m.m[4], m.m[1], m.m[5], m.m[3], m.m[7]);
+        if (cairo_matrix_invert(&cm) != CAIRO_STATUS_SUCCESS) return FALSE;
+        cairo_matrix_transform_point(&cm, x, y);
+    }
+    return !ns_paint_clip_path_hides_point(b, *x, *y);
 }
 
 static double
@@ -23353,7 +24789,8 @@ box_paint_unbounded(const ns_box *b)
     const ns_css_value *tv = s->values[NS_CSS_TRANSFORM];
     if (tv && tv->kind == NS_CSS_V_TRANSFORM && tv->u.transform->n_ops > 0)
         return TRUE;
-    if (s->values[NS_CSS_ANIMATION] || s->values[NS_CSS_TRANSITION])
+    if (s->values[NS_CSS_ANIMATION] || s->values[NS_CSS_TRANSITION] ||
+        style_differs_from(s, NS_CSS_OFFSET_PATH, "none"))
         return TRUE;
     const ns_css_value *pv = s->values[NS_CSS_POSITION];
     if (pv && pv->kind == NS_CSS_V_KEYWORD && pv->u.keyword &&
@@ -23496,6 +24933,7 @@ collect_images_walk(const ns_box *b, GPtrArray *out)
         g_ptr_array_add(out, (gpointer)b);
     if (b->media && (b->media->bg_image_src || b->media->marker_image_src ||
                      b->media->border_image_src || b->media->mask_image_src ||
+                     b->media->shape_image_src ||
                      b->media->svg_image_srcs))
         g_ptr_array_add(out, (gpointer)b);
     if (ns_box_skips_contents(b)) return;
@@ -23664,6 +25102,9 @@ ns_layout_date_picker_hit(const ns_box *root, double x, double y,
 static const ns_node *
 open_dropdown_option_hit(const ns_box *root, double x, double y)
 {
+    if (g_date_picker_input_for_layout &&
+        ns_layout_date_picker_hit(root, x, y, g_date_picker_input_for_layout))
+        return g_date_picker_input_for_layout;
     if (!g_open_select_for_layout && !g_datalist_open_for_layout)
         return NULL;
     gboolean saved = g_form_hit_dropdown_only;
@@ -23771,6 +25212,30 @@ ns_box_field_value_offset_at(const ns_box *root, const ns_node *field,
     return field_text_walk(root, x, y, NULL, field, out_byte);
 }
 
+void
+ns_box_reveal_caret(ns_box *field)
+{
+    const ns_box *run = field ? field->first_child : NULL;
+    if (!run || run->kind != NS_BOX_INLINE || !run->attrs) return;
+    const ns_inline_attr *caret = NULL;
+    for (guint i = 0; i < run->attrs->len && !caret; i++) {
+        const ns_inline_attr *a = &g_array_index(run->attrs, ns_inline_attr, i);
+        if (a->kind == NS_INLINE_CARET) caret = a;
+    }
+    if (!caret) return;
+    double origin_x = 0, origin_y = 0;
+    NsPangoLayout *layout = inline_box_hit_layout(run, field->style,
+                                                  &origin_x, &origin_y);
+    NsPangoRectangle pos;
+    ns_pango_layout_index_to_pos(layout, (int)caret->start, &pos);
+    g_object_unref(layout);
+    double top = run->y - field->y - field->margin.top - field->border.top -
+                 field->padding.top + (double)pos.y / NS_PANGO_SCALE;
+    double bottom = floor(top + (double)pos.height / NS_PANGO_SCALE);
+    double y = MIN(MAX(field->scroll_y, bottom - field->content_height), top);
+    field->scroll_y = CLAMP(y, 0.0, MAX(field->scroll_max_y, 0.0));
+}
+
 ns_box *
 ns_box_hit_scrollable(ns_box *root, double x, double y)
 {
@@ -23825,6 +25290,28 @@ snap_length(const ns_style *s, ns_css_prop p, double basis)
     if (!v || length_is_auto(v)) return 0;
     double px = length_resolve(v, basis, 0);
     return isfinite(px) ? px : 0;
+}
+
+ns_edges
+ns_style_scroll_margin(const ns_style *s, double port_w, double port_h)
+{
+    return (ns_edges){
+        .top = snap_length(s, NS_CSS_SCROLL_MARGIN_TOP, port_h),
+        .right = snap_length(s, NS_CSS_SCROLL_MARGIN_RIGHT, port_w),
+        .bottom = snap_length(s, NS_CSS_SCROLL_MARGIN_BOTTOM, port_h),
+        .left = snap_length(s, NS_CSS_SCROLL_MARGIN_LEFT, port_w),
+    };
+}
+
+ns_edges
+ns_style_scroll_padding(const ns_style *s, double port_w, double port_h)
+{
+    return (ns_edges){
+        .top = snap_length(s, NS_CSS_SCROLL_PADDING_TOP, port_h),
+        .right = snap_length(s, NS_CSS_SCROLL_PADDING_RIGHT, port_w),
+        .bottom = snap_length(s, NS_CSS_SCROLL_PADDING_BOTTOM, port_h),
+        .left = snap_length(s, NS_CSS_SCROLL_PADDING_LEFT, port_w),
+    };
 }
 
 static gboolean
@@ -24081,16 +25568,21 @@ ns_box_hit_viewport(double *scroll_x, double *scroll_y)
     *scroll_y = g_hit_vp_y;
 }
 
-typedef struct { double x, y; } box_scroll_pos;
+typedef struct {
+    double x, y;
+    const ns_node *chosen;
+} box_scroll_pos;
 
 static void
 box_collect_scroll(const ns_box *b, GHashTable *map)
 {
     if (!b) return;
-    if (b->dom && (b->scroll_y != 0.0 || b->scroll_x != 0.0)) {
+    const ns_node *chosen = b->media ? b->media->listbox_chosen : NULL;
+    if (b->dom && (b->scroll_y != 0.0 || b->scroll_x != 0.0 || chosen)) {
         box_scroll_pos *p = g_new(box_scroll_pos, 1);
         p->x = b->scroll_x;
         p->y = b->scroll_y;
+        p->chosen = chosen;
         g_hash_table_insert(map, (gpointer)b->dom, p);
     }
     for (const ns_box *c = b->first_child; c; c = c->next_sibling)
@@ -24108,6 +25600,8 @@ box_restore_scroll(ns_box *b, GHashTable *map)
     if (p) {
         b->scroll_y = CLAMP(p->y, 0.0, MAX(b->scroll_max_y, 0.0));
         b->scroll_x = CLAMP(p->x, 0.0, MAX(b->scroll_max_x, 0.0));
+        if (b->media && p->chosen != b->media->listbox_chosen)
+            listbox_reveal_option(b, b->media->listbox_chosen);
     }
     for (ns_box *c = b->first_child; c; c = c->next_sibling)
         box_restore_scroll(c, map);
@@ -25216,13 +26710,9 @@ box_inline_union_for_dom(const ns_box *root, const ns_node *target,
                 if (!ns_paint_inline_empty_rect(root, r, &ex, &ey, &eh))
                     continue;
             } else if (r->len == 0 ||
-                       (!ns_paint_inline_toggle_rect(root, r, &ex, &ey,
-                                                     &ew, &eh) &&
-                        !ns_paint_inline_bar_rect(root, r, &ex, &ey,
-                                                  &ew, &eh) &&
-                        !ns_paint_inline_range_extents(root, r->start, r->len,
-                                                       inline_attr_element(r),
-                                                       &ex, &ey, &ew, &eh))) {
+                       !ns_paint_inline_range_extents(root, r->start, r->len,
+                                                      inline_attr_element(r),
+                                                      &ex, &ey, &ew, &eh)) {
                 continue;
             }
             double rx0 = root->x + dx + ex;
@@ -25260,8 +26750,207 @@ box_inline_union_for_dom(const ns_box *root, const ns_node *target,
         }
 }
 
+typedef struct dom_run {
+    GPtrArray *pieces;
+    GString *text;
+} dom_run;
+
+typedef struct inline_rect_query {
+    const ns_node *target;
+    const ns_node *run_first;
+    gsize start, end;
+    const ns_style *text_style;
+    double rise;
+} inline_rect_query;
+
+static gboolean
+run_contains_node(const ns_box *run, const ns_node *n)
+{
+    if (!run->run_first) return FALSE;
+    const ns_node *scope = run->run_first->parent;
+    while (n && n->parent != scope) n = n->parent;
+    if (!n) return FALSE;
+    for (const ns_node *c = run->run_first; c && c != run->run_end;
+         c = c->next_sibling)
+        if (c == n) return TRUE;
+    return FALSE;
+}
+
+static const ns_node *
+dom_run_first(const dom_run *run)
+{
+    return run->pieces->len > 0
+        ? ((const ns_box *)run->pieces->pdata[0])->run_first : NULL;
+}
+
 static void
-box_inline_rects_for_dom(const ns_box *root, const ns_node *target,
+dom_run_collect(const ns_box *b, const ns_node *target, dom_run *run)
+{
+    if (b->kind == NS_BOX_INLINE && b->text && run_contains_node(b, target)) {
+        if (b->run_first != dom_run_first(run)) {
+            g_ptr_array_set_size(run->pieces, 0);
+            g_string_truncate(run->text, 0);
+        }
+        if (b->run_offset == run->text->len) {
+            g_ptr_array_add(run->pieces, (gpointer)b);
+            g_string_append(run->text,
+                            b->text + MIN(b->run_lead, strlen(b->text)));
+        }
+    }
+    for (const ns_box *c = b->first_child; c; c = c->next_sibling)
+        dom_run_collect(c, target, run);
+    for (guint i = 0; b->inline_atomics && i < b->inline_atomics->len; i++) {
+        const ns_box *atomic =
+            g_array_index(b->inline_atomics, ns_inline_atomic, i).box;
+        if (atomic) dom_run_collect(atomic, target, run);
+    }
+}
+
+static gsize
+dom_run_position(const ns_box *piece, gsize byte)
+{
+    return piece->run_offset + byte - MIN(byte, piece->run_lead);
+}
+
+static const ns_inline_attr *
+dom_run_element(const dom_run *run, const ns_node *element,
+                gsize *start, gsize *end)
+{
+    const ns_inline_attr *found = NULL;
+    for (guint p = 0; p < run->pieces->len; p++) {
+        const ns_box *b = run->pieces->pdata[p];
+        for (guint i = 0; b->attrs && i < b->attrs->len; i++) {
+            const ns_inline_attr *r =
+                &g_array_index(b->attrs, ns_inline_attr, i);
+            if (r->dom != element || (r->kind != NS_INLINE_ELEMENT &&
+                                      r->kind != NS_INLINE_EMPTY_ELEMENT))
+                continue;
+            if (!found) *start = dom_run_position(b, r->start);
+            *end = dom_run_position(b, r->start + r->len);
+            found = r;
+        }
+    }
+    return found;
+}
+
+static gsize
+dom_run_skip_generated(const dom_run *run, gsize pos)
+{
+    for (guint p = 0; p < run->pieces->len; p++) {
+        const ns_box *b = run->pieces->pdata[p];
+        for (guint i = 0; b->attrs && i < b->attrs->len; i++) {
+            const ns_inline_attr *r =
+                &g_array_index(b->attrs, ns_inline_attr, i);
+            if (r->kind == NS_INLINE_GENERATED && r->start >= b->run_lead &&
+                dom_run_position(b, r->start) == pos)
+                return pos + r->len;
+        }
+    }
+    return pos;
+}
+
+static gsize
+dom_run_anchor(const dom_run *run, const ns_node *target, GPtrArray *before)
+{
+    const ns_node *first = dom_run_first(run);
+    gsize start = 0, end = 0;
+    for (const ns_node *n = target; n; n = n->parent) {
+        for (; n != first && n->prev_sibling; n = n->prev_sibling) {
+            const ns_node *p = n->prev_sibling;
+            if (p->kind == NS_NODE_ELEMENT &&
+                dom_run_element(run, p, &start, &end))
+                return end;
+            if (p->kind == NS_NODE_TEXT && p->text)
+                g_ptr_array_add(before, (gpointer)p);
+        }
+        if (n == first) break;
+        if (dom_run_element(run, n->parent, &start, &end))
+            return dom_run_skip_generated(run, start);
+    }
+    return 0;
+}
+
+static gsize
+run_skip_placeholders(const char *text, gsize pos)
+{
+    for (;;) {
+        gsize left = strlen(text + pos);
+        gsize n = bidi_control_len(text + pos, left);
+        if (!n && g_str_has_prefix(text + pos, "\xef\xbf\xbc")) n = 3;
+        if (!n) return pos;
+        pos += n;
+    }
+}
+
+#define NS_RUN_TEXT_LOOKAHEAD 4
+
+static gsize
+run_text_advance(const char *text, gsize pos, gunichar c)
+{
+    pos = run_skip_placeholders(text, pos);
+    if (c < 0x80 && g_ascii_isspace((char)c)) {
+        if (g_ascii_isspace(text[pos])) return pos + 1;
+        return g_str_has_prefix(text + pos, "\xe2\x80\xa8") ? pos + 3 : pos;
+    }
+    const char *p = text + pos;
+    for (int i = 0; i < NS_RUN_TEXT_LOOKAHEAD && *p; i++) {
+        gunichar r = g_utf8_get_char(p);
+        p = g_utf8_next_char(p);
+        if (r == c || g_unichar_toupper(r) == g_unichar_toupper(c))
+            return (gsize)(p - text);
+    }
+    return pos;
+}
+
+static void
+dom_run_locate_text(const dom_run *run, inline_rect_query *q)
+{
+    const char *text = run->text->str;
+    GPtrArray *before = g_ptr_array_new();
+    gsize pos = dom_run_anchor(run, q->target, before);
+    pos = MIN(pos, run->text->len);
+    for (guint i = before->len; i-- > 0;)
+        for (const char *p = ((const ns_node *)before->pdata[i])->text; *p;
+             p = g_utf8_next_char(p))
+            pos = run_text_advance(text, pos, g_utf8_get_char(p));
+    g_ptr_array_free(before, TRUE);
+    gsize start = run_skip_placeholders(text, pos);
+    for (const char *p = q->target->text; *p; p = g_utf8_next_char(p)) {
+        gsize byte = (gsize)(p - q->target->text);
+        if (byte >= q->end) break;
+        pos = run_text_advance(text, pos, g_utf8_get_char(p));
+        if (byte < q->start) start = run_skip_placeholders(text, pos);
+    }
+    q->start = start;
+    q->end = MAX(start, pos);
+}
+
+static void
+run_add_text_rects(const ns_box *run, const inline_rect_query *q, GArray *out)
+{
+    if (run->run_first != q->run_first) return;
+    gsize lead = MIN(run->run_lead, strlen(run->text));
+    gsize from = run->run_offset;
+    gsize to = from + strlen(run->text) - lead;
+    gsize start = MAX(q->start, from), end = MIN(q->end, to);
+    if (start > end || (start == end && q->start != q->end)) return;
+    ns_paint_inline_text_rects(run, start - from + lead, end - start,
+                               q->text_style, q->rise, out);
+}
+
+static void
+run_add_element_rects(const ns_box *run, const ns_node *target, GArray *out)
+{
+    for (guint i = 0; run->attrs && i < run->attrs->len; i++) {
+        const ns_inline_attr *r = &g_array_index(run->attrs, ns_inline_attr, i);
+        if (r->dom == target && r->kind == NS_INLINE_ELEMENT && r->len > 0 &&
+            !run->phantom_line)
+            ns_paint_inline_range_rects(run, r->start, r->len, r, out);
+    }
+}
+
+static void
+box_inline_rects_for_dom(const ns_box *root, const inline_rect_query *q,
                          double dx, double dy, const ns_mat4 *outer_xf,
                          GArray *out)
 {
@@ -25269,28 +26958,23 @@ box_inline_rects_for_dom(const ns_box *root, const ns_node *target,
     ns_mat4 local_xf;
     const ns_mat4 *xf = inline_rect_enter_box(root, dx, dy, outer_xf,
                                               &local_xf);
-    if (root->kind == NS_BOX_INLINE && root->attrs && root->text) {
-        for (guint i = 0; i < root->attrs->len; i++) {
-            const ns_inline_attr *r =
-                &g_array_index(root->attrs, ns_inline_attr, i);
-            if (r->dom != target || r->kind != NS_INLINE_ELEMENT || r->len == 0 ||
-                root->phantom_line)
-                continue;
-            guint before = out->len;
-            if (!ns_paint_inline_range_rects(root, r->start, r->len, r, out))
-                continue;
-            for (guint k = before; k + 3 < out->len; k += 4) {
-                double *rect = &g_array_index(out, double, k);
-                rect[0] += root->x + dx;
-                rect[1] += root->y + dy;
-                inline_rect_map(xf, &rect[0], &rect[1], &rect[2], &rect[3]);
-            }
+    if (root->kind == NS_BOX_INLINE && root->text) {
+        guint before = out->len;
+        if (q->target->kind == NS_NODE_TEXT)
+            run_add_text_rects(root, q, out);
+        else
+            run_add_element_rects(root, q->target, out);
+        for (guint k = before; k + 3 < out->len; k += 4) {
+            double *rect = &g_array_index(out, double, k);
+            rect[0] += root->x + dx;
+            rect[1] += root->y + dy;
+            inline_rect_map(xf, &rect[0], &rect[1], &rect[2], &rect[3]);
         }
     }
     double cdx = dx - root->scroll_x;
     double cdy = dy - root->scroll_y;
     for (const ns_box *c = root->first_child; c; c = c->next_sibling)
-        box_inline_rects_for_dom(c, target, cdx, cdy, xf, out);
+        box_inline_rects_for_dom(c, q, cdx, cdy, xf, out);
     if (root->inline_atomics)
         for (guint i = 0; i < root->inline_atomics->len; i++) {
             const ns_inline_atomic *atomic =
@@ -25300,21 +26984,55 @@ box_inline_rects_for_dom(const ns_box *root, const ns_node *target,
                          atomic->box->rel_dx - atomic->box->x;
             double ady = cdy + root->y + atomic->owner_offset_y +
                          atomic->box->rel_dy - atomic->box->y;
-            box_inline_rects_for_dom(atomic->box, target, adx, ady, xf, out);
+            box_inline_rects_for_dom(atomic->box, q, adx, ady, xf, out);
         }
+}
+
+static GArray *
+box_inline_rects(const ns_box *root, const inline_rect_query *q)
+{
+    GArray *out = g_array_new(FALSE, FALSE, sizeof(double));
+    box_inline_rects_for_dom(root, q, 0, 0, NULL, out);
+    if (out->len == 0) {
+        g_array_free(out, TRUE);
+        return NULL;
+    }
+    return out;
 }
 
 GArray *
 ns_box_inline_rects_for_dom(const ns_box *root, const ns_node *target)
 {
     if (!root || !target) return NULL;
-    GArray *out = g_array_new(FALSE, FALSE, sizeof(double));
-    box_inline_rects_for_dom(root, target, 0, 0, NULL, out);
-    if (out->len == 0) {
-        g_array_free(out, TRUE);
+    return box_inline_rects(root, &(inline_rect_query){ .target = target });
+}
+
+GArray *
+ns_box_text_rects(const ns_box *root, const ns_node *text,
+                  gsize start, gsize end, GHashTable *styles)
+{
+    if (!root || !text || text->kind != NS_NODE_TEXT || !text->text || !styles)
         return NULL;
+    dom_run run = { g_ptr_array_new(), g_string_new(NULL) };
+    dom_run_collect(root, text, &run);
+    GArray *rects = NULL;
+    if (run.pieces->len > 0) {
+        inline_rect_query q = {
+            .target = text, .run_first = dom_run_first(&run),
+            .start = start, .end = end,
+            .text_style = g_hash_table_lookup(styles, text->parent),
+        };
+        gsize element_start, element_end;
+        const ns_inline_attr *r =
+            dom_run_element(&run, text->parent, &element_start, &element_end);
+        if (r) q.rise = r->rise_px;
+        gboolean caret = start == end;
+        dom_run_locate_text(&run, &q);
+        if (caret || q.end > q.start) rects = box_inline_rects(root, &q);
     }
-    return out;
+    g_ptr_array_free(run.pieces, TRUE);
+    g_string_free(run.text, TRUE);
+    return rects;
 }
 
 gboolean
