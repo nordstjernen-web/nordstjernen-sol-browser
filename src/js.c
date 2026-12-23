@@ -49560,6 +49560,10 @@ ns_scrollable_overflow_walk(const ns_box *b, double *max_r, double *max_btm,
         if (ns_paint_inline_moved_extents(c, &mx0, &my0, &mx1, &my1))
             ns_scrollable_overflow_add(max_r, max_btm, min_l, min_t,
                                        mx0, my0, mx1, my1);
+        double tx0, tx1, ty1;
+        if (ns_paint_inline_truncated_text_extents(c, &tx0, &tx1, &ty1))
+            ns_scrollable_overflow_add(max_r, max_btm, min_l, min_t,
+                                       tx0, y, tx1, ty1);
         gboolean clips = FALSE;
         if (c->style) {
             static const int oprops[3] = {
@@ -49603,6 +49607,12 @@ ns_scrollable_overflow_size(const ns_box *b, double *out_w, double *out_h)
             continue;
         double x, y, w, h;
         ns_box_border_box(c, &x, &y, &w, &h);
+        double tx0, tx1, ty1;
+        if (ns_paint_inline_truncated_text_extents(c, &tx0, &tx1, &ty1)) {
+            w = MAX(x + w, tx1) - MIN(x, tx0);
+            h = MAX(y + h, ty1) - y;
+            x = MIN(x, tx0);
+        }
         if (w <= 0 && h <= 0) continue;
         double mr = MIN(x + w + c->margin.right, MAX(x + w, content_r));
         double mb = MIN(y + h + c->margin.bottom, MAX(y + h, content_btm));
