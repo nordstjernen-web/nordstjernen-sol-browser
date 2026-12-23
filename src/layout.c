@@ -5074,6 +5074,10 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
                 v = g_ascii_strcasecmp(type, "submit") == 0 ? "Submit"
                   : g_ascii_strcasecmp(type, "reset")  == 0 ? "Reset"
                                                             : "Button";
+            if (n == g_form_control_inline) {
+                g_string_append(ctx->out, *v ? v : "\xe2\x80\x8b");
+                return;
+            }
             int lead  = control_pad_spaces(s, NS_CSS_PADDING_LEFT);
             int trail = control_pad_spaces(s, NS_CSS_PADDING_RIGHT);
             g_string_append(ctx->out, "\xc2\xa0");
