@@ -1123,6 +1123,16 @@ css_value_payload(const ns_css_value *v)
     }
 }
 
+static ns_css_math *css_math_ref(ns_css_math *m);
+static void css_math_unref(ns_css_math *m);
+
+static void
+css_value_payload_free(ns_css_value *v)
+{
+    if (v->kind == NS_CSS_V_CALC) css_math_unref(v->u.calc.math);
+    else g_free(css_value_payload(v));
+}
+
 ns_css_value *
 ns_css_value_new(ns_css_value_kind kind)
 {
@@ -1136,7 +1146,7 @@ ns_css_value_new(ns_css_value_kind kind)
 void
 ns_css_value_set_kind(ns_css_value *v, ns_css_value_kind kind)
 {
-    g_free(css_value_payload(v));
+    css_value_payload_free(v);
     v->kind = kind;
     memset(&v->u, 0, sizeof v->u);
     gsize payload = css_value_payload_size(kind);
@@ -1158,6 +1168,8 @@ css_value_own_strings(ns_css_value *copy)
         for (int i = 0; i < copy->u.anim->n; i++)
             copy->u.anim->entries[i].name =
                 g_strdup(copy->u.anim->entries[i].name);
+    } else if (copy->kind == NS_CSS_V_CALC) {
+        css_math_ref(copy->u.calc.math);
     }
 }
 
@@ -1205,7 +1217,7 @@ ns_css_value_free(ns_css_value *v)
             for (int i = 0; i < v->u.anim->n; i++)
                 g_free(v->u.anim->entries[i].name);
         }
-        g_free(css_value_payload(v));
+        css_value_payload_free(v);
         g_free(v->image_set_text);
         g_free(v->specified);
         g_free(v->scheme_text);
@@ -1257,19 +1269,73 @@ ns_css_length_or(const ns_css_value *v, double fallback)
 gboolean
 ns_css_calc_is_math_fn(const ns_css_value *v)
 {
-    return v && v->kind == NS_CSS_V_CALC && v->u.calc.fn != 0 &&
-           v->u.calc.n_args > 0;
+    return v && v->kind == NS_CSS_V_CALC && v->u.calc.math != NULL;
 }
 
 static double css_round_step(int strategy, double a, double b);
 static double css_mod_rem(gboolean is_mod, double a, double b);
 
 enum {
+    NS_CALC_FN_MIN = 1,
+    NS_CALC_FN_MAX = 2,
+    NS_CALC_FN_CLAMP = 3,
     NS_CALC_FN_ROUND = 4,
     NS_CALC_FN_MOD = 8,
     NS_CALC_FN_REM = 9,
     NS_CALC_FN_ABS = 10,
+    NS_CALC_FN_SUM = 11,
 };
+
+#define NS_CSS_MATH_ARGS_MAX  16
+#define NS_CSS_MATH_DEPTH_MAX 64
+
+typedef struct css_math_arg {
+    double px, pct, em, rem, lh;
+    double scale;
+    ns_css_math *inner;
+} css_math_arg;
+
+struct ns_css_math {
+    int ref;
+    guint8 fn, n_args, arg_none, depth;
+    css_math_arg args[];
+};
+
+typedef struct css_math_basis {
+    double percent, em, rem, lh;
+} css_math_basis;
+
+static ns_css_math *
+css_math_new(guint8 fn, const css_math_arg *args, int n_args)
+{
+    gsize size = (gsize)n_args * sizeof *args;
+    ns_css_math *m = g_malloc0(sizeof *m + size);
+    m->ref = 1;
+    m->fn = fn;
+    m->n_args = (guint8)n_args;
+    m->depth = 1;
+    memcpy(m->args, args, size);
+    for (int i = 0; i < n_args; i++) {
+        if (!css_math_ref(args[i].inner)) continue;
+        m->depth = MAX(m->depth, args[i].inner->depth + 1);
+    }
+    return m;
+}
+
+static ns_css_math *
+css_math_ref(ns_css_math *m)
+{
+    if (m) m->ref++;
+    return m;
+}
+
+static void
+css_math_unref(ns_css_math *m)
+{
+    if (!m || --m->ref > 0) return;
+    for (int i = 0; i < m->n_args; i++) css_math_unref(m->args[i].inner);
+    g_free(m);
+}
 
 static double
 calc_stepped_eval(guint8 fn, const double *k)
@@ -1296,115 +1362,295 @@ calc_minmax_eval(guint8 fn, const double *k, int n)
 {
     double out = k[0];
     for (int i = 1; i < n; i++) {
-        if (fn == 1 && k[i] < out) out = k[i];
-        if (fn == 2 && k[i] > out) out = k[i];
+        if (fn == NS_CALC_FN_MIN && k[i] < out) out = k[i];
+        if (fn == NS_CALC_FN_MAX && k[i] > out) out = k[i];
+        if (fn == NS_CALC_FN_SUM) out += k[i];
     }
     return out;
 }
 
+static double css_math_eval(const ns_css_math *m, const css_math_basis *basis);
+
 static double
-calc_math_fn_eval(guint8 fn, guint8 arg_none, const ns_css_calc_arg *args,
-                  int n, double basis)
+css_math_arg_eval(const css_math_arg *a, const css_math_basis *basis)
 {
-    if (n > 4) n = 4;
-    double k[4] = {0, 0, 0, 0};
-    for (int i = 0; i < n; i++)
-        k[i] = args[i].px + args[i].pct * 0.01 * basis + args[i].em * 16.0 +
-               args[i].rem * g_root_font_px;
-    if (fn >= NS_CALC_FN_ROUND) return calc_stepped_eval(fn, k);
-    if (fn == 3) return calc_clamp_eval(arg_none, k);
-    return calc_minmax_eval(fn, k, n);
+    double out = 0;
+    out += a->px;
+    if (a->pct != 0) out += a->pct * 0.01 * basis->percent;
+    if (a->em != 0) out += a->em * basis->em;
+    if (a->rem != 0) out += a->rem * basis->rem;
+    if (a->lh != 0) out += a->lh * basis->lh;
+    if (a->inner) out += a->scale * css_math_eval(a->inner, basis);
+    return out;
+}
+
+static double
+css_math_eval(const ns_css_math *m, const css_math_basis *basis)
+{
+    double k[NS_CSS_MATH_ARGS_MAX] = {0};
+    for (int i = 0; i < m->n_args; i++)
+        k[i] = css_math_arg_eval(&m->args[i], basis);
+    if (m->fn == NS_CALC_FN_CLAMP) return calc_clamp_eval(m->arg_none, k);
+    if (m->fn >= NS_CALC_FN_ROUND && m->fn <= NS_CALC_FN_ABS)
+        return calc_stepped_eval(m->fn, k);
+    return calc_minmax_eval(m->fn, k, m->n_args);
+}
+
+static css_math_basis
+css_math_default_basis(double percent)
+{
+    return (css_math_basis){ percent, 16.0, g_root_font_px, 16.0 * 1.2 };
+}
+
+static double
+css_math_px(const ns_css_math *m, double percent_basis)
+{
+    css_math_basis basis = css_math_default_basis(percent_basis);
+    return css_math_eval(m, &basis);
+}
+
+typedef gboolean (*css_math_arg_test)(const css_math_arg *a);
+
+static gboolean
+css_math_any(const ns_css_math *m, css_math_arg_test test)
+{
+    for (int i = 0; m && i < m->n_args; i++)
+        if (test(&m->args[i]) || css_math_any(m->args[i].inner, test))
+            return TRUE;
+    return FALSE;
+}
+
+static gboolean
+css_math_arg_has_percent(const css_math_arg *a)
+{
+    return a->pct != 0;
+}
+
+static gboolean
+css_math_arg_has_font_units(const css_math_arg *a)
+{
+    return a->em != 0 || a->rem != 0 || a->lh != 0;
+}
+
+static gboolean
+css_math_arg_is_relative(const css_math_arg *a)
+{
+    return css_math_arg_has_percent(a) || css_math_arg_has_font_units(a);
+}
+
+typedef void (*css_math_arg_edit)(css_math_arg *a, const css_math_basis *basis);
+
+static ns_css_math *
+css_math_edited(const ns_css_math *m, css_math_arg_edit edit,
+                const css_math_basis *basis)
+{
+    css_math_arg args[NS_CSS_MATH_ARGS_MAX];
+    for (int i = 0; i < m->n_args; i++) {
+        args[i] = m->args[i];
+        edit(&args[i], basis);
+        if (!args[i].inner) continue;
+        args[i].inner = css_math_edited(args[i].inner, edit, basis);
+        if (css_math_any(args[i].inner, css_math_arg_is_relative)) continue;
+        args[i].px += args[i].scale * css_math_px(args[i].inner, 0);
+        g_clear_pointer(&args[i].inner, css_math_unref);
+    }
+    ns_css_math *out = css_math_new(m->fn, args, m->n_args);
+    out->arg_none = m->arg_none;
+    for (int i = 0; i < m->n_args; i++) css_math_unref(args[i].inner);
+    return out;
+}
+
+static void
+css_math_replace(ns_css_math **slot, css_math_arg_edit edit,
+                 const css_math_basis *basis)
+{
+    if (!*slot) return;
+    ns_css_math *edited = css_math_edited(*slot, edit, basis);
+    css_math_unref(*slot);
+    *slot = edited;
+}
+
+static void
+css_math_arg_fold_font_units(css_math_arg *a, const css_math_basis *basis)
+{
+    a->px += a->em * basis->em + a->rem * basis->rem + a->lh * basis->lh;
+    a->em = 0;
+    a->rem = 0;
+    a->lh = 0;
+}
+
+static gboolean
+css_math_equal(const ns_css_math *a, const ns_css_math *b)
+{
+    if (a == b) return TRUE;
+    if (!a || !b || a->fn != b->fn || a->n_args != b->n_args ||
+        a->arg_none != b->arg_none || a->depth != b->depth)
+        return FALSE;
+    for (int i = 0; i < a->n_args; i++) {
+        const css_math_arg *x = &a->args[i], *y = &b->args[i];
+        if (x->px != y->px || x->pct != y->pct || x->em != y->em ||
+            x->rem != y->rem || x->lh != y->lh || x->scale != y->scale ||
+            !css_math_equal(x->inner, y->inner))
+            return FALSE;
+    }
+    return TRUE;
+}
+
+static void css_math_append(GString *out, const ns_css_math *m);
+
+static void
+css_math_append_signed(GString *out, gsize start, double value,
+                       const char *unit)
+{
+    if (value == 0) return;
+    gboolean first = out->len == start;
+    if (!first) g_string_append(out, value < 0 ? " - " : " + ");
+    g_string_append_printf(out, "%g%s", first ? value : fabs(value), unit);
+}
+
+static void css_math_append_arg(GString *out, gsize start,
+                                const css_math_arg *a);
+
+static void
+css_math_append_inner(GString *out, gsize start, const css_math_arg *a)
+{
+    if (a->inner->fn == NS_CALC_FN_SUM && a->scale == 1) {
+        for (int i = 0; i < a->inner->n_args; i++)
+            css_math_append_arg(out, start, &a->inner->args[i]);
+        return;
+    }
+    gboolean first = out->len == start;
+    gboolean scaled = first ? a->scale != 1 : fabs(a->scale) != 1;
+    gboolean grouped = a->inner->fn == NS_CALC_FN_SUM;
+    if (!first) g_string_append(out, a->scale < 0 ? " - " : " + ");
+    if (scaled && !first) g_string_append_c(out, '(');
+    if (scaled)
+        g_string_append_printf(out, "%g * ", first ? a->scale : fabs(a->scale));
+    if (grouped) g_string_append_c(out, '(');
+    css_math_append(out, a->inner);
+    if (grouped) g_string_append_c(out, ')');
+    if (scaled && !first) g_string_append_c(out, ')');
+}
+
+static void
+css_math_append_arg(GString *out, gsize start, const css_math_arg *a)
+{
+    css_math_append_signed(out, start, a->pct, "%");
+    css_math_append_signed(out, start, a->em, "em");
+    css_math_append_signed(out, start, a->px, "px");
+    css_math_append_signed(out, start, a->rem, "rem");
+    css_math_append_signed(out, start, a->lh, "lh");
+    if (a->inner) css_math_append_inner(out, start, a);
+}
+
+static void
+css_math_append(GString *out, const ns_css_math *m)
+{
+    static const char *const names[] = {
+        "", "min(", "max(", "clamp(", "round(", "round(up, ", "round(down, ",
+        "round(to-zero, ", "mod(", "rem(", "abs(", "",
+    };
+    gboolean sum = m->fn == NS_CALC_FN_SUM;
+    g_string_append(out, names[m->fn]);
+    gsize start = out->len;
+    for (int i = 0; i < m->n_args; i++) {
+        if (!sum && i > 0) g_string_append(out, ", ");
+        if (!sum) start = out->len;
+        if (m->arg_none & (1u << i)) {
+            g_string_append(out, "none");
+            continue;
+        }
+        css_math_append_arg(out, start, &m->args[i]);
+        if (!sum && out->len == start) g_string_append(out, "0px");
+    }
+    if (!sum) g_string_append_c(out, ')');
+}
+
+static char *
+css_math_serialize(const ns_css_math *m)
+{
+    gboolean sum = m->fn == NS_CALC_FN_SUM;
+    GString *out = g_string_new(sum ? "calc(" : NULL);
+    css_math_append(out, m);
+    if (sum) g_string_append_c(out, ')');
+    return g_string_free(out, FALSE);
 }
 
 double
 ns_css_calc_math_fn_px(const ns_css_value *v, double basis)
 {
-    return calc_math_fn_eval(v->u.calc.fn, v->u.calc.arg_none, v->u.calc.args,
-                             v->u.calc.n_args, basis);
+    return css_math_px(v->u.calc.math, basis);
 }
 
-typedef struct track_math {
-    guint8 fn, n_args, arg_none;
-    ns_css_calc_arg args[4];
-} track_math;
+double
+ns_css_calc_used_px(const ns_css_value *v, double basis)
+{
+    return v->u.calc.math ? css_math_px(v->u.calc.math, basis)
+                          : v->u.calc.px + v->u.calc.pct * basis / 100.0;
+}
+
+gboolean
+ns_css_calc_has_percent(const ns_css_value *v)
+{
+    return v && v->kind == NS_CSS_V_CALC &&
+           (v->u.calc.pct != 0 ||
+            css_math_any(v->u.calc.math, css_math_arg_has_percent));
+}
+
+gboolean
+ns_css_calc_math_equal(const ns_css_value *a, const ns_css_value *b)
+{
+    return css_math_equal(a->u.calc.math, b->u.calc.math);
+}
 
 #define NS_CSS_TRACK_MATH_MAX 1024
 
-static GArray *g_track_math;
+static GPtrArray *g_track_math;
 
 static guint16
-track_math_intern(const track_math *m)
+track_math_intern(ns_css_math *m)
 {
-    if (!g_track_math)
-        g_track_math = g_array_new(FALSE, FALSE, sizeof(track_math));
+    if (!g_track_math) g_track_math = g_ptr_array_new();
     for (guint i = 0; i < g_track_math->len; i++)
-        if (memcmp(&g_array_index(g_track_math, track_math, i), m,
-                   sizeof *m) == 0)
+        if (css_math_equal(g_ptr_array_index(g_track_math, i), m))
             return (guint16)(i + 1);
     if (g_track_math->len >= NS_CSS_TRACK_MATH_MAX) return 0;
-    g_array_append_val(g_track_math, *m);
+    g_ptr_array_add(g_track_math, css_math_ref(m));
     return (guint16)g_track_math->len;
 }
 
-static const track_math *
+static const ns_css_math *
 track_math_get(guint16 math)
 {
     if (!math || !g_track_math || math > g_track_math->len) return NULL;
-    return &g_array_index(g_track_math, track_math, math - 1);
+    return g_ptr_array_index(g_track_math, math - 1);
 }
 
 double
 ns_css_track_math_px(guint16 math, double basis)
 {
-    const track_math *m = track_math_get(math);
-    return m ? calc_math_fn_eval(m->fn, m->arg_none, m->args, m->n_args, basis)
-             : 0;
-}
-
-static guint16
-track_math_from_calc(const ns_css_value *v)
-{
-    track_math m;
-    memset(&m, 0, sizeof m);
-    m.fn = v->u.calc.fn;
-    m.n_args = MIN(v->u.calc.n_args, 4);
-    m.arg_none = v->u.calc.arg_none;
-    for (int i = 0; i < m.n_args; i++) {
-        m.args[i].px = v->u.calc.args[i].px;
-        m.args[i].pct = v->u.calc.args[i].pct;
-        m.args[i].em = v->u.calc.args[i].em;
-        m.args[i].rem = v->u.calc.args[i].rem;
-    }
-    return track_math_intern(&m);
+    const ns_css_math *m = track_math_get(math);
+    return m ? css_math_px(m, basis) : 0;
 }
 
 static gboolean
 track_math_has_font_units(guint16 math)
 {
-    const track_math *m = track_math_get(math);
-    for (int i = 0; m && i < m->n_args; i++)
-        if (m->args[i].em != 0 || m->args[i].rem != 0) return TRUE;
-    return FALSE;
+    return css_math_any(track_math_get(math), css_math_arg_has_font_units);
 }
 
 static void
-track_math_fold_font_units(guint16 *math, double *px, double font_px,
-                           double root_px)
+track_math_fold_font_units(guint16 *math, double *px,
+                           const css_math_basis *units)
 {
-    const track_math *m = track_math_get(*math);
+    const ns_css_math *m = track_math_get(*math);
     if (!m) return;
-    track_math folded = *m;
-    gboolean has_pct = FALSE;
-    for (int i = 0; i < folded.n_args; i++) {
-        folded.args[i].px += folded.args[i].em * font_px +
-                             folded.args[i].rem * root_px;
-        folded.args[i].em = 0;
-        folded.args[i].rem = 0;
-        if (folded.args[i].pct != 0) has_pct = TRUE;
-    }
-    *px = calc_math_fn_eval(folded.fn, folded.arg_none, folded.args,
-                            folded.n_args, has_pct ? g_viewport_w : 0);
-    *math = has_pct ? track_math_intern(&folded) : 0;
+    ns_css_math *folded = css_math_edited(m, css_math_arg_fold_font_units,
+                                          units);
+    gboolean has_pct = css_math_any(folded, css_math_arg_has_percent);
+    *px = css_math_px(folded, has_pct ? g_viewport_w : 0);
+    *math = has_pct ? track_math_intern(folded) : 0;
+    css_math_unref(folded);
 }
 
 static double
@@ -3647,7 +3893,8 @@ font_unit_set(double *out_em, double *out_rem, ns_css_unit unit, double v,
 static gboolean
 resolve_to_px_pct_units(const char *text, gsize len, double *out_px,
                         double *out_pct, double *out_em, double *out_rem,
-                        double *out_lh)
+                        double *out_lh, ns_css_math **out_math,
+                        gboolean *out_number)
 {
     char *s = g_strndup(text, len);
     g_strstrip(s);
@@ -3661,6 +3908,12 @@ resolve_to_px_pct_units(const char *text, gsize len, double *out_px,
         char *wrapped = g_strdup_printf("calc(%s)", s);
         v = parse_calc(wrapped);
         g_free(wrapped);
+    }
+    if (v && v->kind == NS_CSS_V_CALC && v->u.calc.math && out_math) {
+        *out_math = css_math_ref(v->u.calc.math);
+        ns_css_value_free(v);
+        g_free(s);
+        return TRUE;
     }
     if (v && v->kind == NS_CSS_V_CALC) {
         if (out_em && out_rem) {
@@ -3678,6 +3931,7 @@ resolve_to_px_pct_units(const char *text, gsize len, double *out_px,
         return TRUE;
     }
     if (v && v->kind == NS_CSS_V_LENGTH) {
+        if (out_number) *out_number = v->u.length.unit == NS_CSS_UNIT_NUMBER;
         switch (v->u.length.unit) {
         case NS_CSS_UNIT_PERCENT:
             *out_pct = v->u.length.v;
@@ -3703,6 +3957,7 @@ resolve_to_px_pct_units(const char *text, gsize len, double *out_px,
     double num;
     ns_css_unit u;
     if (parse_length(s, &num, &u)) {
+        if (out_number) *out_number = u == NS_CSS_UNIT_NUMBER;
         switch (u) {
         case NS_CSS_UNIT_PERCENT: *out_pct = num; break;
         case NS_CSS_UNIT_EM:
@@ -3743,7 +3998,7 @@ resolve_to_px_pct_font(const char *text, gsize len, double *out_px,
                        double *out_pct, double *out_em, double *out_rem)
 {
     return resolve_to_px_pct_units(text, len, out_px, out_pct, out_em,
-                                   out_rem, NULL);
+                                   out_rem, NULL, NULL, NULL);
 }
 
 static gboolean
@@ -3774,11 +4029,21 @@ typedef struct ns_calc_term {
     double num;
     gboolean is_number;
     int extra_length_powers;
-    guint8 fn;
-    guint8 n_args;
-    guint8 arg_none;
-    struct { double px, pct; } args[4];
+    ns_css_math *math;
+    double scale;
 } ns_calc_term;
+
+static __thread GPtrArray *g_calc_term_math;
+
+static ns_css_math *
+calc_term_keep_math(ns_css_math *m)
+{
+    if (!g_calc_term_math)
+        g_calc_term_math = g_ptr_array_new_with_free_func(
+            (GDestroyNotify)css_math_unref);
+    g_ptr_array_add(g_calc_term_math, m);
+    return m;
+}
 
 static void
 calc_skip_ws(const char **pp, const char *end)
@@ -3789,57 +4054,43 @@ calc_skip_ws(const char **pp, const char *end)
 }
 
 static void
-calc_term_fn_scale(ns_calc_term *v, double m)
+calc_term_flatten_math(ns_calc_term *v)
 {
-    if (!v->fn) return;
-    if (!isfinite(m)) {
-        v->fn = 0;
-        return;
-    }
-    for (int i = 0; i < v->n_args; i++) {
-        v->args[i].px *= m;
-        v->args[i].pct *= m;
-    }
-    if (m >= 0) return;
-    if (v->fn == 1 || v->fn == 2) {
-        v->fn = v->fn == 1 ? 2 : 1;
-        return;
-    }
-    double lo_px = v->args[0].px, lo_pct = v->args[0].pct;
-    v->args[0] = v->args[2];
-    v->args[2].px = lo_px;
-    v->args[2].pct = lo_pct;
-    guint8 none = v->arg_none;
-    v->arg_none = (guint8)((none & 2u) | ((none & 1u) << 2) | ((none & 4u) >> 2));
+    if (!v->math) return;
+    v->px += v->scale * css_math_px(v->math, g_viewport_w);
+    v->math = NULL;
 }
 
 static void
-calc_term_fn_add(ns_calc_term *out, const ns_calc_term *rhs, double sign)
+calc_term_add_math(ns_calc_term *out, const ns_calc_term *rhs, double sign)
 {
-    if (!out->fn && !rhs->fn) return;
-    if ((out->fn && rhs->fn) || out->em != 0 || out->rem != 0 ||
-        out->lh != 0 || rhs->em != 0 || rhs->rem != 0 || rhs->lh != 0) {
-        out->fn = 0;
+    if (!rhs->math) return;
+    css_math_arg added = { .scale = sign * rhs->scale, .inner = rhs->math };
+    if (!out->math) {
+        out->math = added.inner;
+        out->scale = added.scale;
         return;
     }
-    if (out->fn) {
-        for (int i = 0; i < out->n_args; i++) {
-            out->args[i].px += sign * rhs->px;
-            out->args[i].pct += sign * rhs->pct;
+    css_math_arg args[NS_CSS_MATH_ARGS_MAX];
+    int n = 0;
+    if (out->math->fn == NS_CALC_FN_SUM &&
+        out->math->n_args < NS_CSS_MATH_ARGS_MAX) {
+        for (; n < out->math->n_args; n++) {
+            args[n] = out->math->args[n];
+            args[n].px *= out->scale;
+            args[n].pct *= out->scale;
+            args[n].em *= out->scale;
+            args[n].rem *= out->scale;
+            args[n].lh *= out->scale;
+            args[n].scale *= out->scale;
         }
-        return;
+    } else {
+        args[n++] = (css_math_arg){ .scale = out->scale, .inner = out->math };
     }
-    ns_calc_term r = *rhs;
-    calc_term_fn_scale(&r, sign);
-    if (!r.fn) return;
-    for (int i = 0; i < r.n_args; i++) {
-        r.args[i].px += out->px;
-        r.args[i].pct += out->pct;
-    }
-    out->fn = r.fn;
-    out->n_args = r.n_args;
-    out->arg_none = r.arg_none;
-    memcpy(out->args, r.args, sizeof out->args);
+    args[n++] = added;
+    out->math = calc_term_keep_math(css_math_new(NS_CALC_FN_SUM, args, n));
+    out->scale = 1;
+    if (out->math->depth > NS_CSS_MATH_DEPTH_MAX) calc_term_flatten_math(out);
 }
 
 static gboolean
@@ -3860,7 +4111,8 @@ calc_term_scale_viewport(ns_calc_term *v, double m)
 static void
 calc_term_scale(ns_calc_term *v, double m)
 {
-    calc_term_fn_scale(v, m);
+    if (isfinite(m)) v->scale *= m;
+    else calc_term_flatten_math(v);
     if (v->is_number) {
         v->num *= m;
         calc_term_scale_viewport(v, isfinite(m) ? m : 0);
@@ -3963,50 +4215,6 @@ calc_unit_value(const char *unit, double num, ns_calc_term *out)
     return TRUE;
 }
 
-/* Parses a whole calc() argument string into one term. */
-static gboolean
-calc_term_of_text(const char *text, ns_calc_term *out, int depth)
-{
-    const char *q = text, *end = text + strlen(text);
-    if (!calc_expr_parse(&q, end, out, depth + 1)) return FALSE;
-    calc_skip_ws(&q, end);
-    return q == end;
-}
-
-/* A round() nested in a larger calc() has to become one linear term, and
- * rounding a percentage is not linear: its value was taken with the
- * percentage measured against the viewport, whatever the property refers
- * to.  When the step is a pixel or less, as in the pixel-snapping idiom
- * `calc(0.02px + round(nearest, 100% + 0.2px, 1px))`, the rounded value is
- * within that step of its argument, so the argument itself stands in for
- * it and its percentage is resolved where the value is used. */
-static gboolean
-calc_round_is_pixel_snap(const char *name, const char *args,
-                         const char *close, ns_calc_term *out, int depth)
-{
-    if (g_ascii_strcasecmp(name, "round") != 0 || depth > 8) return FALSE;
-    char *parts[4] = {0};
-    int n = calc_split_args(args, close, parts, G_N_ELEMENTS(parts));
-    int vi = n > 0 && (g_ascii_strcasecmp(parts[0], "nearest") == 0 ||
-                       g_ascii_strcasecmp(parts[0], "up") == 0 ||
-                       g_ascii_strcasecmp(parts[0], "down") == 0 ||
-                       g_ascii_strcasecmp(parts[0], "to-zero") == 0) ? 1 : 0;
-    ns_calc_term a, b;
-    memset(&a, 0, sizeof a);
-    memset(&b, 0, sizeof b);
-    gboolean snap = n == vi + 2 &&
-        calc_term_of_text(parts[vi], &a, depth) &&
-        calc_term_of_text(parts[vi + 1], &b, depth) &&
-        !a.is_number && !b.is_number && a.fn == 0 && b.fn == 0 &&
-        a.pct != 0 &&
-        b.pct == 0 && b.em == 0 && b.rem == 0 && b.lh == 0 &&
-        b.vw == 0 && b.vh == 0 && b.vmin == 0 && b.vmax == 0 &&
-        b.px > 0 && b.px <= 1.0;
-    if (snap) *out = a;
-    for (int i = 0; i < n; i++) g_free(parts[i]);
-    return snap;
-}
-
 static gboolean
 calc_primary_parse(const char **pp, const char *end, ns_calc_term *out,
                    int depth)
@@ -4053,36 +4261,24 @@ calc_primary_parse(const char **pp, const char *end, ns_calc_term *out,
         const char *args = p + funcs[i].len + 1;
         const char *close = match_close_paren(args, end);
         if (!close) return FALSE;
-        if (calc_round_is_pixel_snap(funcs[i].name, args, close, out, depth)) {
-            *pp = close + 1;
-            return TRUE;
-        }
         char *frag = g_strndup(p, (gsize)(close + 1 - p));
         ns_css_value *v = parse_calc(frag);
         g_free(frag);
         if (!v) return FALSE;
         memset(out, 0, sizeof(*out));
-        if (v->kind == NS_CSS_V_CALC) {
+        if (ns_css_calc_is_math_fn(v)) {
+            out->math = calc_term_keep_math(css_math_ref(v->u.calc.math));
+            out->scale = 1;
+        } else if (v->kind == NS_CSS_V_CALC) {
             out->px = v->u.calc.px;
             out->pct = v->u.calc.pct;
             out->em = v->u.calc.em;
             out->rem = v->u.calc.rem;
+            out->lh = v->u.calc.lh;
             out->vw = v->u.calc.vw;
             out->vh = v->u.calc.vh;
             out->vmin = v->u.calc.vmin;
             out->vmax = v->u.calc.vmax;
-            if (v->u.calc.fn >= 1 && v->u.calc.fn <= 3 &&
-                v->u.calc.n_args > 0 && v->u.calc.n_args <= 4) {
-                out->fn = v->u.calc.fn;
-                out->n_args = v->u.calc.n_args;
-                out->arg_none = v->u.calc.arg_none;
-                for (int k = 0; k < out->n_args; k++) {
-                    out->args[k].px = v->u.calc.args[k].px +
-                        v->u.calc.args[k].em * 16.0 +
-                        v->u.calc.args[k].rem * g_root_font_px;
-                    out->args[k].pct = v->u.calc.args[k].pct;
-                }
-            }
         } else if (v->kind == NS_CSS_V_LENGTH) {
             double num = v->u.length.v;
             switch (v->u.length.unit) {
@@ -4158,7 +4354,7 @@ calc_primary_parse(const char **pp, const char *end, ns_calc_term *out,
 static gboolean
 calc_term_is_absolute(const ns_calc_term *v)
 {
-    return !v->fn && v->pct == 0 && v->em == 0 && v->rem == 0 && v->lh == 0;
+    return !v->math && v->pct == 0 && v->em == 0 && v->rem == 0 && v->lh == 0;
 }
 
 static int
@@ -4177,7 +4373,7 @@ static gboolean
 calc_term_same_relative_unit(const ns_calc_term *a, const ns_calc_term *b,
                              double *ratio)
 {
-    if (a->is_number || b->is_number || a->fn || b->fn || a->px != 0 ||
+    if (a->is_number || b->is_number || a->math || b->math || a->px != 0 ||
         b->px != 0 || a->lh != 0 || b->lh != 0)
         return FALSE;
     int units_a = (a->pct != 0) + (a->em != 0) + (a->rem != 0);
@@ -4295,7 +4491,7 @@ calc_expr_parse(const char **pp, const char *end, ns_calc_term *out,
             *pp = p;
             continue;
         }
-        calc_term_fn_add(out, &rhs, op == '+' ? 1.0 : -1.0);
+        calc_term_add_math(out, &rhs, op == '+' ? 1.0 : -1.0);
         if (op == '+') {
             out->px += rhs.px;
             out->pct += rhs.pct;
@@ -4442,29 +4638,6 @@ progress_operand(const char *text, double *out)
     return ty2;
 }
 
-static gboolean
-calc_arg_is_number(const char *text)
-{
-    char *s = g_strdup(text);
-    g_strstrip(s);
-    char *endp = NULL;
-    g_ascii_strtod(s, &endp);
-    gboolean num = endp && endp != s && *endp == '\0';
-    if (!num) {
-        ns_css_value *v = parse_calc(s);
-        if (!v) {
-            char *wrapped = g_strdup_printf("calc(%s)", s);
-            v = parse_calc(wrapped);
-            g_free(wrapped);
-        }
-        num = v && v->kind == NS_CSS_V_LENGTH &&
-              v->u.length.unit == NS_CSS_UNIT_NUMBER;
-        if (v) ns_css_value_free(v);
-    }
-    g_free(s);
-    return num;
-}
-
 static ns_css_value *
 calc_px_value(double px)
 {
@@ -4524,6 +4697,7 @@ parse_calc(const char *text)
     depth++;
     ns_css_value *v = parse_calc_inner(text);
     depth--;
+    if (depth == 0 && g_calc_term_math) g_ptr_array_set_size(g_calc_term_math, 0);
     return v;
 }
 
@@ -4951,58 +5125,165 @@ ns_css_math_canonical(const char *value)
 }
 
 typedef struct {
-    double px, pct;
+    css_math_arg value;
     gboolean number;
 } calc_arg;
+
+static void
+calc_arg_clear(calc_arg *a)
+{
+    g_clear_pointer(&a->value.inner, css_math_unref);
+}
 
 static gboolean
 calc_arg_parse(const char *text, calc_arg *out)
 {
-    out->px = out->pct = 0;
-    if (!resolve_to_px_pct(text, strlen(text), &out->px, &out->pct)) {
-        char *w = g_strdup_printf("calc(%s)", text);
-        gboolean ok = resolve_to_px_pct(w, strlen(w), &out->px, &out->pct);
-        g_free(w);
-        if (!ok) return FALSE;
-    }
-    out->number = calc_arg_is_number(text);
+    memset(out, 0, sizeof *out);
+    css_math_arg *a = &out->value;
+    if (!resolve_to_px_pct_units(text, strlen(text), &a->px, &a->pct, &a->em,
+                                 &a->rem, &a->lh, &a->inner, &out->number))
+        return FALSE;
+    a->scale = 1;
     return TRUE;
 }
 
-static ns_css_value *
-calc_stepped_result(guint8 fn, const calc_arg *a, double r)
+static gboolean
+calc_arg_is_absolute(const calc_arg *a)
 {
-    int n = fn == NS_CALC_FN_ABS ? 1 : 2;
-    int numbers = 0;
-    gboolean basis = FALSE;
+    return a->value.pct == 0 && !a->value.inner &&
+           !css_math_arg_has_font_units(&a->value);
+}
+
+static ns_css_value *
+calc_args_value(guint8 fn, const calc_arg *args, int n, guint8 arg_none)
+{
+    css_math_arg values[NS_CSS_MATH_ARGS_MAX];
+    css_math_basis basis = css_math_default_basis(g_viewport_w);
+    int numbers = 0, given = 0;
+    gboolean absolute = TRUE, undefined = FALSE;
     for (int i = 0; i < n; i++) {
-        if (a[i].number) numbers++;
-        if (a[i].pct != 0) basis = TRUE;
+        values[i] = args[i].value;
+        if (arg_none & (1u << i)) continue;
+        given++;
+        if (args[i].number) numbers++;
+        if (!calc_arg_is_absolute(&args[i])) absolute = FALSE;
+        if (isnan(css_math_arg_eval(&values[i], &basis))) undefined = TRUE;
     }
-    if (numbers == n) return calc_num_value(r);
-    if (numbers > 0) return NULL;
-    if (!basis) return calc_px_value(r);
-    ns_css_value *v = ns_css_value_new(NS_CSS_V_CALC);
-    v->u.calc.px = r;
-    v->u.calc.fn = fn;
-    v->u.calc.n_args = (guint8)n;
-    for (int i = 0; i < n; i++) {
-        v->u.calc.args[i].px = a[i].px;
-        v->u.calc.args[i].pct = a[i].pct;
+    if (numbers != 0 && numbers != given) return NULL;
+    ns_css_math *m = css_math_new(fn, values, n);
+    m->arg_none = arg_none;
+    double px = undefined ? NAN : css_math_eval(m, &basis);
+    gboolean keep = !absolute && m->depth <= NS_CSS_MATH_DEPTH_MAX;
+    ns_css_value *v = numbers ? calc_num_value(px)
+                    : keep ? ns_css_value_new(NS_CSS_V_CALC) : calc_px_value(px);
+    if (keep && !numbers) {
+        v->u.calc.px = px;
+        v->u.calc.math = css_math_ref(m);
     }
+    css_math_unref(m);
     return v;
 }
 
 static ns_css_value *
 calc_stepped_fn_value(guint8 fn, char **parts, int n)
 {
-    calc_arg a[2] = { { 0, 0, FALSE }, { 1, 0, TRUE } };
-    double k[2];
-    for (int i = 0; i < n; i++)
-        if (!calc_arg_parse(parts[i], &a[i])) return NULL;
-    for (int i = 0; i < 2; i++)
-        k[i] = a[i].px + a[i].pct * 0.01 * g_viewport_w;
-    return calc_stepped_result(fn, a, calc_stepped_eval(fn, k));
+    calc_arg a[2] = { { { 0 }, FALSE }, { { .px = 1, .scale = 1 }, TRUE } };
+    ns_css_value *out = NULL;
+    gboolean ok = TRUE;
+    for (int i = 0; i < n && ok; i++) ok = calc_arg_parse(parts[i], &a[i]);
+    if (ok) out = calc_args_value(fn, a, fn == NS_CALC_FN_ABS ? 1 : 2, 0);
+    calc_arg_clear(&a[0]);
+    calc_arg_clear(&a[1]);
+    return out;
+}
+
+static int
+calc_arg_single_unit(const css_math_arg *a, double *value)
+{
+    const double parts[] = { a->px, a->pct, a->em, a->rem, a->lh };
+    int unit = -1;
+    if (a->inner) return -1;
+    for (int i = 0; i < (int)G_N_ELEMENTS(parts); i++) {
+        if (parts[i] == 0) continue;
+        if (unit >= 0) return -1;
+        unit = i;
+    }
+    unit = MAX(unit, 0);
+    *value = parts[unit];
+    return unit;
+}
+
+static void
+calc_minmax_arg_add(guint8 fn, calc_arg *args, int *n, calc_arg *added)
+{
+    int full = *n == NS_CSS_MATH_ARGS_MAX;
+    if (full && !calc_arg_is_absolute(added)) {
+        css_math_basis basis = css_math_default_basis(g_viewport_w);
+        double px = css_math_arg_eval(&added->value, &basis);
+        calc_arg_clear(added);
+        added->value = (css_math_arg){ .px = px, .scale = 1 };
+    }
+    double value = 0, kept = 0;
+    int unit = calc_arg_single_unit(&added->value, &value);
+    for (int i = 0; i < *n && unit >= 0; i++) {
+        if (args[i].number != added->number ||
+            calc_arg_single_unit(&args[i].value, &kept) != unit)
+            continue;
+        if (isnan(value) || (fn == NS_CALC_FN_MIN ? value < kept : value > kept))
+            args[i].value = added->value;
+        return;
+    }
+    if (!full) args[(*n)++] = *added;
+    else calc_arg_clear(added);
+}
+
+static ns_css_value *
+calc_linear_value(const css_math_arg *a)
+{
+    ns_css_value *v = ns_css_value_new(NS_CSS_V_CALC);
+    v->u.calc.px = a->px;
+    v->u.calc.pct = a->pct;
+    v->u.calc.em = a->em;
+    v->u.calc.rem = a->rem;
+    v->u.calc.lh = a->lh;
+    return v;
+}
+
+static ns_css_value *
+calc_compare_fn_parse(guint8 fn, const char *args_text, const char *body_end)
+{
+    calc_arg args[NS_CSS_MATH_ARGS_MAX];
+    int n = 0;
+    guint8 arg_none = 0;
+    gboolean ok = TRUE;
+    const char *seg = args_text;
+    int depth = 0;
+    for (const char *q = args_text; q <= body_end && ok; q++) {
+        if (q < body_end && *q == '(') depth++;
+        else if (q < body_end && *q == ')') depth--;
+        if (q < body_end && (*q != ',' || depth != 0)) continue;
+        char *part = g_strndup(seg, (gsize)(q - seg));
+        g_strstrip(part);
+        calc_arg added = { { 0 }, FALSE };
+        if (fn == NS_CALC_FN_CLAMP) {
+            gboolean none = g_ascii_strcasecmp(part, "none") == 0;
+            ok = n < 3 && (none ? n != 1 : calc_arg_parse(part, &added));
+            if (ok && none) arg_none |= (guint8)(1u << n);
+            if (ok) args[n++] = added;
+        } else {
+            ok = calc_arg_parse(part, &added);
+            if (ok) calc_minmax_arg_add(fn, args, &n, &added);
+        }
+        g_free(part);
+        seg = q + 1;
+    }
+    if (fn == NS_CALC_FN_CLAMP && n != 3) ok = FALSE;
+    if (ok && n == 1 && !calc_arg_is_absolute(&args[0]) && !args[0].value.inner)
+        return calc_linear_value(&args[0].value);
+    ns_css_value *out = ok && n > 0 ? calc_args_value(fn, args, n, arg_none)
+                                    : NULL;
+    for (int i = 0; i < n; i++) calc_arg_clear(&args[i]);
+    return out;
 }
 
 static ns_css_value *
@@ -5154,100 +5435,7 @@ parse_calc_inner(const char *text)
         for (int i = 0; i < n; i++) g_free(parts[i]);
         return out;
     }
-    if (fn != 0) {
-        double values_px[8] = {0};
-        double values_pct[8] = {0};
-        double values_em[8] = {0};
-        double values_rem[8] = {0};
-        gboolean is_none[8] = {0};
-        int num_count = 0;
-        int none_count = 0;
-        gboolean ok = TRUE;
-        int n = 0;
-        const char *seg = args;
-        int depth = 0;
-        for (const char *q = args; q <= body_end; q++) {
-            if (q < body_end && *q == '(') depth++;
-            else if (q < body_end && *q == ')') depth--;
-            if (q == body_end || (*q == ',' && depth == 0)) {
-                int slot = n < 8 ? n : 7;
-                char *part = g_strndup(seg, (gsize)(q - seg));
-                g_strstrip(part);
-                if (g_ascii_strcasecmp(part, "none") == 0) {
-                    is_none[slot] = TRUE;
-                    none_count++;
-                    if (fn != 3) ok = FALSE;
-                } else if (!resolve_to_px_pct_font(part, strlen(part),
-                                                   &values_px[slot],
-                                                   &values_pct[slot],
-                                                   &values_em[slot],
-                                                   &values_rem[slot])) {
-                    ok = FALSE;
-                } else if (calc_arg_is_number(part)) {
-                    num_count++;
-                }
-                g_free(part);
-                n++;
-                seg = q + 1;
-            }
-        }
-        if (n == 0 || !ok) return NULL;
-        int non_none = n - none_count;
-        if (num_count != 0 && num_count != non_none) return NULL;
-        if (fn == 3 && (n != 3 || is_none[1])) return NULL;
-        gboolean all_numbers = non_none > 0 && num_count == non_none;
-        if (n > 8) n = 8;
-        double keys[8] = {0};
-        gboolean font_relative = FALSE;
-        for (int i = 0; i < n; i++) {
-            keys[i] = values_px[i] + values_em[i] * 16.0 +
-                      values_rem[i] * g_root_font_px +
-                      values_pct[i] * 0.01 * g_viewport_w;
-            if (values_em[i] != 0 || values_rem[i] != 0) font_relative = TRUE;
-        }
-        double out_px;
-        if (fn == 3) {
-            double min_v = is_none[0] ? -HUGE_VAL : keys[0];
-            double val_v = keys[1];
-            double max_v = is_none[2] ? HUGE_VAL : keys[2];
-            if (isnan(min_v) || isnan(val_v) || isnan(max_v)) {
-                out_px = NAN;
-            } else {
-                out_px = val_v;
-                if (out_px > max_v) out_px = max_v;
-                if (out_px < min_v) out_px = min_v;
-            }
-        } else {
-            out_px = keys[0];
-            gboolean any_nan = isnan(keys[0]);
-            for (int i = 1; i < n; i++) {
-                if (isnan(keys[i])) any_nan = TRUE;
-                if (fn == 1 && keys[i] < out_px) out_px = keys[i];
-                if (fn == 2 && keys[i] > out_px) out_px = keys[i];
-            }
-            if (any_nan) out_px = NAN;
-        }
-        if (all_numbers) return calc_num_value(out_px);
-        gboolean basis_dependent = n <= 4;
-        if (basis_dependent) {
-            basis_dependent = font_relative;
-            for (int i = 0; i < n; i++)
-                if (values_pct[i] != 0) basis_dependent = TRUE;
-        }
-        if (!basis_dependent) return calc_px_value(out_px);
-        ns_css_value *mv = ns_css_value_new(NS_CSS_V_CALC);
-        mv->u.calc.px = out_px;
-        mv->u.calc.fn = (guint8)fn;
-        mv->u.calc.n_args = (guint8)n;
-        for (int i = 0; i < n; i++) {
-            mv->u.calc.args[i].px  = values_px[i];
-            mv->u.calc.args[i].pct = values_pct[i];
-            mv->u.calc.args[i].em  = values_em[i];
-            mv->u.calc.args[i].rem = values_rem[i];
-            if (is_none[i]) mv->u.calc.arg_none |= (guint8)(1u << i);
-        }
-        return mv;
-    }
+    if (fn != 0) return calc_compare_fn_parse((guint8)fn, args, body_end);
     text = args;
     const char *end = body_end;
     double pct = 0;
@@ -5272,19 +5460,17 @@ parse_calc_inner(const char *text)
         }
     }
     if (!parsed) return NULL;
-    ns_css_value *v = ns_css_value_new(NS_CSS_V_CALC);
-    if (term.fn) {
-        v->u.calc.px = px + (em + lh * 1.2) * 16.0 + rem * g_root_font_px +
-                       pct * 0.01 * g_viewport_w;
-        v->u.calc.fn = term.fn;
-        v->u.calc.n_args = term.n_args;
-        v->u.calc.arg_none = term.arg_none;
-        for (int k = 0; k < term.n_args; k++) {
-            v->u.calc.args[k].px = term.args[k].px;
-            v->u.calc.args[k].pct = term.args[k].pct;
-        }
-        return v;
+    if (term.math) {
+        calc_arg sum = { { px, pct, em, rem, lh, term.scale, term.math }, FALSE };
+        if (term.scale != 1 || px != 0 || pct != 0 || em != 0 || rem != 0 ||
+            lh != 0)
+            return calc_args_value(NS_CALC_FN_SUM, &sum, 1, 0);
+        ns_css_value *same = ns_css_value_new(NS_CSS_V_CALC);
+        same->u.calc.math = css_math_ref(term.math);
+        same->u.calc.px = css_math_px(term.math, g_viewport_w);
+        return same;
     }
+    ns_css_value *v = ns_css_value_new(NS_CSS_V_CALC);
     v->u.calc.pct = pct;
     v->u.calc.px  = px;
     v->u.calc.em  = em;
@@ -5415,7 +5601,7 @@ parse_math_track(const char *start, gsize len, ns_css_track *out)
         if (ns_css_calc_is_math_fn(cv)) {
             out->kind = NS_CSS_TRACK_PX;
             out->v = cv->u.calc.px;
-            out->math = track_math_from_calc(cv);
+            out->math = track_math_intern(cv->u.calc.math);
         } else if (cv->u.calc.pct != 0 && cv->u.calc.px == 0 &&
             cv->u.calc.em == 0 && cv->u.calc.rem == 0 && cv->u.calc.lh == 0) {
             out->kind = NS_CSS_TRACK_PERCENT;
@@ -6417,7 +6603,8 @@ shadow_length_token(const char *tok, gboolean allow_negative, GString *out)
     }
     ns_css_value *calc = parse_calc(tok);
     if (!calc) return FALSE;
-    gboolean ok = (calc->kind == NS_CSS_V_CALC && calc->u.calc.pct == 0) ||
+    gboolean ok = (calc->kind == NS_CSS_V_CALC &&
+                   !ns_css_calc_has_percent(calc)) ||
                   (calc->kind == NS_CSS_V_LENGTH &&
                    calc->u.length.unit != NS_CSS_UNIT_PERCENT &&
                    calc->u.length.unit != NS_CSS_UNIT_NUMBER);
@@ -8846,7 +9033,8 @@ parse_translate_len(const char *s, ns_css_transform_op *op, int axis)
     gboolean *is_percent = axis == 0 ? &op->a_is_percent
                          : axis == 1 ? &op->b_is_percent : NULL;
     double px = 0, pct = 0, em = 0, rem = 0, lh = 0;
-    if (!resolve_to_px_pct_units(s, strlen(s), &px, &pct, &em, &rem, &lh)) {
+    if (!resolve_to_px_pct_units(s, strlen(s), &px, &pct, &em, &rem, &lh,
+                                 NULL, NULL)) {
         gboolean fallback_pct = FALSE;
         if (!parse_transform_len(s, field, &fallback_pct)) return FALSE;
         if (is_percent) *is_percent = fallback_pct;
@@ -13868,7 +14056,7 @@ numeric_value_valid_for_prop(ns_css_prop prop, const ns_css_value *v)
     if (!v) return FALSE;
     if (prop_rejects_percent(prop) && ((v->kind == NS_CSS_V_LENGTH &&
                            v->u.length.unit == NS_CSS_UNIT_PERCENT) ||
-                          (v->kind == NS_CSS_V_CALC && v->u.calc.pct != 0)))
+                          ns_css_calc_has_percent(v)))
         return FALSE;
     if (v->kind == NS_CSS_V_LENGTH) {
         ns_css_unit unit = v->u.length.unit;
@@ -15266,7 +15454,7 @@ parse_def_length(const prop_def *def, const char *t)
         if (v->u.length.unit == NS_CSS_UNIT_PERCENT && !allow_percent) ok = FALSE;
         if (nonnegative && v->u.length.v < 0) ok = FALSE;
     } else if (v->kind == NS_CSS_V_CALC) {
-        if (!allow_percent && v->u.calc.pct != 0) ok = FALSE;
+        if (!allow_percent && ns_css_calc_has_percent(v)) ok = FALSE;
     } else {
         ok = FALSE;
     }
@@ -15302,7 +15490,7 @@ parse_def_number(const prop_def *def, const char *t)
         v->u.length.unit = unit;
     }
     double num = 0;
-    gboolean percent_calc = v->kind == NS_CSS_V_CALC && !v->u.calc.fn &&
+    gboolean percent_calc = v->kind == NS_CSS_V_CALC && !v->u.calc.math &&
                             v->u.calc.px == 0 && v->u.calc.em == 0 && v->u.calc.rem == 0 && v->u.calc.lh == 0;
     gboolean ok = percent_calc ||
                   (v->kind == NS_CSS_V_LENGTH &&
@@ -22368,7 +22556,7 @@ font_face_size_adjust_descriptor(const char *val, double *scale)
                 has_percent) {
                 ns_css_value *v = parse_calc(val);
                 if (v && v->kind == NS_CSS_V_CALC) {
-                    double pct = v->u.calc.fn
+                    double pct = v->u.calc.math
                         ? ns_css_calc_math_fn_px(v, 100.0) : v->u.calc.pct;
                     *scale = fmax(0, pct) / 100.0;
                 }
@@ -31185,12 +31373,12 @@ value_lerp_lengths(const ns_css_value *a, const ns_css_value *b, double t,
     if ((a->kind == NS_CSS_V_LENGTH || a->kind == NS_CSS_V_CALC) &&
         (b->kind == NS_CSS_V_LENGTH || b->kind == NS_CSS_V_CALC)) {
         double apx = 0, apct = 0, aem = 0, bpx = 0, bpct = 0, bem = 0;
-        if (a->kind == NS_CSS_V_CALC) { apx = a->u.calc.px; apct = a->u.calc.pct; aem = a->u.calc.em; if (a->u.calc.fn) return FALSE; }
+        if (a->kind == NS_CSS_V_CALC) { apx = a->u.calc.px; apct = a->u.calc.pct; aem = a->u.calc.em; if (a->u.calc.math) return FALSE; }
         else if (a->u.length.unit == NS_CSS_UNIT_PX) apx = a->u.length.v;
         else if (a->u.length.unit == NS_CSS_UNIT_PERCENT) apct = a->u.length.v;
         else if (a->u.length.unit == NS_CSS_UNIT_EM) aem = a->u.length.v;
         else return FALSE;
-        if (b->kind == NS_CSS_V_CALC) { bpx = b->u.calc.px; bpct = b->u.calc.pct; bem = b->u.calc.em; if (b->u.calc.fn) return FALSE; }
+        if (b->kind == NS_CSS_V_CALC) { bpx = b->u.calc.px; bpct = b->u.calc.pct; bem = b->u.calc.em; if (b->u.calc.math) return FALSE; }
         else if (b->u.length.unit == NS_CSS_UNIT_PX) bpx = b->u.length.v;
         else if (b->u.length.unit == NS_CSS_UNIT_PERCENT) bpct = b->u.length.v;
         else if (b->u.length.unit == NS_CSS_UNIT_EM) bem = b->u.length.v;
@@ -31694,7 +31882,7 @@ value_length_parts(const ns_css_value *v, double *px, double *pct, double *em)
 {
     *px = *pct = *em = 0;
     if (v->kind == NS_CSS_V_CALC) {
-        if (v->u.calc.fn) return FALSE;
+        if (v->u.calc.math) return FALSE;
         *px = v->u.calc.px;
         *pct = v->u.calc.pct;
         *em = v->u.calc.em;
@@ -32206,6 +32394,7 @@ value_serialize_one(const ns_css_value *v)
         return g_string_free(s, FALSE);
     }
     case NS_CSS_V_CALC: {
+        if (v->u.calc.math) return css_math_serialize(v->u.calc.math);
         const struct { double v; const char *unit; } part[] = {
             { v->u.calc.pct, "%" }, { v->u.calc.em, "em" },
             { v->u.calc.px, "px" }, { v->u.calc.rem, "rem" },
@@ -33572,7 +33761,7 @@ ns_css_value_absolutize(ns_css_value *v, int prop, const ns_style *st)
         (v->u.length.unit == NS_CSS_UNIT_EM || v->u.length.unit == NS_CSS_UNIT_REM)) {
         v->u.length.v *= v->u.length.unit == NS_CSS_UNIT_EM ? font_px : 16.0;
         v->u.length.unit = NS_CSS_UNIT_PX;
-    } else if (v->kind == NS_CSS_V_CALC && !v->u.calc.fn &&
+    } else if (v->kind == NS_CSS_V_CALC && !v->u.calc.math &&
                (v->u.calc.em != 0 || v->u.calc.rem != 0)) {
         v->u.calc.px += v->u.calc.em * font_px + v->u.calc.rem * 16.0;
         v->u.calc.em = 0;
@@ -33605,7 +33794,7 @@ track_length_computed_append(GString *out, const char *tok, gsize len,
         if (has_pct) pct = v->u.length.v;
         ok = has_pct || track_length_absolute(v->u.length.unit, v->u.length.v,
                                               font_px, root_px, &px);
-    } else if (v && v->kind == NS_CSS_V_CALC && !v->u.calc.fn &&
+    } else if (v && v->kind == NS_CSS_V_CALC && !v->u.calc.math &&
                v->u.calc.vw == 0 && v->u.calc.vh == 0 &&
                v->u.calc.vmin == 0 && v->u.calc.vmax == 0) {
         px = v->u.calc.px + v->u.calc.em * font_px + v->u.calc.rem * root_px;
@@ -35518,6 +35707,34 @@ beyond_layout_limit(double v)
 }
 
 static gboolean
+css_math_arg_beyond_limit(const css_math_arg *a)
+{
+    return beyond_layout_limit(a->px) || beyond_layout_limit(a->pct);
+}
+
+static void
+css_math_arg_saturate(css_math_arg *a, const css_math_basis *basis)
+{
+    (void)basis;
+    a->px = ns_css_length_saturate(a->px);
+    a->pct = ns_css_length_saturate(a->pct);
+}
+
+static gboolean
+css_math_arg_not_finite(const css_math_arg *a)
+{
+    return !isfinite(a->px) || !isfinite(a->pct);
+}
+
+static void
+css_math_arg_clamp_finite(css_math_arg *a, const css_math_basis *basis)
+{
+    (void)basis;
+    a->px = calc_clamp_finite(a->px);
+    a->pct = calc_clamp_finite(a->pct);
+}
+
+static gboolean
 length_beyond_layout_limit(const ns_css_value *v)
 {
     if (v->kind == NS_CSS_V_LENGTH)
@@ -35537,11 +35754,7 @@ length_beyond_layout_limit(const ns_css_value *v)
     if (v->kind != NS_CSS_V_CALC) return FALSE;
     if (beyond_layout_limit(v->u.calc.px) || beyond_layout_limit(v->u.calc.pct))
         return TRUE;
-    for (int i = 0; i < v->u.calc.n_args && i < 4; i++)
-        if (beyond_layout_limit(v->u.calc.args[i].px) ||
-            beyond_layout_limit(v->u.calc.args[i].pct))
-            return TRUE;
-    return FALSE;
+    return css_math_any(v->u.calc.math, css_math_arg_beyond_limit);
 }
 
 static ns_css_value *
@@ -35564,10 +35777,7 @@ style_saturate_length(ns_style *out, int prop)
     }
     v->u.calc.px = ns_css_length_saturate(v->u.calc.px);
     v->u.calc.pct = ns_css_length_saturate(v->u.calc.pct);
-    for (int i = 0; i < v->u.calc.n_args && i < 4; i++) {
-        v->u.calc.args[i].px = ns_css_length_saturate(v->u.calc.args[i].px);
-        v->u.calc.args[i].pct = ns_css_length_saturate(v->u.calc.args[i].pct);
-    }
+    css_math_replace(&v->u.calc.math, css_math_arg_saturate, NULL);
     return v;
 }
 
@@ -35590,10 +35800,7 @@ calc_value_is_finite(const ns_css_value *v)
     if (!isfinite(v->u.calc.px) || !isfinite(v->u.calc.pct) ||
         !isfinite(v->u.calc.em) || !isfinite(v->u.calc.rem))
         return FALSE;
-    for (int i = 0; i < v->u.calc.n_args && i < 4; i++)
-        if (!isfinite(v->u.calc.args[i].px) || !isfinite(v->u.calc.args[i].pct))
-            return FALSE;
-    return TRUE;
+    return !css_math_any(v->u.calc.math, css_math_arg_not_finite);
 }
 
 static void
@@ -35620,10 +35827,7 @@ calc_value_clamp_finite(ns_css_value *v)
     v->u.calc.pct = calc_clamp_finite(v->u.calc.pct);
     v->u.calc.em = calc_clamp_finite(v->u.calc.em);
     v->u.calc.rem = calc_clamp_finite(v->u.calc.rem);
-    for (int i = 0; i < v->u.calc.n_args && i < 4; i++) {
-        v->u.calc.args[i].px = calc_clamp_finite(v->u.calc.args[i].px);
-        v->u.calc.args[i].pct = calc_clamp_finite(v->u.calc.args[i].pct);
-    }
+    css_math_replace(&v->u.calc.math, css_math_arg_clamp_finite, NULL);
 }
 
 static gboolean
@@ -35637,60 +35841,31 @@ transform_has_font_units(const ns_css_transform *tf)
     return FALSE;
 }
 
-static gboolean
-calc_has_percent(const ns_css_value *v)
-{
-    if (v->u.calc.pct != 0) return TRUE;
-    for (int i = 0; i < v->u.calc.n_args && i < 4; i++)
-        if (v->u.calc.args[i].pct != 0) return TRUE;
-    return FALSE;
-}
-
 static void
 calc_fold_percent(ns_css_value *v, double basis)
 {
-    if (v->u.calc.fn && v->u.calc.n_args) {
-        for (int i = 0; i < v->u.calc.n_args && i < 4; i++) {
-            v->u.calc.args[i].px += v->u.calc.args[i].pct * basis / 100.0;
-            v->u.calc.args[i].pct = 0;
-        }
-        v->u.calc.px = ns_css_calc_math_fn_px(v, basis);
-        v->u.calc.fn = 0;
-        v->u.calc.n_args = 0;
-        v->u.calc.arg_none = 0;
-    } else {
-        v->u.calc.px += v->u.calc.pct * basis / 100.0;
-    }
+    v->u.calc.px = ns_css_calc_used_px(v, basis);
     v->u.calc.pct = 0;
+    g_clear_pointer(&v->u.calc.math, css_math_unref);
 }
 
 static gboolean
 calc_args_have_font_units(const ns_css_value *v)
 {
-    if (!v || v->kind != NS_CSS_V_CALC || !v->u.calc.fn) return FALSE;
-    for (int i = 0; i < v->u.calc.n_args && i < 4; i++)
-        if (v->u.calc.args[i].em != 0 || v->u.calc.args[i].rem != 0)
-            return TRUE;
-    return FALSE;
+    return ns_css_calc_is_math_fn(v) &&
+           css_math_any(v->u.calc.math, css_math_arg_has_font_units);
 }
 
 static void
-calc_fold_arg_font_units(ns_css_value *v, double em_px, double rem_px)
+calc_fold_arg_font_units(ns_css_value *v, const css_math_basis *units)
 {
-    gboolean has_pct = FALSE;
-    for (int i = 0; i < v->u.calc.n_args && i < 4; i++) {
-        v->u.calc.args[i].px += v->u.calc.args[i].em * em_px +
-                                v->u.calc.args[i].rem * rem_px;
-        v->u.calc.args[i].em = 0;
-        v->u.calc.args[i].rem = 0;
-        if (v->u.calc.args[i].pct != 0) has_pct = TRUE;
-    }
+    css_math_replace(&v->u.calc.math, css_math_arg_fold_font_units, units);
     double px = ns_css_calc_math_fn_px(v, 0);
-    if (has_pct) {
+    if (ns_css_calc_has_percent(v)) {
         v->u.calc.px = px;
         return;
     }
-    v->kind = NS_CSS_V_LENGTH;
+    ns_css_value_set_kind(v, NS_CSS_V_LENGTH);
     v->u.length.v = px;
     v->u.length.unit = NS_CSS_UNIT_PX;
 }
@@ -35715,7 +35890,7 @@ style_line_height_px(const ns_style *s, double font_px, double root_px)
         case NS_CSS_UNIT_REM:     return v->u.length.v * root_px;
         default: break;
         }
-    } else if (v && v->kind == NS_CSS_V_CALC && !v->u.calc.fn) {
+    } else if (v && v->kind == NS_CSS_V_CALC && !v->u.calc.math) {
         return v->u.calc.px + v->u.calc.em * font_px +
                v->u.calc.rem * root_px + v->u.calc.pct * font_px / 100.0;
     }
@@ -35740,7 +35915,7 @@ length_unit_is_relative(ns_css_unit unit)
 static gboolean
 calc_has_relative_units(const ns_css_value *v)
 {
-    if (v->u.calc.fn) return calc_args_have_font_units(v);
+    if (v->u.calc.math) return calc_args_have_font_units(v);
     double sum = fabs(v->u.calc.em) + fabs(v->u.calc.rem) +
                  fabs(v->u.calc.lh) + fabs(v->u.calc.vw) +
                  fabs(v->u.calc.vh) + fabs(v->u.calc.vmin) + fabs(v->u.calc.vmax);
@@ -35802,9 +35977,11 @@ calc_resolve_relative_units(ns_css_value *v, const layer_units_ctx *c)
 static void
 layer_value_resolve_units(ns_css_value *v, const layer_units_ctx *c)
 {
-    if (calc_args_have_font_units(v))
-        calc_fold_arg_font_units(v, c->font_px, c->root_px);
-    if (v->kind == NS_CSS_V_CALC && !v->u.calc.fn) {
+    if (calc_args_have_font_units(v)) {
+        css_math_basis units = { 0, c->font_px, c->root_px, c->line_px };
+        calc_fold_arg_font_units(v, &units);
+    }
+    if (v->kind == NS_CSS_V_CALC && !v->u.calc.math) {
         calc_resolve_relative_units(v, c);
     } else if (v->kind == NS_CSS_V_SIZE) {
         size_side_resolve(&v->u.size.w, &v->u.size.w_unit, v->u.size.w_auto, c);
@@ -35873,7 +36050,7 @@ resolve_em_units(ns_style *out, const ns_style *parent_style, double root_px)
                      fsv->u.calc.rem * font_rem_px +
                      fsv->u.calc.pct * parent_px / 100.0 +
                      calc_viewport_refresh_px(fsv);
-    } else if (calc_args_have_font_units(out->values[NS_CSS_FONT_SIZE])) {
+    } else if (ns_css_calc_is_math_fn(out->values[NS_CSS_FONT_SIZE])) {
         double parent_px = 16;
         if (parent_style && parent_style->values[NS_CSS_FONT_SIZE] &&
             parent_style->values[NS_CSS_FONT_SIZE]->kind == NS_CSS_V_LENGTH &&
@@ -35881,9 +36058,14 @@ resolve_em_units(ns_style *out, const ns_style *parent_style, double root_px)
                 NS_CSS_UNIT_PX)
             parent_px = parent_style->values[NS_CSS_FONT_SIZE]->u.length.v;
         ns_css_value *fsv = ns_css_value_cow(out, NS_CSS_FONT_SIZE);
-        calc_fold_arg_font_units(fsv, parent_px, font_rem_px);
-        my_font_px = fsv->kind == NS_CSS_V_LENGTH
-            ? fsv->u.length.v : ns_css_calc_math_fn_px(fsv, parent_px);
+        css_math_basis basis = {
+            parent_px, parent_px, font_rem_px,
+            style_line_height_px(parent_style, parent_px, font_rem_px),
+        };
+        my_font_px = css_math_eval(fsv->u.calc.math, &basis);
+        ns_css_value_set_kind(fsv, NS_CSS_V_LENGTH);
+        fsv->u.length.v = my_font_px;
+        fsv->u.length.unit = NS_CSS_UNIT_PX;
     }
     if (isnan(my_font_px) || my_font_px < 0) my_font_px = 0;
     if (root_px <= 0) root_px = my_font_px;
@@ -35960,12 +36142,11 @@ resolve_em_units(ns_style *out, const ns_style *parent_style, double root_px)
                 t->min_v += t->min_em * my_font_px + t->min_rem * root_px;
                 t->min_em = 0;
                 t->min_rem = 0;
+                css_math_basis units = { 0, my_font_px, root_px, my_line_px };
                 if (track_math_has_font_units(t->math))
-                    track_math_fold_font_units(&t->math, &t->v, my_font_px,
-                                               root_px);
+                    track_math_fold_font_units(&t->math, &t->v, &units);
                 if (track_math_has_font_units(t->min_math))
-                    track_math_fold_font_units(&t->min_math, &t->min_v,
-                                               my_font_px, root_px);
+                    track_math_fold_font_units(&t->min_math, &t->min_v, &units);
             }
             if (length_beyond_layout_limit(v)) style_saturate_length(out, i);
             continue;
@@ -35988,12 +36169,14 @@ resolve_em_units(ns_style *out, const ns_style *parent_style, double root_px)
         }
         if (calc_args_have_font_units(v)) {
             v = ns_css_value_cow(out, i);
-            calc_fold_arg_font_units(v, my_font_px, root_px);
+            css_math_basis units = { 0, my_font_px, root_px, my_line_px };
+            calc_fold_arg_font_units(v, &units);
             if (v->kind != NS_CSS_V_CALC) continue;
         }
         if (v->kind == NS_CSS_V_CALC) {
             double viewport_refresh = calc_viewport_refresh_px(v);
-            gboolean line_pct = i == NS_CSS_LINE_HEIGHT && calc_has_percent(v);
+            gboolean line_pct = i == NS_CSS_LINE_HEIGHT &&
+                                ns_css_calc_has_percent(v);
             if (v->u.calc.em == 0 && v->u.calc.rem == 0 &&
                 v->u.calc.lh == 0 &&
                 v->u.calc.vw == 0 && v->u.calc.vh == 0 &&
@@ -36011,7 +36194,7 @@ resolve_em_units(ns_style *out, const ns_style *parent_style, double root_px)
             v->u.calc.vmin = 0;
             v->u.calc.vmax = 0;
             if (line_pct) calc_fold_percent(v, my_font_px);
-            if (prop_requires_nonnegative((ns_css_prop)i) && !v->u.calc.fn &&
+            if (prop_requires_nonnegative((ns_css_prop)i) && !v->u.calc.math &&
                 v->u.calc.pct == 0 && v->u.calc.px < 0) {
                 v->kind = NS_CSS_V_LENGTH;
                 v->u.length.unit = NS_CSS_UNIT_PX;

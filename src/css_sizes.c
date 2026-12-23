@@ -57,13 +57,8 @@ sizes_eval_length(const char *text, double *out_px)
         *out_px = ns_css_dimension_px(v, 16.0, 0);
         ok = TRUE;
     } else if (v && v->kind == NS_CSS_V_CALC) {
-        gboolean has_pct = v->u.calc.pct != 0.0;
-        gboolean math_fn = ns_css_calc_is_math_fn(v);
-        if (math_fn)
-            for (int i = 0; i < v->u.calc.n_args; i++)
-                if (v->u.calc.args[i].pct != 0.0) has_pct = TRUE;
-        if (!has_pct) {
-            *out_px = math_fn ? ns_css_calc_math_fn_px(v, 1.0)
+        if (!ns_css_calc_has_percent(v)) {
+            *out_px = ns_css_calc_is_math_fn(v) ? ns_css_calc_math_fn_px(v, 1.0)
                               : v->u.calc.px +
                                 (v->u.calc.em + v->u.calc.rem) * 16.0;
             ok = TRUE;

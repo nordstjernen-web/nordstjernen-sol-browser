@@ -20325,8 +20325,8 @@ ns_inset_resolve_px(const ns_css_value *v, double basis, double font_px,
         return FALSE;
     }
     if (v->kind == NS_CSS_V_CALC) {
-        *out = v->u.calc.px + v->u.calc.em * font_px +
-               v->u.calc.rem * 16.0 + v->u.calc.pct / 100.0 * basis;
+        *out = ns_css_calc_used_px(v, basis) + v->u.calc.em * font_px +
+               v->u.calc.rem * 16.0;
         return TRUE;
     }
     return FALSE;

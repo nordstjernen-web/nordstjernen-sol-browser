@@ -191,12 +191,7 @@ value_is_percent(const ns_css_value *v)
     if (!v) return FALSE;
     if (v->kind == NS_CSS_V_LENGTH && v->u.length.unit == NS_CSS_UNIT_PERCENT)
         return TRUE;
-    if (v->kind == NS_CSS_V_CALC && v->u.calc.pct != 0.0)
-        return TRUE;
-    if (ns_css_calc_is_math_fn(v))
-        for (int i = 0; i < v->u.calc.n_args; i++)
-            if (v->u.calc.args[i].pct != 0.0) return TRUE;
-    return FALSE;
+    return ns_css_calc_has_percent(v);
 }
 
 static gboolean
@@ -303,7 +298,7 @@ resolve_used_height(const ns_box *box, const ns_css_value *hv,
             if (vh < 0) return fallback;
         }
         if (hv->kind == NS_CSS_V_CALC)
-            return hv->u.calc.pct / 100.0 * vh + hv->u.calc.px;
+            return ns_css_calc_used_px(hv, vh);
         return hv->u.length.v * vh / 100.0;
     }
     return length_resolve(hv, width_basis, fallback);
@@ -470,7 +465,7 @@ containing_block_definite_height(const ns_box *box)
                                          : containing_block_definite_height(p);
         if (base < 0) return box_ratio_height_within_limits(p);
         double ch = h->kind == NS_CSS_V_CALC
-            ? h->u.calc.pct / 100.0 * base + h->u.calc.px
+            ? ns_css_calc_used_px(h, base)
             : h->u.length.v * base / 100.0;
         return specified_height_to_content(p, clamp_height_minmax_in(p->style, ch, base));
     }
@@ -2972,8 +2967,7 @@ ns_control_dim_px(const ns_css_value *v, double font_size, double basis)
 {
     if (!v) return 0;
     if (v->kind == NS_CSS_V_CALC) {
-        double out = v->u.calc.px;
-        if (basis > 0) out += v->u.calc.pct * basis / 100.0;
+        double out = ns_css_calc_used_px(v, MAX(basis, 0));
         return out > 0 ? out : 0;
     }
     if (v->kind != NS_CSS_V_LENGTH) return 0;
@@ -11565,7 +11559,7 @@ layout_image(ns_box *box, double parent_content_width)
             double cb_h = containing_block_definite_height(box);
             if (cb_h >= 0) {
                 h = (hv->kind == NS_CSS_V_CALC)
-                    ? hv->u.calc.pct / 100.0 * cb_h + hv->u.calc.px
+                    ? ns_css_calc_used_px(hv, cb_h)
                     : hv->u.length.v * cb_h / 100.0;
             }
         } else {
@@ -20783,7 +20777,7 @@ relative_pct_cb_height(const ns_box *box)
             base = relative_pct_cb_height(p);
         if (base < 0) return -1;
         if (h->kind == NS_CSS_V_CALC)
-            return h->u.calc.pct / 100.0 * base + h->u.calc.px;
+            return ns_css_calc_used_px(h, base);
         return h->u.length.v * base / 100.0;
     }
     if (p->content_height > 0) return p->content_height;
