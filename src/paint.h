@@ -98,6 +98,7 @@ void ns_paint_3d_invalidate(void);
 gboolean ns_paint_3d_registered(const ns_box *b);
 gboolean ns_paint_box_paints_children(const ns_box *b);
 gboolean ns_paint_box_clip_hides(const ns_box *b);
+gboolean ns_paint_clip_path_hides_point(const ns_box *b, double x, double y);
 gboolean ns_paint_box_establishes_3d(const ns_box *b);
 const ns_box *ns_paint_3d_pick(const ns_box *root3d, double x, double y);
 

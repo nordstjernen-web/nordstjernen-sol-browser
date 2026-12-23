@@ -22402,13 +22402,13 @@ static gboolean
 box_hit_untransform_point(const ns_box *b, double *x, double *y)
 {
     ns_mat4 m;
-    if (!box_local_transform(b, 0, 0, &m)) return TRUE;
-    if (!ns_mat4_is_affine2d(&m)) return TRUE;
-    cairo_matrix_t cm;
-    cairo_matrix_init(&cm, m.m[0], m.m[4], m.m[1], m.m[5], m.m[3], m.m[7]);
-    if (cairo_matrix_invert(&cm) != CAIRO_STATUS_SUCCESS) return FALSE;
-    cairo_matrix_transform_point(&cm, x, y);
-    return TRUE;
+    if (box_local_transform(b, 0, 0, &m) && ns_mat4_is_affine2d(&m)) {
+        cairo_matrix_t cm;
+        cairo_matrix_init(&cm, m.m[0], m.m[4], m.m[1], m.m[5], m.m[3], m.m[7]);
+        if (cairo_matrix_invert(&cm) != CAIRO_STATUS_SUCCESS) return FALSE;
+        cairo_matrix_transform_point(&cm, x, y);
+    }
+    return !ns_paint_clip_path_hides_point(b, *x, *y);
 }
 
 static double
