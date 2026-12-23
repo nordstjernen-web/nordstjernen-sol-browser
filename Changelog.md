@@ -29,6 +29,10 @@ Changelog:
   search addresses are checked before they are saved.
 * Translations: complete Norwegian (Bokmål), Danish and Swedish
   catalogues. Nynorsk (`nn`) and `no` locales use the Bokmål one.
+* Grid: `repeat(auto-fill, ...)` and `repeat(auto-fit, ...)` no longer lose
+  a column when the tracks fill the grid exactly. A track of
+  `calc((100% - 3 * 24px) / 4)` could give three columns instead of four,
+  because the count came out as 3.9999999 and was cut to 3.
 * Translations: the German, French, Spanish, Portuguese, Italian,
   Dutch, Russian, Ukrainian, Polish, Turkish, Japanese, Chinese and
   Korean catalogues are complete too. Each lacked 74 strings, among them
