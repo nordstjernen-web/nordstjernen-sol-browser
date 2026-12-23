@@ -1161,6 +1161,7 @@ ns_box_free(ns_box *box)
 static gboolean box_clips_children(const ns_box *b);
 static gboolean box_first_baseline(const ns_box *b, double *out);
 static gboolean inline_atomic_baseline(const ns_box *ab, double *out);
+static gboolean box_is_scroll_container(const ns_box *b);
 static gboolean node_is_form_hit_target(const ns_node *n);
 static gboolean style_has_layout_containment(const ns_style *s);
 
@@ -1820,6 +1821,16 @@ node_is_range(const ns_node *n)
     return type && g_ascii_strcasecmp(type, "range") == 0;
 }
 
+enum { NS_FILE_INPUT_COLUMNS = 34 };
+
+static gboolean
+node_is_file_input(const ns_node *n)
+{
+    if (!ns_node_is_tag(n, NS_TAG_INPUT)) return FALSE;
+    const char *type = ns_element_get_attr(n, "type");
+    return type && g_ascii_strcasecmp(type, "file") == 0;
+}
+
 static gboolean
 is_atomic_inline(const ns_node *n, GHashTable *styles)
 {
@@ -1853,6 +1864,7 @@ is_atomic_inline(const ns_node *n, GHashTable *styles)
         strcmp(nm, "progress") == 0 || strcmp(nm, "meter") == 0) {
         const ns_style *s = styles ? g_hash_table_lookup(styles, n) : NULL;
         if (node_is_range(n)) return TRUE;
+        if (node_is_file_input(n)) return TRUE;
         gboolean atomic_display =
             display_is_atomic_inline_container(ns_css_display_of(s));
         if (atomic_display && strcmp(nm, "input") == 0) {
@@ -4490,6 +4502,22 @@ ns_box_color_swatch(const ns_box *box, double rect[4], guint8 rgb[3])
     return TRUE;
 }
 
+static void
+append_file_input_content(collector_ctx *ctx, const ns_node *n,
+                          const ns_style *s)
+{
+    const ns_style *button = s ? s->file_selector_button : NULL;
+    if (ctx->atomics && button && !style_is_none(button)) {
+        const char *label = ns_element_get_attr(n, "multiple")
+            ? "Choose Files" : "Choose File";
+        ns_atomic_raw rec = { .start = ctx->out->len,
+                              .box = pseudo_block_with_text(button, label) };
+        g_string_append(ctx->out, "\xef\xbf\xbc");
+        g_array_append_val(ctx->atomics, rec);
+    }
+    g_string_append(ctx->out, "No file chosen");
+}
+
 static void collect_walk(const ns_node *n, collector_ctx *ctx, int depth);
 
 static gboolean
@@ -4922,11 +4950,8 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
             emit_form_attr_sized(ctx->attrs,
                 checked ? NS_INLINE_RADIO_CHECKED : NS_INLINE_RADIO,
                 start, ctx->out->len, n, ctx->styles);
-        } else if (type && g_ascii_strcasecmp(type, "file") == 0) {
-            gsize start = ctx->out->len;
-            g_string_append(ctx->out, "\xc2\xa0" "Choose File" "\xc2\xa0");
-            emit_form_attr_sized(ctx->attrs, NS_INLINE_BUTTON, start, ctx->out->len, n, ctx->styles);
-            g_string_append(ctx->out, " (no file chosen)");
+        } else if (node_is_file_input(n)) {
+            append_file_input_content(ctx, n, s);
         } else if (type && g_ascii_strcasecmp(type, "color") == 0) {
             gsize start = ctx->out->len;
             g_string_append(ctx->out, "\xc2\xa0");
@@ -7707,7 +7732,8 @@ build_block_impl(const ns_node *n, GHashTable *styles)
     if (s && node_is_range(n)) return build_range_block(n, s);
 
     if (ns_node_is_tag(n, NS_TAG_INPUT)) {
-        if (s && (style_is_absolute_or_fixed(s) || style_is_block(s)))
+        if (s && (style_is_absolute_or_fixed(s) || style_is_block(s) ||
+                  node_is_file_input(n)))
             return build_form_control_block(n, s, styles);
         ns_box *ir = build_inline_run(n, n->next_sibling, styles);
         if (ir) return ir;
@@ -9526,8 +9552,8 @@ inline_atomic_baseline(const ns_box *ab, double *out)
         *out = swatch[1] + swatch[3] - ab->y;
         return TRUE;
     }
-    if (box_clips_children(ab) && !box_is_flex_container(ab) &&
-        !box_is_grid_container(ab))
+    if ((box_is_scroll_container(ab) || box_is_closed_details_content(ab)) &&
+        !box_is_flex_container(ab) && !box_is_grid_container(ab))
         return FALSE;
     ns_display d = ns_css_display_of(ab->style);
     gboolean block_flow = ab->kind == NS_BOX_BLOCK &&
@@ -12842,6 +12868,14 @@ text_input_intrinsic_width(const ns_box *box)
     if (box_range_fixed_size(box, FALSE, &range_width)) return range_width;
     if (box_is_date_input(box))
         return date_input_intrinsic_width(box->dom, box->style);
+    if (box && box->style && node_is_file_input(box->dom) &&
+        ns_css_writing_mode(box->style) == 0) {
+        NsPangoLayout *layout = make_pango_layout(box->style);
+        ns_pango_layout_set_width(layout, -1);
+        double zero = text_glyph_advance_px(layout, "0");
+        g_object_unref(layout);
+        return ceil(zero * NS_FILE_INPUT_COLUMNS);
+    }
     if (box && ns_node_is_tag(box->dom, NS_TAG_SELECT))
         return menulist_intrinsic_width(box);
     if (!box || !node_is_windowed_text_input(box->dom)) return 0;
@@ -15023,7 +15057,9 @@ flex_recenter_input_text(ns_box *c)
         range_place_parts(c);
         return;
     }
-    if (!ns_node_is_tag(c->dom, NS_TAG_INPUT) || !c->first_child) return;
+    if (!ns_node_is_tag(c->dom, NS_TAG_INPUT) || !c->first_child ||
+        node_is_file_input(c->dom))
+        return;
     double top = G_MAXDOUBLE, bottom = -G_MAXDOUBLE;
     for (const ns_box *k = c->first_child; k; k = k->next_sibling) {
         if (style_is_absolute_or_fixed(k->style)) continue;
@@ -19955,6 +19991,7 @@ center_form_control_content(ns_box *box, double measured)
     }
     if (box_is_date_input(box)) measured = inline_line_height(box->style);
     if (!ns_node_is_tag(box->dom, NS_TAG_INPUT) ||
+        node_is_file_input(box->dom) ||
         box->content_height <= measured + 0.5)
         return;
     double shift = (box->content_height - measured) * 0.5;

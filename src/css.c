@@ -3229,10 +3229,8 @@ parse_one_selector_rel(const char **pp, const char *end, int depth,
                     } else if (name_n == 8 && g_ascii_strncasecmp(name_s, "backdrop", 8) == 0) {
                         sel->pseudo_element = NS_CSS_PE_BACKDROP;
                         sel->spec_c += 1;
-                    } else if (name_n == 20 &&
-                               g_ascii_strncasecmp(name_s,
-                                                   "file-selector-button",
-                                                   20) == 0) {
+                    } else if (css_name_is(name_s, name_n, "file-selector-button") ||
+                               css_name_is(name_s, name_n, "-webkit-file-upload-button")) {
                         sel->pseudo_element = NS_CSS_PE_FILE_SELECTOR_BUTTON;
                         sel->spec_c += 1;
                     } else if ((name_n == 11 &&
@@ -33861,6 +33859,14 @@ static const char *kUa =
     "{ display: none; }\n"
     "[data-nd-shadow-root] { display: block; }\n"
     "input[type=hidden i] { display: none !important; }\n"
+    "input[type=file i] { padding: 0; border: none; cursor: default; "
+    "background-color: transparent; white-space: pre; "
+    "overflow: clip; text-overflow: ellipsis; }\n"
+    "input[type=file i]::file-selector-button { display: inline-block; "
+    "appearance: auto; "
+    "box-sizing: border-box; margin-inline-end: 4px; padding: 1px 6px; "
+    "border: 2px outset #b8b8b8; color: ButtonText; text-align: center; "
+    "background-color: light-dark(#e6e6e6, ButtonFace); }\n"
     ":is(table, thead, tbody, tfoot, tr) > form "
     "{ display: none !important; }\n"
     "video { display: inline; object-fit: contain; }\n"
@@ -40114,6 +40120,9 @@ cascade_walk(ns_node *node,
                                        (pi == 10) ? NS_CSS_PE_SLIDER_TRACK :
                                                     NS_CSS_PE_SLIDER_THUMB;
             if (!(pe_mask & (1u << pe))) continue;
+            if (pe == NS_CSS_PE_FILE_SELECTOR_BUTTON &&
+                !ns_node_is_tag(node, NS_TAG_INPUT))
+                continue;
             ns_pe_gather *pg = &pe_g[n_pe];
             pg->pe = pe;
             if (!sc_pe_m[n_pe]) {
