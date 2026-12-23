@@ -18,6 +18,7 @@
 #include "image.h"
 #include "svg.h"
 #include "mathml.h"
+#include "motion_path.h"
 #include "net.h"
 #include "paint.h"
 #include "text_case.h"
@@ -22626,7 +22627,8 @@ box_has_transform_style(const ns_box *b)
     if (tv && tv->kind == NS_CSS_V_TRANSFORM && tv->u.transform->n_ops > 0)
         return TRUE;
     return s->values[NS_CSS_TRANSLATE] || s->values[NS_CSS_ROTATE] ||
-           s->values[NS_CSS_SCALE] || s->values[NS_CSS_PERSPECTIVE];
+           s->values[NS_CSS_SCALE] || s->values[NS_CSS_PERSPECTIVE] ||
+           style_differs_from(s, NS_CSS_OFFSET_PATH, "none");
 }
 
 static gboolean
@@ -22659,12 +22661,10 @@ box_local_transform(const ns_box *b, double dx, double dy, ns_mat4 *out)
 {
     const ns_style *s = b->style;
     if (!s) return FALSE;
-    if (!(s->values[NS_CSS_TRANSFORM] || s->values[NS_CSS_TRANSLATE] ||
-          s->values[NS_CSS_ROTATE] || s->values[NS_CSS_SCALE]))
-        return FALSE;
+    if (!ns_box_has_transform_values(b)) return FALSE;
     ns_css_transform eff;
     eff.n_ops = 0;
-    ns_css_style_effective_transform(s, NULL, &eff);
+    ns_box_effective_transform(b, NULL, &eff);
     if (eff.n_ops == 0) return FALSE;
     double bx = b->x + b->margin.left + dx;
     double by = b->y + b->margin.top + dy;
@@ -23827,7 +23827,8 @@ box_paint_unbounded(const ns_box *b)
     const ns_css_value *tv = s->values[NS_CSS_TRANSFORM];
     if (tv && tv->kind == NS_CSS_V_TRANSFORM && tv->u.transform->n_ops > 0)
         return TRUE;
-    if (s->values[NS_CSS_ANIMATION] || s->values[NS_CSS_TRANSITION])
+    if (s->values[NS_CSS_ANIMATION] || s->values[NS_CSS_TRANSITION] ||
+        style_differs_from(s, NS_CSS_OFFSET_PATH, "none"))
         return TRUE;
     const ns_css_value *pv = s->values[NS_CSS_POSITION];
     if (pv && pv->kind == NS_CSS_V_KEYWORD && pv->u.keyword &&

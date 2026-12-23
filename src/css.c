@@ -14939,9 +14939,13 @@ offset_mix(int prop, const char *a, const char *b, double wa, double wb, char **
         return TRUE;
     }
     if (prop == NS_CSS_OFFSET_PATH) {
-        if (!g_str_has_prefix(a, "ray(") && !g_str_has_prefix(b, "ray(")) return FALSE;
         ns_shape_ctx cx = { .font_px = 16, .root_px = 16, .ex_px = 8, .ch_px = 8,
                             .vw = ns_css_viewport_w(), .vh = ns_css_viewport_h() };
+        if (!g_str_has_prefix(a, "ray(") && !g_str_has_prefix(b, "ray(")) {
+            if (fabs(wa + wb - 1) < 1e-9)
+                *out = ns_css_shape_interpolate(a, b, wb, &cx);
+            return *out != NULL;
+        }
         char *ca = offset_path_canonical(a, &cx);
         char *cb = offset_path_canonical(b, &cx);
         if (ca && cb && g_str_has_prefix(ca, "ray(") && g_str_has_prefix(cb, "ray(") &&
