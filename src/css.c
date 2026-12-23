@@ -19751,6 +19751,57 @@ css_quirks_mode_value(const char *pname, const char *vtext)
     return g_string_free(out, !changed);
 }
 
+typedef struct {
+    const char *name;
+    ns_css_prop start, end;
+} logical_pair;
+
+static const logical_pair *
+logical_pair_shorthand(const char *pname)
+{
+    static const logical_pair pairs[] = {
+        { "margin-block", NS_CSS_MARGIN_TOP, NS_CSS_MARGIN_BOTTOM },
+        { "margin-inline", NS_CSS_MARGIN_LEFT, NS_CSS_MARGIN_RIGHT },
+        { "padding-block", NS_CSS_PADDING_TOP, NS_CSS_PADDING_BOTTOM },
+        { "padding-inline", NS_CSS_PADDING_LEFT, NS_CSS_PADDING_RIGHT },
+        { "inset-block", NS_CSS_TOP, NS_CSS_BOTTOM },
+        { "inset-inline", NS_CSS_LEFT, NS_CSS_RIGHT },
+        { "scroll-margin-block", NS_CSS_SCROLL_MARGIN_TOP,
+          NS_CSS_SCROLL_MARGIN_BOTTOM },
+        { "scroll-margin-inline", NS_CSS_SCROLL_MARGIN_LEFT,
+          NS_CSS_SCROLL_MARGIN_RIGHT },
+        { "scroll-padding-block", NS_CSS_SCROLL_PADDING_TOP,
+          NS_CSS_SCROLL_PADDING_BOTTOM },
+        { "scroll-padding-inline", NS_CSS_SCROLL_PADDING_LEFT,
+          NS_CSS_SCROLL_PADDING_RIGHT },
+    };
+    for (gsize i = 0; i < G_N_ELEMENTS(pairs); i++)
+        if (strcmp(pname, pairs[i].name) == 0) return &pairs[i];
+    return NULL;
+}
+
+static void
+emit_logical_pair(GArray *decls_out, const logical_pair *pair,
+                  const char *vtext, gboolean important)
+{
+    char *tokens[4] = {0};
+    int n = split_ws(vtext, tokens);
+    ns_css_value *start = n == 1 || n == 2
+        ? parse_value_for(pair->start, tokens[0]) : NULL;
+    ns_css_value *end = start ? parse_value_for(pair->end, tokens[n - 1]) : NULL;
+    if (start && end) {
+        ns_css_decl decls[2] = {
+            { .prop = pair->start, .value = start, .important = important },
+            { .prop = pair->end, .value = end, .important = important },
+        };
+        g_array_append_vals(decls_out, decls, 2);
+    } else {
+        ns_css_value_free(start);
+        ns_css_value_free(end);
+    }
+    for (int i = 0; i < n; i++) g_free(tokens[i]);
+}
+
 static void
 parse_declaration_block(const char **pp, const char *end,
                         GArray *decls_out, ns_css_rule *capture)
@@ -21263,47 +21314,9 @@ parse_declaration_block(const char **pp, const char *end,
             continue;
         }
 
-        if (strcmp(pname, "margin-block") == 0 ||
-            strcmp(pname, "margin-inline") == 0 ||
-            strcmp(pname, "padding-block") == 0 ||
-            strcmp(pname, "padding-inline") == 0 ||
-            strcmp(pname, "inset-block") == 0 ||
-            strcmp(pname, "inset-inline") == 0) {
-            char *tokens[4] = {0};
-            int n = split_ws(vtext, tokens);
-            if (n > 2) {
-                for (int i = 2; i < n; i++) g_free(tokens[i]);
-                n = 2;
-            }
-            if (n > 0) {
-                const char *a = tokens[0];
-                const char *b = n >= 2 ? tokens[1] : a;
-                ns_css_prop pa = NS_CSS_MARGIN_TOP, pb = NS_CSS_MARGIN_BOTTOM;
-                if (strcmp(pname, "margin-block") == 0) {
-                    pa = NS_CSS_MARGIN_TOP; pb = NS_CSS_MARGIN_BOTTOM;
-                } else if (strcmp(pname, "margin-inline") == 0) {
-                    pa = NS_CSS_MARGIN_LEFT; pb = NS_CSS_MARGIN_RIGHT;
-                } else if (strcmp(pname, "padding-block") == 0) {
-                    pa = NS_CSS_PADDING_TOP; pb = NS_CSS_PADDING_BOTTOM;
-                } else if (strcmp(pname, "padding-inline") == 0) {
-                    pa = NS_CSS_PADDING_LEFT; pb = NS_CSS_PADDING_RIGHT;
-                } else if (strcmp(pname, "inset-block") == 0) {
-                    pa = NS_CSS_TOP; pb = NS_CSS_BOTTOM;
-                } else {
-                    pa = NS_CSS_LEFT; pb = NS_CSS_RIGHT;
-                }
-                ns_css_value *va = parse_value_for(pa, a);
-                ns_css_value *vb = parse_value_for(pb, b);
-                if (va) {
-                    ns_css_decl d = { .prop = pa, .value = va, .important = important };
-                    g_array_append_val(decls_out, d);
-                }
-                if (vb) {
-                    ns_css_decl d = { .prop = pb, .value = vb, .important = important };
-                    g_array_append_val(decls_out, d);
-                }
-            }
-            for (int i = 0; i < n; i++) g_free(tokens[i]);
+        const logical_pair *pair = logical_pair_shorthand(pname);
+        if (pair) {
+            emit_logical_pair(decls_out, pair, vtext, important);
             g_free(pname);
             g_free(vtext);
             if (p < end && *p == ';') p++;

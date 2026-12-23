@@ -23827,6 +23827,28 @@ snap_length(const ns_style *s, ns_css_prop p, double basis)
     return isfinite(px) ? px : 0;
 }
 
+ns_edges
+ns_style_scroll_margin(const ns_style *s, double port_w, double port_h)
+{
+    return (ns_edges){
+        .top = snap_length(s, NS_CSS_SCROLL_MARGIN_TOP, port_h),
+        .right = snap_length(s, NS_CSS_SCROLL_MARGIN_RIGHT, port_w),
+        .bottom = snap_length(s, NS_CSS_SCROLL_MARGIN_BOTTOM, port_h),
+        .left = snap_length(s, NS_CSS_SCROLL_MARGIN_LEFT, port_w),
+    };
+}
+
+ns_edges
+ns_style_scroll_padding(const ns_style *s, double port_w, double port_h)
+{
+    return (ns_edges){
+        .top = snap_length(s, NS_CSS_SCROLL_PADDING_TOP, port_h),
+        .right = snap_length(s, NS_CSS_SCROLL_PADDING_RIGHT, port_w),
+        .bottom = snap_length(s, NS_CSS_SCROLL_PADDING_BOTTOM, port_h),
+        .left = snap_length(s, NS_CSS_SCROLL_PADDING_LEFT, port_w),
+    };
+}
+
 static gboolean
 snap_better(const snap_axis *axis, double candidate, double current)
 {
