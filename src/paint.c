@@ -7024,6 +7024,64 @@ paint_inline_ranges(cairo_t *cr, const ns_box *b, const ns_style *s,
 }
 
 static void
+paint_menulist_arrow(cairo_t *cr, const ns_style *s, double left, double right,
+                     double tip_y)
+{
+    gboolean rtl = s && keyword_is(s->values[NS_CSS_DIRECTION], "rtl");
+    double tip_x = rtl ? left + 6.0 : right - 6.0;
+    double line_x = 1.8, line_y = 0;
+    cairo_device_to_user_distance(cr, &line_x, &line_y);
+    cairo_save(cr);
+    set_source_rgba(cr, rgba_of(s ? s->values[NS_CSS_COLOR] : NULL,
+                                0.1, 0.1, 0.1, 1));
+    cairo_set_line_width(cr, hypot(line_x, line_y));
+    cairo_move_to(cr, tip_x - 4.0, tip_y - 4.0);
+    cairo_line_to(cr, tip_x, tip_y);
+    cairo_line_to(cr, tip_x + 4.0, tip_y - 4.0);
+    cairo_stroke(cr);
+    cairo_restore(cr);
+}
+
+static gboolean
+run_draws_menulist_label(const ns_box *run, const ns_node *select)
+{
+    for (guint i = 0; run->attrs && i < run->attrs->len; i++) {
+        const ns_inline_attr *r = &g_array_index(run->attrs, ns_inline_attr, i);
+        if (r->kind == NS_INLINE_INPUT_FIELD) return r->dom == select;
+    }
+    return FALSE;
+}
+
+static gboolean
+clip_menulist_label(cairo_t *cr, const ns_box *run)
+{
+    const ns_box *select = run->parent;
+    if (!select || !ns_node_is_tag(select->dom, NS_TAG_SELECT) ||
+        select->kind != NS_BOX_BLOCK || !select->style ||
+        !run_draws_menulist_label(run, select->dom))
+        return FALSE;
+    double left = select->x + select->margin.left + select->border.left +
+                  select->padding.left;
+    double right = left + select->content_width;
+    double bottom = select->y + select->margin.top + select->border.top +
+                    select->padding.top + select->content_height +
+                    select->padding.bottom + select->border.bottom;
+    if (!keyword_is(select->style->values[NS_CSS_APPEARANCE], "none")) {
+        if (keyword_is(select->style->values[NS_CSS_DIRECTION], "rtl"))
+            left += NS_MENULIST_PAD_ARROW;
+        else
+            right -= NS_MENULIST_PAD_ARROW;
+    }
+    double x0, y0, x1, y1;
+    cairo_clip_extents(cr, &x0, &y0, &x1, &y1);
+    cairo_save(cr);
+    cairo_rectangle(cr, left, y0, MAX(right - left, 0), MAX(bottom - y0, 0));
+    if (y1 > bottom) cairo_rectangle(cr, x0, bottom, x1 - x0, y1 - bottom);
+    cairo_clip(cr);
+    return TRUE;
+}
+
+static void
 paint_inline(cairo_t *cr, const ns_box *b, const char *highlight)
 {
     if (!b->text || !*b->text) return;
@@ -7228,27 +7286,22 @@ paint_inline(cairo_t *cr, const ns_box *b, const char *highlight)
             if (r->dom && ns_node_is_tag(r->dom, NS_TAG_SELECT) &&
                 !keyword_is(r->style ? r->style->values[NS_CSS_APPEARANCE]
                                      : NULL, "none")) {
-                const ns_css_value *cv = r->style
-                    ? r->style->values[NS_CSS_COLOR] : NULL;
-                rgba arrow = rgba_of(cv, 0.1, 0.1, 0.1, 1);
-                double sz = MIN(5.0, (y1 - y0) / 5.0);
-                double right = x1;
-                if (block_chrome)
-                    right = field_box->x + field_box->margin.left +
-                            field_box->border.left +
-                            field_box->padding.left +
+                double left = x0, right = x1, top = y0, bottom = y1;
+                if (field_box && field_box->dom == r->dom) {
+                    left = field_box->x + field_box->margin.left +
+                           field_box->border.left;
+                    right = left + field_box->padding.left +
                             field_box->content_width +
                             field_box->padding.right;
-                double ax = right - 6.0 - sz;
-                double ay = (y0 + y1) / 2.0;
-                cairo_save(cr);
-                set_source_rgba(cr, arrow);
-                cairo_set_line_width(cr, 1.5);
-                cairo_move_to(cr, ax - sz, ay - sz / 2.0);
-                cairo_line_to(cr, ax, ay + sz / 2.0);
-                cairo_line_to(cr, ax + sz, ay - sz / 2.0);
-                cairo_stroke(cr);
-                cairo_restore(cr);
+                    top = field_box->y + field_box->margin.top;
+                    bottom = top + field_box->border.top +
+                             field_box->padding.top +
+                             field_box->content_height +
+                             field_box->padding.bottom +
+                             field_box->border.bottom;
+                }
+                paint_menulist_arrow(cr, r->style, left, right,
+                                     top + floor((bottom - top) / 2.0) + 2.0);
             }
             if (r->kind == NS_INLINE_INPUT_FIELD_FOCUSED &&
                 draw_native_chrome) {
@@ -7318,7 +7371,9 @@ paint_inline(cairo_t *cr, const ns_box *b, const char *highlight)
     if (sel_run)
         paint_selection_background(cr, b, &src, text_x, y_origin, sel_run);
 
+    gboolean label_clipped = clip_menulist_label(cr, b);
     paint_inline_text(cr, b, &src, text_x, y_origin, color);
+    if (label_clipped) cairo_restore(cr);
 
     if (sel_run)
         paint_selection_foreground(cr, b, &src, text_x, y_origin, sel_run);

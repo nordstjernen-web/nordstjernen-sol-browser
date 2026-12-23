@@ -3071,6 +3071,12 @@ ns_control_css_extra_w(const ns_node *dom, const ns_style *s)
     return p.left + p.right + b.left + b.right;
 }
 
+static gboolean
+menulist_themed(const ns_style *s)
+{
+    return !keyword_is(s ? s->values[NS_CSS_APPEARANCE] : NULL, "none");
+}
+
 static double
 ns_control_css_extra_h(const ns_node *dom, const ns_style *s)
 {
@@ -3227,32 +3233,29 @@ emit_form_attr_sized(GArray *attrs, ns_inline_attr_kind k, gsize start, gsize en
 }
 
 static double select_widest_label(const ns_node *n, const ns_style *s);
+static char *apply_text_transform(const char *src, const char *tt);
+
+static char *
+menulist_label_text(const ns_node *option, const ns_style *s)
+{
+    char *label = ns_option_label_dup(option);
+    const ns_css_value *v = s ? s->values[NS_CSS_TEXT_TRANSFORM] : NULL;
+    char *cased = v && v->kind == NS_CSS_V_KEYWORD
+        ? apply_text_transform(label, v->u.keyword) : NULL;
+    if (!cased) return label;
+    g_free(label);
+    return cased;
+}
 
 static void
-select_size_to_widest_option(collector_ctx *ctx, const ns_node *n,
-                             gsize start)
+select_size_to_widest_option(collector_ctx *ctx, const ns_node *n)
 {
     if (!ctx->attrs || ctx->attrs->len == 0) return;
     ns_inline_attr *field = &g_array_index(ctx->attrs, ns_inline_attr,
                                            ctx->attrs->len - 1);
-    if (field->dom != n || field->kind != NS_INLINE_INPUT_FIELD) return;
-    gsize end = ctx->out->len;
-    const char *text = ctx->out->str;
-    gsize arrow = end;
-    for (gsize i = start; i + 3 <= end; i++)
-        if (memcmp(text + i, "\xe2\x96\xbe", 3) == 0 ||
-            memcmp(text + i, "\xe2\x96\xb4", 3) == 0)
-            arrow = i;
-    if (arrow < end) {
-        ns_inline_attr hide = {
-            .kind = NS_INLINE_COLOR, .start = arrow, .len = 3,
-            .r = 0, .g = 0, .b = 0, .a = 0,
-        };
-        g_array_append_val(ctx->attrs, hide);
-        field = &g_array_index(ctx->attrs, ns_inline_attr,
-                               ctx->attrs->len - 2);
-    }
-    if (field->box_w > 0 || !field->style) return;
+    if (field->dom != n || field->kind != NS_INLINE_INPUT_FIELD ||
+        field->box_w > 0 || !field->style)
+        return;
     double widest = select_widest_label(n, field->style);
     if (widest > 0) field->box_w = widest;
 }
@@ -4953,23 +4956,18 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
         return;
     }
     if (ns_node_is_tag(n, NS_TAG_SELECT)) {
-        const ns_node *chosen = ns_select_chosen_option(n);
-        char *label = chosen ? ns_node_collect_text(chosen) : g_strdup("");
-        if (!label) label = g_strdup("");
-        gsize start = ctx->out->len;
         const ns_style *select_style = g_hash_table_lookup(ctx->styles, n);
-        gboolean plain = select_style &&
-            keyword_is(select_style->values[NS_CSS_APPEARANCE], "none");
-        if (!plain || !*label) g_string_append(ctx->out, "\xc2\xa0");
-        if (*label) g_string_append(ctx->out, label);
-        if (!plain)
-            g_string_append(ctx->out, n == g_open_select_for_layout
-                                      ? " \xe2\x96\xb4\xc2\xa0"
-                                      : " \xe2\x96\xbe\xc2\xa0");
+        g_autofree char *label = menulist_label_text(ns_select_chosen_option(n),
+                                                     select_style);
+        gsize start = ctx->out->len;
+        gboolean themed = menulist_themed(select_style);
+        if (themed) append_inline_spacer(ctx, NS_MENULIST_PAD_START);
+        else if (!*label) g_string_append(ctx->out, "\xc2\xa0");
+        g_string_append(ctx->out, label);
+        if (themed) append_inline_spacer(ctx, NS_MENULIST_PAD_ARROW);
         emit_form_attr_sized(ctx->attrs, NS_INLINE_INPUT_FIELD,
                              start, ctx->out->len, n, ctx->styles);
-        select_size_to_widest_option(ctx, n, start);
-        g_free(label);
+        select_size_to_widest_option(ctx, n);
         if (n == g_open_select_for_layout) {
             for (const ns_node *c = n->first_child; c; c = c->next_sibling) {
                 if (c->kind != NS_NODE_ELEMENT || !c->name) continue;
@@ -12369,7 +12367,6 @@ text_input_char_widths(const ns_style *s, double *avg, double *max)
 typedef struct select_width_entry {
     const ns_style *style;
     double widest;
-    double drawn;
 } select_width_entry;
 
 static double
@@ -12390,22 +12387,24 @@ letter_spacing_slack_px(const ns_style *s)
 }
 
 static double
-select_label_width(NsPangoLayout *l, const ns_style *s, const char *label)
+select_label_width(NsPangoLayout *l, const ns_style *s, const char *label,
+                   gboolean grouped)
 {
-    gboolean arrow = !keyword_is(s->values[NS_CSS_APPEARANCE], "none");
-    char *text = arrow ? g_strdup_printf("\xc2\xa0%s \xe2\x96\xbe\xc2\xa0", label)
-                       : g_strdup(*label ? label : "\xc2\xa0");
+    gboolean themed = menulist_themed(s);
+    g_autofree char *text = g_strconcat(
+        grouped ? "\xc2\xa0\xc2\xa0\xc2\xa0\xc2\xa0" : "",
+        *label || themed ? label : "\xc2\xa0", NULL);
     ns_pango_layout_set_text(l, text, -1);
     NsPangoAttrList *attrs = ns_pango_attr_list_new();
     ns_paint_apply_font_features(attrs, s, 0, G_MAXUINT);
     ns_inline_apply_spacing(attrs, s, text);
     ns_pango_layout_set_attributes(l, attrs);
     ns_pango_attr_list_unref(attrs);
-    g_free(text);
     ns_text_measure m;
     text_measure(l, &m);
     return ceil((double)m.logical.width / NS_PANGO_SCALE +
-                letter_spacing_slack_px(s));
+                letter_spacing_slack_px(s)) +
+           (themed ? NS_MENULIST_PAD_START + NS_MENULIST_PAD_ARROW : 0);
 }
 
 static void
@@ -12419,9 +12418,8 @@ select_widest_label_walk(const ns_node *n, const ns_style *s,
             continue;
         }
         if (!ns_node_is_tag(c, NS_TAG_OPTION)) continue;
-        char *label = ns_node_collect_text(c);
-        double w = select_label_width(l, s, label ? label : "");
-        g_free(label);
+        g_autofree char *label = menulist_label_text(c, s);
+        double w = select_label_width(l, s, label, depth > 0);
         if (w > *widest) *widest = w;
     }
 }
@@ -12431,7 +12429,15 @@ select_widest_label_measure(const ns_node *n, const ns_style *s)
 {
     NsPangoLayout *l = make_pango_layout(s);
     double widest = 0;
-    select_widest_label_walk(n, s, l, 0, &widest);
+    const ns_node *chosen = style_field_sizing_content(s)
+        ? ns_select_chosen_option(n) : NULL;
+    if (chosen) {
+        g_autofree char *label = menulist_label_text(chosen, s);
+        widest = select_label_width(l, s, label, FALSE);
+    } else {
+        select_widest_label_walk(n, s, l, 0, &widest);
+        if (widest <= 0) widest = select_label_width(l, s, "", FALSE);
+    }
     g_object_unref(l);
     return widest;
 }
@@ -12448,7 +12454,6 @@ select_width_entry_get(const ns_node *n, const ns_style *s)
     if (e->style != s) {
         e->style = s;
         e->widest = select_widest_label_measure(n, s);
-        e->drawn = -1;
     }
     return e;
 }
@@ -12458,27 +12463,6 @@ select_widest_label(const ns_node *n, const ns_style *s)
 {
     select_width_entry *e = select_width_entry_get(n, s);
     return e ? e->widest : select_widest_label_measure(n, s);
-}
-
-static double
-select_drawn_label_width(const ns_box *box)
-{
-    double w = 0;
-    for (ns_box *c = box->first_child; c; c = c->next_sibling)
-        if (c->kind == NS_BOX_INLINE)
-            w = MAX(w, measure_natural_width(c, box->style));
-    return w;
-}
-
-static double
-menulist_label_width(const ns_box *box)
-{
-    select_width_entry *e = select_width_entry_get(box->dom, box->style);
-    if (!e)
-        return MAX(select_widest_label_measure(box->dom, box->style),
-                   select_drawn_label_width(box));
-    if (e->drawn < 0) e->drawn = select_drawn_label_width(box);
-    return MAX(e->widest, e->drawn);
 }
 
 static double
@@ -12499,7 +12483,7 @@ menulist_intrinsic_width(const ns_box *box)
         ns_element_get_attr(box->dom, "multiple") ||
         (size && ns_parse_int(size, 0, 0, 1000) > 1))
         return 0;
-    return menulist_label_width(box);
+    return select_widest_label(box->dom, box->style);
 }
 
 static double
@@ -14739,9 +14723,16 @@ flex_relayout_after_cross_resize(ns_box *c, double layout_width,
     relayout_at_definite_height(c, layout_width, target_h, child_inherited);
 }
 
+static gboolean box_is_menulist_select(const ns_box *box);
+static void center_form_control_content(ns_box *box, double measured);
+
 static void
 flex_recenter_input_text(ns_box *c)
 {
+    if (box_is_menulist_select(c)) {
+        center_form_control_content(c, c->content_height);
+        return;
+    }
     if (!ns_node_is_tag(c->dom, NS_TAG_INPUT) || !c->first_child) return;
     double top = G_MAXDOUBLE, bottom = -G_MAXDOUBLE;
     for (const ns_box *k = c->first_child; k; k = k->next_sibling) {
@@ -19511,16 +19502,9 @@ box_is_menulist_select(const ns_box *box)
     if (!box || box->kind != NS_BOX_BLOCK ||
         !ns_node_is_tag(box->dom, NS_TAG_SELECT) ||
         ns_element_get_attr(box->dom, "multiple") ||
-        box->dom == g_open_select_for_layout ||
         ns_css_writing_mode(box->style) != 0)
         return FALSE;
     return ns_parse_int(ns_element_get_attr(box->dom, "size"), 0, 0, 1000) <= 1;
-}
-
-static gboolean
-menulist_themed(const ns_style *s)
-{
-    return !keyword_is(s ? s->values[NS_CSS_APPEARANCE] : NULL, "none");
 }
 
 static double

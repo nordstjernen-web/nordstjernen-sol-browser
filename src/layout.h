@@ -116,6 +116,11 @@ typedef struct ns_inline_attr {
     void *bg_image;
 } ns_inline_attr;
 
+enum {
+    NS_MENULIST_PAD_START = 4,
+    NS_MENULIST_PAD_ARROW = 12,
+};
+
 typedef struct ns_inline_atomic {
     gsize byte_off;
     struct ns_box *box;
