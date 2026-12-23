@@ -203,6 +203,7 @@ again, with a headless probe page and against the source: the animation,
 | `letter-spacing` / `word-spacing` / `tab-size` | ✅ | |
 | `white-space` (`normal`/`nowrap`/`pre`/`pre-wrap`/`pre-line`/`break-spaces`) | ✅ | |
 | `word-break` / `overflow-wrap` / `text-wrap`(`-mode`) / `hyphens` | ✅ | wrapping keywords mapped; `hyphens:auto` enables Pango inserted hyphens using the element language, while `manual`/`none` keep automatic insertion disabled |
+| `line-break` | ✅ | `anywhere` breaks between any two characters without a hyphen; `strict`, `normal` and `loose` decide whether a line may start with small kana, iteration marks and, for Chinese and Japanese, other marks. `auto` allows small kana at the start of a line |
 | `font-variant: small-caps`, `font-variant-ligatures`, `font-feature-settings`, `font-variation-settings` | ✅ | common/discretionary/historical/contextual ligature keywords, quoted four-character feature tags, and variable-font axes map to Pango OpenType settings |
 | `font-size-adjust` | 🟡 | parsed with metric keywords, `from-font` and `calc()`; inherited, computed (from-font resolves through font metrics), interpolated and composited as a number; not yet applied when sizing glyphs |
 | `text-align-last`, `text-justify` | 🟡 | last-line alignment of justified text (including `justify` via Pango's justify-last-line), `text-justify: none`, and a block whose text fits on one line takes `text-align-last`; the last line of a multi-line, non-justified block keeps the `text-align` alignment |
@@ -341,7 +342,7 @@ pass. What that check found and is still open:
 | `offset-path` (Motion Path 1) | ❌ | parsed, the box is not moved |
 | Ruby layout | ❌ | `<rt>` renders inline after its base |
 | `:state()` | ❌ | the selector is not parsed; `ElementInternals.states` holds the names but nothing matches them |
-| Parsed without effect | ❌ | `text-emphasis`, `text-combine-upright`, `mask-border`, `font-palette`, `font-size-adjust`, `font-synthesis`, `font-optical-sizing`, `hyphenate-character`, `line-break`, `image-orientation`, `margin-trim`, `display: run-in`, `view-transition-name` |
+| Parsed without effect | ❌ | `text-emphasis`, `text-combine-upright`, `mask-border`, `font-palette`, `font-size-adjust`, `font-synthesis`, `font-optical-sizing`, `hyphenate-character`, `image-orientation`, `margin-trim`, `display: run-in`, `view-transition-name` |
 | View Transitions 1 | 🟡 | `document.startViewTransition()` cross-fades the whole page over 250 ms; elements with `view-transition-name` are not animated separately and the `::view-transition-*` pseudo-elements cannot be styled |
 
 ## Design constraints

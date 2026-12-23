@@ -3575,9 +3575,16 @@ nearest_node_attr(const ns_node *n, const char *attr)
     return NULL;
 }
 
+static gboolean
+style_line_breaks_anywhere(const ns_style *style)
+{
+    return style && keyword_is(style->values[NS_CSS_LINE_BREAK], "anywhere");
+}
+
 NsPangoWrapMode
 ns_paint_wrap_mode_for(const ns_style *style)
 {
+    if (style_line_breaks_anywhere(style)) return NS_PANGO_WRAP_CHAR;
     if (style) {
         const ns_css_value *wb = style->values[NS_CSS_WORD_BREAK];
         if (wb && wb->kind == NS_CSS_V_KEYWORD && wb->u.keyword) {
@@ -3784,12 +3791,66 @@ apply_keep_all_attrs(NsPangoAttrList *attrs, const ns_box *box,
     }
 }
 
+#ifdef NS_USE_WEB_TEXT_LIB
+static int
+line_break_rules(const ns_style *style, const ns_node *node, const char *text)
+{
+    const char *kw = ns_style_keyword(style, NS_CSS_LINE_BREAK);
+    gboolean plain = !kw || strcmp(kw, "auto") == 0;
+    if (plain && !strstr(text, "\xe3\x80\x9c") && !strstr(text, "\xe3\x82\xa0"))
+        return 0;
+    if (!plain && strcmp(kw, "strict") == 0) return NS_PANGO_LINE_BREAK_STRICT;
+    if (!plain && strcmp(kw, "anywhere") == 0) return 0;
+    const char *lang = nearest_node_attr(node, "lang");
+    gboolean chinese = lang && g_ascii_strncasecmp(lang, "zh", 2) == 0;
+    gboolean japanese = lang && g_ascii_strncasecmp(lang, "ja", 2) == 0;
+    int rules = chinese || (japanese && !plain) ? NS_PANGO_LINE_BREAK_CJK : 0;
+    if (!plain && strcmp(kw, "loose") == 0) rules |= NS_PANGO_LINE_BREAK_LOOSE;
+    return rules;
+}
+
+static void
+line_break_attr_insert(NsPangoAttrList *attrs, int rules, gsize start, gsize end)
+{
+    NsPangoAttribute *a = ns_pango_attr_line_break_new(rules);
+    a->start_index = (guint)start;
+    a->end_index = (guint)MIN(end, (gsize)G_MAXUINT);
+    ns_pango_attr_list_insert(attrs, a);
+}
+#endif
+
+static void
+apply_line_break_attrs(NsPangoAttrList *attrs, const ns_box *box,
+                       const ns_style *style)
+{
+#ifdef NS_USE_WEB_TEXT_LIB
+    if (!attrs || !box || !box->text) return;
+    const ns_node *node = box->dom;
+    for (const ns_box *p = box->parent; !node && p; p = p->parent) node = p->dom;
+    int own = line_break_rules(style, node, box->text);
+    if (own) line_break_attr_insert(attrs, own, 0, G_MAXUINT);
+    for (guint i = box->attrs ? box->attrs->len : 0; i-- > 0;) {
+        const ns_inline_attr *r = &g_array_index(box->attrs, ns_inline_attr, i);
+        if (r->kind != NS_INLINE_ELEMENT || !r->style || r->len == 0 ||
+            r->style->values[NS_CSS_LINE_BREAK] ==
+                (style ? style->values[NS_CSS_LINE_BREAK] : NULL))
+            continue;
+        line_break_attr_insert(attrs,
+            line_break_rules(r->style, r->dom ? r->dom : node, box->text),
+            r->start, r->start + r->len);
+    }
+#else
+    (void)attrs; (void)box; (void)style;
+#endif
+}
+
 void
 ns_paint_apply_wrap_attrs(NsPangoAttrList *attrs, const ns_box *box,
                           const ns_style *style)
 {
     box_wrap(box, style, FALSE, attrs, NULL);
     apply_keep_all_attrs(attrs, box, style);
+    apply_line_break_attrs(attrs, box, style);
 }
 
 NsPangoWrapMode
@@ -3798,6 +3859,7 @@ ns_paint_min_content_wrap(NsPangoAttrList *attrs, const ns_box *box,
 {
     NsPangoWrapMode mode = box_wrap(box, style, TRUE, attrs, ranges_differ);
     apply_keep_all_attrs(attrs, box, style);
+    apply_line_break_attrs(attrs, box, style);
     return mode;
 }
 

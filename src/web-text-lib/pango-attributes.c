@@ -1157,6 +1157,19 @@ ns_pango_attr_allow_breaks_new (gboolean allow_breaks)
   return ns_pango_attr_int_new (&klass, (int)allow_breaks);
 }
 
+NsPangoAttribute *
+ns_pango_attr_line_break_new (int rules)
+{
+  static const NsPangoAttrClass klass = {
+    NS_PANGO_ATTR_LINE_BREAK,
+    ns_pango_attr_int_copy,
+    ns_pango_attr_int_destroy,
+    ns_pango_attr_int_equal,
+  };
+
+  return ns_pango_attr_int_new (&klass, rules);
+}
+
 /**
  * ns_pango_attr_insert_hyphens_new:
  * @insert_hyphens: %TRUE if hyphens should be inserted
@@ -1402,6 +1415,7 @@ ns_pango_attribute_as_int (NsPangoAttribute *attr)
     case NS_PANGO_ATTR_FOREGROUND_ALPHA:
     case NS_PANGO_ATTR_BACKGROUND_ALPHA:
     case NS_PANGO_ATTR_ALLOW_BREAKS:
+    case NS_PANGO_ATTR_LINE_BREAK:
     case NS_PANGO_ATTR_SHOW:
     case NS_PANGO_ATTR_INSERT_HYPHENS:
     case NS_PANGO_ATTR_OVERLINE:
