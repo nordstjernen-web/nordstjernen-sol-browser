@@ -143,6 +143,7 @@
 #define ns_pango_layout_get_wrap                          pango_layout_get_wrap
 #define ns_pango_layout_index_to_line_x                   pango_layout_index_to_line_x
 #define ns_pango_layout_index_to_pos                      pango_layout_index_to_pos
+#define ns_pango_layout_is_ellipsized                     pango_layout_is_ellipsized
 #define ns_pango_layout_iter_free                         pango_layout_iter_free
 #define ns_pango_layout_iter_get_baseline                 pango_layout_iter_get_baseline
 #define ns_pango_layout_iter_get_index                    pango_layout_iter_get_index

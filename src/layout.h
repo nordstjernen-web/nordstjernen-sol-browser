@@ -224,6 +224,8 @@ typedef struct ns_box {
     GArray *links;
     GArray *attrs;
     GArray *inline_atomics;
+    const ns_node *run_first, *run_end;
+    gsize run_offset, run_lead;
     GArray *atomic_line_heights;
     GArray *atomic_line_offsets;
     GArray *table_col_hints;
@@ -411,6 +413,8 @@ gboolean ns_box_inline_rect_for_dom(const ns_box *root, const ns_node *target,
                                     double *x, double *y,
                                     double *w, double *h);
 GArray *ns_box_inline_rects_for_dom(const ns_box *root, const ns_node *target);
+GArray *ns_box_text_rects(const ns_box *root, const ns_node *text,
+                          gsize start, gsize end, GHashTable *styles);
 
 const ns_box *ns_layout_svg_foreign_root(const ns_box *svg_box,
                                          const ns_node *fo);

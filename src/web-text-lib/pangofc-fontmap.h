@@ -65,6 +65,11 @@ ns_pango_fc_font_map_add_fonts (NsPangoFcFontMap *fcfontmap,
                                 FcFontSet        *fonts,
                                 int               first);
 
+NS_PANGO_AVAILABLE_IN_ALL
+gboolean
+ns_pango_fc_font_map_has_family (NsPangoFcFontMap *fcfontmap,
+                                 const char       *name);
+
 #define NS_PANGO_FC_MEMORY_FONT_PREFIX "nsmem:"
 
 NS_PANGO_AVAILABLE_IN_ALL
