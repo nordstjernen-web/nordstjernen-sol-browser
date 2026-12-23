@@ -89,6 +89,8 @@ typedef struct {
     NsProcView     *fullscreen_view;
     GtkWidget      *page_notice;
     guint           page_notice_timer;
+    guint           address_select_idle;
+    guint           address_click_select_idle;
     GtkWidget      *bookmarks_button;
     GtkWidget      *plugins_button;
     ns_bookmarks   *bookmarks;
@@ -115,6 +117,10 @@ procwindow_free(gpointer data)
         g_source_remove(pw->status_timer);
     if (pw->page_notice_timer)
         g_source_remove(pw->page_notice_timer);
+    if (pw->address_select_idle)
+        g_source_remove(pw->address_select_idle);
+    if (pw->address_click_select_idle)
+        g_source_remove(pw->address_click_select_idle);
     GtkSettings *settings = gtk_settings_get_default();
     for (gsize i = 0; settings && i < G_N_ELEMENTS(pw->theme_watch); i++)
         if (pw->theme_watch[i])
@@ -2584,6 +2590,7 @@ static gboolean
 address_select_all_idle(gpointer user_data)
 {
     ProcWindow *pw = user_data;
+    pw->address_select_idle = 0;
     if (pw->address && GTK_IS_EDITABLE(pw->address))
         gtk_editable_select_region(GTK_EDITABLE(pw->address), 0, -1);
     return G_SOURCE_REMOVE;
@@ -2593,13 +2600,17 @@ static void
 on_address_focus_enter(GtkEventControllerFocus *ctrl, gpointer user_data)
 {
     (void)ctrl;
-    g_idle_add(address_select_all_idle, user_data);
+    ProcWindow *pw = user_data;
+    if (pw->address_select_idle)
+        g_source_remove(pw->address_select_idle);
+    pw->address_select_idle = g_idle_add(address_select_all_idle, pw);
 }
 
 static gboolean
 address_click_select_all_idle(gpointer user_data)
 {
     ProcWindow *pw = user_data;
+    pw->address_click_select_idle = 0;
     if (pw->address && GTK_IS_EDITABLE(pw->address) &&
         !gtk_editable_get_selection_bounds(GTK_EDITABLE(pw->address), NULL,
                                            NULL))
@@ -2632,7 +2643,10 @@ on_address_click_released(GtkGestureClick *gesture, int n_press, double x,
     if (!pw->address_click_focuses)
         return;
     pw->address_click_focuses = FALSE;
-    g_idle_add(address_click_select_all_idle, pw);
+    if (pw->address_click_select_idle)
+        g_source_remove(pw->address_click_select_idle);
+    pw->address_click_select_idle =
+        g_idle_add(address_click_select_all_idle, pw);
 }
 
 static void
