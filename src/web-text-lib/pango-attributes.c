@@ -935,6 +935,19 @@ ns_pango_attr_letter_spacing_new (int letter_spacing)
   return ns_pango_attr_int_new (&klass, letter_spacing);
 }
 
+NsPangoAttribute *
+ns_pango_attr_break_glue_new (int glue)
+{
+  static const NsPangoAttrClass klass = {
+    NS_PANGO_ATTR_BREAK_GLUE,
+    ns_pango_attr_int_copy,
+    ns_pango_attr_int_destroy,
+    ns_pango_attr_int_equal
+  };
+
+  return ns_pango_attr_int_new (&klass, glue);
+}
+
 /**
  * ns_pango_attr_shape_new_with_data:
  * @ink_rect: ink rectangle to assign to each character
@@ -1361,6 +1374,7 @@ ns_pango_attribute_as_int (NsPangoAttribute *attr)
     case NS_PANGO_ATTR_FALLBACK:
     case NS_PANGO_ATTR_LETTER_SPACING:
     case NS_PANGO_ATTR_WORD_SPACING:
+    case NS_PANGO_ATTR_BREAK_GLUE:
     case NS_PANGO_ATTR_GRAVITY:
     case NS_PANGO_ATTR_GRAVITY_HINT:
     case NS_PANGO_ATTR_FOREGROUND_ALPHA:

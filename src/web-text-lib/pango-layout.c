@@ -3996,6 +3996,108 @@ process_line (NsPangoLayout    *layout,
   state->line_start_offset = state->start_offset;
 }
 
+static guint8 *
+get_break_glue (const char      *text,
+                int              start,
+                int              length,
+                NsPangoAttrList *attrs,
+                int              max_chars,
+                int             *n_chars)
+{
+  guint8 *glue = NULL;
+  const char *p = text + start;
+  int pos = 0;
+
+  if (!attrs || !attrs->attributes)
+    return NULL;
+
+  for (guint i = 0; i < attrs->attributes->len; i++)
+    {
+      const NsPangoAttribute *attr = g_ptr_array_index (attrs->attributes, i);
+
+      if (attr->klass->type != NS_PANGO_ATTR_BREAK_GLUE ||
+          attr->start_index < (guint) start ||
+          attr->start_index >= (guint) (start + length))
+        continue;
+
+      if (!glue)
+        {
+          *n_chars = MIN (ns_pango_utf8_strlen (text + start, length), max_chars);
+          glue = g_new0 (guint8, *n_chars + 1);
+        }
+      for (; p < text + attr->start_index; p = g_utf8_next_char (p))
+        pos++;
+      if (p != text + attr->start_index || pos >= *n_chars)
+        continue;
+      glue[pos] = ((const NsPangoAttrInt *) attr)->value;
+    }
+
+  return glue;
+}
+
+static void
+move_breaks (NsPangoLogAttr *from,
+             NsPangoLogAttr *to)
+{
+  to->is_line_break = from->is_line_break;
+  to->is_mandatory_break = from->is_mandatory_break;
+  to->is_char_break = from->is_char_break;
+  to->break_inserts_hyphen = from->break_inserts_hyphen;
+  to->break_removes_preceding = from->break_removes_preceding;
+  from->is_line_break = FALSE;
+  from->is_mandatory_break = FALSE;
+  from->is_char_break = FALSE;
+  from->break_inserts_hyphen = FALSE;
+  from->break_removes_preceding = FALSE;
+}
+
+static void
+break_around_glue (const char     *text,
+                   int             length,
+                   const guint8   *glue,
+                   int             n_chars,
+                   NsPangoLogAttr *log_attrs)
+{
+  GString *plain = g_string_sized_new (length);
+  NsPangoLogAttr *plain_attrs;
+  const char *p = text;
+  int n_plain = 0;
+  int glue_start = -1;
+
+  for (int i = 0; i < n_chars; i++, p = g_utf8_next_char (p))
+    if (!glue[i])
+      {
+        g_string_append_len (plain, p, g_utf8_next_char (p) - p);
+        n_plain++;
+      }
+
+  plain_attrs = g_new0 (NsPangoLogAttr, n_plain + 1);
+  plain_attrs[0] = log_attrs[0];
+  ns_pango_default_break (plain->str, plain->len, NULL, plain_attrs, n_plain + 1);
+
+  for (int i = 0, k = 0; i <= n_chars; i++)
+    {
+      if (i < n_chars && glue[i])
+        {
+          memset (&log_attrs[i], 0, sizeof log_attrs[i]);
+          log_attrs[i].is_cursor_position = TRUE;
+          if (glue_start < 0 && glue[i] == NS_PANGO_GLUE_NEXT)
+            glue_start = i;
+          continue;
+        }
+      log_attrs[i] = plain_attrs[k++];
+      if (glue_start >= 0 && i < n_chars)
+        move_breaks (&log_attrs[i], &log_attrs[glue_start]);
+      else if (glue_start > 0)
+        log_attrs[glue_start].is_line_break = log_attrs[glue_start].is_char_break =
+          log_attrs[glue_start - 1].is_white;
+      glue_start = -1;
+    }
+
+  g_free (plain_attrs);
+  g_string_free (plain, TRUE);
+}
+
 static void
 get_items_log_attrs (const char    *text,
                      int            start,
@@ -4007,8 +4109,14 @@ get_items_log_attrs (const char    *text,
 {
   int offset = 0;
   GList *l;
+  int n_chars = 0;
+  guint8 *glue = get_break_glue (text, start, length, attrs, log_attrs_len - 1, &n_chars);
 
-  ns_pango_default_break (text + start, length, NULL, log_attrs, log_attrs_len);
+  if (glue)
+    break_around_glue (text + start, length, glue, n_chars, log_attrs);
+  else
+    ns_pango_default_break (text + start, length, NULL, log_attrs, log_attrs_len);
+  g_free (glue);
 
   for (l = items; l; l = l->next)
     {
@@ -4111,6 +4219,7 @@ affects_break_or_shape (NsPangoAttribute *attr,
     {
     /* Affects breaks */
     case NS_PANGO_ATTR_ALLOW_BREAKS:
+    case NS_PANGO_ATTR_BREAK_GLUE:
     case NS_PANGO_ATTR_WORD:
     case NS_PANGO_ATTR_SENTENCE:
     /* Affects shaping */
@@ -5757,10 +5866,26 @@ find_show_flags (const NsPangoAnalysis *analysis)
   return flags;
 }
 
+static gboolean
+run_is_glued_to_previous (const NsPangoLayoutRun *run)
+{
+  for (const GSList *l = run->item->analysis.extra_attrs; l; l = l->next)
+    {
+      const NsPangoAttribute *attr = l->data;
+
+      if (attr->klass->type == NS_PANGO_ATTR_BREAK_GLUE &&
+          attr->start_index == (guint) run->item->offset)
+        return ((const NsPangoAttrInt *) attr)->value == NS_PANGO_GLUE_PREVIOUS;
+    }
+
+  return FALSE;
+}
+
 static void
 zero_line_final_space (NsPangoLayoutLine *line,
                        ParaBreakState  *state,
-                       NsPangoLayoutRun  *run)
+                       NsPangoLayoutRun  *run,
+                       int                chars_after)
 {
   NsPangoLayout *layout = line->layout;
   NsPangoItem *item = run->item;
@@ -5786,8 +5911,8 @@ zero_line_final_space (NsPangoLayoutLine *line,
   /* if the final char of line forms a cluster, and it's
    * a whitespace char, zero its glyph's width as it's been wrapped
    */
-  if (glyphs->num_glyphs < 1 || state->start_offset == 0 ||
-      !layout->log_attrs[state->start_offset - 1].is_white)
+  if (glyphs->num_glyphs < 1 || state->start_offset <= chars_after ||
+      !layout->log_attrs[state->start_offset - 1 - chars_after].is_white)
     {
       DEBUG1 ("zero final space: not whitespace");
       return;
@@ -6216,7 +6341,17 @@ ns_pango_layout_line_postprocess (NsPangoLayoutLine *line,
 
   /* Truncate the logical-final whitespace in the line if we broke the line at it */
   if (wrapped)
-    zero_line_final_space (line, state, line->runs->data);
+    {
+      int glued_chars = 0;
+      GSList *last = line->runs;
+
+      while (last->next && run_is_glued_to_previous (last->data))
+        {
+          glued_chars += ((NsPangoLayoutRun *) last->data)->item->num_chars;
+          last = last->next;
+        }
+      zero_line_final_space (line, state, last->data, glued_chars);
+    }
 
   DEBUG ("after removing final space", line, state);
 

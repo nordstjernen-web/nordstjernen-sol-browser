@@ -2613,6 +2613,7 @@ typedef struct ns_atomic_raw {
     gsize start;
     ns_box *box;
     double rise;
+    gboolean out_of_flow;
 } ns_atomic_raw;
 
 static void
@@ -2629,7 +2630,7 @@ collector_note_ws(collector_ctx *ctx, const ns_node *parent, gsize start)
 }
 
 static void
-append_inline_spacer(collector_ctx *ctx, double width)
+append_inline_spacer(collector_ctx *ctx, double width, gboolean closes_box)
 {
     if (!(width > 0)) return;
     gsize start = ctx->out->len;
@@ -2639,6 +2640,7 @@ append_inline_spacer(collector_ctx *ctx, double width)
         .start = start,
         .len = 3,
         .box_w = width,
+        .closes_box = closes_box,
     };
     g_array_append_val(ctx->attrs, spacer);
 }
@@ -4203,7 +4205,8 @@ append_abs_placeholder(collector_ctx *ctx, gconstpointer key)
 {
     if (!ctx->atomics || !ctx->abs_placeholders || !g_abs_ph_set) return;
     ns_box *ph = box_new(NS_BOX_BLOCK);
-    ns_atomic_raw rec = { .start = ctx->out->len, .box = ph };
+    ns_atomic_raw rec = { .start = ctx->out->len, .box = ph,
+                          .out_of_flow = TRUE };
     g_string_append(ctx->out, "\xef\xbf\xbc");
     g_array_append_val(ctx->atomics, rec);
     g_hash_table_insert(g_abs_ph_set, ph, (gpointer)key);
@@ -4218,7 +4221,7 @@ append_pseudo_inline_box(collector_ctx *ctx, const ns_style *ps,
     double own_rise = pseudo_vertical_align_rise(ps, host_style);
     gsize box_start = ctx->out->len;
     append_inline_spacer(ctx, inline_box_side_px(ps, NS_CSS_PADDING_LEFT,
-        NS_CSS_BORDER_LEFT_WIDTH, NS_CSS_BORDER_LEFT_STYLE));
+        NS_CSS_BORDER_LEFT_WIDTH, NS_CSS_BORDER_LEFT_STYLE), FALSE);
     ctx->rise += own_rise;
     gsize start = ctx->out->len;
     append_pseudo_content(ctx->out, ps->values[NS_CSS_CONTENT], host, ps);
@@ -4227,7 +4230,7 @@ append_pseudo_inline_box(collector_ctx *ctx, const ns_style *ps,
                            ctx->out->len);
     emit_rise_attr(ctx, start, own_rise);
     append_inline_spacer(ctx, inline_box_side_px(ps, NS_CSS_PADDING_RIGHT,
-        NS_CSS_BORDER_RIGHT_WIDTH, NS_CSS_BORDER_RIGHT_STYLE));
+        NS_CSS_BORDER_RIGHT_WIDTH, NS_CSS_BORDER_RIGHT_STYLE), TRUE);
     ns_inline_attr box = {
         .kind = ctx->out->len > box_start ? NS_INLINE_ELEMENT
                                           : NS_INLINE_EMPTY_ELEMENT,
@@ -4282,9 +4285,11 @@ append_pseudo_inline(collector_ctx *ctx, const ns_style *ps,
         g_array_append_val(ctx->atomics, rec);
         return;
     }
-    append_inline_spacer(ctx, length_or(ps->values[NS_CSS_MARGIN_LEFT], 0));
+    append_inline_spacer(ctx, length_or(ps->values[NS_CSS_MARGIN_LEFT], 0),
+                         FALSE);
     append_pseudo_inline_box(ctx, ps, host);
-    append_inline_spacer(ctx, length_or(ps->values[NS_CSS_MARGIN_RIGHT], 0));
+    append_inline_spacer(ctx, length_or(ps->values[NS_CSS_MARGIN_RIGHT], 0),
+                         TRUE);
 }
 
 static void
@@ -5230,9 +5235,9 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
             g_string_append(ctx->out, rtl ? "\xe2\x80\xae"
                                            : "\xe2\x80\xad");
     }
-    append_inline_spacer(ctx, ml);
+    append_inline_spacer(ctx, ml, FALSE);
     gsize elem_start = ctx->out->len;
-    append_inline_spacer(ctx, pl);
+    append_inline_spacer(ctx, pl, FALSE);
     gboolean bold   = !s && tag_is_bold(n->name);
     gboolean italic = !s && tag_is_italic(n->name);
     gboolean mono   = tag_is_monospace(n->name);
@@ -5425,7 +5430,7 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
         g_string_append(ctx->out, close_q);
         g_free(close_q);
     }
-    append_inline_spacer(ctx, pr);
+    append_inline_spacer(ctx, pr, TRUE);
     ns_inline_attr elem = {
         .kind = ctx->out->len > elem_start ? NS_INLINE_ELEMENT
                                            : NS_INLINE_EMPTY_ELEMENT,
@@ -5439,7 +5444,7 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
     elem.bg_image = collect_peek_image(elem.bg_image_src);
     g_array_append_val(ctx->attrs, elem);
     ctx->rise = outer_rise;
-    append_inline_spacer(ctx, mr);
+    append_inline_spacer(ctx, mr, TRUE);
     if (bidi_override)
         g_string_append(ctx->out, "\xe2\x80\xac");
     if (bidi_isolate || bidi_plaintext)
@@ -5917,15 +5922,30 @@ collapsed_drop_space(GString *collapsed, gsize *map, gsize n_mapped,
         map[k - 1]--;
 }
 
+typedef struct {
+    const GArray *attrs;
+    const GArray *atomics;
+    guint attr;
+    guint atomic;
+} placeholder_cursor;
+
 static gboolean
-atomic_is_abs_placeholder(const GArray *atomics, guint *next, gsize byte)
+placeholder_is_transparent(placeholder_cursor *c, gsize at)
 {
-    while (*next < atomics->len &&
-           g_array_index(atomics, ns_atomic_raw, *next).start < byte)
-        (*next)++;
-    if (*next >= atomics->len || !g_abs_ph_set) return FALSE;
-    const ns_atomic_raw *a = &g_array_index(atomics, ns_atomic_raw, *next);
-    return a->start == byte && g_hash_table_contains(g_abs_ph_set, a->box);
+    for (; c->attr < c->attrs->len; c->attr++) {
+        const ns_inline_attr *r =
+            &g_array_index(c->attrs, ns_inline_attr, c->attr);
+        if (r->kind != NS_INLINE_SPACER || r->dom || r->start < at) continue;
+        if (r->start == at) return TRUE;
+        break;
+    }
+    for (; c->atomic < c->atomics->len; c->atomic++) {
+        const ns_atomic_raw *r =
+            &g_array_index(c->atomics, ns_atomic_raw, c->atomic);
+        if (r->start < at) continue;
+        return r->start == at && r->out_of_flow;
+    }
+    return FALSE;
 }
 
 static ns_box *
@@ -5976,8 +5996,8 @@ build_inline_run_impl(const ns_node *first, const ns_node *last_excl,
     gsize   *map = g_new(gsize, buf->len + 1);
     gboolean prev_ws = run_ws_mode != NS_WS_PRESERVE;
     gsize hanging_space_end = 0;
+    placeholder_cursor placeholders = { raw_attrs, raw_atomics, 0, 0 };
     guint ri = 0;
-    guint next_atomic = 0;
     for (gsize i = 0; i < buf->len; i++) {
         char c = buf->str[i];
         if (marker_end > 0 && i == marker_end) prev_ws = TRUE;
@@ -5989,7 +6009,8 @@ build_inline_run_impl(const ns_node *first, const ns_node *last_excl,
             g_array_index(ws_ranges, ns_ws_range, ri).start <= i)
             ws_mode = g_array_index(ws_ranges, ns_ws_range, ri).mode;
         if (bidi_control_len(buf->str + i, buf->len - i) ||
-            atomic_is_abs_placeholder(raw_atomics, &next_atomic, i)) {
+            (i + 2 < buf->len && memcmp(buf->str + i, "\xef\xbf\xbc", 3) == 0 &&
+             placeholder_is_transparent(&placeholders, i))) {
             for (int k = 0; k < 3; k++) map[i + k] = collapsed->len;
             g_string_append_len(collapsed, buf->str + i, 3);
             i += 2;
@@ -6119,6 +6140,7 @@ build_inline_run_impl(const ns_node *first, const ns_node *last_excl,
             box->inline_atomics = g_array_new(FALSE, FALSE, sizeof(ns_inline_atomic));
         ns_inline_atomic ia = {
             .byte_off = ns, .box = rr->box, .rise_px = rr->rise,
+            .out_of_flow = rr->out_of_flow,
         };
         if (rr->box && !rr->box->parent) rr->box->parent = box;
         g_array_append_val(box->inline_atomics, ia);
@@ -6791,6 +6813,7 @@ pseudo_box_add_edge_spacers(ns_box *box, const ns_style *ps)
             .start = text->len,
             .len = slen,
             .box_w = edges[e],
+            .closes_box = e >= 2,
         };
         g_string_append(text, spacer);
         g_array_append_val(box->attrs, a);
@@ -8694,6 +8717,31 @@ inline_restore_strut_lines(NsPangoLayout *layout, NsPangoAttrList *list,
     ns_pango_attr_list_unref(with_struts);
 }
 
+#ifdef NS_USE_WEB_TEXT_LIB
+static void
+inline_glue_placeholder(NsPangoAttrList *list, gsize start, int glue)
+{
+    layout_attr_insert_range(list, ns_pango_attr_break_glue_new(glue), start, 3);
+}
+
+static void
+inline_glue_box_edges(NsPangoAttrList *list, const ns_box *box)
+{
+    for (guint i = 0; box->attrs && i < box->attrs->len; i++) {
+        const ns_inline_attr *r = &g_array_index(box->attrs, ns_inline_attr, i);
+        if (r->kind == NS_INLINE_SPACER && !r->dom)
+            inline_glue_placeholder(list, r->start, r->closes_box
+                ? NS_PANGO_GLUE_PREVIOUS : NS_PANGO_GLUE_NEXT);
+    }
+    for (guint i = 0; box->inline_atomics && i < box->inline_atomics->len; i++) {
+        const ns_inline_atomic *a =
+            &g_array_index(box->inline_atomics, ns_inline_atomic, i);
+        if (a->out_of_flow)
+            inline_glue_placeholder(list, a->byte_off, NS_PANGO_GLUE_NEXT);
+    }
+}
+#endif
+
 void
 ns_inline_layout_set_attrs(NsPangoLayout *layout, NsPangoAttrList *list,
                            const ns_box *box)
@@ -8708,6 +8756,7 @@ ns_inline_layout_set_attrs(NsPangoLayout *layout, NsPangoAttrList *list,
             layout, inline_line_height_units(strut->px));
         has_shorter = FALSE;
     }
+    if (list && box) inline_glue_box_edges(list, box);
 #endif
     ns_pango_layout_set_attributes(layout, list);
     if (!box || !box->attrs) return;
