@@ -523,6 +523,41 @@ find_text_transform (const NsPangoAnalysis *analysis)
   return transform;
 }
 
+static gboolean
+script_joins_letters (guint8 script)
+{
+  return script == NS_PANGO_SCRIPT_ARABIC || script == NS_PANGO_SCRIPT_SYRIAC ||
+         script == NS_PANGO_SCRIPT_MONGOLIAN || script == NS_PANGO_SCRIPT_NKO;
+}
+
+#define MAX_HYPHEN_TEXT 64
+
+const char *
+ns_pango_analysis_get_hyphen_text (const NsPangoAnalysis *analysis)
+{
+  const char *text = NULL;
+  hb_font_t *hb_font;
+  hb_codepoint_t glyph;
+
+  for (const GSList *l = analysis->extra_attrs; l; l = l->next)
+    {
+      const NsPangoAttribute *attr = l->data;
+
+      if (attr->klass->type == NS_PANGO_ATTR_HYPHEN_TEXT)
+        text = ((const NsPangoAttrString *) attr)->value;
+    }
+
+  if (!text || strlen (text) > MAX_HYPHEN_TEXT || !analysis->font)
+    return NULL;
+
+  hb_font = ns_pango_font_get_hb_font (analysis->font);
+  for (const char *p = text; *p; p = g_utf8_next_char (p))
+    if (!hb_font_get_nominal_glyph (hb_font, g_utf8_get_char (p), &glyph))
+      return NULL;
+
+  return text;
+}
+
 /* Which hyphen ns_pango_hb_shape will append, decided the same way and from the
  * same font, so that the shape cache can key on it. The nominal-glyph funcs the
  * sub-font installs do not change the answer for either candidate, so the
@@ -542,7 +577,9 @@ find_hyphen (const NsPangoAnalysis *analysis,
 
   hb_font = ns_pango_font_get_hb_font (analysis->font);
 
-  if (hb_font_get_nominal_glyph (hb_font, 0x2010, &glyph))
+  if (ns_pango_analysis_get_hyphen_text (analysis))
+    hyphen = NS_PANGO_SHAPE_HYPHEN_MISSING;
+  else if (hb_font_get_nominal_glyph (hb_font, 0x2010, &glyph))
     hyphen = NS_PANGO_SHAPE_HYPHEN_UNICODE;
   else if (hb_font_get_nominal_glyph (hb_font, '-', &glyph))
     hyphen = NS_PANGO_SHAPE_HYPHEN_ASCII;
@@ -818,9 +855,16 @@ ns_pango_hb_shape (const char          *item_text,
        * want to look for script-specific hyphens here.
        */
       hb_codepoint_t glyph;
+      const char *text = ns_pango_analysis_get_hyphen_text (analysis);
+
+      if (script_joins_letters (analysis->script))
+        hb_buffer_add (hb_buffer, 0x200d, hyphen_index);
 
       /* Note: We rely on hb_buffer_add clearing existing post-context */
-      if (hb_font_get_nominal_glyph (hb_font, 0x2010, &glyph))
+      if (text)
+        for (; *text; text = g_utf8_next_char (text))
+          hb_buffer_add (hb_buffer, g_utf8_get_char (text), hyphen_index);
+      else if (hb_font_get_nominal_glyph (hb_font, 0x2010, &glyph))
         hb_buffer_add (hb_buffer, 0x2010, hyphen_index);
       else if (hb_font_get_nominal_glyph (hb_font, '-', &glyph))
         hb_buffer_add (hb_buffer, '-', hyphen_index);
