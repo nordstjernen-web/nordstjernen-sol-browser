@@ -17,6 +17,10 @@ Changelog:
   button usable again, clearing browsing data no longer reports the
   history as cleared before that is confirmed, and custom home page and
   search addresses are checked before they are saved.
+* A space next to an absolutely positioned element collapses as if the
+  element were not there. Text followed by a visually hidden label, as in
+  most icon buttons, was one space too wide, so centred and right-aligned
+  labels sat a few pixels off.
 * Translations: complete Norwegian (Bokmål), Danish and Swedish
   catalogues. Nynorsk (`nn`) and `no` locales use the Bokmål one.
 * Translations: the German, French, Spanish, Portuguese, Italian,

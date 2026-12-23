@@ -5896,6 +5896,26 @@ append_first_letter_float(ns_box *parent, ns_box *run, const ns_node *start,
     run_erase_bytes(run, sp.start, sp.end);
 }
 
+static void
+collapsed_drop_space(GString *collapsed, gsize *map, gsize n_mapped,
+                     gsize space_end)
+{
+    g_string_erase(collapsed, (gssize)space_end - 1, 1);
+    for (gsize k = n_mapped; k > 0 && map[k - 1] >= space_end; k--)
+        map[k - 1]--;
+}
+
+static gboolean
+atomic_is_abs_placeholder(const GArray *atomics, guint *next, gsize byte)
+{
+    while (*next < atomics->len &&
+           g_array_index(atomics, ns_atomic_raw, *next).start < byte)
+        (*next)++;
+    if (*next >= atomics->len || !g_abs_ph_set) return FALSE;
+    const ns_atomic_raw *a = &g_array_index(atomics, ns_atomic_raw, *next);
+    return a->start == byte && g_hash_table_contains(g_abs_ph_set, a->box);
+}
+
 static ns_box *
 build_inline_run_impl(const ns_node *first, const ns_node *last_excl,
                       GHashTable *styles, gboolean abs_placeholders)
@@ -5943,9 +5963,9 @@ build_inline_run_impl(const ns_node *first, const ns_node *last_excl,
     GString *collapsed = g_string_new(NULL);
     gsize   *map = g_new(gsize, buf->len + 1);
     gboolean prev_ws = run_ws_mode != NS_WS_PRESERVE;
-    gboolean trailing_preserved = FALSE;
-    gsize collapsible_space_end = 0;
+    gsize hanging_space_end = 0;
     guint ri = 0;
+    guint next_atomic = 0;
     for (gsize i = 0; i < buf->len; i++) {
         char c = buf->str[i];
         if (marker_end > 0 && i == marker_end) prev_ws = TRUE;
@@ -5956,17 +5976,25 @@ build_inline_run_impl(const ns_node *first, const ns_node *last_excl,
         if (ri < ws_ranges->len &&
             g_array_index(ws_ranges, ns_ws_range, ri).start <= i)
             ws_mode = g_array_index(ws_ranges, ns_ws_range, ri).mode;
-        trailing_preserved = ws_mode == NS_WS_PRESERVE;
+        if (bidi_control_len(buf->str + i, buf->len - i) ||
+            atomic_is_abs_placeholder(raw_atomics, &next_atomic, i)) {
+            for (int k = 0; k < 3; k++) map[i + k] = collapsed->len;
+            g_string_append_len(collapsed, buf->str + i, 3);
+            i += 2;
+            continue;
+        }
         if (ws_mode == NS_WS_PRESERVE) {
             map[i] = collapsed->len;
             g_string_append_c(collapsed, c);
             prev_ws = c == '\n';
+            hanging_space_end = 0;
             continue;
         }
         if (ws_mode == NS_WS_PRE_LINE && c == '\n') {
             map[i] = collapsed->len;
             g_string_append_c(collapsed, '\n');
             prev_ws = TRUE;
+            hanging_space_end = 0;
             continue;
         }
         gboolean ws = (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f');
@@ -5976,41 +6004,31 @@ build_inline_run_impl(const ns_node *first, const ns_node *last_excl,
             if (!prev_ws) {
                 map[i] = collapsed->len;
                 g_string_append_c(collapsed, ' ');
-                collapsible_space_end = collapsed->len;
+                hanging_space_end = collapsed->len;
             } else {
                 map[i] = collapsed->len;
             }
             prev_ws = TRUE;
         } else if (line_break) {
-            if (collapsed->len > 0 && collapsible_space_end == collapsed->len) {
-                g_string_set_size(collapsed, collapsed->len - 1);
-                for (gsize k = i; k > 0 && map[k - 1] > collapsed->len; k--)
-                    map[k - 1] = collapsed->len;
-            }
+            if (hanging_space_end > 0)
+                collapsed_drop_space(collapsed, map, i, hanging_space_end);
+            hanging_space_end = 0;
             for (int k = 0; k < 3; k++) map[i + k] = collapsed->len;
             g_string_append_len(collapsed, buf->str + i, 3);
             i += 2;
             prev_ws = TRUE;
-        } else if (bidi_control_len(buf->str + i, buf->len - i)) {
-            for (int k = 0; k < 3; k++) map[i + k] = collapsed->len;
-            g_string_append_len(collapsed, buf->str + i, 3);
-            i += 2;
         } else {
             map[i] = collapsed->len;
             g_string_append_c(collapsed, c);
             prev_ws = FALSE;
+            hanging_space_end = 0;
         }
     }
     map[buf->len] = collapsed->len;
 
     ns_box *box = box_new_inline();
-    gsize tail = collapsed->len;
-    while (tail >= 3 && bidi_control_len(collapsed->str + tail - 3, 3)) tail -= 3;
-    if (!trailing_preserved && tail > 0 && collapsed->str[tail - 1] == ' ') {
-        g_string_erase(collapsed, (gssize)tail - 1, 1);
-        for (gsize k = 0; k <= buf->len; k++)
-            if (map[k] >= tail) map[k]--;
-    }
+    if (hanging_space_end > 0)
+        collapsed_drop_space(collapsed, map, buf->len + 1, hanging_space_end);
     if (collapsed->len && collapsed->str[collapsed->len - 1] == '\n') {
         gsize end = collapsed->len;
         g_string_truncate(collapsed, end - 1);
