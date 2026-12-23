@@ -601,7 +601,9 @@ render_style_equal(const ns_style *a, const ns_style *b,
            render_style_equal(a->backdrop, b->backdrop, equal_vars) &&
            render_style_equal(a->file_selector_button,
                               b->file_selector_button, equal_vars) &&
-           render_style_equal(a->progress_value, b->progress_value, equal_vars);
+           render_style_equal(a->progress_value, b->progress_value, equal_vars) &&
+           render_style_equal(a->slider_track, b->slider_track, equal_vars) &&
+           render_style_equal(a->slider_thumb, b->slider_thumb, equal_vars);
 }
 
 static gboolean

@@ -2899,9 +2899,154 @@ paint_block_gauge(cairo_t *cr, const ns_box *b, double x, double y, double w,
     cairo_restore(cr);
 }
 
+static double
+device_pixel_in_user_units(cairo_t *cr)
+{
+    double x = 1, y = 0;
+    cairo_device_to_user_distance(cr, &x, &y);
+    return hypot(x, y);
+}
+
+static double
+relative_luminance(rgba c)
+{
+    double channels[3] = { c.r, c.g, c.b };
+    for (int i = 0; i < 3; i++)
+        channels[i] = channels[i] <= 0.04045
+            ? channels[i] / 12.92 : pow((channels[i] + 0.055) / 1.055, 2.4);
+    return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+}
+
+static gboolean
+accent_needs_dark_fill(rgba accent, gboolean dark)
+{
+    double l = relative_luminance(accent) + 0.05;
+    double light_fill = 0.8632 + 0.05, dark_fill = 0.0437 + 0.05;
+    double on_light = MAX(l, light_fill) / MIN(l, light_fill);
+    double on_dark = MAX(l, dark_fill) / MIN(l, dark_fill);
+    return dark ? on_dark >= 3.0 || on_dark >= on_light
+                : on_light < 3.0 && on_dark > on_light;
+}
+
+static void
+paint_range_track_part(cairo_t *cr, double x, double y, double w, double h,
+                       rgba fill, rgba stroke)
+{
+    corner_radii radii = corner_radii_uniform(4.0);
+    rounded_rect_path(cr, x, y, w, h, radii);
+    set_source_rgba(cr, fill);
+    cairo_fill(cr);
+    rounded_rect_path(cr, x + 0.5, y + 0.5, w - 1.0, h - 1.0,
+                      corner_radii_uniform(3.5));
+    set_source_rgba(cr, stroke);
+    cairo_set_line_width(cr, 1.0);
+    cairo_stroke(cr);
+}
+
+static rgba
+range_accent(const ns_style *s, gboolean disabled)
+{
+    gboolean dark = s && s->scheme_dark;
+    if (disabled)
+        return dark ? (rgba){ 0.459, 0.459, 0.459, 1 }
+                    : (rgba){ 0.796, 0.796, 0.796, 1 };
+    const ns_css_value *v = s ? s->values[NS_CSS_ACCENT_COLOR] : NULL;
+    if (v && v->kind == NS_CSS_V_COLOR) return rgba_of(v, 0, 0, 0, 1);
+    return dark ? (rgba){ 0.6, 0.784, 1.0, 1 } : (rgba){ 0.0, 0.459, 1.0, 1 };
+}
+
+static void
+paint_range_thumb(cairo_t *cr, const ns_style *s, const ns_range_parts *p,
+                  gboolean disabled)
+{
+    double radius = MIN(p->thumb_w, p->thumb_h) / 2.0;
+    if (radius <= 0) return;
+    cairo_save(cr);
+    cairo_new_sub_path(cr);
+    cairo_arc(cr, p->thumb_x + p->thumb_w / 2.0, p->thumb_y + p->thumb_h / 2.0,
+              MIN(radius, 8.0), 0, 2 * G_PI);
+    set_source_rgba(cr, range_accent(s, disabled));
+    cairo_fill(cr);
+    cairo_restore(cr);
+}
+
+static gboolean
+box_is_native_range(const ns_box *b)
+{
+    return ns_box_is_range(b) && b->style &&
+           !keyword_is(b->style->values[NS_CSS_APPEARANCE], "none");
+}
+
+static void
+paint_range(cairo_t *cr, const ns_box *b)
+{
+    if (!ns_box_is_range(b) || !b->style) return;
+    gboolean disabled = ns_element_effectively_disabled(b->dom);
+    ns_range_parts p;
+    ns_box_range_parts(b, &p);
+    if (box_is_native_range(b)) {
+        rgba accent = range_accent(b->style, disabled);
+        gboolean dark = disabled ? b->style->scheme_dark
+                                 : accent_needs_dark_fill(accent, b->style->scheme_dark);
+        rgba fill = dark ? (rgba){ 0.231, 0.231, 0.231, disabled ? 0.8 : 1 }
+                         : (rgba){ 0.937, 0.937, 0.937, disabled ? 0.3 : 1 };
+        rgba stroke = dark
+            ? (disabled ? (rgba){ 0.384, 0.384, 0.384, 1 }
+                        : (rgba){ 0.522, 0.522, 0.522, 1 })
+            : (rgba){ 0.463, 0.463, 0.463, disabled ? 0.3 : 0.5 };
+        double x = b->x + b->margin.left + b->border.left + b->padding.left;
+        double y = b->y + b->margin.top + b->border.top + b->padding.top;
+        double w = b->content_width, h = b->content_height;
+        double thumb_mid = p.vertical ? p.thumb_y + p.thumb_h / 2.0
+                                      : p.thumb_x + p.thumb_w / 2.0;
+        gboolean rtl = keyword_is(b->style->values[NS_CSS_DIRECTION], "rtl");
+        double pixel = device_pixel_in_user_units(cr);
+        cairo_save(cr);
+        if (p.vertical) {
+            x += (w - 8.0) / 2.0;
+            w = 8.0;
+            y += pixel;
+            h -= 2.0 * pixel;
+        } else {
+            y += (h - 8.0) / 2.0;
+            h = 8.0;
+            x += pixel;
+            w -= 2.0 * pixel;
+        }
+        if (w >= 1 && h >= 1) {
+            paint_range_track_part(cr, x, y, w, h, fill, stroke);
+            if (p.vertical)
+                cairo_rectangle(cr, x, rtl ? thumb_mid : y, w,
+                                rtl ? y + h - thumb_mid : thumb_mid - y);
+            else
+                cairo_rectangle(cr, rtl ? thumb_mid : x, y,
+                                rtl ? x + w - thumb_mid : thumb_mid - x, h);
+            cairo_clip(cr);
+            paint_range_track_part(cr, x, y, w, h, accent, stroke);
+        }
+        cairo_restore(cr);
+    }
+    if (!b->first_child) paint_range_thumb(cr, b->style, &p, disabled);
+}
+
+static gboolean
+paint_range_native_thumb_part(cairo_t *cr, const ns_box *part)
+{
+    if (part->dom || part->next_sibling || !ns_box_is_range(part->parent) ||
+        (part->style &&
+         keyword_is(part->style->values[NS_CSS_APPEARANCE], "none")))
+        return FALSE;
+    ns_range_parts p;
+    ns_box_range_parts(part->parent, &p);
+    paint_range_thumb(cr, part->parent->style, &p,
+                      ns_element_effectively_disabled(part->parent->dom));
+    return TRUE;
+}
+
 static void
 paint_block(cairo_t *cr, const ns_box *b)
 {
+    if (paint_range_native_thumb_part(cr, b)) return;
     if (cell_hides_empty(b)) return;
     double border_x = b->x + b->margin.left;
     double border_y = b->y + b->margin.top;
@@ -2927,6 +3072,11 @@ paint_block(cairo_t *cr, const ns_box *b)
 
     const ns_style *s = b->style;
     corner_radii radii = box_border_radii(b);
+    if (box_is_native_range(b)) {
+        paint_range(cr, b);
+        paint_outline(cr, s, border_x, border_y, border_w, border_h, radii);
+        return;
+    }
 
     const ns_css_value *bg_head = s ? s->values[NS_CSS_BACKGROUND_IMAGE] : NULL;
     int n_bg_layers = ns_css_value_layer_count(bg_head);
@@ -3048,6 +3198,7 @@ paint_block(cairo_t *cr, const ns_box *b)
         border_h - b->border.top - b->border.bottom,
         corner_radii_inset(radii, b->border.top, b->border.right,
                            b->border.bottom, b->border.left));
+    paint_range(cr, b);
 
     if (s && s->values[NS_CSS_BOX_SHADOW] &&
         s->values[NS_CSS_BOX_SHADOW]->kind == NS_CSS_V_SHADOW) {
@@ -8027,54 +8178,6 @@ inline_shift_rect(const ns_box *b, gsize byte, double *x0, double *y0,
 }
 
 static void
-paint_inline_ranges(cairo_t *cr, const ns_box *b, const ns_style *s,
-                    NsPangoLayout *layout, double text_x, double y_origin)
-{
-    for (guint i = 0; i < b->attrs->len; i++) {
-        const ns_inline_attr *r = &g_array_index(b->attrs, ns_inline_attr, i);
-        double w, h, m[4];
-        if (!ns_inline_range_geometry(r, b, &w, &h, m)) continue;
-        const ns_style *rs = r->style ? r->style : s;
-        const ns_css_value *ac = rs ? rs->values[NS_CSS_ACCENT_COLOR] : NULL;
-        rgba accent = rgba_of(
-            (ac && ac->kind == NS_CSS_V_COLOR) ? ac : NULL,
-            0.0, 0.459, 1.0, 1);
-        NsPangoRectangle r0;
-        ns_pango_layout_index_to_pos(layout, (int)r->start, &r0);
-        double x = text_x + (double)r0.x / NS_PANGO_SCALE + m[3];
-        double y = inline_baseline_at_index(b, layout, y_origin,
-                                            (int)r->start) - h;
-        double dx, dy;
-        ns_inline_offset_at(b, r->start, &dx, &dy);
-        x += dx;
-        y += dy;
-        gboolean native = !(rs && keyword_is(rs->values[NS_CSS_APPEARANCE],
-                                             "none"));
-        double knob = 16.0;
-        double frac = CLAMP(r->font_size_px, 0.0, 1.0);
-        double usable = MAX(0.0, w - knob);
-        double kx = x + knob / 2.0 + usable * frac;
-        double cy = y + h / 2.0;
-        cairo_save(cr);
-        if (native) {
-            double th = 4.0;
-            corner_radii tr = corner_radii_uniform(th / 2.0);
-            rounded_rect_path(cr, x + 1, cy - th / 2.0, MAX(0.0, w - 2), th, tr);
-            cairo_set_source_rgb(cr, 0.80, 0.80, 0.82);
-            cairo_fill(cr);
-            rounded_rect_path(cr, x + 1, cy - th / 2.0, MAX(0.0, kx - x - 1), th, tr);
-            cairo_set_source_rgba(cr, accent.r, accent.g, accent.b, accent.a);
-            cairo_fill(cr);
-        }
-        cairo_new_sub_path(cr);
-        cairo_arc(cr, kx, cy, knob / 2.0 - 0.5, 0, 2 * G_PI);
-        cairo_set_source_rgba(cr, accent.r, accent.g, accent.b, accent.a);
-        cairo_fill(cr);
-        cairo_restore(cr);
-    }
-}
-
-static void
 paint_menulist_arrow(cairo_t *cr, const ns_style *s, double left, double right,
                      double tip_y)
 {
@@ -8618,9 +8721,6 @@ paint_inline(cairo_t *cr, const ns_box *b, const char *highlight)
             cairo_restore(cr);
         }
     }
-
-    if (b->attrs)
-        paint_inline_ranges(cr, b, s, layout, text_x, y_origin);
 
     paint_inline_atomics(cr, b, layout, text_x, highlight, 0);
     paint_inline_defer_layers(cr, b, layout, &at, highlight);

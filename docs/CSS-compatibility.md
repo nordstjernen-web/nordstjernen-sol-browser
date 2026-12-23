@@ -281,6 +281,7 @@ again, with a headless probe page and against the source: the animation,
 | Shadow DOM `:host` / `:host()` / `:host-context()` / `::slotted()` / `::part()` | ✅ |
 | `:state()` | ❌ | the selector is not parsed; `ElementInternals.states` is a plain set that matches nothing |
 | Pseudo-elements `::before`/`::after`/`::first-letter`/`::first-line`/`::marker`/`::placeholder`/`::selection`/`::backdrop` | ✅ (`::backdrop` partial) |
+| `::-webkit-slider-thumb`/`::-webkit-slider-runnable-track` | ✅ (real boxes inside `input[type=range]`: size, margin, border, radius, shadow, background; the thumb needs `appearance: none`) |
 
 ## At-rules & queries (Conditional 3/4, MQ 4/5, Containment 3, `@scope`)
 

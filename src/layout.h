@@ -57,7 +57,6 @@ typedef enum ns_inline_attr_kind {
     NS_INLINE_RADIO_CHECKED,
     NS_INLINE_PROGRESS,
     NS_INLINE_METER,
-    NS_INLINE_RANGE,
     NS_INLINE_FONT_SIZE,
     NS_INLINE_FONT_WEIGHT,
     NS_INLINE_FONT_STRETCH,
@@ -287,8 +286,17 @@ double ns_inline_cloned_edge_px(const ns_box *box, const ns_inline_attr *element
                                 gsize byte, gboolean left);
 gboolean ns_inline_toggle_geometry(const ns_inline_attr *r, double *side,
                                    double margins[4]);
-gboolean ns_inline_range_geometry(const ns_inline_attr *r, const ns_box *box,
-                                  double *w, double *h, double margins[4]);
+typedef struct ns_range_parts {
+    gboolean vertical;
+    double frac;
+    double cross_extent;
+    double track_x, track_y, track_w, track_h;
+    double thumb_x, thumb_y, thumb_w, thumb_h;
+} ns_range_parts;
+
+gboolean ns_box_is_range(const ns_box *box);
+void ns_box_range_parts(const ns_box *box, ns_range_parts *out);
+double ns_box_range_fraction_at(const ns_box *box, double x, double y);
 void ns_inline_layout_set_attrs(struct _PangoLayout *layout,
                                 struct _PangoAttrList *list, const ns_box *box);
 void ns_inline_offset_at(const ns_box *box, gsize byte, double *dx, double *dy);

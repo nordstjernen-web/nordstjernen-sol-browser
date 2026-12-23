@@ -1391,6 +1391,7 @@ apply_propagate_pseudos(ns_style *st, int prop, const ns_css_value *base,
         st->before, st->after, st->first_letter, st->first_line,
         st->placeholder, st->selection, st->marker, st->backdrop,
         st->file_selector_button, st->progress_value,
+        st->slider_track, st->slider_thumb,
         st->hidden_before, st->hidden_after,
     };
     for (gsize i = 0; i < G_N_ELEMENTS(pseudos); i++)
