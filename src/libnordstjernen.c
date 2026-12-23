@@ -115,6 +115,8 @@ struct ns_browser {
     gint64          caret_blink_epoch_us;
     gboolean        caret_blink_active;
     gboolean        caret_paint_visible;
+    const ns_node  *caret_reveal_node;
+    gsize           caret_reveal_byte;
     ns_selection    selection;
     gboolean        selection_dragged;
     const ns_node  *hover_node;
@@ -166,7 +168,7 @@ struct ns_browser {
     double          sb_grab;
     gboolean        sb_dragging;
     ns_node        *resize_node;
-    gboolean        resize_x, resize_y;
+    gboolean        resize_x, resize_y, resize_rtl;
     gboolean        resize_calibrated;
     double          resize_from_x, resize_from_y;
     double          resize_from_w, resize_from_h;
@@ -268,6 +270,21 @@ static void browser_paint_begin(ns_browser *browser);
 static void browser_paint_end(void);
 static void browser_paint_presented(ns_browser *browser);
 
+static const ns_box *browser_box_for_node(const ns_box *box,
+                                          const ns_node *target);
+
+static void
+browser_reveal_textarea_caret(ns_browser *b)
+{
+    const ns_node *focused = b->js ? ns_js_focused_node(b->js) : NULL;
+    if (focused == b->caret_reveal_node && b->caret_byte == b->caret_reveal_byte)
+        return;
+    b->caret_reveal_node = focused;
+    b->caret_reveal_byte = b->caret_byte;
+    if (focused && ns_node_is_tag(focused, NS_TAG_TEXTAREA))
+        ns_box_reveal_caret((ns_box *)browser_box_for_node(b->layout, focused));
+}
+
 static void
 browser_relayout(ns_browser *b)
 {
@@ -331,6 +348,7 @@ browser_relayout(ns_browser *b)
     b->relaying = FALSE;
     b->styles_serial = b->js ? ns_js_mutation_serial(b->js) : 0;
     ns_box_scroll_restore(b->layout, scroll_save);
+    browser_reveal_textarea_caret(b);
     ns_selection_restore(b->layout, &selection_mark, &b->selection);
     b->images_fetched = FALSE;
     b->has_deferred_lazy = FALSE;
@@ -4277,12 +4295,16 @@ browser_resize_press(ns_browser *browser, int x, int y)
             !browser_node_resize_axes(browser, n, &horizontal, &vertical) ||
             !browser_node_border_rect(browser, n, &rx, &ry, &rw, &rh))
             continue;
-        if (x < rx + rw - NS_RESIZE_GRIP_PX || x > rx + rw ||
+        const ns_style *s = g_hash_table_lookup(browser->styles, n);
+        gboolean rtl = ns_css_keyword_is(s->values[NS_CSS_DIRECTION], "rtl");
+        double grip_x = rtl ? rx : rx + rw - NS_RESIZE_GRIP_PX;
+        if (x < grip_x || x > grip_x + NS_RESIZE_GRIP_PX ||
             y < ry + rh - NS_RESIZE_GRIP_PX || y > ry + rh)
             continue;
         browser->resize_node = (ns_node *)n;
         browser->resize_x = horizontal;
         browser->resize_y = vertical;
+        browser->resize_rtl = rtl;
         browser->resize_calibrated = FALSE;
         browser->resize_from_x = x;
         browser->resize_from_y = y;
@@ -4329,7 +4351,8 @@ browser_resize_apply(ns_browser *browser, double border_w, double border_h)
 static int
 browser_resize_drag(ns_browser *browser, int x, int y)
 {
-    double w = MAX(browser->resize_from_w + x - browser->resize_from_x,
+    double dx = x - browser->resize_from_x;
+    double w = MAX(browser->resize_from_w + (browser->resize_rtl ? -dx : dx),
                    NS_RESIZE_MIN_PX);
     double h = MAX(browser->resize_from_h + y - browser->resize_from_y,
                    NS_RESIZE_MIN_PX);

@@ -333,6 +333,7 @@ void ns_box_note_scroll(void);
 guint ns_box_scroll_epoch(void);
 GHashTable *ns_box_scroll_save(const ns_box *root);
 void ns_box_scroll_restore(ns_box *root, GHashTable *map);
+void ns_box_reveal_caret(ns_box *field);
 gboolean ns_box_is_fixed(const ns_box *b);
 void ns_box_sticky_offset(const ns_box *b, double vp_x0, double vp_y0,
                           double vp_x1, double vp_y1,
