@@ -680,6 +680,72 @@ get_font_size (NsPangoFcFontKey *key,
     }
 }
 
+gboolean
+ns_pango_fc_pattern_is_apple_emoji (const FcPattern *pattern)
+{
+  FcChar8 *family;
+
+  return FcPatternGetString (pattern, FC_FAMILY, 0, &family) == FcResultMatch &&
+         strcmp ((const char *) family, "Apple Color Emoji") == 0;
+}
+
+static void
+get_whole_h_advances (hb_font_t            *font,
+                      void                 *font_data G_GNUC_UNUSED,
+                      unsigned int          count,
+                      const hb_codepoint_t *glyphs,
+                      unsigned int          glyph_stride,
+                      hb_position_t        *advances,
+                      unsigned int          advance_stride,
+                      void                 *user_data G_GNUC_UNUSED)
+{
+  hb_font_get_glyph_h_advances (hb_font_get_parent (font), count,
+                                glyphs, glyph_stride, advances, advance_stride);
+  for (unsigned int i = 0; i < count; i++)
+    {
+      hb_position_t *advance =
+        (hb_position_t *) (void *) ((char *) advances + (gsize) i * advance_stride);
+
+      *advance = NS_PANGO_UNITS_ROUND (*advance);
+    }
+}
+
+static hb_bool_t
+get_raised_h_origin (hb_font_t      *font,
+                     void           *font_data G_GNUC_UNUSED,
+                     hb_codepoint_t  glyph G_GNUC_UNUSED,
+                     hb_position_t  *x,
+                     hb_position_t  *y,
+                     void           *user_data G_GNUC_UNUSED)
+{
+  int x_scale, y_scale;
+
+  hb_font_get_scale (font, &x_scale, &y_scale);
+  *x = 0;
+  *y = y_scale / 8;
+  return TRUE;
+}
+
+static hb_font_t *
+apple_emoji_hb_font_new (hb_font_t *parent)
+{
+  static hb_font_funcs_t *funcs;
+  hb_font_t *font = hb_font_create_sub_font (parent);
+
+  if (g_once_init_enter (&funcs))
+    {
+      hb_font_funcs_t *f = hb_font_funcs_create ();
+
+      hb_font_funcs_set_glyph_h_advances_func (f, get_whole_h_advances, NULL, NULL);
+      hb_font_funcs_set_glyph_h_origin_func (f, get_raised_h_origin, NULL, NULL);
+      hb_font_funcs_make_immutable (f);
+      g_once_init_leave (&funcs, f);
+    }
+  hb_font_set_funcs (font, funcs, NULL, NULL);
+  hb_font_destroy (parent);
+  return font;
+}
+
 static hb_font_t *
 ns_pango_fc_font_create_hb_font (NsPangoFont *font)
 {
@@ -816,6 +882,8 @@ ns_pango_fc_font_create_hb_font (NsPangoFont *font)
     }
 
 done:
+  if (key && ns_pango_fc_pattern_is_apple_emoji (ns_pango_fc_font_key_get_pattern (key)))
+    return apple_emoji_hb_font_new (hb_font);
   return hb_font;
 }
 

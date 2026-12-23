@@ -1964,13 +1964,25 @@ ns_pango_fc_adjust_font_size (FcPattern *pattern, double scale)
     }
 }
 
+static double
+ns_pango_fc_apple_emoji_scale (FcPattern *request, FcPattern *font)
+{
+  double size;
+
+  if (!ns_pango_fc_pattern_is_apple_emoji (font) ||
+      FcPatternGetDouble (request, FC_PIXEL_SIZE, 0, &size) != FcResultMatch ||
+      !(size > 0) || size >= 24)
+    return 1.0;
+  return size <= 16 ? 1.25 : (12 + size / 2) / size;
+}
+
 static NsPangoFont *
 ns_pango_fc_fontset_load_next_font (NsPangoFcFontset *fontset)
 {
   FcPattern *pattern, *font_pattern;
   NsPangoFont *font;
   gboolean prepare;
-  double size_adjust;
+  double size_adjust, emoji_scale;
   gboolean adjust, embolden;
 
   pattern = ns_pango_fc_patterns_get_pattern (fontset->patterns);
@@ -1991,7 +2003,8 @@ ns_pango_fc_fontset_load_next_font (NsPangoFcFontset *fontset)
   adjust = FcPatternGetDouble (font_pattern, NS_PANGO_FC_SIZE_ADJUST, 0,
                                &size_adjust) == FcResultMatch;
   embolden = ns_pango_fc_needs_synthetic_bold (pattern, font_pattern);
-  if ((adjust || embolden) && !prepare)
+  emoji_scale = ns_pango_fc_apple_emoji_scale (pattern, font_pattern);
+  if ((adjust || embolden || emoji_scale != 1.0) && !prepare)
     {
       font_pattern = FcPatternDuplicate (font_pattern);
       if (G_UNLIKELY (!font_pattern))
@@ -2002,6 +2015,8 @@ ns_pango_fc_fontset_load_next_font (NsPangoFcFontset *fontset)
     FcPatternAddBool (font_pattern, FC_EMBOLDEN, FcTrue);
   if (adjust)
     ns_pango_fc_adjust_font_size (font_pattern, size_adjust);
+  if (emoji_scale != 1.0)
+    ns_pango_fc_adjust_font_size (font_pattern, emoji_scale);
 
   font = ns_pango_fc_font_map_new_font (fontset->key->fontmap,
                                      fontset->key,
