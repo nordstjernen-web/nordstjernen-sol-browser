@@ -2724,9 +2724,19 @@ shape_run (NsPangoLayoutLine *line,
         shape_flags |= NS_PANGO_SHAPE_ROUND_POSITIONS;
 
       if (state->properties.shape_set)
-        _ns_pango_shape_shape (layout->text + item->offset, item->num_chars,
-                            state->properties.shape_ink_rect, state->properties.shape_logical_rect,
-                            glyphs);
+        {
+          _ns_pango_shape_shape (layout->text + item->offset, item->num_chars,
+                              state->properties.shape_ink_rect, state->properties.shape_logical_rect,
+                              glyphs);
+          if (item->analysis.level % 2)
+            for (int i = 0, j = glyphs->num_glyphs - 1; i < j; i++, j--)
+              {
+                int cluster = glyphs->log_clusters[i];
+
+                glyphs->log_clusters[i] = glyphs->log_clusters[j];
+                glyphs->log_clusters[j] = cluster;
+              }
+        }
       else
         ns_pango_shape_item (item,
                           layout->text, layout->length,

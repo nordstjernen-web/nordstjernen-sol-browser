@@ -4079,6 +4079,215 @@ apply_hyphen_attrs(NsPangoAttrList *attrs, const ns_box *b, const ns_style *s)
 static void apply_emphasis_room(NsPangoLayout *layout, NsPangoAttrList *attrs,
                                 const ns_box *b, const ns_style *base);
 
+static const gunichar k_upright_ranges[][2] = {
+    { 0x00a7, 0x00a7 }, { 0x00a9, 0x00a9 }, { 0x00ae, 0x00ae },
+    { 0x00b1, 0x00b1 }, { 0x00bc, 0x00be }, { 0x00d7, 0x00d7 },
+    { 0x00f7, 0x00f7 }, { 0x1100, 0x11ff }, { 0x1401, 0x167f },
+    { 0x18b0, 0x18ff }, { 0x2016, 0x2016 }, { 0x2020, 0x2021 },
+    { 0x2030, 0x2031 }, { 0x203b, 0x203c }, { 0x2042, 0x2042 },
+    { 0x2047, 0x2049 }, { 0x2051, 0x2051 }, { 0x2100, 0x2101 },
+    { 0x2103, 0x2109 }, { 0x210f, 0x210f }, { 0x2113, 0x2114 },
+    { 0x2116, 0x2117 }, { 0x211e, 0x2123 }, { 0x2125, 0x2125 },
+    { 0x2127, 0x2127 }, { 0x2129, 0x2129 }, { 0x212e, 0x212e },
+    { 0x2135, 0x213f }, { 0x2145, 0x214a }, { 0x214c, 0x214d },
+    { 0x214f, 0x2189 }, { 0x221e, 0x221e }, { 0x2234, 0x2235 },
+    { 0x2300, 0x2307 }, { 0x230c, 0x231f }, { 0x2324, 0x2328 },
+    { 0x232b, 0x232b }, { 0x237d, 0x239a }, { 0x23be, 0x23cd },
+    { 0x23cf, 0x23cf }, { 0x23d1, 0x23db }, { 0x23e2, 0x2422 },
+    { 0x2424, 0x24ff }, { 0x25a0, 0x2619 }, { 0x2620, 0x2767 },
+    { 0x2776, 0x2793 }, { 0x2b12, 0x2b2f }, { 0x2b50, 0x2b59 },
+    { 0x2e80, 0xa4cf }, { 0xa960, 0xa97f }, { 0xac00, 0xd7ff },
+    { 0xe000, 0xfaff }, { 0xfe10, 0xfe1f }, { 0xfe30, 0xfe48 },
+    { 0xfe50, 0xfe57 }, { 0xfe5f, 0xfe62 }, { 0xfe67, 0xfe6f },
+    { 0xff01, 0xff0c }, { 0xff0e, 0xff1b }, { 0xff1f, 0xff60 },
+    { 0xffe0, 0xffe7 }, { 0xfff0, 0xfff8 }, { 0x1f000, 0x1faff },
+    { 0x20000, 0x3fffd },
+};
+
+static gboolean
+char_is_upright_in_columns(gunichar c)
+{
+    if (c < k_upright_ranges[0][0]) return FALSE;
+    guint lo = 0, hi = G_N_ELEMENTS(k_upright_ranges);
+    while (lo < hi) {
+        guint mid = (lo + hi) / 2;
+        if (c > k_upright_ranges[mid][1]) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo < G_N_ELEMENTS(k_upright_ranges) && c >= k_upright_ranges[lo][0];
+}
+
+static gboolean
+char_follows_orientation(gunichar c)
+{
+    GUnicodeType type = c < 0x300 ? G_UNICODE_CONTROL : g_unichar_type(c);
+    return type == G_UNICODE_NON_SPACING_MARK ||
+           type == G_UNICODE_ENCLOSING_MARK || type == G_UNICODE_SPACING_MARK ||
+           type == G_UNICODE_FORMAT;
+}
+
+typedef struct combined_run {
+    gsize start, end;
+    const ns_style *style;
+} combined_run;
+
+static int
+combined_run_cmp(gconstpointer a, gconstpointer b)
+{
+    const combined_run *x = a, *y = b;
+    if (x->start != y->start) return x->start < y->start ? -1 : 1;
+    return (x->end < y->end) - (x->end > y->end);
+}
+
+static gboolean
+style_combines_upright(const ns_style *s)
+{
+    return s && keyword_is(s->values[NS_CSS_TEXT_COMBINE_UPRIGHT], "all");
+}
+
+static gboolean
+style_keeps_spaces(const ns_style *s)
+{
+    const ns_css_value *ws = s ? s->values[NS_CSS_WHITE_SPACE] : NULL;
+    return keyword_is(ws, "pre") || keyword_is(ws, "pre-wrap") ||
+           keyword_is(ws, "break-spaces");
+}
+
+static void
+append_combined_gap(GArray *runs, const char *text, gsize start, gsize end,
+                    const ns_style *base)
+{
+    if (!style_keeps_spaces(base)) {
+        while (start < end && g_ascii_isspace(text[start])) start++;
+        while (end > start && g_ascii_isspace(text[end - 1])) end--;
+    }
+    combined_run run = { start, end, base };
+    if (start < end) g_array_append_val(runs, run);
+}
+
+static GArray *
+vertical_combined_runs(const ns_box *b, const ns_style *base)
+{
+    gboolean whole = style_combines_upright(base);
+    if (b->text_orient == 2 || !b->text) return NULL;
+    GArray *runs = whole ? g_array_new(FALSE, FALSE, sizeof(combined_run)) : NULL;
+    for (guint i = 0; b->attrs && i < b->attrs->len; i++) {
+        const ns_inline_attr *r = &g_array_index(b->attrs, ns_inline_attr, i);
+        if (r->kind != NS_INLINE_ELEMENT || r->len == 0 ||
+            !style_combines_upright(r->style))
+            continue;
+        if (!runs) runs = g_array_new(FALSE, FALSE, sizeof(combined_run));
+        combined_run run = { r->start, r->start + r->len, r->style };
+        g_array_append_val(runs, run);
+    }
+    if (!runs) return NULL;
+    g_array_sort(runs, combined_run_cmp);
+    guint kept = 0;
+    for (guint i = 0; i < runs->len; i++) {
+        combined_run run = g_array_index(runs, combined_run, i);
+        if (kept > 0 &&
+            run.start < g_array_index(runs, combined_run, kept - 1).end)
+            continue;
+        g_array_index(runs, combined_run, kept++) = run;
+    }
+    g_array_set_size(runs, kept);
+    if (!whole) return runs;
+    gsize from = 0, n = strlen(b->text);
+    for (guint i = 0; i < kept; i++) {
+        combined_run run = g_array_index(runs, combined_run, i);
+        append_combined_gap(runs, b->text, from, MIN(run.start, n), base);
+        from = run.end;
+    }
+    if (from < n) append_combined_gap(runs, b->text, from, n, base);
+    g_array_sort(runs, combined_run_cmp);
+    return runs;
+}
+
+static double
+combined_run_em(const combined_run *run)
+{
+    return length_or(run->style->values[NS_CSS_FONT_SIZE], 16);
+}
+
+static double
+central_baseline_px(const ns_style *s)
+{
+    ns_css_font_metrics m = { 0 };
+    if (s && ns_paint_style_font_metrics(s, &m))
+        return (m.ascent_px - m.descent_px) / 2.0;
+    return length_or(s ? s->values[NS_CSS_FONT_SIZE] : NULL, 16) * 0.38;
+}
+
+static void
+insert_combined_square(NsPangoAttrList *attrs, const char *text,
+                       const combined_run *run, double center)
+{
+    int em = ns_paint_int_saturate(combined_run_em(run) * NS_PANGO_SCALE);
+    gsize first_end = (gsize)(g_utf8_next_char(text + run->start) - text);
+    int top = -ns_paint_int_saturate(center * NS_PANGO_SCALE) - em / 2;
+    NsPangoRectangle square = { 0, top, em, em };
+    NsPangoRectangle nothing = { 0, top + em / 2, 0, 0 };
+    attr_insert_range(attrs, ns_pango_attr_shape_new(&square, &square),
+                      run->start, first_end - run->start);
+    if (first_end < run->end)
+        attr_insert_range(attrs, ns_pango_attr_shape_new(&nothing, &nothing),
+                          first_end, run->end - first_end);
+    attr_insert_range(attrs, ns_pango_attr_allow_breaks_new(FALSE), run->start,
+                      run->end - run->start);
+    attr_insert_range(attrs, ns_pango_attr_letter_spacing_new(0), run->start,
+                      run->end - run->start);
+}
+
+static void
+insert_upright_range(NsPangoAttrList *attrs, gsize start, gsize end,
+                     double center)
+{
+    attr_insert_range(attrs, ns_pango_attr_gravity_new(NS_PANGO_GRAVITY_EAST),
+                      start, end - start);
+    attr_insert_range(attrs,
+                      ns_pango_attr_gravity_hint_new(NS_PANGO_GRAVITY_HINT_STRONG),
+                      start, end - start);
+    attr_insert_range(attrs, ns_pango_attr_rise_new(
+                          ns_paint_int_saturate(center * NS_PANGO_SCALE)),
+                      start, end - start);
+}
+
+static void
+apply_vertical_attrs(NsPangoAttrList *attrs, const ns_box *b,
+                     const ns_style *s)
+{
+    if (b->text_orient == 2) return;
+    double center = central_baseline_px(s);
+    const char *text = b->text;
+    gsize start = 0, n = strlen(text);
+    GArray *runs = vertical_combined_runs(b, s);
+    guint run = 0;
+    gboolean upright = FALSE;
+    for (const char *p = text;; p = g_utf8_next_char(p)) {
+        gunichar c = *p ? g_utf8_get_char(p) : 0;
+        gsize at = (gsize)(p - text);
+        while (runs && run < runs->len &&
+               g_array_index(runs, combined_run, run).end <= at)
+            run++;
+        const combined_run *square = runs && run < runs->len
+            ? &g_array_index(runs, combined_run, run) : NULL;
+        gboolean combined = square && square->start <= at;
+        gboolean next = c && !combined &&
+            (b->text_orient == 1 || char_is_upright_in_columns(c));
+        gboolean turns = !c || (next != upright &&
+                                (combined || !char_follows_orientation(c)));
+        if (turns && upright && at > start)
+            insert_upright_range(attrs, start, at, center);
+        if (combined && square->start == at && square->end <= n)
+            insert_combined_square(attrs, text, square, center);
+        if (!c) break;
+        if (!turns) continue;
+        start = at;
+        upright = next;
+    }
+    if (runs) g_array_free(runs, TRUE);
+}
+
 void
 ns_paint_apply_i18n(NsPangoLayout *layout, NsPangoAttrList *attrs,
                     const ns_box *b)
@@ -4093,6 +4302,7 @@ ns_paint_apply_i18n(NsPangoLayout *layout, NsPangoAttrList *attrs,
     if (!dn && !st) return;
     if (attrs) apply_hyphen_attrs(attrs, b, st);
     if (attrs && st) apply_emphasis_room(layout, attrs, b, st);
+    if (attrs && b->vertical_wm && b->text) apply_vertical_attrs(attrs, b, st);
     const paint_i18n_attrs *memo = dn && g_i18n_memo
         ? paint_i18n_attrs_for(dn) : NULL;
     const char *lang = memo ? memo->lang
@@ -6071,7 +6281,10 @@ inline_layout_begin(const ns_box *b, const ns_style *s,
     NsPangoLayout *layout = paint_create_layout();
     ns_paint_apply_inline_font(layout, s);
 
-    if (ns_style_is_nowrap(s) && !ns_paint_text_ellipsizes(s))
+    if (b->vertical_wm)
+        ns_pango_layout_set_width(layout, b->vertical_extent > 0
+            ? ns_paint_int_saturate(b->vertical_extent * NS_PANGO_SCALE) : -1);
+    else if (ns_style_is_nowrap(s) && !ns_paint_text_ellipsizes(s))
         ns_pango_layout_set_width(layout, -1);
     else
         ns_pango_layout_set_width(layout, ns_paint_layout_width_units(b->content_width));
@@ -7377,6 +7590,64 @@ paint_inline_atomics(cairo_t *cr, const ns_box *b, NsPangoLayout *layout,
             highlight);
 }
 
+static void
+paint_combined_runs(cairo_t *cr, const ns_box *b, const GArray *runs,
+                    NsPangoLayoutLine *line, rgba color)
+{
+    gsize n = strlen(b->text);
+    double center = central_baseline_px(inherited_style(b));
+    gsize line_start = (gsize)line->start_index;
+    gsize line_end = line_start + (gsize)line->length;
+    for (guint i = 0; i < runs->len; i++) {
+        const combined_run *run = &g_array_index(runs, combined_run, i);
+        double em = combined_run_em(run);
+        if (run->end > n || run->start < line_start || run->start >= line_end ||
+            !(em > 0) || inline_box_is_hidden(run->style))
+            continue;
+        GString *text = g_string_new(NULL);
+        for (const char *p = b->text + run->start; p < b->text + run->end;
+             p = g_utf8_next_char(p))
+            if (g_utf8_get_char(p) != 0xfffc)
+                g_string_append_unichar(text, g_utf8_get_char(p));
+        if (!style_keeps_spaces(run->style)) g_strstrip(text->str);
+        NsPangoLayout *layout = paint_create_layout();
+        ns_paint_apply_inline_font(layout, run->style);
+        ns_pango_layout_set_text(layout, text->str, -1);
+        g_string_free(text, TRUE);
+        NsPangoRectangle logical;
+        ns_pango_layout_get_extents(layout, NULL, &logical);
+        double width = (double)logical.width / NS_PANGO_SCALE;
+        int x = 0;
+        ns_pango_layout_line_index_to_x(line, (int)run->start, FALSE, &x);
+        const ns_css_value *own = run->style->values[NS_CSS_COLOR];
+        cairo_save(cr);
+        cairo_translate(cr, (double)x / NS_PANGO_SCALE + em / 2.0,
+                        -center);
+        cairo_rotate(cr, -G_PI / 2.0);
+        if (width > em) cairo_scale(cr, em / width, 1.0);
+        set_source_rgba(cr, own && own->kind == NS_CSS_V_COLOR
+                                ? rgba_of(own, 0, 0, 0, 1) : color);
+        cairo_move_to(cr, -width / 2.0, central_baseline_px(run->style));
+        ns_pango_cairo_show_layout_line(
+            cr, ns_pango_layout_get_line_readonly(layout, 0));
+        cairo_restore(cr);
+        g_object_unref(layout);
+    }
+}
+
+static gboolean
+column_runs_upwards(const ns_box *b)
+{
+    const ns_style *s = inherited_style(b);
+    return s && keyword_is(s->values[NS_CSS_WRITING_MODE], "sideways-lr");
+}
+
+static double
+column_length(const ns_box *b)
+{
+    return MAX(b->vertical_extent, b->content_height);
+}
+
 static rgba
 paint_inline_color(const ns_box *b, const ns_style *s)
 {
@@ -7537,24 +7808,8 @@ paint_inline(cairo_t *cr, const ns_box *b, const char *highlight)
 
     if (b->vertical_wm) {
         paint_mark_text(b->text);
-        if (b->text_orient == 1) {
-            char *stacked = ns_vertical_stack_text(b->text);
-            NsPangoLayout *layout = paint_inline_make_layout(b, s, highlight);
-            ns_pango_layout_set_attributes(layout, NULL);
-            ns_pango_layout_set_width(layout, -1);
-            ns_pango_layout_set_alignment(layout, NS_PANGO_ALIGN_CENTER);
-            ns_pango_layout_set_text(layout, stacked, -1);
-            g_free(stacked);
-            cairo_save(cr);
-            set_source_rgba(cr, color);
-            cairo_move_to(cr, b->x, b->y);
-            ns_pango_cairo_show_layout(cr, layout);
-            cairo_restore(cr);
-            g_object_unref(layout);
-            return;
-        }
         NsPangoLayout *layout = paint_inline_make_layout(b, s, highlight);
-        ns_pango_layout_set_width(layout, -1);
+        GArray *combined = vertical_combined_runs(b, s);
         emphasis_walk emphasis;
         gboolean emphasized = emphasis_walk_begin(&emphasis, cr, b, layout);
         gboolean decorated = inline_has_decorations(b, DECORATIONS_SHADOW);
@@ -7571,18 +7826,24 @@ paint_inline(cairo_t *cr, const ns_box *b, const char *highlight)
                 ? b->x + acc
                 : b->x + b->content_width - acc - line_h;
             cairo_save(cr);
-            cairo_translate(cr, col_left + line_h, b->y);
-            cairo_rotate(cr, G_PI / 2.0);
-            text_decoration at = { .box = b, .base_y = ascent, .color = color };
+            if (column_runs_upwards(b)) {
+                cairo_translate(cr, col_left, b->y + column_length(b));
+                cairo_rotate(cr, -G_PI / 2.0);
+            } else {
+                cairo_translate(cr, col_left + line_h, b->y);
+                cairo_rotate(cr, G_PI / 2.0);
+            }
+            cairo_translate(cr, (double)logical.x / NS_PANGO_SCALE, ascent);
+            text_decoration at = { .box = b, .color = color };
             if (decorated)
                 paint_line_decorations(cr, NULL, line, 0, &at, s,
                                        DECORATIONS_UNDER_TEXT);
             set_source_rgba(cr, color);
-            cairo_move_to(cr, 0, ascent);
-            set_source_rgba(cr, color);
+            cairo_move_to(cr, 0, 0);
             ns_pango_cairo_show_layout_line(cr, line);
+            if (combined) paint_combined_runs(cr, b, combined, line, color);
             if (emphasized)
-                inline_runs_visit(line->runs, NULL, 0, ascent, emphasis_run,
+                inline_runs_visit(line->runs, NULL, 0, 0, emphasis_run,
                                   &emphasis);
             if (decorated)
                 paint_line_decorations(cr, NULL, line, 0, &at, s,
@@ -7592,6 +7853,7 @@ paint_inline(cairo_t *cr, const ns_box *b, const char *highlight)
         } while (ns_pango_layout_iter_next_line(it));
         ns_pango_layout_iter_free(it);
         if (emphasized) emphasis_walk_end(&emphasis);
+        if (combined) g_array_free(combined, TRUE);
         g_object_unref(layout);
         return;
     }
@@ -8361,9 +8623,10 @@ inline_geometry_open(const ns_box *b, gboolean element_box, inline_geometry *g)
     g->layout = element_box ? measured_inline_layout(b)
                             : ns_paint_build_inline_layout(NULL, b);
     if (!g->layout) return FALSE;
-    g->y_origin = b->y + ns_paint_inline_y_offset_for_layout(b, g->layout);
+    g->y_origin = b->vertical_wm
+        ? b->y : b->y + ns_paint_inline_y_offset_for_layout(b, g->layout);
     g->dx = 0;
-    g->truncated =
+    g->truncated = !b->vertical_wm &&
         ns_pango_layout_get_ellipsize(g->layout) != NS_PANGO_ELLIPSIZE_NONE &&
         ns_pango_layout_is_ellipsized(g->layout);
     if (g->truncated) {
@@ -8431,6 +8694,19 @@ inline_rects_add(const inline_fragment *f, gpointer data)
     g_array_append_vals(out, rect, 4);
 }
 
+static void
+rect_turn_into_columns(const ns_box *b, double rect[4])
+{
+    double along = rect[0], across = rect[1];
+    double length = rect[2], thickness = rect[3];
+    rect[0] = b->vertical_wm == 2 ? across
+                                  : b->content_width - across - thickness;
+    rect[1] = column_runs_upwards(b) ? column_length(b) - along - length
+                                     : along;
+    rect[2] = thickness;
+    rect[3] = length;
+}
+
 gboolean
 ns_paint_inline_range_rects(const ns_box *b, gsize start, gsize len,
                             const ns_inline_attr *element, GArray *out)
@@ -8440,7 +8716,7 @@ ns_paint_inline_range_rects(const ns_box *b, gsize start, gsize len,
     if (start >= text_len) return FALSE;
     if (start + len > text_len) len = text_len - start;
     const ns_style *box_style =
-        element && !b->vertical_wm ? element->style : NULL;
+        element ? element->style : NULL;
     inline_geometry g;
     if (!inline_geometry_open(b, box_style != NULL, &g)) return FALSE;
     guint before = out->len;
@@ -8450,8 +8726,11 @@ ns_paint_inline_range_rects(const ns_box *b, gsize start, gsize len,
     inline_range_fragments(b, g.layout, g.y_origin, &range, inline_rects_add,
                            out);
     g_object_unref(g.layout);
-    for (guint i = before; i + 3 < out->len; i += 4)
-        g_array_index(out, double, i + 1) -= b->y;
+    for (guint i = before; i + 3 < out->len; i += 4) {
+        double *rect = &g_array_index(out, double, i);
+        rect[1] -= b->y;
+        if (b->vertical_wm) rect_turn_into_columns(b, rect);
+    }
     return out->len > before;
 }
 
@@ -8499,7 +8778,7 @@ ns_paint_inline_range_extents(const ns_box *b, gsize start, gsize len,
     if (start + len > text_len) len = text_len - start;
 
     const ns_style *box_style =
-        element && !b->vertical_wm ? element->style : NULL;
+        element ? element->style : NULL;
     inline_geometry g;
     if (!inline_geometry_open(b, box_style != NULL, &g)) return FALSE;
     inline_union u = { 0 };
@@ -8510,10 +8789,12 @@ ns_paint_inline_range_extents(const ns_box *b, gsize start, gsize len,
                            &u);
     g_object_unref(g.layout);
     if (!u.any) return FALSE;
-    if (out_x) *out_x = u.x0;
-    if (out_y) *out_y = u.y0 - b->y;
-    if (out_w) *out_w = u.x1 - u.x0;
-    if (out_h) *out_h = u.y1 - u.y0;
+    double rect[4] = { u.x0, u.y0 - b->y, u.x1 - u.x0, u.y1 - u.y0 };
+    if (b->vertical_wm) rect_turn_into_columns(b, rect);
+    if (out_x) *out_x = rect[0];
+    if (out_y) *out_y = rect[1];
+    if (out_w) *out_w = rect[2];
+    if (out_h) *out_h = rect[3];
     return TRUE;
 }
 

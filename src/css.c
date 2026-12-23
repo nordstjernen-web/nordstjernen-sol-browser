@@ -869,6 +869,10 @@ ns_css_writing_mode(const ns_style *s)
 int
 ns_css_text_orientation(const ns_style *s)
 {
+    const ns_css_value *mode = s ? s->values[NS_CSS_WRITING_MODE] : NULL;
+    if (mode && mode->kind == NS_CSS_V_KEYWORD && mode->u.keyword &&
+        g_str_has_prefix(mode->u.keyword, "sideways"))
+        return 2;
     const ns_css_value *v = s ? s->values[NS_CSS_TEXT_ORIENTATION] : NULL;
     if (!v || v->kind != NS_CSS_V_KEYWORD || !v->u.keyword) return 0;
     const char *k = v->u.keyword;

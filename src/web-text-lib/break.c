@@ -2113,6 +2113,24 @@ keep_all_letter (gunichar c)
     }
 }
 
+typedef struct
+{
+  const char *text;
+  int byte, chars;
+} CharPosition;
+
+static int
+char_position_at (CharPosition *position,
+                  int           byte)
+{
+  if (byte < position->byte)
+    position->byte = position->chars = 0;
+  position->chars += g_utf8_pointer_to_offset (position->text + position->byte,
+                                               position->text + byte);
+  position->byte = byte;
+  return position->chars;
+}
+
 static gboolean
 handle_break_modes (const char      *text,
                     int              length,
@@ -2121,6 +2139,7 @@ handle_break_modes (const char      *text,
                     NsPangoLogAttr  *log_attrs,
                     int              log_attrs_len)
 {
+  CharPosition position = { text, 0, 0 };
   NsPangoAttrIterator iter;
   gboolean tailored = FALSE;
   int prev_value = TRUE;
@@ -2143,11 +2162,11 @@ handle_break_modes (const char      *text,
       if (start < offset)
         start_pos = 0;
       else
-        start_pos = g_utf8_pointer_to_offset (text, text + start - offset);
+        start_pos = char_position_at (&position, start - offset);
       if (end >= offset + length)
         end_pos = log_attrs_len;
       else
-        end_pos = g_utf8_pointer_to_offset (text, text + end - offset);
+        end_pos = char_position_at (&position, end - offset);
 
       if (value == NS_PANGO_BREAKS_ANYWHERE || value == NS_PANGO_BREAKS_WORDS)
         {
@@ -2366,6 +2385,7 @@ handle_allow_breaks (const char    *text,
                      NsPangoLogAttr  *log_attrs,
                      int            log_attrs_len)
 {
+  CharPosition position = { text, 0, 0 };
   NsPangoAttrIterator iter;
   gboolean tailored = FALSE;
 
@@ -2391,11 +2411,11 @@ handle_allow_breaks (const char    *text,
           if (start < offset)
             start_pos = 0;
           else
-            start_pos = g_utf8_pointer_to_offset (text, text + start - offset);
+            start_pos = char_position_at (&position, start - offset);
           if (end >= offset + length)
             end_pos = log_attrs_len;
           else
-            end_pos = g_utf8_pointer_to_offset (text, text + end - offset);
+            end_pos = char_position_at (&position, end - offset);
 
           for (pos = start_pos + 1; pos < end_pos; pos++)
             {
@@ -2423,6 +2443,7 @@ handle_words (const char    *text,
               NsPangoLogAttr  *log_attrs,
               int            log_attrs_len)
 {
+  CharPosition position = { text, 0, 0 };
   NsPangoAttrIterator iter;
   gboolean tailored = FALSE;
 
@@ -2445,11 +2466,11 @@ handle_words (const char    *text,
       if (start < offset)
         start_pos = 0;
       else
-        start_pos = g_utf8_pointer_to_offset (text, text + start - offset);
+        start_pos = char_position_at (&position, start - offset);
       if (end >= offset + length)
         end_pos = log_attrs_len;
       else
-        end_pos = g_utf8_pointer_to_offset (text, text + end - offset);
+        end_pos = char_position_at (&position, end - offset);
 
       for (pos = start_pos + 1; pos < end_pos; pos++)
         {
@@ -2530,6 +2551,7 @@ handle_sentences (const char    *text,
                   NsPangoLogAttr  *log_attrs,
                   int            log_attrs_len)
 {
+  CharPosition position = { text, 0, 0 };
   NsPangoAttrIterator iter;
   gboolean tailored = FALSE;
 
@@ -2552,11 +2574,11 @@ handle_sentences (const char    *text,
       if (start < offset)
         start_pos = 0;
       else
-        start_pos = g_utf8_pointer_to_offset (text, text + start - offset);
+        start_pos = char_position_at (&position, start - offset);
       if (end >= offset + length)
         end_pos = log_attrs_len;
       else
-        end_pos = g_utf8_pointer_to_offset (text, text + end - offset);
+        end_pos = char_position_at (&position, end - offset);
 
       for (pos = start_pos + 1; pos < end_pos; pos++)
         {
@@ -2620,6 +2642,7 @@ handle_hyphens (const char    *text,
                 NsPangoLogAttr  *log_attrs,
                 int            log_attrs_len)
 {
+  CharPosition position = { text, 0, 0 };
   NsPangoAttrIterator iter;
   gboolean tailored = FALSE;
 
@@ -2642,11 +2665,11 @@ handle_hyphens (const char    *text,
         if (start < offset)
           start_pos = 0;
         else
-          start_pos = g_utf8_pointer_to_offset (text, text + start - offset);
+          start_pos = char_position_at (&position, start - offset);
         if (end >= offset + length)
           end_pos = log_attrs_len;
         else
-          end_pos = g_utf8_pointer_to_offset (text, text + end - offset);
+          end_pos = char_position_at (&position, end - offset);
 
         p = g_utf8_offset_to_pointer (text, start_pos);
         for (pos = start_pos + 1; pos < end_pos; pos++)
