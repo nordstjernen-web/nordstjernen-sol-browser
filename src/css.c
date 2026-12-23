@@ -32501,6 +32501,39 @@ ns_css_value_absolutize(ns_css_value *v, int prop, const ns_style *st)
 }
 
 static gboolean
+prop_snaps_to_device_pixels(int prop)
+{
+    return prop == NS_CSS_OUTLINE_OFFSET ||
+           (prop != NS_CSS_WEBKIT_TEXT_STROKE_WIDTH &&
+            prop_is_border_width((ns_css_prop)prop));
+}
+
+void
+ns_css_style_snap_line_width(ns_style *st, int prop)
+{
+    const ns_css_value *v = st->values[prop];
+    if (!v || !prop_snaps_to_device_pixels(prop)) return;
+    double px;
+    if (v->kind == NS_CSS_V_LENGTH && v->u.length.unit == NS_CSS_UNIT_PX)
+        px = v->u.length.v;
+    else if (ns_css_calc_is_math_fn(v))
+        px = ns_css_calc_math_fn_px(v, 0);
+    else if (v->kind == NS_CSS_V_CALC)
+        px = v->u.calc.px;
+    else
+        return;
+    if (!isfinite(px)) return;
+    double device = (float)(px * ns_css_device_pixel_ratio());
+    if (prop != NS_CSS_OUTLINE_OFFSET && device < 0) device = 0;
+    if (device != 0)
+        device = copysign(MAX(1, floor(fabs(device))), device);
+    double snapped = device / ns_css_device_pixel_ratio();
+    if (v->kind == NS_CSS_V_LENGTH && snapped == px) return;
+    ns_css_value_free(st->values[prop]);
+    st->values[prop] = calc_px_value(snapped);
+}
+
+static gboolean
 track_length_absolute(ns_css_unit unit, double v, double font_px,
                       double root_px, double *px)
 {
@@ -35119,6 +35152,13 @@ cascade_for(GArray *matches, ns_style *out, const ns_style *parent_style,
         out->display = used;
     }
     resolve_em_units(out, parent_style, root_px);
+    static const ns_css_prop snapped[] = {
+        NS_CSS_BORDER_TOP_WIDTH, NS_CSS_BORDER_RIGHT_WIDTH,
+        NS_CSS_BORDER_BOTTOM_WIDTH, NS_CSS_BORDER_LEFT_WIDTH,
+        NS_CSS_OUTLINE_WIDTH, NS_CSS_OUTLINE_OFFSET, NS_CSS_COLUMN_RULE_WIDTH,
+    };
+    for (gsize i = 0; i < G_N_ELEMENTS(snapped); i++)
+        ns_css_style_snap_line_width(out, snapped[i]);
 }
 
 static gboolean
