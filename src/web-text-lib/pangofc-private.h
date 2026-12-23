@@ -64,6 +64,7 @@ void            _ns_pango_fc_font_set_decoder       (NsPangoFcFont    *font,
 						  NsPangoFcDecoder *decoder);
 
 NsPangoFcFontKey *_ns_pango_fc_font_get_font_key      (NsPangoFcFont    *fcfont);
+gboolean          ns_pango_fc_pattern_is_apple_emoji  (const FcPattern  *pattern);
 void            _ns_pango_fc_font_set_font_key      (NsPangoFcFont    *fcfont,
 						  NsPangoFcFontKey *key);
 

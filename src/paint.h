@@ -27,6 +27,12 @@ ns_paint_int_saturate(double v)
     return (int)v;
 }
 
+static inline int
+ns_paint_layout_width_units(double px)
+{
+    return ns_paint_int_saturate(round(px * NS_PANGO_SCALE));
+}
+
 struct ns_selection;
 struct ns_anim;
 typedef struct ns_paint_stats {
@@ -100,6 +106,7 @@ void ns_paint_3d_invalidate(void);
 gboolean ns_paint_3d_registered(const ns_box *b);
 gboolean ns_paint_box_paints_children(const ns_box *b);
 gboolean ns_paint_box_clip_hides(const ns_box *b);
+gboolean ns_paint_clip_path_hides_point(const ns_box *b, double x, double y);
 gboolean ns_paint_box_establishes_3d(const ns_box *b);
 const ns_box *ns_paint_3d_pick(const ns_box *root3d, double x, double y);
 
@@ -112,6 +119,9 @@ gboolean ns_paint_inline_range_extents(const ns_box *b, gsize start, gsize len,
 gboolean ns_paint_inline_range_rects(const ns_box *b, gsize start, gsize len,
                                      const ns_inline_attr *element,
                                      GArray *out);
+gboolean ns_paint_inline_text_rects(const ns_box *b, gsize start, gsize len,
+                                    const ns_style *text_style, double rise,
+                                    GArray *out);
 gboolean ns_paint_inline_bar_rect(const ns_box *b, const ns_inline_attr *r,
                                   double *out_x, double *out_y,
                                   double *out_w, double *out_h);
@@ -129,6 +139,8 @@ gboolean ns_paint_inline_xy_to_hit_byte(const ns_box *b,
                                         gsize *out_byte);
 gboolean ns_paint_inline_moved_extents(const ns_box *b, double *x0, double *y0,
                                        double *x1, double *y1);
+gboolean ns_paint_inline_truncated_text_extents(const ns_box *b, double *x0,
+                                                double *x1, double *y1);
 gboolean ns_paint_inline_on_shifted_text(const ns_box *b,
                                          double rel_x, double rel_y);
 gboolean ns_paint_inline_word_range(const ns_box *b, gsize byte,
