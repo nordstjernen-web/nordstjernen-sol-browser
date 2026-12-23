@@ -85,8 +85,6 @@ struct _PangoFcFontClass
   void (*_ns_pango_reserved4) (void);
 };
 
-void ns_pango_fc_font_set_face (NsPangoFcFont   *fcfont,
-                             NsPangoFontFace *face);
 
 G_END_DECLS
 #endif /* __NS_PANGO_FC_FONT_PRIVATE_H__ */

@@ -755,6 +755,16 @@ browser_target_scroll_y(ns_browser *browser, const ns_node *target, int *out_y)
                                         &x, &y, &w, &h))
             return FALSE;
     }
+    if (browser->styles) {
+        const ns_node *root = ns_node_find_first_element(browser->doc, "html");
+        double view_h = browser->cur_viewport_h > 0.0 ? browser->cur_viewport_h
+                                                      : browser->vh;
+        y -= ns_style_scroll_margin(g_hash_table_lookup(browser->styles, target),
+                                    browser->vw, view_h).top +
+             ns_style_scroll_padding(root ? g_hash_table_lookup(browser->styles,
+                                                                root) : NULL,
+                                     browser->vw, view_h).top;
+    }
     *out_y = (int)floor(MAX(0.0, y));
     return TRUE;
 }

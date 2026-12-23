@@ -136,6 +136,12 @@ typedef enum
   NS_PANGO_ATTR_WIDTH,             /* NsPangoAttrInt */
   NS_PANGO_ATTR_WORD_SPACING,      /* NsPangoAttrInt */
   NS_PANGO_ATTR_SKIP_INK,          /* NsPangoAttrInt */
+  NS_PANGO_ATTR_BREAK_GLUE,
+  NS_PANGO_ATTR_BREAK_SPACE_LEFT,
+  NS_PANGO_ATTR_BREAK_SPACE_RIGHT,
+  NS_PANGO_ATTR_LINE_BREAK,
+  NS_PANGO_ATTR_HYPHEN_TEXT,
+  NS_PANGO_ATTR_EMPHASIS_ROOM,
 } NsPangoAttrType;
 
 /**
@@ -563,6 +569,16 @@ NS_PANGO_AVAILABLE_IN_1_4
 NsPangoAttribute *        ns_pango_attr_fallback_new                 (gboolean                    enable_fallback);
 NS_PANGO_AVAILABLE_IN_1_6
 NsPangoAttribute *        ns_pango_attr_letter_spacing_new           (int                         letter_spacing);
+#define NS_PANGO_GLUE_NEXT 1
+#define NS_PANGO_GLUE_PREVIOUS 2
+
+NS_PANGO_AVAILABLE_IN_ALL
+NsPangoAttribute *        ns_pango_attr_break_glue_new               (int                         glue);
+NS_PANGO_AVAILABLE_IN_ALL
+NsPangoAttribute *        ns_pango_attr_break_space_new              (gboolean                    left,
+                                                                 int                         space);
+NS_PANGO_AVAILABLE_IN_ALL
+NsPangoAttribute *        ns_pango_attr_emphasis_room_new            (int                         room);
 NS_PANGO_AVAILABLE_IN_ALL
 NsPangoAttribute *        ns_pango_attr_shape_new                    (const NsPangoRectangle        *ink_rect,
                                                                  const NsPangoRectangle        *logical_rect);
@@ -572,6 +588,8 @@ NsPangoAttribute *        ns_pango_attr_shape_new_with_data          (const NsPa
                                                                  gpointer                     data,
                                                                  NsPangoAttrDataCopyFunc        copy_func,
                                                                  GDestroyNotify               destroy_func);
+#define NS_PANGO_FEATURES_RESET_LIGATURES "reset-ligatures"
+
 NS_PANGO_AVAILABLE_IN_1_38
 NsPangoAttribute *        ns_pango_attr_font_features_new            (const char                  *features);
 NS_PANGO_AVAILABLE_IN_1_38
@@ -605,10 +623,25 @@ NsPangoAttribute *        ns_pango_attr_background_alpha_new         (guint16   
 
 NS_PANGO_AVAILABLE_IN_1_44
 NsPangoAttribute *        ns_pango_attr_allow_breaks_new             (gboolean                     allow_breaks);
+NS_PANGO_AVAILABLE_IN_1_16
+NsPangoAttribute *        ns_pango_attr_gravity_new                  (NsPangoGravity               gravity);
+NS_PANGO_AVAILABLE_IN_1_16
+NsPangoAttribute *        ns_pango_attr_gravity_hint_new             (NsPangoGravityHint           hint);
 
+#define NS_PANGO_LINE_BREAK_STRICT (1 << 0)
+#define NS_PANGO_LINE_BREAK_LOOSE  (1 << 1)
+#define NS_PANGO_LINE_BREAK_CJK    (1 << 2)
+
+NS_PANGO_AVAILABLE_IN_ALL
+NsPangoAttribute *        ns_pango_attr_line_break_new               (int                          rules);
+
+
+#define NS_PANGO_HYPHENS_NONE 2
 
 NS_PANGO_AVAILABLE_IN_1_44
 NsPangoAttribute *        ns_pango_attr_insert_hyphens_new           (gboolean                     insert_hyphens);
+NS_PANGO_AVAILABLE_IN_ALL
+NsPangoAttribute *        ns_pango_attr_hyphen_text_new              (const char                  *text);
 NS_PANGO_AVAILABLE_IN_1_46
 NsPangoAttribute *        ns_pango_attr_overline_new                 (NsPangoOverline                overline);
 NS_PANGO_AVAILABLE_IN_1_46

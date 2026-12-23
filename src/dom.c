@@ -1181,14 +1181,19 @@ ns_node_take_strings(ns_node *root)
     root->extra->backing_free = NULL;
 }
 
+static gboolean g_shadow_marker_seen;
+
 static guint32
 ns_attr_presence_bit(const char *name)
 {
     if (!name) return 0;
     if ((name[0] | 0x20) == 'i' && (name[1] | 0x20) == 'd' && name[2] == '\0')
         return NS_NODE_ATTR_MAYBE_ID;
-    if ((name[0] | 0x20) == 'd' && g_ascii_strcasecmp(name, NS_SHADOW_ATTR) == 0)
+    if ((name[0] | 0x20) == 'd' &&
+        g_ascii_strcasecmp(name, NS_SHADOW_ATTR) == 0) {
+        g_shadow_marker_seen = TRUE;
         return NS_NODE_ATTR_MAYBE_SHADOW;
+    }
     return 0;
 }
 
@@ -1848,6 +1853,12 @@ ns_element_has_shadow_marker(const ns_node *el)
     return el && el->kind == NS_NODE_ELEMENT &&
            (el->flags & NS_NODE_ATTR_MAYBE_SHADOW) &&
            ns_element_find_attr(el, NS_SHADOW_ATTR) != NULL;
+}
+
+gboolean
+ns_dom_shadow_marker_seen(void)
+{
+    return g_shadow_marker_seen;
 }
 
 const char *
