@@ -1436,6 +1436,7 @@ apply_animated_value(GHashTable *styles, ns_anim_state *s, ns_style *st,
         apply_propagate_pseudos(st, prop, base, resolved);
         apply_propagate(styles, s->node, prop, base, resolved);
     }
+    ns_css_style_snap_line_width(st, prop);
     ns_css_value_free(base);
     return TRUE;
 }
