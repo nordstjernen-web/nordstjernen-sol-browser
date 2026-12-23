@@ -762,7 +762,8 @@ ns_render_relayout_profile(const ns_render_ctx *c, ns_box **out_layout,
     ns_box *layout = ns_layout_build(c->doc, styles, viewport_width,
                                      c->focused_input, c->caret_byte,
                                      c->sel_anchor_byte,
-                                     c->images, c->base_url);
+                                     c->images, c->base_url,
+                                     c->document_url);
     ns_paint_list_ordinals_end();
     gint64 t3 = profile ? g_get_monotonic_time() : 0;
     if (profile) {
@@ -809,7 +810,8 @@ ns_render_relayout_profile(const ns_render_ctx *c, ns_box **out_layout,
         ns_box *layout2 = ns_layout_build(c->doc, styles2, viewport_width,
                                           c->focused_input, c->caret_byte,
                                           c->sel_anchor_byte,
-                                          c->images, c->base_url);
+                                          c->images, c->base_url,
+                                          c->document_url);
         ns_paint_list_ordinals_end();
         gint64 t7 = profile ? g_get_monotonic_time() : 0;
         if (profile) {

@@ -13551,6 +13551,19 @@ prop_accepts_bare_number(ns_css_prop prop)
 }
 
 static gboolean
+text_is_shape_image(const char *t)
+{
+    if (g_ascii_strncasecmp(t, "url(", 4) != 0 && !text_starts_gradient(t) &&
+        !text_starts_image_set(t))
+        return FALSE;
+    gboolean valid = TRUE;
+    GPtrArray *list = ns_css_component_values_parse(t, -1, &valid);
+    gboolean single = valid && list->len == 1;
+    g_ptr_array_free(list, TRUE);
+    return single;
+}
+
+static gboolean
 text_is_image_function(const char *t)
 {
     static const char *const math[] = {
@@ -15391,8 +15404,8 @@ parse_value_for(ns_css_prop prop, const char *text)
             return v;
         }
     }
-    if (prop == NS_CSS_SHAPE_OUTSIDE || prop == NS_CSS_SHAPE_MARGIN ||
-        prop == NS_CSS_SHAPE_IMAGE_THRESHOLD) {
+    if (prop == NS_CSS_SHAPE_MARGIN || prop == NS_CSS_SHAPE_IMAGE_THRESHOLD ||
+        (prop == NS_CSS_SHAPE_OUTSIDE && !text_is_shape_image(t))) {
         char *canon = shape_prop_canonical(prop, t);
         g_free(t);
         if (!canon) return NULL;
@@ -16202,6 +16215,7 @@ parse_value_for(ns_css_prop prop, const char *text)
         break;
     case NS_CSS_MASK_IMAGE:
     case NS_CSS_LIST_STYLE_IMAGE:
+    case NS_CSS_SHAPE_OUTSIDE:
     case NS_CSS_BACKGROUND_IMAGE: {
         v = parse_image_reference(t);
         if (!v && text_starts_gradient(t)) break;
@@ -28104,7 +28118,9 @@ css_inline_value_canonical(const char *prop, char *value)
     } else if (strcmp(prop, "background-image") == 0 ||
                strcmp(prop, "mask-image") == 0 ||
                strcmp(prop, "list-style-image") == 0 ||
-               strcmp(prop, "border-image-source") == 0) {
+               strcmp(prop, "border-image-source") == 0 ||
+               (strcmp(prop, "shape-outside") == 0 &&
+                text_is_shape_image(value))) {
         char *canon = ns_css_image_value_canonical(value);
         if (canon) {
             g_free(value);
