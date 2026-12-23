@@ -36285,13 +36285,46 @@ incr_var_layers_equal(GHashTable *a, GHashTable *b)
     return TRUE;
 }
 
-static gboolean
-incr_var_maps_equal(const ns_var_map *a, const ns_var_map *b)
+#define INCR_VAR_MAP_PAIRS 64
+
+typedef struct {
+    ns_var_map *a, *b;
+    gboolean equal;
+} incr_var_map_pair;
+
+static __thread incr_var_map_pair g_incr_var_map_pairs[INCR_VAR_MAP_PAIRS];
+
+static void
+incr_var_map_pair_set(incr_var_map_pair *slot, ns_var_map *a, ns_var_map *b,
+                      gboolean equal)
 {
-    for (; a != b; a = a->parent, b = b->parent)
-        if (!a || !b || !incr_var_layers_equal(a->own, b->own))
-            return FALSE;
-    return TRUE;
+    ns_var_map_ref(a);
+    ns_var_map_ref(b);
+    ns_var_map_unref(slot->a);
+    ns_var_map_unref(slot->b);
+    *slot = (incr_var_map_pair){ a, b, equal };
+}
+
+static void
+incr_var_map_pairs_forget(void)
+{
+    for (gsize i = 0; i < INCR_VAR_MAP_PAIRS; i++)
+        incr_var_map_pair_set(&g_incr_var_map_pairs[i], NULL, NULL, FALSE);
+}
+
+static gboolean
+incr_var_maps_equal(ns_var_map *a, ns_var_map *b)
+{
+    if (a == b) return TRUE;
+    if (!a || !b) return FALSE;
+    guint slot = (guint)((((gsize)a >> 4) * 31 + ((gsize)b >> 4)) %
+                         INCR_VAR_MAP_PAIRS);
+    incr_var_map_pair *known = &g_incr_var_map_pairs[slot];
+    if (known->a == a && known->b == b) return known->equal;
+    gboolean equal = incr_var_layers_equal(a->own, b->own) &&
+                     incr_var_maps_equal(a->parent, b->parent);
+    incr_var_map_pair_set(known, a, b, equal);
+    return equal;
 }
 
 static gboolean
@@ -42325,6 +42358,7 @@ ns_css_compute(ns_node *doc,
         if (g_ptr_array_index(g_var_build_parents, i))
             ns_var_map_unref(g_ptr_array_index(g_var_build_parents, i));
     g_clear_pointer(&g_var_build_parents, g_ptr_array_unref);
+    incr_var_map_pairs_forget();
     g_hash_table_destroy(layer_ranks);
     g_hash_table_destroy(g_registered_props);
     g_registered_props = NULL;
