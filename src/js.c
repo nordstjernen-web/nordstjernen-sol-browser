@@ -33514,6 +33514,7 @@ static void
 ns_js_add_engine_private_names(JSContext *ctx)
 {
     static const char *const names[] = { "_listeners",
+                                         "_is_trusted",
                                          "__ndDisturbed",
                                          "__ndCloneTee",
                                          "__ndAdoptWindowEventOps",
