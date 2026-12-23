@@ -1026,6 +1026,7 @@ box_is_native_control(const ns_box *b)
 {
     if (!b->style || keyword_is(b->style->values[NS_CSS_APPEARANCE], "none"))
         return FALSE;
+    if (!b->dom) return keyword_is(b->style->values[NS_CSS_APPEARANCE], "auto");
     return ns_node_is_tag(b->dom, NS_TAG_BUTTON) ||
            ns_node_is_tag(b->dom, NS_TAG_INPUT) ||
            ns_node_is_tag(b->dom, NS_TAG_SELECT) ||
