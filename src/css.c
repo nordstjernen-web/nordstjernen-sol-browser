@@ -19935,11 +19935,32 @@ parse_declaration_block(const char **pp, const char *end,
             continue;
         }
 
-        static const struct { const char *name; ns_css_prop props[3]; } wide_shorthands[] = {
+#define BORDER_SIDE(S) NS_CSS_BORDER_##S##_WIDTH, NS_CSS_BORDER_##S##_STYLE, \
+                       NS_CSS_BORDER_##S##_COLOR
+        static const struct { const char *name; ns_css_prop props[17]; } wide_shorthands[] = {
+            { "border", { BORDER_SIDE(TOP), BORDER_SIDE(RIGHT), BORDER_SIDE(BOTTOM),
+                          BORDER_SIDE(LEFT), NS_CSS_BORDER_IMAGE_SOURCE,
+                          NS_CSS_BORDER_IMAGE_SLICE, NS_CSS_BORDER_IMAGE_WIDTH,
+                          NS_CSS_BORDER_IMAGE_OUTSET, NS_CSS_BORDER_IMAGE_REPEAT } },
+            { "border-top", { BORDER_SIDE(TOP), NS_CSS_PROP_COUNT } },
+            { "border-right", { BORDER_SIDE(RIGHT), NS_CSS_PROP_COUNT } },
+            { "border-bottom", { BORDER_SIDE(BOTTOM), NS_CSS_PROP_COUNT } },
+            { "border-left", { BORDER_SIDE(LEFT), NS_CSS_PROP_COUNT } },
+            { "border-block", { BORDER_SIDE(TOP), BORDER_SIDE(BOTTOM), NS_CSS_PROP_COUNT } },
+            { "border-block-start", { BORDER_SIDE(TOP), NS_CSS_PROP_COUNT } },
+            { "border-block-end", { BORDER_SIDE(BOTTOM), NS_CSS_PROP_COUNT } },
+            { "border-inline", { BORDER_SIDE(LEFT), BORDER_SIDE(RIGHT), NS_CSS_PROP_COUNT } },
+            { "border-inline-start", { BORDER_SIDE(LEFT), NS_CSS_PROP_COUNT } },
+            { "border-inline-end", { BORDER_SIDE(RIGHT), NS_CSS_PROP_COUNT } },
+            { "outline", { NS_CSS_OUTLINE_WIDTH, NS_CSS_OUTLINE_STYLE, NS_CSS_OUTLINE_COLOR,
+                           NS_CSS_PROP_COUNT } },
+            { "column-rule", { NS_CSS_COLUMN_RULE_WIDTH, NS_CSS_COLUMN_RULE_STYLE,
+                               NS_CSS_COLUMN_RULE_COLOR, NS_CSS_PROP_COUNT } },
+            { "container", { NS_CSS_CONTAINER_NAME, NS_CSS_CONTAINER_TYPE, NS_CSS_PROP_COUNT } },
             { "columns", { NS_CSS_COLUMN_WIDTH, NS_CSS_COLUMN_COUNT, NS_CSS_PROP_COUNT } },
             { "flex-flow", { NS_CSS_FLEX_DIRECTION, NS_CSS_FLEX_WRAP, NS_CSS_PROP_COUNT } },
             { "list-style", { NS_CSS_LIST_STYLE_TYPE, NS_CSS_LIST_STYLE_POSITION,
-                              NS_CSS_LIST_STYLE_IMAGE } },
+                              NS_CSS_LIST_STYLE_IMAGE, NS_CSS_PROP_COUNT } },
             { "animation-range", { NS_CSS_ANIMATION_RANGE_START, NS_CSS_ANIMATION_RANGE_END,
                                    NS_CSS_PROP_COUNT } },
             { "scroll-margin-block", { NS_CSS_SCROLL_MARGIN_TOP, NS_CSS_SCROLL_MARGIN_BOTTOM,
@@ -19955,12 +19976,14 @@ parse_declaration_block(const char **pp, const char *end,
             { "contain-intrinsic-size", { NS_CSS_CONTAIN_INTRINSIC_WIDTH,
                                           NS_CSS_CONTAIN_INTRINSIC_HEIGHT, NS_CSS_PROP_COUNT } },
         };
+#undef BORDER_SIDE
         ns_css_value *shorthand_wide = NULL;
         for (gsize si = 0; si < G_N_ELEMENTS(wide_shorthands); si++) {
             if (strcmp(pname, wide_shorthands[si].name) != 0) continue;
             shorthand_wide = parse_css_wide_keyword(vtext);
-            for (int k = 0; shorthand_wide && k < 3; k++) {
-                if (wide_shorthands[si].props[k] == NS_CSS_PROP_COUNT) continue;
+            for (gsize k = 0; shorthand_wide &&
+                 k < G_N_ELEMENTS(wide_shorthands[si].props); k++) {
+                if (wide_shorthands[si].props[k] == NS_CSS_PROP_COUNT) break;
                 ns_css_decl d = { .prop = wide_shorthands[si].props[k],
                                   .value = ns_css_value_dup(shorthand_wide),
                                   .important = important };
@@ -20137,13 +20160,17 @@ parse_declaration_block(const char **pp, const char *end,
             ns_css_prop s2 = is_block ? NS_CSS_BORDER_BOTTOM_STYLE : NS_CSS_BORDER_RIGHT_STYLE;
             char *tokens[4] = {0};
             int n = split_ws_limit(vtext, tokens, G_N_ELEMENTS(tokens));
-            for (int i = 0; i < n; i++) {
+            gboolean valid = strstr(vtext, "var(") ||
+                             border_shorthand_valid(vtext, s1);
+            gboolean saw_color = FALSE, saw_width = FALSE, saw_style = FALSE;
+            for (int i = 0; i < n && valid; i++) {
                 guint8 r, g, b, a;
                 double num; ns_css_unit u;
                 ns_css_prop p1, p2;
                 if (parse_color(tokens[i], &r, &g, &b, &a) ||
                     is_color_keyword(tokens[i])) {
                     p1 = c1; p2 = c2;
+                    saw_color = TRUE;
                 } else if (parse_length(tokens[i], &num, &u) ||
                            css_starts_math_fn(tokens[i],
                                               tokens[i] + strlen(tokens[i])) ||
@@ -20151,8 +20178,10 @@ parse_declaration_block(const char **pp, const char *end,
                            g_ascii_strcasecmp(tokens[i], "medium") == 0 ||
                            g_ascii_strcasecmp(tokens[i], "thick") == 0) {
                     p1 = w1; p2 = w2;
+                    saw_width = TRUE;
                 } else {
                     p1 = s1; p2 = s2;
+                    saw_style = TRUE;
                 }
                 ns_css_value *v1 = parse_value_for(p1, tokens[i]);
                 ns_css_value *v2 = parse_value_for(p2, tokens[i]);
@@ -20163,6 +20192,18 @@ parse_declaration_block(const char **pp, const char *end,
                 if (v2) {
                     ns_css_decl d = { .prop = p2, .value = v2, .important = important };
                     g_array_append_val(decls_out, d);
+                }
+            }
+            if (n > 0 && valid) {
+                const struct { ns_css_prop a, b; const char *def; gboolean seen; } rest[] = {
+                    { c1, c2, "currentcolor", saw_color },
+                    { w1, w2, "medium", saw_width },
+                    { s1, s2, "none", saw_style },
+                };
+                for (gsize k = 0; k < G_N_ELEMENTS(rest); k++) {
+                    if (rest[k].seen) continue;
+                    emit_longhand(decls_out, rest[k].a, rest[k].def, important);
+                    emit_longhand(decls_out, rest[k].b, rest[k].def, important);
                 }
             }
             for (int i = 0; i < n; i++) g_free(tokens[i]);
@@ -20664,8 +20705,7 @@ parse_declaration_block(const char **pp, const char *end,
                     }
                 }
             }
-            ns_css_value *wide = n == 1 ? parse_css_wide_keyword(tokens[0]) : NULL;
-            if (n > 0 && !wide) {
+            if (n > 0) {
                 const struct { ns_css_prop prop; const char *def; gboolean seen; } rest[3] = {
                     { p_c, "currentcolor", saw_c },
                     { p_w, "medium", saw_w },
@@ -20679,7 +20719,6 @@ parse_declaration_block(const char **pp, const char *end,
                     g_array_append_val(decls_out, d);
                 }
             }
-            ns_css_value_free(wide);
             for (int i = 0; i < n; i++) g_free(tokens[i]);
             g_free(pname);
             g_free(vtext);
@@ -20696,6 +20735,7 @@ parse_declaration_block(const char **pp, const char *end,
                     NS_CSS_TEXT_DECORATION,
                     NS_CSS_TEXT_DECORATION_STYLE,
                     NS_CSS_TEXT_DECORATION_COLOR,
+                    NS_CSS_TEXT_DECORATION_THICKNESS,
                 };
                 for (gsize i = 0; i < (line_only ? 1 : G_N_ELEMENTS(props)); i++) {
                     ns_css_decl d = {
