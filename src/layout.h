@@ -272,6 +272,8 @@ typedef struct ns_range_parts {
 gboolean ns_box_is_range(const ns_box *box);
 void ns_box_range_parts(const ns_box *box, ns_range_parts *out);
 double ns_box_range_fraction_at(const ns_box *box, double x, double y);
+gboolean ns_node_is_date_input(const ns_node *n);
+double ns_date_indicator_extent(const ns_node *n, const ns_style *s);
 void ns_inline_layout_set_attrs(struct _PangoLayout *layout,
                                 struct _PangoAttrList *list, const ns_box *box);
 void ns_inline_offset_at(const ns_box *box, gsize byte, double *dx, double *dy);

@@ -4387,7 +4387,7 @@ ns_paint_apply_i18n(NsPangoLayout *layout, NsPangoAttrList *attrs,
     const char *dir = memo ? memo->dir
                     : dn ? nearest_node_attr(dn, "dir") : NULL;
     NsPangoDirection bd = NS_PANGO_DIRECTION_NEUTRAL;
-    if (dir) {
+    if (dir && !ns_node_is_date_input(dn)) {
         if (g_ascii_strcasecmp(dir, "rtl") == 0) bd = NS_PANGO_DIRECTION_RTL;
         else if (g_ascii_strcasecmp(dir, "ltr") == 0) bd = NS_PANGO_DIRECTION_LTR;
     }
@@ -7185,6 +7185,79 @@ clip_menulist_label(cairo_t *cr, const ns_box *run)
 }
 
 static void
+paint_calendar_icon(cairo_t *cr, double right, double mid_y, double em)
+{
+    double left = right - em * 0.844, width = em * 0.797;
+    double top = mid_y - em * 0.375, bottom = mid_y + em * 0.398;
+    double wall = em * 0.094;
+    rounded_rect_path(cr, left, top, width, bottom - top,
+                      corner_radii_uniform(wall));
+    cairo_rectangle(cr, left + wall, bottom - wall, width - 2 * wall,
+                    -(bottom - wall - top - em * 0.1875));
+    cairo_set_fill_rule(cr, CAIRO_FILL_RULE_EVEN_ODD);
+    cairo_fill(cr);
+    cairo_rectangle(cr, right - em * 0.727, top - em * 0.07, wall, em * 0.1);
+    cairo_rectangle(cr, right - em * 0.258, top - em * 0.07, wall, em * 0.1);
+    cairo_fill(cr);
+}
+
+static void
+paint_clock_icon(cairo_t *cr, double right, double mid_y, double em)
+{
+    double x = right - em * 0.464, line = em * 0.094;
+    cairo_set_line_width(cr, line);
+    cairo_new_sub_path(cr);
+    cairo_arc(cr, x, mid_y, em * 0.438 - line / 2.0, 0, 2 * G_PI);
+    cairo_stroke(cr);
+    cairo_set_line_width(cr, em * 0.07);
+    cairo_move_to(cr, x, mid_y - em * 0.225);
+    cairo_line_to(cr, x, mid_y + em * 0.022);
+    cairo_line_to(cr, x + em * 0.178, mid_y + em * 0.13);
+    cairo_stroke(cr);
+}
+
+static void
+paint_date_indicator(cairo_t *cr, const ns_node *n, const ns_style *s,
+                     double right, double mid_y)
+{
+    if (ns_element_effectively_disabled(n) || ns_element_get_attr(n, "readonly"))
+        return;
+    double em = length_or(s ? s->values[NS_CSS_FONT_SIZE] : NULL, 16);
+    gboolean clock = g_ascii_strcasecmp(ns_element_get_attr(n, "type"),
+                                        "time") == 0;
+    double pad = clock ? 3.0 : 2.0;
+    double shade = s && s->scheme_dark ? 1 : 0;
+    cairo_save(cr);
+    cairo_set_source_rgb(cr, shade, shade, shade);
+    if (clock) paint_clock_icon(cr, right - pad, mid_y, em);
+    else       paint_calendar_icon(cr, right - pad, mid_y, em);
+    cairo_restore(cr);
+}
+
+static gboolean
+clip_date_fields(cairo_t *cr, const ns_box *run)
+{
+    const ns_box *input = run->parent;
+    if (!input || input->kind != NS_BOX_BLOCK || !input->style ||
+        !ns_node_is_date_input(input->dom))
+        return FALSE;
+    double left = input->x + input->margin.left + input->border.left +
+                  input->padding.left;
+    double right = left + input->content_width;
+    double bottom = input->y + input->margin.top + input->border.top +
+                    input->padding.top + input->content_height +
+                    input->padding.bottom + input->border.bottom;
+    right -= ns_date_indicator_extent(input->dom, input->style);
+    double x0, y0, x1, y1;
+    cairo_clip_extents(cr, &x0, &y0, &x1, &y1);
+    cairo_save(cr);
+    cairo_rectangle(cr, left, y0, MAX(right - left, 0), MAX(bottom - y0, 0));
+    if (y1 > bottom) cairo_rectangle(cr, x0, bottom, x1 - x0, y1 - bottom);
+    cairo_clip(cr);
+    return TRUE;
+}
+
+static void
 paint_inline(cairo_t *cr, const ns_box *b, const char *highlight)
 {
     if (!b->text || !*b->text) return;
@@ -7252,15 +7325,16 @@ paint_inline(cairo_t *cr, const ns_box *b, const char *highlight)
         struct { double x0, y0, x1, y1; } opt_sel[64];
         for (guint i = 0; i < b->attrs->len; i++) {
             const ns_inline_attr *r = &g_array_index(b->attrs, ns_inline_attr, i);
+            gboolean picker = r->kind == NS_INLINE_PICKER_CELL;
             if (r->kind != NS_INLINE_INPUT_FIELD &&
                 r->kind != NS_INLINE_INPUT_FIELD_FOCUSED &&
-                r->kind != NS_INLINE_BUTTON)
+                r->kind != NS_INLINE_BUTTON && !picker)
                 continue;
             NsPangoRectangle r0, r1;
             ns_pango_layout_index_to_pos(layout, (int)r->start, &r0);
             ns_pango_layout_index_to_pos(layout,
                 (int)(r->len > 0 ? r->start + r->len - 1 : r->start), &r1);
-            if (r->dom && ns_node_is_tag(r->dom, NS_TAG_OPTION)) {
+            if (picker || ns_node_is_tag(r->dom, NS_TAG_OPTION)) {
                 double rx0 = text_x + (double)r0.x / NS_PANGO_SCALE;
                 double rx1 = text_x + (double)(r1.x + r1.width) / NS_PANGO_SCALE;
                 double ry0 = y_origin + (double)r0.y / NS_PANGO_SCALE;
@@ -7270,8 +7344,9 @@ paint_inline(cairo_t *cr, const ns_box *b, const char *highlight)
                 if (ry0 < opt_miny) opt_miny = ry0;
                 if (ry1 > opt_maxy) opt_maxy = ry1;
                 opt_count++;
-                if (ns_option_in_dropdown(r->dom)) opt_popup++;
-                if (ns_element_get_attr(r->dom, "selected") && opt_nsel < 64) {
+                if (picker || ns_option_in_dropdown(r->dom)) opt_popup++;
+                if (!picker && ns_element_get_attr(r->dom, "selected") &&
+                    opt_nsel < 64) {
                     opt_sel[opt_nsel].x0 = rx0; opt_sel[opt_nsel].y0 = ry0;
                     opt_sel[opt_nsel].x1 = rx1; opt_sel[opt_nsel].y1 = ry1;
                     opt_nsel++;
@@ -7386,6 +7461,18 @@ paint_inline(cairo_t *cr, const ns_box *b, const char *highlight)
             if (is_textarea && !boxed &&
                 style_shows_resize_grip(r->style, r->dom))
                 paint_resize_grip(cr, r->style, x0, x1, y1);
+            if (ns_node_is_date_input(r->dom)) {
+                double left = boxed ? field_box->x + field_box->margin.left +
+                                      field_box->border.left +
+                                      field_box->padding.left : x0;
+                double top = boxed ? field_box->y + field_box->margin.top +
+                                     field_box->border.top +
+                                     field_box->padding.top : y0;
+                paint_date_indicator(cr, r->dom, r->style,
+                    boxed ? left + field_box->content_width : x1,
+                    boxed ? top + field_box->content_height / 2.0
+                          : (y0 + y1) / 2.0);
+            }
             if (r->dom && ns_node_is_tag(r->dom, NS_TAG_SELECT) &&
                 !keyword_is(r->style ? r->style->values[NS_CSS_APPEARANCE]
                                      : NULL, "none")) {
@@ -7475,8 +7562,10 @@ paint_inline(cairo_t *cr, const ns_box *b, const char *highlight)
         paint_selection_background(cr, b, &src, text_x, y_origin, sel_run);
 
     gboolean label_clipped = clip_menulist_label(cr, b);
+    gboolean fields_clipped = clip_date_fields(cr, b);
     paint_inline_text(cr, b, &src, text_x, y_origin, color);
     if (label_clipped) cairo_restore(cr);
+    if (fields_clipped) cairo_restore(cr);
 
     if (sel_run)
         paint_selection_foreground(cr, b, &src, text_x, y_origin, sel_run);
