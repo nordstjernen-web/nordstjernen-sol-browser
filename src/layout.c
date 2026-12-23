@@ -585,6 +585,18 @@ ns_box_is_native_toggle(const ns_box *box)
 }
 
 static gboolean
+node_is_gauge(const ns_node *n)
+{
+    return ns_node_is_tag(n, NS_TAG_PROGRESS) || ns_node_is_tag(n, NS_TAG_METER);
+}
+
+static gboolean
+box_is_gauge(const ns_box *box)
+{
+    return box && box->kind == NS_BOX_BLOCK && node_is_gauge(box->dom);
+}
+
+static gboolean
 box_is_form_widget(const ns_box *box)
 {
     if (!box || box->kind != NS_BOX_BLOCK || !box->dom ||
@@ -1946,8 +1958,7 @@ is_atomic_inline(const ns_node *n, GHashTable *styles)
         strcmp(nm, "math") == 0 || strcmp(nm, "canvas") == 0)
         return is_inline_level_replaced(n, styles);
     if (strcmp(nm, "input") == 0 || strcmp(nm, "textarea") == 0 ||
-        strcmp(nm, "select") == 0 ||
-        strcmp(nm, "progress") == 0 || strcmp(nm, "meter") == 0) {
+        strcmp(nm, "select") == 0) {
         const ns_style *s = styles ? g_hash_table_lookup(styles, n) : NULL;
         if (node_is_range(n)) return TRUE;
         if (node_is_file_input(n)) return TRUE;
@@ -1961,6 +1972,7 @@ is_atomic_inline(const ns_node *n, GHashTable *styles)
         return FALSE;
     const ns_style *s = styles ? g_hash_table_lookup(styles, n) : NULL;
     if (!s) return FALSE;
+    if (node_is_gauge(n)) return TRUE;
     return display_is_atomic_inline_container(ns_css_display_of(s));
 }
 static const ns_node *g_focused_input_for_layout;
@@ -4301,16 +4313,8 @@ meter_state_for(const ns_node *n)
     return st;
 }
 
-static void
-meter_quality_rgb(int quality, guint8 *r, guint8 *g, guint8 *b)
-{
-    if (quality == 0) { *r = 0x2e; *g = 0x9d; *b = 0x54; }
-    else if (quality == 1) { *r = 0xd0; *g = 0xa4; *b = 0x1f; }
-    else { *r = 0xc4; *g = 0x43; *b = 0x3c; }
-}
-
 ns_gauge_kind
-ns_layout_gauge_state(const ns_node *n, double *frac, guint8 rgb[3])
+ns_layout_gauge_state(const ns_node *n, double *frac, int *quality)
 {
     if (ns_node_is_tag(n, NS_TAG_PROGRESS)) {
         *frac = progress_state_for(n).frac;
@@ -4319,10 +4323,71 @@ ns_layout_gauge_state(const ns_node *n, double *frac, guint8 rgb[3])
     if (ns_node_is_tag(n, NS_TAG_METER)) {
         ns_meter_state st = meter_state_for(n);
         *frac = st.frac;
-        meter_quality_rgb(st.quality, &rgb[0], &rgb[1], &rgb[2]);
+        *quality = st.quality;
         return NS_GAUGE_METER;
     }
     return NS_GAUGE_NONE;
+}
+
+gboolean
+ns_style_has_native_gauge(const ns_style *s)
+{
+    return s && !s->author_box_paint &&
+           !keyword_is(s->values[NS_CSS_APPEARANCE], "none");
+}
+
+static ns_box *
+build_gauge_part(const ns_style *s, ns_box *parent)
+{
+    ns_box *part = box_new(NS_BOX_BLOCK);
+    part->style = s;
+    collect_box_bg_image(part, s);
+    box_append_child(parent, part);
+    return part;
+}
+
+static ns_box *
+build_gauge_block(const ns_node *n, const ns_style *s)
+{
+    ns_box *block = box_new(NS_BOX_BLOCK);
+    block->dom = n;
+    block->style = s;
+    collect_box_bg_image(block, s);
+    if (!ns_node_is_tag(n, NS_TAG_PROGRESS) || !s->progress_bar ||
+        ns_style_has_native_gauge(s))
+        return block;
+    ns_box *bar = build_gauge_part(s->progress_bar, block);
+    if (s->progress_value && progress_state_for(n).determinate)
+        build_gauge_part(s->progress_value, bar);
+    return block;
+}
+
+static void
+gauge_part_fill(const ns_box *parent, ns_box *part, double frac, gboolean rtl)
+{
+    double w = parent->content_width * frac, h = parent->content_height;
+    edges_from_style(part->style, w, &part->margin, &part->padding,
+                     &part->border);
+    part->x = parent->x + parent->margin.left + parent->border.left +
+              parent->padding.left - part->margin.left +
+              (rtl ? parent->content_width - w : 0);
+    part->y = parent->y + parent->margin.top + parent->border.top +
+              parent->padding.top - part->margin.top;
+    part->content_width = MAX(w - part->padding.left - part->padding.right -
+                              part->border.left - part->border.right, 0);
+    part->content_height = MAX(h - part->padding.top - part->padding.bottom -
+                               part->border.top - part->border.bottom, 0);
+}
+
+static void
+gauge_place_parts(ns_box *box)
+{
+    ns_box *bar = box->first_child;
+    if (!bar) return;
+    gauge_part_fill(box, bar, 1.0, FALSE);
+    if (!bar->first_child) return;
+    gauge_part_fill(bar, bar->first_child, progress_state_for(box->dom).frac,
+                    keyword_is(box->style->values[NS_CSS_DIRECTION], "rtl"));
 }
 
 static char *
@@ -4951,41 +5016,6 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
     }
     if (ns_node_is_tag(n, NS_TAG_WBR)) {
         g_string_append(ctx->out, "\xe2\x80\x8b");
-        return;
-    }
-    if (ns_node_is_tag(n, NS_TAG_PROGRESS) || ns_node_is_tag(n, NS_TAG_METER)) {
-        gboolean is_meter = ns_node_is_tag(n, NS_TAG_METER);
-        gsize start = ctx->out->len;
-        g_string_append(ctx->out, "\xef\xbf\xbc");
-        double fs = s ? length_or(s->values[NS_CSS_FONT_SIZE], 16) : 16;
-        double box_w = s ? control_dim_px_clamped(s, NS_CSS_WIDTH,
-                                                  NS_CSS_MIN_WIDTH,
-                                                  NS_CSS_MAX_WIDTH, fs, 0) : 0;
-        double box_h = s ? control_dim_px_clamped(s, NS_CSS_HEIGHT,
-                                                  NS_CSS_MIN_HEIGHT,
-                                                  NS_CSS_MAX_HEIGHT, fs, 0) : 0;
-        if (box_w <= 0) box_w = (is_meter ? 5 : 10) * fs;
-        if (box_h <= 0) box_h = fs;
-        double frac = 0;
-        guint8 r = 0, g = 0, b = 0, alpha = 0;
-        if (is_meter) {
-            ns_meter_state st = meter_state_for(n);
-            frac = st.frac;
-            meter_quality_rgb(st.quality, &r, &g, &b);
-            alpha = 255;
-        } else {
-            ns_progress_state st = progress_state_for(n);
-            frac = st.frac;
-        }
-        ns_inline_attr attr = {
-            .kind = is_meter ? NS_INLINE_METER : NS_INLINE_PROGRESS,
-            .start = start, .len = ctx->out->len - start,
-            .font_size_px = frac,
-            .box_w = box_w, .box_h = box_h, .rise_px = -0.2 * fs,
-            .r = r, .g = g, .b = b, .a = alpha,
-            .dom = n,
-        };
-        g_array_append_val(ctx->attrs, attr);
         return;
     }
     if (ns_node_is_tag(n, NS_TAG_INPUT)) {
@@ -7990,6 +8020,8 @@ build_block_impl(const ns_node *n, GHashTable *styles)
         return mb;
     }
 
+    if (s && node_is_gauge(n)) return build_gauge_block(n, s);
+
     if (s && node_is_range(n)) return build_range_block(n, s);
 
     if (s && node_is_toggle_input(n) && style_paints_native_toggle(s)) {
@@ -9272,8 +9304,6 @@ inline_attr_cacheable_kind(ns_inline_attr_kind k)
     case NS_INLINE_INPUT_FIELD:
     case NS_INLINE_INPUT_FIELD_FOCUSED:
     case NS_INLINE_BUTTON:
-    case NS_INLINE_PROGRESS:
-    case NS_INLINE_METER:
     case NS_INLINE_CARET:
     case NS_INLINE_SELECTION:
         return FALSE;
@@ -15193,6 +15223,10 @@ static void center_form_control_content(ns_box *box, double measured);
 static void
 flex_recenter_input_text(ns_box *c)
 {
+    if (box_is_gauge(c)) {
+        gauge_place_parts(c);
+        return;
+    }
     if (box_is_menulist_select(c)) {
         center_form_control_content(c, c->content_height);
         return;
@@ -20990,6 +21024,10 @@ center_form_control_content(ns_box *box, double measured)
         range_place_parts(box);
         return;
     }
+    if (box_is_gauge(box)) {
+        gauge_place_parts(box);
+        return;
+    }
     double baseline;
     if (box_is_menulist_select(box) && box_first_baseline(box, &baseline)) {
         double dy = menulist_baseline_target(box) - baseline;
@@ -26672,11 +26710,9 @@ box_inline_union_for_dom(const ns_box *root, const ns_node *target,
                 if (!ns_paint_inline_empty_rect(root, r, &ex, &ey, &eh))
                     continue;
             } else if (r->len == 0 ||
-                       (!ns_paint_inline_bar_rect(root, r, &ex, &ey,
-                                                  &ew, &eh) &&
-                        !ns_paint_inline_range_extents(root, r->start, r->len,
-                                                       inline_attr_element(r),
-                                                       &ex, &ey, &ew, &eh))) {
+                       !ns_paint_inline_range_extents(root, r->start, r->len,
+                                                      inline_attr_element(r),
+                                                      &ex, &ey, &ew, &eh)) {
                 continue;
             }
             double rx0 = root->x + dx + ex;

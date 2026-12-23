@@ -51,8 +51,6 @@ typedef enum ns_inline_attr_kind {
     NS_INLINE_INPUT_FIELD,
     NS_INLINE_INPUT_FIELD_FOCUSED,
     NS_INLINE_BUTTON,
-    NS_INLINE_PROGRESS,
-    NS_INLINE_METER,
     NS_INLINE_FONT_SIZE,
     NS_INLINE_FONT_WEIGHT,
     NS_INLINE_FONT_STRETCH,
@@ -311,7 +309,8 @@ typedef enum ns_gauge_kind {
 } ns_gauge_kind;
 
 ns_gauge_kind ns_layout_gauge_state(const ns_node *n, double *frac,
-                                    guint8 rgb[3]);
+                                    int *quality);
+gboolean ns_style_has_native_gauge(const ns_style *s);
 double ns_inline_text_indent_px(const ns_box *run, const ns_style *s,
                                 double basis);
 double ns_control_dim_px(const ns_css_value *v, double font_size, double basis);

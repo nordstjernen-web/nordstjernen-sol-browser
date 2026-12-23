@@ -3265,6 +3265,9 @@ parse_one_selector_rel(const char **pp, const char *end, int depth,
                     } else if (css_name_is(name_s, name_n, "-webkit-slider-thumb")) {
                         sel->pseudo_element = NS_CSS_PE_SLIDER_THUMB;
                         sel->spec_c += 1;
+                    } else if (css_name_is(name_s, name_n, "-webkit-progress-bar")) {
+                        sel->pseudo_element = NS_CSS_PE_PROGRESS_BAR;
+                        sel->spec_c += 1;
                     } else {
                         cmp->never_match = TRUE;
                         if (name_s[0] != '-'
@@ -30229,6 +30232,7 @@ ns_style_free(ns_style *s)
     ns_style_free(s->progress_value);
     ns_style_free(s->slider_track);
     ns_style_free(s->slider_thumb);
+    ns_style_free(s->progress_bar);
     ns_style_free(s->hidden_before);
     ns_style_free(s->hidden_after);
     if (s->vars) ns_var_map_unref(s->vars);
@@ -30271,6 +30275,7 @@ ns_style_clone(const ns_style *src)
         &c->before, &c->after, &c->first_letter, &c->first_line, &c->placeholder,
         &c->selection, &c->marker, &c->backdrop, &c->file_selector_button,
         &c->progress_value, &c->slider_track, &c->slider_thumb,
+        &c->progress_bar,
         &c->hidden_before, &c->hidden_after,
     };
     for (gsize i = 0; i < G_N_ELEMENTS(pseudos); i++)
@@ -30290,6 +30295,7 @@ ns_style_unshare(GHashTable *styles, const void *node, ns_style *s)
         &c->before, &c->after, &c->first_letter, &c->first_line, &c->placeholder,
         &c->selection, &c->marker, &c->backdrop, &c->file_selector_button,
         &c->progress_value, &c->slider_track, &c->slider_thumb,
+        &c->progress_bar,
         &c->hidden_before, &c->hidden_after,
     };
     for (gsize i = 0; i < G_N_ELEMENTS(pseudos); i++) {
@@ -31874,8 +31880,8 @@ match_cmp(gconstpointer a_, gconstpointer b_)
     return a->decl_order < b->decl_order ? -1 : 1;
 }
 
-#define CSS_GATHER_DESTS_MAX (NS_CSS_PE_SLIDER_THUMB + 1)
-#define NS_PSEUDO_STYLE_COUNT 12
+#define CSS_GATHER_DESTS_MAX (NS_CSS_PE_PROGRESS_BAR + 1)
+#define NS_PSEUDO_STYLE_COUNT 13
 
 typedef struct css_rule_match_accum {
     guint epoch;
@@ -34090,7 +34096,12 @@ static const char *kUa =
     "text-indent: initial; text-shadow: initial; appearance: auto; }\n"
     "input[type=\"hidden\" i], input[type=\"file\" i], "
     "input[type=\"image\" i] { appearance: none; }\n"
-    "meter, progress { appearance: auto; }\n"
+    "meter, progress { appearance: auto; display: inline-block; "
+    "box-sizing: border-box; width: 5em; height: 1em; "
+    "vertical-align: -0.2em; }\n"
+    "progress { width: 10em; }\n"
+    "progress::-webkit-progress-bar { background-color: gray; }\n"
+    "progress::-webkit-progress-value { background-color: green; }\n"
     "optgroup { display: block; font-weight: bolder; }\n"
     "option { display: block; font-weight: normal; line-height: normal; "
     "min-block-size: 1.2em; padding-block: 0 1px; padding-inline: 2px; "
@@ -40562,7 +40573,8 @@ cascade_walk(ns_node *node,
                                        (pi == 8) ? NS_CSS_PE_FILE_SELECTOR_BUTTON :
                                        (pi == 9) ? NS_CSS_PE_PROGRESS_VALUE :
                                        (pi == 10) ? NS_CSS_PE_SLIDER_TRACK :
-                                                    NS_CSS_PE_SLIDER_THUMB;
+                                       (pi == 11) ? NS_CSS_PE_SLIDER_THUMB :
+                                                    NS_CSS_PE_PROGRESS_BAR;
             if (!(pe_mask & (1u << pe))) continue;
             if (pe == NS_CSS_PE_FILE_SELECTOR_BUTTON &&
                 !ns_node_is_tag(node, NS_TAG_INPUT))
@@ -40845,6 +40857,8 @@ cascade_walk(ns_node *node,
                         s->slider_track = ps;
                     else if (pe == NS_CSS_PE_SLIDER_THUMB)
                         s->slider_thumb = ps;
+                    else if (pe == NS_CSS_PE_PROGRESS_BAR)
+                        s->progress_bar = ps;
                     else {
                         note_author_box_paint(node, pm, ps);
                         s->file_selector_button = ps;

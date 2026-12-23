@@ -265,16 +265,6 @@ ns_paint_inline_font_attr(const ns_inline_attr *r)
         NsPangoRectangle rect = { 0, 0, ns_paint_int_saturate(r->box_w * NS_PANGO_SCALE), 0 };
         return ns_pango_attr_shape_new(&rect, &rect);
     }
-    case NS_INLINE_PROGRESS:
-    case NS_INLINE_METER: {
-        if (!(r->box_w > 0) || !(r->box_h > 0)) return NULL;
-        NsPangoRectangle rect = {
-            0, ns_paint_int_saturate(-(r->box_h + r->rise_px) * NS_PANGO_SCALE),
-            ns_paint_int_saturate(r->box_w * NS_PANGO_SCALE),
-            ns_paint_int_saturate(r->box_h * NS_PANGO_SCALE),
-        };
-        return ns_pango_attr_shape_new(&rect, &rect);
-    }
     default:
         return NULL;
     }
@@ -2896,43 +2886,6 @@ box_has_collapsed_table_border(const ns_box *b)
         ns_css_keyword_is(b->style->values[NS_CSS_BORDER_COLLAPSE], "collapse");
 }
 
-static void
-paint_block_gauge(cairo_t *cr, const ns_box *b, double x, double y, double w,
-                  double h, corner_radii radii)
-{
-    double frac = 0;
-    guint8 rgb[3] = {0};
-    ns_gauge_kind kind = b->kind == NS_BOX_BLOCK && b->dom
-        ? ns_layout_gauge_state(b->dom, &frac, rgb) : NS_GAUGE_NONE;
-    if (kind == NS_GAUGE_NONE || w <= 0 || h <= 0) return;
-    const ns_style *s = b->style;
-    gboolean native = !(s && keyword_is(s->values[NS_CSS_APPEARANCE], "none"));
-    const ns_css_value *ac = s ? s->values[NS_CSS_ACCENT_COLOR] : NULL;
-    rgba fill = rgba_of(ac && ac->kind == NS_CSS_V_COLOR ? ac : NULL,
-                        0.0, 0.459, 1.0, 1);
-    if (kind == NS_GAUGE_METER)
-        fill = (rgba){ rgb[0] / 255.0, rgb[1] / 255.0, rgb[2] / 255.0, 1 };
-    const ns_css_value *value_bg = s && s->progress_value
-        ? s->progress_value->values[NS_CSS_BACKGROUND_COLOR] : NULL;
-    if (kind == NS_GAUGE_PROGRESS && value_bg && value_bg->kind == NS_CSS_V_COLOR)
-        fill = rgba_of(value_bg, fill.r, fill.g, fill.b, fill.a);
-    if (frac > 1) frac = 1;
-    cairo_save(cr);
-    rounded_rect_path(cr, x, y, w, h,
-                      native ? corner_radii_uniform(h / 2.0) : radii);
-    if (native) {
-        cairo_set_source_rgb(cr, 0.88, 0.88, 0.90);
-        cairo_fill_preserve(cr);
-    }
-    cairo_clip(cr);
-    set_source_rgba(cr, fill);
-    if (frac >= 0)
-        cairo_rectangle(cr, x, y, w * frac, h);
-    else if (native)
-        cairo_rectangle(cr, x + w * 0.325, y, w * 0.35, h);
-    cairo_fill(cr);
-    cairo_restore(cr);
-}
 
 static double
 device_pixel_in_user_units(cairo_t *cr)
@@ -3218,6 +3171,93 @@ paint_native_toggle(cairo_t *cr, const ns_box *b)
     cairo_restore(cr);
 }
 
+typedef struct gauge_colors {
+    rgba track, fill, line;
+} gauge_colors;
+
+static gauge_colors
+gauge_colors_for(const ns_style *s, ns_gauge_kind kind, int quality)
+{
+    static const rgba meter_fill[2][3] = {
+        { { 0.063, 0.486, 0.063, 1 }, { 1.0, 0.725, 0.0, 1 },
+          { 0.847, 0.231, 0.004, 1 } },
+        { { 0.455, 0.702, 0.455, 1 }, { 0.949, 0.784, 0.071, 1 },
+          { 0.914, 0.561, 0.427, 1 } },
+    };
+    gboolean dark = s->scheme_dark;
+    rgba light_line = { 0.792, 0.792, 0.792, 1 }, fill;
+    if (kind == NS_GAUGE_METER) {
+        fill = meter_fill[dark ? 1 : 0][CLAMP(quality, 0, 2)];
+    } else {
+        const ns_css_value *accent = s->values[NS_CSS_ACCENT_COLOR];
+        fill = accent && accent->kind == NS_CSS_V_COLOR
+            ? rgba_of(accent, 0, 0, 0, 1)
+            : dark ? (rgba){ 0.6, 0.784, 1.0, 1 } : (rgba){ 0, 0.459, 1.0, 1 };
+        fill = rgba_over_canvas(fill, dark);
+        dark = accent_needs_dark_fill(fill, dark);
+        light_line = (rgba){ 0.463, 0.463, 0.463, 0.5 };
+    }
+    return (gauge_colors){
+        dark ? (rgba){ 0.231, 0.231, 0.231, 1 }
+             : (rgba){ 0.937, 0.937, 0.937, 1 },
+        fill, dark ? (rgba){ 0.522, 0.522, 0.522, 1 } : light_line,
+    };
+}
+
+static void
+paint_native_gauge(cairo_t *cr, const ns_style *s, ns_gauge_kind kind,
+                   double frac, int quality, double x, double y, double w,
+                   double h)
+{
+    gauge_colors colors = gauge_colors_for(s, kind, quality);
+    double track_h = h / 2.0, track_y = y + h / 4.0;
+    double from = frac < 0 ? 0.4 : 0.0, extent = frac < 0 ? 0.2 : MIN(frac, 1.0);
+    if (frac >= 0 && keyword_is(s->values[NS_CSS_DIRECTION], "rtl"))
+        from = 1.0 - extent;
+    cairo_save(cr);
+    rounded_rect_path(cr, x, track_y, w, track_h,
+                      corner_radii_uniform(track_h / 2.0));
+    set_source_rgba(cr, colors.track);
+    cairo_fill_preserve(cr);
+    cairo_clip(cr);
+    set_source_rgba(cr, colors.fill);
+    cairo_rectangle(cr, x + w * from, track_y, w * extent, track_h);
+    cairo_fill(cr);
+    if (w > 1 && track_h > 1) {
+        cairo_set_line_width(cr, 1.0);
+        set_source_rgba(cr, colors.line);
+        rounded_rect_path(cr, x + 0.5, track_y + 0.5, w - 1, track_h - 1,
+                          corner_radii_uniform((track_h - 1) / 2.0));
+        cairo_stroke(cr);
+    }
+    cairo_restore(cr);
+}
+
+static void
+paint_block_gauge(cairo_t *cr, const ns_box *b, double x, double y, double w,
+                  double h, corner_radii radii)
+{
+    double frac = 0;
+    int quality = 0;
+    ns_gauge_kind kind = b->kind == NS_BOX_BLOCK && b->dom && b->style
+        ? ns_layout_gauge_state(b->dom, &frac, &quality) : NS_GAUGE_NONE;
+    if (kind == NS_GAUGE_NONE || w <= 0 || h <= 0 || b->first_child) return;
+    paint_mark(FALSE);
+    if (ns_style_has_native_gauge(b->style)) {
+        paint_native_gauge(cr, b->style, kind, frac, quality, x, y, w, h);
+        return;
+    }
+    if (kind != NS_GAUGE_METER) return;
+    gboolean rtl = keyword_is(b->style->values[NS_CSS_DIRECTION], "rtl");
+    frac = MIN(frac, 1.0);
+    cairo_save(cr);
+    rounded_rect_path(cr, x, y, w, h, radii);
+    cairo_clip(cr);
+    set_source_rgba(cr, gauge_colors_for(b->style, kind, quality).fill);
+    cairo_rectangle(cr, rtl ? x + w * (1.0 - frac) : x, y, w * frac, h);
+    cairo_fill(cr);
+    cairo_restore(cr);
+}
 static void
 paint_block(cairo_t *cr, const ns_box *b)
 {
@@ -8842,70 +8882,6 @@ paint_inline(cairo_t *cr, const ns_box *b, const char *highlight)
         }
     }
 
-    if (b->attrs) {
-        const ns_css_value *ac = s ? s->values[NS_CSS_ACCENT_COLOR] : NULL;
-        rgba accent = rgba_of(
-            (ac && ac->kind == NS_CSS_V_COLOR) ? ac : NULL,
-            0.0, 0.459, 1.0, 1);
-        for (guint i = 0; i < b->attrs->len; i++) {
-            const ns_inline_attr *r = &g_array_index(b->attrs, ns_inline_attr, i);
-            if (r->kind != NS_INLINE_PROGRESS &&
-                r->kind != NS_INLINE_METER) continue;
-            NsPangoRectangle r0, r1;
-            ns_pango_layout_index_to_pos(layout, (int)r->start, &r0);
-            ns_pango_layout_index_to_pos(layout,
-                (int)(r->len > 0 ? r->start + r->len - 1 : r->start), &r1);
-            double gx0 = text_x + (double)r0.x / NS_PANGO_SCALE;
-            double gy0 = y_origin + (double)r0.y / NS_PANGO_SCALE;
-            double gx1 = text_x + (double)(r1.x + r1.width) / NS_PANGO_SCALE;
-            double gy1 = y_origin + (double)(r0.y + r0.height) / NS_PANGO_SCALE;
-            inline_shift_rect(b, r->start, &gx0, &gy0, &gx1, &gy1);
-            if (gx1 < gx0) { double t = gx0; gx0 = gx1; gx1 = t; }
-            if (r->box_w > 0 && r->box_h > 0) {
-                double base = inline_baseline_at_index(b, layout, y_origin,
-                                                       (int)r->start);
-                double sx0 = 0, sy0 = 0, sx1 = 0, sy1 = 0;
-                inline_shift_rect(b, r->start, &sx0, &sy0, &sx1, &sy1);
-                gx1 = gx0 + r->box_w;
-                gy0 = base - r->box_h - r->rise_px + sy0;
-                gy1 = gy0 + r->box_h;
-            }
-            double pad_x = 2;
-            double bx = gx0 + pad_x;
-            double bw = gx1 - gx0 - pad_x * 2;
-            if (bw < 4) bw = 4;
-            double bh = (gy1 - gy0) * 0.55;
-            if (bh < 6) bh = 6;
-            double by = gy0 + ((gy1 - gy0) - bh) / 2.0;
-            double radius = bh / 2.0;
-            cairo_save(cr);
-            cairo_new_sub_path(cr);
-            cairo_arc(cr, bx + radius,      by + radius, radius,  G_PI / 2,  3 * G_PI / 2);
-            cairo_arc(cr, bx + bw - radius, by + radius, radius, -G_PI / 2,      G_PI / 2);
-            cairo_close_path(cr);
-            cairo_set_source_rgb(cr, 0.88, 0.88, 0.90);
-            cairo_fill_preserve(cr);
-            cairo_clip(cr);
-            double frac = r->font_size_px;
-            if (frac > 1) frac = 1;
-            rgba fill = accent;
-            if (r->kind == NS_INLINE_METER && r->a)
-                fill = (rgba){ r->r / 255.0, r->g / 255.0,
-                               r->b / 255.0, r->a / 255.0 };
-            cairo_set_source_rgba(cr, fill.r, fill.g, fill.b, fill.a);
-            if (r->kind == NS_INLINE_PROGRESS && frac < 0) {
-                double iw = bw * 0.35;
-                double ix = bx + (bw - iw) / 2.0;
-                cairo_rectangle(cr, ix, by, iw, bh);
-            } else {
-                if (frac < 0) frac = 0;
-                cairo_rectangle(cr, bx, by, bw * frac, bh);
-            }
-            cairo_fill(cr);
-            cairo_restore(cr);
-        }
-    }
-
     paint_inline_atomics(cr, b, layout, text_x, highlight, 0);
     paint_inline_defer_layers(cr, b, layout, &at, highlight);
     g_object_unref(layout);
@@ -9453,33 +9429,6 @@ ns_paint_inline_empty_rect(const ns_box *b, const ns_inline_attr *r,
     *out_x = (double)pos.x / NS_PANGO_SCALE + range.dx;
     *out_y = y0 + range.dy - b->y;
     *out_h = y1 - y0;
-    return TRUE;
-}
-
-gboolean
-ns_paint_inline_bar_rect(const ns_box *b, const ns_inline_attr *r,
-                         double *out_x, double *out_y,
-                         double *out_w, double *out_h)
-{
-    if ((r->kind != NS_INLINE_PROGRESS && r->kind != NS_INLINE_METER) ||
-        !(r->box_w > 0) || !(r->box_h > 0))
-        return FALSE;
-    double ex, ey, ew, eh;
-    if (!ns_paint_inline_range_extents(b, r->start, r->len, NULL,
-                                       &ex, &ey, &ew, &eh))
-        return FALSE;
-    NsPangoLayout *layout = ns_paint_build_inline_layout(NULL, b);
-    if (!layout) return FALSE;
-    double y_offset = ns_paint_inline_y_offset_for_layout(b, layout);
-    double baseline = inline_baseline_at_index(b, layout, b->y + y_offset,
-                                               (int)r->start) - b->y;
-    g_object_unref(layout);
-    double dx, dy;
-    ns_inline_offset_at(b, r->start, &dx, &dy);
-    *out_x = ex + dx;
-    *out_y = baseline - r->box_h - r->rise_px + dy;
-    *out_w = r->box_w;
-    *out_h = r->box_h;
     return TRUE;
 }
 
