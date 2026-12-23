@@ -9,6 +9,18 @@
 #include "dom.h"
 G_BEGIN_DECLS
 typedef struct ns_anim ns_anim;
+struct ns_box;
+typedef enum ns_anim_part {
+    NS_ANIM_ELEMENT,
+    NS_ANIM_BEFORE,
+    NS_ANIM_AFTER,
+    NS_ANIM_BACKDROP,
+    NS_ANIM_N_PARTS,
+} ns_anim_part;
+const char *ns_anim_part_name(ns_anim_part part);
+gconstpointer ns_anim_part_key(const ns_node *node, ns_anim_part part);
+gconstpointer ns_anim_box_key(const struct ns_box *box);
+void     ns_anim_note_layout(ns_anim *a, struct ns_box *root);
 ns_anim *ns_anim_new(void);
 void     ns_anim_free(ns_anim *a);
 void     ns_anim_load_from_stylesheet(ns_anim *a, const ns_css_stylesheet *sh);
@@ -22,22 +34,24 @@ gboolean ns_anim_needs_frames(const ns_anim *a);
 gint64   ns_anim_next_due_us(const ns_anim *a, gint64 now_us);
 gboolean ns_anim_needs_layout(const ns_anim *a);
 gboolean ns_anim_paint_only(const ns_anim *a);
-typedef void (*ns_anim_event_cb)(const ns_node *node, const char *type,
+typedef void (*ns_anim_event_cb)(const ns_node *node, ns_anim_part part,
+                                 const char *type,
                                  const char *name, double elapsed_ms,
                                  gpointer user);
 void     ns_anim_drain_events(ns_anim *a, ns_anim_event_cb cb, gpointer user);
 void     ns_anim_forget_node(ns_anim *a, const ns_node *node);
 gboolean                 ns_anim_get_opacity   (ns_anim *a,
-                                                const ns_node *dom,
+                                                gconstpointer key,
                                                 double *out_opacity);
 const ns_css_transform  *ns_anim_get_transform (ns_anim *a,
-                                                const ns_node *dom);
+                                                gconstpointer key);
 gboolean                 ns_anim_get_color     (ns_anim *a,
-                                                const ns_node *dom,
+                                                gconstpointer key,
                                                 ns_css_anim_target which,
                                                 guint8 out_rgba[4]);
 typedef struct ns_anim_info {
     const ns_node *node;
+    ns_anim_part   part;
     int            prop;
     int            run;
     const char    *name;
@@ -57,15 +71,15 @@ typedef struct ns_anim_info {
 typedef void (*ns_anim_visit_cb)(const ns_anim_info *info, gpointer user);
 void     ns_anim_visit(ns_anim *a, const ns_node *node, ns_anim_visit_cb cb,
                        gpointer user);
-gboolean ns_anim_info_for(ns_anim *a, const ns_node *node, int prop,
+gboolean ns_anim_info_for(ns_anim *a, gconstpointer key, int prop,
                           ns_anim_info *out);
 typedef void (*ns_anim_keyframe_cb)(double offset, const char *easing,
                                     const GArray *decls, gpointer user);
-void     ns_anim_keyframes_visit(ns_anim *a, const ns_node *node, int prop,
+void     ns_anim_keyframes_visit(ns_anim *a, gconstpointer key, int prop,
                                  ns_anim_keyframe_cb cb, gpointer user);
-gboolean ns_anim_seek(ns_anim *a, const ns_node *node, int prop, double ms);
-const ns_css_value *ns_anim_base_value(ns_anim *a, const ns_node *node, int prop);
-gboolean ns_anim_control(ns_anim *a, const ns_node *node, int prop,
+gboolean ns_anim_seek(ns_anim *a, gconstpointer key, int prop, double ms);
+const ns_css_value *ns_anim_base_value(ns_anim *a, gconstpointer key, int prop);
+gboolean ns_anim_control(ns_anim *a, gconstpointer key, int prop,
                          const char *op);
 typedef struct ns_anim_script_timing {
     double      duration_ms;

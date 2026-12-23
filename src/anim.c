@@ -100,6 +100,9 @@ enum { NS_ANIM_PHASE_IDLE, NS_ANIM_PHASE_BEFORE, NS_ANIM_PHASE_ACTIVE,
 
 typedef struct ns_anim_state {
     const ns_node *node;
+    ns_anim_part   part;
+    ns_style      *part_style;
+    gboolean       part_has_block;
     GPtrArray     *chans;
     GPtrArray     *runs;
     GPtrArray     *scripts;
@@ -115,6 +118,7 @@ typedef struct ns_anim_state {
 
 typedef struct {
     const ns_node *node;
+    ns_anim_part   part;
     const char    *type;
     char          *name;
     double         elapsed_ms;
@@ -149,7 +153,45 @@ struct ns_anim {
     gpointer    size_visit_user;
     gboolean    size_watch_any;
     guint       size_pending;
+    guint       part_states;
+    GHashTable *parent_hidden;
 };
+
+enum { NS_ANIM_PARENT_SHOWN = 1, NS_ANIM_PARENT_HIDDEN };
+
+const char *
+ns_anim_part_name(ns_anim_part part)
+{
+    static const char *const names[] = { "", "::before", "::after", "::backdrop" };
+    return names[part];
+}
+
+gconstpointer
+ns_anim_part_key(const ns_node *node, ns_anim_part part)
+{
+    return node ? (const char *)node + part : NULL;
+}
+
+gconstpointer
+ns_anim_box_key(const ns_box *box)
+{
+    if (!box) return NULL;
+    return box->dom ? (gconstpointer)box->dom : box->anim_key;
+}
+
+static ns_style **
+style_part_slot(ns_style *s, ns_anim_part part)
+{
+    return part == NS_ANIM_BEFORE ? &s->before
+         : part == NS_ANIM_AFTER ? &s->after : &s->backdrop;
+}
+
+static const ns_style *
+style_part(const ns_style *s, ns_anim_part part)
+{
+    if (!s || part == NS_ANIM_ELEMENT) return s;
+    return *style_part_slot((ns_style *)s, part);
+}
 
 static gint64
 anim_now(ns_anim *a)
@@ -159,14 +201,15 @@ anim_now(ns_anim *a)
 }
 
 static void
-anim_emit(ns_anim *a, const ns_node *node, const char *type,
+anim_emit(ns_anim *a, const ns_anim_state *s, const char *type,
           const char *name, double elapsed_ms)
 {
-    if (!a || !node) return;
+    if (!a || !s->node) return;
     if (!a->events)
         a->events = g_array_new(FALSE, FALSE, sizeof(ns_anim_event));
     if (elapsed_ms == 0) elapsed_ms = 0.0;
-    ns_anim_event e = { node, type, g_strdup(name ? name : ""), elapsed_ms };
+    ns_anim_event e = { s->node, s->part, type, g_strdup(name ? name : ""),
+                        elapsed_ms };
     g_array_append_val(a->events, e);
 }
 
@@ -180,7 +223,8 @@ ns_anim_drain_events(ns_anim *a, ns_anim_event_cb cb, gpointer user)
     g_ptr_array_add(a->draining, evs);
     for (guint i = 0; i < evs->len; i++) {
         ns_anim_event *e = &g_array_index(evs, ns_anim_event, i);
-        if (cb && e->node) cb(e->node, e->type, e->name, e->elapsed_ms, user);
+        if (cb && e->node)
+            cb(e->node, e->part, e->type, e->name, e->elapsed_ms, user);
         g_free(e->name);
     }
     g_ptr_array_remove_fast(a->draining, evs);
@@ -233,6 +277,7 @@ ns_anim_state_free(gpointer data)
     if (s->base_values) g_hash_table_destroy(s->base_values);
     ns_style_free(s->prev_style);
     ns_style_free(s->parent_style);
+    ns_style_free(s->part_style);
     g_free(s);
 }
 
@@ -252,6 +297,12 @@ static gboolean advance_run(ns_anim *a, ns_anim_run *r, gint64 now_us);
 static void partial_free(gpointer data);
 static void chan_cancel(ns_anim *a, ns_anim_state *s, ns_anim_chan *ch, gint64 now_us);
 static double run_active_ms(const ns_anim_run *r);
+static const ns_style *
+state_applied_style(const ns_anim_state *s)
+{
+    return s->part == NS_ANIM_ELEMENT ? s->prev_style : s->part_style;
+}
+
 static void run_resolve_partials(const ns_anim_state *s, ns_anim_run *r,
                                  const ns_style *st);
 static void ns_anim_apply(ns_anim *a, GHashTable *styles);
@@ -316,7 +367,7 @@ ns_anim_free(ns_anim *a)
     gpointer key, val;
     g_hash_table_iter_init(&it, a->states);
     while (g_hash_table_iter_next(&it, &key, &val))
-        ns_css_incremental_exclude(key, FALSE);
+        ns_css_incremental_exclude(((ns_anim_state *)val)->node, FALSE);
     g_hash_table_destroy(a->active);
     g_hash_table_destroy(a->states);
     g_hash_table_destroy(a->keyframes);
@@ -348,6 +399,15 @@ state_active_count(const ns_anim_state *s)
 }
 
 static void
+anim_state_retire(ns_anim *a, ns_anim_state *s)
+{
+    a->active_count = MAX(a->active_count - state_active_count(s), 0);
+    g_hash_table_remove(a->active, s);
+    ns_css_incremental_exclude(s->node, FALSE);
+    if (s->part != NS_ANIM_ELEMENT) a->part_states--;
+}
+
+static void
 ns_anim_prune(ns_anim *a, GHashTable *live)
 {
     if (!a || !live) return;
@@ -355,12 +415,10 @@ ns_anim_prune(ns_anim *a, GHashTable *live)
     gpointer key, val;
     g_hash_table_iter_init(&it, a->states);
     while (g_hash_table_iter_next(&it, &key, &val)) {
-        if (g_hash_table_contains(live, key)) continue;
         ns_anim_state *s = val;
-        a->active_count -= state_active_count(s);
-        if (a->active_count < 0) a->active_count = 0;
-        g_hash_table_remove(a->active, s);
-        ns_css_incremental_exclude(key, FALSE);
+        const ns_style *host = g_hash_table_lookup(live, s->node);
+        if (style_part(host, s->part)) continue;
+        anim_state_retire(a, s);
         g_hash_table_iter_remove(&it);
     }
 }
@@ -369,13 +427,13 @@ void
 ns_anim_forget_node(ns_anim *a, const ns_node *node)
 {
     if (!a || !node) return;
-    ns_anim_state *s = g_hash_table_lookup(a->states, node);
-    if (s) {
-        a->active_count -= state_active_count(s);
-        if (a->active_count < 0) a->active_count = 0;
-        g_hash_table_remove(a->active, s);
-        ns_css_incremental_exclude(node, FALSE);
-        g_hash_table_remove(a->states, node);
+    int parts = a->part_states > 0 ? NS_ANIM_N_PARTS : 1;
+    for (int part = 0; part < parts; part++) {
+        gconstpointer key = ns_anim_part_key(node, part);
+        ns_anim_state *s = g_hash_table_lookup(a->states, key);
+        if (!s) continue;
+        anim_state_retire(a, s);
+        g_hash_table_remove(a->states, key);
     }
     if (a->draining) {
         for (guint b = 0; b < a->draining->len; b++) {
@@ -549,13 +607,16 @@ timing_apply(ns_css_timing t, double x)
 }
 
 static ns_anim_state *
-state_for(ns_anim *a, const ns_node *dom)
+state_for(ns_anim *a, const ns_node *dom, ns_anim_part part)
 {
-    ns_anim_state *s = g_hash_table_lookup(a->states, dom);
+    gconstpointer key = ns_anim_part_key(dom, part);
+    ns_anim_state *s = g_hash_table_lookup(a->states, key);
     if (s) return s;
     s = g_new0(ns_anim_state, 1);
     s->node = dom;
-    g_hash_table_insert(a->states, (gpointer)dom, s);
+    s->part = part;
+    if (part != NS_ANIM_ELEMENT) a->part_states++;
+    g_hash_table_insert(a->states, (gpointer)key, s);
     return s;
 }
 
@@ -715,7 +776,7 @@ chan_start(ns_anim *a, ns_anim_state *s, ns_anim_chan *ch,
     ch->timing = e->timing;
     ch->generation++;
     a->active_count++;
-    anim_emit(a, s->node, "transitionrun", ns_css_prop_name(ch->prop), 0.0);
+    anim_emit(a, s, "transitionrun", ns_css_prop_name(ch->prop), 0.0);
     advance_chan(a, s, ch, now_us);
 }
 
@@ -723,17 +784,18 @@ static void
 chan_cancel(ns_anim *a, ns_anim_state *s, ns_anim_chan *ch, gint64 now_us)
 {
     double el = CLAMP(chan_elapsed_ms(ch, now_us), 0.0, ch->duration_ms);
-    anim_emit(a, s->node, "transitioncancel", ns_css_prop_name(ch->prop), el);
+    anim_emit(a, s, "transitioncancel", ns_css_prop_name(ch->prop), el);
     ch->active = FALSE;
     ch->phase = NS_ANIM_PHASE_IDLE;
     if (a->active_count > 0) a->active_count--;
 }
 
 static gboolean
-ancestor_transitions_to(ns_anim *a, const ns_node *node, int prop,
+ancestor_transitions_to(ns_anim *a, const ns_anim_state *s, int prop,
                         const ns_css_value *cur)
 {
-    for (const ns_node *p = node ? node->parent : NULL; p; p = p->parent) {
+    const ns_node *first = s->part == NS_ANIM_ELEMENT ? s->node->parent : s->node;
+    for (const ns_node *p = first; p; p = p->parent) {
         const ns_anim_state *ps = g_hash_table_lookup(a->states, p);
         if (!ps) continue;
         const ns_anim_chan *pc = chan_find(ps, prop);
@@ -908,7 +970,8 @@ observe_transition_prop(ns_anim *a, ns_anim_state *s, const ns_style *style,
     const ns_css_value *cur = style->values[prop];
     ns_anim_chan *ch = chan_ensure(s, prop);
     if (cur && ch->current && cur == ch->current) return;
-    const ns_style *starting = ns_css_style_starting(s->node);
+    const ns_style *starting = style_part(ns_css_style_starting(s->node),
+                                          s->part);
     if (!starting) ch->starting_seen = NULL;
     if (starting && starting != style && ch->starting_seen != starting) {
         ch->starting_seen = starting;
@@ -923,7 +986,8 @@ observe_transition_prop(ns_anim *a, ns_anim_state *s, const ns_style *style,
         ch->has_last = TRUE;
     }
     if (!ch->has_last) {
-        const ns_style *before = ns_css_style_before_change(s->node);
+        const ns_style *before = style_part(ns_css_style_before_change(s->node),
+                                            s->part);
         if (before && before != style) {
             ch->last = ns_css_value_dup(before->values[prop]);
             ch->last_currentcolor = ns_style_prop_from_currentcolor(before, prop);
@@ -960,7 +1024,7 @@ observe_transition_prop(ns_anim *a, ns_anim_state *s, const ns_style *style,
         if (chan_start_keyword_size(a, s, ch, style, from, cur_eff, e,
                                     now_us)) {
         } else if (interpolable &&
-                   ancestor_transitions_to(a, s->node, prop, cur_eff)) {
+                   ancestor_transitions_to(a, s, prop, cur_eff)) {
             if (ch->active) chan_cancel(a, s, ch, now_us);
         } else if (interpolable) {
             chan_start(a, s, ch, from, cur_eff, e, now_us, FALSE);
@@ -1087,7 +1151,7 @@ run_cancel(ns_anim *a, ns_anim_state *s, ns_anim_run *r)
     if (r->name) {
         if (r->is_script) run_emit_script(a, s, r, "__nscancel");
         else if (r->phase != NS_ANIM_PHASE_IDLE)
-            anim_emit(a, s->node, "animationcancel", r->name, at);
+            anim_emit(a, s, "animationcancel", r->name, at);
         g_free(r->name);
         r->name = NULL;
     }
@@ -1255,32 +1319,55 @@ observe_animation(ns_anim *a, ns_anim_state *s, const ns_style *style,
 }
 
 static gboolean
-ancestor_hidden(GHashTable *styles, const ns_node *dom)
+flat_ancestor_hidden(ns_anim *a, GHashTable *styles, const ns_node *dom, int depth)
 {
-    if (!styles) return FALSE;
-    int hops = 0;
-    for (const ns_node *n = dom; n && hops++ < 4096;) {
-        if (ns_layout_node_unslotted(n)) return TRUE;
-        const ns_node *p = ns_layout_flat_parent(n);
-        if (!p) break;
-        const ns_style *ps = g_hash_table_lookup(styles, p);
-        if (ps && ns_display_is_none(ns_css_display_of(ps))) return TRUE;
-        n = p;
-    }
-    return FALSE;
+    const ns_node *parent = dom->parent;
+    if (!parent || depth >= 4096) return FALSE;
+    gpointer known = g_hash_table_lookup(a->parent_hidden, parent);
+    if (known) return GPOINTER_TO_INT(known) == NS_ANIM_PARENT_HIDDEN;
+    if (ns_layout_node_unslotted(dom)) return TRUE;
+    const ns_node *flat = ns_layout_flat_parent(dom);
+    if (!flat) return FALSE;
+    const ns_style *style = g_hash_table_lookup(styles, flat);
+    gboolean hidden =
+        (style && ns_display_is_none(ns_css_display_of(style))) ||
+        flat_ancestor_hidden(a, styles, flat, depth + 1);
+    if (flat == parent && !ns_element_has_shadow_marker(dom))
+        g_hash_table_insert(a->parent_hidden, (gpointer)parent,
+                            GINT_TO_POINTER(hidden ? NS_ANIM_PARENT_HIDDEN
+                                                   : NS_ANIM_PARENT_SHOWN));
+    return hidden;
 }
 
 static void anim_resolve_timelines(ns_css_anim_list *av, GHashTable *styles,
                                    const ns_node *dom, const ns_style *style);
 
+static gboolean
+part_is_rendered(const ns_node *dom, ns_anim_part part, const ns_style *style,
+                 GHashTable *styles)
+{
+    if (part == NS_ANIM_ELEMENT) return TRUE;
+    if (part == NS_ANIM_BACKDROP) {
+        if (ns_dom_active_modal() != dom) return FALSE;
+    } else {
+        const ns_css_value *content = style->values[NS_CSS_CONTENT];
+        if (!content || ns_css_keyword_is(content, "none") ||
+            ns_css_keyword_is(content, "normal"))
+            return FALSE;
+    }
+    const ns_style *host = g_hash_table_lookup(styles, dom);
+    return !host || !ns_display_is_none(ns_css_display_of(host));
+}
+
 static void
-anim_observe_one(ns_anim *a, const ns_node *dom, const ns_style *style,
-                 gint64 now_us, GHashTable *styles)
+anim_observe_one(ns_anim *a, const ns_node *dom, ns_anim_part part,
+                 const ns_style *style, gint64 now_us, GHashTable *styles)
 {
     if (!a || !dom || !style) return;
     if (a->now_us == 0 || g_hash_table_size(a->active) == 0) a->now_us = now_us;
     now_us = a->now_us;
-    ns_anim_state *s = g_hash_table_lookup(a->states, dom);
+    ns_anim_state *s = g_hash_table_lookup(a->states,
+                                           ns_anim_part_key(dom, part));
     if (s && s->prev_style == style && !state_is_active(s)) return;
     ns_css_anim_list tv, av;
     ns_css_anim_effective(style, FALSE, &tv);
@@ -1292,10 +1379,11 @@ anim_observe_one(ns_anim *a, const ns_node *dom, const ns_style *style,
             ns_css_anim_list_clear(&av);
             return;
         }
-        s = state_for(a, dom);
+        s = state_for(a, dom, part);
     }
     s->unrendered = ns_display_is_none(ns_css_display_of(style)) ||
-                    ancestor_hidden(styles, dom);
+                    !part_is_rendered(dom, part, style, styles) ||
+                    flat_ancestor_hidden(a, styles, dom, 0);
     if (s->unrendered) {
         ns_css_anim_list_clear(&tv);
         ns_css_anim_list_clear(&av);
@@ -1330,16 +1418,28 @@ node_depth(const ns_node *n)
 }
 
 typedef struct {
-    const ns_node  *node;
-    const ns_style *style;
-    int             depth;
+    const ns_node *node;
+    ns_anim_part   part;
+    int            depth;
 } ns_anim_observe_item;
 
 static int
 observe_item_cmp(gconstpointer x, gconstpointer y)
 {
     const ns_anim_observe_item *p = x, *q = y;
-    return p->depth - q->depth;
+    if (p->depth != q->depth) return p->depth - q->depth;
+    return (int)p->part - (int)q->part;
+}
+
+static gboolean
+part_needs_observing(ns_anim *a, const ns_node *node, ns_anim_part part,
+                     const ns_style *style)
+{
+    if (!style) return FALSE;
+    const ns_anim_state *s = g_hash_table_size(a->states) > 0
+        ? g_hash_table_lookup(a->states, ns_anim_part_key(node, part)) : NULL;
+    return s ? s->prev_style != style || state_is_active(s)
+             : ns_css_style_may_animate(style);
 }
 
 static void anim_scroll_bind(ns_anim *a, GHashTable *styles);
@@ -1352,27 +1452,30 @@ ns_anim_observe_all(ns_anim *a, GHashTable *styles, gint64 now_us)
     GArray *items = g_array_new(FALSE, FALSE, sizeof(ns_anim_observe_item));
     GHashTableIter it;
     gpointer key, val;
-    gboolean have_states = g_hash_table_size(a->states) > 0;
     g_hash_table_iter_init(&it, styles);
     while (g_hash_table_iter_next(&it, &key, &val)) {
-        const ns_anim_state *s = have_states
-            ? g_hash_table_lookup(a->states, key) : NULL;
-        if (s ? s->prev_style == val && !state_is_active(s)
-              : !ns_css_style_may_animate(val))
-            continue;
-        ns_anim_observe_item item = { key, val, node_depth(key) };
-        g_array_append_val(items, item);
+        const ns_style *style = val;
+        for (int part = 0; part < NS_ANIM_N_PARTS; part++) {
+            if (!part_needs_observing(a, key, part, style_part(style, part)))
+                continue;
+            ns_anim_observe_item item = { key, part, node_depth(key) };
+            g_array_append_val(items, item);
+        }
     }
     for (guint i = 0; i < items->len; i++) {
-        ns_anim_observe_item *item = &g_array_index(items, ns_anim_observe_item, i);
-        item->style = ns_style_unshare(styles, item->node, (ns_style *)item->style);
+        const ns_node *node = g_array_index(items, ns_anim_observe_item, i).node;
+        ns_style_unshare(styles, node, g_hash_table_lookup(styles, node));
     }
     g_array_sort(items, observe_item_cmp);
+    a->parent_hidden = g_hash_table_new(g_direct_hash, g_direct_equal);
     for (guint i = 0; i < items->len; i++) {
         const ns_anim_observe_item *item = &g_array_index(items, ns_anim_observe_item, i);
-        anim_observe_one(a, item->node, item->style, now_us, styles);
+        const ns_style *style = g_hash_table_lookup(styles, item->node);
+        anim_observe_one(a, item->node, item->part,
+                         style_part(style, item->part), now_us, styles);
     }
     g_array_free(items, TRUE);
+    g_clear_pointer(&a->parent_hidden, g_hash_table_destroy);
     ns_anim_prune(a, styles);
     anim_scroll_bind(a, styles);
     ns_anim_apply(a, styles);
@@ -1436,7 +1539,7 @@ apply_animated_value(GHashTable *styles, ns_anim_state *s, ns_style *st,
     ns_css_value *resolved = ns_css_value_dup(current);
     ns_css_value_absolutize(resolved, prop, st);
     st->values[prop] = resolved;
-    if (base && ns_css_prop_inherits(prop)) {
+    if (base && s->part == NS_ANIM_ELEMENT && ns_css_prop_inherits(prop)) {
         apply_propagate_pseudos(st, prop, base, resolved);
         apply_propagate(styles, s->node, prop, base, resolved);
     }
@@ -1445,10 +1548,10 @@ apply_animated_value(GHashTable *styles, ns_anim_state *s, ns_style *st,
 }
 
 const ns_css_value *
-ns_anim_base_value(ns_anim *a, const ns_node *node, int prop)
+ns_anim_base_value(ns_anim *a, gconstpointer key, int prop)
 {
-    if (!a || !node) return NULL;
-    ns_anim_state *s = g_hash_table_lookup(a->states, node);
+    if (!a || !key) return NULL;
+    ns_anim_state *s = g_hash_table_lookup(a->states, key);
     if (!s || !s->base_values) return NULL;
     const ns_css_value *v = g_hash_table_lookup(s->base_values, GINT_TO_POINTER(prop));
     return v && v->kind == 0 && !v->u.keyword ? NULL : v;
@@ -1548,12 +1651,49 @@ run_resolve_partials(const ns_anim_state *s, ns_anim_run *r, const ns_style *st)
 static void
 state_note_parent(ns_anim_state *s, GHashTable *styles)
 {
-    ns_style *parent = s->node->parent
-        ? g_hash_table_lookup(styles, s->node->parent) : NULL;
+    const ns_node *node = s->part == NS_ANIM_ELEMENT ? s->node->parent : s->node;
+    ns_style *parent = node ? g_hash_table_lookup(styles, node) : NULL;
     if (parent == s->parent_style) return;
     ns_style_free(s->parent_style);
     s->parent_style = parent;
     if (parent) parent->ref++;
+}
+
+static gboolean
+state_has_values(const ns_anim_state *s)
+{
+    for (guint i = 0; s->chans && i < s->chans->len; i++) {
+        const ns_anim_chan *ch = s->chans->pdata[i];
+        if (ch->active && ch->current) return TRUE;
+    }
+    for (int w = 0; w < 2; w++) {
+        GPtrArray *runs = state_runs(s, w);
+        for (guint i = 0; runs && i < runs->len; i++) {
+            const ns_anim_run *r = runs->pdata[i];
+            if ((r->values && g_hash_table_size(r->values) > 0) ||
+                (r->partials && g_hash_table_size(r->partials) > 0))
+                return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static ns_style *
+state_own_part_style(ns_anim_state *s, ns_style *host)
+{
+    ns_style **slot = style_part_slot(host, s->part);
+    if (!*slot) return NULL;
+    if (state_has_values(s)) {
+        ns_style *own = ns_style_clone(*slot);
+        ns_style_free(*slot);
+        *slot = own;
+    }
+    if (s->part_style != *slot) {
+        ns_style_free(s->part_style);
+        s->part_style = *slot;
+        s->part_style->ref++;
+    }
+    return *slot;
 }
 
 static void
@@ -1563,11 +1703,16 @@ ns_anim_apply(ns_anim *a, GHashTable *styles)
     GHashTableIter it;
     gpointer key, val;
     g_hash_table_iter_init(&it, a->states);
+    while (g_hash_table_iter_next(&it, &key, &val))
+        ns_css_incremental_exclude(((ns_anim_state *)val)->node, FALSE);
+    g_hash_table_iter_init(&it, a->states);
     while (g_hash_table_iter_next(&it, &key, &val)) {
         ns_anim_state *s = val;
-        ns_style *st = g_hash_table_lookup(styles, key);
+        ns_style *st = g_hash_table_lookup(styles, s->node);
         if (!st) continue;
-        st = ns_style_unshare(styles, key, st);
+        st = ns_style_unshare(styles, s->node, st);
+        if (s->part != NS_ANIM_ELEMENT) st = state_own_part_style(s, st);
+        if (!st) continue;
         gboolean mutated = FALSE;
         if (s->base_values) g_hash_table_remove_all(s->base_values);
         state_note_parent(s, styles);
@@ -1593,7 +1738,7 @@ ns_anim_apply(ns_anim *a, GHashTable *styles)
                                                     GPOINTER_TO_INT(vk), vv);
             }
         }
-        ns_css_incremental_exclude(key, mutated);
+        if (mutated) ns_css_incremental_exclude(s->node, TRUE);
     }
 }
 
@@ -1613,17 +1758,17 @@ chan_emit_phase(ns_anim *a, ns_anim_state *s, ns_anim_chan *ch, int cur)
     const char *name = ns_css_prop_name(ch->prop);
     double start_el = MAX(MIN(-ch->delay_ms, ch->duration_ms), 0.0);
     if (cur == NS_ANIM_PHASE_ACTIVE) {
-        anim_emit(a, s->node, "transitionstart", name,
+        anim_emit(a, s, "transitionstart", name,
                   old == NS_ANIM_PHASE_AFTER ? ch->duration_ms : start_el);
     } else if (cur == NS_ANIM_PHASE_AFTER) {
         if (old != NS_ANIM_PHASE_ACTIVE)
-            anim_emit(a, s->node, "transitionstart", name, start_el);
-        anim_emit(a, s->node, "transitionend", name, ch->duration_ms);
+            anim_emit(a, s, "transitionstart", name, start_el);
+        anim_emit(a, s, "transitionend", name, ch->duration_ms);
     } else if (cur == NS_ANIM_PHASE_BEFORE) {
         if (old == NS_ANIM_PHASE_AFTER)
-            anim_emit(a, s->node, "transitionstart", name, ch->duration_ms);
+            anim_emit(a, s, "transitionstart", name, ch->duration_ms);
         if (old != NS_ANIM_PHASE_IDLE)
-            anim_emit(a, s->node, "transitionend", name, 0.0);
+            anim_emit(a, s, "transitionend", name, 0.0);
     }
     ch->phase = cur;
 }
@@ -1974,7 +2119,7 @@ run_emit_script(ns_anim *a, ns_anim_state *s, ns_anim_run *r, const char *type)
 {
     char idx[16];
     g_snprintf(idx, sizeof idx, "%d", r->index);
-    anim_emit(a, s->node, type, idx, 0.0);
+    anim_emit(a, s, type, idx, 0.0);
 }
 
 static int
@@ -2002,19 +2147,19 @@ run_emit_progress(ns_anim *a, ns_anim_state *s, ns_anim_run *r, gint64 now_us)
     double end_el = isfinite(active) ? active : el;
     if (old != cur) {
         if (cur == NS_ANIM_PHASE_ACTIVE) {
-            anim_emit(a, s->node, "animationstart", r->name,
+            anim_emit(a, s, "animationstart", r->name,
                       old == NS_ANIM_PHASE_AFTER ? end_el : start_el);
             r->iters_emitted = (int)MIN(el / MAX(r->duration_ms, 1e-9), 1e9);
             if (old == NS_ANIM_PHASE_AFTER) r->iters_emitted = run_last_iteration(r);
         } else if (cur == NS_ANIM_PHASE_AFTER) {
             if (old != NS_ANIM_PHASE_ACTIVE)
-                anim_emit(a, s->node, "animationstart", r->name, start_el);
-            anim_emit(a, s->node, "animationend", r->name, end_el);
+                anim_emit(a, s, "animationstart", r->name, start_el);
+            anim_emit(a, s, "animationend", r->name, end_el);
         } else if (cur == NS_ANIM_PHASE_BEFORE) {
             if (old == NS_ANIM_PHASE_AFTER)
-                anim_emit(a, s->node, "animationstart", r->name, end_el);
+                anim_emit(a, s, "animationstart", r->name, end_el);
             if (old != NS_ANIM_PHASE_IDLE)
-                anim_emit(a, s->node, "animationend", r->name, 0.0);
+                anim_emit(a, s, "animationend", r->name, 0.0);
         }
         r->phase = cur;
         return;
@@ -2025,7 +2170,7 @@ run_emit_progress(ns_anim *a, ns_anim_state *s, ns_anim_run *r, gint64 now_us)
         if (isfinite(r->iterations) && reached > last) reached = last;
         if (r->iters_emitted < reached) {
             r->iters_emitted = reached;
-            anim_emit(a, s->node, "animationiteration", r->name,
+            anim_emit(a, s, "animationiteration", r->name,
                       reached * r->duration_ms);
         }
     }
@@ -2065,7 +2210,7 @@ ns_anim_tick(ns_anim *a, gint64 now_us)
                     r->start_us = now_us;
                 }
                 if (advance_run(a, r, now_us) && visible) any = TRUE;
-                run_resolve_partials(s, r, s->prev_style);
+                run_resolve_partials(s, r, state_applied_style(s));
                 run_emit_progress(a, s, r, now_us);
             }
         }
@@ -2167,6 +2312,13 @@ anim_prop_moves_boxes(int prop)
 }
 
 static gboolean
+state_paints_from_layout(const ns_anim_state *s)
+{
+    return s->part != NS_ANIM_ELEMENT && s->part != NS_ANIM_BACKDROP &&
+           !s->part_has_block;
+}
+
+static gboolean
 anim_any_active_prop(const ns_anim *a, gboolean (*match)(int prop))
 {
     if (!a || !a->active) return FALSE;
@@ -2176,10 +2328,11 @@ anim_any_active_prop(const ns_anim *a, gboolean (*match)(int prop))
     while (g_hash_table_iter_next(&it, &key, &val)) {
         const ns_anim_state *s = key;
         if (s->unrendered) continue;
+        gboolean anywhere = state_paints_from_layout(s);
         if (s->chans)
             for (guint i = 0; i < s->chans->len; i++) {
                 const ns_anim_chan *ch = s->chans->pdata[i];
-                if (ch->active && match(ch->prop))
+                if (ch->active && (anywhere || match(ch->prop)))
                     return TRUE;
             }
         for (int w = 0; w < 2; w++) {
@@ -2192,12 +2345,12 @@ anim_any_active_prop(const ns_anim *a, gboolean (*match)(int prop))
                 if (r->partials) {
                     g_hash_table_iter_init(&vit, r->partials);
                     while (g_hash_table_iter_next(&vit, &vk, &vv))
-                        if (match(GPOINTER_TO_INT(vk))) return TRUE;
+                        if (anywhere || match(GPOINTER_TO_INT(vk))) return TRUE;
                 }
                 if (!r->values) continue;
                 g_hash_table_iter_init(&vit, r->values);
                 while (g_hash_table_iter_next(&vit, &vk, &vv))
-                    if (match(GPOINTER_TO_INT(vk))) return TRUE;
+                    if (anywhere || match(GPOINTER_TO_INT(vk))) return TRUE;
             }
         }
     }
@@ -2526,7 +2679,7 @@ anim_scroll_bind(ns_anim *a, GHashTable *styles)
         for (guint i = 0; s->runs && i < s->runs->len; i++) {
             ns_anim_run *r = s->runs->pdata[i];
             if (r->name && r->scroll_driven)
-                run_bind_timeline(a, r, styles, key);
+                run_bind_timeline(a, r, styles, s->node);
         }
     }
     a->scroll_sync = a->scroll_runs > 0;
@@ -2647,7 +2800,7 @@ ns_anim_scroll_resample(ns_anim *a, gboolean *out_layout)
         ns_anim_state *s = val;
         for (guint i = 0; s->runs && i < s->runs->len; i++) {
             any |= run_scroll_resample(a, s->runs->pdata[i], &layout);
-            run_resolve_partials(s, s->runs->pdata[i], s->prev_style);
+            run_resolve_partials(s, s->runs->pdata[i], state_applied_style(s));
         }
     }
     if (out_layout) *out_layout = layout;
@@ -2674,10 +2827,10 @@ state_prop_value(const ns_anim_state *s, int prop)
 }
 
 gboolean
-ns_anim_get_opacity(ns_anim *a, const ns_node *dom, double *out_opacity)
+ns_anim_get_opacity(ns_anim *a, gconstpointer key, double *out_opacity)
 {
-    if (!a || !dom || !out_opacity) return FALSE;
-    ns_anim_state *s = g_hash_table_lookup(a->states, dom);
+    if (!a || !key || !out_opacity) return FALSE;
+    ns_anim_state *s = g_hash_table_lookup(a->states, key);
     if (!s) return FALSE;
     const ns_css_value *v = state_prop_value(s, NS_CSS_OPACITY);
     if (!v || v->kind != NS_CSS_V_LENGTH) return FALSE;
@@ -2688,10 +2841,10 @@ ns_anim_get_opacity(ns_anim *a, const ns_node *dom, double *out_opacity)
 }
 
 const ns_css_transform *
-ns_anim_get_transform(ns_anim *a, const ns_node *dom)
+ns_anim_get_transform(ns_anim *a, gconstpointer key)
 {
-    if (!a || !dom) return NULL;
-    ns_anim_state *s = g_hash_table_lookup(a->states, dom);
+    if (!a || !key) return NULL;
+    ns_anim_state *s = g_hash_table_lookup(a->states, key);
     if (!s) return NULL;
     const ns_css_value *v = state_prop_value(s, NS_CSS_TRANSFORM);
     if (!v || v->kind != NS_CSS_V_TRANSFORM || v->u.transform->n_ops == 0)
@@ -2700,11 +2853,11 @@ ns_anim_get_transform(ns_anim *a, const ns_node *dom)
 }
 
 gboolean
-ns_anim_get_color(ns_anim *a, const ns_node *dom,
+ns_anim_get_color(ns_anim *a, gconstpointer key,
                   ns_css_anim_target which, guint8 out_rgba[4])
 {
-    if (!a || !dom || !out_rgba) return FALSE;
-    ns_anim_state *s = g_hash_table_lookup(a->states, dom);
+    if (!a || !key || !out_rgba) return FALSE;
+    ns_anim_state *s = g_hash_table_lookup(a->states, key);
     if (!s) return FALSE;
     int prop = which == NS_CSS_ANIM_TARGET_COLOR ? NS_CSS_COLOR
              : which == NS_CSS_ANIM_TARGET_BG_COLOR ? NS_CSS_BACKGROUND_COLOR : -1;
@@ -2731,6 +2884,7 @@ chan_info(const ns_anim_state *s, const ns_anim_chan *ch, gint64 now_us,
 {
     memset(out, 0, sizeof *out);
     out->node = s->node;
+    out->part = s->part;
     out->prop = ch->prop;
     out->run = -1;
     out->name = ns_css_prop_name(ch->prop);
@@ -2778,6 +2932,7 @@ run_info(const ns_anim_state *s, const ns_anim_run *r, gint64 now_us,
 {
     memset(out, 0, sizeof *out);
     out->node = s->node;
+    out->part = s->part;
     out->prop = NS_ANIM_KEYFRAME_PROP;
     out->run = r->index;
     out->name = r->is_script ? NULL : g_intern_string(r->name);
@@ -2813,6 +2968,41 @@ run_in_effect(const ns_anim_run *r)
     if (run_is_live(r)) return TRUE;
     return r->finished && (r->fill == NS_CSS_ANIM_FILL_FORWARDS ||
                            r->fill == NS_CSS_ANIM_FILL_BOTH);
+}
+
+static void
+layout_key_part_boxes(ns_box *box, GHashTable *by_style, int depth)
+{
+    if (depth > 2048) return;
+    ns_anim_state *s = !box->dom && box->style && box->kind != NS_BOX_INLINE
+        ? g_hash_table_lookup(by_style, box->style) : NULL;
+    if (s) {
+        box->anim_key = ns_anim_part_key(s->node, s->part);
+        s->part_has_block = TRUE;
+    }
+    for (ns_box *c = box->first_child; c; c = c->next_sibling)
+        layout_key_part_boxes(c, by_style, depth + 1);
+    for (guint i = 0; box->inline_atomics && i < box->inline_atomics->len; i++) {
+        ns_box *c = g_array_index(box->inline_atomics, ns_inline_atomic, i).box;
+        if (c) layout_key_part_boxes(c, by_style, depth + 1);
+    }
+}
+
+void
+ns_anim_note_layout(ns_anim *a, ns_box *root)
+{
+    if (!a || !root || a->part_states == 0) return;
+    GHashTable *by_style = g_hash_table_new(g_direct_hash, g_direct_equal);
+    GHashTableIter it;
+    gpointer key, val;
+    g_hash_table_iter_init(&it, a->states);
+    while (g_hash_table_iter_next(&it, &key, &val)) {
+        ns_anim_state *s = val;
+        s->part_has_block = FALSE;
+        if (s->part_style) g_hash_table_insert(by_style, s->part_style, s);
+    }
+    layout_key_part_boxes(root, by_style, 0);
+    g_hash_table_destroy(by_style);
 }
 
 void
@@ -2894,7 +3084,7 @@ ns_anim_script_start(ns_anim *a, const ns_node *node,
 {
     if (!a || !node || !t) return FALSE;
     if (a->active_count >= NS_ANIM_MAX_ACTIVE) return FALSE;
-    ns_anim_state *s = state_for(a, node);
+    ns_anim_state *s = state_for(a, node, NS_ANIM_ELEMENT);
     if (!s->scripts) s->scripts = g_ptr_array_new_with_free_func(run_free);
     ns_anim_run *r = NULL;
     for (guint i = 0; i < s->scripts->len && !r; i++) {
@@ -2961,11 +3151,11 @@ anim_decls_ref(const GArray *decls)
 }
 
 void
-ns_anim_keyframes_visit(ns_anim *a, const ns_node *node, int prop,
+ns_anim_keyframes_visit(ns_anim *a, gconstpointer key, int prop,
                         ns_anim_keyframe_cb cb, gpointer user)
 {
-    if (!a || !node || !cb) return;
-    ns_anim_state *s = g_hash_table_lookup(a->states, node);
+    if (!a || !key || !cb) return;
+    ns_anim_state *s = g_hash_table_lookup(a->states, key);
     if (!s) return;
     ns_anim_run *r = run_for(s, prop);
     if (!r || !r->name || !r->stops) return;
@@ -2989,10 +3179,10 @@ ns_anim_keyframes_visit(ns_anim *a, const ns_node *node, int prop,
 }
 
 gboolean
-ns_anim_info_for(ns_anim *a, const ns_node *node, int prop, ns_anim_info *out)
+ns_anim_info_for(ns_anim *a, gconstpointer key, int prop, ns_anim_info *out)
 {
-    if (!a || !node || !out) return FALSE;
-    ns_anim_state *s = g_hash_table_lookup(a->states, node);
+    if (!a || !key || !out) return FALSE;
+    ns_anim_state *s = g_hash_table_lookup(a->states, key);
     if (!s) return FALSE;
     gint64 now = anim_now(a);
     if (prop < 0) {
@@ -3008,10 +3198,10 @@ ns_anim_info_for(ns_anim *a, const ns_node *node, int prop, ns_anim_info *out)
 }
 
 gboolean
-ns_anim_seek(ns_anim *a, const ns_node *node, int prop, double ms)
+ns_anim_seek(ns_anim *a, gconstpointer key, int prop, double ms)
 {
-    if (!a || !node) return FALSE;
-    ns_anim_state *s = g_hash_table_lookup(a->states, node);
+    if (!a || !key) return FALSE;
+    ns_anim_state *s = g_hash_table_lookup(a->states, key);
     if (!s) return FALSE;
     gint64 now = anim_now(a);
     if (prop < 0) {
@@ -3062,10 +3252,10 @@ ns_anim_seek(ns_anim *a, const ns_node *node, int prop, double ms)
 }
 
 gboolean
-ns_anim_control(ns_anim *a, const ns_node *node, int prop, const char *op)
+ns_anim_control(ns_anim *a, gconstpointer key, int prop, const char *op)
 {
-    if (!a || !node || !op) return FALSE;
-    ns_anim_state *s = g_hash_table_lookup(a->states, node);
+    if (!a || !key || !op) return FALSE;
+    ns_anim_state *s = g_hash_table_lookup(a->states, key);
     if (!s) return FALSE;
     gint64 now = anim_now(a);
     if (prop < 0) {
@@ -3128,7 +3318,7 @@ ns_anim_control(ns_anim *a, const ns_node *node, int prop, const char *op)
         ns_css_value_free(ch->current);
         ch->current = ns_css_value_dup(ch->from);
         a->active_count++;
-        anim_emit(a, s->node, "transitionrun", ns_css_prop_name(ch->prop), 0.0);
+        anim_emit(a, s, "transitionrun", ns_css_prop_name(ch->prop), 0.0);
         advance_chan(a, s, ch, now);
         anim_track(a, s);
         return TRUE;

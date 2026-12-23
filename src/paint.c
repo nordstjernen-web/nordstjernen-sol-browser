@@ -365,9 +365,9 @@ static rgba
 rgba_anim(const ns_box *b, ns_css_anim_target which,
           const ns_css_value *v, double dr, double dg, double db, double da)
 {
-    if (b && b->dom && g_paint_anim) {
+    if (b && g_paint_anim) {
         guint8 c[4];
-        if (ns_anim_get_color(g_paint_anim, b->dom, which, c)) {
+        if (ns_anim_get_color(g_paint_anim, ns_anim_box_key(b), which, c)) {
             rgba r = { c[0] / 255.0, c[1] / 255.0, c[2] / 255.0, c[3] / 255.0 };
             return r;
         }
@@ -9901,7 +9901,7 @@ box_opacity(const ns_box *b)
 {
     if (b && g_paint_anim) {
         double anim_o;
-        if (ns_anim_get_opacity(g_paint_anim, b->dom, &anim_o)) {
+        if (ns_anim_get_opacity(g_paint_anim, ns_anim_box_key(b), &anim_o)) {
             if (anim_o < 0) anim_o = 0;
             if (anim_o > 1) anim_o = 1;
             return anim_o;
@@ -11104,7 +11104,8 @@ static gboolean
 box_transform_mat4(const ns_box *b, ns_mat4 *out, gboolean *affine2d)
 {
     const ns_css_transform *anim_tf =
-        g_paint_anim ? ns_anim_get_transform(g_paint_anim, b->dom) : NULL;
+        g_paint_anim ? ns_anim_get_transform(g_paint_anim, ns_anim_box_key(b))
+                     : NULL;
     ns_css_transform eff;
     eff.n_ops = 0;
     if (anim_tf ||
@@ -11912,8 +11913,8 @@ box_is_viewport_anchored(const ns_box *b)
 static gboolean
 box_anim_moves(const ns_box *b)
 {
-    return g_paint_anim && b->dom &&
-           ns_anim_get_transform(g_paint_anim, b->dom) != NULL;
+    return g_paint_anim &&
+           ns_anim_get_transform(g_paint_anim, ns_anim_box_key(b)) != NULL;
 }
 
 static gboolean
@@ -12693,7 +12694,8 @@ paint_walk_box(cairo_t *cr, const ns_box *b, const char *highlight)
         g_paint_anchor_dy += sticky_dy;
     }
     const ns_css_transform *anim_tf =
-        g_paint_anim ? ns_anim_get_transform(g_paint_anim, b->dom) : NULL;
+        g_paint_anim ? ns_anim_get_transform(g_paint_anim, ns_anim_box_key(b))
+                     : NULL;
     ns_css_transform eff_tf;
     eff_tf.n_ops = 0;
     if (anim_tf ||
@@ -13248,7 +13250,14 @@ paint_top_layer(cairo_t *cr, const ns_box *root, const char *highlight)
     const ns_style *s = top->style;
     const ns_style *bd = s ? s->backdrop : NULL;
     if (bd && bd->values[NS_CSS_BACKGROUND_COLOR]) {
-        rgba c = rgba_of(bd->values[NS_CSS_BACKGROUND_COLOR], 0, 0, 0, 0);
+        ns_box backdrop = {
+            .kind = NS_BOX_BLOCK,
+            .style = bd,
+            .anim_key = ns_anim_part_key(top->dom, NS_ANIM_BACKDROP),
+        };
+        rgba c = rgba_anim(&backdrop, NS_CSS_ANIM_TARGET_BG_COLOR,
+                           bd->values[NS_CSS_BACKGROUND_COLOR], 0, 0, 0, 0);
+        c.a *= box_opacity(&backdrop);
         double x1, y1, x2, y2;
         cairo_clip_extents(cr, &x1, &y1, &x2, &y2);
         cairo_save(cr);

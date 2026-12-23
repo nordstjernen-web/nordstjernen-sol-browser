@@ -20253,6 +20253,18 @@ ns_computed_transform_matrix(const ns_style *s, const ns_box *b)
     return g_string_free(out, FALSE);
 }
 
+static gboolean
+ns_transform_reads_box(const ns_style *s)
+{
+    const ns_css_value *v = s->values[NS_CSS_TRANSFORM];
+    if (!v || v->kind != NS_CSS_V_TRANSFORM) return FALSE;
+    for (int i = 0; i < v->u.transform->n_ops; i++) {
+        const ns_css_transform_op *op = &v->u.transform->ops[i];
+        if (op->a_is_percent || op->b_is_percent) return TRUE;
+    }
+    return FALSE;
+}
+
 static double
 ns_computed_font_px(JSContext *ctx, const ns_node *n)
 {
@@ -21589,6 +21601,8 @@ ns_computed_lookup_pseudo(JSContext *ctx, const ns_node *n,
         int w = ns_css_font_weight_number(ps->values[NS_CSS_FONT_WEIGHT], 400);
         return g_strdup_printf("%d", w);
     }
+    if (strcmp(name, "transform") == 0 && !ns_transform_reads_box(ps))
+        return ns_computed_transform_matrix(ps, NULL);
 
     int pid = ns_css_prop_id(name);
     if ((pid == NS_CSS_WIDTH || pid == NS_CSS_HEIGHT) &&
@@ -21926,11 +21940,24 @@ ns_container_query_canonical(JSContext *ctx, JSValueConst this_val,
 }
 
 static int
-ns_anim_prop_arg(JSContext *ctx, JSValueConst v)
+ns_anim_target_arg(JSContext *ctx, JSValueConst el, JSValueConst v,
+                   gconstpointer *key)
 {
+    const ns_node *node = ns_unwrap_element(el);
+    *key = ns_anim_part_key(node, NS_ANIM_ELEMENT);
     if (JS_IsNull(v) || JS_IsUndefined(v)) return -1;
-    const char *name = JS_ToCString(ctx, v);
-    if (!name) return -2;
+    const char *text = JS_ToCString(ctx, v);
+    if (!text) return -2;
+    const char *name = text;
+    const char *split = strchr(text, '|');
+    for (int part = NS_ANIM_BEFORE; split && part < NS_ANIM_N_PARTS; part++) {
+        const char *part_name = ns_anim_part_name(part);
+        if (strlen(part_name) != (gsize)(split - text) ||
+            strncmp(part_name, text, (gsize)(split - text)) != 0)
+            continue;
+        *key = ns_anim_part_key(node, part);
+        name = split + 1;
+    }
     int prop;
     if (name[0] == '@') {
         char *end = NULL;
@@ -21940,7 +21967,7 @@ ns_anim_prop_arg(JSContext *ctx, JSValueConst v)
         prop = ns_css_prop_id(name);
         if (prop < 0) prop = -2;
     }
-    JS_FreeCString(ctx, name);
+    JS_FreeCString(ctx, text);
     return prop;
 }
 
@@ -21958,6 +21985,8 @@ ns_anim_info_to_js(JSContext *ctx, const ns_anim_info *info)
     JS_SetPropertyStr(ctx, o, "finished", JS_NewBool(ctx, info->finished));
     JS_SetPropertyStr(ctx, o, "generation", JS_NewInt32(ctx, (int)info->generation));
     JS_SetPropertyStr(ctx, o, "run", JS_NewInt32(ctx, info->run));
+    JS_SetPropertyStr(ctx, o, "pseudo",
+                      JS_NewString(ctx, ns_anim_part_name(info->part)));
     JS_SetPropertyStr(ctx, o, "fill", JS_NewString(ctx, info->fill ? info->fill : "none"));
     JS_SetPropertyStr(ctx, o, "direction",
                       JS_NewString(ctx, info->direction ? info->direction : "normal"));
@@ -22014,12 +22043,12 @@ ns_anim_query_native(JSContext *ctx, JSValueConst this_val,
     (void)this_val;
     ns_js *js = js_from_ctx(ctx);
     if (!js || !js->anim || argc < 2) return JS_NULL;
-    const ns_node *node = ns_unwrap_element(argv[0]);
-    int prop = ns_anim_prop_arg(ctx, argv[1]);
-    if (!node || prop == -2) return JS_NULL;
+    gconstpointer key = NULL;
+    int prop = ns_anim_target_arg(ctx, argv[0], argv[1], &key);
+    if (!key || prop == -2) return JS_NULL;
     ns_js_flush_style(js);
     ns_anim_info info;
-    if (!ns_anim_info_for(js->anim, node, prop, &info)) return JS_NULL;
+    if (!ns_anim_info_for(js->anim, key, prop, &info)) return JS_NULL;
     return ns_anim_info_to_js(ctx, &info);
 }
 
@@ -22030,11 +22059,11 @@ ns_anim_seek_native(JSContext *ctx, JSValueConst this_val,
     (void)this_val;
     ns_js *js = js_from_ctx(ctx);
     if (!js || !js->anim || argc < 3) return JS_FALSE;
-    const ns_node *node = ns_unwrap_element(argv[0]);
-    int prop = ns_anim_prop_arg(ctx, argv[1]);
+    gconstpointer key = NULL;
+    int prop = ns_anim_target_arg(ctx, argv[0], argv[1], &key);
     double ms = 0;
-    if (!node || prop == -2 || JS_ToFloat64(ctx, &ms, argv[2]) != 0) return JS_FALSE;
-    gboolean ok = ns_anim_seek(js->anim, node, prop, ms);
+    if (!key || prop == -2 || JS_ToFloat64(ctx, &ms, argv[2]) != 0) return JS_FALSE;
+    gboolean ok = ns_anim_seek(js->anim, key, prop, ms);
     if (ok) js->mutated = TRUE;
     return JS_NewBool(ctx, ok);
 }
@@ -22046,14 +22075,14 @@ ns_anim_control_native(JSContext *ctx, JSValueConst this_val,
     (void)this_val;
     ns_js *js = js_from_ctx(ctx);
     if (!js || !js->anim || argc < 3) return JS_FALSE;
-    const ns_node *node = ns_unwrap_element(argv[0]);
-    int prop = ns_anim_prop_arg(ctx, argv[1]);
+    gconstpointer key = NULL;
+    int prop = ns_anim_target_arg(ctx, argv[0], argv[1], &key);
     const char *op = JS_ToCString(ctx, argv[2]);
-    if (!node || prop == -2 || !op) {
+    if (!key || prop == -2 || !op) {
         if (op) JS_FreeCString(ctx, op);
         return JS_FALSE;
     }
-    gboolean ok = ns_anim_control(js->anim, node, prop, op);
+    gboolean ok = ns_anim_control(js->anim, key, prop, op);
     JS_FreeCString(ctx, op);
     if (ok) js->mutated = TRUE;
     return JS_NewBool(ctx, ok);
@@ -22112,17 +22141,11 @@ ns_anim_base_value_native(JSContext *ctx, JSValueConst this_val,
     (void)this_val;
     ns_js *js = js_from_ctx(ctx);
     if (!js || !js->anim || argc < 2) return JS_NULL;
-    const ns_node *node = ns_unwrap_element(argv[0]);
-    const char *name = JS_ToCString(ctx, argv[1]);
-    if (!node || !name) {
-        if (name) JS_FreeCString(ctx, name);
-        return JS_NULL;
-    }
-    int prop = ns_css_prop_id(name);
-    JS_FreeCString(ctx, name);
-    if (prop < 0) return JS_NULL;
+    gconstpointer key = NULL;
+    int prop = ns_anim_target_arg(ctx, argv[0], argv[1], &key);
+    if (!key || prop < 0) return JS_NULL;
     ns_js_flush_style(js);
-    const ns_css_value *v = ns_anim_base_value(js->anim, node, prop);
+    const ns_css_value *v = ns_anim_base_value(js->anim, key, prop);
     if (!v) {
         const char *init = ns_css_initial_value_text(ns_css_prop_name(prop));
         return init ? JS_NewString(ctx, init) : JS_NULL;
@@ -22141,14 +22164,14 @@ ns_anim_keyframes_native(JSContext *ctx, JSValueConst this_val,
     ns_js *js = js_from_ctx(ctx);
     JSValue arr = JS_NewArray(ctx);
     if (!js || !js->anim || argc < 2) return arr;
-    const ns_node *node = ns_unwrap_element(argv[0]);
-    int prop = ns_anim_prop_arg(ctx, argv[1]);
-    if (!node || prop >= 0 || prop == -2) return arr;
+    gconstpointer key = NULL;
+    int prop = ns_anim_target_arg(ctx, argv[0], argv[1], &key);
+    if (!key || prop >= 0 || prop == -2) return arr;
     ns_js_flush_style(js);
     ns_anim_info info;
-    gboolean have = ns_anim_info_for(js->anim, node, prop, &info);
+    gboolean have = ns_anim_info_for(js->anim, key, prop, &info);
     ns_anim_kf_ctx kc = { ctx, arr, 0, have ? info.easing : NULL };
-    ns_anim_keyframes_visit(js->anim, node, prop, ns_anim_keyframe_visit, &kc);
+    ns_anim_keyframes_visit(js->anim, key, prop, ns_anim_keyframe_visit, &kc);
     return arr;
 }
 
@@ -40453,7 +40476,7 @@ ns_js_dispatch_event(ns_js *js, const ns_node *target, const char *type,
 }
 
 static void
-ns_js_anim_event_cb(const ns_node *node, const char *type,
+ns_js_anim_event_cb(const ns_node *node, ns_anim_part part, const char *type,
                     const char *name, double elapsed_ms, gpointer user)
 {
     ns_js *js = user;
@@ -40483,7 +40506,8 @@ ns_js_anim_event_cb(const ns_node *node, const char *type,
     JS_SetPropertyStr(ctx, event, "cancelable", JS_FALSE);
     JS_SetPropertyStr(ctx, event, "elapsedTime",
                       JS_NewFloat64(ctx, elapsed_ms / 1000.0));
-    JS_SetPropertyStr(ctx, event, "pseudoElement", JS_NewString(ctx, ""));
+    JS_SetPropertyStr(ctx, event, "pseudoElement",
+                      JS_NewString(ctx, ns_anim_part_name(part)));
     if (type[0] == 'a')
         JS_SetPropertyStr(ctx, event, "animationName",
                           JS_NewString(ctx, name ? name : ""));
@@ -40503,7 +40527,8 @@ ns_js_anim_event_cb(const ns_node *node, const char *type,
         JS_SetPropertyStr(ctx, lev, "cancelable", JS_FALSE);
         JS_SetPropertyStr(ctx, lev, "elapsedTime",
                           JS_NewFloat64(ctx, elapsed_ms / 1000.0));
-        JS_SetPropertyStr(ctx, lev, "pseudoElement", JS_NewString(ctx, ""));
+        JS_SetPropertyStr(ctx, lev, "pseudoElement",
+                          JS_NewString(ctx, ns_anim_part_name(part)));
         if (type[0] == 'a')
             JS_SetPropertyStr(ctx, lev, "animationName",
                               JS_NewString(ctx, name ? name : ""));
