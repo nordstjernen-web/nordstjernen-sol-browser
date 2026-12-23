@@ -3989,15 +3989,6 @@ append_font_ligature_token(GString *out, const char *token)
         append_font_feature(out, "dlig=0");
         append_font_feature(out, "hlig=0");
         append_font_feature(out, "calt=0");
-    } else if (strcmp(token, "normal") == 0) {
-        append_font_feature(out, "liga=1");
-        append_font_feature(out, "clig=1");
-        append_font_feature(out, "dlig=0");
-        append_font_feature(out, "hlig=0");
-        append_font_feature(out, "calt=1");
-    } else if (strcmp(token, "common-ligatures") == 0) {
-        append_font_feature(out, "liga=1");
-        append_font_feature(out, "clig=1");
     } else if (strcmp(token, "no-common-ligatures") == 0) {
         append_font_feature(out, "liga=0");
         append_font_feature(out, "clig=0");
@@ -4020,6 +4011,7 @@ static void
 append_font_ligature_features(GString *out, const char *ligatures)
 {
     if (!ligatures || !*ligatures) return;
+    append_font_feature(out, "reset-ligatures");
     char **tokens = g_strsplit_set(ligatures, " \t\r\n\f", -1);
     for (int i = 0; tokens[i]; i++) {
         if (*tokens[i])
