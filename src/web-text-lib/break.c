@@ -2628,11 +2628,13 @@ handle_hyphens (const char    *text,
   do {
     const NsPangoAttribute *attr = ns_pango_attr_iterator_get (&iter, NS_PANGO_ATTR_INSERT_HYPHENS);
 
-    if (attr && ((NsPangoAttrInt*)attr)->value == 0)
+    if (attr && ((NsPangoAttrInt*)attr)->value != TRUE)
       {
+        gboolean none = ((NsPangoAttrInt*)attr)->value == NS_PANGO_HYPHENS_NONE;
         int start, end;
         int start_pos, end_pos;
         int pos;
+        const char *p;
 
         ns_pango_attr_iterator_range (&iter, &start, &end);
         if (start >= offset + length || end <= offset)
@@ -2646,9 +2648,16 @@ handle_hyphens (const char    *text,
         else
           end_pos = g_utf8_pointer_to_offset (text, text + end - offset);
 
+        p = g_utf8_offset_to_pointer (text, start_pos);
         for (pos = start_pos + 1; pos < end_pos; pos++)
           {
-            if (!log_attrs[pos].break_removes_preceding)
+            gboolean after_soft_hyphen = p < text + length && g_utf8_get_char (p) == 0x00ad;
+
+            if (p < text + length)
+              p = g_utf8_next_char (p);
+            if (after_soft_hyphen && none && !log_attrs[pos].is_mandatory_break)
+              log_attrs[pos].is_line_break = FALSE;
+            if (!log_attrs[pos].break_removes_preceding && (none || !after_soft_hyphen))
               {
                 log_attrs[pos].break_inserts_hyphen = FALSE;
 

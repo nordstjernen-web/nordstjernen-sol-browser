@@ -1199,6 +1199,19 @@ ns_pango_attr_insert_hyphens_new (gboolean insert_hyphens)
   return ns_pango_attr_int_new (&klass, (int)insert_hyphens);
 }
 
+NsPangoAttribute *
+ns_pango_attr_hyphen_text_new (const char *text)
+{
+  static const NsPangoAttrClass klass = {
+    NS_PANGO_ATTR_HYPHEN_TEXT,
+    ns_pango_attr_string_copy,
+    ns_pango_attr_string_destroy,
+    ns_pango_attr_string_equal
+  };
+
+  return ns_pango_attr_string_new (&klass, text);
+}
+
 /**
  * ns_pango_attr_show_new:
  * @flags: `NsPangoShowFlags` to apply
@@ -1478,6 +1491,7 @@ ns_pango_attribute_as_string (NsPangoAttribute *attr)
   switch ((int)attr->klass->type)
     {
     case NS_PANGO_ATTR_FAMILY:
+    case NS_PANGO_ATTR_HYPHEN_TEXT:
       return (NsPangoAttrString *)attr;
 
     default:

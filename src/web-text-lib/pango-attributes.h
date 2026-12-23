@@ -140,6 +140,7 @@ typedef enum
   NS_PANGO_ATTR_BREAK_SPACE_LEFT,
   NS_PANGO_ATTR_BREAK_SPACE_RIGHT,
   NS_PANGO_ATTR_LINE_BREAK,
+  NS_PANGO_ATTR_HYPHEN_TEXT,
 } NsPangoAttrType;
 
 /**
@@ -628,8 +629,12 @@ NS_PANGO_AVAILABLE_IN_ALL
 NsPangoAttribute *        ns_pango_attr_line_break_new               (int                          rules);
 
 
+#define NS_PANGO_HYPHENS_NONE 2
+
 NS_PANGO_AVAILABLE_IN_1_44
 NsPangoAttribute *        ns_pango_attr_insert_hyphens_new           (gboolean                     insert_hyphens);
+NS_PANGO_AVAILABLE_IN_ALL
+NsPangoAttribute *        ns_pango_attr_hyphen_text_new              (const char                  *text);
 NS_PANGO_AVAILABLE_IN_1_46
 NsPangoAttribute *        ns_pango_attr_overline_new                 (NsPangoOverline                overline);
 NS_PANGO_AVAILABLE_IN_1_46

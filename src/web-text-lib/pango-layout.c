@@ -1733,7 +1733,7 @@ get_x_offset (NsPangoLayout     *layout,
   NsPangoAlignment alignment = get_alignment (layout, line);
 
   /* Alignment */
-  if (layout_width == 0)
+  if (layout_width == 0 && layout->width != 0)
     *x_offset = 0;
   else if (alignment == NS_PANGO_ALIGN_RIGHT)
     *x_offset = layout_width - line_width;
@@ -3244,6 +3244,7 @@ find_hyphen_width (NsPangoItem *item)
 {
   hb_font_t *hb_font;
   hb_codepoint_t glyph;
+  const char *text = ns_pango_analysis_get_hyphen_text (&item->analysis);
 
   if (!item->analysis.font)
     return 0;
@@ -3254,6 +3255,15 @@ find_hyphen_width (NsPangoItem *item)
    * But it is close enough in practice
    */
   hb_font = ns_pango_font_get_hb_font (item->analysis.font);
+  if (text)
+    {
+      int width = 0;
+
+      for (; *text; text = g_utf8_next_char (text))
+        if (hb_font_get_nominal_glyph (hb_font, g_utf8_get_char (text), &glyph))
+          width += hb_font_get_glyph_h_advance (hb_font, glyph);
+      return width;
+    }
   if (hb_font_get_nominal_glyph (hb_font, 0x2010, &glyph) ||
       hb_font_get_nominal_glyph (hb_font, '-', &glyph))
     return hb_font_get_glyph_h_advance (hb_font, glyph);
@@ -4237,6 +4247,7 @@ affects_itemization (NsPangoAttribute *attr,
     /* These need to be constant across runs */
     case NS_PANGO_ATTR_LETTER_SPACING:
     case NS_PANGO_ATTR_WORD_SPACING:
+    case NS_PANGO_ATTR_HYPHEN_TEXT:
     case NS_PANGO_ATTR_SHAPE:
     case NS_PANGO_ATTR_RISE:
     case NS_PANGO_ATTR_BASELINE_SHIFT:
