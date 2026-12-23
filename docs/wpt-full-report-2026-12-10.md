@@ -2,7 +2,7 @@
 
 The second full run of web-platform-tests through WPT's own runner,
 `./wpt run nordstjernen`, on the same WPT checkout as the
-[2026-12-08 report](wpt-full-report-2026-12-08.md), so the two compare test
+2026-12-08 report (in the git history), so the two compare test
 for test. This run also watched the renderer's memory throughout and
 swept the QuickJS heap for leaks; the fixes that came out of that are
 listed below.
