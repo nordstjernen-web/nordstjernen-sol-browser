@@ -21,10 +21,10 @@ URL-bar spoofing.
 **Out of scope:** bugs in third-party libraries used unmodified (libcurl,
 GTK, GLib, Wuffs, libwebp, libavif, libjxl, PDF.js, FFmpeg, SQLite,
 glslang, wgpu-native, OS media decoders, …) — report upstream;
-features we do not implement (WebRTC, EME/DRM, JIT, AI web APIs);
+features we do not implement (EME/DRM, JIT, AI web APIs);
 Spectre-class side channels; attacks that already
 need local code execution as the user. WebGL, experimental WebGPU,
-WebAssembly, service workers, `SharedArrayBuffer` under cross-origin
+WebRTC where it is built, WebAssembly, service workers, `SharedArrayBuffer` under cross-origin
 isolation, unpacked extensions, MSE and inline media *are*
 implemented and in scope.
 
