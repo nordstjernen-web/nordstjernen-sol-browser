@@ -2518,6 +2518,8 @@ engine_collect_wanted_images(ns_box *root, const char *base_url,
             g_ptr_array_add(srcs, box->media->border_image_src);
         if (box->media->mask_image_src)
             g_ptr_array_add(srcs, box->media->mask_image_src);
+        if (box->media->shape_image_src)
+            g_ptr_array_add(srcs, box->media->shape_image_src);
         for (guint vi = 0; box->media->svg_image_srcs &&
                            vi < box->media->svg_image_srcs->len; vi++)
             g_ptr_array_add(srcs,
@@ -2539,6 +2541,8 @@ engine_collect_wanted_images(ns_box *root, const char *base_url,
                 g_free(abs);
                 continue;
             }
+            if (src == box->media->shape_image_src)
+                g_hash_table_add(anonymous, g_strdup(abs));
             if (ns_image_cache_peek(cache, abs) ||
                 g_hash_table_contains(wanted, abs)) {
                 g_free(abs);

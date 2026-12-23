@@ -196,6 +196,7 @@ typedef enum ns_css_prop {
     NS_CSS_MAX_LINES,
     NS_CSS_HYPHENATE_LIMIT_LINES,
     NS_CSS_COLUMN_SPAN,
+    NS_CSS_COLUMN_FILL,
     NS_CSS_BREAK_BEFORE,
     NS_CSS_BREAK_AFTER,
     NS_CSS_BREAK_INSIDE,
@@ -366,6 +367,8 @@ typedef enum ns_css_prop {
     NS_CSS_WEBKIT_TAP_HIGHLIGHT_COLOR,
     NS_CSS_WEBKIT_TEXT_STROKE_WIDTH,
     NS_CSS_WEBKIT_TEXT_STROKE_COLOR,
+    NS_CSS_TEXT_BOX_TRIM,
+    NS_CSS_TEXT_BOX_EDGE,
     NS_CSS_OFFSET_PATH,
     NS_CSS_OFFSET_DISTANCE,
     NS_CSS_OFFSET_ROTATE,
@@ -977,6 +980,9 @@ typedef enum ns_css_pseudo_element {
     NS_CSS_PE_PLACEHOLDER,
     NS_CSS_PE_FILE_SELECTOR_BUTTON,
     NS_CSS_PE_PROGRESS_VALUE,
+    NS_CSS_PE_SLIDER_TRACK,
+    NS_CSS_PE_SLIDER_THUMB,
+    NS_CSS_PE_PROGRESS_BAR,
     NS_CSS_PE_SCROLLBAR,
     NS_CSS_PE_SCROLLBAR_TRACK,
     NS_CSS_PE_SCROLLBAR_THUMB,
@@ -1248,6 +1254,7 @@ typedef struct ns_style {
     ns_display display;
     guint8 specified_inline;
     guint8 clamps_lines;
+    guint8 author_box_paint;
     gboolean scheme_dark;
     struct ns_style *before;
     struct ns_style *after;
@@ -1259,6 +1266,9 @@ typedef struct ns_style {
     struct ns_style *backdrop;
     struct ns_style *file_selector_button;
     struct ns_style *progress_value;
+    struct ns_style *slider_track;
+    struct ns_style *slider_thumb;
+    struct ns_style *progress_bar;
     struct ns_style *hidden_before;
     struct ns_style *hidden_after;
     ns_scrollbar_styles *scrollbars;
@@ -1279,6 +1289,7 @@ const ns_style *ns_style_scrollbar_part(const ns_style *s,
 gboolean ns_style_prop_from_currentcolor(const ns_style *s, int prop);
 gboolean ns_style_prop_inherited(const ns_style *s, int prop);
 void     ns_css_value_absolutize(ns_css_value *v, int prop, const ns_style *st);
+void     ns_css_style_snap_line_width(ns_style *st, int prop);
 const ns_css_value *ns_style_text_fill_color(const ns_style *s);
 
 void   ns_style_free(ns_style *s);
@@ -1409,6 +1420,8 @@ int ns_css_text_orientation(const ns_style *s);
 
 const char *ns_var_map_lookup(const struct ns_var_map *m, const char *name);
 GPtrArray  *ns_var_map_names(const struct ns_var_map *m);
+gboolean    ns_var_map_equal(const struct ns_var_map *a,
+                             const struct ns_var_map *b, GHashTable *proven);
 char *ns_css_resolve_style_vars(const char *text, const ns_style *style);
 
 void ns_css_style_effective_transform(const ns_style *st,
@@ -1475,10 +1488,12 @@ int           ns_css_font_face_weight(const char *val);
 ns_font_slant ns_css_font_face_slant(const char *val);
 char         *ns_css_font_face_src_url(const char *src);
 void ns_css_set_doc_language(const char *lang);
+const char *ns_css_node_language(const ns_node *el);
 
 const char *ns_style_keyword(const ns_style *s, ns_css_prop p);
 const char *ns_style_overflow_keyword(const ns_style *s, ns_css_prop axis);
 const char *ns_css_alignment_base(const char *keyword);
+char *ns_css_string_text(const char *quoted);
 char *ns_css_font_shorthand_canonical(const char *text);
 char *ns_css_background_position_join(const char *xs, const char *ys);
 ns_css_value *ns_css_value_interpolate_prop(int prop, const ns_css_value *a,
@@ -1505,6 +1520,7 @@ int ns_css_used_column_count(const ns_style *s, double avail_w,
 char *ns_css_value_serialize(const ns_css_value *v);
 char *ns_css_individual_transform_serialize(const ns_css_value *v, int prop);
 char *ns_css_font_size_adjust_computed(const ns_style *s);
+double ns_css_used_font_px(const ns_style *s);
 double ns_css_contain_intrinsic_px(const ns_style *s, gboolean height);
 char *ns_css_contain_intrinsic_computed(const ns_style *s, int prop);
 char *ns_css_shape_computed_serialize(const ns_style *s, const ns_style *root, int prop);
