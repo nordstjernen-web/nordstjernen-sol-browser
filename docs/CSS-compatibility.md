@@ -205,7 +205,7 @@ again, with a headless probe page and against the source: the animation,
 | `word-break` / `overflow-wrap` / `text-wrap`(`-mode`) / `hyphens` | ✅ | wrapping keywords mapped; soft hyphens show a hyphen where a line breaks at them, or the text of `hyphenate-character`, and `hyphens: none` turns those breaks off. `hyphens:auto` has no dictionaries: it only adds hyphens where a long word has to be broken. `hyphenate-limit-chars` is parsed without effect |
 | `line-break` | ✅ | `anywhere` breaks between any two characters without a hyphen; `strict`, `normal` and `loose` decide whether a line may start with small kana, iteration marks and, for Chinese and Japanese, other marks. `auto` allows small kana at the start of a line |
 | `font-variant: small-caps`, `font-variant-ligatures`, `font-feature-settings`, `font-variation-settings` | ✅ | common/discretionary/historical/contextual ligature keywords, quoted four-character feature tags, and variable-font axes map to Pango OpenType settings |
-| `font-size-adjust` | 🟡 | parsed with metric keywords, `from-font` and `calc()`; inherited, computed (from-font resolves through font metrics), interpolated and composited as a number; not yet applied when sizing glyphs |
+| `font-size-adjust` | ✅ | number, `from-font` and the metric keywords, with `calc()`; text, `line-height: normal` and the `ex`/`ch`/`cap`/`ic` units use the adjusted size, `em` does not. The first available font sets the scale for the whole run, fallback glyphs included |
 | `text-align-last`, `text-justify` | 🟡 | last-line alignment of justified text (including `justify` via Pango's justify-last-line), `text-justify: none`, and a block whose text fits on one line takes `text-align-last`; the last line of a multi-line, non-justified block keeps the `text-align` alignment |
 | `contain: size`/`inline-size`/`strict`, `contain-intrinsic-size` | ✅ | size containment sizes the box as if empty or from `contain-intrinsic-*` (`auto` treated as its length; no last-remembered size) |
 | `direction` / `unicode-bidi`, `:dir()` | 🟡 | base direction drives Pango + `text-align:start/end`; full bidi override partial |
@@ -342,7 +342,7 @@ pass. What that check found and is still open:
 | `offset-path` (Motion Path 1) | ❌ | parsed, the box is not moved |
 | Ruby layout | ❌ | `<rt>` renders inline after its base |
 | `:state()` | ❌ | the selector is not parsed; `ElementInternals.states` holds the names but nothing matches them |
-| Parsed without effect | ❌ | `text-emphasis`, `text-combine-upright`, `mask-border`, `font-palette`, `font-size-adjust`, `font-synthesis`, `font-optical-sizing`, `image-orientation`, `margin-trim`, `display: run-in`, `view-transition-name` |
+| Parsed without effect | ❌ | `text-emphasis`, `text-combine-upright`, `mask-border`, `font-palette`, `font-synthesis`, `font-optical-sizing`, `image-orientation`, `margin-trim`, `display: run-in`, `view-transition-name` |
 | View Transitions 1 | 🟡 | `document.startViewTransition()` cross-fades the whole page over 250 ms; elements with `view-transition-name` are not animated separately and the `::view-transition-*` pseudo-elements cannot be styled |
 
 ## Design constraints

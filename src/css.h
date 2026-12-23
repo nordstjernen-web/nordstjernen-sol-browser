@@ -1452,6 +1452,7 @@ int ns_css_used_column_count(const ns_style *s, double avail_w,
 char *ns_css_value_serialize(const ns_css_value *v);
 char *ns_css_individual_transform_serialize(const ns_css_value *v, int prop);
 char *ns_css_font_size_adjust_computed(const ns_style *s);
+double ns_css_used_font_px(const ns_style *s);
 double ns_css_contain_intrinsic_px(const ns_style *s, gboolean height);
 char *ns_css_contain_intrinsic_computed(const ns_style *s, int prop);
 char *ns_css_shape_computed_serialize(const ns_style *s, const ns_style *root, int prop);

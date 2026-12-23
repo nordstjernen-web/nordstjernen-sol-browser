@@ -14351,6 +14351,38 @@ font_size_adjust_canonical(const char *text)
     return font_size_adjust_text(&v, FALSE);
 }
 
+#define NS_FONT_ASPECT_PROBE_PX 2048.0
+
+static double
+font_metric_aspect(int metric, const char *family, int weight, gboolean italic)
+{
+    static const ns_css_unit units[] = {
+        NS_CSS_UNIT_EX, NS_CSS_UNIT_CAP, NS_CSS_UNIT_CH, NS_CSS_UNIT_IC,
+        NS_CSS_UNIT_IC,
+    };
+    return font_relative_unit_px(units[metric], NS_FONT_ASPECT_PROBE_PX, family,
+                                 weight, italic) / NS_FONT_ASPECT_PROBE_PX;
+}
+
+static double
+font_adjusted_px(const ns_style *s, double font_px)
+{
+    const ns_css_value *v = s->values[NS_CSS_FONT_SIZE_ADJUST];
+    font_size_adjust_value adjust;
+    if (!v || v->kind != NS_CSS_V_KEYWORD || strcmp(v->u.keyword, "none") == 0 ||
+        !font_size_adjust_parse(v->u.keyword, &adjust) || adjust.none ||
+        adjust.from_font)
+        return font_px;
+    const char *family = ns_style_keyword(s, NS_CSS_FONT_FAMILY);
+    int weight = ns_css_font_weight_number(s->values[NS_CSS_FONT_WEIGHT], 400);
+    gboolean italic =
+        ns_css_keyword_is(s->values[NS_CSS_FONT_STYLE], "italic") ||
+        ns_css_keyword_is(s->values[NS_CSS_FONT_STYLE], "oblique");
+    double aspect = font_metric_aspect(adjust.metric, family, weight, italic);
+    if (!(aspect > 0)) return font_px;
+    return ns_css_length_saturate(font_px * MAX(adjust.value, 0.0) / aspect);
+}
+
 static ns_css_value *
 font_size_adjust_mix(const ns_css_value *a, const ns_css_value *b, double wa, double wb)
 {
@@ -32510,6 +32542,13 @@ style_font_px(const ns_style *s)
     return 16;
 }
 
+double
+ns_css_used_font_px(const ns_style *s)
+{
+    double font_px = style_font_px(s);
+    return s ? font_adjusted_px(s, font_px) : font_px;
+}
+
 void
 ns_css_value_absolutize(ns_css_value *v, int prop, const ns_style *st)
 {
@@ -32689,18 +32728,10 @@ ns_css_font_size_adjust_computed(const ns_style *s)
     if (!v || v->kind != NS_CSS_V_KEYWORD || !font_size_adjust_parse(v->u.keyword, &fv))
         return NULL;
     if (fv.from_font) {
-        static const ns_css_unit units[] = {
-            NS_CSS_UNIT_EX, NS_CSS_UNIT_CAP, NS_CSS_UNIT_CH, NS_CSS_UNIT_IC, NS_CSS_UNIT_IC,
-        };
-        double font_px = style_font_px(s);
-        const char *family = s->values[NS_CSS_FONT_FAMILY] &&
-            s->values[NS_CSS_FONT_FAMILY]->kind == NS_CSS_V_KEYWORD
-            ? s->values[NS_CSS_FONT_FAMILY]->u.keyword : NULL;
-        double px = font_relative_unit_px(units[fv.metric], font_px, family,
-                                          ns_css_font_weight_number(s->values[NS_CSS_FONT_WEIGHT], 400),
-                                          FALSE);
         fv.from_font = FALSE;
-        fv.value = font_px > 0 ? px / font_px : 0;
+        fv.value = font_metric_aspect(
+            fv.metric, ns_style_keyword(s, NS_CSS_FONT_FAMILY),
+            ns_css_font_weight_number(s->values[NS_CSS_FONT_WEIGHT], 400), FALSE);
     }
     return font_size_adjust_text(&fv, TRUE);
 }
@@ -32784,13 +32815,14 @@ syntax_ctx_for_style(ns_css_syntax_ctx *ctx, const ns_style *s, double root_px,
         ctx->root_ic_px = root_px;
         return;
     }
-    ctx->ex_px  = font_relative_unit_px(NS_CSS_UNIT_EX, font_px, family,
+    double used_px = s ? font_adjusted_px(s, font_px) : font_px;
+    ctx->ex_px  = font_relative_unit_px(NS_CSS_UNIT_EX, used_px, family,
                                         weight, italic);
-    ctx->ch_px  = font_relative_unit_px(NS_CSS_UNIT_CH, font_px, family,
+    ctx->ch_px  = font_relative_unit_px(NS_CSS_UNIT_CH, used_px, family,
                                         weight, italic);
-    ctx->cap_px = font_relative_unit_px(NS_CSS_UNIT_CAP, font_px, family,
+    ctx->cap_px = font_relative_unit_px(NS_CSS_UNIT_CAP, used_px, family,
                                         weight, italic);
-    ctx->ic_px  = font_relative_unit_px(NS_CSS_UNIT_IC, font_px, family,
+    ctx->ic_px  = font_relative_unit_px(NS_CSS_UNIT_IC, used_px, family,
                                         weight, italic);
     ctx->root_ex_px  = font_relative_unit_px(NS_CSS_UNIT_EX, root_px, NULL,
                                              400, FALSE);
@@ -33966,8 +33998,10 @@ resolve_font_size_px(const ns_style *s, const ns_style *parent_style)
         gboolean pi = parent_style &&
             (ns_css_keyword_is(parent_style->values[NS_CSS_FONT_STYLE], "italic") ||
              ns_css_keyword_is(parent_style->values[NS_CSS_FONT_STYLE], "oblique"));
+        double used_px = parent_style
+            ? font_adjusted_px(parent_style, parent_px) : parent_px;
         return fs->u.length.v *
-               font_relative_unit_px(fs->u.length.unit, parent_px, pf, pw, pi);
+               font_relative_unit_px(fs->u.length.unit, used_px, pf, pw, pi);
     }
     case NS_CSS_UNIT_VW:
     case NS_CSS_UNIT_VH:
@@ -34187,7 +34221,7 @@ calc_fold_arg_font_units(ns_css_value *v, double em_px, double rem_px)
 }
 
 typedef struct {
-    double font_px, root_px, line_px;
+    double font_px, font_used_px, root_px, line_px;
     const char *family;
     int weight;
     gboolean italic;
@@ -34266,7 +34300,7 @@ relative_length_px(double v, ns_css_unit unit, const layer_units_ctx *c)
     case NS_CSS_UNIT_VMIN: case NS_CSS_UNIT_VMAX:
         return viewport_resolve(v, unit);
     default:
-        return v * font_relative_unit_px(unit, c->font_px, c->family,
+        return v * font_relative_unit_px(unit, c->font_used_px, c->family,
                                          c->weight, c->italic);
     }
 }
@@ -34341,6 +34375,23 @@ resolve_layer_units(ns_style *out, const layer_units_ctx *c)
 }
 
 static void
+font_size_adjust_settle(ns_style *out, const char *family, int weight,
+                        gboolean italic)
+{
+    const ns_css_value *v = out->values[NS_CSS_FONT_SIZE_ADJUST];
+    font_size_adjust_value adjust;
+    if (!v || v->kind != NS_CSS_V_KEYWORD || !strstr(v->u.keyword, "from-font") ||
+        !font_size_adjust_parse(v->u.keyword, &adjust) || !adjust.from_font)
+        return;
+    adjust.from_font = FALSE;
+    adjust.value = font_metric_aspect(adjust.metric, family, weight, italic);
+    ns_css_value *settled = ns_css_value_new(NS_CSS_V_KEYWORD);
+    settled->u.keyword = font_size_adjust_text(&adjust, TRUE);
+    ns_css_value_free(out->values[NS_CSS_FONT_SIZE_ADJUST]);
+    out->values[NS_CSS_FONT_SIZE_ADJUST] = settled;
+}
+
+static void
 resolve_em_units(ns_style *out, const ns_style *parent_style, double root_px)
 {
     double my_font_px = resolve_font_size_px(out, parent_style);
@@ -34398,8 +34449,11 @@ resolve_em_units(ns_style *out, const ns_style *parent_style, double root_px)
         ns_css_keyword_is(out->values[NS_CSS_FONT_STYLE], "italic") ||
         ns_css_keyword_is(out->values[NS_CSS_FONT_STYLE], "oblique");
     double my_line_px = style_line_height_px(out, my_font_px, root_px);
+    font_size_adjust_settle(out, fr_family, fr_weight, fr_italic);
+    double my_used_px = font_adjusted_px(out, my_font_px);
     const layer_units_ctx lc = {
-        .font_px = my_font_px, .root_px = root_px, .line_px = my_line_px,
+        .font_px = my_font_px, .font_used_px = my_used_px,
+        .root_px = root_px, .line_px = my_line_px,
         .family = fr_family, .weight = fr_weight, .italic = fr_italic,
     };
     for (int i = 0; i < NS_CSS_PROP_COUNT; i++) {
@@ -34555,7 +34609,7 @@ resolve_em_units(ns_style *out, const ns_style *parent_style, double root_px)
         case NS_CSS_UNIT_CAP:
         case NS_CSS_UNIT_IC:
             v = ns_css_value_cow(out, i);
-            v->u.length.v *= font_relative_unit_px(v->u.length.unit, my_font_px,
+            v->u.length.v *= font_relative_unit_px(v->u.length.unit, my_used_px,
                                                    fr_family, fr_weight,
                                                    fr_italic);
             v->u.length.unit = NS_CSS_UNIT_PX;

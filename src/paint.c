@@ -3949,7 +3949,7 @@ normal_line_height_fallback(const char *family, double font_size)
 double
 ns_paint_normal_line_height_px(const ns_style *s)
 {
-    double font_size = length_or(s ? s->values[NS_CSS_FONT_SIZE] : NULL, 16);
+    double font_size = ns_css_used_font_px(s);
     const ns_css_value *fv = s ? s->values[NS_CSS_FONT_FAMILY] : NULL;
     const char *family = fv && fv->kind == NS_CSS_V_KEYWORD ? fv->u.keyword
                                                             : NULL;
@@ -4655,7 +4655,7 @@ void
 ns_paint_apply_inline_font(NsPangoLayout *layout, const ns_style *s)
 {
     NsPangoFontDescription *desc = ns_pango_font_description_new();
-    double font_size = length_or(s ? s->values[NS_CSS_FONT_SIZE] : NULL, 16);
+    double font_size = ns_css_used_font_px(s);
     const char *family = "sans-serif";
     const ns_css_value *fam = s ? s->values[NS_CSS_FONT_FAMILY] : NULL;
     if (fam && fam->kind == NS_CSS_V_KEYWORD) family = fam->u.keyword;
@@ -4899,7 +4899,7 @@ apply_first_line_attrs(NsPangoAttrList *attrs, const ns_style *fl,
     if (fs && fs->kind == NS_CSS_V_LENGTH && fs->u.length.unit == NS_CSS_UNIT_PX)
         first_line_attr_insert(attrs,
             ns_pango_attr_size_new_absolute(
-                ns_paint_pango_font_size(fs->u.length.v)),
+                ns_paint_pango_font_size(ns_css_used_font_px(fl))),
             start, len);
     const ns_css_value *col = fl->values[NS_CSS_COLOR];
     if (col && col->kind == NS_CSS_V_COLOR) {
@@ -6319,7 +6319,7 @@ inline_border_px(const ns_style *s, ns_css_prop width, ns_css_prop style)
 gboolean
 ns_paint_style_font_metrics(const ns_style *s, ns_css_font_metrics *m)
 {
-    double font_size = s ? length_or(s->values[NS_CSS_FONT_SIZE], 16) : 16;
+    double font_size = ns_css_used_font_px(s);
     if (!s || font_size <= 0) return FALSE;
     const ns_css_value *fv = s->values[NS_CSS_FONT_FAMILY];
     const char *family = fv && fv->kind == NS_CSS_V_KEYWORD && fv->u.keyword
@@ -10275,9 +10275,9 @@ paint_marker(cairo_t *cr, const ns_box *b)
 
     const ns_style *ms = s ? s->marker : NULL;
 
-    double font_size = length_or(s ? s->values[NS_CSS_FONT_SIZE] : NULL, 16);
+    double font_size = ns_css_used_font_px(s);
     if (ms && ms->values[NS_CSS_FONT_SIZE])
-        font_size = length_or(ms->values[NS_CSS_FONT_SIZE], font_size);
+        font_size = ns_css_used_font_px(ms);
     double cy = b->y + b->margin.top + b->padding.top + font_size * 0.7;
     double baseline;
     if (marker_first_baseline(b, 0, &baseline) &&
