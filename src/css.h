@@ -1376,7 +1376,7 @@ void ns_css_transform_to_mat4(const ns_css_transform *tf,
                               double bw, double bh, ns_mat4 *out);
 
 ns_css_keyframes *ns_css_keyframes_resolve(const ns_css_keyframes *kf,
-                                           const struct ns_var_map *vars);
+                                           const ns_style *style);
 void ns_css_keyframes_resolved_free(ns_css_keyframes *kf);
 
 void ns_css_append_unescaped(GString *out, const char **pp);
