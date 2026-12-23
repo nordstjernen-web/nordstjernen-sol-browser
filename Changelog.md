@@ -3,6 +3,8 @@ Changelog:
 
 1.0.61-dev:
 ======
+* The source tree has the build file, threat model and guidelines that
+  Anthropic's OSS Scanner uses to look for vulnerabilities (`.oss-scanner/`).
 * Security: closing a window right after clicking its address bar no longer
   risks using the window after it is freed.
 * When an image request fails, every element waiting for that image is told,
