@@ -1235,12 +1235,14 @@ browser_media_seek(const void *node, double seconds, gpointer ud)
 static ns_texture *
 browser_media_frame(const void *node, const char **out_url,
                     const char **out_cors, gboolean *out_cors_creds,
+                    gboolean *out_cors_requested,
                     gboolean *out_anonymous_fetch, gpointer ud)
 {
     ns_browser *b = ud;
     if (!b || !b->videos) return NULL;
     return ns_video_cache_frame_for_node(b->videos, node, out_url, out_cors,
-                                         out_cors_creds, out_anonymous_fetch);
+                                         out_cors_creds, out_cors_requested,
+                                         out_anonymous_fetch);
 }
 
 static void

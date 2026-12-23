@@ -1023,6 +1023,7 @@ ns_texture *
 ns_video_cache_frame_for_node(ns_video_cache *cache, const void *dom_node,
                               const char **out_url, const char **out_cors,
                               gboolean *out_cors_creds,
+                              gboolean *out_cors_requested,
                               gboolean *out_anonymous_fetch)
 {
     ns_video *v = ns_video_cache_find_by_node(cache, dom_node);
@@ -1040,12 +1041,14 @@ ns_video_cache_frame_for_node(ns_video_cache *cache, const void *dom_node,
                                                : v->url;
         if (out_cors) *out_cors = v->cors_allow_origin;
         if (out_cors_creds) *out_cors_creds = v->cors_allow_credentials;
+        if (out_cors_requested) *out_cors_requested = v->cors_requested;
         if (out_anonymous_fetch) *out_anonymous_fetch = v->anonymous_fetch;
         return v->frame_texture;
     }
     if (out_url) *out_url = v->poster_url;
     if (out_cors) *out_cors = v->poster_cors_allow_origin;
     if (out_cors_creds) *out_cors_creds = v->poster_cors_allow_credentials;
+    if (out_cors_requested) *out_cors_requested = v->poster_cors_requested;
     if (out_anonymous_fetch) *out_anonymous_fetch = v->poster_anonymous_fetch;
     return v->poster_texture;
 }
@@ -2444,7 +2447,9 @@ ns_video_cache_start(ns_video_cache *cache, const ns_node *dom, ns_box *box,
     }
 
     const char *crossorigin = dom ? ns_element_get_attr(dom, "crossorigin") : NULL;
+    gboolean cors_req = crossorigin != NULL;
     gboolean anonymous = ns_net_crossorigin_is_anonymous(crossorigin);
+    v->cors_requested = cors_req;
     v->anonymous_fetch = anonymous;
 
     ns_pending *pv = g_new0(ns_pending, 1);
@@ -2475,6 +2480,7 @@ ns_video_cache_start(ns_video_cache *cache, const ns_node *dom, ns_box *box,
     }
 
     if (poster_abs && *poster_abs) {
+        v->poster_cors_requested = cors_req;
         v->poster_anonymous_fetch = anonymous;
         ns_pending *pp = g_new0(ns_pending, 1);
         pp->video = v;
