@@ -264,6 +264,82 @@ ns_pango_item_apply_attrs (NsPangoItem         *item,
   item->analysis.extra_attrs = g_slist_concat (item->analysis.extra_attrs, attrs);
 }
 
+static gboolean
+is_ligature_tag (hb_tag_t tag)
+{
+  return tag == HB_TAG ('l','i','g','a') || tag == HB_TAG ('c','l','i','g') ||
+         tag == HB_TAG ('d','l','i','g') || tag == HB_TAG ('h','l','i','g');
+}
+
+static void
+reset_ligatures (hb_feature_t *features,
+                 guint         length,
+                 guint        *num_features,
+                 gboolean      contextual,
+                 guint         start,
+                 guint         end)
+{
+  guint n = *num_features;
+  guint kept = 0;
+  hb_feature_t tails[32];
+  guint n_tails = 0;
+
+  for (guint i = 0; i < n; i++)
+    {
+      hb_feature_t f = features[i];
+
+      if ((!is_ligature_tag (f.tag) &&
+           !(contextual && f.tag == HB_TAG ('c','a','l','t'))) ||
+          f.start >= end || f.end <= start)
+        {
+          features[kept++] = f;
+          continue;
+        }
+      if (f.end > end && n_tails < G_N_ELEMENTS (tails))
+        {
+          tails[n_tails] = f;
+          tails[n_tails++].start = end;
+        }
+      if (f.start < start)
+        {
+          f.end = start;
+          features[kept++] = f;
+        }
+    }
+  for (guint i = 0; i < n_tails && kept < length; i++)
+    features[kept++] = tails[i];
+  *num_features = kept;
+}
+
+static guint
+sorted_feature_attrs (const NsPangoAnalysis *analysis,
+                      NsPangoAttribute     **attrs,
+                      guint                  length)
+{
+  guint n = 0;
+
+  for (GSList *l = analysis->extra_attrs; l && n < length; l = l->next)
+    {
+      NsPangoAttribute *attr = l->data;
+      guint at = n;
+
+      if (attr->klass->type != NS_PANGO_ATTR_FONT_FEATURES)
+        continue;
+      while (at > 0 &&
+             (attrs[at - 1]->start_index > attr->start_index ||
+              (attrs[at - 1]->start_index == attr->start_index &&
+               attrs[at - 1]->end_index < attr->end_index)))
+        {
+          attrs[at] = attrs[at - 1];
+          at--;
+        }
+      attrs[at] = attr;
+      n++;
+    }
+
+  return n;
+}
+
 void
 ns_pango_analysis_collect_features (const NsPangoAnalysis *analysis,
                                  hb_feature_t        *features,
@@ -271,64 +347,66 @@ ns_pango_analysis_collect_features (const NsPangoAnalysis *analysis,
                                  guint               *num_features)
 {
   GSList *l;
+  const NsPangoAttribute *letter_spacing = NULL;
+  NsPangoAttribute *attrs[32];
+  guint n_attrs = sorted_feature_attrs (analysis, attrs, G_N_ELEMENTS (attrs));
 
   ns_pango_font_get_features (analysis->font, features, length, num_features);
 
-  for (l = analysis->extra_attrs; l && *num_features < length; l = l->next)
+  for (guint i = 0; i < n_attrs && *num_features < length; i++)
     {
-      NsPangoAttribute *attr = l->data;
-      if (attr->klass->type == NS_PANGO_ATTR_FONT_FEATURES)
+      NsPangoAttribute *attr = attrs[i];
+      const gchar *feat = ((NsPangoAttrFontFeatures *) attr)->features;
+
+      while (feat != NULL && *num_features < length)
         {
-          NsPangoAttrFontFeatures *fattr = (NsPangoAttrFontFeatures *) attr;
-          const gchar *feat;
-          const gchar *end;
-          int len;
+          const gchar *end = strchr (feat, ',');
+          int len = end ? end - feat : -1;
 
-          feat = fattr->features;
-
-          while (feat != NULL && *num_features < length)
+          if (g_str_has_prefix (feat + strspn (feat, " "),
+                                NS_PANGO_FEATURES_RESET_LIGATURES))
+            reset_ligatures (features, length, num_features, TRUE,
+                             attr->start_index, attr->end_index);
+          else if (hb_feature_from_string (feat, len, &features[*num_features]))
             {
-              end = strchr (feat, ',');
-              if (end)
-                len = end - feat;
-              else
-                len = -1;
-              if (hb_feature_from_string (feat, len, &features[*num_features]))
-                {
-                  features[*num_features].start = attr->start_index;
-                  features[*num_features].end = attr->end_index;
-                  (*num_features)++;
-                }
-
-              if (end == NULL)
-                break;
-
-              feat = end + 1;
-            }
-        }
-    }
-
-  /* Turn off ligatures when letterspacing */
-  for (l = analysis->extra_attrs; l && *num_features < length; l = l->next)
-    {
-      NsPangoAttribute *attr = l->data;
-      if (attr->klass->type == NS_PANGO_ATTR_LETTER_SPACING)
-        {
-          hb_tag_t tags[] = {
-            HB_TAG('l','i','g','a'),
-            HB_TAG('c','l','i','g'),
-            HB_TAG('d','l','i','g'),
-            HB_TAG('h','l','i','g'),
-          };
-          int i;
-          for (i = 0; i < G_N_ELEMENTS (tags) && *num_features < length; i++)
-            {
-              features[*num_features].tag = tags[i];
-              features[*num_features].value = 0;
               features[*num_features].start = attr->start_index;
               features[*num_features].end = attr->end_index;
               (*num_features)++;
             }
+
+          if (end == NULL)
+            break;
+
+          feat = end + 1;
+        }
+    }
+
+  /* Turn off ligatures when letterspacing */
+  for (l = analysis->extra_attrs; l; l = l->next)
+    {
+      NsPangoAttribute *attr = l->data;
+      if (attr->klass->type == NS_PANGO_ATTR_LETTER_SPACING)
+        letter_spacing = attr;
+    }
+
+  if (letter_spacing && ((NsPangoAttrInt *) letter_spacing)->value != 0)
+    {
+      reset_ligatures (features, length, num_features, FALSE,
+                       letter_spacing->start_index, letter_spacing->end_index);
+      hb_tag_t tags[] = {
+        HB_TAG('l','i','g','a'),
+        HB_TAG('c','l','i','g'),
+        HB_TAG('d','l','i','g'),
+        HB_TAG('h','l','i','g'),
+      };
+      int i;
+      for (i = 0; i < G_N_ELEMENTS (tags) && *num_features < length; i++)
+        {
+          features[*num_features].tag = tags[i];
+          features[*num_features].value = 0;
+          features[*num_features].start = letter_spacing->start_index;
+          features[*num_features].end = letter_spacing->end_index;
+          (*num_features)++;
         }
     }
 }
