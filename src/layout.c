@@ -818,6 +818,15 @@ inline_merge_prefix(ns_box *prefix, ns_box *suffix)
     combined[plen + slen] = '\0';
     g_free(suffix->text);
     suffix->text = combined;
+    if (prefix->run_first && (!suffix->run_first ||
+                              suffix->run_first == prefix->run_first)) {
+        suffix->run_first = prefix->run_first;
+        suffix->run_end = prefix->run_end;
+        suffix->run_offset = prefix->run_offset;
+        suffix->run_lead = prefix->run_lead;
+    } else {
+        suffix->run_lead += plen;
+    }
 
     if (suffix->attrs) {
         for (guint i = 0; i < suffix->attrs->len; i++) {
@@ -982,6 +991,9 @@ inline_run_split(ns_box *run, gsize split)
     tail->style = run->style;
     tail->inline_split_tail = TRUE;
     tail->text = g_strdup(run->text + split);
+    tail->run_first = run->run_first;
+    tail->run_end = run->run_end;
+    tail->run_offset = run->run_offset + split - MIN(split, run->run_lead);
     run->text[split] = '\0';
 
     inline_split_attrs(run, tail, split);
@@ -6102,6 +6114,8 @@ build_inline_run_impl(const ns_node *first, const ns_node *last_excl,
     g_string_free(buf, TRUE);
 
     box->text = g_string_free(collapsed, FALSE);
+    box->run_first = first;
+    box->run_end = last_excl;
     if (first_letter_style_for(first, styles, FALSE))
         run_style_first_letter(box, first, styles,
                                marker_end ? text_prefix_len(box->text, marker)
@@ -9993,6 +10007,10 @@ inline_box_clone_range(const ns_box *src, gsize start, gsize end)
     out->dom = src->dom;
     out->style = src->style;
     out->text = g_strndup(src->text + start, end - start);
+    out->run_first = src->run_first;
+    out->run_end = src->run_end;
+    out->run_lead = src->run_lead - MIN(start, src->run_lead);
+    out->run_offset = src->run_offset + start - MIN(start, src->run_lead);
 
     if (src->attrs) {
         for (guint i = 0; i < src->attrs->len; i++) {
@@ -25302,8 +25320,207 @@ box_inline_union_for_dom(const ns_box *root, const ns_node *target,
         }
 }
 
+typedef struct dom_run {
+    GPtrArray *pieces;
+    GString *text;
+} dom_run;
+
+typedef struct inline_rect_query {
+    const ns_node *target;
+    const ns_node *run_first;
+    gsize start, end;
+    const ns_style *text_style;
+    double rise;
+} inline_rect_query;
+
+static gboolean
+run_contains_node(const ns_box *run, const ns_node *n)
+{
+    if (!run->run_first) return FALSE;
+    const ns_node *scope = run->run_first->parent;
+    while (n && n->parent != scope) n = n->parent;
+    if (!n) return FALSE;
+    for (const ns_node *c = run->run_first; c && c != run->run_end;
+         c = c->next_sibling)
+        if (c == n) return TRUE;
+    return FALSE;
+}
+
+static const ns_node *
+dom_run_first(const dom_run *run)
+{
+    return run->pieces->len > 0
+        ? ((const ns_box *)run->pieces->pdata[0])->run_first : NULL;
+}
+
 static void
-box_inline_rects_for_dom(const ns_box *root, const ns_node *target,
+dom_run_collect(const ns_box *b, const ns_node *target, dom_run *run)
+{
+    if (b->kind == NS_BOX_INLINE && b->text && run_contains_node(b, target)) {
+        if (b->run_first != dom_run_first(run)) {
+            g_ptr_array_set_size(run->pieces, 0);
+            g_string_truncate(run->text, 0);
+        }
+        if (b->run_offset == run->text->len) {
+            g_ptr_array_add(run->pieces, (gpointer)b);
+            g_string_append(run->text,
+                            b->text + MIN(b->run_lead, strlen(b->text)));
+        }
+    }
+    for (const ns_box *c = b->first_child; c; c = c->next_sibling)
+        dom_run_collect(c, target, run);
+    for (guint i = 0; b->inline_atomics && i < b->inline_atomics->len; i++) {
+        const ns_box *atomic =
+            g_array_index(b->inline_atomics, ns_inline_atomic, i).box;
+        if (atomic) dom_run_collect(atomic, target, run);
+    }
+}
+
+static gsize
+dom_run_position(const ns_box *piece, gsize byte)
+{
+    return piece->run_offset + byte - MIN(byte, piece->run_lead);
+}
+
+static const ns_inline_attr *
+dom_run_element(const dom_run *run, const ns_node *element,
+                gsize *start, gsize *end)
+{
+    const ns_inline_attr *found = NULL;
+    for (guint p = 0; p < run->pieces->len; p++) {
+        const ns_box *b = run->pieces->pdata[p];
+        for (guint i = 0; b->attrs && i < b->attrs->len; i++) {
+            const ns_inline_attr *r =
+                &g_array_index(b->attrs, ns_inline_attr, i);
+            if (r->dom != element || (r->kind != NS_INLINE_ELEMENT &&
+                                      r->kind != NS_INLINE_EMPTY_ELEMENT))
+                continue;
+            if (!found) *start = dom_run_position(b, r->start);
+            *end = dom_run_position(b, r->start + r->len);
+            found = r;
+        }
+    }
+    return found;
+}
+
+static gsize
+dom_run_skip_generated(const dom_run *run, gsize pos)
+{
+    for (guint p = 0; p < run->pieces->len; p++) {
+        const ns_box *b = run->pieces->pdata[p];
+        for (guint i = 0; b->attrs && i < b->attrs->len; i++) {
+            const ns_inline_attr *r =
+                &g_array_index(b->attrs, ns_inline_attr, i);
+            if (r->kind == NS_INLINE_GENERATED && r->start >= b->run_lead &&
+                dom_run_position(b, r->start) == pos)
+                return pos + r->len;
+        }
+    }
+    return pos;
+}
+
+static gsize
+dom_run_anchor(const dom_run *run, const ns_node *target, GPtrArray *before)
+{
+    const ns_node *first = dom_run_first(run);
+    gsize start = 0, end = 0;
+    for (const ns_node *n = target; n; n = n->parent) {
+        for (; n != first && n->prev_sibling; n = n->prev_sibling) {
+            const ns_node *p = n->prev_sibling;
+            if (p->kind == NS_NODE_ELEMENT &&
+                dom_run_element(run, p, &start, &end))
+                return end;
+            if (p->kind == NS_NODE_TEXT && p->text)
+                g_ptr_array_add(before, (gpointer)p);
+        }
+        if (n == first) break;
+        if (dom_run_element(run, n->parent, &start, &end))
+            return dom_run_skip_generated(run, start);
+    }
+    return 0;
+}
+
+static gsize
+run_skip_placeholders(const char *text, gsize pos)
+{
+    for (;;) {
+        gsize left = strlen(text + pos);
+        gsize n = bidi_control_len(text + pos, left);
+        if (!n && g_str_has_prefix(text + pos, "\xef\xbf\xbc")) n = 3;
+        if (!n) return pos;
+        pos += n;
+    }
+}
+
+#define NS_RUN_TEXT_LOOKAHEAD 4
+
+static gsize
+run_text_advance(const char *text, gsize pos, gunichar c)
+{
+    pos = run_skip_placeholders(text, pos);
+    if (c < 0x80 && g_ascii_isspace((char)c)) {
+        if (g_ascii_isspace(text[pos])) return pos + 1;
+        return g_str_has_prefix(text + pos, "\xe2\x80\xa8") ? pos + 3 : pos;
+    }
+    const char *p = text + pos;
+    for (int i = 0; i < NS_RUN_TEXT_LOOKAHEAD && *p; i++) {
+        gunichar r = g_utf8_get_char(p);
+        p = g_utf8_next_char(p);
+        if (r == c || g_unichar_toupper(r) == g_unichar_toupper(c))
+            return (gsize)(p - text);
+    }
+    return pos;
+}
+
+static void
+dom_run_locate_text(const dom_run *run, inline_rect_query *q)
+{
+    const char *text = run->text->str;
+    GPtrArray *before = g_ptr_array_new();
+    gsize pos = dom_run_anchor(run, q->target, before);
+    pos = MIN(pos, run->text->len);
+    for (guint i = before->len; i-- > 0;)
+        for (const char *p = ((const ns_node *)before->pdata[i])->text; *p;
+             p = g_utf8_next_char(p))
+            pos = run_text_advance(text, pos, g_utf8_get_char(p));
+    g_ptr_array_free(before, TRUE);
+    gsize start = run_skip_placeholders(text, pos);
+    for (const char *p = q->target->text; *p; p = g_utf8_next_char(p)) {
+        gsize byte = (gsize)(p - q->target->text);
+        if (byte >= q->end) break;
+        pos = run_text_advance(text, pos, g_utf8_get_char(p));
+        if (byte < q->start) start = run_skip_placeholders(text, pos);
+    }
+    q->start = start;
+    q->end = MAX(start, pos);
+}
+
+static void
+run_add_text_rects(const ns_box *run, const inline_rect_query *q, GArray *out)
+{
+    if (run->run_first != q->run_first) return;
+    gsize lead = MIN(run->run_lead, strlen(run->text));
+    gsize from = run->run_offset;
+    gsize to = from + strlen(run->text) - lead;
+    gsize start = MAX(q->start, from), end = MIN(q->end, to);
+    if (start > end || (start == end && q->start != q->end)) return;
+    ns_paint_inline_text_rects(run, start - from + lead, end - start,
+                               q->text_style, q->rise, out);
+}
+
+static void
+run_add_element_rects(const ns_box *run, const ns_node *target, GArray *out)
+{
+    for (guint i = 0; run->attrs && i < run->attrs->len; i++) {
+        const ns_inline_attr *r = &g_array_index(run->attrs, ns_inline_attr, i);
+        if (r->dom == target && r->kind == NS_INLINE_ELEMENT && r->len > 0 &&
+            !run->phantom_line)
+            ns_paint_inline_range_rects(run, r->start, r->len, r, out);
+    }
+}
+
+static void
+box_inline_rects_for_dom(const ns_box *root, const inline_rect_query *q,
                          double dx, double dy, const ns_mat4 *outer_xf,
                          GArray *out)
 {
@@ -25311,28 +25528,23 @@ box_inline_rects_for_dom(const ns_box *root, const ns_node *target,
     ns_mat4 local_xf;
     const ns_mat4 *xf = inline_rect_enter_box(root, dx, dy, outer_xf,
                                               &local_xf);
-    if (root->kind == NS_BOX_INLINE && root->attrs && root->text) {
-        for (guint i = 0; i < root->attrs->len; i++) {
-            const ns_inline_attr *r =
-                &g_array_index(root->attrs, ns_inline_attr, i);
-            if (r->dom != target || r->kind != NS_INLINE_ELEMENT || r->len == 0 ||
-                root->phantom_line)
-                continue;
-            guint before = out->len;
-            if (!ns_paint_inline_range_rects(root, r->start, r->len, r, out))
-                continue;
-            for (guint k = before; k + 3 < out->len; k += 4) {
-                double *rect = &g_array_index(out, double, k);
-                rect[0] += root->x + dx;
-                rect[1] += root->y + dy;
-                inline_rect_map(xf, &rect[0], &rect[1], &rect[2], &rect[3]);
-            }
+    if (root->kind == NS_BOX_INLINE && root->text) {
+        guint before = out->len;
+        if (q->target->kind == NS_NODE_TEXT)
+            run_add_text_rects(root, q, out);
+        else
+            run_add_element_rects(root, q->target, out);
+        for (guint k = before; k + 3 < out->len; k += 4) {
+            double *rect = &g_array_index(out, double, k);
+            rect[0] += root->x + dx;
+            rect[1] += root->y + dy;
+            inline_rect_map(xf, &rect[0], &rect[1], &rect[2], &rect[3]);
         }
     }
     double cdx = dx - root->scroll_x;
     double cdy = dy - root->scroll_y;
     for (const ns_box *c = root->first_child; c; c = c->next_sibling)
-        box_inline_rects_for_dom(c, target, cdx, cdy, xf, out);
+        box_inline_rects_for_dom(c, q, cdx, cdy, xf, out);
     if (root->inline_atomics)
         for (guint i = 0; i < root->inline_atomics->len; i++) {
             const ns_inline_atomic *atomic =
@@ -25342,21 +25554,55 @@ box_inline_rects_for_dom(const ns_box *root, const ns_node *target,
                          atomic->box->rel_dx - atomic->box->x;
             double ady = cdy + root->y + atomic->owner_offset_y +
                          atomic->box->rel_dy - atomic->box->y;
-            box_inline_rects_for_dom(atomic->box, target, adx, ady, xf, out);
+            box_inline_rects_for_dom(atomic->box, q, adx, ady, xf, out);
         }
+}
+
+static GArray *
+box_inline_rects(const ns_box *root, const inline_rect_query *q)
+{
+    GArray *out = g_array_new(FALSE, FALSE, sizeof(double));
+    box_inline_rects_for_dom(root, q, 0, 0, NULL, out);
+    if (out->len == 0) {
+        g_array_free(out, TRUE);
+        return NULL;
+    }
+    return out;
 }
 
 GArray *
 ns_box_inline_rects_for_dom(const ns_box *root, const ns_node *target)
 {
     if (!root || !target) return NULL;
-    GArray *out = g_array_new(FALSE, FALSE, sizeof(double));
-    box_inline_rects_for_dom(root, target, 0, 0, NULL, out);
-    if (out->len == 0) {
-        g_array_free(out, TRUE);
+    return box_inline_rects(root, &(inline_rect_query){ .target = target });
+}
+
+GArray *
+ns_box_text_rects(const ns_box *root, const ns_node *text,
+                  gsize start, gsize end, GHashTable *styles)
+{
+    if (!root || !text || text->kind != NS_NODE_TEXT || !text->text || !styles)
         return NULL;
+    dom_run run = { g_ptr_array_new(), g_string_new(NULL) };
+    dom_run_collect(root, text, &run);
+    GArray *rects = NULL;
+    if (run.pieces->len > 0) {
+        inline_rect_query q = {
+            .target = text, .run_first = dom_run_first(&run),
+            .start = start, .end = end,
+            .text_style = g_hash_table_lookup(styles, text->parent),
+        };
+        gsize element_start, element_end;
+        const ns_inline_attr *r =
+            dom_run_element(&run, text->parent, &element_start, &element_end);
+        if (r) q.rise = r->rise_px;
+        gboolean caret = start == end;
+        dom_run_locate_text(&run, &q);
+        if (caret || q.end > q.start) rects = box_inline_rects(root, &q);
     }
-    return out;
+    g_ptr_array_free(run.pieces, TRUE);
+    g_string_free(run.text, TRUE);
+    return rects;
 }
 
 gboolean
