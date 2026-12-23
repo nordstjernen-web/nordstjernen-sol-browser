@@ -288,7 +288,7 @@ again, with a headless probe page and against the source: the animation,
 | `@keyframes` | 🟡 | see animation |
 | `@property` | ✅ | `initial-value` + `inherits` honoured; `syntax` parsed and enforced (see Syntax & cascade) |
 | `@scope` | ✅ | roots/limits, `:scope`, proximity |
-| `@container` + `container-type`/`container-name` | 🟡 | size queries, and container query units resolve. `style()` and `scroll-state()` conditions parse but never match, and `container-type: scroll-state` is rejected |
+| `@container` + `container-type`/`container-name` | 🟡 | size queries, `style()` queries on custom properties (value, existence and range syntax, `and`/`or`/`not`, registered properties compared by computed value; standard properties are unknown, as in Chrome) and container query units resolve. A custom property that an animation changes does not re-evaluate `style()`. `scroll-state()` conditions parse but never match, and `container-type: scroll-state` is rejected |
 | `@layer` | ✅ | layers are ordered as a tree (`css_layer_ranks_finalize` in `src/css.c`): sublayers sort within their parent in first-declaration order, a layer's own un-sublayered declarations act as its implicit final sublayer, and nested anonymous layers stay nested |
 | `@page` | ✅ | sheet size from a name (`A4`, `letter`, `legal`, `ledger`, the A/B series), from one or two lengths, or from `portrait`/`landscape`, plus its margins (`src/print.c`) |
 | `@media print` | ✅ | the media type is the one being laid out for, so a print stylesheet applies while paginating |
@@ -358,8 +358,6 @@ Ordered by how often they block ordinary browsing:
 
 1. `writing-mode` / full bidi — partial (no orthogonal-flow layout or
    full bidi override); affects CJK and some RTL layouts.
-2. Container `style()` queries never match, so a rule inside one is
-   never applied.
 3. `column-span: all` — the element stays in its column.
 4. `:state()` — custom elements that style themselves by custom state
    get none of those rules.
