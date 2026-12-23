@@ -93,9 +93,6 @@ struct _PangoFontMapClass
 
   NsPangoFontFamily * (*get_family) (NsPangoFontMap               *fontmap,
                                    const char                 *name);
-
-  NsPangoFontFace *   (*get_face)   (NsPangoFontMap               *fontmap,
-                                   NsPangoFont                  *font);
 };
 
 NS_PANGO_AVAILABLE_IN_ALL

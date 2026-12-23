@@ -487,6 +487,15 @@ ns_pango_cairo_renderer_has_hex_box_scaled_font (NsPangoCairoRenderer *crenderer
 
 #define STACK_ARRAY_LENGTH(T) (STACK_BUFFER_SIZE / sizeof(T))
 
+static gboolean
+font_has_no_size (cairo_t *cr)
+{
+  cairo_matrix_t m;
+
+  cairo_get_font_matrix (cr, &m);
+  return m.xx == 0 && m.xy == 0 && m.yx == 0 && m.yy == 0;
+}
+
 static void
 ns_pango_cairo_renderer_show_text_glyphs_range (NsPangoRenderer        *renderer,
 					     const char           *text,
@@ -542,6 +551,9 @@ ns_pango_cairo_renderer_show_text_glyphs_range (NsPangoRenderer        *renderer
 
       goto done;
     }
+
+  if (font_has_no_size (crenderer->cr))
+    goto done;
 
   if (glyph_end - glyph_start > (int) G_N_ELEMENTS (stack_glyphs))
     cairo_glyphs = g_new (cairo_glyph_t, glyph_end - glyph_start);

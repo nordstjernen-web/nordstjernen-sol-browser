@@ -115,6 +115,8 @@ struct ns_browser {
     gint64          caret_blink_epoch_us;
     gboolean        caret_blink_active;
     gboolean        caret_paint_visible;
+    const ns_node  *caret_reveal_node;
+    gsize           caret_reveal_byte;
     ns_selection    selection;
     gboolean        selection_dragged;
     const ns_node  *hover_node;
@@ -128,6 +130,7 @@ struct ns_browser {
     const ns_node  *press_node;
     ns_node        *range_drag;
     char           *range_drag_start;
+    double          range_shift_x, range_shift_y;
     int             press_x;
     int             press_y;
     int             press_mods;
@@ -166,7 +169,7 @@ struct ns_browser {
     double          sb_grab;
     gboolean        sb_dragging;
     ns_node        *resize_node;
-    gboolean        resize_x, resize_y;
+    gboolean        resize_x, resize_y, resize_rtl;
     gboolean        resize_calibrated;
     double          resize_from_x, resize_from_y;
     double          resize_from_w, resize_from_h;
@@ -268,6 +271,21 @@ static void browser_paint_begin(ns_browser *browser);
 static void browser_paint_end(void);
 static void browser_paint_presented(ns_browser *browser);
 
+static const ns_box *browser_box_for_node(const ns_box *box,
+                                          const ns_node *target);
+
+static void
+browser_reveal_textarea_caret(ns_browser *b)
+{
+    const ns_node *focused = b->js ? ns_js_focused_node(b->js) : NULL;
+    if (focused == b->caret_reveal_node && b->caret_byte == b->caret_reveal_byte)
+        return;
+    b->caret_reveal_node = focused;
+    b->caret_reveal_byte = b->caret_byte;
+    if (focused && ns_node_is_tag(focused, NS_TAG_TEXTAREA))
+        ns_box_reveal_caret((ns_box *)browser_box_for_node(b->layout, focused));
+}
+
 static void
 browser_relayout(ns_browser *b)
 {
@@ -331,6 +349,7 @@ browser_relayout(ns_browser *b)
     b->relaying = FALSE;
     b->styles_serial = b->js ? ns_js_mutation_serial(b->js) : 0;
     ns_box_scroll_restore(b->layout, scroll_save);
+    browser_reveal_textarea_caret(b);
     ns_selection_restore(b->layout, &selection_mark, &b->selection);
     b->images_fetched = FALSE;
     b->has_deferred_lazy = FALSE;
@@ -735,6 +754,16 @@ browser_target_scroll_y(ns_browser *browser, const ns_node *target, int *out_y)
         if (!ns_box_inline_rect_for_dom(browser->layout, target,
                                         &x, &y, &w, &h))
             return FALSE;
+    }
+    if (browser->styles) {
+        const ns_node *root = ns_node_find_first_element(browser->doc, "html");
+        double view_h = browser->cur_viewport_h > 0.0 ? browser->cur_viewport_h
+                                                      : browser->vh;
+        y -= ns_style_scroll_margin(g_hash_table_lookup(browser->styles, target),
+                                    browser->vw, view_h).top +
+             ns_style_scroll_padding(root ? g_hash_table_lookup(browser->styles,
+                                                                root) : NULL,
+                                     browser->vw, view_h).top;
     }
     *out_y = (int)floor(MAX(0.0, y));
     return TRUE;
@@ -3878,19 +3907,15 @@ browser_range_attr(const ns_node *n, const char *name, double fallback)
 }
 
 static void
-browser_range_set_from_x(ns_browser *b, ns_node *n, int x)
+browser_range_set_from_point(ns_browser *b, ns_node *n, int x, int y)
 {
-    double rx, ry, rw, rh;
-    if (!ns_box_inline_rect_for_dom(b->layout, n, &rx, &ry, &rw, &rh))
-        return;
+    const ns_box *box = browser_box_for_node(b->layout, n);
+    if (!ns_box_is_range(box)) return;
     double lo = browser_range_attr(n, "min", 0);
     double hi = browser_range_attr(n, "max", 100);
     if (hi < lo) hi = lo;
-    double knob = 16.0;
-    double track = rw - 4.0 - knob;
-    double frac = track > 0 ? ((double)x - (rx + 2.0 + knob / 2.0)) / track
-                            : 0.5;
-    frac = CLAMP(frac, 0.0, 1.0);
+    double frac = ns_box_range_fraction_at(box, x - b->range_shift_x,
+                                           y - b->range_shift_y);
     double v = lo + frac * (hi - lo);
     const char *step_attr = ns_element_get_attr(n, "step");
     gboolean any = step_attr && g_ascii_strcasecmp(step_attr, "any") == 0;
@@ -3930,7 +3955,7 @@ ns_browser_select(ns_browser *browser, int kind, int x, int y)
     if (!browser || !browser->layout) return NULL;
     if (kind == 1 && ns_js_drag_active(browser->js)) return NULL;
     if (browser->range_drag && kind == 1) {
-        browser_range_set_from_x(browser, browser->range_drag, x);
+        browser_range_set_from_point(browser, browser->range_drag, x, y);
         if (browser->dirty) {
             browser_relayout(browser);
             browser->dirty = FALSE;
@@ -4082,7 +4107,7 @@ ns_browser_hover_full(ns_browser *browser, int x, int y, int mods,
         return 1;
     }
     if (browser->range_drag) {
-        browser_range_set_from_x(browser, browser->range_drag, x);
+        browser_range_set_from_point(browser, browser->range_drag, x, y);
         if (browser->dirty) {
             browser_relayout(browser);
             browser->dirty = FALSE;
@@ -4289,12 +4314,16 @@ browser_resize_press(ns_browser *browser, int x, int y)
             !browser_node_resize_axes(browser, n, &horizontal, &vertical) ||
             !browser_node_border_rect(browser, n, &rx, &ry, &rw, &rh))
             continue;
-        if (x < rx + rw - NS_RESIZE_GRIP_PX || x > rx + rw ||
+        const ns_style *s = g_hash_table_lookup(browser->styles, n);
+        gboolean rtl = ns_css_keyword_is(s->values[NS_CSS_DIRECTION], "rtl");
+        double grip_x = rtl ? rx : rx + rw - NS_RESIZE_GRIP_PX;
+        if (x < grip_x || x > grip_x + NS_RESIZE_GRIP_PX ||
             y < ry + rh - NS_RESIZE_GRIP_PX || y > ry + rh)
             continue;
         browser->resize_node = (ns_node *)n;
         browser->resize_x = horizontal;
         browser->resize_y = vertical;
+        browser->resize_rtl = rtl;
         browser->resize_calibrated = FALSE;
         browser->resize_from_x = x;
         browser->resize_from_y = y;
@@ -4341,7 +4370,8 @@ browser_resize_apply(ns_browser *browser, double border_w, double border_h)
 static int
 browser_resize_drag(ns_browser *browser, int x, int y)
 {
-    double w = MAX(browser->resize_from_w + x - browser->resize_from_x,
+    double dx = x - browser->resize_from_x;
+    double w = MAX(browser->resize_from_w + (browser->resize_rtl ? -dx : dx),
                    NS_RESIZE_MIN_PX);
     double h = MAX(browser->resize_from_h + y - browser->resize_from_y,
                    NS_RESIZE_MIN_PX);
@@ -5110,7 +5140,13 @@ ns_browser_press_full(ns_browser *browser, int x, int y, int mods, int button,
         browser->range_drag = (ns_node *)range;
         browser->range_drag_start =
             g_strdup(ns_node_editable_value(browser->range_drag));
-        browser_range_set_from_x(browser, browser->range_drag, x);
+        const ns_box *hit = NULL;
+        double local_x = x, local_y = y;
+        ns_box_hit_element(browser->layout, (double)x, (double)y, &hit,
+                           &local_x, &local_y);
+        browser->range_shift_x = hit ? x - local_x : 0;
+        browser->range_shift_y = hit ? y - local_y : 0;
+        browser_range_set_from_point(browser, browser->range_drag, x, y);
     }
 
     if (browser->js) {

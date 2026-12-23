@@ -427,6 +427,7 @@ struct ns_js {
     JSValue       live_html_proto;
     JSValue       live_node_proto;
     JSValue       live_radionode_proto;
+    JSValue       live_options_proto;
     int           live_protos_set;
     JSValue       computed_style_proxy;
     int           computed_style_proxy_set;

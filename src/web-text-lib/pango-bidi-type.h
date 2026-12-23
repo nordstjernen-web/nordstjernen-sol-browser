@@ -106,6 +106,13 @@ NsPangoDirection ns_pango_find_base_dir          (const gchar *text,
 
 #endif
 
+NS_PANGO_AVAILABLE_IN_ALL
+void ns_pango_log2vis_fill_embedding_levels (const char       *text,
+                                             int               length,
+                                             unsigned int      n_chars,
+                                             guint8           *embedding_levels,
+                                             NsPangoDirection *pbase_dir);
+
 G_END_DECLS
 
 #endif /* __NS_PANGO_BIDI_TYPE_H__ */
