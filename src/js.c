@@ -47287,6 +47287,11 @@ ns_element_get_offsetHeight(JSContext *ctx, JSValueConst this_val)
     }
     if (!ns_block_in_inline_rect(b, FALSE, &x, &y, &w, &h))
         ns_box_border_box(b, &x, &y, &w, &h);
+    for (const ns_box *f = b->next_fragment; f; f = f->next_fragment) {
+        double fx, fy, fw, fh;
+        ns_box_border_box(f, &fx, &fy, &fw, &fh);
+        h += fh;
+    }
     return ns_js_layout_int(ctx, h);
 }
 
@@ -47320,6 +47325,8 @@ ns_element_get_clientHeight(JSContext *ctx, JSValueConst this_val)
     if (n && ns_node_is_tag(n, NS_TAG_HTML))
         return ns_js_layout_int(ctx, vh);
     double h = b->content_height + b->padding.top + b->padding.bottom;
+    for (const ns_box *f = b->next_fragment; f; f = f->next_fragment)
+        h += f->content_height + f->padding.top + f->padding.bottom;
     if (h < 0) h = 0;
     return ns_js_layout_int(ctx, h);
 }
@@ -51314,7 +51321,10 @@ enum { NS_SELECT_OPTIONS_MAX = 100000 };
 static JSValue
 ns_select_remove_option(JSContext *ctx, JSValueConst select, int index)
 {
-    ns_node *option = ns_select_option_at(ns_unwrap_element(select), index);
+    const ns_node *owner = ns_unwrap_element(select);
+    if (!ns_node_is_tag(owner, NS_TAG_SELECT))
+        return JS_ThrowTypeError(ctx, "Illegal invocation");
+    ns_node *option = ns_select_option_at(owner, index);
     if (!option) return JS_UNDEFINED;
     JSValue wrapper = ns_make_element(ctx, option);
     JSValue result = ns_element_remove_self(ctx, wrapper, 0, NULL);
@@ -51390,6 +51400,16 @@ ns_select_store_option(JSContext *ctx, JSValueConst select, uint32_t index,
 }
 
 static int
+ns_select_define_option(JSContext *ctx, JSValueConst select, uint32_t index,
+                        JSValueConst option, int flags)
+{
+    if (flags & JS_PROP_HAS_VALUE)
+        return ns_select_store_option(ctx, select, index, option);
+    JS_ThrowTypeError(ctx, "Cannot redefine an indexed property");
+    return -1;
+}
+
+static int
 ns_live_define_own_property(JSContext *ctx, JSValueConst this_obj, JSAtom prop,
                             JSValueConst val, JSValueConst getter,
                             JSValueConst setter, int flags)
@@ -51399,7 +51419,7 @@ ns_live_define_own_property(JSContext *ctx, JSValueConst this_obj, JSAtom prop,
         uint32_t idx = 0;
         if (JS_AtomIsArrayIndex(ctx, &idx, prop))
             return b->kind == NS_LIVE_OPTIONS
-                ? ns_select_store_option(ctx, b->owner, idx, val) : 0;
+                ? ns_select_define_option(ctx, b->owner, idx, val, flags) : 0;
         const char *name = JS_AtomToCString(ctx, prop);
         if (name) {
             int reject = 0;
@@ -52371,7 +52391,7 @@ ns_element_define_own_property(JSContext *ctx, JSValueConst this_obj, JSAtom pro
     uint32_t index;
     if (ns_node_is_tag(n, NS_TAG_SELECT) &&
         JS_AtomIsArrayIndex(ctx, &index, prop))
-        return ns_select_store_option(ctx, this_obj, index, val);
+        return ns_select_define_option(ctx, this_obj, index, val, flags);
     if (n && n->kind == NS_NODE_ELEMENT && ns_node_is_tag(n, NS_TAG_FORM)) {
         const char *name = JS_AtomToCString(ctx, prop);
         if (name) {
@@ -53266,6 +53286,8 @@ ns_element_scroll_into_view(JSContext *ctx, JSValueConst this_val,
     }
     double view_x = target_x;
     double view_y = target_y;
+    ns_edges view_margin = ns_style_scroll_margin(
+        target_style, ns_css_viewport_w(), ns_css_viewport_h());
     for (ns_box *p = outer; p; p = p->parent) {
         view_x -= p->scroll_x;
         view_y -= p->scroll_y;
@@ -53285,18 +53307,19 @@ ns_element_scroll_into_view(JSContext *ctx, JSValueConst this_val,
         double vh = ns_css_viewport_h();
         double sx = ns_window_scroll_prop(top_ctx, "scrollX");
         double sy = ns_window_scroll_prop(top_ctx, "scrollY");
-        ns_edges margin = ns_style_scroll_margin(target_style, vw, vh);
         ns_edges padding = ns_style_scroll_padding(
             ns_js_viewport_scroll_style(js), vw, vh);
         double next_x = ns_scroll_axis_align(
             inline_mode,
-            &(ns_scroll_axis_target){ x, target_w, margin.left, margin.right, vw,
-                                      padding.left, padding.right },
+            &(ns_scroll_axis_target){ x, target_w, view_margin.left,
+                                      view_margin.right, vw, padding.left,
+                                      padding.right },
             sx);
         double next_y = ns_scroll_axis_align(
             block_mode,
-            &(ns_scroll_axis_target){ y, target_h, margin.top, margin.bottom, vh,
-                                      padding.top, padding.bottom },
+            &(ns_scroll_axis_target){ y, target_h, view_margin.top,
+                                      view_margin.bottom, vh, padding.top,
+                                      padding.bottom },
             sy);
         next_x = MAX(0.0, next_x);
         next_y = MAX(0.0, next_y);

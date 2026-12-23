@@ -2391,8 +2391,7 @@ style_outline_visible(const ns_style *s)
     if (!style || style->kind != NS_CSS_V_KEYWORD || !style->u.keyword ||
         keyword_is(style, "none") || keyword_is(style, "hidden"))
         return FALSE;
-    return keyword_is(style, "auto") ||
-           length_or(s->values[NS_CSS_OUTLINE_WIDTH], 0) > 0;
+    return length_or(s->values[NS_CSS_OUTLINE_WIDTH], 0) > 0;
 }
 
 static void
@@ -4635,7 +4634,9 @@ hyphen_attrs_insert(NsPangoAttrList *attrs, const ns_style *s, guint start,
 #ifdef NS_USE_WEB_TEXT_LIB
     char *text = ns_css_string_text(
         ns_style_keyword(s, NS_CSS_HYPHENATE_CHARACTER));
-    if (!text) return;
+    gboolean nested = start > 0 || end != G_MAXUINT;
+    if (!text && !nested) return;
+    if (!text) text = g_strdup("\xe2\x80\x90");
     a = ns_pango_attr_hyphen_text_new(text);
     a->start_index = start;
     a->end_index = end;
@@ -6043,6 +6044,7 @@ typedef struct text_decoration {
     double text_x, line_x, base_y;
     rgba color;
     gboolean blurred;
+    guint layer;
 } text_decoration;
 
 typedef struct decoration_space {
@@ -6447,6 +6449,13 @@ paint_decoration_span(cairo_t *cr, const text_decoration *d,
     }
     cairo_save(cr);
     if (space.snaps) cairo_identity_matrix(cr);
+    double clip_x0, clip_y0, clip_x1, clip_y1;
+    cairo_clip_extents(cr, &clip_x0, &clip_y0, &clip_x1, &clip_y1);
+    if (x1 < clip_x0 || x0 > clip_x1 || bottom + 1 < clip_y0 ||
+        top - 1 > clip_y1) {
+        cairo_restore(cr);
+        return;
+    }
     set_source_rgba(cr, d->color);
     if (wavy) {
         cairo_new_path(cr);
@@ -6494,6 +6503,7 @@ paint_decoration(cairo_t *cr, const text_decoration *d,
     for (guint k = g->first_seg; k < g->first_seg + g->n_segs; k++) {
         const inline_layer_seg *seg =
             &g_array_index(L->segs, inline_layer_seg, k);
+        if (d->layer != k_inline_all_layers && seg->layer != d->layer) continue;
         int lo = MAX(seg0, (int)seg->lo), hi = MIN(seg1, (int)seg->hi);
         if (lo >= hi) continue;
         double dx, dy;
@@ -6633,7 +6643,7 @@ paint_line_decorations(cairo_t *cr, const inline_layers *L,
 static void
 paint_inline_decorations(cairo_t *cr, const ns_box *b, NsPangoLayout *layout,
                          double text_x, double y_origin, const ns_style *s,
-                         rgba base, decoration_pass pass)
+                         rgba base, decoration_pass pass, guint layer)
 {
     if (!inline_has_decorations(b, pass)) return;
     const inline_layers *L = inline_layers_of(b, layout);
@@ -6649,7 +6659,7 @@ paint_inline_decorations(cairo_t *cr, const ns_box *b, NsPangoLayout *layout,
         text_decoration at = {
             .box = b, .text_x = text_x,
             .line_x = (double)logical.x / NS_PANGO_SCALE,
-            .base_y = baselines[line_no], .color = base,
+            .base_y = baselines[line_no], .color = base, .layer = layer,
         };
         paint_line_decorations(cr, L, line, (guint)line_no, &at, s, pass);
     } while (ns_pango_layout_iter_next_line(iter));
@@ -6771,7 +6781,8 @@ text_shadow_mask(const inline_text_src *src, const text_shadow_geom *g,
     inline_text_src_show(mcr, src);
     paint_inline_decorations(mcr, src->box, src->layout,
                              g->pad * g->ds - x0, g->pad * g->ds - y0, s,
-                             (rgba){ 0, 0, 0, 1 }, DECORATIONS_SHADOW);
+                             (rgba){ 0, 0, 0, 1 }, DECORATIONS_SHADOW,
+                             k_inline_all_layers);
     cairo_destroy(mcr);
     cairo_surface_flush(mask);
     if (g->blur > 0) {
@@ -6826,7 +6837,8 @@ paint_text_shadow_layer(cairo_t *cr, const inline_text_src *src,
         rgba shade = { sh->r / 255.0, sh->g / 255.0, sh->b / 255.0,
                        sh->a / 255.0 };
         paint_inline_decorations(cr, src->box, src->layout, x + sh->x,
-                                 y + sh->y, s, shade, DECORATIONS_SHADOW);
+                                 y + sh->y, s, shade, DECORATIONS_SHADOW,
+                                 k_inline_all_layers);
     }
     cairo_restore(cr);
 }
@@ -6928,7 +6940,8 @@ inline_layout_begin(const ns_box *b, const ns_style *s,
     if (!(b->inline_atomics && b->inline_atomics->len > 0))
         ns_paint_apply_css_line_spacing(layout, s);
     {
-        double ti = ns_inline_text_indent_px(b, s, b->content_width);
+        double ti = ns_inline_text_indent_px(
+            b, s, b->vertical_wm ? 0 : b->content_width);
         if (ti > 0)
             ns_pango_layout_set_indent(layout, ns_paint_int_saturate(ti * NS_PANGO_SCALE));
     }
@@ -6975,10 +6988,6 @@ paint_inline_make_layout(const ns_box *b, const ns_style *s,
                         r->start, r->len);
                 break;
             }
-                attr_insert_range(attrs,
-                    ns_pango_attr_foreground_alpha_new(1),
-                    r->start, r->len);
-                break;
             case NS_INLINE_COLOR:
                 a = ns_pango_attr_foreground_new(
                     (guint16)(r->r * 0x101),
@@ -7922,6 +7931,7 @@ emphasis_run(const NsPangoLayoutRun *run, double x, double y, gpointer data)
 {
     emphasis_walk *w = data;
     const NsPangoGlyphString *gs = run->glyphs;
+    if (run->item->length == 0) return;
     for (int g = 0; g < gs->num_glyphs;) {
         int next = g + 1;
         double width = (double)gs->glyphs[g].geometry.width / NS_PANGO_SCALE;
@@ -8302,8 +8312,10 @@ static NsPangoLayout *
 paint_inline_layout(const ns_box *b, const ns_style *s, const char *highlight)
 {
     gboolean cacheable = !(highlight && *highlight);
-    if (cacheable && b->paint_layout)
+    if (cacheable && b->paint_layout) {
+        ns_paint_apply_i18n(b->paint_layout, NULL, b);
         return g_object_ref(b->paint_layout);
+    }
     NsPangoLayout *layout = paint_inline_make_layout(b, s, highlight);
     if (cacheable)
         ((ns_box *)b)->paint_layout = g_object_ref(layout);
@@ -8349,16 +8361,25 @@ paint_inline_layer(cairo_t *cr, const ns_box *b, NsPangoLayout *layout,
     paint_inline_element_boxes(cr, b, layout, at->text_x, at->y_origin, layer);
     inline_text_src src = { b, layout, L, layer };
     const ns_selection_run *sel_run = paint_selection_run(b);
-    cairo_save(cr);
-    cairo_translate(cr, owner->rel_dx, owner->rel_dy);
-    if (sel_run)
+    const ns_style *s = inherited_style(b);
+    if (sel_run) {
+        cairo_save(cr);
+        cairo_translate(cr, owner->rel_dx, owner->rel_dy);
         paint_selection_background(cr, b, &src, at->text_x, at->y_origin,
                                    sel_run);
+        cairo_restore(cr);
+    }
+    paint_inline_decorations(cr, b, layout, at->text_x, at->y_origin, s,
+                             at->color, DECORATIONS_UNDER_TEXT, layer);
+    cairo_save(cr);
+    cairo_translate(cr, owner->rel_dx, owner->rel_dy);
     paint_inline_text(cr, b, &src, at->text_x, at->y_origin, at->color);
     if (sel_run)
         paint_selection_foreground(cr, b, &src, at->text_x, at->y_origin,
                                    sel_run);
     cairo_restore(cr);
+    paint_inline_decorations(cr, b, layout, at->text_x, at->y_origin, s,
+                             at->color, DECORATIONS_OVER_TEXT, layer);
     paint_inline_atomics(cr, b, layout, at->text_x, highlight, layer);
 }
 
@@ -8825,7 +8846,7 @@ paint_inline(cairo_t *cr, const ns_box *b, const char *highlight)
         paint_selection_background(cr, b, &src, text_x, y_origin, sel_run);
 
     paint_inline_decorations(cr, b, layout, text_x, y_origin, s, color,
-                             DECORATIONS_UNDER_TEXT);
+                             DECORATIONS_UNDER_TEXT, 0);
     gboolean label_clipped = clip_menulist_label(cr, b);
     gboolean fields_clipped = clip_date_fields(cr, b);
     paint_inline_text(cr, b, &src, text_x, y_origin, color);
@@ -8836,7 +8857,7 @@ paint_inline(cairo_t *cr, const ns_box *b, const char *highlight)
         paint_selection_foreground(cr, b, &src, text_x, y_origin, sel_run);
 
     paint_inline_decorations(cr, b, layout, text_x, y_origin, s, color,
-                             DECORATIONS_OVER_TEXT);
+                             DECORATIONS_OVER_TEXT, 0);
     paint_inline_disclosure_markers(cr, b, layout, text_x, y_origin);
 
     if (b->attrs) {
