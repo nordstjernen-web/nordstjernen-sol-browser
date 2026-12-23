@@ -531,6 +531,8 @@ typedef enum {
 ns_lock_scope ns_js_realm_lock_scope(JSContext *ctx, char **origin);
 void ns_js_locks_install(JSContext *ctx, JSValueConst global);
 void ns_js_locks_drop_realm(ns_js *js, const JSContext *realm);
+gboolean ns_js_locks_undelivered(void);
+void ns_js_worker_note_work(ns_js *js);
 const ns_box *ns_box_find_by_dom(const ns_box *root, const ns_node *target);
 uint32_t ns_js_array_length(JSContext *ctx, JSValueConst arr);
 gboolean ns_webaudio_render_offline(JSContext *ctx, JSValueConst destination,

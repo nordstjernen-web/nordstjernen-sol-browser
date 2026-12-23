@@ -21,6 +21,7 @@ struct ns_lock_client {
     GMainContext *context;
     char         *origin;
     char         *id;
+    gint          undelivered;
 };
 
 typedef struct {
@@ -51,6 +52,13 @@ typedef struct {
 static GMutex      g_locks_mutex;
 static GHashTable *g_lock_origins;
 static guint64     g_lock_seq;
+static gint        g_lock_undelivered;
+
+gboolean
+ns_js_locks_undelivered(void)
+{
+    return g_atomic_int_get(&g_lock_undelivered) > 0;
+}
 
 static void
 ns_lock_client_unref(ns_lock_client *client)
@@ -91,6 +99,12 @@ static void
 ns_lock_event_free(gpointer data)
 {
     ns_lock_event *event = data;
+    g_mutex_lock(&g_locks_mutex);
+    if (event->client->undelivered > 0) {
+        event->client->undelivered--;
+        g_atomic_int_add(&g_lock_undelivered, -1);
+    }
+    g_mutex_unlock(&g_locks_mutex);
     ns_lock_client_unref(event->client);
     g_free(event);
 }
@@ -113,6 +127,7 @@ ns_lock_event_dispatch(gpointer data)
         JS_NewInt32(client->ctx, event->outcome),
     };
     ns_js_queue_message_task(client->ctx, ns_lock_deliver_job, 3, args);
+    ns_js_worker_note_work(client->js);
     return G_SOURCE_REMOVE;
 }
 
@@ -123,6 +138,8 @@ ns_lock_post(const ns_lock_entry *entry, ns_lock_outcome outcome)
     event->client = ns_lock_client_ref(entry->client);
     event->id = entry->id;
     event->outcome = outcome;
+    event->client->undelivered++;
+    g_atomic_int_inc(&g_lock_undelivered);
     GSource *source = g_idle_source_new();
     g_source_set_priority(source, G_PRIORITY_DEFAULT);
     g_source_set_callback(source, ns_lock_event_dispatch, event,
@@ -221,6 +238,9 @@ ns_lock_client_close(ns_lock_client *client)
         if (g_hash_table_size(resources) == 0)
             g_hash_table_remove(g_lock_origins, client->origin);
     }
+    g_atomic_int_add(&g_lock_undelivered, -client->undelivered);
+    client->undelivered = 0;
+    g_clear_pointer(&client->context, g_main_context_unref);
     g_mutex_unlock(&g_locks_mutex);
     ns_lock_client_unref(client);
 }

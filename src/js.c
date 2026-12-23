@@ -29612,6 +29612,12 @@ ns_worker_note_quiet(ns_worker_host *host, ns_js *js)
     g_atomic_int_set(&host->quiet_seq, quiet ? (gint)(seen + 1u) : 0);
 }
 
+void
+ns_js_worker_note_work(ns_js *js)
+{
+    if (js->worker_host) g_atomic_int_inc(&js->worker_host->work_seq);
+}
+
 static gboolean
 ns_worker_host_busy(ns_worker_host *host)
 {
@@ -40414,6 +40420,7 @@ ns_js_needs_frame_tick(const ns_js *js)
     if (ns_raf_has_runnable(js) || ns_js_has_pending_tasks(js)) return TRUE;
     if (js->message_tasks && !g_queue_is_empty(js->message_tasks))
         return TRUE;
+    if (!js->worker_host && ns_js_locks_undelivered()) return TRUE;
     if (ns_js_subresource_loads_pending(js))
         return TRUE;
     if (ns_webaudio_rt_busy((ns_js *)js))
