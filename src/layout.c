@@ -5406,14 +5406,14 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
         ns_paint_font_variant(inline_parent_box_style(n, ctx->styles));
     gsize variant_start = ctx->out->len;
 
-    double font_size_self = 0;
+    double font_size_self = -1;
     if (s && s->values[NS_CSS_FONT_SIZE]) {
         const ns_css_value *fv = s->values[NS_CSS_FONT_SIZE];
         if (fv->kind == NS_CSS_V_LENGTH && fv->u.length.unit == NS_CSS_UNIT_PX)
             font_size_self = fv->u.length.v;
     }
     gsize fs_start = ctx->out->len;
-    gboolean fs_active = font_size_self > 0;
+    gboolean fs_active = font_size_self >= 0;
     double letter_spacing_self = style_letter_spacing_px(s);
     gboolean letter_spacing_active = s && fabs(letter_spacing_self -
         style_letter_spacing_px(inline_parent_box_style(n, ctx->styles))) > 0.001;
@@ -9268,7 +9268,7 @@ inline_atomic_line_offsets(const ns_box *box, NsPangoLayout *layout,
     g_object_unref(strut);
     double strut_ascent = font_ascent + (line_height - font_height) / 2.0;
 #endif
-    if (font_height <= 0) return NULL;
+    if (font_height < 0) return NULL;
     double strut_descent = line_height - strut_ascent;
     gboolean *has_atomic = g_new0(gboolean, line_count);
     for (guint i = 0; i < box->inline_atomics->len; i++) {
