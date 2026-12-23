@@ -3020,6 +3020,22 @@ paint_range_native_thumb_part(cairo_t *cr, const ns_box *part)
 }
 
 static void
+paint_color_swatch(cairo_t *cr, const ns_box *b)
+{
+    double r[4];
+    guint8 rgb[3];
+    if (!ns_box_color_swatch(b, r, rgb)) return;
+    cairo_save(cr);
+    cairo_set_source_rgb(cr, 0.467, 0.467, 0.467);
+    cairo_rectangle(cr, r[0], r[1], r[2], r[3]);
+    cairo_fill(cr);
+    cairo_set_source_rgb(cr, rgb[0] / 255.0, rgb[1] / 255.0, rgb[2] / 255.0);
+    cairo_rectangle(cr, r[0] + 1, r[1] + 1, r[2] - 2, r[3] - 2);
+    cairo_fill(cr);
+    cairo_restore(cr);
+}
+
+static void
 paint_block(cairo_t *cr, const ns_box *b)
 {
     if (paint_range_native_thumb_part(cr, b)) return;
@@ -3175,6 +3191,7 @@ paint_block(cairo_t *cr, const ns_box *b)
         corner_radii_inset(radii, b->border.top, b->border.right,
                            b->border.bottom, b->border.left));
     paint_range(cr, b);
+    paint_color_swatch(cr, b);
 
     if (s && s->values[NS_CSS_BOX_SHADOW] &&
         s->values[NS_CSS_BOX_SHADOW]->kind == NS_CSS_V_SHADOW) {

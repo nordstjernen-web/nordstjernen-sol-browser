@@ -33834,6 +33834,9 @@ static const char *kUa =
     "border-top-style: none; "
     "border-right-style: none; border-bottom-style: none; "
     "border-left-style: none; color: #101010; }\n"
+    "input[type=color i] { width: 50px; height: 27px; cursor: default; "
+    "border: 1px solid light-dark(#767676, #858585); "
+    "background-color: ButtonFace; color: ButtonText; }\n"
     "select, textarea { border-top-width: 1px; border-right-width: 1px; "
     "border-bottom-width: 1px; border-left-width: 1px; "
     "border-top-style: solid; border-right-style: solid; "
@@ -39630,6 +39633,27 @@ textarea_overflow_visible_to_auto(const ns_node *el, ns_style *s)
     }
 }
 
+static gboolean
+value_is_px(const ns_css_value *v, double px)
+{
+    return v && v->kind == NS_CSS_V_LENGTH &&
+           v->u.length.unit == NS_CSS_UNIT_PX && v->u.length.v == px;
+}
+
+static void
+color_input_turn_default_size(const ns_node *el, ns_style *s)
+{
+    if (!ns_node_is_tag(el, NS_TAG_INPUT) || !ns_css_writing_mode(s)) return;
+    const char *type = ns_element_get_attr(el, "type");
+    if (!type || g_ascii_strcasecmp(type, "color") != 0 ||
+        !value_is_px(s->values[NS_CSS_WIDTH], 50) ||
+        !value_is_px(s->values[NS_CSS_HEIGHT], 27))
+        return;
+    ns_css_value *length = s->values[NS_CSS_WIDTH];
+    s->values[NS_CSS_WIDTH] = s->values[NS_CSS_HEIGHT];
+    s->values[NS_CSS_HEIGHT] = length;
+}
+
 static double
 frame_edge_px(const ns_style *s, ns_css_prop prop)
 {
@@ -40317,6 +40341,7 @@ cascade_walk(ns_node *node,
             compute_registered_vars(s, parent_style, *root_px);
             strip_native_widget_decorations(node, s);
             textarea_overflow_visible_to_auto(node, s);
+            color_input_turn_default_size(node, s);
             if (display_contents_to_none(node, s)) have_key = FALSE;
             control_inline_to_inline_block(node, s);
             frame_inner_display_to_flow_root(node, s);

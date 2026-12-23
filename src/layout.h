@@ -274,6 +274,8 @@ void ns_box_range_parts(const ns_box *box, ns_range_parts *out);
 double ns_box_range_fraction_at(const ns_box *box, double x, double y);
 gboolean ns_node_is_date_input(const ns_node *n);
 double ns_date_indicator_extent(const ns_node *n, const ns_style *s);
+gboolean ns_box_color_swatch(const ns_box *box, double rect[4],
+                             guint8 rgb[3]);
 void ns_inline_layout_set_attrs(struct _PangoLayout *layout,
                                 struct _PangoAttrList *list, const ns_box *box);
 void ns_inline_offset_at(const ns_box *box, gsize byte, double *dx, double *dy);
