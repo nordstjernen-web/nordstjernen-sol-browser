@@ -51,10 +51,6 @@ typedef enum ns_inline_attr_kind {
     NS_INLINE_INPUT_FIELD,
     NS_INLINE_INPUT_FIELD_FOCUSED,
     NS_INLINE_BUTTON,
-    NS_INLINE_CHECKBOX,
-    NS_INLINE_CHECKBOX_CHECKED,
-    NS_INLINE_RADIO,
-    NS_INLINE_RADIO_CHECKED,
     NS_INLINE_PROGRESS,
     NS_INLINE_METER,
     NS_INLINE_FONT_SIZE,
@@ -284,8 +280,7 @@ gboolean ns_style_clones_edges(const ns_style *s);
 void ns_inline_apply_cloned_edges(struct _PangoAttrList *list, const ns_box *box);
 double ns_inline_cloned_edge_px(const ns_box *box, const ns_inline_attr *element,
                                 gsize byte, gboolean left);
-gboolean ns_inline_toggle_geometry(const ns_inline_attr *r, double *side,
-                                   double margins[4]);
+gboolean ns_box_is_native_toggle(const ns_box *box);
 typedef struct ns_range_parts {
     gboolean vertical;
     double frac;

@@ -34099,14 +34099,17 @@ static const char *kUa =
     ":is(input[type=\"reset\" i], input[type=\"button\" i], "
     "input[type=\"submit\" i], button) { text-align: center; }\n"
     "input, textarea, select { display: inline-block; }\n"
-    "input[type=checkbox i] { margin: 3px 3px 3px 4px; }\n"
-    "input[type=radio i] { margin: 3px 3px 0px 5px; }\n"
+    "input[type=checkbox i] { margin: 3px 3px 3px 4px; cursor: default; }\n"
+    "input[type=radio i] { margin: 3px 3px 0px 5px; cursor: default; "
+    "border-radius: 50%; }\n"
     "input, textarea, select { padding: 1px 2px; background-color: Field; "
     "border-top-width: 2px; border-right-width: 2px; "
     "border-bottom-width: 2px; border-left-width: 2px; "
     "border-top-style: inset; border-right-style: inset; "
     "border-bottom-style: inset; border-left-style: inset; "
     "border-color: light-dark(#767676, #858585); }\n"
+    ":is(input[type=checkbox i], input[type=radio i]) { padding: 0; "
+    "border: none; background-color: transparent; }\n"
     ":is(input[type=submit i], input[type=reset i], input[type=button i]) { "
     "padding: 1px 6px; color: ButtonText; white-space: pre; cursor: default; "
     "background-color: ButtonFace; "
@@ -40018,8 +40021,6 @@ strip_native_widget_decorations(const ns_node *el, ns_style *s)
         NS_CSS_BORDER_BOTTOM_STYLE, NS_CSS_BORDER_LEFT_STYLE,
         NS_CSS_BORDER_TOP_COLOR, NS_CSS_BORDER_RIGHT_COLOR,
         NS_CSS_BORDER_BOTTOM_COLOR, NS_CSS_BORDER_LEFT_COLOR,
-        NS_CSS_BORDER_TOP_LEFT_RADIUS, NS_CSS_BORDER_TOP_RIGHT_RADIUS,
-        NS_CSS_BORDER_BOTTOM_RIGHT_RADIUS, NS_CSS_BORDER_BOTTOM_LEFT_RADIUS,
         NS_CSS_PADDING_TOP, NS_CSS_PADDING_RIGHT,
         NS_CSS_PADDING_BOTTOM, NS_CSS_PADDING_LEFT,
         NS_CSS_BOX_SHADOW,
