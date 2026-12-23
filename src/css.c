@@ -10651,7 +10651,7 @@ ns_css_initial_value_text(const char *name)
         { "order",                      "0" },
         { "outline-offset",             "0px" },
         { "outline-style",              "none" },
-        { "outline-width",              "0px" },
+        { "outline-width",              "3px" },
         { "perspective",                "none" },
         { "perspective-origin",         "50% 50%" },
         { "transform-box",              "view-box" },
@@ -19894,6 +19894,21 @@ css_token_is_hashless_hex(const char *t)
     return TRUE;
 }
 
+static void
+replace_focus_ring_color(char **text)
+{
+    static const char name[] = "-webkit-focus-ring-color";
+    for (char *at = *text; *at; at++) {
+        if (g_ascii_strncasecmp(at, name, sizeof name - 1) != 0) continue;
+        char *replaced = g_strdup_printf("%.*srgb(0, 95, 204)%s",
+                                         (int)(at - *text), *text,
+                                         at + sizeof name - 1);
+        g_free(*text);
+        *text = replaced;
+        return;
+    }
+}
+
 static char *
 css_quirks_mode_value(const char *pname, const char *vtext)
 {
@@ -20131,6 +20146,8 @@ parse_declaration_block(const char **pp, const char *end,
         g_free(raw_vtext);
         gboolean important = FALSE;
         css_strip_important(vtext, &important);
+        if (strcmp(pname, "outline") == 0 || strcmp(pname, "outline-color") == 0)
+            replace_focus_ring_color(&vtext);
         char *quirk_vtext = css_quirks_mode_value(pname, vtext);
         if (quirk_vtext) {
             g_free(vtext);
@@ -34106,7 +34123,7 @@ static const char *kUa =
     "list-style: disclosure-closed inside; }\n"
     "details[open] > summary:first-of-type "
     "{ list-style-type: disclosure-open; }\n"
-    ":focus-visible { outline: 2px solid #1a73e8; outline-offset: 1px; }\n"
+    ":focus-visible { outline: auto 1px -webkit-focus-ring-color; }\n"
     "dialog:modal::backdrop { background-color: rgba(0, 0, 0, 0.1); }\n"
     "@keyframes -nd-view-transition-fade { from { opacity: 1; } to { opacity: 0; } }\n"
     "dialog:not([open]) { display: none; }\n"
@@ -35226,13 +35243,14 @@ cascade_mirror_flow_relative(GArray *matches, const ns_style *parent_style)
 }
 
 static void
-border_widths_default_to_medium(ns_style *out)
+line_widths_default_to_medium(ns_style *out)
 {
     static const struct { ns_css_prop width, style; } sides[] = {
         { NS_CSS_BORDER_TOP_WIDTH, NS_CSS_BORDER_TOP_STYLE },
         { NS_CSS_BORDER_RIGHT_WIDTH, NS_CSS_BORDER_RIGHT_STYLE },
         { NS_CSS_BORDER_BOTTOM_WIDTH, NS_CSS_BORDER_BOTTOM_STYLE },
         { NS_CSS_BORDER_LEFT_WIDTH, NS_CSS_BORDER_LEFT_STYLE },
+        { NS_CSS_OUTLINE_WIDTH, NS_CSS_OUTLINE_STYLE },
     };
     for (gsize i = 0; i < G_N_ELEMENTS(sides); i++) {
         const ns_css_value *style = out->values[sides[i].style];
@@ -35322,7 +35340,7 @@ cascade_for(GArray *matches, ns_style *out, const ns_style *parent_style,
     }
     if (parent_style)
         cascade_inherit_missing(out, parent_style, explicit_initial);
-    border_widths_default_to_medium(out);
+    line_widths_default_to_medium(out);
     out->scheme_dark = style_uses_dark_scheme(out);
     if (out->scheme_dark) style_resolve_dark_colors(out);
     if (ns_css_keyword_is(out->values[NS_CSS_COLOR], "currentcolor"))
