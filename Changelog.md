@@ -38,6 +38,10 @@ Changelog:
   Korean catalogues are complete too. Each lacked 74 strings, among them
   the zoom, print and save entries of the menu, link context menus,
   downloads, site permissions and plug-in dialogs.
+* Grid: a column of `minmax(200px, 100px)`, whose maximum is below its
+  minimum, is 200px wide and the `1fr` columns share what is left. They
+  shared the space as if it were 100px, so the grid was wider than its
+  box. A `max-content` minimum uses the max-content width.
 * Translations: 128 strings to translate instead of 193. Tooltips,
   menu entries and status messages that said the same thing in different
   words share one string, and the developer tools, the task manager's

@@ -16337,6 +16337,15 @@ grid_grow_tracks_equally(const double *room, int n, double amount,
     }
 }
 
+static double
+grid_track_min_floor(const ns_css_track *t, double pct_basis,
+                     double content_min, double content_max)
+{
+    if (t->min_kind == NS_CSS_TRACK_MAX_CONTENT) return content_max;
+    if (track_is_intrinsic(t->min_kind)) return content_min;
+    return track_min_px(t, pct_basis);
+}
+
 static void
 resolve_track_sizes_full(const ns_css_tracks *tr, double available_main,
                          double pct_basis,
@@ -16359,9 +16368,10 @@ resolve_track_sizes_full(const ns_css_tracks *tr, double available_main,
             fixed = grid_track_fixed_px(t, pct_basis);
             if (t->fit_content)
                 fixed = MIN(fixed, content_max ? content_max[i] : 0);
-            if (t->has_min && track_is_intrinsic(t->min_kind) &&
-                content_min && content_min[i] > fixed)
-                fixed = content_min[i];
+            if (t->has_min)
+                fixed = MAX(fixed, grid_track_min_floor(
+                    t, pct_basis, content_min ? content_min[i] : 0,
+                    content_max ? content_max[i] : 0));
             fixed_px[i] = fixed;
             total_fixed += fixed;
             break;
