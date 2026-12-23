@@ -8834,7 +8834,7 @@ clip_shape_path(cairo_t *cr, const ns_box *b, const ns_clip_shape *s)
 }
 
 static gboolean
-apply_clip_path(cairo_t *cr, const ns_box *b)
+add_clip_path(cairo_t *cr, const ns_box *b)
 {
     const char *cp = box_clip_path_text(b);
     if (!cp) return FALSE;
@@ -8847,13 +8847,51 @@ apply_clip_path(cairo_t *cr, const ns_box *b)
                                             &shape);
     g_free(computed);
     if (!ok) return FALSE;
-    cairo_fill_rule_t rule = cairo_get_fill_rule(cr);
     cairo_new_path(cr);
     clip_shape_path(cr, b, &shape);
-    cairo_clip(cr);
-    cairo_set_fill_rule(cr, rule);
     ns_clip_shape_clear(&shape);
     return TRUE;
+}
+
+static gboolean
+apply_clip_path(cairo_t *cr, const ns_box *b)
+{
+    cairo_fill_rule_t rule = cairo_get_fill_rule(cr);
+    if (!add_clip_path(cr, b)) return FALSE;
+    cairo_clip(cr);
+    cairo_set_fill_rule(cr, rule);
+    return TRUE;
+}
+
+static gboolean
+point_misses_box(const ns_box *b, double x, double y)
+{
+    if (b->paint_bottom > b->paint_top &&
+        (y < b->paint_top - 1.0 || y > b->paint_bottom + 1.0))
+        return TRUE;
+    if (b->first_child || b->inline_atomics || b->text) return FALSE;
+    double left = b->x + b->margin.left, top = b->y + b->margin.top;
+    return x < left || y < top ||
+           x > left + b->border.left + b->padding.left + b->content_width +
+                   b->padding.right + b->border.right ||
+           y > top + b->border.top + b->padding.top + b->content_height +
+                   b->padding.bottom + b->border.bottom;
+}
+
+#define NS_CLIP_PATH_HIT_MAX (64 * 1024)
+
+gboolean
+ns_paint_clip_path_hides_point(const ns_box *b, double x, double y)
+{
+    const char *cp = box_clip_path_text(b);
+    if (!cp || strlen(cp) > NS_CLIP_PATH_HIT_MAX) return FALSE;
+    if (point_misses_box(b, x, y)) return TRUE;
+    cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_A8, 1, 1);
+    cairo_t *cr = cairo_create(surface);
+    gboolean hidden = add_clip_path(cr, b) && !cairo_in_fill(cr, x, y);
+    cairo_destroy(cr);
+    cairo_surface_destroy(surface);
+    return hidden;
 }
 
 static double
