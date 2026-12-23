@@ -232,6 +232,9 @@ void           ns_pango_layout_line_get_emphasis    (NsPangoLayoutLine          
                                                    int                        *above,
                                                    int                        *below);
 NS_PANGO_AVAILABLE_IN_ALL
+int            ns_pango_font_get_letter_height      (NsPangoFont                 *font,
+                                                   gboolean                    capital);
+NS_PANGO_AVAILABLE_IN_ALL
 void           ns_pango_layout_run_get_css_extents  (NsPangoLayoutRun            *run,
                                                    int                         line_height,
                                                    gboolean                    normal,

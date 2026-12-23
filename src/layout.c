@@ -2660,6 +2660,7 @@ typedef struct ns_atomic_raw {
     ns_box *box;
     double rise;
     gboolean out_of_flow;
+    const ns_style *parent_style;
 } ns_atomic_raw;
 
 static gunichar
@@ -3112,10 +3113,12 @@ vertical_align_script_rise(const ns_style *s, const ns_style *ps)
 }
 
 static double
-atomic_vertical_align_rise(const ns_node *n, const ns_style *s,
-                           GHashTable *styles)
+atomic_vertical_align_rise(const ns_style *s, const ns_style *parent_style)
 {
-    return vertical_align_script_rise(s, inline_parent_box_style(n, styles));
+    const ns_css_value *va = s ? s->values[NS_CSS_VERTICAL_ALIGN] : NULL;
+    if (va && (va->kind == NS_CSS_V_LENGTH || va->kind == NS_CSS_V_CALC))
+        return inline_vertical_align_length(va, s);
+    return vertical_align_script_rise(s, parent_style);
 }
 
 static double
@@ -4451,7 +4454,12 @@ append_pseudo_image(collector_ctx *ctx, const ns_style *ps,
     if (!url) return FALSE;
     ns_box *image = build_image_box_for(host, url, 1.0);
     image->style = ps;
-    ns_atomic_raw rec = { .start = ctx->out->len, .box = image };
+    const ns_style *host_style = g_hash_table_lookup(ctx->styles, host);
+    ns_atomic_raw rec = {
+        .start = ctx->out->len, .box = image,
+        .rise = atomic_vertical_align_rise(ps, host_style),
+        .parent_style = host_style,
+    };
     g_string_append(ctx->out, "\xef\xbf\xbc");
     g_array_append_val(ctx->atomics, rec);
     return TRUE;
@@ -4472,11 +4480,12 @@ append_pseudo_inline(collector_ctx *ctx, const ns_style *ps,
     if (ctx->atomics && ns_display_is_atomic_inline(ns_css_display_of(ps))) {
         char *txt = resolve_pseudo_content(
             ps->values[NS_CSS_CONTENT]->u.keyword, host, ps);
+        const ns_style *host_style = g_hash_table_lookup(ctx->styles, host);
         ns_atomic_raw rec = {
             .start = ctx->out->len,
             .box = pseudo_block_with_text(ps, txt, host),
-            .rise = vertical_align_script_rise(
-                ps, g_hash_table_lookup(ctx->styles, host)),
+            .rise = atomic_vertical_align_rise(ps, host_style),
+            .parent_style = host_style,
         };
         g_free(txt);
         g_string_append(ctx->out, "\xef\xbf\xbc");
@@ -4842,9 +4851,11 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
         ns_box *sub = build_block(n, ctx->styles);
         g_inline_collect_depth = saved_collect_depth;
         if (sub) {
+            const ns_style *parent = inline_parent_box_style(n, ctx->styles);
             ns_atomic_raw rec = {
                 .start = ctx->out->len, .box = sub,
-                .rise = atomic_vertical_align_rise(n, s, ctx->styles),
+                .rise = atomic_vertical_align_rise(s, parent),
+                .parent_style = parent,
             };
             g_string_append(ctx->out, "\xef\xbf\xbc");
             g_array_append_val(ctx->atomics, rec);
@@ -6347,6 +6358,7 @@ build_inline_run_impl(const ns_node *first, const ns_node *last_excl,
         ns_inline_atomic ia = {
             .byte_off = ns, .box = rr->box, .rise_px = rr->rise,
             .out_of_flow = rr->out_of_flow,
+            .parent_style = rr->parent_style,
         };
         if (rr->box && !rr->box->parent) rr->box->parent = box;
         g_array_append_val(box->inline_atomics, ia);
@@ -7077,7 +7089,8 @@ build_pseudo_inline_for(const ns_style *ps, const ns_node *host,
         run->inline_atomics = g_array_new(FALSE, FALSE, sizeof(ns_inline_atomic));
         ns_inline_atomic ia = {
             .byte_off = 0, .box = inner,
-            .rise_px = vertical_align_script_rise(ps, host_style),
+            .rise_px = atomic_vertical_align_rise(ps, host_style),
+            .parent_style = host_style,
         };
         inner->parent = run;
         g_array_append_val(run->inline_atomics, ia);
@@ -8690,41 +8703,64 @@ inline_apply_toggle_shapes(NsPangoAttrList *list, const ns_box *box)
     }
 }
 
+static double inline_atomic_outer_height(const ns_box *atomic);
+
+static void
+inline_atomic_parent_metrics(const ns_inline_atomic *a, double *ascent,
+                             double *descent, double *ex)
+{
+    const ns_style *s = a->parent_style ? a->parent_style : a->box->style;
+    double fs = length_or(s ? s->values[NS_CSS_FONT_SIZE] : NULL, 16);
+    ns_css_font_metrics fm = { 0 };
+    *ascent = fs * 0.8;
+    *descent = fs * 0.2;
+    *ex = fs * 0.5;
+    if (!s || !ns_paint_style_font_metrics(s, &fm)) return;
+    *ascent = fm.ascent_px;
+    *descent = fm.descent_px;
+    if (fm.ex_px > 0) *ex = fm.ex_px;
+}
+
+static double
+inline_atomic_ascent(const ns_inline_atomic *a)
+{
+    const ns_box *ab = a->box;
+    double h = MAX(inline_atomic_outer_height(ab), 0);
+    const char *va = ab->style
+        ? ns_style_keyword(ab->style, NS_CSS_VERTICAL_ALIGN) : NULL;
+    if (va && (strcmp(va, "middle") == 0 || g_str_has_prefix(va, "text-"))) {
+        double ascent, descent, ex;
+        inline_atomic_parent_metrics(a, &ascent, &descent, &ex);
+        return a->rise_px + (strcmp(va, "middle") == 0 ? (h + ex) / 2.0
+                             : strcmp(va, "text-top") == 0 ? ascent
+                                                           : h - descent);
+    }
+    double baseline;
+    if (ab->kind == NS_BOX_MATH) {
+        double width = 0, ascent = 0, descent = 0;
+        ns_math_measure(ab->dom,
+                        length_or(ab->style ? ab->style->values[NS_CSS_FONT_SIZE]
+                                            : NULL, 16),
+                        &width, &ascent, &descent);
+        baseline = ab->margin.top + ab->border.top + ab->padding.top + ascent;
+    } else if (!inline_atomic_baseline(ab, &baseline)) {
+        baseline = h;
+    }
+    return baseline + a->rise_px;
+}
+
 void
 ns_inline_apply_atomic_shapes(NsPangoAttrList *list, const ns_box *box)
 {
     if (!box) return;
     inline_apply_toggle_shapes(list, box);
     if (box->inline_atomics) {
-        double max_asc = 0;
+        double line_ascent = 0;
         for (guint i = 0; i < box->inline_atomics->len; i++) {
             const ns_inline_atomic *a =
                 &g_array_index(box->inline_atomics, ns_inline_atomic, i);
-            const ns_box *ab = a->box;
-            if (!ab) continue;
-            double h = ab->margin.top + ab->border.top + ab->padding.top +
-                       ab->content_height +
-                       ab->padding.bottom + ab->border.bottom + ab->margin.bottom;
-            if (h < 0) h = 0;
-            double fs = length_or(ab->style ? ab->style->values[NS_CSS_FONT_SIZE]
-                                            : NULL, 16);
-            double xh = fs * 0.5;
-            const char *va = ab->style
-                ? ns_style_keyword(ab->style, NS_CSS_VERTICAL_ALIGN) : NULL;
-            double a_asc = h;
-            double ab_baseline;
-            if (inline_atomic_baseline(ab, &ab_baseline))
-                a_asc = ab_baseline;
-            if (va) {
-                if (strcmp(va, "middle") == 0)      a_asc = h / 2 + xh / 2;
-                else if (a->rise_px != 0)           a_asc = h + a->rise_px;
-                else if (strcmp(va, "top") == 0 ||
-                         strcmp(va, "text-top") == 0 ||
-                         strcmp(va, "bottom") == 0 ||
-                         strcmp(va, "text-bottom") == 0)
-                    a_asc = fs * 0.8;
-            }
-            if (a_asc > max_asc) max_asc = a_asc;
+            if (a->box && inline_atomic_edge_of(a->box) == INLINE_EDGE_NONE)
+                line_ascent = MAX(line_ascent, inline_atomic_ascent(a));
         }
         for (guint i = 0; i < box->inline_atomics->len; i++) {
             const ns_inline_atomic *a =
@@ -8734,38 +8770,15 @@ ns_inline_apply_atomic_shapes(NsPangoAttrList *list, const ns_box *box)
             double w = ab->margin.left + ab->border.left + ab->padding.left +
                        ab->content_width +
                        ab->padding.right + ab->border.right + ab->margin.right;
-            double h = ab->margin.top + ab->border.top + ab->padding.top +
-                       ab->content_height +
-                       ab->padding.bottom + ab->border.bottom + ab->margin.bottom;
+            double h = MAX(inline_atomic_outer_height(ab), 0);
             if (w < 0) w = 0;
-            if (h < 0) h = 0;
-            double fs = length_or(ab->style ? ab->style->values[NS_CSS_FONT_SIZE]
-                                            : NULL, 16);
-            double asc = fs * 0.8, desc = fs * 0.2, xh = fs * 0.5;
-            ns_css_font_metrics fm = { 0 };
-            if (ab->style && ns_paint_style_font_metrics(ab->style, &fm)) {
-                asc = fm.ascent_px;
-                desc = fm.descent_px;
-            }
-            double top = -h;
-            double ab_baseline;
-            if (inline_atomic_baseline(ab, &ab_baseline))
-                top = -ab_baseline;
-            if (ab->kind == NS_BOX_MATH) {
-                double mw = 0, ma = 0, md = 0;
-                ns_math_measure(ab->dom, fs, &mw, &ma, &md);
-                top = -(ab->margin.top + ab->border.top + ab->padding.top + ma);
-            }
-            const char *va = ab->style
-                ? ns_style_keyword(ab->style, NS_CSS_VERTICAL_ALIGN) : NULL;
-            if (va) {
-                double line_asc = max_asc > asc ? max_asc : asc;
-                if (strcmp(va, "middle") == 0)           top = -(h / 2 + xh / 2);
-                else if (strcmp(va, "text-top") == 0)    top = -asc;
-                else if (strcmp(va, "top") == 0)         top = -line_asc;
-                else if (strcmp(va, "text-bottom") == 0) top = desc - h;
-                else if (strcmp(va, "bottom") == 0)      top = desc - h;
-                else if (a->rise_px != 0)                top -= a->rise_px;
+            double top = -inline_atomic_ascent(a);
+            inline_line_edge edge = inline_atomic_edge_of(ab);
+            if (edge != INLINE_EDGE_NONE) {
+                double ascent, descent, ex;
+                inline_atomic_parent_metrics(a, &ascent, &descent, &ex);
+                top = edge == INLINE_EDGE_TOP ? -MAX(line_ascent, ascent)
+                                              : descent - h;
             }
             NsPangoRectangle r = { 0, ns_paint_int_saturate(top * NS_PANGO_SCALE),
                                  ns_paint_int_saturate(w * NS_PANGO_SCALE), ns_paint_int_saturate(h * NS_PANGO_SCALE) };
