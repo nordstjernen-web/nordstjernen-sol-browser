@@ -1580,12 +1580,16 @@ static void
 conic_color_at(const ns_css_gradient *gr, double frac,
                double *r, double *g, double *b, double *a)
 {
-    double pos = frac + gr->from_deg / 360.0;
+    double pos = frac - gr->from_deg / 360.0;
     pos -= floor(pos);
     if (!(pos >= 0.0 && pos < 1.0)) pos = 0.0;
-    if (gr->repeating) {
-        double cper = gr->stops[gr->n_stops - 1].pos;
-        if (cper > 0) pos = fmod(pos, cper);
+    double first = gr->stops[0].pos;
+    double period = gr->stops[gr->n_stops - 1].pos - first;
+    if (gr->repeating && period > 0) {
+        pos = fmod(pos - first, period);
+        pos += pos < 0 ? first + period : first;
+    } else if (gr->repeating) {
+        pos = first + 1.0;
     }
     int lo = 0;
     while (lo + 1 < gr->n_stops && gr->stops[lo + 1].pos < pos) lo++;
@@ -1666,6 +1670,41 @@ gradient_stop_fractions(const ns_css_gradient *gr, double line_len,
     }
 }
 
+#define CONIC_BASE_SECTORS 24
+#define CONIC_MAX_EDGES 8192
+
+static int
+conic_edge_cmp(gconstpointer a, gconstpointer b)
+{
+    double x = *(const double *)a, y = *(const double *)b;
+    return (x > y) - (x < y);
+}
+
+static GArray *
+conic_sector_edges(const ns_css_gradient *gr)
+{
+    GArray *edges = g_array_new(FALSE, FALSE, sizeof(double));
+    for (int k = 0; k <= CONIC_BASE_SECTORS; k++) {
+        double edge = k / (double)CONIC_BASE_SECTORS;
+        g_array_append_val(edges, edge);
+    }
+    double first = gr->stops[0].pos;
+    double period = gr->stops[gr->n_stops - 1].pos - first;
+    double turns = gr->repeating && period > 0 ? ceil(1.0 / period) + 1 : 1;
+    if (!(turns * gr->n_stops <= CONIC_MAX_EDGES)) turns = 1;
+    double start = turns > 1 ? first - ceil(first / period) * period - first : 0;
+    for (int turn = 0; turn < (int)turns; turn++)
+        for (int s = 0; s < gr->n_stops; s++) {
+            double edge = gr->stops[s].pos + start + turn * period;
+            if (turns > 1 && !(edge >= 0 && edge <= 1)) continue;
+            edge += gr->from_deg / 360.0;
+            edge -= floor(edge);
+            g_array_append_val(edges, edge);
+        }
+    g_array_sort(edges, conic_edge_cmp);
+    return edges;
+}
+
 static void
 paint_bg_gradient_core(cairo_t *cr, const ns_css_gradient *gr,
                        double border_x, double border_y,
@@ -1677,32 +1716,16 @@ paint_bg_gradient_core(cairo_t *cr, const ns_css_gradient *gr,
     double cx = border_x + gr->center_x * border_w + gr->center_x_px;
     double cy = border_y + gr->center_y * border_h + gr->center_y_px;
     if (gr->conic && gr->n_stops > 0) {
-        enum { CONIC_BASE = 24, CONIC_CAP = 96 };
-        double bnd[CONIC_CAP];
-        int nb = 0;
-        for (int k = 0; k <= CONIC_BASE; k++)
-            bnd[nb++] = k / (double)CONIC_BASE;
-        double off = gr->from_deg / 360.0;
-        for (int s = 0; s < gr->n_stops && nb < CONIC_CAP; s++) {
-            double rel_pos = gr->stops[s].pos - off;
-            rel_pos -= floor(rel_pos);
-            bnd[nb++] = rel_pos;
-            if (nb < CONIC_CAP) bnd[nb++] = rel_pos;
-        }
-        for (int i = 1; i < nb; i++) {
-            double key = bnd[i];
-            int j = i - 1;
-            while (j >= 0 && bnd[j] > key) { bnd[j + 1] = bnd[j]; j--; }
-            bnd[j + 1] = key;
-        }
+        GArray *edges = conic_sector_edges(gr);
         double r_outer = sqrt(border_w * border_w + border_h * border_h) /
-                         cos(G_PI / CONIC_BASE);
+                         cos(G_PI / CONIC_BASE_SECTORS);
         cairo_save(cr);
         rounded_rect_path(cr, clip_x, clip_y, clip_w, clip_h, radii);
         cairo_clip(cr);
         cairo_pattern_t *mesh = cairo_pattern_create_mesh();
-        for (int i = 0; i + 1 < nb; i++) {
-            double f1 = bnd[i], f2 = bnd[i + 1];
+        for (guint i = 0; i + 1 < edges->len; i++) {
+            double f1 = g_array_index(edges, double, i);
+            double f2 = g_array_index(edges, double, i + 1);
             double span = f2 - f1;
             if (span < 1e-6) continue;
             double eps = span * 1e-3;
@@ -1724,6 +1747,7 @@ paint_bg_gradient_core(cairo_t *cr, const ns_css_gradient *gr,
             cairo_mesh_pattern_set_corner_color_rgba(mesh, 3, r2, g2, b2, al2);
             cairo_mesh_pattern_end_patch(mesh);
         }
+        g_array_free(edges, TRUE);
         cairo_set_source(cr, mesh);
         cairo_paint(cr);
         cairo_pattern_destroy(mesh);
