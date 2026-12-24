@@ -121,12 +121,16 @@ ns_lock_event_dispatch(gpointer data)
     ns_lock_event *event = data;
     ns_lock_client *client = event->client;
     if (!client->js) return G_SOURCE_REMOVE;
+    JSValue id_val = JS_NewInt64(client->ctx, event->id);
+    JSValue outcome_val = JS_NewInt32(client->ctx, event->outcome);
     JSValueConst args[3] = {
         client->deliver,
-        JS_NewInt64(client->ctx, event->id),
-        JS_NewInt32(client->ctx, event->outcome),
+        id_val,
+        outcome_val,
     };
     ns_js_queue_message_task(client->ctx, ns_lock_deliver_job, 3, args);
+    JS_FreeValue(client->ctx, id_val);
+    JS_FreeValue(client->ctx, outcome_val);
     ns_js_worker_note_work(client->js);
     return G_SOURCE_REMOVE;
 }
