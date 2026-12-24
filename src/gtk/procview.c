@@ -746,11 +746,15 @@ static ns_rproc_http *
 pv_swap_proc(NsProcView *v, ns_rproc_http *newp)
 {
     if (newp) {
-        ns_rproc_http_set_opener(newp, v->opener_token, v->opener_origin);
-        ns_rproc_http_set_webauthn_support(newp, ns_webauthn_support_flags());
         g_mutex_lock(&v->proc_lock);
+        char *opener_token = g_strdup(v->opener_token);
+        char *opener_origin = g_strdup(v->opener_origin);
         char *storage = g_strdup(v->session_storage);
         g_mutex_unlock(&v->proc_lock);
+        ns_rproc_http_set_opener(newp, opener_token, opener_origin);
+        g_free(opener_token);
+        g_free(opener_origin);
+        ns_rproc_http_set_webauthn_support(newp, ns_webauthn_support_flags());
         if (storage && *storage)
             ns_rproc_http_session_storage_set(newp, storage);
         g_free(storage);
@@ -4560,11 +4564,11 @@ void
 ns_proc_view_set_opener(NsProcView *v, const char *token, const char *origin)
 {
     if (!v) return;
+    g_mutex_lock(&v->proc_lock);
     g_free(v->opener_token);
     g_free(v->opener_origin);
     v->opener_token = token && *token ? g_strdup(token) : NULL;
     v->opener_origin = origin && *origin ? g_strdup(origin) : NULL;
-    g_mutex_lock(&v->proc_lock);
     if (v->proc)
         ns_rproc_http_set_opener(v->proc, v->opener_token, v->opener_origin);
     g_mutex_unlock(&v->proc_lock);
