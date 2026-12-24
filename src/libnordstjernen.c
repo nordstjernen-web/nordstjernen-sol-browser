@@ -226,6 +226,8 @@ browser_prune_cached_nodes(ns_browser *browser)
         browser->range_drag = NULL;
         g_clear_pointer(&browser->range_drag_start, g_free);
     }
+    if (browser->resize_node && !browser_node_alive(browser, browser->resize_node))
+        browser->resize_node = NULL;
 }
 
 static guint64
@@ -4398,6 +4400,10 @@ browser_resize_drag(ns_browser *browser, int x, int y)
     browser_resize_apply(browser, w, h);
     if (browser->resize_calibrated) return 1;
     browser_flush(browser);
+    if (!browser_node_alive(browser, browser->resize_node)) {
+        browser->resize_node = NULL;
+        return 1;
+    }
     double rx, ry, rw, rh;
     if (browser_node_border_rect(browser, browser->resize_node,
                                  &rx, &ry, &rw, &rh)) {
@@ -4452,8 +4458,13 @@ ns_browser_scrollbar_press(ns_browser *browser, int x, int y)
 int
 ns_browser_scrollbar_drag(ns_browser *browser, int x, int y)
 {
-    if (browser && browser->resize_node)
+    if (browser && browser->resize_node) {
+        if (!browser_node_alive(browser, browser->resize_node)) {
+            browser->resize_node = NULL;
+            return 0;
+        }
         return browser_resize_drag(browser, x, y);
+    }
     if (!browser || !browser->sb_dragging) return 0;
     ns_box *box = browser->sb_box;
     if (browser->sb_node)

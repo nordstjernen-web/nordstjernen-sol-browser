@@ -20077,19 +20077,32 @@ ns_nav_navigate(JSContext *ctx, JSValueConst this_val,
         ret = ns_nav_result(ctx, committed, finished);
     } else {
         JS_FreeValue(ctx, ev);
+        const char *reject_msg = NULL;
         if (!raw_allowed) {
             ns_location_log_blocked(js, raw_copy ? raw_copy : url);
+            reject_msg = "navigate: URL scheme is not allowed";
         } else {
             JSContext *caller = JS_GetCallerRealm(ctx);
-            if (js->nav_cb && !ns_location_nav_in_iframe(js) &&
-                ns_js_realm_may_navigate_top(js, caller ? caller : ctx))
+            if (ns_location_nav_in_iframe(js) ||
+                !ns_js_realm_may_navigate_top(js, caller ? caller : ctx)) {
+                reject_msg = "navigate: navigation is not permitted";
+            } else if (js->nav_cb) {
                 js->nav_cb(url, FALSE, js->nav_user_data);
+            }
         }
-        JSValue cur1 = ns_nav_current_entry_value(ctx, js);
-        JSValue cur2 = ns_nav_current_entry_value(ctx, js);
-        ret = ns_nav_result(ctx,
-            ns_nav_settled_promise(ctx, cur1, FALSE),
-            ns_nav_settled_promise(ctx, cur2, FALSE));
+        if (reject_msg) {
+            ret = ns_nav_result(ctx,
+                ns_nav_settled_promise(ctx, ns_nav_dom_error(ctx, "SecurityError",
+                    reject_msg), TRUE),
+                ns_nav_settled_promise(ctx, ns_nav_dom_error(ctx, "SecurityError",
+                    reject_msg), TRUE));
+        } else {
+            JSValue cur1 = ns_nav_current_entry_value(ctx, js);
+            JSValue cur2 = ns_nav_current_entry_value(ctx, js);
+            ret = ns_nav_result(ctx,
+                ns_nav_settled_promise(ctx, cur1, FALSE),
+                ns_nav_settled_promise(ctx, cur2, FALSE));
+        }
     }
     JS_FreeValue(ctx, state);
     JS_FreeValue(ctx, info);
@@ -32271,21 +32284,27 @@ ns_worker_script_url_allowed(ns_worker_host *host, const char *url,
         if (out_error) *out_error = g_strdup("Worker script URL is empty");
         return FALSE;
     }
-    if (g_str_has_prefix(url, "data:") || g_str_has_prefix(url, "blob:") ||
-        g_str_has_prefix(url, "about:")) {
+    if (g_ascii_strncasecmp(url, "data:", 5) == 0 ||
+        g_ascii_strncasecmp(url, "blob:", 5) == 0 ||
+        g_ascii_strncasecmp(url, "about:", 6) == 0) {
         if (out_error) *out_error = g_strdup("Worker scripts require http, https, or file URLs");
         return FALSE;
     }
     const char *base = host ? host->base_url : NULL;
-    if (base && g_str_has_prefix(base, "https://") &&
-        g_str_has_prefix(url, "http://")) {
+    if (base && g_ascii_strncasecmp(base, "https://", 8) == 0 &&
+        g_ascii_strncasecmp(url, "http://", 7) == 0) {
         if (out_error) *out_error = g_strdup("Worker script blocked as mixed content");
         return FALSE;
     }
-    if (base && g_str_has_prefix(base, "file:"))
-        return g_str_has_prefix(url, "file:");
+    if (base && g_ascii_strncasecmp(base, "file:", 5) == 0)
+        return g_ascii_strncasecmp(url, "file:", 5) == 0;
+    if (g_ascii_strncasecmp(url, "file:", 5) == 0) {
+        if (out_error) *out_error =
+            g_strdup("Worker script blocked by same-origin policy");
+        return FALSE;
+    }
     if (allow_cross_origin) {
-        if (ns_url_is_http_or_https(url) || g_str_has_prefix(url, "file:"))
+        if (ns_url_is_http_or_https(url))
             return TRUE;
         if (out_error) *out_error =
             g_strdup("Worker scripts require http, https, or file URLs");
@@ -32297,7 +32316,7 @@ ns_worker_script_url_allowed(ns_worker_host *host, const char *url,
             g_strdup("Worker script blocked by same-origin policy");
         return FALSE;
     }
-    return ns_url_is_http_or_https(url) || g_str_has_prefix(url, "file:");
+    return ns_url_is_http_or_https(url);
 }
 
 static char *
