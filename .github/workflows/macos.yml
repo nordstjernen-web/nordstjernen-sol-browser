@@ -357,27 +357,19 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-      # Notarise + staple when the App Store Connect credentials are present;
-      # otherwise the .dmg ships ad-hoc and users clear the quarantine flag
-      # once. Non-fatal on ordinary pushes so a notary outage never fails the
-      # build; fatal for a release, which must ship a notarised .dmg.
+      # Releases only: an ordinary push or pull request is signed but never
+      # sent to Apple's notary service.
       - name: Notarize and staple the .dmg
         id: notarize
-        if: hashFiles('dist/nordstjernen-*-macos-*.dmg') != ''
-        continue-on-error: ${{ !inputs.release }}
+        if: inputs.release && hashFiles('dist/nordstjernen-*-macos-*.dmg') != ''
         env:
           MACOS_NOTARY_APPLE_ID: ${{ secrets.MACOS_NOTARY_APPLE_ID }}
           MACOS_NOTARY_TEAM_ID: ${{ secrets.MACOS_NOTARY_TEAM_ID }}
           MACOS_NOTARY_PASSWORD: ${{ secrets.MACOS_NOTARY_PASSWORD }}
-          NS_RELEASE: ${{ inputs.release && '1' || '' }}
         run: |
           if [ -z "${MACOS_NOTARY_PASSWORD}" ]; then
-            if [ -n "$NS_RELEASE" ]; then
-              echo "::error::A release needs the MACOS_NOTARY_APPLE_ID, MACOS_NOTARY_TEAM_ID and MACOS_NOTARY_PASSWORD secrets."
-              exit 1
-            fi
-            echo "No MACOS_NOTARY_PASSWORD secret; skipping notarization."
-            exit 0
+            echo "::error::A release needs the MACOS_NOTARY_APPLE_ID, MACOS_NOTARY_TEAM_ID and MACOS_NOTARY_PASSWORD secrets."
+            exit 1
           fi
           DMG=$(ls dist/nordstjernen-*-macos-*.dmg | head -1)
           echo "Notarizing $DMG"
@@ -407,18 +399,11 @@ jobs:
       # signature with its stapled ticket, then the .app inside it.
       - name: Gatekeeper assessment of the notarised .dmg
         if: steps.notarize.outcome == 'success' && hashFiles('dist/nordstjernen-*-macos-*.dmg') != ''
-        continue-on-error: ${{ !inputs.release }}
-        env:
-          NS_RELEASE: ${{ inputs.release && '1' || '' }}
         run: |
           DMG=$(ls dist/nordstjernen-*-macos-*.dmg | head -1)
           if ! xcrun stapler validate "$DMG" >/dev/null 2>&1; then
-            if [ -n "$NS_RELEASE" ]; then
-              echo "::error::$DMG carries no notarisation ticket."
-              exit 1
-            fi
-            echo "$DMG was not notarised; skipping the Gatekeeper check."
-            exit 0
+            echo "::error::$DMG carries no notarisation ticket."
+            exit 1
           fi
           spctl -a -vv -t open --context context:primary-signature "$DMG"
           MNT=$(mktemp -d)

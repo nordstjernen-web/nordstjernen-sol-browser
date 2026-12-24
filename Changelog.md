@@ -3,6 +3,8 @@ Changelog:
 
 1.0.61-dev:
 ======
+* Build: the macOS workflow sends the `.dmg` to Apple's notary service only
+  for releases, no longer on every push and pull request.
 * Unused code is gone: six engine functions, a WebAuthn helper, a user
   agent constant, a leftover ownerDocument check and four polyfill helpers
   that nothing called.
