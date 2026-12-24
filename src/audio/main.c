@@ -484,8 +484,8 @@ ah_seek(void *opaque, int64_t off, int whence)
     if (whence == AVSEEK_SIZE) return (int64_t)m->len;
     int64_t base = (whence == SEEK_CUR) ? (int64_t)m->pos
                  : (whence == SEEK_END) ? (int64_t)m->len : 0;
+    if (off < -base || off > (int64_t)m->len - base) return -1;
     int64_t np = base + off;
-    if (np < 0 || (size_t)np > m->len) return -1;
     m->pos = (size_t)np;
     return np;
 }
