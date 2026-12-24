@@ -32271,21 +32271,27 @@ ns_worker_script_url_allowed(ns_worker_host *host, const char *url,
         if (out_error) *out_error = g_strdup("Worker script URL is empty");
         return FALSE;
     }
-    if (g_str_has_prefix(url, "data:") || g_str_has_prefix(url, "blob:") ||
-        g_str_has_prefix(url, "about:")) {
+    if (g_ascii_strncasecmp(url, "data:", 5) == 0 ||
+        g_ascii_strncasecmp(url, "blob:", 5) == 0 ||
+        g_ascii_strncasecmp(url, "about:", 6) == 0) {
         if (out_error) *out_error = g_strdup("Worker scripts require http, https, or file URLs");
         return FALSE;
     }
     const char *base = host ? host->base_url : NULL;
-    if (base && g_str_has_prefix(base, "https://") &&
-        g_str_has_prefix(url, "http://")) {
+    if (base && g_ascii_strncasecmp(base, "https://", 8) == 0 &&
+        g_ascii_strncasecmp(url, "http://", 7) == 0) {
         if (out_error) *out_error = g_strdup("Worker script blocked as mixed content");
         return FALSE;
     }
-    if (base && g_str_has_prefix(base, "file:"))
-        return g_str_has_prefix(url, "file:");
+    if (base && g_ascii_strncasecmp(base, "file:", 5) == 0)
+        return g_ascii_strncasecmp(url, "file:", 5) == 0;
+    if (g_ascii_strncasecmp(url, "file:", 5) == 0) {
+        if (out_error) *out_error =
+            g_strdup("Worker script blocked by same-origin policy");
+        return FALSE;
+    }
     if (allow_cross_origin) {
-        if (ns_url_is_http_or_https(url) || g_str_has_prefix(url, "file:"))
+        if (ns_url_is_http_or_https(url))
             return TRUE;
         if (out_error) *out_error =
             g_strdup("Worker scripts require http, https, or file URLs");
@@ -32297,7 +32303,7 @@ ns_worker_script_url_allowed(ns_worker_host *host, const char *url,
             g_strdup("Worker script blocked by same-origin policy");
         return FALSE;
     }
-    return ns_url_is_http_or_https(url) || g_str_has_prefix(url, "file:");
+    return ns_url_is_http_or_https(url);
 }
 
 static char *
