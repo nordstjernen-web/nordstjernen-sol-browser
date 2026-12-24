@@ -325,8 +325,12 @@ ns_es_header_cb(char *buffer, size_t size, size_t nitems, void *userdata)
         p->allow_credentials = strcmp(value, "true") == 0;
     } else if (total >= 13 &&
                !g_ascii_strncasecmp(buffer, "Content-Type:", 13)) {
-        if (g_strstr_len(buffer, total, "text/event-stream"))
-            p->is_event_stream = TRUE;
+        g_autofree char *value = g_strndup(buffer + 13, total - 13);
+        char *semi = strchr(value, ';');
+        if (semi) *semi = '\0';
+        g_strstrip(value);
+        p->is_event_stream =
+            g_ascii_strcasecmp(value, "text/event-stream") == 0;
     } else if (total <= 2) {
         if (ns_es_status_redirects(p->status) && p->location) {
             if (!ns_es_cors_allows(p)) p->fatal = TRUE;
