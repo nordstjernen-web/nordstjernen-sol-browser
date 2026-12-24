@@ -20077,19 +20077,32 @@ ns_nav_navigate(JSContext *ctx, JSValueConst this_val,
         ret = ns_nav_result(ctx, committed, finished);
     } else {
         JS_FreeValue(ctx, ev);
+        const char *reject_msg = NULL;
         if (!raw_allowed) {
             ns_location_log_blocked(js, raw_copy ? raw_copy : url);
+            reject_msg = "navigate: URL scheme is not allowed";
         } else {
             JSContext *caller = JS_GetCallerRealm(ctx);
-            if (js->nav_cb && !ns_location_nav_in_iframe(js) &&
-                ns_js_realm_may_navigate_top(js, caller ? caller : ctx))
+            if (ns_location_nav_in_iframe(js) ||
+                !ns_js_realm_may_navigate_top(js, caller ? caller : ctx)) {
+                reject_msg = "navigate: navigation is not permitted";
+            } else if (js->nav_cb) {
                 js->nav_cb(url, FALSE, js->nav_user_data);
+            }
         }
-        JSValue cur1 = ns_nav_current_entry_value(ctx, js);
-        JSValue cur2 = ns_nav_current_entry_value(ctx, js);
-        ret = ns_nav_result(ctx,
-            ns_nav_settled_promise(ctx, cur1, FALSE),
-            ns_nav_settled_promise(ctx, cur2, FALSE));
+        if (reject_msg) {
+            ret = ns_nav_result(ctx,
+                ns_nav_settled_promise(ctx, ns_nav_dom_error(ctx, "SecurityError",
+                    reject_msg), TRUE),
+                ns_nav_settled_promise(ctx, ns_nav_dom_error(ctx, "SecurityError",
+                    reject_msg), TRUE));
+        } else {
+            JSValue cur1 = ns_nav_current_entry_value(ctx, js);
+            JSValue cur2 = ns_nav_current_entry_value(ctx, js);
+            ret = ns_nav_result(ctx,
+                ns_nav_settled_promise(ctx, cur1, FALSE),
+                ns_nav_settled_promise(ctx, cur2, FALSE));
+        }
     }
     JS_FreeValue(ctx, state);
     JS_FreeValue(ctx, info);
