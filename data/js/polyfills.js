@@ -4679,28 +4679,6 @@
             cur[parts[parts.length - 1]] = key;
         }
 
-        function sortedRecords(records, keyName, direction) {
-            records = records || [];
-            records.sort(function (a, b) {
-                var c = compareEncoded(a[keyName], b[keyName]);
-                if (!c && a.primaryKey && b.primaryKey)
-                    c = compareEncoded(a.primaryKey, b.primaryKey);
-                return c;
-            });
-            if (direction === 'nextunique' || direction === 'prevunique') {
-                var out = [], last = null;
-                for (var i = 0; i < records.length; i++) {
-                    if (last !== records[i][keyName]) {
-                        out.push(records[i]);
-                        last = records[i][keyName];
-                    }
-                }
-                records = out;
-            }
-            if (direction && direction.indexOf('prev') === 0) records.reverse();
-            return records;
-        }
-
         var requests = new WeakMap();
         var databases = new WeakMap();
         var transactions = new WeakMap();
@@ -4731,6 +4709,10 @@
                 if (cu > 0 || (cu === 0 && bounds.upperOpen)) return false;
             }
             return true;
+        }
+
+        function boundsOf(range) {
+            return range ? keyRanges.get(range) : null;
         }
 
         function asRange(query) {
@@ -5287,20 +5269,14 @@
             for (var i = 0; i < entries.length; i++) {
                 var ix = p.meta.indexes[entries[i].name];
                 if (!ix || !ix.unique) continue;
-                var rows = backend.indexRecords(p.db, p.name, ix.name, true);
-                for (var j = 0; j < rows.length; j++)
-                    if (rows[j].key === entries[i].key && rows[j].primaryKey !== primary)
-                        throw ex('ConstraintError', 'Unique index constraint failed');
+                if (backend.indexKeyTaken(p.db, p.name, ix.name, entries[i].key, primary))
+                    throw ex('ConstraintError', 'Unique index constraint failed');
             }
         }
 
-        function storeRecords(p, query, direction, keysOnly) {
-            var range = asRange(query);
-            var rows = backend.records(p.db, p.name, !!keysOnly);
-            var out = [];
-            for (var i = 0; i < rows.length; i++)
-                if (!range || inRangeEncoded(rows[i].key, range)) out.push(rows[i]);
-            return sortedRecords(out, 'key', direction || 'next');
+        function storeRecords(p, query, direction, keysOnly, limit) {
+            return backend.records(p.db, p.name, null, boundsOf(asRange(query)),
+                                   direction || 'next', !!keysOnly, limit || 0);
         }
 
         function storePut(store, value, key, addOnly, member, writer) {
@@ -5318,9 +5294,7 @@
         function storeDelete(store, range, writer) {
             var p = assertWritable(store, 'delete');
             return requestFrom(store, p.s.tx, function () {
-                var r = storeRecords(p, range, 'next', true);
-                for (var i = 0; i < r.length; i++)
-                    backend.deleteRecord(p.db, p.name, r[i].key);
+                backend.deleteRecords(p.db, p.name, null, boundsOf(range));
                 storeChanged(p.db, p.name, writer);
                 return undefined;
             });
@@ -5423,7 +5397,7 @@
                     if (bounds.lowerEncoded !== null && bounds.lowerEncoded === bounds.upperEncoded &&
                         !bounds.lowerOpen && !bounds.upperOpen)
                         return backend.get(p.db, p.name, bounds.lowerEncoded);
-                    var r = storeRecords(p, range, 'next', true);
+                    var r = storeRecords(p, range, 'next', true, 1);
                     return r.length ? backend.get(p.db, p.name, r[0].key) : undefined;
                 });
             }
@@ -5433,7 +5407,7 @@
                 var p = assertReadable(this, 'getKey');
                 var range = requireQuery(arguments, 'IDBObjectStore', 'getKey', query);
                 return requestFrom(this, p.s.tx, function () {
-                    var r = storeRecords(p, range, 'next', true);
+                    var r = storeRecords(p, range, 'next', true, 1);
                     return r.length ? decodeKey(r[0].key) : undefined;
                 });
             }
@@ -5442,8 +5416,7 @@
                 var p = assertReadable(this, 'getAll');
                 var a = getAllArguments(queryOrOptions, count, 'IDBObjectStore', 'getAll');
                 return requestFrom(this, p.s.tx, function () {
-                    var r = storeRecords(p, a.range, a.direction);
-                    if (a.limit !== undefined) r = r.slice(0, a.limit);
+                    var r = storeRecords(p, a.range, a.direction, false, a.limit);
                     return r.map(function (x) { return x.value; });
                 });
             }
@@ -5452,8 +5425,7 @@
                 var p = assertReadable(this, 'getAllKeys');
                 var a = getAllArguments(queryOrOptions, count, 'IDBObjectStore', 'getAllKeys');
                 return requestFrom(this, p.s.tx, function () {
-                    var r = storeRecords(p, a.range, a.direction, true);
-                    if (a.limit !== undefined) r = r.slice(0, a.limit);
+                    var r = storeRecords(p, a.range, a.direction, true, a.limit);
                     return r.map(function (x) { return decodeKey(x.key); });
                 });
             }
@@ -5463,8 +5435,7 @@
                                         undefined, 'IDBObjectStore', 'getAllRecords');
                 var p = assertReadable(this, 'getAllRecords');
                 return requestFrom(this, p.s.tx, function () {
-                    var r = storeRecords(p, a.range, a.direction);
-                    if (a.limit !== undefined) r = r.slice(0, a.limit);
+                    var r = storeRecords(p, a.range, a.direction, false, a.limit);
                     return r.map(function (x) {
                         var k = decodeKey(x.key);
                         return newRecord(k, k, x.value);
@@ -5476,7 +5447,7 @@
                 var p = assertReadable(this, 'count');
                 var range = checkedQuery(query);
                 return requestFrom(this, p.s.tx, function () {
-                    return storeRecords(p, range, 'next', true).length;
+                    return backend.count(p.db, p.name, null, boundsOf(range));
                 });
             }
             openCursor(query = undefined, direction = 'next') {
@@ -5529,7 +5500,7 @@
                                     !!options.unique, !!options.multiEntry);
                 refreshDatabase(p.tx.db);
                 var fresh = storeParts(this);
-                var rows = backend.records(p.db, p.name);
+                var rows = storeRecords(p, null, 'next', false);
                 for (var i = 0; i < rows.length; i++) {
                     var entries = storeIndexEntries(fresh, rows[i].value);
                     backend.put(p.db, p.name, rows[i].key, rows[i].value, false, entries, undefined);
@@ -5572,13 +5543,9 @@
             return p;
         }
 
-        function indexRecords(p, query, direction, keysOnly) {
-            var range = asRange(query);
-            var rows = backend.indexRecords(p.db, p.store, p.meta.name, !!keysOnly);
-            var out = [];
-            for (var i = 0; i < rows.length; i++)
-                if (!range || inRangeEncoded(rows[i].key, range)) out.push(rows[i]);
-            return sortedRecords(out, 'key', direction || 'next');
+        function indexRecords(p, query, direction, keysOnly, limit) {
+            return backend.records(p.db, p.store, p.meta.name, boundsOf(asRange(query)),
+                                   direction || 'next', !!keysOnly, limit || 0);
         }
 
         class IDBIndex {
@@ -5603,7 +5570,7 @@
                 var p = assertIndexReadable(this, 'get');
                 var range = requireQuery(arguments, 'IDBIndex', 'get', query);
                 return requestFrom(this, p.tx, function () {
-                    var r = indexRecords(p, range, 'next', true);
+                    var r = indexRecords(p, range, 'next', true, 1);
                     return r.length ? backend.get(p.db, p.store, r[0].primaryKey) : undefined;
                 });
             }
@@ -5613,7 +5580,7 @@
                 var p = assertIndexReadable(this, 'getKey');
                 var range = requireQuery(arguments, 'IDBIndex', 'getKey', query);
                 return requestFrom(this, p.tx, function () {
-                    var r = indexRecords(p, range, 'next', true);
+                    var r = indexRecords(p, range, 'next', true, 1);
                     return r.length ? decodeKey(r[0].primaryKey) : undefined;
                 });
             }
@@ -5622,8 +5589,7 @@
                 var p = assertIndexReadable(this, 'getAll');
                 var a = getAllArguments(queryOrOptions, count, 'IDBIndex', 'getAll');
                 return requestFrom(this, p.tx, function () {
-                    var r = indexRecords(p, a.range, a.direction);
-                    if (a.limit !== undefined) r = r.slice(0, a.limit);
+                    var r = indexRecords(p, a.range, a.direction, false, a.limit);
                     return r.map(function (x) { return x.value; });
                 });
             }
@@ -5632,8 +5598,7 @@
                 var p = assertIndexReadable(this, 'getAllKeys');
                 var a = getAllArguments(queryOrOptions, count, 'IDBIndex', 'getAllKeys');
                 return requestFrom(this, p.tx, function () {
-                    var r = indexRecords(p, a.range, a.direction, true);
-                    if (a.limit !== undefined) r = r.slice(0, a.limit);
+                    var r = indexRecords(p, a.range, a.direction, true, a.limit);
                     return r.map(function (x) { return decodeKey(x.primaryKey); });
                 });
             }
@@ -5643,8 +5608,7 @@
                                         undefined, 'IDBIndex', 'getAllRecords');
                 var p = assertIndexReadable(this, 'getAllRecords');
                 return requestFrom(this, p.tx, function () {
-                    var r = indexRecords(p, a.range, a.direction);
-                    if (a.limit !== undefined) r = r.slice(0, a.limit);
+                    var r = indexRecords(p, a.range, a.direction, false, a.limit);
                     return r.map(function (x) {
                         return newRecord(decodeKey(x.key), decodeKey(x.primaryKey), x.value);
                     });
@@ -5655,7 +5619,7 @@
                 var p = assertIndexReadable(this, 'count');
                 var range = checkedQuery(query);
                 return requestFrom(this, p.tx, function () {
-                    return indexRecords(p, range, 'next', true).length;
+                    return backend.count(p.db, p.store, p.meta.name, boundsOf(range));
                 });
             }
             openCursor(query = undefined, direction = 'next') {

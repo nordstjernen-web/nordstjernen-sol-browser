@@ -14,7 +14,7 @@ Build-Depends:
  libssl-dev,
  libuchardet-dev,
  libpsl-dev,
- libsqlite3-dev,
+ libsqlite3-dev (>= 3.46.1),
  libseccomp-dev [linux-any],
  systemtap-sdt-dev [linux-any],
  libsimde-dev,

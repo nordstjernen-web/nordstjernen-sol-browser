@@ -146,6 +146,7 @@ nordstjernen_engine_sources += files(
   'ext_archive.c',
   'ext_store.c',
   'idb.c',
+  'idb_key.c',
   'js.c',
   'js_brand.c',
   'js_canvas.c',

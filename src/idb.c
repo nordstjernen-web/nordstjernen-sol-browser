@@ -15,6 +15,7 @@
 
 #include "config.h"
 #include "db.h"
+#include "idb_key.h"
 #include "js.h"
 
 typedef struct ns_idb_db {
@@ -213,10 +214,25 @@ ns_idb_limit_pages(sqlite3 *db)
     return ns_idb_exec(db, sql);
 }
 
+static void
+ns_idb_create_indexes(sqlite3 *db)
+{
+    ns_idb_exec(db, "DROP INDEX IF EXISTS idx_records_store");
+    ns_idb_exec(db, "DROP INDEX IF EXISTS idx_index_records_lookup");
+    ns_idb_exec(db, "CREATE INDEX IF NOT EXISTS idx_records_order "
+                    "ON records(store,key COLLATE ns_idb_key)");
+    ns_idb_exec(db, "CREATE INDEX IF NOT EXISTS idx_index_records_order "
+                    "ON index_records(store,name,index_key COLLATE ns_idb_key,"
+                    "primary_key COLLATE ns_idb_key)");
+    ns_idb_exec(db, "CREATE INDEX IF NOT EXISTS idx_index_records_primary "
+                    "ON index_records(store,primary_key)");
+}
+
 static gboolean
 ns_idb_schema(sqlite3 *db)
 {
-    return ns_idb_exec(db, "PRAGMA foreign_keys=ON") &&
+    return ns_idb_key_register_collation(db) &&
+           ns_idb_exec(db, "PRAGMA foreign_keys=ON") &&
            ns_idb_exec(db, "PRAGMA journal_mode=WAL") &&
            ns_idb_exec(db, "PRAGMA synchronous=NORMAL") &&
            ns_idb_exec(db, "PRAGMA cache_size=-512") &&
@@ -253,11 +269,7 @@ ns_idb_schema(sqlite3 *db)
                            "FOREIGN KEY(store,name) REFERENCES indexes(store,name) "
                            "ON DELETE CASCADE ON UPDATE CASCADE,"
                            "FOREIGN KEY(store,primary_key) REFERENCES records(store,key) "
-                           "ON DELETE CASCADE ON UPDATE CASCADE)") &&
-           ns_idb_exec(db, "CREATE INDEX IF NOT EXISTS idx_records_store "
-                           "ON records(store)") &&
-           ns_idb_exec(db, "CREATE INDEX IF NOT EXISTS idx_index_records_lookup "
-                           "ON index_records(store,name,index_key)");
+                           "ON DELETE CASCADE ON UPDATE CASCADE)");
 }
 
 #ifdef SQLITE_OPEN_NOFOLLOW
@@ -301,6 +313,7 @@ ns_idb_open_db(JSContext *ctx, const char *name)
         sqlite3_close(db);
         return NULL;
     }
+    ns_idb_create_indexes(db);
     ns_idb_db *h = g_new0(ns_idb_db, 1);
     h->db = db;
     h->path = g_strdup(path);
@@ -1004,133 +1017,235 @@ ns_idb_backend_get(JSContext *ctx, JSValueConst this_val,
     return out;
 }
 
+typedef struct {
+    char *lower;
+    char *upper;
+    gboolean lower_open;
+    gboolean upper_open;
+} ns_idb_range;
+
+typedef struct {
+    ns_idb_db *db;
+    char *store;
+    char *index;
+    ns_idb_range range;
+} ns_idb_query;
+
+static void
+ns_idb_query_clear(ns_idb_query *q)
+{
+    if (q->db) ns_idb_db_close(q->db);
+    g_free(q->store);
+    g_free(q->index);
+    g_free(q->range.lower);
+    g_free(q->range.upper);
+}
+
+G_DEFINE_AUTO_CLEANUP_CLEAR_FUNC(ns_idb_query, ns_idb_query_clear)
+
+static gboolean
+ns_idb_optional_string(JSContext *ctx, JSValueConst value, char **out)
+{
+    if (JS_IsNull(value) || JS_IsUndefined(value)) return TRUE;
+    const char *s = JS_ToCString(ctx, value);
+    if (!s) return FALSE;
+    *out = g_strdup(s);
+    JS_FreeCString(ctx, s);
+    return TRUE;
+}
+
+static gboolean
+ns_idb_range_read(JSContext *ctx, JSValueConst value, ns_idb_range *range)
+{
+    if (!JS_IsObject(value)) return TRUE;
+    JSValue lower = JS_GetPropertyStr(ctx, value, "lowerEncoded");
+    JSValue upper = JS_GetPropertyStr(ctx, value, "upperEncoded");
+    JSValue lower_open = JS_GetPropertyStr(ctx, value, "lowerOpen");
+    JSValue upper_open = JS_GetPropertyStr(ctx, value, "upperOpen");
+    gboolean ok = ns_idb_optional_string(ctx, lower, &range->lower) &&
+                  ns_idb_optional_string(ctx, upper, &range->upper);
+    range->lower_open = JS_ToBool(ctx, lower_open) > 0;
+    range->upper_open = JS_ToBool(ctx, upper_open) > 0;
+    JS_FreeValue(ctx, lower);
+    JS_FreeValue(ctx, upper);
+    JS_FreeValue(ctx, lower_open);
+    JS_FreeValue(ctx, upper_open);
+    return ok;
+}
+
+static gboolean
+ns_idb_query_read(JSContext *ctx, JSValueConst *argv, ns_idb_query *q)
+{
+    g_autofree char *name = NULL;
+    if (!ns_idb_optional_string(ctx, argv[0], &name) ||
+        !ns_idb_optional_string(ctx, argv[1], &q->store) ||
+        !ns_idb_optional_string(ctx, argv[2], &q->index) ||
+        !ns_idb_range_read(ctx, argv[3], &q->range))
+        return FALSE;
+    q->db = name && q->store ? ns_idb_open_db(ctx, name) : NULL;
+    if (!q->db)
+        ns_idb_throw(ctx, "UnknownError", "Could not open IndexedDB database");
+    return q->db != NULL;
+}
+
+static sqlite3_stmt *
+ns_idb_query_prepare(const ns_idb_query *q, const char *select, const char *order)
+{
+    const char *key = q->index ? "index_key" : "key";
+    g_autoptr(GString) sql = g_string_new(select);
+    g_string_append(sql, " WHERE store=?1");
+    if (q->index) g_string_append(sql, " AND name=?2");
+    if (q->range.lower)
+        g_string_append_printf(sql, " AND %s COLLATE ns_idb_key %s ?3", key,
+                               q->range.lower_open ? ">" : ">=");
+    if (q->range.upper)
+        g_string_append_printf(sql, " AND %s COLLATE ns_idb_key %s ?4", key,
+                               q->range.upper_open ? "<" : "<=");
+    g_string_append(sql, order);
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(q->db->db, sql->str, -1, &st, NULL) != SQLITE_OK)
+        return NULL;
+    sqlite3_bind_text(st, 1, q->store, -1, SQLITE_TRANSIENT);
+    if (q->index)
+        sqlite3_bind_text(st, 2, q->index, -1, SQLITE_TRANSIENT);
+    if (q->range.lower)
+        sqlite3_bind_text(st, 3, q->range.lower, -1, SQLITE_TRANSIENT);
+    if (q->range.upper)
+        sqlite3_bind_text(st, 4, q->range.upper, -1, SQLITE_TRANSIENT);
+    return st;
+}
+
+static const char *
+ns_idb_query_order(const ns_idb_query *q, gboolean descending, gboolean unique)
+{
+    if (!q->index)
+        return descending ? " ORDER BY key COLLATE ns_idb_key DESC"
+                          : " ORDER BY key COLLATE ns_idb_key";
+    if (!descending)
+        return " ORDER BY index_key COLLATE ns_idb_key,"
+               "primary_key COLLATE ns_idb_key";
+    return unique ? " ORDER BY index_key COLLATE ns_idb_key DESC,"
+                    "primary_key COLLATE ns_idb_key"
+                  : " ORDER BY index_key COLLATE ns_idb_key DESC,"
+                    "primary_key COLLATE ns_idb_key DESC";
+}
+
 static JSValue
 ns_idb_backend_records(JSContext *ctx, JSValueConst this_val,
                        int argc, JSValueConst *argv)
 {
     (void)this_val;
-    if (argc < 2) return JS_NewArray(ctx);
-    const char *dbn = JS_ToCString(ctx, argv[0]);
-    const char *store = JS_ToCString(ctx, argv[1]);
-    if (!dbn || !store) {
-        ns_idb_free_cstrings(ctx, 2, dbn, store);
+    if (argc < 7) return JS_NewArray(ctx);
+    g_auto(ns_idb_query) q = { 0 };
+    g_autofree char *direction = NULL;
+    uint32_t limit = 0;
+    if (!ns_idb_query_read(ctx, argv, &q) ||
+        !ns_idb_optional_string(ctx, argv[4], &direction) ||
+        JS_ToUint32(ctx, &limit, argv[6]) < 0)
         return JS_EXCEPTION;
-    }
-    ns_idb_db *h = ns_idb_open_db(ctx, dbn);
-    JS_FreeCString(ctx, dbn);
-    if (!h) {
-        JS_FreeCString(ctx, store);
-        return ns_idb_throw(ctx, "UnknownError", "Could not open IndexedDB database");
-    }
-    gboolean keys_only = argc > 2 && JS_ToBool(ctx, argv[2]);
+    gboolean keys_only = JS_ToBool(ctx, argv[5]) > 0;
+    gboolean descending = direction && g_str_has_prefix(direction, "prev");
+    gboolean unique = q.index && direction && g_str_has_suffix(direction, "unique");
+    const char *select = q.index
+        ? (keys_only ? "SELECT index_key,primary_key FROM index_records"
+                     : "SELECT index_key,primary_key,"
+                       "(SELECT value FROM records r WHERE r.store=index_records.store "
+                       "AND r.key=index_records.primary_key) FROM index_records")
+        : (keys_only ? "SELECT key,NULL FROM records"
+                     : "SELECT key,NULL,value FROM records");
+    sqlite3_stmt *st = ns_idb_query_prepare(
+        &q, select, ns_idb_query_order(&q, descending, unique));
+    if (!st) return ns_idb_throw_sql(ctx, q.db->db);
     JSValue arr = JS_NewArray(ctx);
-    sqlite3_stmt *st = NULL;
-    if (!JS_IsException(arr) && sqlite3_prepare_v2(h->db,
-        keys_only ? "SELECT key FROM records WHERE store=?"
-                  : "SELECT key,value FROM records WHERE store=?",
-        -1, &st, NULL) == SQLITE_OK) {
-        sqlite3_bind_text(st, 1, store, -1, SQLITE_TRANSIENT);
-        uint32_t i = 0;
-        while (sqlite3_step(st) == SQLITE_ROW) {
-            const char *key = (const char *)sqlite3_column_text(st, 0);
-            JSValue value = keys_only ? JS_UNDEFINED
-                : ns_idb_read_value(ctx, sqlite3_column_blob(st, 1),
-                                    sqlite3_column_bytes(st, 1));
-            JSValue rec = ns_idb_row(ctx, key, NULL, value);
-            if (ns_idb_append_row(ctx, &arr, i++, rec) < 0) break;
+    g_autofree char *last_key = NULL;
+    uint32_t count = 0;
+    int rc = SQLITE_DONE;
+    while (!JS_IsException(arr) && (limit == 0 || count < limit) &&
+           (rc = sqlite3_step(st)) == SQLITE_ROW) {
+        const char *key = (const char *)sqlite3_column_text(st, 0);
+        const char *primary = (const char *)sqlite3_column_text(st, 1);
+        if (unique) {
+            if (g_strcmp0(last_key, key) == 0) continue;
+            g_free(last_key);
+            last_key = g_strdup(key);
         }
+        JSValue value = keys_only ? JS_UNDEFINED
+            : ns_idb_read_value(ctx, sqlite3_column_blob(st, 2),
+                                sqlite3_column_bytes(st, 2));
+        JSValue rec = ns_idb_row(ctx, key, primary, value);
+        if (ns_idb_append_row(ctx, &arr, count++, rec) < 0) break;
     }
-    if (st) sqlite3_finalize(st);
-    ns_idb_db_close(h);
-    JS_FreeCString(ctx, store);
+    sqlite3_finalize(st);
+    if (!JS_IsException(arr) && rc != SQLITE_DONE && rc != SQLITE_ROW) {
+        JS_FreeValue(ctx, arr);
+        return ns_idb_throw_sql(ctx, q.db->db);
+    }
     return arr;
 }
 
 static JSValue
-ns_idb_backend_index_records(JSContext *ctx, JSValueConst this_val,
-                             int argc, JSValueConst *argv)
+ns_idb_backend_count(JSContext *ctx, JSValueConst this_val,
+                     int argc, JSValueConst *argv)
 {
     (void)this_val;
-    if (argc < 3) return JS_NewArray(ctx);
-    const char *dbn = JS_ToCString(ctx, argv[0]);
-    const char *store = JS_ToCString(ctx, argv[1]);
-    const char *index = JS_ToCString(ctx, argv[2]);
-    if (!dbn || !store || !index) {
-        ns_idb_free_cstrings(ctx, 3, dbn, store, index);
-        return JS_EXCEPTION;
-    }
-    ns_idb_db *h = ns_idb_open_db(ctx, dbn);
-    JS_FreeCString(ctx, dbn);
-    if (!h) {
-        ns_idb_free_cstrings(ctx, 2, store, index);
-        return ns_idb_throw(ctx, "UnknownError", "Could not open IndexedDB database");
-    }
-    gboolean keys_only = argc > 3 && JS_ToBool(ctx, argv[3]);
-    JSValue arr = JS_NewArray(ctx);
-    sqlite3_stmt *st = NULL;
-    if (!JS_IsException(arr) && sqlite3_prepare_v2(h->db,
-        keys_only
-            ? "SELECT ir.index_key,ir.primary_key "
-              "FROM index_records ir JOIN records r "
-              "ON r.store=ir.store AND r.key=ir.primary_key "
-              "WHERE ir.store=? AND ir.name=?"
-            : "SELECT ir.index_key,ir.primary_key,r.value "
-              "FROM index_records ir JOIN records r "
-              "ON r.store=ir.store AND r.key=ir.primary_key "
-              "WHERE ir.store=? AND ir.name=?",
-        -1, &st, NULL) == SQLITE_OK) {
-        sqlite3_bind_text(st, 1, store, -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(st, 2, index, -1, SQLITE_TRANSIENT);
-        uint32_t i = 0;
-        while (sqlite3_step(st) == SQLITE_ROW) {
-            const char *ik = (const char *)sqlite3_column_text(st, 0);
-            const char *pk = (const char *)sqlite3_column_text(st, 1);
-            JSValue value = keys_only ? JS_UNDEFINED
-                : ns_idb_read_value(ctx, sqlite3_column_blob(st, 2),
-                                    sqlite3_column_bytes(st, 2));
-            JSValue rec = ns_idb_row(ctx, ik, pk, value);
-            if (ns_idb_append_row(ctx, &arr, i++, rec) < 0) break;
-        }
-    }
-    if (st) sqlite3_finalize(st);
-    ns_idb_db_close(h);
-    ns_idb_free_cstrings(ctx, 2, store, index);
-    return arr;
-}
-
-static JSValue
-ns_idb_backend_delete_record(JSContext *ctx, JSValueConst this_val,
-                             int argc, JSValueConst *argv)
-{
-    (void)this_val;
-    if (argc < 3) return JS_FALSE;
-    const char *dbn = JS_ToCString(ctx, argv[0]);
-    const char *store = JS_ToCString(ctx, argv[1]);
-    const char *key = JS_ToCString(ctx, argv[2]);
-    if (!dbn || !store || !key) {
-        ns_idb_free_cstrings(ctx, 3, dbn, store, key);
-        return JS_EXCEPTION;
-    }
-    ns_idb_db *h = ns_idb_open_db(ctx, dbn);
-    JS_FreeCString(ctx, dbn);
-    if (!h) {
-        ns_idb_free_cstrings(ctx, 2, store, key);
-        return ns_idb_throw(ctx, "UnknownError", "Could not open IndexedDB database");
-    }
-    sqlite3_stmt *st = NULL;
-    gboolean ok = sqlite3_prepare_v2(h->db,
-        "DELETE FROM records WHERE store=? AND key=?",
-        -1, &st, NULL) == SQLITE_OK;
-    if (ok) {
-        sqlite3_bind_text(st, 1, store, -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(st, 2, key, -1, SQLITE_TRANSIENT);
-        ok = sqlite3_step(st) == SQLITE_DONE;
-    }
-    if (st) sqlite3_finalize(st);
-    JSValue out = ok ? JS_TRUE : ns_idb_throw_sql(ctx, h->db);
-    ns_idb_db_close(h);
-    ns_idb_free_cstrings(ctx, 2, store, key);
+    if (argc < 4) return JS_NewInt32(ctx, 0);
+    g_auto(ns_idb_query) q = { 0 };
+    if (!ns_idb_query_read(ctx, argv, &q)) return JS_EXCEPTION;
+    sqlite3_stmt *st = ns_idb_query_prepare(
+        &q, q.index ? "SELECT count(*) FROM index_records"
+                    : "SELECT count(*) FROM records", "");
+    JSValue out = st && sqlite3_step(st) == SQLITE_ROW
+        ? JS_NewInt64(ctx, sqlite3_column_int64(st, 0))
+        : ns_idb_throw_sql(ctx, q.db->db);
+    sqlite3_finalize(st);
     return out;
+}
+
+static JSValue
+ns_idb_backend_delete_records(JSContext *ctx, JSValueConst this_val,
+                              int argc, JSValueConst *argv)
+{
+    (void)this_val;
+    if (argc < 4) return JS_FALSE;
+    g_auto(ns_idb_query) q = { 0 };
+    if (!ns_idb_query_read(ctx, argv, &q)) return JS_EXCEPTION;
+    sqlite3_stmt *st = q.index ? NULL
+        : ns_idb_query_prepare(&q, "DELETE FROM records", "");
+    JSValue out = st && sqlite3_step(st) == SQLITE_DONE
+        ? JS_TRUE : ns_idb_throw_sql(ctx, q.db->db);
+    sqlite3_finalize(st);
+    return out;
+}
+
+static JSValue
+ns_idb_backend_index_key_taken(JSContext *ctx, JSValueConst this_val,
+                               int argc, JSValueConst *argv)
+{
+    (void)this_val;
+    if (argc < 5) return JS_FALSE;
+    g_auto(ns_idb_query) q = { 0 };
+    g_autofree char *key = NULL;
+    g_autofree char *primary = NULL;
+    JSValueConst target[4] = { argv[0], argv[1], argv[2], JS_UNDEFINED };
+    if (!ns_idb_query_read(ctx, target, &q) ||
+        !ns_idb_optional_string(ctx, argv[3], &key) ||
+        !ns_idb_optional_string(ctx, argv[4], &primary))
+        return JS_EXCEPTION;
+    sqlite3_stmt *st = NULL;
+    int rc = sqlite3_prepare_v2(q.db->db,
+        "SELECT 1 FROM index_records WHERE store=? AND name=? AND index_key=? "
+        "AND primary_key<>? LIMIT 1", -1, &st, NULL);
+    if (rc == SQLITE_OK) {
+        sqlite3_bind_text(st, 1, q.store, -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 2, q.index, -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 3, key, -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 4, primary, -1, SQLITE_TRANSIENT);
+        rc = sqlite3_step(st);
+    }
+    sqlite3_finalize(st);
+    if (rc != SQLITE_ROW && rc != SQLITE_DONE)
+        return ns_idb_throw_sql(ctx, q.db->db);
+    return JS_NewBool(ctx, rc == SQLITE_ROW);
 }
 
 static JSValue
@@ -1268,9 +1383,10 @@ ns_idb_install(JSContext *ctx, JSValueConst global)
     ns_idb_bind(ctx, backend, "nextKey", ns_idb_backend_next_key, 2);
     ns_idb_bind(ctx, backend, "put", ns_idb_backend_put, 7);
     ns_idb_bind(ctx, backend, "get", ns_idb_backend_get, 3);
-    ns_idb_bind(ctx, backend, "records", ns_idb_backend_records, 3);
-    ns_idb_bind(ctx, backend, "indexRecords", ns_idb_backend_index_records, 4);
-    ns_idb_bind(ctx, backend, "deleteRecord", ns_idb_backend_delete_record, 3);
+    ns_idb_bind(ctx, backend, "records", ns_idb_backend_records, 7);
+    ns_idb_bind(ctx, backend, "count", ns_idb_backend_count, 4);
+    ns_idb_bind(ctx, backend, "deleteRecords", ns_idb_backend_delete_records, 4);
+    ns_idb_bind(ctx, backend, "indexKeyTaken", ns_idb_backend_index_key_taken, 5);
     ns_idb_bind(ctx, backend, "clear", ns_idb_backend_clear, 2);
     ns_idb_bind(ctx, backend, "deleteDatabase", ns_idb_backend_delete_database, 1);
     ns_idb_bind(ctx, backend, "databases", ns_idb_backend_databases, 0);

@@ -99,6 +99,7 @@ Optional, auto-detected:
 [Profiling-Linux.md](Profiling-Linux.md)).
 
 `meson setup` checks version floors up front: libcurl 8.11+ (with WebSocket support), GTK 4.14+,
+SQLite 3.46.1+,
 and — for the default web-text-lib text stack — GLib 2.80+, cairo 1.18+,
 HarfBuzz 8.3+, FriBiDi 1.0.6+ and fontconfig 2.15+. Ubuntu 25.04, Debian 13 and Fedora
 42 are the oldest releases that ship all of them (Ubuntu 24.04's libcurl 8.5 has no
