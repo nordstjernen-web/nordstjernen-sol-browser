@@ -123,10 +123,22 @@ http_recv_fd(int sock)
     if (r <= 0)
         return -1;
     struct cmsghdr *c = CMSG_FIRSTHDR(&msg);
-    if (!c || c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS)
+    if (!c || (msg.msg_flags & MSG_CTRUNC) != 0 ||
+        c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS ||
+        c->cmsg_len < CMSG_LEN(sizeof(int)))
         return -1;
-    int fd;
+    size_t extra = c->cmsg_len - CMSG_LEN(sizeof(int));
+    for (size_t off = sizeof(int); off + sizeof(int) <= sizeof(int) + extra;
+         off += sizeof(int)) {
+        int extra_fd = -1;
+        memcpy(&extra_fd, CMSG_DATA(c) + off, sizeof(int));
+        if (extra_fd >= 0)
+            close(extra_fd);
+    }
+    int fd = -1;
     memcpy(&fd, CMSG_DATA(c), sizeof(int));
+    if (fd < 0)
+        return -1;
     fcntl(fd, F_SETFD, FD_CLOEXEC);
     return fd;
 }
