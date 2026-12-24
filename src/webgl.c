@@ -4075,26 +4075,9 @@ wgl_readPixels(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *ar
         return JS_UNDEFINED;
     }
     if (!JS_IsObject(argv[6])) return JS_UNDEFINED;
-    int64_t dst_off = 0;
-    if (argc >= 8 && arg64(ctx, argv[7], &dst_off))
-        return JS_EXCEPTION;
     JSValue hold;
     size_t len = 0;
     uint8_t *p = (uint8_t *)view_bytes(ctx, argv[6], &len, &hold);
-    if (p && argc >= 8) {
-        size_t view_off = 0, view_len = 0, bpe = 1;
-        JSValue ab = JS_GetTypedArrayBuffer(ctx, argv[6], &view_off, &view_len, &bpe);
-        if (JS_IsException(ab)) JS_FreeValue(ctx, JS_GetException(ctx));
-        else JS_FreeValue(ctx, ab);
-        size_t skip = dst_off > 0 ? (size_t)dst_off * bpe : 0;
-        if (skip > len) {
-            g->injected_error = GL_INVALID_VALUE;
-            if (!JS_IsUndefined(hold)) JS_FreeValue(ctx, hold);
-            return JS_UNDEFINED;
-        }
-        p += skip;
-        len -= skip;
-    }
     size_t need = wgl_transfer_bytes(g, w, h, 1, format, type, TRUE);
     if (p && len >= need && need > 0) {
         GLint bound = 0;
