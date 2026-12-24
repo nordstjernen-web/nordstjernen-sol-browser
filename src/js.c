@@ -33617,7 +33617,9 @@ ns_js_add_engine_private_names(JSContext *ctx)
                                          "_pair",
                                          "_queue",
                                          "_is_port",
-                                         "_started" };
+                                         "_started",
+                                         "__ndPopupPorts",
+                                         "__ndPopups" };
     for (gsize i = 0; i < G_N_ELEMENTS(names); i++)
         JS_AddEnginePrivateName(ctx, names[i]);
     ns_net_add_private_names(ctx);
