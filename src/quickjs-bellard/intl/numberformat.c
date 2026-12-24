@@ -1201,6 +1201,18 @@ typedef struct JSNumberFormatData {
     int trailingZeroDisplay;
 } JSNumberFormatData;
 
+static int nf_uses_significant_digits(const JSNumberFormatData *s)
+{
+    return s->hasMinimumSignificantDigits || s->hasMaximumSignificantDigits ||
+           s->roundingPriority != NF_ROUNDINGPRIORITY_AUTO;
+}
+
+static int nf_uses_fraction_digits(const JSNumberFormatData *s)
+{
+    return s->roundingPriority != NF_ROUNDINGPRIORITY_AUTO ||
+           !nf_uses_significant_digits(s);
+}
+
 static void js_numberformat_finalizer(JSRuntime *rt, JSValue val)
 {
     JSNumberFormatData *s = JS_GetOpaque(val, js_numberformat_class_id);
@@ -1642,6 +1654,13 @@ JSValue js_numberformat_constructor(JSContext *ctx,
                                             NF_TRAILINGZERO_AUTO);
             if (ret < 0) goto fail;
             s->trailingZeroDisplay = ret;
+
+            if (has_mnfd && has_mxfd &&
+                s->minimumFractionDigits > s->maximumFractionDigits &&
+                nf_uses_fraction_digits(s)) {
+                JS_ThrowRangeError(ctx, "maximumFractionDigits must be >= minimumFractionDigits");
+                goto fail;
+            }
 
             /* Compact notation default digit options per SetNumberFormatDigitOptions */
             if (s->notation == NF_NOTATION_COMPACT &&
@@ -2134,6 +2153,18 @@ static void nf_add_grouped_integer_parts(JSContext *ctx, JSValue parts, const ch
     }
 }
 
+static int nf_strip_integer_zeros(const JSNumberFormatData *s, const char *frac, int frac_len)
+{
+    int i;
+    if (s->trailingZeroDisplay != NF_TRAILINGZERO_STRIPIFINTEGER)
+        return frac_len;
+    for (i = 0; i < frac_len; i++) {
+        if (frac[i] != '0')
+            return frac_len;
+    }
+    return 0;
+}
+
 static JSValue intl_mv_format_standard(JSContext *ctx, IntlMV *mv, JSNumberFormatData *s,
                                         const LocaleData *ldata, int strip_trailing_zeros,
                                         JSValue parts)
@@ -2232,6 +2263,12 @@ static JSValue intl_mv_format_standard(JSContext *ctx, IntlMV *mv, JSNumberForma
         } else {
             frac_str[frac_len] = '\0';
         }
+    }
+
+    if (frac_len > 0 && nf_strip_integer_zeros(s, frac_str, frac_len) == 0) {
+        js_free(ctx, frac_str);
+        frac_str = NULL;
+        frac_len = 0;
     }
 
     /* Pad integer part to minimumIntegerDigits */
@@ -2498,6 +2535,7 @@ static JSValue intl_mv_format_scientific(JSContext *ctx, IntlMV *mv, JSNumberFor
                 frac_len--;
             frac_buf[frac_len] = '\0';
         }
+        frac_len = nf_strip_integer_zeros(s, frac_buf, frac_len);
 
         if (frac_len > 0) {
             dbuf_putstr(&db, NS_DECIMAL(ldata->symbols));
@@ -3717,8 +3755,8 @@ fail_parts:
 }
 
 /* prototype method: resolvedOptions */
-static JSValue js_numberformat_resolvedOptions(JSContext *ctx, JSValueConst this_val,
-                                                int argc, JSValueConst *argv)
+JSValue js_numberformat_resolvedOptions(JSContext *ctx, JSValueConst this_val,
+                                         int argc, JSValueConst *argv)
 {
     JSValue obj;
     JSNumberFormatData *s;
@@ -3761,12 +3799,14 @@ static JSValue js_numberformat_resolvedOptions(JSContext *ctx, JSValueConst this
 
     JS_DefinePropertyValueStr(ctx, obj, "minimumIntegerDigits",
                                JS_NewInt32(ctx, s->minimumIntegerDigits), JS_PROP_C_W_E);
-    JS_DefinePropertyValueStr(ctx, obj, "minimumFractionDigits",
-                               JS_NewInt32(ctx, s->minimumFractionDigits), JS_PROP_C_W_E);
-    JS_DefinePropertyValueStr(ctx, obj, "maximumFractionDigits",
-                               JS_NewInt32(ctx, s->maximumFractionDigits), JS_PROP_C_W_E);
+    if (nf_uses_fraction_digits(s)) {
+        JS_DefinePropertyValueStr(ctx, obj, "minimumFractionDigits",
+                                   JS_NewInt32(ctx, s->minimumFractionDigits), JS_PROP_C_W_E);
+        JS_DefinePropertyValueStr(ctx, obj, "maximumFractionDigits",
+                                   JS_NewInt32(ctx, s->maximumFractionDigits), JS_PROP_C_W_E);
+    }
 
-    if (s->hasMinimumSignificantDigits || s->hasMaximumSignificantDigits) {
+    if (nf_uses_significant_digits(s)) {
         JS_DefinePropertyValueStr(ctx, obj, "minimumSignificantDigits",
                                    JS_NewInt32(ctx, s->minimumSignificantDigits), JS_PROP_C_W_E);
         JS_DefinePropertyValueStr(ctx, obj, "maximumSignificantDigits",
@@ -3867,6 +3907,15 @@ JSValue js_numberformat_format_number(JSContext *ctx, double d, int argc, JSValu
     }
     JS_FreeValue(ctx, obj);
     return ret;
+}
+
+JSValue js_numberformat_format_value(JSContext *ctx, JSValueConst obj, double d)
+{
+    JSValue val = JS_NewFloat64(ctx, d);
+    JSNumberFormatData *s = JS_GetOpaque2(ctx, obj, js_numberformat_class_id);
+    if (!s)
+        return JS_EXCEPTION;
+    return js_numberformat_format_internal(ctx, s, 1, &val);
 }
 
 JSValue js_intl_number_toLocaleString(JSContext *ctx, JSValueConst this_val,

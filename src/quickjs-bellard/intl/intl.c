@@ -775,9 +775,9 @@ char *canonicalize_locale(JSContext *ctx, const char *locale)
     /* apply alias mappings for grandfathered/deprecated tags */
     if (!strcasecmp(subtags[0], "cmn")) {
         pstrcpy(subtags[0], sizeof(buf), "zh");
-    } else if (n == 1 && !strcasecmp(subtags[0], "ji")) {
+    } else if (!strcasecmp(subtags[0], "ji")) {
         pstrcpy(subtags[0], sizeof(buf), "yi");
-    } else if (n == 1 && !strcasecmp(subtags[0], "in")) {
+    } else if (!strcasecmp(subtags[0], "in")) {
         pstrcpy(subtags[0], sizeof(buf), "id");
     } else if (n == 2 && !strcasecmp(subtags[0], "sgn") && !strcasecmp(subtags[1], "GR")) {
         pstrcpy(subtags[0], sizeof(buf), "gss");
@@ -791,6 +791,10 @@ char *canonicalize_locale(JSContext *ctx, const char *locale)
         pstrcpy(subtags[0], sizeof(buf), "aa");
     } else if (!strcasecmp(subtags[0], "heb")) {
         pstrcpy(subtags[0], sizeof(buf), "he");
+    } else if (!strcasecmp(subtags[0], "iw")) {
+        subtags[0] = (char *)"he";
+    } else if (!strcasecmp(subtags[0], "tl")) {
+        subtags[0] = (char *)"fil";
     } else if (!strcasecmp(subtags[0], "ces")) {
         pstrcpy(subtags[0], sizeof(buf), "cs");
     } else if (!strcasecmp(subtags[0], "sh")) {
@@ -1125,6 +1129,8 @@ char *canonicalize_locale(JSContext *ctx, const char *locale)
                         qsort(&subtags[t_start + var_start], (size_t)(tlang_end - var_start), sizeof(char *), cmp_str);
                     if (!strcmp(subtags[t_start], "iw"))
                         subtags[t_start] = (char *)"he";
+                    else if (!strcmp(subtags[t_start], "tl"))
+                        subtags[t_start] = (char *)"fil";
                 }
                 {
                     typedef struct { const char *key; int nvalues; const char *values[4]; } TFieldEntry;

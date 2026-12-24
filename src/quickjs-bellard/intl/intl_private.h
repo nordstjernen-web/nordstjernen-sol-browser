@@ -19,6 +19,9 @@ extern JSClassID js_numberformat_class_id;
 JSValue js_numberformat_constructor(JSContext *ctx, JSValueConst func_obj,
                                      JSValueConst this_val, int argc, JSValueConst *argv, int flags);
 JSValue js_numberformat_format_number(JSContext *ctx, double d, int argc, JSValueConst *argv);
+JSValue js_numberformat_format_value(JSContext *ctx, JSValueConst obj, double d);
+JSValue js_numberformat_resolvedOptions(JSContext *ctx, JSValueConst this_val,
+                                         int argc, JSValueConst *argv);
 JSValue js_intl_number_toLocaleString(JSContext *ctx, JSValueConst this_val,
                                        int argc, JSValueConst *argv);
 JSValue js_intl_bigint_toLocaleString(JSContext *ctx, JSValueConst this_val,
