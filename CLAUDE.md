@@ -398,7 +398,7 @@ stops there. Configure with the `claude` profile instead:
 meson setup builddir -Dprofile=claude
 ```
 
-It accepts libcurl 8.5. If that libcurl has no ws/wss, setup prints a
+It accepts libcurl 8.5 and SQLite 3.45 (the normal floor is 3.46.1). If that libcurl has no ws/wss, setup prints a
 warning and the build has no WebSocket: the constructor throws.
 Everything else, including the other floors, stays the same. Use it only
 to compile and smoke-test, never for packages or releases.

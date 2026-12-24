@@ -3,6 +3,16 @@ Changelog:
 
 1.0.61-dev:
 ======
+* IndexedDB stays fast as a store grows. Writing a record no longer scans
+  the store's whole index, and reading a key range, counting, deleting a
+  range or checking a unique index fetches only the matching rows. In a
+  store of 6,000 records a write takes 0.16 ms instead of 4.3 ms, and
+  reading ten records 0.2 ms instead of 32 ms. Existing databases get the
+  new indexes when they are opened; an older browser can still read such a
+  database but no longer write to it.
+* Build: SQLite 3.46.1 or newer is required. Setup warns about a version
+  without the upstream fix for the WAL-reset database corruption bug, which
+  is in 3.51.3 and 3.50.7.
 * Build: the macOS workflow sends the `.dmg` to Apple's notary service only
   for releases, no longer on every push and pull request.
 * Unused code is gone: six engine functions, a WebAuthn helper, a user

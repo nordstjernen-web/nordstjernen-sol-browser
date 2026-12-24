@@ -45,7 +45,7 @@ WAMR and PDF.js tarballs ahead of time with
 | OpenSSL (libcrypto) | — | WebCrypto (`crypto.subtle`) |
 | uchardet | — | charset detection |
 | libpsl | — | public-suffix list for cookie scoping |
-| SQLite | — | IndexedDB persistent storage |
+| SQLite | ≥ 3.46.1; 3.51.3 or newer (or 3.50.7) recommended, which fix a WAL corruption bug, and setup warns below that | IndexedDB, cookies, history, HTTP cache index |
 | libwebp, libwebpdemux | — | extended (alpha and animated) WebP decoding |
 | zlib | — | `CompressionStream` / `DecompressionStream` |
 | FFmpeg libav\* | ≥ 6.0 (Linux, Windows; optional on macOS and the BSDs) | inline WebM/Ogg (VP9/VP8/Theora video, Opus/Vorbis audio) |

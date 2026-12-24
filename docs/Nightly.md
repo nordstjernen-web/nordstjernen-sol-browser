@@ -334,7 +334,7 @@ prefer a dedicated vhost, point its `root` at `/var/www/html/nightly`
   tight box, and don't launch a second heavy build alongside a nightly.
 - **`meson setup` stops with "Nordstjernen needs newer system
   libraries than this machine has"** — the image is older than the
-  version floors (GTK 4.14, libcurl 8.11, and the GLib/cairo/HarfBuzz/
+  version floors (GTK 4.14, libcurl 8.11, SQLite 3.46.1, and the GLib/cairo/HarfBuzz/
   fontconfig floors of the web-text-lib text stack). The default image is
   `debian:trixie` (Debian 13), the oldest Debian release that meets them;
   `debian:12` (bookworm) cannot build the browser. If you override

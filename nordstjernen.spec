@@ -52,7 +52,7 @@ BuildRequires:  pkgconfig(libwebp)
 BuildRequires:  pkgconfig(simde)
 BuildRequires:  pkgconfig(sdl3) >= 3.2.0
 BuildRequires:  glslang-devel
-BuildRequires:  pkgconfig(sqlite3)
+BuildRequires:  pkgconfig(sqlite3) >= 3.46.1
 BuildRequires:  pkgconfig(uchardet)
 BuildRequires:  pkgconfig(fontconfig)
 BuildRequires:  pkgconfig(pango)

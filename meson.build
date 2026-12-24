@@ -146,9 +146,11 @@ message('nordstjernen build profile: ' +
 
 ns_profile_claude = get_option('profile') == 'claude'
 ns_libcurl_min = ns_profile_claude ? '>=8.5' : '>=8.11'
+ns_sqlite_min = ns_profile_claude ? '>=3.45' : '>=3.46.1'
 if ns_profile_claude
-  message('profile=claude: libcurl ' + ns_libcurl_min + ' accepted, ' +
-          'WebSocket optional at runtime; not for packaged builds')
+  message('profile=claude: libcurl ' + ns_libcurl_min + ' and sqlite3 ' +
+          ns_sqlite_min + ' accepted, WebSocket optional at runtime; ' +
+          'not for packaged builds')
 endif
 
 is_android = host_machine.system() == 'android'
@@ -184,7 +186,8 @@ use_web_text_lib = not is_mobile and get_option('web-text-lib').allowed()
 # web-text-lib enforces the text-stack floors from inside its own build, where a
 # too-old library surfaces as a bare version mismatch and only the first of
 # several is reported. Checking every hard floor here first names them all.
-ns_dependency_floors = [['libcurl', ns_libcurl_min]]
+ns_dependency_floors = [['libcurl', ns_libcurl_min],
+                        ['sqlite3', ns_sqlite_min]]
 if use_web_text_lib
   ns_dependency_floors += [
     ['glib-2.0', '>=2.80'],
@@ -219,7 +222,8 @@ if ns_unmet_floors.length() > 0
   endif
   if ns_libcurl_floor_unmet and not ns_profile_claude
     ns_floor_hint += (' -Dprofile=claude accepts libcurl 8.5, without ' +
-                      'WebSocket, for development builds only.')
+                      'WebSocket, and sqlite3 3.45, for development builds ' +
+                      'only.')
   endif
   error('Nordstjernen needs newer system libraries than this machine has:\n' +
         '\n'.join(ns_unmet_floors) + '\n' +
@@ -353,7 +357,15 @@ libuchardet = dependency('uchardet')
 
 libpsl = dependency('libpsl')
 
-sqlite3 = dependency('sqlite3')
+sqlite3 = dependency('sqlite3', version: ns_sqlite_min)
+sqlite3_wal_reset_fixed = sqlite3.version().version_compare('>=3.51.3') or \
+  (sqlite3.version().version_compare('>=3.50.7') and
+   sqlite3.version().version_compare('<3.51'))
+if not sqlite3_wal_reset_fixed
+  warning(('sqlite3 @0@ predates the upstream fix for the WAL-reset database ' +
+           'corruption bug (3.51.3, 3.50.7); use a newer SQLite unless your ' +
+           'distribution has backported it.').format(sqlite3.version()))
+endif
 
 if not is_mobile and have_glslang
   add_project_arguments('-DNS_ENABLE_WEBGL=1', language: 'c')
