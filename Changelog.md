@@ -13,6 +13,14 @@ Changelog:
   removed; `NORDSTJERNEN.md` no longer lists finished work as planned.
 * The source tree has the build file, threat model and guidelines that
   Anthropic's OSS Scanner uses to look for vulnerabilities (`.oss-scanner/`).
+* Security: a sandboxed frame that may not navigate the top page can no
+  longer move or reload it through the Navigation API
+  (`top.navigation.navigate()` and `reload()`), and `navigation.navigate()`
+  refuses the same address schemes as `location`.
+* Security: a page can no longer crash its renderer by giving WebGPU's
+  `executeBundles` a list with a huge length.
+* Security: a page that opens a popup can no longer read the engine's
+  internal popup tokens and ports.
 * Security: closing a window right after clicking its address bar no longer
   risks using the window after it is freed.
 * Web Locks work: `navigator.locks` queues exclusive and shared locks across
