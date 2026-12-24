@@ -820,17 +820,20 @@ ns_idb_origin_pages(JSContext *ctx, sqlite3 *current, const char *current_path)
     gint64 total = current ? ns_idb_db_pages(current) : 0;
     g_autofree char *dir = ns_idb_partition_dir(ctx);
     if (!dir) return total;
+    g_autofree char *cache_key = g_strdup_printf(
+        "%s\n%s", dir, current_path ? current_path : "");
     gint64 now = g_get_monotonic_time();
     g_mutex_lock(&g_idb_lock);
     if (!g_idb_sibling_pages)
         g_idb_sibling_pages = g_hash_table_new_full(g_str_hash, g_str_equal,
                                                     g_free, g_free);
-    ns_idb_sibling_pages *cached = g_hash_table_lookup(g_idb_sibling_pages, dir);
+    ns_idb_sibling_pages *cached =
+        g_hash_table_lookup(g_idb_sibling_pages, cache_key);
     if (!cached || now - cached->stamp_us > NS_IDB_SIBLING_TTL_US) {
         gint64 siblings = ns_idb_scan_sibling_pages(dir, current_path);
         if (!cached) {
             cached = g_new0(ns_idb_sibling_pages, 1);
-            g_hash_table_insert(g_idb_sibling_pages, g_strdup(dir), cached);
+            g_hash_table_insert(g_idb_sibling_pages, g_strdup(cache_key), cached);
         }
         cached->pages = siblings;
         cached->stamp_us = now;
