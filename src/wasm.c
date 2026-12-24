@@ -3024,13 +3024,14 @@ ns_wasm_instance_create(JSContext *ctx, JSValueConst module_obj,
     ns_wasm_memory *provided =
         JS_IsUndefined(wi->linkage.provided_memory) ? NULL
         : JS_GetOpaque(wi->linkage.provided_memory, ns_wasm_memory_class_id);
+    ns_wasm_instance *prev_inst = g_private_get(&ns_wasm_instantiating);
     g_private_set(&ns_wasm_instantiating, wi);
     ns_wamr_set_adopted_memory(provided ? provided->shared : NULL);
     wasm_module_inst_t inst =
         wasm_runtime_instantiate(inst_module, NS_WASM_STACK_SIZE, 0, error_buf,
                                  sizeof(error_buf));
     ns_wamr_set_adopted_memory(NULL);
-    g_private_set(&ns_wasm_instantiating, NULL);
+    g_private_set(&ns_wasm_instantiating, prev_inst);
     g_rec_mutex_unlock(&mod->inst_mutex);
     if (!inst) {
         JSValue exc = JS_UNDEFINED;
