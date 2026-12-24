@@ -4629,7 +4629,12 @@ wg_pass_executeBundles(JSContext *ctx, JSValueConst this_val,
     JSValue jl = JS_GetPropertyStr(ctx, list, "length");
     JS_ToUint32(ctx, &n, jl);
     JS_FreeValue(ctx, jl);
-    WGPURenderBundle *bundles = g_new0(WGPURenderBundle, n ? n : 1);
+    if (n > 4096) n = 4096;
+    WGPURenderBundle *bundles = g_try_new0(WGPURenderBundle, n ? n : 1);
+    if (!bundles) {
+        JS_FreeValue(ctx, list);
+        return JS_ThrowOutOfMemory(ctx);
+    }
     wg_hold hold = { ctx, NULL };
     size_t count = 0;
     for (uint32_t i = 0; i < n; i++) {
