@@ -240,10 +240,11 @@ re-architecture. It needs a paid Apple Developer account ($99/yr).
 4. Verify: `spctl -a -vv -t open "$DMG"` reports *accepted — Notarized
    Developer ID*.
 
-**In CI**, `.github/workflows/macos.yml` performs steps 2–4 automatically
-when these repository secrets are present — which they are for this
-project. On an ordinary push a missing secret or a notary failure only
-leaves an ad-hoc or un-notarised `.dmg` behind. **A release is strict**:
+**In CI**, `.github/workflows/macos.yml` signs every build when the
+repository secrets below are present — which they are for this project — and
+notarises release builds only. The `.dmg` of an ordinary push or pull
+request is never sent to Apple, so a downloaded one needs the quarantine
+flag cleared. **A release is strict**:
 pushing a version tag runs `release.yml`, which calls `macos.yml` in release
 mode. There a missing secret, a signing error, a notarisation that is not
 *Accepted* or a failed Gatekeeper check (`spctl` on the `.dmg` and on the
