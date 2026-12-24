@@ -3,6 +3,14 @@ Changelog:
 
 1.0.61-dev:
 ======
+* Security: a worker started by a web page can no longer load `file:` scripts
+  with `importScripts()`, removing an element while its resize corner is
+  being dragged no longer uses freed memory, and the renderer checks a
+  received file descriptor before using it.
+* `EventSource` accepts its MIME type in any letter case and no longer
+  accepts another type that only mentions it in a parameter.
+* `navigation.navigate()` rejects its promises when the navigation is blocked.
+* A WebAssembly start function can instantiate another module.
 * IndexedDB stays fast as a store grows. Writing a record no longer scans
   the store's whole index, and reading a key range, counting, deleting a
   range or checking a unique index fetches only the matching rows. In a
