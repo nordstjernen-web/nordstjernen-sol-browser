@@ -4086,8 +4086,11 @@ wgl_readPixels(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *ar
         JSValue ab = JS_GetTypedArrayBuffer(ctx, argv[6], &view_off, &view_len, &bpe);
         if (JS_IsException(ab)) JS_FreeValue(ctx, JS_GetException(ctx));
         else JS_FreeValue(ctx, ab);
-        size_t skip = dst_off > 0 ? (size_t)dst_off * bpe : 0;
-        if (skip > len) {
+        if (bpe == 0) bpe = 1;
+        size_t skip = 0;
+        if (dst_off < 0 ||
+            __builtin_mul_overflow((size_t)dst_off, bpe, &skip) ||
+            skip > len) {
             g->injected_error = GL_INVALID_VALUE;
             if (!JS_IsUndefined(hold)) JS_FreeValue(ctx, hold);
             return JS_UNDEFINED;
