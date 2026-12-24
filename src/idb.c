@@ -803,10 +803,15 @@ ns_idb_scan_sibling_pages(const char *dir, const char *current_path)
         g_autofree char *path = g_build_filename(dir, entry, NULL);
         if (current_path && !g_strcmp0(path, current_path)) continue;
         sqlite3 *db = NULL;
-        if (sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, NULL) != SQLITE_OK) {
+        int flags = SQLITE_OPEN_READONLY;
+#ifdef SQLITE_OPEN_NOFOLLOW
+        flags |= SQLITE_OPEN_NOFOLLOW;
+#endif
+        if (sqlite3_open_v2(path, &db, flags, NULL) != SQLITE_OK) {
             if (db) sqlite3_close(db);
             continue;
         }
+        ns_db_harden(db);
         total += ns_idb_db_pages(db);
         sqlite3_close(db);
     }
@@ -1217,7 +1222,11 @@ ns_idb_backend_databases(JSContext *ctx, JSValueConst this_val,
         if (!g_str_has_suffix(entry, ".sqlite")) continue;
         g_autofree char *path = g_build_filename(dir, entry, NULL);
         sqlite3 *db = NULL;
-        if (sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, NULL) != SQLITE_OK) {
+        int flags = SQLITE_OPEN_READONLY;
+#ifdef SQLITE_OPEN_NOFOLLOW
+        flags |= SQLITE_OPEN_NOFOLLOW;
+#endif
+        if (sqlite3_open_v2(path, &db, flags, NULL) != SQLITE_OK) {
             if (db) sqlite3_close(db);
             continue;
         }
