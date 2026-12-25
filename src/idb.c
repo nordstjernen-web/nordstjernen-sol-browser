@@ -733,6 +733,13 @@ ns_idb_backend_next_key(JSContext *ctx, JSValueConst this_val,
             ok = FALSE;
     }
     if (st) { sqlite3_finalize(st); st = NULL; }
+    if (ok && key >= G_MAXINT64) {
+        sqlite3_exec(h->db, "ROLLBACK", NULL, NULL, NULL);
+        ns_idb_db_close(h);
+        JS_FreeCString(ctx, store);
+        return ns_idb_throw(ctx, "ConstraintError",
+                            "The key generator has reached its maximum value");
+    }
     if (ok && sqlite3_prepare_v2(h->db,
         "UPDATE stores SET key_gen=? WHERE name=?",
         -1, &st, NULL) == SQLITE_OK) {
