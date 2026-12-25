@@ -918,14 +918,25 @@ ns_perf_drain_job(JSContext *ctx, int argc, JSValueConst *argv)
     ns_js *js = js_from_ctx(ctx);
     if (!js || !js->perf_observers) return JS_UNDEFINED;
     js->perf_drain_scheduled = FALSE;
+    GArray *held = g_array_new(FALSE, FALSE, sizeof(JSValue));
     for (guint i = 0; i < js->perf_observers->len; i++) {
         ns_perf_observer *o = g_ptr_array_index(js->perf_observers, i);
         if (!o || o->disconnected || !o->records || o->records->len == 0)
             continue;
         if (!JS_IsFunction(ctx, o->cb)) continue;
+        JSValue w = JS_DupValue(ctx, o->wrapper);
+        g_array_append_val(held, w);
+    }
+    for (guint i = 0; i < held->len; i++) {
+        JSValue wrapper = g_array_index(held, JSValue, i);
+        ns_perf_observer *o = ns_unwrap_perf_observer(wrapper);
+        if (!o || o->disconnected || !o->records || o->records->len == 0 ||
+            !JS_IsFunction(ctx, o->cb)) {
+            JS_FreeValue(ctx, wrapper);
+            continue;
+        }
         GPtrArray *records = o->records;
         o->records = g_ptr_array_new_with_free_func(ns_perf_entry_free);
-        JSValue wrapper = JS_DupValue(ctx, o->wrapper);
         JSValue arr = ns_perf_records_to_array(ctx, records);
         JSValue list = ns_perf_entry_list_from_array(ctx, arr);
         JSValueConst call_args[2] = { list, wrapper };
@@ -949,6 +960,7 @@ ns_perf_drain_job(JSContext *ctx, int argc, JSValueConst *argv)
         JS_FreeValue(ctx, arr);
         g_ptr_array_free(records, TRUE);
     }
+    g_array_free(held, TRUE);
     return JS_UNDEFINED;
 }
 
