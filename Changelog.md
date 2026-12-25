@@ -3,6 +3,14 @@ Changelog:
 
 1.0.61-dev:
 ======
+* IndexedDB: every same-origin frame has its own `IDB*` interfaces and
+  `indexedDB`, instead of borrowing those of the page. Results are now
+  instances of the frame's own classes, and a script that changes an `IDB*`
+  prototype no longer changes it for the page. Removing a frame closes its
+  connections, so it no longer blocks a version upgrade or deletion elsewhere
+  in the page.
+* Memory: a removed frame that patched the IndexedDB prototypes, as Angular
+  does, is freed.
 * Memory: pages and frames that were removed are freed again. Elements taken
   out of a page were never released, and a removed frame stayed in memory
   when it had loaded an image or used a mutation, resize, intersection or

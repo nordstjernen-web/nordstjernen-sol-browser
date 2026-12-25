@@ -24,6 +24,8 @@ JSClassID ns_new_class_id(JSClassID *pclass_id)
 }
 #include "polyfills.h"
 #include "weblocks.h"
+#include "idl.h"
+#include "indexeddb.h"
 #include "streaming.h"
 #include "typedom.h"
 #include "svgdom.h"
@@ -607,6 +609,8 @@ static ns_engine_bundle ns_streaming_bundle = NS_ENGINE_BUNDLE(streaming);
 static ns_engine_bundle ns_typedom_bundle = NS_ENGINE_BUNDLE(typedom);
 static ns_engine_bundle ns_svgdom_bundle = NS_ENGINE_BUNDLE(svgdom);
 static ns_engine_bundle ns_weblocks_bundle = NS_ENGINE_BUNDLE(weblocks);
+static ns_engine_bundle ns_idl_bundle = NS_ENGINE_BUNDLE(idl);
+static ns_engine_bundle ns_indexeddb_bundle = NS_ENGINE_BUNDLE(indexeddb);
 #ifdef NS_HAVE_WEBRTC
 static ns_engine_bundle ns_webrtc_bundle = NS_ENGINE_BUNDLE(rtcjs);
 #endif
@@ -2182,6 +2186,18 @@ ns_node_home_root(ns_node *node)
     return n;
 }
 
+static JSValue
+ns_js_engine_private_get(JSContext *ctx, JSValueConst obj, const char *name)
+{
+    JSAtom key = JS_GetEnginePrivateAtom(ctx, name);
+    if (key == JS_ATOM_NULL) return JS_UNDEFINED;
+    JSValue v = JS_GetProperty(ctx, obj, key);
+    JS_FreeAtom(ctx, key);
+    if (!JS_IsException(v)) return v;
+    JS_FreeValue(ctx, JS_GetException(ctx));
+    return JS_UNDEFINED;
+}
+
 static void
 ns_js_map_frame_realm(ns_js *js, ns_node *frame, JSContext *realm)
 {
@@ -2209,9 +2225,32 @@ ns_js_record_realm_identity(ns_js *js, JSContext *realm, const ns_node *frame,
     g_hash_table_replace(js->realm_identities, realm, identity);
 }
 
-static void
-ns_js_realm_unload(ns_js *js, const JSContext *realm)
+static JSValue
+ns_js_close_indexeddb_job(JSContext *ctx, int argc, JSValueConst *argv)
 {
+    return argc > 0 ? JS_Call(ctx, argv[0], JS_UNDEFINED, 0, NULL)
+                    : JS_UNDEFINED;
+}
+
+static void
+ns_js_close_indexeddb(ns_js *js, JSContext *realm)
+{
+    if (!js->frame_indexeddb_used) return;
+    JSContext *main_ctx = js->main_realm_ctx ? js->main_realm_ctx : js->ctx;
+    JSValue global = JS_GetGlobalObject(realm);
+    JSValue close = ns_js_engine_private_get(realm, global, "__ndIdbClose");
+    if (JS_IsFunction(realm, close)) {
+        JSValueConst args[1] = { close };
+        JS_EnqueueJob(main_ctx, ns_js_close_indexeddb_job, 1, args);
+    }
+    JS_FreeValue(realm, close);
+    JS_FreeValue(realm, global);
+}
+
+static void
+ns_js_realm_unload(ns_js *js, JSContext *realm)
+{
+    ns_js_close_indexeddb(js, realm);
     ns_js_locks_drop_realm(js, realm);
     for (guint i = 0; js->workers && i < js->workers->len; i++) {
         ns_worker_host *host = g_ptr_array_index(js->workers, i);
@@ -33699,6 +33738,9 @@ ns_js_add_engine_private_names(JSContext *ctx)
                                          "__ndPlatformFns",
                                          "__ndMouseCaps",
                                          "__ndNewDOMStringList",
+                                         "__ndIdl",
+                                         "__ndIdbShared",
+                                         "__ndIdbClose",
                                          "__ndAncestorOrigins",
                                          "__ndAdoptCss",
                                          "__ndAdoptStyleElement",
@@ -33763,6 +33805,8 @@ ns_js_lock_global_prototypes(JSContext *ctx)
     }
     JS_FreeValue(ctx, o);
 }
+
+static void ns_js_install_indexeddb(ns_js *js, JSContext *ctx);
 
 static void
 ns_js_shape_window_factories(JSContext *ctx)
@@ -34219,9 +34263,10 @@ ns_worker_js_new(ns_worker_host *host)
     ns_install_abort_signal_interface(ctx, global);
     ns_js_websocket_install(ctx, global);
     ns_net_install_interfaces(ctx, global);
-    ns_idb_install(ctx, global);
     ns_zlib_install(ctx, global);
+    ns_js_eval_engine_bundle(js, &ns_idl_bundle, "<idl>");
     ns_js_eval_engine_bundle(js, &ns_polyfills_bundle, "<polyfills>");
+    ns_js_install_indexeddb(js, ctx);
     ns_js_eval_engine_bundle(js, &ns_typedom_bundle, "<typed-om>");
     {
         JSValue g = JS_GetGlobalObject(ctx);
@@ -60308,6 +60353,7 @@ static const char ns_iframe_global_bootstrap[] =
     "    for (var pi = 0; pi < pnames.length; pi++) {"
     "      var pk = pnames[pi];"
     "      if (Object.prototype.hasOwnProperty.call(G, pk)) continue;"
+    "      if (pk === 'indexedDB' || pk.slice(0, 3) === 'IDB') continue;"
     "      if (platformNames ? !Object.prototype.hasOwnProperty.call(platformNames, pk)"
     "                        : crossOrigin) continue;"
     "      if (crossOrigin && parentOnly[pk]) continue;"
@@ -60317,7 +60363,7 @@ static const char ns_iframe_global_bootstrap[] =
     "        if (pd && platformNames && Object.prototype.hasOwnProperty.call(platformNames, pk)) {"
     "          if ('value' in pd && typeof platformNames[pk] === 'function') pd.value = platformNames[pk];"
     "          if ('value' in pd) pd.value = realmClone(pd.value);"
-    "          if (pd.get && (pk === 'indexedDB' || pk === 'trustedTypes'))"
+    "          if (pd.get && pk === 'trustedTypes')"
     "            pd = { value: realmClone(realWin[pk]), configurable: pd.configurable };"
     "          if (pd.get) pd.get = realmClone(pd.get);"
     "          if (pd.set) pd.set = realmClone(pd.set);"
@@ -61122,7 +61168,7 @@ ns_realm_clone_instance(ns_realm_cloner *rc, JSValueConst v, int depth)
 
 static const char *const ns_realm_singleton_names[] = {
     "navigator", "screen", "crypto", "localStorage", "sessionStorage",
-    "caches", "indexedDB", "cookieStore", "trustedTypes", "visualViewport",
+    "caches", "cookieStore", "trustedTypes", "visualViewport",
     "scheduler", "navigation", "external", "locationbar", "menubar",
     "personalbar", "scrollbars", "statusbar", "toolbar", "console",
     "speechSynthesis", "styleMedia", "customElements",
@@ -61744,6 +61790,8 @@ ns_iframe_make_realm_context(ns_js *js, ns_node *iframe,
         ns_iframe_run_native_scripts(js, fctx);
     } else if (ok) {
         ns_realm_install_singletons(cloner, parent_global, fg);
+        ns_js_install_indexeddb(js, fctx);
+        ns_install_event_attribute_getters(fctx, fg);
         ns_js_shape_window_factories(fctx);
         ns_install_pdf_plugins(fctx);
         ns_js_adopt_frame_window_events(js, fctx, fg);
@@ -66001,7 +66049,8 @@ ns_ce_disconnect_subtree_rec(ns_js *js, ns_node *root, int depth)
         ns_popover_removing_steps(js, root);
     ns_js_link_disconnected(js, root);
     if (ns_node_is_tag(root, NS_TAG_IFRAME) &&
-        (js->lock_clients || (js->workers && js->workers->len)))
+        (js->lock_clients || js->frame_indexeddb_used ||
+         (js->workers && js->workers->len)))
         ns_js_queue_message_task(js->ctx, ns_js_unload_removed_frames_job, 0,
                                  NULL);
     if (root->kind == NS_NODE_ELEMENT && root->js_wrapper) {
@@ -74325,7 +74374,6 @@ ns_js_setup_document_interfaces(ns_js *js, JSContext *ctx, JSValueConst global)
         }
         ns_install_event_handler_accessors(ctx, global, TRUE);
     }
-    ns_idb_install(ctx, global);
     ns_net_install_interfaces(ctx, global);
 }
 
@@ -74405,6 +74453,73 @@ ns_js_install_web_locks(JSContext *ctx)
 }
 
 static void
+ns_js_run_realm_bundle(JSContext *ctx, ns_engine_bundle *bundle,
+                       const char *origin)
+{
+    JSValue fn = ns_engine_bundle_function(ctx, bundle, origin);
+    JSValue v = JS_IsException(fn) ? fn : JS_EvalFunction(ctx, fn);
+    if (JS_IsException(v)) JS_FreeValue(ctx, JS_GetException(ctx));
+    JS_FreeValue(ctx, v);
+}
+
+static void
+ns_js_borrow_private(JSContext *from, JSValueConst src, JSContext *to,
+                     JSValueConst dst, const char *name)
+{
+    JSValue v = ns_js_engine_private_get(from, src, name);
+    JSAtom key = JS_GetEnginePrivateAtom(to, name);
+    if (JS_IsObject(v) && key != JS_ATOM_NULL)
+        JS_DefinePropertyValue(to, dst, key, JS_DupValue(to, v), 0);
+    JS_FreeAtom(to, key);
+    JS_FreeValue(from, v);
+}
+
+static void
+ns_js_share_indexeddb_state(JSContext *main_ctx, JSContext *ctx,
+                            JSValueConst global)
+{
+    if (ctx == main_ctx) {
+        JSValue shared = JS_NewObjectProto(ctx, JS_NULL);
+        JS_SetPropertyStr(ctx, shared, "queues", JS_NewObjectProto(ctx, JS_NULL));
+        JS_SetPropertyStr(ctx, shared, "generations",
+                          JS_NewObjectProto(ctx, JS_NULL));
+        JSAtom key = JS_GetEnginePrivateAtom(ctx, "__ndIdbShared");
+        JS_DefinePropertyValue(ctx, global, key, shared, 0);
+        JS_FreeAtom(ctx, key);
+        return;
+    }
+    JSValue main_global = JS_GetGlobalObject(main_ctx);
+    ns_js_borrow_private(main_ctx, main_global, ctx, global, "__ndIdbShared");
+    JS_FreeValue(main_ctx, main_global);
+}
+
+static void
+ns_js_install_indexeddb(ns_js *js, JSContext *ctx)
+{
+    JSContext *main_ctx = js->main_realm_ctx ? js->main_realm_ctx : js->ctx;
+    JSValue global = JS_GetGlobalObject(ctx);
+    JSValue installed = ns_js_engine_private_get(ctx, global, "__ndIdbClose");
+    if (!JS_IsFunction(ctx, installed)) {
+        ns_js_share_indexeddb_state(main_ctx, ctx, global);
+        JSValue idl = ns_js_engine_private_get(ctx, global, "__ndIdl");
+        if (!JS_IsObject(idl)) {
+            JSValue main_global = JS_GetGlobalObject(main_ctx);
+            ns_js_borrow_private(main_ctx, main_global, ctx, global,
+                                 "__ndDispatchPath");
+            ns_js_borrow_private(main_ctx, main_global, ctx, global,
+                                 "__ndNewDOMStringList");
+            JS_FreeValue(main_ctx, main_global);
+            ns_js_run_realm_bundle(ctx, &ns_idl_bundle, "<idl>");
+        }
+        JS_FreeValue(ctx, idl);
+        ns_idb_install(ctx, global);
+        ns_js_run_realm_bundle(ctx, &ns_indexeddb_bundle, "<indexeddb>");
+    }
+    JS_FreeValue(ctx, installed);
+    JS_FreeValue(ctx, global);
+}
+
+static void
 ns_js_install_range_mutation_hooks(JSContext *ctx)
 {
     JSValue g = JS_GetGlobalObject(ctx);
@@ -74421,7 +74536,9 @@ ns_js_install_range_mutation_hooks(JSContext *ctx)
 static void
 ns_js_setup_realm_scripts(ns_js *js, JSContext *ctx)
 {
+    ns_js_eval_engine_bundle(js, &ns_idl_bundle, "<idl>");
     ns_js_eval_engine_bundle(js, &ns_polyfills_bundle, "<polyfills>");
+    ns_js_install_indexeddb(js, ctx);
     ns_js_eval_engine_bundle(js, &ns_streaming_bundle, "<streaming>");
     ns_js_eval_engine_bundle(js, &ns_typedom_bundle, "<typed-om>");
     ns_js_eval_engine_bundle(js, &ns_svgdom_bundle, "<svg-dom>");
@@ -83092,12 +83209,29 @@ ns_js_current_url(const ns_js *js)
     return js && js->current_url ? js->current_url : "";
 }
 
+static gboolean
+ns_js_realm_shares_page_storage(ns_js *js, JSContext *realm)
+{
+    ns_realm_cloner *rc = ns_realm_cloner_lookup(js, realm);
+    return rc && !rc->native && !ns_js_realm_is_retired(js, realm) &&
+           !ns_js_realm_origin_is_opaque(js, realm) &&
+           ns_realms_same_origin(js, realm, ns_js_main_realm(js));
+}
+
+void
+ns_js_note_indexeddb_use(ns_js *js, struct JSContext *realm)
+{
+    if (js && realm && !ns_js_realm_is_main(js, realm))
+        js->frame_indexeddb_used = TRUE;
+}
+
 const char *
-ns_js_realm_storage_partition(const ns_js *js, struct JSContext *realm)
+ns_js_realm_storage_partition(ns_js *js, struct JSContext *realm)
 {
     if (!js || !realm) return NULL;
-    JSContext *main_ctx = js->main_realm_ctx ? js->main_realm_ctx : js->ctx;
-    return realm == main_ctx ? js->partition_key : NULL;
+    return ns_js_realm_is_main(js, realm) ||
+           ns_js_realm_shares_page_storage(js, realm)
+        ? js->partition_key : NULL;
 }
 
 static char *

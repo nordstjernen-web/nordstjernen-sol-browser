@@ -475,7 +475,8 @@ so neither I/O nor a long wasm initialisation burns the budget.
 (driving the C networking layer), **WebCrypto** (`crypto.subtle` over
 OpenSSL libcrypto, `src/webcrypto.c`), **IndexedDB** (a low-level
 SQLite-backed native backend with the W3C object model built in
-`polyfills.js`), **WebSocket** (over libcurl's native WS API, `src/ws.c`),
+`data/js/indexeddb.js`, which every window, frame and worker realm runs
+for itself; realms of one page share only the connection queues), **WebSocket** (over libcurl's native WS API, `src/ws.c`),
 **EventSource**, **Web Workers** (each a separate `GThread` with its own
 runtime, cross-thread messaging by structured clone; in a cross-origin
 isolated page a `SharedArrayBuffer` is shared with them instead of
@@ -498,8 +499,7 @@ engine's `bcgen` tool (`src/meson.build`), so a new process reads
 bytecode instead of parsing the source, and a syntax error fails the
 build. Cross builds embed the source and compile it on first use in each
 process. It builds
-higher-level spec object models over thin native backends (the whole
-IndexedDB interface over `__nd_idb`), and adds faithfulness shims (making
+higher-level spec object models over thin native backends, and adds faithfulness shims (making
 patched methods report `[native code]`).
 
 Some surfaces live **entirely** in the bundle rather than in `js.c` —

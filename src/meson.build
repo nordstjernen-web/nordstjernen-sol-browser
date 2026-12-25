@@ -11,6 +11,8 @@ foreach name, src : {'polyfills': '../data/js/polyfills.js',
                      'typedom': '../data/js/typed-om.js',
                      'svgdom': '../data/js/svg-dom.js',
                      'weblocks': '../data/js/web-locks.js',
+                     'idl': '../data/js/idl.js',
+                     'indexeddb': '../data/js/indexeddb.js',
                      'rtcjs': '../data/js/webrtc.js'}
   embed_input = src
   embed_args = ['ns_js_' + name + '_src']
@@ -35,6 +37,8 @@ streaming_h = engine_bundles['streaming']
 typedom_h = engine_bundles['typedom']
 svgdom_h = engine_bundles['svgdom']
 weblocks_h = engine_bundles['weblocks']
+idl_h = engine_bundles['idl']
+indexeddb_h = engine_bundles['indexeddb']
 webrtc_h = engine_bundles['rtcjs']
 
 sb_key_h = custom_target(
@@ -371,7 +375,7 @@ endif
 nordstjernen_embed_sources = nordstjernen_engine_sources + files(
   'embed_shim.c',
   'libnordstjernen.c',
-) + [polyfills_h, streaming_h, typedom_h, svgdom_h, weblocks_h, webrtc_h, remote_page_h, webdriver_page_h]
+) + [polyfills_h, streaming_h, typedom_h, svgdom_h, weblocks_h, idl_h, indexeddb_h, webrtc_h, remote_page_h, webdriver_page_h]
 
 if is_android
   nordstjernen_embed_sources += files(
