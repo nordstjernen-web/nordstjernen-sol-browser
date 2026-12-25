@@ -181,6 +181,7 @@ conn_read_line(http_conn *c, char *out, size_t cap)
         unsigned char ch = c->buf[c->start];
         c->start++;
         c->len--;
+        c->received++;
         if (ch == '\n') {
             if (overflow)
                 return -1;
