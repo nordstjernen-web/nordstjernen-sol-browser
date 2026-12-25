@@ -181,6 +181,10 @@ struct ns_rproc_http {
     char          *opener_origin;
     int            popups;
     int            webauthn;
+    int            reply_owed;
+    int            out_of_step;
+    int            frame_missed;
+    http_head      late;
 };
 
 static ns_rproc_inproc_attach_fn g_inproc_attach;
@@ -662,6 +666,94 @@ ns_rproc_http_open(ns_rproc_http *r, const char *url, int viewport_width,
                                  settle_ms, 0, 1, out);
 }
 
+static void
+head_adopt_text(char *dst, char *late, size_t cap)
+{
+    if (!*dst && *late)
+        memcpy(dst, late, cap);
+    *late = '\0';
+}
+
+static void
+head_adopt_late_events(ns_rproc_http *r, http_head *head)
+{
+    http_head *late = &r->late;
+    head_adopt_text(head->x_nav, late->x_nav, sizeof head->x_nav);
+    head_adopt_text(head->x_webgl, late->x_webgl, sizeof head->x_webgl);
+    head_adopt_text(head->x_camera, late->x_camera, sizeof head->x_camera);
+    head_adopt_text(head->x_capability, late->x_capability,
+                    sizeof head->x_capability);
+    head_adopt_text(head->x_download, late->x_download,
+                    sizeof head->x_download);
+    head_adopt_text(head->x_config, late->x_config, sizeof head->x_config);
+    head_adopt_text(head->x_audio, late->x_audio, sizeof head->x_audio);
+    head_adopt_text(head->x_window_action, late->x_window_action,
+                    sizeof head->x_window_action);
+    head_adopt_text(head->x_plugin, late->x_plugin, sizeof head->x_plugin);
+    head->x_popup |= late->x_popup;
+    head->x_webauthn |= late->x_webauthn;
+    head->x_history_clear |= late->x_history_clear;
+    late->x_popup = late->x_webauthn = late->x_history_clear = 0;
+}
+
+static int
+reply_read_head(ns_rproc_http *r, http_head *head)
+{
+    r->conn.received = 0;
+    if (http_read_head(&r->conn, head) == 0)
+        return 0;
+    if (r->conn.timed_out && r->conn.received == 0)
+        r->reply_owed = 1;
+    else
+        r->out_of_step = 1;
+    return -1;
+}
+
+static int
+reply_read_body(ns_rproc_http *r, long n, void *dst)
+{
+    if (http_read_body(&r->conn, n, dst) == 0)
+        return 0;
+    r->out_of_step = 1;
+    return -1;
+}
+
+static void
+reply_skip_body(ns_rproc_http *r, const http_head *head)
+{
+    if (http_skip_body(&r->conn, head->content_length) != 0)
+        r->out_of_step = 1;
+}
+
+static int
+reply_drain_late(ns_rproc_http *r)
+{
+    if (!r->reply_owed)
+        return 0;
+    http_head *head = malloc(sizeof *head);
+    if (!head)
+        return -1;
+    int rc = reply_read_head(r, head);
+    if (rc == 0) {
+        r->reply_owed = 0;
+        reply_skip_body(r, head);
+        head_adopt_late_events(r, head);
+        r->late = *head;
+        r->frame_missed = 1;
+    }
+    free(head);
+    return rc == 0 && !r->out_of_step ? 0 : -1;
+}
+
+static int
+request_send(ns_rproc_http *r, const char *path, const char *json, size_t n)
+{
+    if (r->out_of_step || reply_drain_late(r) != 0)
+        return -1;
+    return http_write_request(r->wfd, "POST", path, "application/json", json,
+                              n);
+}
+
 static int
 rproc_open(ns_rproc_http *r, const char *url, const char *html,
            int viewport_width, int viewport_height, int settle_ms, int history,
@@ -697,21 +789,25 @@ rproc_open(ns_rproc_http *r, const char *url, const char *html,
     free(he);
     if (jn < 0)
         return -1;
-    int rc = http_write_request(r->wfd, "POST", "/open", "application/json",
-                                json, (size_t)jn);
+    int rc = request_send(r, "/open", json, (size_t)jn);
     free(json);
     if (rc != 0)
         return -1;
 
     http_head head;
-    if (http_read_head(&r->conn, &head) != 0 || head.content_length < 0 ||
-        head.content_length > NS_HTTP_MAX_REPLY)
+    if (reply_read_head(r, &head) != 0)
         return -1;
+    if (head.content_length < 0 || head.content_length > NS_HTTP_MAX_REPLY) {
+        reply_skip_body(r, &head);
+        return -1;
+    }
     char *body = malloc((size_t)head.content_length + 1);
-    if (!body)
+    if (!body) {
+        reply_skip_body(r, &head);
         return -1;
+    }
     if (head.content_length &&
-        http_read_body(&r->conn, head.content_length, body) != 0) {
+        reply_read_body(r, head.content_length, body) != 0) {
         free(body);
         return -1;
     }
@@ -942,19 +1038,27 @@ shm_attach_unchanged_frame(const ns_rproc_http *r, const http_head *head,
 }
 
 static int
+render_read_head(ns_rproc_http *r, http_head *head)
+{
+    if (reply_read_head(r, head) != 0)
+        return -1;
+    head_adopt_late_events(r, head);
+    return 0;
+}
+
+static int
 render_read_reply(ns_rproc_http *r, http_head *head)
 {
-    if (http_read_head(&r->conn, head) != 0)
+    if (render_read_head(r, head) != 0)
         return -1;
     if (head->content_length < 0 ||
         (head->content_length > 0 &&
          (!r->rxbuf || (size_t)head->content_length > r->rxcap))) {
-        if (head->content_length > 0)
-            http_skip_body(&r->conn, head->content_length);
+        reply_skip_body(r, head);
         return -1;
     }
     if (head->content_length &&
-        http_read_body(&r->conn, head->content_length, r->rxbuf) != 0)
+        reply_read_body(r, head->content_length, r->rxbuf) != 0)
         return -1;
     return 0;
 }
@@ -981,8 +1085,7 @@ ns_rproc_http_render_wheel(ns_rproc_http *r, int width, int height,
                                  wheel);
     if (jn < 0 || (size_t)jn >= sizeof json)
         return -1;
-    if (http_write_request(r->wfd, "POST", "/render", "application/json",
-                           json, (size_t)jn) != 0)
+    if (request_send(r, "/render", json, (size_t)jn) != 0)
         return -1;
 
     http_head head;
@@ -990,8 +1093,9 @@ ns_rproc_http_render_wheel(ns_rproc_http *r, int width, int height,
         return -1;
     if (head.x_unchanged > 0) {
         frame_fill_from_head(out, &head);
-        out->unchanged = 1;
         shm_attach_unchanged_frame(r, &head, out);
+        out->unchanged = !(r->frame_missed && out->pixels);
+        r->frame_missed = 0;
         return 0;
     }
     if (!frame_head_fits(r, &head, width, height) ||
@@ -1002,6 +1106,7 @@ ns_rproc_http_render_wheel(ns_rproc_http *r, int width, int height,
     out->height = (int)head.x_h;
     out->stride = (int)head.x_stride;
     out->pixels = r->shm ? r->map : r->rxbuf;
+    r->frame_missed = 0;
     shm_note_linear_frame(r, out);
     return 0;
 }
@@ -1029,15 +1134,20 @@ tiles_read_body(ns_rproc_http *r, const http_head *head, int width,
                 int height, ns_rproc_http_frame *out)
 {
     if (head->content_length <= 0 ||
-        head->content_length > NS_HTTP_MAX_REPLY)
+        head->content_length > NS_HTTP_MAX_REPLY) {
+        reply_skip_body(r, head);
         return -1;
+    }
     if (!frame_geometry_fits(r, head, width, height)) {
-        http_skip_body(&r->conn, head->content_length);
+        reply_skip_body(r, head);
         return -1;
     }
     char *desc = malloc((size_t)head->content_length + 1);
-    if (!desc) return -1;
-    if (http_read_body(&r->conn, head->content_length, desc) != 0) {
+    if (!desc) {
+        reply_skip_body(r, head);
+        return -1;
+    }
+    if (reply_read_body(r, head->content_length, desc) != 0) {
         free(desc);
         return -1;
     }
@@ -1057,7 +1167,7 @@ tiles_read_frame(ns_rproc_http *r, const http_head *head, int width,
                  int height, ns_rproc_http_frame *out)
 {
     if (head->content_length > 0) {
-        http_skip_body(&r->conn, head->content_length);
+        reply_skip_body(r, head);
         return -1;
     }
     if (head->x_unchanged > 0) {
@@ -1100,11 +1210,10 @@ ns_rproc_http_render_tiles(ns_rproc_http *r, int width, int height,
                                  wheel);
     jn = tiles_request_json(json, sizeof json, jn, tiles);
     if (jn < 0 ||
-        http_write_request(r->wfd, "POST", "/render", "application/json",
-                           json, (size_t)jn) != 0)
+        request_send(r, "/render", json, (size_t)jn) != 0)
         return -1;
     http_head head;
-    if (http_read_head(&r->conn, &head) != 0)
+    if (render_read_head(r, &head) != 0)
         return -1;
     if (head.x_tiles > 0)
         return tiles_read_body(r, &head, width, height, out);
@@ -1120,21 +1229,23 @@ ns_rproc_http_map_size(const ns_rproc_http *r)
 static char *
 request(ns_rproc_http *r, const char *path, const char *json_body)
 {
-    if (http_write_request(r->wfd, "POST", path, "application/json",
-                           json_body, json_body ? strlen(json_body) : 0) != 0)
+    if (request_send(r, path, json_body,
+                     json_body ? strlen(json_body) : 0) != 0)
         return NULL;
     http_head head;
-    if (http_read_head(&r->conn, &head) != 0 || head.content_length < 0)
+    if (reply_read_head(r, &head) != 0)
         return NULL;
-    if (head.content_length > NS_HTTP_MAX_REPLY) {
-        http_skip_body(&r->conn, head.content_length);
+    if (head.content_length < 0 || head.content_length > NS_HTTP_MAX_REPLY) {
+        reply_skip_body(r, &head);
         return NULL;
     }
     char *body = malloc((size_t)head.content_length + 1);
-    if (!body)
+    if (!body) {
+        reply_skip_body(r, &head);
         return NULL;
+    }
     if (head.content_length &&
-        http_read_body(&r->conn, head.content_length, body) != 0) {
+        reply_read_body(r, head.content_length, body) != 0) {
         free(body);
         return NULL;
     }
@@ -2013,19 +2124,23 @@ binary_request(ns_rproc_http *r, const char *path, const char *json,
                size_t *out_len, http_head *out_head)
 {
     *out_len = 0;
-    if (!r || http_write_request(r->wfd, "POST", path, "application/json",
-                                 json, json ? strlen(json) : 0) != 0)
+    if (!r || request_send(r, path, json, json ? strlen(json) : 0) != 0)
         return NULL;
-    if (http_read_head(&r->conn, out_head) != 0 ||
-        out_head->content_length < 0 ||
-        out_head->content_length > NS_HTTP_MAX_REPLY)
+    if (reply_read_head(r, out_head) != 0)
         return NULL;
+    if (out_head->content_length < 0 ||
+        out_head->content_length > NS_HTTP_MAX_REPLY) {
+        reply_skip_body(r, out_head);
+        return NULL;
+    }
     if (out_head->content_length == 0)
         return NULL;
     unsigned char *body = malloc((size_t)out_head->content_length);
-    if (!body)
+    if (!body) {
+        reply_skip_body(r, out_head);
         return NULL;
-    if (http_read_body(&r->conn, out_head->content_length, body) != 0) {
+    }
+    if (reply_read_body(r, out_head->content_length, body) != 0) {
         free(body);
         return NULL;
     }
@@ -2316,18 +2431,21 @@ ns_rproc_http_favicon(ns_rproc_http *r, int *out_w, int *out_h, int *out_stride)
     *out_stride = 0;
     if (!r)
         return NULL;
-    if (http_write_request(r->wfd, "POST", "/favicon", "application/json", "",
-                           0) != 0)
+    if (request_send(r, "/favicon", "", 0) != 0)
         return NULL;
     http_head head;
-    if (http_read_head(&r->conn, &head) != 0)
+    if (reply_read_head(r, &head) != 0)
         return NULL;
-    if (head.content_length <= 0 || head.content_length > NS_HTTP_MAX_REPLY)
+    if (head.content_length <= 0 || head.content_length > NS_HTTP_MAX_REPLY) {
+        reply_skip_body(r, &head);
         return NULL;
+    }
     unsigned char *body = malloc((size_t)head.content_length);
-    if (!body)
+    if (!body) {
+        reply_skip_body(r, &head);
         return NULL;
-    if (http_read_body(&r->conn, head.content_length, body) != 0) {
+    }
+    if (reply_read_body(r, head.content_length, body) != 0) {
         free(body);
         return NULL;
     }

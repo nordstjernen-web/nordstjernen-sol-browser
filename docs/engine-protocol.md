@@ -45,6 +45,13 @@ Rules for evolving the protocol:
 Every request is `POST <path>` with an `application/json` body. The reply is
 `200` with a JSON or empty body, or an HTTP error status.
 
+Replies come in the order of the requests, one for each. When a reply does
+not start within 30 seconds the request fails, and the shell owes the socket
+one read: before it sends anything else it reads that late reply and discards
+it, keeping only the one-shot side-channel events below. A reply that breaks
+off in the middle leaves the connection unusable, and every later request
+fails.
+
 | Area | Paths |
 |------|-------|
 | Lifecycle | `/hello`, `/quit`, `/viewport`, `/visibility`, `/colorscheme`, `/clear-cache`, `/policy`, `/carry` |

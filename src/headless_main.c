@@ -248,7 +248,11 @@ headless_parse_int(const char *s, gint64 lo, gint64 hi, int *out)
 {
     char *end = NULL;
     gint64 n = g_ascii_strtoll(s, &end, 10);
-    if (end == s || *end != '\0' || n < lo || n >= hi) return FALSE;
+    if (end == s || *end != '\0' || n < lo || n > hi) {
+        g_printerr("nordstjernen: ignoring '%s': expected a number from %"
+                   G_GINT64_FORMAT " to %" G_GINT64_FORMAT "\n", s, lo, hi);
+        return FALSE;
+    }
     *out = (int)n;
     return TRUE;
 }
@@ -314,7 +318,7 @@ headless_parse(int argc, char **argv, ns_headless_opts *hopts)
         } else if (g_str_has_prefix(a, "--viewport-height=")) {
             headless_parse_int(a + 18, 1, 100000, &hopts->viewport_height);
         } else if (g_str_has_prefix(a, "--settle-ms=")) {
-            settle_set = headless_parse_int(a + 12, 0, 600000, &hopts->settle_ms);
+            settle_set = headless_parse_int(a + 12, 0, 3600000, &hopts->settle_ms);
         } else if (g_str_has_prefix(a, "--time-ms=")) {
             headless_parse_int(a + 10, 0, 600000, &hopts->time_ms);
         } else if (g_strcmp0(a, "--wpt") == 0) {

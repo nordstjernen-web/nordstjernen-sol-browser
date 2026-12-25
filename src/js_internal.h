@@ -365,7 +365,8 @@ struct ns_js {
     gint64        orphan_sweep_gc_us;
     int           dispatch_depth;
     int           listener_snapshots;
-    guint         listener_tombstones;
+    guint         listener_holes;
+    GPtrArray    *dead_listeners;
     int           callback_depth;
     int           console_eval_depth;
     int           synthetic_click_depth;
