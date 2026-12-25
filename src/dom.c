@@ -1355,6 +1355,8 @@ ns_node_free(ns_node *node)
         g_ptr_array_set_size(stack, stack->len - 1);
         if ((cur->flags & NS_NODE_JS_ARMED) && g_js_invalidator)
             g_js_invalidator(cur);
+        if (cur == ns_dom_active_modal())
+            ns_dom_set_active_modal(NULL);
         ns_css_forget_node(cur);
         ns_smil_forget_node(cur);
         if (cur->kind == NS_NODE_ELEMENT) {
