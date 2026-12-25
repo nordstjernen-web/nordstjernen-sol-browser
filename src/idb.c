@@ -733,7 +733,7 @@ ns_idb_backend_next_key(JSContext *ctx, JSValueConst this_val,
             ok = FALSE;
     }
     if (st) { sqlite3_finalize(st); st = NULL; }
-    if (ok && key >= G_MAXINT64) {
+    if (ok && key >= 9007199254740992LL) {
         sqlite3_exec(h->db, "ROLLBACK", NULL, NULL, NULL);
         ns_idb_db_close(h);
         JS_FreeCString(ctx, store);
@@ -975,8 +975,8 @@ ns_idb_backend_put(JSContext *ctx, JSValueConst this_val,
             "UPDATE stores SET key_gen=max(key_gen, ?) WHERE name=?",
             -1, &st, NULL) == SQLITE_OK) {
         double next_gen = numeric_key + 1.0;
-        sqlite3_int64 bound = next_gen >= 9223372036854775807.0
-                                  ? G_MAXINT64
+        sqlite3_int64 bound = next_gen >= 9007199254740992.0
+                                  ? 9007199254740992LL
                                   : (sqlite3_int64)next_gen;
         sqlite3_bind_int64(st, 1, bound);
         sqlite3_bind_text(st, 2, store, -1, SQLITE_TRANSIENT);
