@@ -283,6 +283,7 @@ struct ns_js {
     gboolean      orphaned_since_layout;
     gboolean      orphan_sweep_wanted;
     guint         orphans_kept;
+    gboolean      frame_indexeddb_used;
     GPtrArray    *listeners;
     GHashTable   *listener_index;
     GHashTable   *pinned_wrappers_set;

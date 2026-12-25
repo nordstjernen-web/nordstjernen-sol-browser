@@ -272,7 +272,7 @@ Three SQLite databases back the browser, each opened `WAL` +
   `g_history_mutex`, touched from the main thread.
 - **IndexedDB** (`idb.c`) — the page's main thread and worker threads.
   The backend primitives (`__nd_idb.*`) are called synchronously by the
-  IndexedDB polyfill, which fakes async with `setTimeout`; workers install
+  IndexedDB engine script, which fakes async with `setTimeout`; workers install
   the same backend (`ns_idb_install`), so the table of open connections is
   guarded by `g_idb_lock` and each handle is reference-counted.
 

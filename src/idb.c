@@ -485,6 +485,15 @@ ns_idb_arg_string(JSContext *ctx, JSValueConst v)
 }
 
 static JSValue
+ns_idb_backend_connecting(JSContext *ctx, JSValueConst this_val,
+                          int argc, JSValueConst *argv)
+{
+    (void)this_val; (void)argc; (void)argv;
+    ns_js_note_indexeddb_use(JS_GetContextOpaque(ctx), ctx);
+    return JS_UNDEFINED;
+}
+
+static JSValue
 ns_idb_backend_open(JSContext *ctx, JSValueConst this_val,
                     int argc, JSValueConst *argv)
 {
@@ -1373,6 +1382,7 @@ void
 ns_idb_install(JSContext *ctx, JSValueConst global)
 {
     JSValue backend = JS_NewObject(ctx);
+    ns_idb_bind(ctx, backend, "connecting", ns_idb_backend_connecting, 0);
     ns_idb_bind(ctx, backend, "open", ns_idb_backend_open, 1);
     ns_idb_bind(ctx, backend, "info", ns_idb_backend_info, 1);
     ns_idb_bind(ctx, backend, "setVersion", ns_idb_backend_set_version, 2);

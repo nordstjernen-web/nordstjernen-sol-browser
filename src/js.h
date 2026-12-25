@@ -215,7 +215,8 @@ gboolean ns_js_post_form_frame(ns_js *js, const ns_node *form, const char *url,
 char    *ns_js_base_url_for_document(ns_js *js, const ns_node *doc,
                                      const char *document_url);
 const char *ns_js_current_url(const ns_js *js);
-const char *ns_js_realm_storage_partition(const ns_js *js, struct JSContext *realm);
+void ns_js_note_indexeddb_use(ns_js *js, struct JSContext *realm);
+const char *ns_js_realm_storage_partition(ns_js *js, struct JSContext *realm);
 void   ns_js_free(ns_js *js);
 
 gboolean ns_js_in_pump(const ns_js *js);
