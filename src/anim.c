@@ -472,6 +472,31 @@ ns_anim_forget_node(ns_anim *a, const ns_node *node)
         anim_state_retire(a, s);
         g_hash_table_remove(a->states, key);
     }
+    if (a->scroll_sources) g_hash_table_remove(a->scroll_sources, node);
+    if (a->scroll_known) g_hash_table_remove(a->scroll_known, node);
+    if (a->view_nodes) g_hash_table_remove(a->view_nodes, node);
+    if (a->view_boxes) g_hash_table_remove(a->view_boxes, node);
+    if (a->scroll_runs > 0 && a->states) {
+        GHashTableIter it;
+        gpointer key, val;
+        g_hash_table_iter_init(&it, a->states);
+        while (g_hash_table_iter_next(&it, &key, &val)) {
+            ns_anim_state *s = val;
+            if (!s || !s->runs) continue;
+            for (guint i = 0; i < s->runs->len; i++) {
+                ns_anim_run *r = g_ptr_array_index(s->runs, i);
+                if (!r) continue;
+                if (r->tl_source == node) {
+                    r->tl_source = NULL;
+                    r->tl_inactive = TRUE;
+                }
+                if (r->tl_subject == node) {
+                    r->tl_subject = NULL;
+                    r->tl_inactive = TRUE;
+                }
+            }
+        }
+    }
     if (a->draining) {
         for (guint b = 0; b < a->draining->len; b++) {
             GArray *evs = g_ptr_array_index(a->draining, b);
