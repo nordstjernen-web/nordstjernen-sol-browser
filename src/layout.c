@@ -361,6 +361,7 @@ specified_height_to_content(const ns_box *b, double h)
 }
 
 static gboolean overflow_establishes_bfc(const ns_style *s);
+static gboolean box_establishes_bfc(const ns_box *box);
 
 static double
 grid_item_min_block_contribution(const ns_box *c, double item_outer,
@@ -704,6 +705,15 @@ typedef struct column_flow {
 } column_flow;
 
 static __thread column_flow g_column_flow;
+
+typedef struct line_budget {
+    gboolean active;
+    gboolean overflowed;
+    int      left;
+    ns_box  *last_run;
+} line_budget;
+
+static __thread line_budget g_line_budget;
 static __thread gboolean g_columns_fragmented;
 
 static gboolean box_fragments_in_columns(const ns_box *b);
@@ -10050,6 +10060,59 @@ inline_last_baseline(const ns_text_measure *measured,
 }
 
 static void
+inline_run_clamp_lines(ns_box *box, NsPangoLayout *layout, int lines)
+{
+    ns_line_clamp *clamp = &box->line_clamp;
+    clamp->lines = lines;
+    box->lines_cut = TRUE;
+    if (!strchr(box->text, '\n')) return;
+    NsPangoLayoutIter *it = ns_pango_layout_get_iter(layout);
+    for (int line = 1; line < lines; line++)
+        ns_pango_layout_iter_next_line(it);
+    NsPangoRectangle last;
+    ns_pango_layout_iter_get_line_extents(it, NULL, &last);
+    int from = ns_pango_layout_iter_get_index(it);
+    ns_pango_layout_iter_next_line(it);
+    int next = ns_pango_layout_iter_get_index(it);
+    ns_pango_layout_iter_free(it);
+    clamp->end = (gsize)from + strcspn(box->text + from, "\n");
+    clamp->marks_end = (gsize)next > clamp->end;
+    clamp->height = last.y + last.height + last.height / 2;
+}
+
+static void
+line_budget_spend(ns_box *run)
+{
+    if (!g_line_budget.active || run->kind != NS_BOX_INLINE || !run->text)
+        return;
+    if (g_line_budget.left < 1) {
+        g_line_budget.overflowed = TRUE;
+        return;
+    }
+    g_line_budget.left -= MIN(run->laid_lines, g_line_budget.left);
+    g_line_budget.last_run = run;
+    if (run->lines_cut) g_line_budget.overflowed = TRUE;
+}
+
+static void
+line_budget_mark_end(void)
+{
+    ns_box *run = g_line_budget.last_run;
+    if (!run || run->lines_cut || run->line_clamp.end) return;
+    run->line_clamp = (ns_line_clamp){
+        .lines = run->laid_lines, .end = strlen(run->text), .marks_end = TRUE };
+    run->inline_layout_cache_valid = FALSE;
+    if (run->paint_layout) ns_paint_drop_box_cache(run);
+}
+
+static gboolean
+box_shares_line_budget(const ns_box *box)
+{
+    return box->kind == NS_BOX_INLINE ||
+           (box->kind == NS_BOX_BLOCK && !box_establishes_bfc(box));
+}
+
+static void
 inline_layout(ns_box *box, double content_width, const ns_style *parent_style)
 {
     g_assert(box->kind == NS_BOX_INLINE);
@@ -10075,6 +10138,7 @@ inline_layout(ns_box *box, double content_width, const ns_style *parent_style)
         return;
     }
 
+    int budget = g_line_budget.active ? g_line_budget.left : 0;
     double cb_width = g_inline_atomic_cb_w > content_width
         ? g_inline_atomic_cb_w : content_width;
     g_inline_atomic_cb_w = 0;
@@ -10094,6 +10158,7 @@ inline_layout(ns_box *box, double content_width, const ns_style *parent_style)
     gboolean cacheable = inline_box_measure_cacheable(box);
     if (cacheable && box->inline_layout_cache_valid &&
         box->inline_layout_cache_style == parent_style &&
+        box->inline_layout_cache_budget == budget &&
         fabs(box->inline_layout_cache_width - content_width) < 0.001) {
         box->content_width = content_width;
         box->content_height = box->inline_layout_cache_height;
@@ -10101,6 +10166,8 @@ inline_layout(ns_box *box, double content_width, const ns_style *parent_style)
     }
 
     if (box->paint_layout) ns_paint_drop_box_cache(box);
+    box->line_clamp = (ns_line_clamp){ 0 };
+    box->lines_cut = FALSE;
     box->phantom_line = FALSE;
     box->content_width = content_width;
     NsPangoLayout *layout = make_pango_layout(parent_style);
@@ -10122,14 +10189,6 @@ inline_layout(ns_box *box, double content_width, const ns_style *parent_style)
     if (ellip)
         ns_pango_layout_set_ellipsize(layout,
                                       ns_paint_ellipsize_mode(parent_style));
-    {
-        int clamp = ns_style_line_clamp(parent_style);
-        if (clamp) {
-            ns_pango_layout_set_height(layout, -clamp);
-            ns_pango_layout_set_ellipsize(layout,
-                                      ns_paint_ellipsize_mode(parent_style));
-        }
-    }
     NsPangoAttrList *i18n = ns_pango_attr_list_new();
     ns_paint_apply_wrap_attrs(i18n, box, parent_style);
     ns_paint_apply_i18n(layout, i18n, box);
@@ -10158,6 +10217,12 @@ inline_layout(ns_box *box, double content_width, const ns_style *parent_style)
     int measured_h = measured_px.height;
     int line_count = measured.lines;
     if (line_count < 1) line_count = 1;
+    int shown_lines = line_count;
+    if (budget > 0 && line_count > budget) {
+        inline_run_clamp_lines(box, layout, budget);
+        shown_lines = budget;
+    }
+    box->laid_lines = shown_lines;
     double lh_default = inline_line_height(parent_style);
     if (box->parent && ns_input_is_one_line_text(box->parent->dom))
         lh_default = MAX(lh_default,
@@ -10215,7 +10280,7 @@ inline_layout(ns_box *box, double content_width, const ns_style *parent_style)
         }
     }
     double expected = 0;
-    for (int i = 0; i < line_count; i++) expected += line_heights[i];
+    for (int i = 0; i < shown_lines; i++) expected += line_heights[i];
     if (box->inline_atomics && box->inline_atomics->len > 0) {
         if (!box->atomic_line_heights)
             box->atomic_line_heights = g_array_new(FALSE, FALSE, sizeof(double));
@@ -10243,7 +10308,7 @@ inline_layout(ns_box *box, double content_width, const ns_style *parent_style)
     else if (line_heights[0] > measured_h)
         box->first_baseline += (line_heights[0] - measured_h) / 2.0;
     box->last_baseline = inline_last_baseline(&measured, line_heights, line_offsets,
-                                              line_count, box->first_baseline);
+                                              shown_lines, box->first_baseline);
     if (inline_run_holds_only_abs_placeholders(box, parent_style)) {
         box->phantom_line = TRUE;
         box->content_height = 0;
@@ -10253,6 +10318,7 @@ inline_layout(ns_box *box, double content_width, const ns_style *parent_style)
         box->inline_layout_cache_style = parent_style;
         box->inline_layout_cache_width = content_width;
         box->inline_layout_cache_height = box->content_height;
+        box->inline_layout_cache_budget = budget;
         box->inline_layout_cache_valid = TRUE;
     }
 
@@ -14618,6 +14684,9 @@ layout_box(ns_box *box, double parent_content_width, const ns_style *inherited_s
     column_flow outer_flow = g_column_flow;
     if (outer_flow.root && !box_fragments_in_columns(box))
         g_column_flow.root = NULL;
+    line_budget outer_budget = g_line_budget;
+    gboolean shares_budget = outer_budget.active && box_shares_line_budget(box);
+    if (!shares_budget) g_line_budget = (line_budget){ 0 };
     if (box->kind == NS_BOX_BLOCK) {
         layout_block(box, parent_content_width, inherited_style);
     } else if (box->kind == NS_BOX_INLINE) {
@@ -14645,6 +14714,7 @@ layout_box(ns_box *box, double parent_content_width, const ns_style *inherited_s
         box->content_height = 0;
     }
     g_column_flow = outer_flow;
+    if (!shares_budget) g_line_budget = outer_budget;
 }
 
 static gboolean
@@ -21435,8 +21505,18 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
     const ns_box *top_collapse_child = NULL;
     gboolean trims_start = style_trims_block_margin(box->style, "block-start");
     ns_box *after_content = box->first_child;
+    if (ns_style_line_clamp(box->style))
+        g_line_budget = (line_budget){
+            .active = TRUE, .left = ns_style_line_clamp(box->style) };
+    gboolean had_lines = g_line_budget.active && g_line_budget.left > 0;
+    double clamped_y = -1;
 
     for (ns_box *c = box->first_child; c; c = c->next_sibling) {
+        if (had_lines && clamped_y >= 0) {
+            if (cursor_y > clamped_y) g_line_budget.overflowed = TRUE;
+        } else if (had_lines && g_line_budget.left < 1) {
+            clamped_y = cursor_y;
+        }
         c->x = inner_x;
         double region_x = inner_x, region_w = cw;
         c->spans_columns = g_column_flow.root && child_spans_columns(c);
@@ -21771,6 +21851,7 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
                 }
             }
             collect_escaping_floats(c, floats, inner_x, cw, 0);
+            line_budget_spend(c);
             double line_height = inline_line_height(child_inherited);
             double last_top = MAX(0, c->content_height - line_height);
             double last_h = MIN(line_height, c->content_height);
@@ -21826,6 +21907,16 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
                 shift_box_tree(c, region_x + (region_w - outer) / 2.0 - c->x, 0);
             else if ((keyword_is(ta, "right") || keyword_is(ta, "end") || self_right) && outer < region_w)
                 shift_box_tree(c, region_x + (region_w - outer) - c->x, 0);
+        }
+    }
+    if (had_lines && g_line_budget.left < 1) {
+        if (clamped_y < 0) clamped_y = cursor_y;
+        else if (cursor_y > clamped_y) g_line_budget.overflowed = TRUE;
+        if (g_line_budget.overflowed) {
+            line_budget_mark_end();
+            cursor_y = clamped_y;
+            prev_margin_bottom = 0;
+            g_array_set_size(floats, 0);
         }
     }
     if (top_through != 0) {

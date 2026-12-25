@@ -4500,6 +4500,31 @@ ns_paint_layout_set_inline_text(NsPangoLayout *layout, const char *text)
     g_free(paragraphs);
 }
 
+void
+ns_paint_apply_line_clamp(NsPangoLayout *layout, const ns_box *b,
+                          const ns_style *style)
+{
+    if (b->line_clamp.lines < 1) return;
+    ns_pango_layout_set_height(layout, b->line_clamp.height > 0
+        ? b->line_clamp.height : -b->line_clamp.lines);
+    ns_pango_layout_set_ellipsize(layout, ns_paint_ellipsize_mode(style));
+}
+
+void
+ns_paint_layout_set_clamped_text(NsPangoLayout *layout, const ns_box *b)
+{
+    if (b->line_clamp.lines < 1 || b->line_clamp.end == 0) {
+        ns_paint_layout_set_inline_text(layout, b->text);
+        return;
+    }
+    char *kept = g_strndup(b->text, b->line_clamp.end);
+    char *shown = g_strconcat(kept, b->line_clamp.marks_end ? "\xe2\x80\xa6" : "",
+                              NULL);
+    ns_paint_layout_set_inline_text(layout, shown);
+    g_free(shown);
+    g_free(kept);
+}
+
 static double
 normal_line_height_from_metrics(const ns_style *s, const char *family,
                                 double font_size)
@@ -6954,14 +6979,8 @@ inline_layout_begin(const ns_box *b, const ns_style *s,
     }
     if (ns_paint_run_ellipsizes(b, s))
         ns_pango_layout_set_ellipsize(layout, ns_paint_ellipsize_mode(s));
-    {
-        int clamp = ns_style_line_clamp(s);
-        if (clamp) {
-            ns_pango_layout_set_height(layout, -clamp);
-            ns_pango_layout_set_ellipsize(layout, ns_paint_ellipsize_mode(s));
-        }
-    }
-    ns_paint_layout_set_inline_text(layout, b->text);
+    ns_paint_apply_line_clamp(layout, b, s);
+    ns_paint_layout_set_clamped_text(layout, b);
 
     NsPangoAttrList *attrs = ns_pango_attr_list_new();
     ns_paint_apply_wrap_attrs(attrs, b, s);
@@ -9228,6 +9247,7 @@ inline_geometry_show_all_text(const ns_box *b, inline_geometry *g)
 {
     ns_pango_layout_set_ellipsize(g->layout, NS_PANGO_ELLIPSIZE_NONE);
     ns_pango_layout_set_height(g->layout, -1);
+    if (b->line_clamp.end) ns_paint_layout_set_inline_text(g->layout, b->text);
     if (!ns_style_is_nowrap(inherited_style(b))) return;
     ns_pango_layout_set_width(g->layout, -1);
     if (ns_pango_context_get_base_dir(ns_pango_layout_get_context(g->layout)) !=
@@ -9249,7 +9269,7 @@ inline_geometry_open(const ns_box *b, gboolean element_box, inline_geometry *g)
     g->dx = 0;
     g->truncated = !b->vertical_wm &&
         ns_pango_layout_get_ellipsize(g->layout) != NS_PANGO_ELLIPSIZE_NONE &&
-        ns_pango_layout_is_ellipsized(g->layout);
+        (b->line_clamp.end > 0 || ns_pango_layout_is_ellipsized(g->layout));
     if (g->truncated) {
         if (element_box) {
             g_object_unref(g->layout);
@@ -9268,7 +9288,7 @@ ns_paint_inline_truncated_text_extents(const ns_box *b, double *x0, double *x1,
         b->vertical_wm)
         return FALSE;
     const ns_style *s = inherited_style(b);
-    if (!ns_paint_text_ellipsizes(s) && !ns_style_line_clamp(s)) return FALSE;
+    if (!ns_paint_text_ellipsizes(s) && b->line_clamp.lines < 1) return FALSE;
     inline_geometry g;
     if (!inline_geometry_open(b, FALSE, &g)) return FALSE;
     int width, height;

@@ -170,6 +170,13 @@ typedef struct ns_grid_track_edges {
     double start, end;
 } ns_grid_track_edges;
 
+typedef struct ns_line_clamp {
+    int      lines;
+    int      height;
+    gsize    end;
+    gboolean marks_end;
+} ns_line_clamp;
+
 typedef struct ns_box {
     ns_box_kind kind;
     const ns_node  *dom;
@@ -226,6 +233,10 @@ typedef struct ns_box {
     double inline_layout_cache_width;
     double inline_layout_cache_height;
     gboolean inline_layout_cache_valid;
+    int inline_layout_cache_budget;
+    ns_line_clamp line_clamp;
+    int laid_lines;
+    gboolean lines_cut;
     int vertical_wm;
     int text_orient;
     double vertical_extent;
