@@ -800,7 +800,10 @@ paint_blurred_box_shadow(cairo_t *cr, double sx, double sy, double sw, double sh
                          double clip_x, double clip_y, double clip_w, double clip_h,
                          corner_radii clip_radii)
 {
-    int radius = (int)(blur * 0.5 + 0.5);
+    if (!isfinite(blur) || !isfinite(sw) || !isfinite(sh_h) ||
+        sw > 8192 || sh_h > 8192)
+        return;
+    int radius = blur >= 512.0 ? 256 : (int)(blur * 0.5 + 0.5);
     if (radius < 1) radius = 1;
     if (radius > 256) radius = 256;
     int pad = radius * 3 + 2;
@@ -808,7 +811,7 @@ paint_blurred_box_shadow(cairo_t *cr, double sx, double sy, double sw, double sh
     if (isw < 1) isw = 1;
     if (ish < 1) ish = 1;
     int surf_w = isw + pad * 2, surf_h = ish + pad * 2;
-    if (surf_w > 8192 || surf_h > 8192) return;
+    if (surf_w <= 0 || surf_h <= 0 || surf_w > 8192 || surf_h > 8192) return;
     shadow_blur_key key;
     memset(&key, 0, sizeof key);
     key.sw = sw;
@@ -1021,10 +1024,14 @@ paint_inset_box_shadow(cairo_t *cr, const ns_css_shadow *sh,
     cairo_clip(cr);
     cairo_set_source_rgba(cr, sh->r / 255.0, sh->g / 255.0, sh->b / 255.0,
                           sh->a / 255.0);
-    int radius = (int)(sh->blur * 0.5 + 0.5);
+    int radius = (isfinite(sh->blur) && sh->blur > 0 && sh->blur <= 512.0)
+                     ? (int)(sh->blur * 0.5 + 0.5)
+                     : 0;
     int pad = radius * 3 + 2;
-    int surf_w = (int)ceil(pw) + pad * 2, surf_h = (int)ceil(ph) + pad * 2;
-    if (sh->blur > 0 && radius <= 256 && surf_w <= 4096 && surf_h <= 4096) {
+    int surf_w = (isfinite(pw) && pw <= 4096) ? (int)ceil(pw) + pad * 2 : 4097;
+    int surf_h = (isfinite(ph) && ph <= 4096) ? (int)ceil(ph) + pad * 2 : 4097;
+    if (radius >= 1 && radius <= 256 && surf_w > 0 && surf_h > 0 &&
+        surf_w <= 4096 && surf_h <= 4096) {
         shadow_blur_key key;
         memset(&key, 0, sizeof key);
         key.sw = pw;
