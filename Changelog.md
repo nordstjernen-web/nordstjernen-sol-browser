@@ -3,6 +3,12 @@ Changelog:
 
 1.0.61-dev:
 ======
+* Memory: pages and frames that were removed are freed again. Elements taken
+  out of a page were never released, and a removed frame stayed in memory
+  when it had loaded an image or used a mutation, resize, intersection or
+  performance observer, a listener object or a shadow root. The renderer's
+  peak in a ten-iteration Speedometer 3.1 run falls from 1,685 MB to 611 MB
+  at the same speed.
 * Performance: pages no longer slow down as event listeners pile up.
   Removing a listener used to rescan and reindex every listener of the page
   and its frames; removing 2,500 of 5,000 takes 3 ms instead of 2 s. In a

@@ -281,6 +281,8 @@ struct ns_js {
     GHashTable   *js_image_loads;
     GHashTable   *orphan_nodes;
     gboolean      orphaned_since_layout;
+    gboolean      orphan_sweep_wanted;
+    guint         orphans_kept;
     GPtrArray    *listeners;
     GHashTable   *listener_index;
     GHashTable   *pinned_wrappers_set;
@@ -831,7 +833,7 @@ gboolean ns_js_get_bool_prop(JSContext *ctx, JSValueConst obj, const char *key,
                              gboolean *was_set);
 
 void ns_perf_observer_release(JSContext *ctx, ns_perf_observer *o);
-void ns_perf_observers_release_all(ns_js *js);
+void ns_perf_observers_release(ns_js *js, gconstpointer realm);
 double ns_perf_now_ms(const ns_js *js);
 void ns_perf_note_task(ns_js *js, gint64 start_us, gint64 end_us);
 typedef struct ns_realm_origin {
@@ -864,7 +866,6 @@ void ns_perf_add_resource_timed(ns_js *js, const ns_perf_resource_info *info,
 gboolean ns_perf_has_resource(ns_js *js, gconstpointer timeline,
                               const char *url, const char *initiator);
 void ns_perf_move_timeline(ns_js *js, gconstpointer from, gconstpointer to);
-gboolean ns_perf_realm_observed(const ns_js *js, gconstpointer realm);
 void ns_perf_forget_realm(ns_js *js, gconstpointer realm);
 JSValue ns_perf_new_performance_object(JSContext *ctx);
 gboolean ns_perf_is_performance_object(JSValueConst v);
