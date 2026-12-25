@@ -313,6 +313,9 @@ static JSValue ns_script_supports(JSContext *ctx, JSValueConst this_val,
                                   int argc, JSValueConst *argv);
 static void ns_js_smooth_scrolls_clear(ns_js *js);
 static void ns_js_retire_realms(ns_js *js);
+static void ns_js_sweep_orphans(ns_js *js);
+static gboolean ns_js_callback_of_realm(ns_js *js, JSValueConst cb,
+                                        JSContext *realm);
 static JSValue ns_document_element_from_point(JSContext *ctx,
                                               JSValueConst this_val,
                                               int argc, JSValueConst *argv);
@@ -6044,6 +6047,12 @@ ns_invalidate_wrapper(ns_node *n)
     if (js && js->drag_source == n) js->drag_source = NULL;
     if (js && js->drag_immediate == n) js->drag_immediate = NULL;
     if (js && js->drag_current == n) js->drag_current = NULL;
+    if (js && js->pointer_lock_element == n) js->pointer_lock_element = NULL;
+    if (js && js->pointer_lock_pending == n) js->pointer_lock_pending = NULL;
+    if (js && js->pointer_capture_element == n)
+        js->pointer_capture_element = NULL;
+    if (js && js->view_transition_overlay == n)
+        js->view_transition_overlay = NULL;
     if (js && js->focused_node == n) js->focused_node = NULL;
     if (js && js->hover_node == n) js->hover_node = NULL;
     if (js && js->change_pending == n) ns_js_forget_pending_change(js);
@@ -36168,13 +36177,14 @@ ns_mut_observer_release(JSContext *ctx, ns_mut_observer *o)
 }
 
 static void
-ns_mut_observers_release_all(ns_js *js)
+ns_mut_observers_release(ns_js *js, JSContext *realm)
 {
     if (!js->ctx || !js->mutation_observers) return;
     GArray *held = g_array_new(FALSE, FALSE, sizeof(JSValue));
     for (guint i = 0; i < js->mutation_observers->len; i++) {
         ns_mut_observer *o = g_ptr_array_index(js->mutation_observers, i);
-        if (!o) continue;
+        if (!o || (realm && !ns_js_callback_of_realm(js, o->cb, realm)))
+            continue;
         JSValue w = JS_DupValue(js->ctx, o->wrapper);
         g_array_append_val(held, w);
     }
@@ -36438,13 +36448,14 @@ static JSClassDef ns_io_observer_class = {
 };
 
 static void
-ns_io_observers_release_all(ns_js *js)
+ns_io_observers_release(ns_js *js, JSContext *realm)
 {
     if (!js->ctx || !js->intersection_observers) return;
     GArray *held = g_array_new(FALSE, FALSE, sizeof(JSValue));
     for (guint i = 0; i < js->intersection_observers->len; i++) {
         ns_io_observer *o = g_ptr_array_index(js->intersection_observers, i);
-        if (!o) continue;
+        if (!o || (realm && !ns_js_callback_of_realm(js, o->cb, realm)))
+            continue;
         JSValue w = JS_DupValue(js->ctx, o->wrapper);
         g_array_append_val(held, w);
     }
@@ -40321,6 +40332,7 @@ ns_js_run_animation_frame_internal(ns_js *js, gboolean fallback)
     ns_js_flush_autofocus(js);
     ns_drain_microtasks(js);
     ns_js_retire_realms(js);
+    ns_js_sweep_orphans(js);
     ns_js_promote_deferred_iframes(js);
     ns_js_process_pending_iframes(js);
     ns_drain_microtasks(js);
@@ -56415,6 +56427,19 @@ typedef struct ns_js_image_load {
 } ns_js_image_load;
 
 static gboolean
+ns_js_image_load_unfinished(const ns_js_image_load *r)
+{
+    return r && r->el && !(r->el->flags & NS_NODE_IMG_LOAD_FIRED);
+}
+
+static gboolean
+ns_js_image_load_of_realm(gpointer key, gpointer value, gpointer realm)
+{
+    (void)key;
+    return ((ns_js_image_load *)value)->realm == realm;
+}
+
+static gboolean
 ns_js_image_loads_pending(const ns_js *js)
 {
     if (!js || !js->js_image_loads) return FALSE;
@@ -56422,9 +56447,7 @@ ns_js_image_loads_pending(const ns_js *js)
     gpointer key, value;
     g_hash_table_iter_init(&it, js->js_image_loads);
     while (g_hash_table_iter_next(&it, &key, &value)) {
-        const ns_js_image_load *r = value;
-        if (r && r->el && !(r->el->flags & NS_NODE_IMG_LOAD_FIRED))
-            return TRUE;
+        if (ns_js_image_load_unfinished(value)) return TRUE;
     }
     return FALSE;
 }
@@ -73931,9 +73954,9 @@ ns_js_reset_runtime_state(ns_js *js)
     if (js->pinned_wrappers_set)
         ns_pinned_wrappers_release(js);
 
-    ns_mut_observers_release_all(js);
-    ns_io_observers_release_all(js);
-    ns_perf_observers_release_all(js);
+    ns_mut_observers_release(js, NULL);
+    ns_io_observers_release(js, NULL);
+    ns_perf_observers_release(js, NULL);
     js->perf_drain_scheduled = FALSE;
 
     if (js->orphan_nodes) {
@@ -74742,7 +74765,7 @@ ns_js_free(ns_js *js)
         js->history_entries = NULL;
     }
     if (js->perf_entries) g_ptr_array_free(js->perf_entries, TRUE);
-    ns_perf_observers_release_all(js);
+    ns_perf_observers_release(js, NULL);
     g_clear_pointer(&js->perf_observers, g_ptr_array_unref);
     if (js->node_iters) {
         g_ptr_array_free(js->node_iters, TRUE);
@@ -74949,11 +74972,11 @@ ns_js_free(ns_js *js)
         js->dom_protos_set = 0;
     }
     ns_js_media_query_lists_release(js);
-    ns_mut_observers_release_all(js);
+    ns_mut_observers_release(js, NULL);
     g_clear_pointer(&js->mutation_observers, g_ptr_array_unref);
     g_clear_pointer(&js->slot_dirty_roots, g_hash_table_destroy);
     g_clear_pointer(&js->slot_assigned_hashes, g_hash_table_destroy);
-    ns_io_observers_release_all(js);
+    ns_io_observers_release(js, NULL);
     g_clear_pointer(&js->intersection_observers, g_ptr_array_unref);
     if (js->resize_observers) {
         for (guint i = 0; i < js->resize_observers->len; i++) {
@@ -79310,7 +79333,8 @@ ns_js_realm_has_pending_work(ns_js *js, JSContext *realm)
     if (js->js_image_loads) {
         g_hash_table_iter_init(&it, js->js_image_loads);
         while (g_hash_table_iter_next(&it, NULL, &value))
-            if (((ns_js_image_load *)value)->realm == realm) return TRUE;
+            if (ns_js_image_load_unfinished(value) &&
+                ((ns_js_image_load *)value)->realm == realm) return TRUE;
     }
     GHashTable *rejections[] = { js->pending_rejections,
                                  js->reported_rejections };
@@ -79354,7 +79378,7 @@ ns_js_realm_has_pending_work(ns_js *js, JSContext *realm)
 #ifdef NS_HAVE_WEBRTC
     if (ns_webrtc_realm_busy(js, realm)) return TRUE;
 #endif
-    return ns_perf_realm_observed(js, realm);
+    return FALSE;
 }
 
 static gboolean
@@ -79552,6 +79576,13 @@ ns_js_wrapper_of_realm(ns_js *js, ns_node *node, JSContext *realm,
     return owner == (gpointer)realm;
 }
 
+static ns_node *
+ns_js_wrapper_realm_witness(ns_node *node)
+{
+    return ns_node_is_shadow_root(node) && node->parent &&
+           node->parent->js_wrapper ? node->parent : node;
+}
+
 static void
 ns_js_realm_unpin_detached_wrappers(ns_js *js, JSContext *realm)
 {
@@ -79564,7 +79595,8 @@ ns_js_realm_unpin_detached_wrappers(ns_js *js, JSContext *realm)
     while (g_hash_table_iter_next(&it, &key, NULL)) {
         ns_node *node = key;
         if (node->js_wrapper && !(top && ns_js_top_document(node) == top) &&
-            ns_js_wrapper_of_realm(js, node, realm, proto_realms))
+            ns_js_wrapper_of_realm(js, ns_js_wrapper_realm_witness(node), realm,
+                                   proto_realms))
             g_ptr_array_add(ours, node);
     }
     g_hash_table_destroy(proto_realms);
@@ -79635,6 +79667,32 @@ ns_js_realm_drop_window_links(ns_js *js, JSContext *realm)
     JS_FreeValue(realm, global);
 }
 
+static gboolean
+ns_js_callback_of_realm(ns_js *js, JSValueConst cb, JSContext *realm)
+{
+    if (JS_IsFunction(js->ctx, cb)) return ns_js_value_of_realm(js, cb, realm);
+    return JS_IsObject(cb) && ns_js_object_realm(js, cb) == realm;
+}
+
+static void
+ns_js_realm_drop_observers(ns_js *js, JSContext *realm)
+{
+    ns_mut_observers_release(js, realm);
+    ns_io_observers_release(js, realm);
+    ns_perf_observers_release(js, realm);
+    for (guint i = js->resize_observers ? js->resize_observers->len : 0; i > 0;
+         i--) {
+        JSValue o = JS_MKPTR(JS_TAG_OBJECT,
+                             g_ptr_array_index(js->resize_observers, i - 1));
+        JSValue cb = JS_GetPropertyStr(js->ctx, o, "__cb");
+        gboolean ours = ns_js_callback_of_realm(js, cb, realm);
+        JS_FreeValue(js->ctx, cb);
+        if (!ours) continue;
+        g_ptr_array_remove_index(js->resize_observers, i - 1);
+        JS_FreeValue(js->ctx, o);
+    }
+}
+
 static void
 ns_js_realm_drop_detached_listeners(ns_js *js, JSContext *realm)
 {
@@ -79644,7 +79702,7 @@ ns_js_realm_drop_detached_listeners(ns_js *js, JSContext *realm)
         ns_listener *l = g_ptr_array_index(js->listeners, i);
         if (ns_listener_is_tombstoned(l) || !l->target ||
             ns_js_node_in_page(js, l->target) ||
-            !ns_js_value_of_realm(js, l->cb, realm))
+            !ns_js_callback_of_realm(js, l->cb, realm))
             continue;
         ns_listener_tombstone(js->ctx, l);
         dropped = TRUE;
@@ -79661,7 +79719,11 @@ ns_js_realm_trial_start(ns_js *js, GArray *trials, JSContext *realm,
     ns_js_realm_drop_custom_elements(js, realm);
     ns_js_realm_unpin_detached_wrappers(js, realm);
     ns_js_realm_drop_detached_listeners(js, realm);
+    ns_js_realm_drop_observers(js, realm);
     ns_js_realm_detach_attr_wrappers(js, realm);
+    if (js->js_image_loads)
+        g_hash_table_foreach_remove(js->js_image_loads,
+                                    ns_js_image_load_of_realm, realm);
     ns_js_realm_drop_window_links(js, realm);
     ns_realm_cloner *rc = ns_realm_cloner_lookup(js, realm);
     if (rc) {
@@ -79756,6 +79818,16 @@ ns_js_realm_forget(ns_js *js, JSContext *realm, ns_node *frame)
     ns_js_import_map_forget_frame(js, frame);
 }
 
+static gboolean
+ns_js_realm_trials_kept_any(ns_js *js, const GArray *trials)
+{
+    for (guint i = 0; i < trials->len; i++)
+        if (JS_IsLiveContext(js->rt,
+                g_array_index(trials, ns_realm_trial, i).realm))
+            return TRUE;
+    return FALSE;
+}
+
 static void
 ns_js_realm_trials_finish(ns_js *js, GArray *trials)
 {
@@ -79807,8 +79879,33 @@ ns_js_unpin_detached_documents(ns_js *js)
     g_ptr_array_free(owned, TRUE);
 }
 
+static void
+ns_js_trial_frames_unpin(ns_js *js, const GArray *trials)
+{
+    for (guint i = 0; i < trials->len; i++) {
+        ns_node *frame = g_array_index(trials, ns_realm_trial, i).frame;
+        if (frame && !frame->parent && frame->js_wrapper &&
+            g_hash_table_remove(js->pinned_wrappers_set, frame))
+            JS_FreeValue(js->ctx, JS_MKPTR(JS_TAG_OBJECT, frame->js_wrapper));
+    }
+}
+
+static void
+ns_js_trial_frames_repin(ns_js *js, const GArray *trials)
+{
+    for (guint i = 0; i < trials->len; i++) {
+        ns_node *frame = g_array_index(trials, ns_realm_trial, i).frame;
+        if (frame && !frame->parent && frame->js_wrapper &&
+            g_hash_table_add(js->pinned_wrappers_set, frame))
+            JS_DupValue(js->ctx, JS_MKPTR(JS_TAG_OBJECT, frame->js_wrapper));
+    }
+}
+
 #define NS_JS_FORCED_GC_MIN_INTERVAL_US 250000
 #define NS_JS_FORCED_GC_COST_FACTOR     20
+#define NS_JS_PRODUCTIVE_GC_DISCOUNT    4
+#define NS_JS_ORPHAN_SWEEP_MIN          256
+#define NS_JS_ORPHAN_SWEEP_MAX_WAIT_US  10000000
 
 static gint64
 ns_js_forced_gc_interval_us(gint64 last_gc_us)
@@ -79837,18 +79934,45 @@ ns_js_retire_realms(ns_js *js)
     ns_js_replaced_realm_trials(js, trials);
     if (trials->len > 0) {
         ns_js_unpin_detached_documents(js);
+        ns_js_trial_frames_unpin(js, trials);
+        ns_qcache_clear(js);
         JS_RunGC(js->rt);
+        ns_js_trial_frames_repin(js, trials);
         js->realm_retire_gc_us = g_get_monotonic_time() - now;
+        if (!ns_js_realm_trials_kept_any(js, trials))
+            js->realm_retire_gc_us /= NS_JS_PRODUCTIVE_GC_DISCOUNT;
         js->last_realm_retire_us = g_get_monotonic_time();
     }
+    if (trials->len > 0) js->orphan_sweep_wanted = TRUE;
     ns_js_realm_trials_finish(js, trials);
+}
+
+static gboolean
+ns_js_orphan_sweep_due(const ns_js *js, gint64 now)
+{
+    guint count = g_hash_table_size(js->orphan_nodes);
+    if (js->orphan_sweep_wanted) return TRUE;
+    if (count <= js->orphans_kept) return FALSE;
+    return count - js->orphans_kept >=
+               MAX((guint)NS_JS_ORPHAN_SWEEP_MIN, js->orphans_kept / 2) ||
+           now - js->last_orphan_sweep_us >= NS_JS_ORPHAN_SWEEP_MAX_WAIT_US;
+}
+
+static void
+ns_js_arm_subtree(ns_node *root)
+{
+    for (ns_node *n = root; n; n = ns_node_next_in_subtree(n, root, TRUE)) {
+        ns_node_arm_js_invalidate(n);
+        if (ns_node_tpl_content(n)) ns_js_arm_subtree(ns_node_tpl_content(n));
+    }
 }
 
 static void
 ns_js_sweep_orphans(ns_js *js)
 {
     if (!js || !js->orphan_nodes || g_hash_table_size(js->orphan_nodes) == 0) return;
-    if (js->eval_depth > 0 || js->callback_depth > 0 || js->dispatch_depth > 0)
+    if (js->eval_depth > 0 || js->callback_depth > 0 || js->dispatch_depth > 0 ||
+        js->iframe_load_depth > 0 || js->in_pump || js->halted)
         return;
     if (js->orphaned_since_layout) return;
     gint64 now = g_get_monotonic_time();
@@ -79856,10 +79980,10 @@ ns_js_sweep_orphans(ns_js *js)
         now - js->last_orphan_sweep_us <
             ns_js_forced_gc_interval_us(js->orphan_sweep_gc_us))
         return;
+    if (!ns_js_orphan_sweep_due(js, now)) return;
 
-    JS_RunGC(js->rt);
-    js->last_orphan_sweep_us = g_get_monotonic_time();
-    js->orphan_sweep_gc_us = js->last_orphan_sweep_us - now;
+    if (!js->orphan_sweep_wanted) JS_RunGC(js->rt);
+    js->orphan_sweep_wanted = FALSE;
 
     GPtrArray *to_free = g_ptr_array_new();
     GHashTableIter it; gpointer key;
@@ -79870,6 +79994,8 @@ ns_js_sweep_orphans(ns_js *js)
         if (ns_subtree_has_wrapper(r)) continue;
         g_ptr_array_add(to_free, r);
     }
+    js->orphan_sweep_gc_us = g_get_monotonic_time() - now;
+    if (to_free->len > 0) ns_qcache_clear(js);
     for (guint i = 0; i < to_free->len; i++) {
         ns_node *r = g_ptr_array_index(to_free, i);
         g_hash_table_remove(js->orphan_nodes, r);
@@ -79877,9 +80003,12 @@ ns_js_sweep_orphans(ns_js *js)
         ns_js_purge_subtree_pending_iframes(js, r);
         ns_js_purge_subtree_script_refs(js, r);
         ns_js_purge_subtree_node_refs(js, r);
+        ns_js_arm_subtree(r);
         ns_node_free(r);
     }
     g_ptr_array_free(to_free, TRUE);
+    js->orphans_kept = g_hash_table_size(js->orphan_nodes);
+    js->last_orphan_sweep_us = g_get_monotonic_time();
 }
 
 static void

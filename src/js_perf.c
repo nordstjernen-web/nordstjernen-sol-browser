@@ -631,16 +631,6 @@ ns_perf_move_timeline(ns_js *js, gconstpointer from, gconstpointer to)
     }
 }
 
-gboolean
-ns_perf_realm_observed(const ns_js *js, gconstpointer realm)
-{
-    for (guint i = 0; js && js->perf_observers && i < js->perf_observers->len; i++) {
-        const ns_perf_observer *o = g_ptr_array_index(js->perf_observers, i);
-        if (o && o->realm == realm) return TRUE;
-    }
-    return FALSE;
-}
-
 void
 ns_perf_forget_realm(ns_js *js, gconstpointer realm)
 {
@@ -843,13 +833,13 @@ static JSClassDef ns_perf_observer_class = {
 };
 
 void
-ns_perf_observers_release_all(ns_js *js)
+ns_perf_observers_release(ns_js *js, gconstpointer realm)
 {
     if (!js || !js->ctx || !js->perf_observers) return;
     GArray *held = g_array_new(FALSE, FALSE, sizeof(JSValue));
     for (guint i = 0; i < js->perf_observers->len; i++) {
         ns_perf_observer *o = g_ptr_array_index(js->perf_observers, i);
-        if (!o) continue;
+        if (!o || (realm && o->realm != realm)) continue;
         JSValue w = JS_DupValue(js->ctx, o->wrapper);
         g_array_append_val(held, w);
     }
