@@ -27,6 +27,8 @@ http_conn_init(http_conn *c, int fd)
     c->fd = fd;
     c->start = 0;
     c->len = 0;
+    c->received = 0;
+    c->timed_out = 0;
 }
 
 #ifdef _WIN32
@@ -151,16 +153,19 @@ conn_fill(http_conn *c)
     if (c->len > 0)
         return 0;
     c->start = 0;
+    c->timed_out = 0;
     for (;;) {
         ssize_t r = read(c->fd, c->buf, sizeof c->buf);
         if (r > 0) {
             c->len = (size_t)r;
+            c->received += (size_t)r;
             return 0;
         }
         if (r == 0)
             return -1;
         if (errno == EINTR)
             continue;
+        c->timed_out = errno == EAGAIN;
         return -1;
     }
 }

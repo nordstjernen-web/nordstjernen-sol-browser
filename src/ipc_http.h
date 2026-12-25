@@ -19,6 +19,8 @@ typedef struct {
     unsigned char buf[16384];
     size_t        start;
     size_t        len;
+    size_t        received;
+    int           timed_out;
 } http_conn;
 
 typedef struct {
