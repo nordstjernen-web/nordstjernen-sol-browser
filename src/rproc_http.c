@@ -233,7 +233,8 @@ spawn_common(const char *renderer_path, int max_width, int max_height, int shm,
              int priv)
 {
     if (!renderer_path || max_width <= 0 || max_height <= 0 ||
-        max_width > 32768 || max_height > 32768)
+        max_width > 32768 || max_height > 32768 ||
+        (uint64_t)max_width * (uint64_t)max_height > (uint64_t)SIZE_MAX / 4u)
         return NULL;
     signal(SIGPIPE, SIG_IGN);
 
@@ -372,7 +373,8 @@ spawn_common(const char *renderer_path, int max_width, int max_height, int shm,
              int priv)
 {
     if (!renderer_path || max_width <= 0 || max_height <= 0 ||
-        max_width > 32768 || max_height > 32768)
+        max_width > 32768 || max_height > 32768 ||
+        (uint64_t)max_width * (uint64_t)max_height > (uint64_t)SIZE_MAX / 4u)
         return NULL;
     size_t size = (size_t)max_width * (size_t)max_height * 4u;
 
@@ -535,7 +537,8 @@ static ns_rproc_http *
 spawn_inproc(int max_width, int max_height)
 {
     if (max_width <= 0 || max_height <= 0 ||
-        max_width > 32768 || max_height > 32768)
+        max_width > 32768 || max_height > 32768 ||
+        (uint64_t)max_width * (uint64_t)max_height > (uint64_t)SIZE_MAX / 4u)
         return NULL;
     size_t size = (size_t)max_width * (size_t)max_height * 4u;
     unsigned char *fb = g_atomic_rc_box_alloc0(size);
