@@ -378,21 +378,21 @@
 
     function loadStores(db, info) {
         var s = databases.get(db);
-        var kept = {};
+        var kept = Object.create(null);
         var list = [];
         var stores = info && info.stores || [];
         for (var i = 0; i < stores.length; i++) {
             var src = stores[i];
-            var meta = s.stores[src.name] || { indexes: {} };
+            var meta = s.stores[src.name] || { indexes: Object.create(null) };
             meta.name = src.name;
             meta.keyPath = parseStoredKeyPath(src.keyPath);
             meta.autoIncrement = !!src.autoIncrement;
-            var indexMetas = {};
+            var indexMetas = Object.create(null);
             var idxNames = [];
             var idxList = src.indexes || [];
             for (var j = 0; j < idxList.length; j++) {
                 var ix = idxList[j];
-                var indexMeta = meta.indexes[ix.name] || {};
+                var indexMeta = meta.indexes[ix.name] || Object.create(null);
                 indexMeta.name = ix.name;
                 indexMeta.keyPath = parseStoredKeyPath(ix.keyPath);
                 indexMeta.unique = !!ix.unique;
@@ -423,7 +423,7 @@
     function newDatabase(name, version, info, queue) {
         var db = Object.create(IDBDatabase.prototype);
         databases.set(db, idlHandlerState({
-            name: name, version: version, stores: {}, storeNames: [],
+            name: name, version: version, stores: Object.create(null), storeNames: [],
             closed: false, upgradeTx: null, liveTransactions: 0, released: false, queue: queue, owner: realm
         }));
         loadStores(db, info);
@@ -590,7 +590,7 @@
         var s = idlHandlerState({
             db: db, mode: mode, durability: durability || 'default', error: null,
             scope: scope.slice(), pending: 0, done: false, aborted: false,
-            completeQueued: false, handles: {}, active: true, activeFor: 0, serial: 0, finished: false
+            completeQueued: false, handles: Object.create(null), active: true, activeFor: 0, serial: 0, finished: false
         });
         transactions.set(tx, s);
         databases.get(db).liveTransactions++;
@@ -725,7 +725,7 @@
 
     function newObjectStore(tx, meta) {
         var store = Object.create(IDBObjectStore.prototype);
-        objectStores.set(store, { tx: tx, meta: meta, handles: {} });
+        objectStores.set(store, { tx: tx, meta: meta, handles: Object.create(null) });
         return store;
     }
 
@@ -787,7 +787,7 @@
             var raw = keyPathGet(value, ix.keyPath);
             if (raw === undefined) continue;
             if (ix.multiEntry && Array.isArray(raw)) {
-                var seen = {};
+                var seen = Object.create(null);
                 for (var i = 0; i < raw.length; i++) {
                     if (!validKey(raw[i])) continue;
                     var ek = encodeKey(raw[i]);
