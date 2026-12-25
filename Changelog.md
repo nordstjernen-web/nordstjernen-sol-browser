@@ -164,6 +164,10 @@ Changelog:
   (`content`, `min-content`, `fit-content`, `stretch`) work, in the `flex`
   shorthand and in `flex-basis`, for rows and columns. The shorthand
   dropped them and used `0%`.
+* Linux: pages load where `/etc/resolv.conf` is a symlink to a file
+  outside the directories the sandbox can read, as on WSL. The renderer
+  could not read the DNS servers, so no host name resolved. It may now read
+  that one file.
 
 1.0.60:
 ======
