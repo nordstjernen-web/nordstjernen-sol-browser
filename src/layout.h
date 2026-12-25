@@ -259,6 +259,7 @@ typedef struct ns_box {
     int colspan;
     int rowspan;
     guint order_epoch;
+    gboolean static_below_line;
     guint order_rank;
     guint order_end;
     const ns_style *order_abs_style;
