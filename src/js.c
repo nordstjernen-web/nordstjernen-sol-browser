@@ -1130,6 +1130,8 @@ ns_js_budget_pop(ns_js *js, ns_budget_guard *g)
     }
 }
 
+enum { NS_LISTENER_MIN_HOLES = 64 };
+
 typedef struct ns_listener {
     const ns_node *target;
     char          *type;
@@ -1139,6 +1141,7 @@ typedef struct ns_listener {
     gboolean       once;
     gboolean       passive;
     gboolean       window_level;
+    guint          slot;
 } ns_listener;
 
 typedef struct ns_timer {
@@ -5873,7 +5876,9 @@ ns_listener_tombstone(JSContext *ctx, ns_listener *l)
     g_free(l->type);
     l->type = NULL;
     ns_js *js = js_from_ctx(ctx);
-    if (js) js->listener_tombstones++;
+    if (!js) return;
+    if (!js->dead_listeners) js->dead_listeners = g_ptr_array_new();
+    g_ptr_array_add(js->dead_listeners, l);
 }
 
 static gboolean
@@ -5919,27 +5924,83 @@ ns_listener_index_clear(ns_js *js)
 }
 
 static void
-ns_listeners_sweep(ns_js *js)
+ns_listener_index_remove(ns_js *js, ns_listener *l)
 {
-    if (!js || !js->listeners || js->dispatch_depth > 0 ||
-        js->listener_snapshots > 0 || js->listener_tombstones == 0)
+    GPtrArray *own = ns_listeners_of(js, l->target);
+    if (!own) return;
+    g_ptr_array_remove(own, l);
+    if (own->len == 0) g_hash_table_remove(js->listener_index, l->target);
+}
+
+static void
+ns_listeners_append(ns_js *js, ns_listener *l)
+{
+    l->slot = js->listeners->len;
+    g_ptr_array_add(js->listeners, l);
+    ns_listener_index_add(js, l);
+}
+
+static void
+ns_listeners_compact(ns_js *js)
+{
+    if (js->listener_holes <= NS_LISTENER_MIN_HOLES ||
+        js->listener_holes <= js->listeners->len / 2)
         return;
-    js->listener_tombstones = 0;
     guint w = 0;
     for (guint r = 0; r < js->listeners->len; r++) {
         ns_listener *l = g_ptr_array_index(js->listeners, r);
-        if (ns_listener_is_tombstoned(l)) {
-            JS_FreeValue(js->ctx, l->cb);
-            if (JS_IsObject(l->signal)) JS_FreeValue(js->ctx, l->signal);
-            g_free(l);
-            continue;
-        }
+        if (!l) continue;
+        l->slot = w;
         js->listeners->pdata[w++] = l;
     }
     g_ptr_array_set_size(js->listeners, w);
+    js->listener_holes = 0;
+}
+
+static void
+ns_listeners_sweep(ns_js *js)
+{
+    if (!js || !js->listeners || js->dispatch_depth > 0 ||
+        js->listener_snapshots > 0 || !js->dead_listeners ||
+        js->dead_listeners->len == 0)
+        return;
+    while (js->dead_listeners->len > 0) {
+        ns_listener *l = g_ptr_array_steal_index_fast(
+            js->dead_listeners, js->dead_listeners->len - 1);
+        ns_listener_index_remove(js, l);
+        js->listeners->pdata[l->slot] = NULL;
+        js->listener_holes++;
+        JSValue cb = l->cb, signal = l->signal;
+        g_free(l);
+        JS_FreeValue(js->ctx, cb);
+        if (JS_IsObject(signal)) JS_FreeValue(js->ctx, signal);
+    }
+    ns_listeners_compact(js);
+}
+
+static void
+ns_listeners_drop_target(ns_js *js, const ns_node *target)
+{
+    GPtrArray *own = ns_listeners_of(js, target);
+    for (guint i = 0; own && i < own->len; i++)
+        ns_listener_tombstone(js->ctx, g_ptr_array_index(own, i));
+}
+
+static void
+ns_listeners_free_all(ns_js *js)
+{
+    for (guint i = 0; i < js->listeners->len; i++) {
+        ns_listener *l = g_ptr_array_index(js->listeners, i);
+        if (!l) continue;
+        JS_FreeValue(js->ctx, l->cb);
+        if (JS_IsObject(l->signal)) JS_FreeValue(js->ctx, l->signal);
+        g_free(l->type);
+        g_free(l);
+    }
+    g_ptr_array_set_size(js->listeners, 0);
+    if (js->dead_listeners) g_ptr_array_set_size(js->dead_listeners, 0);
+    js->listener_holes = 0;
     ns_listener_index_clear(js);
-    for (guint r = 0; r < w; r++)
-        ns_listener_index_add(js, g_ptr_array_index(js->listeners, r));
 }
 
 static void ns_mut_scrub_node(ns_js *js, ns_node *n);
@@ -5997,11 +6058,7 @@ ns_invalidate_wrapper(ns_node *n)
     ns_node_disarm_invalidator(n);
 
     if (js && js->listeners) {
-        for (guint i = 0; i < js->listeners->len; i++) {
-            ns_listener *l = g_ptr_array_index(js->listeners, i);
-            if (!ns_listener_is_tombstoned(l) && l->target == n)
-                ns_listener_tombstone(js->ctx, l);
-        }
+        ns_listeners_drop_target(js, n);
         ns_listeners_sweep(js);
     }
 }
@@ -9866,13 +9923,7 @@ ns_js_orphan_prune_rec(ns_js *js, ns_node *n, int depth)
     if (!n || depth >= 512) return;
     if (js->js_image_loads)
         g_hash_table_remove(js->js_image_loads, n);
-    if (js->listeners) {
-        for (guint i = 0; i < js->listeners->len; i++) {
-            ns_listener *l = g_ptr_array_index(js->listeners, i);
-            if (!ns_listener_is_tombstoned(l) && l->target == n)
-                ns_listener_tombstone(js->ctx, l);
-        }
-    }
+    ns_listeners_drop_target(js, n);
     for (ns_node *c = n->first_child; c; c = c->next_sibling)
         ns_js_orphan_prune_rec(js, c, depth + 1);
 }
@@ -10667,8 +10718,7 @@ ns_add_node_listener(JSContext *ctx, ns_node *target, int argc,
     l->once    = once;
     l->passive = passive;
     l->window_level = window_level;
-    g_ptr_array_add(_js->listeners, l);
-    ns_listener_index_add(_js, l);
+    ns_listeners_append(_js, l);
     if (element) target->flags |= NS_NODE_HAS_LISTENERS;
     ns_node_arm_js_invalidate(target);
     JS_FreeCString(ctx, type);
@@ -10690,8 +10740,9 @@ ns_remove_node_listener(JSContext *ctx, ns_node *target, int argc,
         ns_listener_parse_options(ctx, argv[2], &capture, &once, NULL, NULL, &signal,
                                   FALSE);
     JS_FreeValue(ctx, signal);
-    for (guint i = 0; i < js->listeners->len; i++) {
-        ns_listener *l = g_ptr_array_index(js->listeners, i);
+    GPtrArray *own = ns_listeners_of(js, target);
+    for (guint i = 0; own && i < own->len; i++) {
+        ns_listener *l = g_ptr_array_index(own, i);
         if (ns_listener_is_tombstoned(l)) continue;
         if (l->target == target && strcmp(l->type, type) == 0 &&
             (element || !!l->window_level == !!window_level) &&
@@ -39473,8 +39524,9 @@ ns_node_has_own_unprefixed(ns_js *js, const ns_node *cur, const char *base)
         JS_FreeValue(js->ctx, h);
         if (has) return TRUE;
     }
-    for (guint i = 0; i < js->listeners->len; i++) {
-        ns_listener *l = g_ptr_array_index(js->listeners, i);
+    GPtrArray *own = ns_listeners_of(js, cur);
+    for (guint i = 0; own && i < own->len; i++) {
+        ns_listener *l = g_ptr_array_index(own, i);
         if (ns_listener_is_tombstoned(l) || l->window_level) continue;
         if (l->target == cur && l->type && strcmp(l->type, base) == 0)
             return TRUE;
@@ -40518,7 +40570,7 @@ ns_js_dump_stats(ns_js *js, GString *out)
     g_string_append_printf(out, "  websockets      %u\n",
                            js->pending_ws ? js->pending_ws->len : 0);
     g_string_append_printf(out, "  event listeners %u\n",
-                           js->listeners ? js->listeners->len : 0);
+                           js->listeners ? js->listeners->len - js->listener_holes : 0);
     g_string_append_printf(out, "  frame contexts  %u\n",
                            js->frame_ctxs ? js->frame_ctxs->len : 0);
 }
@@ -73010,11 +73062,7 @@ ns_realmdoc_erase_handlers(ns_js *js, ns_node *doc)
         JS_FreeValue(js->ctx, el);
     }
     if (!js->listeners) return;
-    for (guint i = 0; i < js->listeners->len; i++) {
-        ns_listener *l = g_ptr_array_index(js->listeners, i);
-        if (!ns_listener_is_tombstoned(l) && l->target == doc)
-            ns_listener_tombstone(js->ctx, l);
-    }
+    ns_listeners_drop_target(js, doc);
     ns_listeners_sweep(js);
 }
 
@@ -73826,15 +73874,7 @@ ns_js_reset_runtime_state(ns_js *js)
     g_clear_pointer(&js->view_transition_snapshot, g_free);
 
     if (js->listeners) {
-        for (guint i = 0; i < js->listeners->len; i++) {
-            ns_listener *l = g_ptr_array_index(js->listeners, i);
-            JS_FreeValue(js->ctx, l->cb);
-            if (JS_IsObject(l->signal)) JS_FreeValue(js->ctx, l->signal);
-            g_free(l->type);
-            g_free(l);
-        }
-        g_ptr_array_set_size(js->listeners, 0);
-        ns_listener_index_clear(js);
+        ns_listeners_free_all(js);
     }
 
     if (js->pending_fetches) {
@@ -74728,15 +74768,10 @@ ns_js_free(ns_js *js)
         js->js_image_loads = NULL;
     }
     if (js->listeners) {
-        for (guint i = 0; i < js->listeners->len; i++) {
-            ns_listener *l = g_ptr_array_index(js->listeners, i);
-            JS_FreeValue(js->ctx, l->cb);
-            if (JS_IsObject(l->signal)) JS_FreeValue(js->ctx, l->signal);
-            g_free(l->type);
-            g_free(l);
-        }
+        ns_listeners_free_all(js);
         g_ptr_array_free(js->listeners, TRUE);
         js->listeners = NULL;
+        g_clear_pointer(&js->dead_listeners, g_ptr_array_unref);
         g_clear_pointer(&js->listener_index, g_hash_table_destroy);
     }
     if (js->pending_fetches) {
