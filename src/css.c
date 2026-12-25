@@ -6360,14 +6360,14 @@ parse_tracks(const char *text)
             gsize names_len = (gsize)(p - names);
             if (p >= full_end || last_was_names ||
                 memchr(names, ',', names_len)) {
-                g_free(v);
+                ns_css_value_free(v);
                 return NULL;
             }
             last_was_names = TRUE;
             p++;
             if (!tracks_add_names(v->u.tracks, names, names_len,
                                   v->u.tracks->n + 1)) {
-                g_free(v);
+                ns_css_value_free(v);
                 return NULL;
             }
             continue;
@@ -6405,7 +6405,7 @@ parse_tracks(const char *text)
             }
             if (ar != NS_CSS_AUTO_REPEAT_NONE) {
                 if (v->u.tracks->auto_repeat != NS_CSS_AUTO_REPEAT_NONE) {
-                    g_free(v);
+                    ns_css_value_free(v);
                     return NULL;
                 }
                 v->u.tracks->auto_repeat = ar;
@@ -6414,13 +6414,13 @@ parse_tracks(const char *text)
                 int cnt = 0;
                 if (!tracks_append_repeat_body(v->u.tracks, body, body_len,
                                                1, &cnt)) {
-                    g_free(v);
+                    ns_css_value_free(v);
                     return NULL;
                 }
                 v->u.tracks->auto_repeat_names_end = v->u.tracks->n_line_names;
                 for (int k = v->u.tracks->auto_repeat_start; k < v->u.tracks->n; k++)
                     if (!track_is_fixed_size(&v->u.tracks->tracks[k])) {
-                        g_free(v);
+                        ns_css_value_free(v);
                         return NULL;
                     }
                 if (cnt > v->u.tracks->n - v->u.tracks->auto_repeat_start)
@@ -6429,7 +6429,7 @@ parse_tracks(const char *text)
                 continue;
             }
             if (!tracks_append_repeat_body(v->u.tracks, body, body_len, n, NULL)) {
-                g_free(v);
+                ns_css_value_free(v);
                 return NULL;
             }
             continue;
@@ -6442,14 +6442,14 @@ parse_tracks(const char *text)
             const char *after = tstarts[0] + tlens[0];
             while (after < full_end && is_ws(*after)) after++;
             if (after < full_end && *after == ',') {
-                g_free(v);
+                ns_css_value_free(v);
                 return NULL;
             }
         }
         last_was_names = FALSE;
         ns_css_track t = {0};
         if (!parse_one_track(tstarts[0], tlens[0], &t)) {
-            g_free(v);
+            ns_css_value_free(v);
             return NULL;
         }
         v->u.tracks->tracks[v->u.tracks->n++] = t;
