@@ -6459,9 +6459,9 @@ parse_tracks(const char *text)
         if (next <= p) next = p + 1;
         p = next;
     }
-    if (v->u.tracks->n == 0) { g_free(v); return NULL; }
+    if (v->u.tracks->n == 0) { ns_css_value_free(v); return NULL; }
     if (v->u.tracks->n == 0 && v->u.tracks->n_line_names > 0) {
-        g_free(v);
+        ns_css_value_free(v);
         return NULL;
     }
     if (v->u.tracks->auto_repeat != NS_CSS_AUTO_REPEAT_NONE) {
@@ -6470,7 +6470,7 @@ parse_tracks(const char *text)
                 k < v->u.tracks->auto_repeat_start + v->u.tracks->auto_repeat_count)
                 continue;
             if (!track_is_fixed_size(&v->u.tracks->tracks[k])) {
-                g_free(v);
+                ns_css_value_free(v);
                 return NULL;
             }
         }
