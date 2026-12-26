@@ -31,6 +31,14 @@ static uint32_t rd32(const uint8_t *p)
 }
 static uint64_t rd64(const uint8_t *p) { return ((uint64_t)rd32(p) << 32) | rd32(p + 4); }
 
+static int64_t
+mp4_add_i64(int64_t a, int64_t b)
+{
+    if (b > 0 && a > INT64_MAX - b) return INT64_MAX;
+    if (b < 0 && a < INT64_MIN - b) return INT64_MIN;
+    return a + b;
+}
+
 static int
 box_at(const uint8_t *p, size_t len, size_t off, uint32_t *type, size_t *hdr,
        uint64_t *size)
@@ -292,7 +300,7 @@ build_samples(ns_mp4_track *t, const ns_stbl *tab, uint32_t budget)
             t->samples[i].dts = dts;
             t->samples[i].pts = dts;
             t->samples[i].duration = delta;
-            dts += delta;
+            dts = mp4_add_i64(dts, (int64_t)delta);
         }
     }
     t->next_dts = dts;
@@ -301,7 +309,7 @@ build_samples(ns_mp4_track *t, const ns_stbl *tab, uint32_t budget)
         uint32_t cnt = rd32(tab->ctts.p + 8 + (size_t)e * 8);
         int32_t ofs = (int32_t)rd32(tab->ctts.p + 12 + (size_t)e * 8);
         for (uint32_t k = 0; k < cnt && i < t->count; k++, i++)
-            t->samples[i].pts = t->samples[i].dts + ofs;
+            t->samples[i].pts = mp4_add_i64(t->samples[i].dts, (int64_t)ofs);
     }
     uint32_t nstss = table_count(tab->stss, 4);
     for (uint32_t e = 0; e < nstss; e++) {
@@ -469,12 +477,12 @@ parse_trun(ns_mp4_track *t, ns_span b, uint64_t base, uint64_t *cursor,
         s->offset = *cursor;
         s->size = size;
         s->dts = *dts;
-        s->pts = *dts + cto;
+        s->pts = mp4_add_i64(*dts, (int64_t)cto);
         s->duration = dur;
         s->key = t->kind == 'a' ? 1
                : have_flags ? !(sflags & 0x10000u) : i == 0;
         *cursor += size;
-        *dts += dur;
+        *dts = mp4_add_i64(*dts, (int64_t)dur);
     }
 }
 
@@ -548,7 +556,7 @@ ns_mp4_parse(ns_mp4 *m, const uint8_t *data, size_t len)
 double
 ns_mp4_sample_time(const ns_mp4_track *t, const ns_mp4_sample *s)
 {
-    return t->timescale ? (double)(s->pts - t->pts_shift) / (double)t->timescale : 0.0;
+    return t->timescale ? ((double)s->pts - (double)t->pts_shift) / (double)t->timescale : 0.0;
 }
 
 double
