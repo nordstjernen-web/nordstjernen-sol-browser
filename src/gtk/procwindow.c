@@ -38,6 +38,9 @@
 #define NS_PROC_APP_ID "org.nordstjernen.WebBrowser"
 #define NS_FULLSCREEN_NOTICE_SECONDS 5
 #define NS_CRASH_NOTE_SECONDS 15
+#define NS_ADDRESS_DIM 0.66
+#define NS_BOOKMARKS_WIDTH 340
+#define NS_BOOKMARKS_MAX_HEIGHT 400
 
 static int g_initial_win_w;
 static int g_initial_win_h;
@@ -64,11 +67,17 @@ typedef struct {
     GtkApplication *app;
     GtkWidget      *window;
     GtkWidget      *header;
+    GtkWidget      *title_row;
+    GtkWidget      *body;
+    GtkWidget      *sidebar;
+    GtkWidget      *sidebar_tabs;
+    gboolean        side_tabs;
     GtkWidget      *toolbar;
     GtkWidget      *notebook;
     GtkWidget      *tabstrip;
     GtkWidget      *tabbox;
     GtkWidget      *newtab_btn;
+    GtkWidget      *newtab_label;
     GtkWidget      *address;
     GtkWidget      *address_box;
     GtkWidget      *security_chip;
@@ -78,6 +87,7 @@ typedef struct {
     gboolean        address_composing;
     GtkWidget      *zoom_button;
     GtkWidget      *remote_badge;
+    GtkWidget      *private_badge;
     GtkWidget      *back;
     GtkWidget      *forward;
     GtkWidget      *reload;
@@ -169,12 +179,13 @@ install_macos_window_controls(GdkDisplay *display)
     GtkCssProvider *p = gtk_css_provider_new();
     gtk_css_provider_load_from_string(
         p,
+        "headerbar > windowhandle > box { padding: 0 8px; }"
         "headerbar windowcontrols.start { margin-left: 0; border-spacing: 0; }"
         "headerbar windowcontrols.start button,"
         "headerbar windowcontrols.start button:hover {"
         "  min-width: 12px;"
         "  min-height: 12px;"
-        "  margin: 18px 6px 12px 5px;"
+        "  margin: 14px 6px 12px 5px;"
         "  padding: 0;"
         "  border: 1px solid alpha(black, 0.12);"
         "  border-radius: 999px;"
@@ -232,92 +243,166 @@ install_macos_window_controls(GdkDisplay *display)
 }
 #endif
 
+#define NS_ACTIVE_TAB_SHAPE(color) \
+        "background-color: transparent;" \
+        "background-repeat: no-repeat;" \
+        "background-image:" \
+        "  radial-gradient(circle at left top, alpha(" color ", 0) 8px, " color " 9px)," \
+        "  radial-gradient(circle at right top, alpha(" color ", 0) 8px, " color " 9px)," \
+        "  radial-gradient(circle at right bottom, " color " 9px, alpha(" color ", 0) 10px)," \
+        "  radial-gradient(circle at left bottom, " color " 9px, alpha(" color ", 0) 10px)," \
+        "  linear-gradient(" color ", " color ")," \
+        "  linear-gradient(" color ", " color ");" \
+        "background-size: 9px 9px, 9px 9px, 10px 10px, 10px 10px," \
+        "  calc(100% - 38px) 100%, calc(100% - 18px) calc(100% - 10px);" \
+        "background-position: left bottom, right bottom," \
+        "  9px 0, calc(100% - 9px) 0, center top, center bottom;"
+
+#define NS_PRIVATE_PALETTE \
+          "@define-color ns_private_strip #232a38;" \
+          "@define-color ns_private_surface #343e52;" \
+          "@define-color ns_private_side_active #56637f;" \
+          "@define-color ns_private_text #eef1f7;" \
+          "@define-color ns_private_accent #a9c2ff;"
+
+static void
+apply_chrome_palette(gboolean dark)
+{
+    static GtkCssProvider *palette;
+    static int applied = -1;
+    if (applied == dark)
+        return;
+    applied = dark;
+    if (!palette) {
+        palette = gtk_css_provider_new();
+        gtk_style_context_add_provider_for_display(
+            gdk_display_get_default(), GTK_STYLE_PROVIDER(palette),
+            GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    }
+    gtk_css_provider_load_from_string(palette, dark
+        ? "@define-color ns_strip #0b0e13;"
+          "@define-color ns_surface #1d222c;"
+          "@define-color ns_side_active #38425a;"
+          "@define-color ns_float #232936;"
+          "@define-color ns_page #0f1218;"
+          "@define-color ns_text #e8eaf0;"
+          "@define-color ns_line alpha(white, 0.1);"
+          "@define-color ns_field #0f1218;"
+          "@define-color ns_field_hover #151922;"
+          "@define-color ns_field_focus #0f1218;"
+          "@define-color ns_accent #6c9cff;"
+          "@define-color ns_accent_ink #0b1020;"
+          "@define-color ns_accent_soft alpha(#6c9cff, 0.2);"
+          "@define-color ns_danger #ff5a5a;"
+          "@define-color ns_danger_text #ff9b9b;"
+          NS_PRIVATE_PALETTE
+        : "@define-color ns_strip #dde2ea;"
+          "@define-color ns_surface #fcfdfe;"
+          "@define-color ns_side_active #ffffff;"
+          "@define-color ns_float #ffffff;"
+          "@define-color ns_page #f5f7fb;"
+          "@define-color ns_text #14171f;"
+          "@define-color ns_line alpha(#111827, 0.12);"
+          "@define-color ns_field #edf0f5;"
+          "@define-color ns_field_hover #e5e9f0;"
+          "@define-color ns_field_focus #ffffff;"
+          "@define-color ns_accent #2563eb;"
+          "@define-color ns_accent_ink #ffffff;"
+          "@define-color ns_accent_soft alpha(#2563eb, 0.12);"
+          "@define-color ns_danger #e5484d;"
+          "@define-color ns_danger_text #b42318;"
+          NS_PRIVATE_PALETTE);
+}
+
 static void
 install_chrome_css(void)
 {
     GdkDisplay *display = gdk_display_get_default();
     if (!display)
         return;
+    apply_chrome_palette(FALSE);
     GtkCssProvider *p = gtk_css_provider_new();
     char *css = ns_ui_scale_css(
-        "@define-color ns_strip_base mix(@theme_bg_color, @theme_fg_color, .07);"
-        "@define-color ns_strip mix(@ns_strip_base, #3a5a9a, 0.12);"
-        "@define-color ns_surface mix(@theme_base_color, #3a5a9a, 0.03);"
-        "@define-color ns_accent @theme_selected_bg_color;"
-        "@define-color ns_private #8b5cf6;"
-        "@define-color ns_private_surface mix(@ns_surface, #8b5cf6, 0.09);"
         "headerbar, headerbar:backdrop {"
         "  min-height: 0;"
         "  padding: 0;"
-        "  border-width: 0;"
+        "  border: none;"
         "  box-shadow: none;"
         "  background: @ns_strip;"
+        "  color: @ns_text;"
         "}"
-        "headerbar > windowhandle { min-height: 42px; }"
-        "headerbar > windowhandle > box { padding: 0 8px; border-spacing: 0; }"
+        "headerbar > windowhandle { min-height: 40px; }"
+        "headerbar > windowhandle > box { padding: 0 4px; border-spacing: 0; }"
         "headerbar > windowhandle > box > box.start,"
         "headerbar > windowhandle > box > box.end { margin: 0; }"
         ".ns-brand-title {"
-        "  font-size: 13px;"
-        "  color: alpha(currentColor, 0.72);"
+        "  font-size: 12px;"
+        "  color: alpha(currentColor, 0.68);"
         "}"
-        "headerbar:backdrop .ns-brand-title {"
-        "  color: alpha(currentColor, 0.5);"
-        "}"
-        "headerbar windowcontrols button {"
-        "  min-width: 24px;"
-        "  min-height: 24px;"
-        "  margin: 0 3px;"
+        "headerbar windowcontrols > button {"
+        "  min-width: 30px;"
+        "  min-height: 30px;"
+        "  margin: 2px 1px 0;"
         "  padding: 0;"
-        "  border-radius: 999px;"
-        "  background-color: alpha(currentColor, 0.07);"
-        "}"
-        "headerbar windowcontrols button:hover {"
-        "  background-color: alpha(currentColor, 0.15);"
-        "}"
-        ".ns-tabstrip { padding: 0; }"
-        ".ns-tab {"
-        "  margin-top: 7px;"
-        "  padding: 0 5px 0 12px;"
-        "  border-radius: 10px 10px 0 0;"
-        "  transition: background-color 150ms ease-out;"
-        "}"
-        ".ns-tab:hover {"
-        "  background-color: alpha(currentColor, 0.06);"
-        "}"
-        ".ns-tab.ns-tab-active { background-color: @ns_surface; }"
-        ".ns-tab.ns-tab-divided:not(:hover) {"
-        "  background-image: linear-gradient(to bottom, transparent 9px,"
-        "      alpha(currentColor, 0.16) 9px, alpha(currentColor, 0.16) 27px,"
-        "      transparent 27px);"
-        "  background-size: 1px 100%;"
-        "  background-repeat: no-repeat;"
-        "  background-position: left;"
-        "}"
-        ".ns-tab.ns-tab-private.ns-tab-active {"
-        "  background-color: @ns_private_surface;"
-        "}"
-        ".ns-tab > button.ns-tab-label,"
-        ".ns-tab > button.ns-tab-label:hover,"
-        ".ns-tab > button.ns-tab-label:active {"
-        "  min-height: 35px;"
-        "  margin: 0;"
-        "  padding: 0 6px 0 0;"
         "  border: none;"
+        "  border-radius: 999px;"
         "  background: none;"
         "  box-shadow: none;"
         "  color: alpha(currentColor, 0.8);"
+        "  transition: background-color 120ms ease-out;"
+        "}"
+        "headerbar windowcontrols > button > image {"
+        "  padding: 0;"
+        "  background: none;"
+        "  box-shadow: none;"
+        "}"
+        "headerbar windowcontrols > button:hover {"
+        "  background-color: alpha(currentColor, 0.1);"
+        "  color: currentColor;"
+        "}"
+        "headerbar windowcontrols > button.close:hover {"
+        "  background-color: #c62f3a;"
+        "  color: white;"
+        "}"
+        "headerbar:backdrop .ns-tabstrip,"
+        "headerbar:backdrop windowcontrols.end { opacity: 0.85; }"
+        ".ns-tabstrip { padding: 0; }"
+        ".ns-tab {"
+        "  margin: 6px 9px 4px;"
+        "  padding: 0 4px 0 10px;"
+        "  border-radius: 8px;"
+        "  color: alpha(currentColor, 0.78);"
+        "  transition: background-color 120ms ease-out;"
+        "}"
+        ".ns-tab:hover {"
+        "  background-color: alpha(currentColor, 0.09);"
+        "  color: currentColor;"
+        "}"
+        ".ns-tab.ns-tab-divided:not(:hover) {"
+        "  background-image: linear-gradient(alpha(currentColor, 0.3),"
+        "                                    alpha(currentColor, 0.3));"
+        "  background-size: 1px 16px;"
+        "  background-repeat: no-repeat;"
+        "  background-position: left center;"
+        "}"
+        ".ns-tab.ns-tab-active {"
+        "  margin: 6px 0 0;"
+        "  padding: 0 13px 4px 19px;"
+        "  border-radius: 0;"
+        "  color: currentColor;"
+        NS_ACTIVE_TAB_SHAPE("@ns_surface")
+        "}"
+        ".ns-tab > button.ns-tab-label {"
+        "  min-height: 30px;"
+        "  margin: 0;"
+        "  padding: 0 4px 0 0;"
+        "  border: none;"
+        "  border-radius: 6px;"
+        "  background: none;"
+        "  box-shadow: none;"
+        "  color: inherit;"
         "  font-size: 13px;"
-        "}"
-        ".ns-tab:hover > button.ns-tab-label,"
-        ".ns-tab.ns-tab-active > button.ns-tab-label {"
-        "  color: @theme_fg_color;"
-        "}"
-        ".ns-tab > button.ns-tab-label image {"
-        "  -gtk-icon-size: 16px;"
-        "}"
-        ".ns-tab.ns-tab-private > button.ns-tab-label image {"
-        "  color: @ns_private;"
+        "  font-weight: normal;"
         "}"
         ".ns-tab > button.ns-tab-close {"
         "  min-width: 22px;"
@@ -329,41 +414,79 @@ install_chrome_css(void)
         "  background: none;"
         "  box-shadow: none;"
         "  -gtk-icon-size: 16px;"
-        "  color: #4b5254;"
-        "  opacity: 1;"
-        "  transition: opacity 120ms ease-out, background-color 120ms ease-out;"
-        "}"
-        ".ns-tab:hover > button.ns-tab-close,"
-        ".ns-tab.ns-tab-active > button.ns-tab-close {"
-        "  opacity: 0.85;"
+        "  color: inherit;"
+        "  transition: background-color 120ms ease-out;"
         "}"
         ".ns-tab > button.ns-tab-close:hover {"
-        "  opacity: 1;"
-        "  background-color: alpha(currentColor, 0.12);"
+        "  background-color: alpha(currentColor, 0.14);"
         "}"
-        ".ns-tabstrip > button.ns-newtab { color: alpha(currentColor, 0.85); }"
+        ".ns-tab > button.ns-tab-close:active {"
+        "  background-color: alpha(currentColor, 0.24);"
+        "}"
         ".ns-tabstrip > button.ns-newtab {"
         "  min-width: 30px;"
         "  min-height: 30px;"
-        "  margin: 7px 0 0 6px;"
+        "  margin: 6px 0 4px;"
         "  padding: 0;"
         "  border: none;"
         "  border-radius: 999px;"
         "  background: none;"
         "  box-shadow: none;"
+        "  color: alpha(currentColor, 0.8);"
+        "  font-size: 13px;"
+        "  font-weight: normal;"
         "  -gtk-icon-size: 16px;"
+        "  transition: background-color 120ms ease-out;"
         "}"
         ".ns-tabstrip > button.ns-newtab:hover {"
-        "  background-color: alpha(currentColor, 0.09);"
+        "  background-color: alpha(currentColor, 0.1);"
+        "  color: currentColor;"
         "}"
+        ".ns-tabstrip > button.ns-newtab:active {"
+        "  background-color: alpha(currentColor, 0.18);"
+        "}"
+        ".ns-sidebar {"
+        "  padding: 6px 0;"
+        "  background-color: @ns_strip;"
+        "  color: @ns_text;"
+        "}"
+        ".ns-sidebar .ns-tab {"
+        "  margin: 1px 8px;"
+        "  padding: 2px 6px 2px 10px;"
+        "}"
+        ".ns-sidebar .ns-tab:hover {"
+        "  background-color: alpha(currentColor, 0.07);"
+        "}"
+        ".ns-sidebar .ns-tab.ns-tab-active {"
+        "  border-radius: 8px;"
+        "  background-image: none;"
+        "  background-color: @ns_side_active;"
+        "  box-shadow: 0 1px 2px alpha(black, 0.12);"
+        "}"
+        ".ns-sidebar .ns-tab.ns-tab-divided:not(:hover) {"
+        "  background-image: none;"
+        "}"
+        ".ns-sidebar button.ns-newtab {"
+        "  min-height: 34px;"
+        "  margin: 1px 8px;"
+        "  padding: 0 10px;"
+        "  border-radius: 8px;"
+        "}"
+        ".ns-sidebar .ns-brand-title { margin: 6px 18px 2px; }"
         ".ns-toolbar {"
         "  background-color: @ns_surface;"
-        "  border-bottom: 1px solid alpha(currentColor, 0.1);"
+        "  color: @ns_text;"
+        "  border-bottom: 1px solid @ns_line;"
         "  padding: 5px 8px;"
-        "  transition: background-color 200ms ease-out;"
         "}"
-        ".ns-toolbar.ns-private {"
-        "  background-color: @ns_private_surface;"
+        "headerbar .ns-toolbar {"
+        "  padding: 4px 4px;"
+        "  border-bottom: none;"
+        "}"
+        "window.ns-side-tabs headerbar,"
+        "window.ns-side-tabs headerbar:backdrop {"
+        "  background: @ns_surface;"
+        "  border-bottom: 1px solid @ns_line;"
         "}"
         ".ns-toolbar button.ns-nav-button,"
         ".ns-toolbar menubutton.ns-nav-button > button {"
@@ -375,45 +498,42 @@ install_chrome_css(void)
         "  border-radius: 999px;"
         "  background: none;"
         "  box-shadow: none;"
-        "  color: alpha(currentColor, 0.85);"
+        "  color: alpha(currentColor, 0.82);"
         "  -gtk-icon-size: 16px;"
         "  transition: background-color 120ms ease-out;"
         "}"
         ".ns-toolbar button.ns-nav-button:hover,"
         ".ns-toolbar menubutton.ns-nav-button > button:hover {"
-        "  background-color: alpha(currentColor, 0.08);"
-        "  color: @theme_fg_color;"
+        "  background-color: alpha(currentColor, 0.09);"
+        "  color: currentColor;"
         "}"
         ".ns-toolbar button.ns-nav-button:active,"
         ".ns-toolbar menubutton.ns-nav-button > button:active,"
         ".ns-toolbar menubutton.ns-nav-button > button:checked {"
-        "  background-color: alpha(currentColor, 0.14);"
+        "  background-color: alpha(currentColor, 0.16);"
         "}"
         ".ns-toolbar button.ns-nav-button.ns-logo {"
-        "  margin-left: 4px;"
         "  -gtk-icon-size: 22px;"
         "}"
         ".ns-toolbar button.ns-nav-button:disabled {"
         "  background: none;"
-        "  color: alpha(currentColor, 0.4);"
+        "  color: alpha(currentColor, 0.38);"
         "}"
         ".ns-toolbar box.ns-address-box {"
         "  min-height: 34px;"
-        "  margin: 0 8px;"
+        "  margin: 0 6px;"
         "  border: 1px solid transparent;"
         "  border-radius: 999px;"
-        "  background-color: alpha(currentColor, 0.065);"
-        "  transition: background-color 150ms ease-out,"
-        "              border-color 150ms ease-out,"
-        "              box-shadow 150ms ease-out;"
+        "  background-color: @ns_field;"
+        "  transition: background-color 120ms ease-out;"
         "}"
         ".ns-toolbar box.ns-address-box:hover {"
-        "  background-color: alpha(currentColor, 0.09);"
+        "  background-color: @ns_field_hover;"
         "}"
         ".ns-toolbar box.ns-address-box:focus-within {"
-        "  background-color: @theme_base_color;"
+        "  background-color: @ns_field_focus;"
         "  border-color: @ns_accent;"
-        "  box-shadow: 0 0 0 3px alpha(@ns_accent, 0.22);"
+        "  box-shadow: 0 0 0 1px @ns_accent;"
         "}"
         ".ns-toolbar entry.ns-address,"
         ".ns-toolbar entry.ns-address:hover,"
@@ -430,7 +550,7 @@ install_chrome_css(void)
         "  font-size: 14px;"
         "}"
         ".ns-toolbar box.ns-has-chip entry.ns-address {"
-        "  padding-left: 8px;"
+        "  padding-left: 10px;"
         "}"
         ".ns-toolbar button.ns-security-chip {"
         "  min-height: 26px;"
@@ -441,26 +561,19 @@ install_chrome_css(void)
         "  background-color: alpha(currentColor, 0.08);"
         "  box-shadow: none;"
         "  color: alpha(currentColor, 0.8);"
-        "  font-size: 12.5px;"
+        "  font-size: 12px;"
         "  font-weight: 600;"
         "}"
         ".ns-toolbar button.ns-security-chip:hover {"
         "  background-color: alpha(currentColor, 0.14);"
         "}"
         ".ns-toolbar button.ns-security-chip.ns-danger {"
-        "  background-color: alpha(#e5484d, 0.12);"
-        "  color: #b42318;"
-        "}"
-        "window.ns-dark .ns-toolbar button.ns-security-chip.ns-danger {"
-        "  background-color: alpha(#ff5a5a, 0.16);"
-        "  color: #ff8a8a;"
+        "  background-color: alpha(@ns_danger, 0.13);"
+        "  color: @ns_danger_text;"
         "}"
         ".ns-toolbar entry.ns-address > text > placeholder {"
         "  opacity: 1;"
-        "  color: #5f6673;"
-        "}"
-        "window.ns-dark .ns-toolbar entry.ns-address > text > placeholder {"
-        "  color: #9aa3b3;"
+        "  color: alpha(currentColor, 0.72);"
         "}"
         ".ns-toolbar entry.ns-address > text {"
         "  min-height: 0;"
@@ -468,10 +581,15 @@ install_chrome_css(void)
         "}"
         ".ns-toolbar entry.ns-address > image {"
         "  -gtk-icon-size: 16px;"
-        "  color: alpha(currentColor, 0.65);"
+        "  color: alpha(currentColor, 0.75);"
         "}"
         ".ns-toolbar entry.ns-address > image.left {"
         "  margin-right: 10px;"
+        "}"
+        ".ns-toolbar box.ns-has-chip entry.ns-address > image.left {"
+        "  min-width: 0;"
+        "  margin: 0;"
+        "  -gtk-icon-size: 0;"
         "}"
         ".ns-toolbar entry.ns-address > image.right {"
         "  padding: 5px;"
@@ -479,77 +597,206 @@ install_chrome_css(void)
         "  border-radius: 999px;"
         "}"
         ".ns-toolbar entry.ns-address > image.right:hover {"
-        "  color: @theme_fg_color;"
+        "  color: currentColor;"
         "  background-color: alpha(currentColor, 0.1);"
         "}"
         ".ns-toolbar entry.ns-address.ns-bookmarked > image.right {"
         "  color: @ns_accent;"
         "}"
-        ".ns-toolbar entry.ns-address.ns-insecure > image.left {"
-        "  color: @error_color;"
-        "}"
-        ".ns-toolbar button.ns-zoom {"
+        ".ns-toolbar button.ns-zoom,"
+        ".ns-toolbar button.ns-remote-badge,"
+        ".ns-private-badge {"
         "  min-height: 26px;"
         "  min-width: 0;"
-        "  padding: 0 10px;"
+        "  padding: 0 11px;"
         "  margin: 0 4px 0 0;"
         "  border: none;"
         "  border-radius: 999px;"
-        "  background-color: alpha(@ns_accent, 0.14);"
+        "  background: alpha(currentColor, 0.1);"
         "  box-shadow: none;"
-        "  color: @ns_accent;"
+        "  color: inherit;"
         "  font-size: 12px;"
-        "  font-weight: bold;"
+        "  font-weight: 600;"
         "}"
         ".ns-toolbar button.ns-zoom:hover {"
-        "  background-color: alpha(@ns_accent, 0.22);"
+        "  background-color: alpha(currentColor, 0.17);"
         "}"
         ".ns-toolbar button.ns-remote-badge {"
-        "  min-height: 26px;"
-        "  min-width: 0;"
-        "  padding: 0 12px;"
-        "  margin: 0 4px;"
-        "  border: none;"
-        "  border-radius: 999px;"
-        "  background-color: #d97706;"
-        "  box-shadow: none;"
+        "  background-color: #b45309;"
         "  color: white;"
-        "  font-size: 12px;"
-        "  font-weight: bold;"
         "}"
         ".ns-toolbar button.ns-remote-badge:hover {"
-        "  background-color: #b45309;"
+        "  background-color: #92400e;"
+        "}"
+        "window.ns-private headerbar,"
+        "window.ns-private headerbar:backdrop,"
+        "window.ns-private .ns-sidebar {"
+        "  background: @ns_private_strip;"
+        "  color: @ns_private_text;"
+        "}"
+        "window.ns-private.ns-side-tabs headerbar,"
+        "window.ns-private.ns-side-tabs headerbar:backdrop,"
+        "window.ns-private .ns-toolbar {"
+        "  background: @ns_private_surface;"
+        "  color: @ns_private_text;"
+        "}"
+        "window.ns-private headerbar .ns-tab.ns-tab-active {"
+        NS_ACTIVE_TAB_SHAPE("@ns_private_surface")
+        "}"
+        "window.ns-private .ns-sidebar .ns-tab.ns-tab-active {"
+        "  background-color: @ns_private_side_active;"
+        "}"
+        "window.ns-private .ns-toolbar box.ns-address-box {"
+        "  background-color: @ns_private_strip;"
+        "}"
+        "window.ns-private .ns-toolbar box.ns-address-box:focus-within {"
+        "  border-color: @ns_private_accent;"
+        "  box-shadow: 0 0 0 1px @ns_private_accent;"
+        "}"
+        "window.ns-private .ns-toolbar entry.ns-bookmarked > image.right {"
+        "  color: @ns_private_accent;"
         "}"
         ".ns-procstatus {"
         "  margin: 0 0 8px 8px;"
-        "  padding: 5px 12px;"
-        "  border-radius: 999px;"
-        "  border: 1px solid alpha(currentColor, 0.12);"
-        "  background-color: @ns_surface;"
-        "  box-shadow: 0 2px 8px alpha(black, 0.14);"
+        "  padding: 5px 10px;"
+        "  border-radius: 8px;"
+        "  border: 1px solid @ns_line;"
+        "  background-color: @ns_float;"
+        "  color: @ns_text;"
+        "  box-shadow: 0 2px 8px alpha(black, 0.12);"
         "  font-size: 12px;"
         "}"
         ".ns-page-notice {"
-        "  margin-top: 28px;"
-        "  padding: 12px 24px;"
-        "  border-radius: 999px;"
-        "  background: alpha(black, 0.85);"
+        "  margin-top: 24px;"
+        "  padding: 10px 20px;"
+        "  border-radius: 12px;"
+        "  background: #1d222c;"
         "  color: white;"
         "  border: 1px solid alpha(white, 0.2);"
-        "  box-shadow: 0 6px 24px alpha(black, 0.3);"
+        "  box-shadow: 0 6px 20px alpha(black, 0.24);"
         "}"
-        "frame.ns-findbar {"
-        "  border: 1px solid alpha(currentColor, 0.12);"
-        "  border-radius: 14px;"
-        "  background-color: @ns_surface;"
-        "  box-shadow: 0 6px 20px alpha(black, 0.16);"
-        "}"
-        "frame.ns-findbar > .toolbar {"
+        "popover > contents, frame.ns-findbar {"
         "  padding: 6px;"
-        "  background: none;"
+        "  border: 1px solid @ns_line;"
+        "  border-radius: 12px;"
+        "  background-color: @ns_float;"
+        "  color: @ns_text;"
+        "  box-shadow: 0 2px 6px alpha(black, 0.2);"
+        "  font-size: 13px;"
         "}"
-        "frame.ns-findbar entry { border-radius: 999px; }"
-        "frame.ns-findbar button {"
+        "popover.menu modelbutton,"
+        "popover listview > row {"
+        "  min-height: 30px;"
+        "  padding: 0 10px;"
+        "  border-radius: 8px;"
+        "}"
+        "popover.menu modelbutton:hover,"
+        "popover.menu modelbutton:selected,"
+        "popover listview > row:hover,"
+        "popover listview > row:selected {"
+        "  background-color: alpha(currentColor, 0.08);"
+        "  color: @ns_text;"
+        "}"
+        "popover.menu accelerator {"
+        "  margin-left: 24px;"
+        "  color: alpha(currentColor, 0.68);"
+        "}"
+        "popover.menu separator { margin: 6px 4px; background: @ns_line; }"
+        ".ns-panel { color: @ns_text; font-size: 13px; }"
+        "window.ns-panel { background-color: @ns_page; }"
+        ".ns-panel .heading { font-size: 15px; font-weight: 600; }"
+        ".ns-panel .dim-label, .ns-findbar label {"
+        "  opacity: 1;"
+        "  color: alpha(currentColor, 0.72);"
+        "  font-size: 12px;"
+        "}"
+        ".ns-panel list {"
+        "  border: 1px solid @ns_line;"
+        "  border-radius: 12px;"
+        "  background-color: @ns_float;"
+        "  color: @ns_text;"
+        "}"
+        ".ns-panel list > row { padding: 4px; border-radius: 0; }"
+        ".ns-panel list > row:not(:first-child) {"
+        "  border-top: 1px solid @ns_line;"
+        "}"
+        ".ns-panel list > row:first-child { border-radius: 11px 11px 0 0; }"
+        ".ns-panel list > row:last-child { border-radius: 0 0 11px 11px; }"
+        ".ns-panel list > row:only-child { border-radius: 11px; }"
+        ".ns-panel list > row:selected {"
+        "  background-color: @ns_accent_soft;"
+        "  color: @ns_text;"
+        "}"
+        ".ns-panel progressbar > trough,"
+        ".ns-panel progressbar > trough > progress {"
+        "  min-height: 4px;"
+        "  border: none;"
+        "  border-radius: 999px;"
+        "}"
+        ".ns-panel progressbar > trough {"
+        "  background: alpha(currentColor, 0.12);"
+        "}"
+        ".ns-panel progressbar > trough > progress {"
+        "  background: @ns_accent;"
+        "}"
+        "window.message { background-color: @ns_float; color: @ns_text; }"
+        "window.message .title { margin-top: 12px; font-size: 17px; }"
+        "window.message .dialog-action-area { margin: 4px 16px 16px; }"
+        "window.message .dialog-action-area > button { margin: 0 4px; }"
+        ".ns-panel button.text-button,"
+        ".ns-panel dropdown > button,"
+        "window.message button.text-button {"
+        "  min-height: 30px;"
+        "  padding: 0 14px;"
+        "  border: none;"
+        "  border-radius: 999px;"
+        "  background: alpha(currentColor, 0.08);"
+        "  box-shadow: none;"
+        "  color: @ns_text;"
+        "  font-size: 13px;"
+        "  font-weight: 600;"
+        "  transition: background-color 120ms ease-out;"
+        "}"
+        ".ns-panel button.text-button:hover,"
+        ".ns-panel dropdown > button:hover,"
+        "window.message button.text-button:hover {"
+        "  background: alpha(currentColor, 0.14);"
+        "}"
+        ".ns-panel button.text-button:active,"
+        "window.message button.text-button:active {"
+        "  background: alpha(currentColor, 0.2);"
+        "}"
+        ".ns-panel button.text-button:disabled {"
+        "  color: alpha(currentColor, 0.5);"
+        "}"
+        ".ns-panel button.text-button.suggested-action {"
+        "  background: @ns_accent;"
+        "  color: @ns_accent_ink;"
+        "}"
+        ".ns-panel button.text-button.suggested-action:hover {"
+        "  background: mix(@ns_accent, black, 0.12);"
+        "}"
+        ".ns-panel button.text-button.destructive-action {"
+        "  background: alpha(@ns_danger, 0.13);"
+        "  color: @ns_danger_text;"
+        "}"
+        ".ns-panel button.text-button.destructive-action:hover {"
+        "  background: alpha(@ns_danger, 0.22);"
+        "}"
+        ".ns-panel button.ns-row {"
+        "  min-height: 30px;"
+        "  padding: 4px 10px;"
+        "  border: none;"
+        "  border-radius: 8px;"
+        "  background: none;"
+        "  box-shadow: none;"
+        "  font-weight: normal;"
+        "}"
+        ".ns-panel button.ns-row:hover {"
+        "  background: alpha(currentColor, 0.08);"
+        "}"
+        ".ns-panel button.ns-icon-button,"
+        ".ns-findbar button {"
         "  min-width: 30px;"
         "  min-height: 30px;"
         "  padding: 0;"
@@ -557,46 +804,64 @@ install_chrome_css(void)
         "  border-radius: 999px;"
         "  background: none;"
         "  box-shadow: none;"
+        "  color: alpha(currentColor, 0.8);"
+        "  -gtk-icon-size: 16px;"
         "}"
-        "frame.ns-findbar button:hover {"
-        "  background-color: alpha(currentColor, 0.09);"
+        ".ns-panel button.ns-icon-button:hover,"
+        ".ns-findbar button:hover {"
+        "  background-color: alpha(currentColor, 0.1);"
+        "  color: currentColor;"
         "}"
-        "@define-color ns_dark_strip #0b0e13;"
-        "@define-color ns_dark_surface #1d222c;"
-        "@define-color ns_dark_field #0f1218;"
-        "window.ns-dark headerbar,"
-        "window.ns-dark headerbar:backdrop {"
-        "  background: @ns_dark_strip;"
+        "frame.ns-findbar > .toolbar { padding: 0; background: none; }"
+        "frame.ns-findbar entry {"
+        "  min-height: 30px;"
+        "  border: none;"
+        "  border-radius: 999px;"
+        "  background: @ns_field;"
+        "  color: inherit;"
+        "  box-shadow: none;"
         "}"
-        "window.ns-dark .ns-tab.ns-tab-active,"
-        "window.ns-dark .ns-toolbar,"
-        "window.ns-dark .ns-procstatus,"
-        "window.ns-dark frame.ns-findbar {"
-        "  background-color: @ns_dark_surface;"
+        "frame.ns-findbar entry:focus-within {"
+        "  outline: 2px solid @ns_accent;"
+        "  outline-offset: -2px;"
         "}"
-        "window.ns-dark .ns-tab.ns-tab-private.ns-tab-active,"
-        "window.ns-dark .ns-toolbar.ns-private {"
-        "  background-color: mix(@ns_dark_surface, @ns_private, 0.12);"
+        "frame.ns-permbar {"
+        "  padding: 8px 8px 8px 16px;"
+        "  border: none;"
+        "  border-bottom: 1px solid @ns_line;"
+        "  border-radius: 0;"
+        "  background-color: @ns_surface;"
         "}"
-        "window.ns-dark .ns-toolbar {"
-        "  border-bottom-color: alpha(white, 0.06);"
+        "scrollbar.ns-page-scrollbar {"
+        "  border: none;"
+        "  background: @ns_surface;"
+        "  color: @ns_text;"
         "}"
-        "window.ns-dark .ns-tab > button.ns-tab-close {"
-        "  color: #cccccb;"
+        "scrollbar.ns-page-scrollbar slider {"
+        "  min-width: 8px;"
+        "  min-height: 8px;"
+        "  margin: 3px;"
+        "  border: none;"
+        "  border-radius: 999px;"
+        "  background-color: alpha(currentColor, 0.34);"
         "}"
-        "window.ns-dark .ns-toolbar box.ns-address-box,"
-        "window.ns-dark .ns-toolbar box.ns-address-box:focus-within {"
-        "  background-color: @ns_dark_field;"
+        "scrollbar.ns-page-scrollbar slider:hover,"
+        "scrollbar.ns-page-scrollbar slider:active {"
+        "  background-color: alpha(currentColor, 0.55);"
         "}"
-        "window.ns-dark .ns-toolbar box.ns-address-box {"
-        "  border-color: alpha(white, 0.07);"
+        ".ns-toolbar button:focus-visible,"
+        ".ns-tabstrip button:focus-visible,"
+        ".ns-panel button:focus-visible,"
+        ".ns-findbar button:focus-visible,"
+        "popover.menu modelbutton:focus-visible,"
+        "window.message button:focus-visible,"
+        "headerbar windowcontrols > button:focus-visible {"
+        "  outline: 2px solid @ns_accent;"
+        "  outline-offset: -2px;"
         "}"
-        "window.ns-dark .ns-toolbar box.ns-address-box:hover {"
-        "  background-color: mix(@ns_dark_field, white, 0.03);"
-        "}"
-        "window.ns-dark .ns-toolbar box.ns-address-box:focus-within {"
-        "  border-color: #6ea0ff;"
-        "  box-shadow: 0 0 0 2px alpha(#6ea0ff, 0.45);"
+        "window.ns-private .ns-toolbar button:focus-visible,"
+        "window.ns-private .ns-tabstrip button:focus-visible {"
+        "  outline-color: @ns_private_accent;"
         "}");
     if (ns_ui_scale() > 1.0) {
         char *scaled = g_strdup_printf(
@@ -604,6 +869,13 @@ install_chrome_css(void)
             " -gtk-icon-size: %dpx; }", css, ns_ui_px(16));
         g_free(css);
         css = scaled;
+    }
+    if (!gdk_display_is_composited(display)) {
+        char *square = g_strconcat(
+            css, "popover > contents { border-radius: 0; box-shadow: none; }",
+            NULL);
+        g_free(css);
+        css = square;
     }
     gtk_css_provider_load_from_string(p, css);
     g_free(css);
@@ -630,6 +902,29 @@ toggle_css_class(GtkWidget *w, const char *css_class, gboolean on)
         gtk_widget_add_css_class(w, css_class);
     else
         gtk_widget_remove_css_class(w, css_class);
+}
+
+static GtkWidget *
+panel_box_new(int margin)
+{
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    gtk_widget_add_css_class(box, "ns-panel");
+    gtk_widget_set_margin_top(box, margin);
+    gtk_widget_set_margin_bottom(box, margin);
+    gtk_widget_set_margin_start(box, margin);
+    gtk_widget_set_margin_end(box, margin);
+    return box;
+}
+
+static GtkWidget *
+panel_label_new(const char *text, const char *css_class)
+{
+    GtkWidget *label = gtk_label_new(text);
+    gtk_label_set_xalign(GTK_LABEL(label), 0.0);
+    gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
+    if (css_class)
+        gtk_widget_add_css_class(label, css_class);
+    return label;
 }
 
 static GtkWidget *
@@ -805,12 +1100,48 @@ update_address_placeholder(ProcWindow *pw)
 }
 
 static void
+dim_address_range(PangoAttrList *attrs, gsize start, gsize end)
+{
+    if (end <= start)
+        return;
+    PangoAttribute *dim =
+        pango_attr_foreground_alpha_new((guint16)(NS_ADDRESS_DIM * 65535));
+    dim->start_index = (guint)start;
+    dim->end_index = (guint)end;
+    pango_attr_list_insert(attrs, dim);
+}
+
+static void
+update_address_emphasis(ProcWindow *pw, gboolean editing)
+{
+    const char *text = gtk_editable_get_text(GTK_EDITABLE(pw->address));
+    gsize scheme_len = strspn(text, "abcdefghijklmnopqrstuvwxyz0123456789+-.");
+    PangoAttrList *attrs = pango_attr_list_new();
+    if (!editing && g_str_has_prefix(text + scheme_len, "://")) {
+        gsize host = scheme_len + strlen("://");
+        dim_address_range(attrs, 0, host);
+        dim_address_range(attrs, host + strcspn(text + host, "/?#\\"),
+                          strlen(text));
+    }
+    gtk_entry_set_attributes(GTK_ENTRY(pw->address), attrs);
+    pango_attr_list_unref(attrs);
+}
+
+static gboolean
+address_is_focused(ProcWindow *pw)
+{
+    return (gtk_widget_get_state_flags(pw->address) &
+            GTK_STATE_FLAG_FOCUS_WITHIN) != 0;
+}
+
+static void
 set_address_text(ProcWindow *pw, const char *url)
 {
     char *shown = address_display_url(
         url && g_str_equal(url, "about:start") ? "" : url);
     gtk_editable_set_text(GTK_EDITABLE(pw->address), shown);
     gtk_editable_set_position(GTK_EDITABLE(pw->address), 0);
+    update_address_emphasis(pw, address_is_focused(pw));
     g_free(shown);
 }
 
@@ -1025,6 +1356,7 @@ apply_media_preferences(ProcWindow *pw)
     default: dark = desktop_prefers_dark(pw->window); break;
     }
     toggle_css_class(pw->window, "ns-dark", dark);
+    apply_chrome_palette(dark);
     gboolean reduce_motion = desktop_reduces_motion();
     gboolean scheme_changed = env_changed("NS_COLOR_SCHEME",
                                           dark ? "dark" : "light");
@@ -1121,7 +1453,9 @@ update_chrome(ProcWindow *pw)
     }
     set_loading_ui(pw, ns_proc_view_is_loading(v));
     update_address_placeholder(pw);
-    toggle_css_class(pw->toolbar, "ns-private", ns_proc_view_is_private(v));
+    gboolean private_tab = ns_proc_view_is_private(v);
+    toggle_css_class(pw->window, "ns-private", private_tab);
+    gtk_widget_set_visible(pw->private_badge, private_tab);
     const char *title = ns_proc_view_title(v);
     set_address_text(pw, ns_proc_view_display_url(v));
     const char *brand = ns_brand_versioned();
@@ -1151,6 +1485,7 @@ static gboolean find_tab(int id, ProcWindow **out_pw, GtkWidget **out_page);
 static int page_tab_id(GtkWidget *page);
 static void pw_popup_handle(ProcWindow *pw, NsProcView *v, const char *json);
 static void pw_popup_tab_gone(int tab_id);
+static void place_tabs_in_every_window(void);
 
 typedef struct {
     NsProcView *view;
@@ -1181,6 +1516,8 @@ view_is_downloading(const NsProcView *v)
 }
 
 #define NS_DOWNLOAD_POLL_MS 250
+#define NS_DOWNLOADS_SCANNED 2000
+#define NS_DOWNLOADS_SHOWN 25
 
 static void show_downloads_window(ProcWindow *pw);
 static void pw_start_download(ProcWindow *pw, NsProcView *view,
@@ -1274,20 +1611,15 @@ download_finish(NsDownload *d, const char *why)
         g_ptr_array_remove_fast(active_downloads, d);
     if (d->pulse) { g_source_remove(d->pulse); d->pulse = 0; }
     if (d->poll) { g_source_remove(d->poll); d->poll = 0; }
-    gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(d->progress),
-                                  d->ok ? 1.0 : 0.0);
+    gtk_widget_set_visible(d->progress, FALSE);
     if (d->ok) {
         char *sz = g_format_size((guint64)d->size);
-        char *msg = g_strdup_printf("%s — %s", d->name, sz);
-        gtk_label_set_text(GTK_LABEL(d->status), msg);
+        gtk_label_set_text(GTK_LABEL(d->status), sz);
         gtk_widget_set_sensitive(d->open, TRUE);
         g_free(sz);
-        g_free(msg);
     } else {
-        char *msg = g_strdup_printf("%s — %s", d->name,
-                                    why && *why ? why : ns_i18n("Failed"));
-        gtk_label_set_text(GTK_LABEL(d->status), msg);
-        g_free(msg);
+        gtk_label_set_text(GTK_LABEL(d->status),
+                           why && *why ? why : ns_i18n("Failed"));
     }
     ns_proc_view_unref(d->view);
     g_free(d->url);
@@ -1416,7 +1748,7 @@ on_download_polled(const char *text, gpointer ud)
                                           CLAMP(bytes / total, 0.0, 1.0));
             char *got = g_format_size((guint64)bytes);
             char *all = g_format_size((guint64)total);
-            char *msg = g_strdup_printf("%s — %s / %s", d->name, got, all);
+            char *msg = g_strdup_printf("%s / %s", got, all);
             gtk_label_set_text(GTK_LABEL(d->status), msg);
             g_free(got);
             g_free(all);
@@ -1579,74 +1911,114 @@ pw_download_scheme_allowed(const char *url)
 }
 
 static GtkWidget *
-download_row_new(const char *name, gboolean done, const char *open_path,
+download_row_new(const char *name, const char *status, const char *open_path,
                  NsDownload *d)
 {
-    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_VERTICAL, 3);
-    gtk_widget_set_margin_start(row, 8);
-    gtk_widget_set_margin_end(row, 8);
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+    gtk_widget_set_margin_start(row, 10);
+    gtk_widget_set_margin_end(row, 6);
     gtk_widget_set_margin_top(row, 6);
     gtk_widget_set_margin_bottom(row, 6);
-    GtkWidget *status = gtk_label_new(name);
-    gtk_label_set_xalign(GTK_LABEL(status), 0.0);
-    gtk_label_set_ellipsize(GTK_LABEL(status), PANGO_ELLIPSIZE_MIDDLE);
-    GtkWidget *hb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    GtkWidget *text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    gtk_widget_set_hexpand(text, TRUE);
+    gtk_widget_set_valign(text, GTK_ALIGN_CENTER);
+    GtkWidget *title = panel_label_new(name, NULL);
+    gtk_label_set_ellipsize(GTK_LABEL(title), PANGO_ELLIPSIZE_MIDDLE);
+    GtkWidget *note = panel_label_new(status, "dim-label");
+    gtk_box_append(GTK_BOX(text), title);
+    gtk_box_append(GTK_BOX(text), note);
     GtkWidget *open = gtk_button_new_with_label(ns_i18n("Open"));
-    gtk_widget_set_sensitive(open, done);
+    gtk_widget_set_valign(open, GTK_ALIGN_CENTER);
+    gtk_widget_set_sensitive(open, d == NULL);
     g_signal_connect_data(open, "clicked", G_CALLBACK(on_download_open),
                           g_strdup(open_path), download_free_str, 0);
     if (d) {
-        GtkWidget *progress = gtk_progress_bar_new();
-        gtk_widget_set_hexpand(progress, TRUE);
-        gtk_widget_set_valign(progress, GTK_ALIGN_CENTER);
-        gtk_box_append(GTK_BOX(hb), progress);
-        d->progress = progress;
-        d->status = status;
+        d->progress = gtk_progress_bar_new();
+        gtk_widget_set_margin_top(d->progress, 4);
+        gtk_box_append(GTK_BOX(text), d->progress);
+        d->status = note;
         d->open = open;
-    } else {
-        GtkWidget *spacer = gtk_label_new("");
-        gtk_widget_set_hexpand(spacer, TRUE);
-        gtk_box_append(GTK_BOX(hb), spacer);
     }
-    gtk_box_append(GTK_BOX(hb), open);
-    gtk_box_append(GTK_BOX(row), status);
-    gtk_box_append(GTK_BOX(row), hb);
+    gtk_box_append(GTK_BOX(row),
+                   ns_icon_image_new("nordstjernen-page-symbolic"));
+    gtk_box_append(GTK_BOX(row), text);
+    gtk_box_append(GTK_BOX(row), open);
     return row;
+}
+
+typedef struct {
+    char   *path;
+    gint64  size;
+    gint64  modified;
+} NsRecentFile;
+
+static void
+recent_file_free(gpointer data)
+{
+    NsRecentFile *f = data;
+    g_free(f->path);
+    g_free(f);
+}
+
+static int
+recent_file_newest_first(gconstpointer ap, gconstpointer bp)
+{
+    const NsRecentFile *a = *(NsRecentFile *const *)ap;
+    const NsRecentFile *b = *(NsRecentFile *const *)bp;
+    return a->modified < b->modified ? 1 : a->modified > b->modified ? -1 : 0;
+}
+
+static GPtrArray *
+downloads_recent_files(void)
+{
+    GPtrArray *files = g_ptr_array_new_with_free_func(recent_file_free);
+    const char *dir = downloads_dir();
+    GDir *gd = g_dir_open(dir, 0, NULL);
+    const char *name;
+    while (gd && files->len < NS_DOWNLOADS_SCANNED &&
+           (name = g_dir_read_name(gd))) {
+        char *path = g_build_filename(dir, name, NULL);
+        GStatBuf st;
+        if (name[0] == '.' || g_stat(path, &st) != 0 || !S_ISREG(st.st_mode)) {
+            g_free(path);
+            continue;
+        }
+        NsRecentFile *f = g_new0(NsRecentFile, 1);
+        f->path = path;
+        f->size = (gint64)st.st_size;
+        f->modified = (gint64)st.st_mtime;
+        g_ptr_array_add(files, f);
+    }
+    if (gd)
+        g_dir_close(gd);
+    g_ptr_array_sort(files, recent_file_newest_first);
+    return files;
 }
 
 static void
 downloads_populate_recent(ProcWindow *pw)
 {
-    const char *dir = downloads_dir();
-    GDir *gd = g_dir_open(dir, 0, NULL);
-    guint shown = 0;
-    if (gd) {
-        GPtrArray *files = g_ptr_array_new_with_free_func(g_free);
-        const char *nm;
-        while ((nm = g_dir_read_name(gd)) && files->len < 200) {
-            if (nm[0] == '.') continue;
-            g_ptr_array_add(files, g_build_filename(dir, nm, NULL));
-        }
-        g_dir_close(gd);
-        g_ptr_array_sort(files, (GCompareFunc)g_strcmp0);
-        for (guint i = 0; i < files->len && shown < 25; i++) {
-            const char *path = g_ptr_array_index(files, i);
-            if (!g_file_test(path, G_FILE_TEST_IS_REGULAR)) continue;
-            char *base = g_path_get_basename(path);
-            GtkWidget *row = download_row_new(base, TRUE, path, NULL);
-            gtk_list_box_append(GTK_LIST_BOX(pw->downloads_list), row);
-            g_free(base);
-            shown++;
-        }
-        g_ptr_array_free(files, TRUE);
+    GPtrArray *files = downloads_recent_files();
+    for (guint i = 0; i < files->len && i < NS_DOWNLOADS_SHOWN; i++) {
+        const NsRecentFile *f = g_ptr_array_index(files, i);
+        g_autoptr(GDateTime) when =
+            g_date_time_new_from_unix_local(f->modified);
+        g_autofree char *day = when ? g_date_time_format(when, "%x") : NULL;
+        g_autofree char *size = g_format_size((guint64)f->size);
+        g_autofree char *status = g_strdup_printf("%s \u00b7 %s", size,
+                                                  day ? day : "");
+        g_autofree char *name = g_path_get_basename(f->path);
+        gtk_list_box_append(GTK_LIST_BOX(pw->downloads_list),
+                            download_row_new(name, status, f->path, NULL));
     }
-    if (shown == 0) {
+    if (files->len == 0) {
         GtkWidget *empty = gtk_label_new(ns_i18n("Nothing downloaded yet"));
         gtk_widget_add_css_class(empty, "dim-label");
         gtk_widget_set_margin_top(empty, 24);
         gtk_widget_set_margin_bottom(empty, 24);
         gtk_list_box_append(GTK_LIST_BOX(pw->downloads_list), empty);
     }
+    g_ptr_array_free(files, TRUE);
 }
 
 static gboolean
@@ -1671,23 +2043,23 @@ show_downloads_window(ProcWindow *pw)
     g_signal_connect(win, "close-request",
                      G_CALLBACK(downloads_win_close), NULL);
 
-    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-    GtkWidget *header = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-    gtk_widget_set_margin_start(header, 8);
-    gtk_widget_set_margin_end(header, 8);
-    gtk_widget_set_margin_top(header, 8);
-    gtk_widget_set_margin_bottom(header, 4);
-    GtkWidget *spacer = gtk_label_new("");
-    gtk_widget_set_hexpand(spacer, TRUE);
+    GtkWidget *box = panel_box_new(12);
+    gtk_widget_add_css_class(win, "ns-panel");
+    GtkWidget *header = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+    gtk_widget_set_margin_bottom(header, 8);
+    GtkWidget *where = panel_label_new(downloads_dir(), "dim-label");
+    gtk_label_set_ellipsize(GTK_LABEL(where), PANGO_ELLIPSIZE_START);
+    gtk_widget_set_hexpand(where, TRUE);
     GtkWidget *folder = gtk_button_new_with_label(ns_i18n("Open folder"));
     g_signal_connect(folder, "clicked",
                      G_CALLBACK(on_open_downloads_folder), NULL);
-    gtk_box_append(GTK_BOX(header), spacer);
+    gtk_box_append(GTK_BOX(header), where);
     gtk_box_append(GTK_BOX(header), folder);
 
     GtkWidget *scroll = gtk_scrolled_window_new();
     gtk_widget_set_vexpand(scroll, TRUE);
     GtkWidget *list = gtk_list_box_new();
+    gtk_widget_set_valign(list, GTK_ALIGN_START);
     gtk_list_box_set_selection_mode(GTK_LIST_BOX(list), GTK_SELECTION_NONE);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), list);
     gtk_box_append(GTK_BOX(box), header);
@@ -1731,7 +2103,7 @@ pw_start_download(ProcWindow *pw, NsProcView *view, const char *url,
     d->url = g_strdup(url);
     d->path = path;
     d->name = name;
-    GtkWidget *row = download_row_new(name, FALSE, path, d);
+    GtkWidget *row = download_row_new(name, "", path, d);
     gtk_list_box_prepend(GTK_LIST_BOX(pw->downloads_list), row);
     d->pulse = g_timeout_add(120, download_pulse, d);
     if (!download_name_is_executable(name)) {
@@ -1876,7 +2248,83 @@ pw_leave_element_fullscreen(ProcWindow *pw)
     if (v) ns_proc_view_exit_fullscreen(v);
 }
 
-#define NS_TAB_MAX_WIDTH 220
+enum {
+    NS_TAB_MAX_WIDTH = 220,
+    NS_TAB_FOOT = 8,
+    NS_TAB_ICON_ROOM = 18,
+    NS_TAB_ROOM_FOR_CLOSE = 72,
+    NS_SIDEBAR_WIDTH = 220,
+};
+
+static gboolean
+tab_is_active(GtkWidget *tab)
+{
+    return gtk_widget_has_css_class(tab, "ns-tab-active");
+}
+
+static void
+tab_measure(GtkWidget *tab, GtkOrientation orientation, int for_size,
+            int *minimum, int *natural, int *minimum_baseline,
+            int *natural_baseline)
+{
+    (void)for_size;
+    (void)minimum_baseline;
+    (void)natural_baseline;
+    GtkWidget *label = gtk_widget_get_first_child(tab);
+    GtkWidget *close = gtk_widget_get_last_child(tab);
+    int close_min = 0, close_nat = 0;
+    gtk_widget_measure(label, orientation, -1, minimum, natural, NULL, NULL);
+    gtk_widget_measure(close, orientation, -1, &close_min, &close_nat, NULL,
+                       NULL);
+    if (orientation == GTK_ORIENTATION_VERTICAL) {
+        *minimum = MAX(*minimum, close_min);
+        *natural = MAX(*natural, close_nat);
+        return;
+    }
+    *minimum = MIN(*minimum, ns_ui_px(NS_TAB_ICON_ROOM));
+    if (tab_is_active(tab))
+        *minimum += close_min;
+    *natural += close_nat;
+}
+
+static void
+tab_allocate(GtkWidget *tab, int width, int height, int baseline)
+{
+    (void)baseline;
+    GtkWidget *label = gtk_widget_get_first_child(tab);
+    GtkWidget *close = gtk_widget_get_last_child(tab);
+    gboolean closable = tab_is_active(tab) ||
+                        width >= ns_ui_px(NS_TAB_ROOM_FOR_CLOSE);
+    int close_width = 0;
+    if (closable)
+        gtk_widget_measure(close, GTK_ORIENTATION_HORIZONTAL, -1, NULL,
+                           &close_width, NULL, NULL);
+    gtk_widget_set_child_visible(close, closable);
+    gboolean rtl = gtk_widget_get_direction(tab) == GTK_TEXT_DIR_RTL;
+    int label_min = 0;
+    gtk_widget_measure(label, GTK_ORIENTATION_HORIZONTAL, -1, &label_min, NULL,
+                       NULL, NULL);
+    int label_width = MAX(width - close_width, label_min);
+    gtk_widget_set_child_visible(
+        g_object_get_data(G_OBJECT(tab), "ns-tab-text"),
+        label_width > label_min);
+    gtk_widget_size_allocate(
+        label, &(GtkAllocation){ rtl ? width - label_width : 0, 0,
+                                 label_width, height }, -1);
+    if (closable)
+        gtk_widget_size_allocate(
+            close, &(GtkAllocation){ rtl ? 0 : width - close_width, 0,
+                                     close_width, height }, -1);
+}
+
+static int
+strip_tab_min_width(GtkWidget *tab)
+{
+    int minimum = 0;
+    gtk_widget_measure(tab, GTK_ORIENTATION_HORIZONTAL, -1, &minimum, NULL,
+                       NULL, NULL);
+    return minimum - 2 * ns_ui_px(NS_TAB_FOOT);
+}
 
 static void
 tabbox_measure(GtkWidget *box, GtkOrientation orientation, int for_size,
@@ -1886,58 +2334,67 @@ tabbox_measure(GtkWidget *box, GtkOrientation orientation, int for_size,
     (void)for_size;
     (void)minimum_baseline;
     (void)natural_baseline;
-    int count = 0, widest_min = 0;
+    int feet = 2 * ns_ui_px(NS_TAB_FOOT);
     *minimum = *natural = 0;
     for (GtkWidget *c = gtk_widget_get_first_child(box); c;
          c = gtk_widget_get_next_sibling(c)) {
-        if (!gtk_widget_should_layout(c))
-            continue;
-        int min = 0, nat = 0;
-        gtk_widget_measure(c, orientation, -1, &min, &nat, NULL, NULL);
         if (orientation == GTK_ORIENTATION_VERTICAL) {
+            int min = 0, nat = 0;
+            gtk_widget_measure(c, orientation, -1, &min, &nat, NULL, NULL);
             *minimum = MAX(*minimum, min);
             *natural = MAX(*natural, nat);
-        } else {
-            widest_min = MAX(widest_min, min);
+            continue;
         }
-        count++;
+        int min = strip_tab_min_width(c);
+        *minimum += min;
+        *natural += MAX(min, ns_ui_px(NS_TAB_MAX_WIDTH));
     }
     if (orientation == GTK_ORIENTATION_HORIZONTAL) {
-        *minimum = count * widest_min;
-        *natural = count * MAX(widest_min, NS_TAB_MAX_WIDTH);
+        *minimum += feet;
+        *natural += feet;
     }
+}
+
+static int
+strip_tab_width(GtkWidget *box, int width)
+{
+    int count = 0, active_min = 0;
+    for (GtkWidget *c = gtk_widget_get_first_child(box); c;
+         c = gtk_widget_get_next_sibling(c)) {
+        count++;
+        if (tab_is_active(c))
+            active_min = strip_tab_min_width(c);
+    }
+    if (count == 0)
+        return 0;
+    int each = MIN(width / count, ns_ui_px(NS_TAB_MAX_WIDTH));
+    return each < active_min && count > 1
+        ? (width - active_min) / (count - 1) : each;
 }
 
 static void
 tabbox_allocate(GtkWidget *box, int width, int height, int baseline)
 {
     (void)baseline;
-    int count = 0, widest_min = 0;
-    for (GtkWidget *c = gtk_widget_get_first_child(box); c;
-         c = gtk_widget_get_next_sibling(c)) {
-        if (!gtk_widget_should_layout(c))
-            continue;
-        int min = 0;
-        gtk_widget_measure(c, GTK_ORIENTATION_HORIZONTAL, -1, &min, NULL,
-                           NULL, NULL);
-        widest_min = MAX(widest_min, min);
-        count++;
-    }
-    if (count == 0)
-        return;
-    int each = CLAMP(width / count, widest_min,
-                     MAX(widest_min, NS_TAB_MAX_WIDTH));
+    int foot = ns_ui_px(NS_TAB_FOOT);
+    int each = strip_tab_width(box, width - 2 * foot);
     gboolean rtl = gtk_widget_get_direction(box) == GTK_TEXT_DIR_RTL;
     int x = 0;
     for (GtkWidget *c = gtk_widget_get_first_child(box); c;
          c = gtk_widget_get_next_sibling(c)) {
-        if (!gtk_widget_should_layout(c))
-            continue;
-        int cx = rtl ? width - x - each : x;
-        gtk_widget_size_allocate(c, &(GtkAllocation){ cx, 0, each, height },
-                                 -1);
-        x += each;
+        int own = MAX(each, strip_tab_min_width(c));
+        int outer = own + 2 * foot;
+        gtk_widget_size_allocate(
+            c, &(GtkAllocation){ rtl ? width - x - outer : x, 0, outer,
+                                 height }, -1);
+        x += own;
     }
+}
+
+static GtkLayoutManager *
+tabbox_layout_new(void)
+{
+    return gtk_custom_layout_new(NULL, tabbox_measure, tabbox_allocate);
 }
 
 static void
@@ -2070,10 +2527,11 @@ on_view_notify(NsProcView *v, NsProcEvent evt, const char *text,
                 gtk_notebook_get_nth_page(GTK_NOTEBOOK(pw->notebook), idx);
             GtkWidget *label = g_object_get_data(G_OBJECT(p), "ns-tab-label");
             const char *t = text && *text ? text : ns_i18n("Untitled");
-            char *clip = g_strndup(t, 40);
-            if (label)
-                gtk_label_set_text(GTK_LABEL(label), clip);
-            g_free(clip);
+            if (label) {
+                gtk_label_set_text(GTK_LABEL(label), t);
+                gtk_widget_set_tooltip_text(
+                    g_object_get_data(G_OBJECT(p), "ns-strip-tab"), t);
+            }
         }
         if (is_current)
             update_chrome(pw);
@@ -2143,6 +2601,7 @@ on_view_notify(NsProcView *v, NsProcEvent evt, const char *text,
     case NS_PROC_EVT_CONFIG:
         if (text && *text)
             pw_handle_renderer_config(pw, v, text);
+        place_tabs_in_every_window();
         break;
     case NS_PROC_EVT_DOWNLOAD:
         if (text && *text) {
@@ -2187,20 +2646,18 @@ update_active_tab(ProcWindow *pw)
     int idx = gtk_notebook_get_current_page(GTK_NOTEBOOK(pw->notebook));
     if (idx >= 0)
         current = gtk_notebook_get_nth_page(GTK_NOTEBOOK(pw->notebook), idx);
-    gboolean several =
-        gtk_notebook_get_n_pages(GTK_NOTEBOOK(pw->notebook)) > 1;
     gboolean after_active = TRUE;
     for (GtkWidget *w = gtk_widget_get_first_child(pw->tabbox);
          w; w = gtk_widget_get_next_sibling(w)) {
         GtkWidget *page = g_object_get_data(G_OBJECT(w), "ns-page");
         if (!page)
             continue;
-        toggle_css_class(w, "ns-tab-active", page == current);
+        if (tab_is_active(w) != (page == current)) {
+            toggle_css_class(w, "ns-tab-active", page == current);
+            gtk_widget_queue_resize(w);
+        }
         toggle_css_class(w, "ns-tab-divided", !after_active && page != current);
         after_active = page == current;
-        GtkWidget *close = g_object_get_data(G_OBJECT(w), "ns-tab-close");
-        if (close)
-            gtk_widget_set_visible(close, several || page == current);
     }
 }
 
@@ -2274,6 +2731,9 @@ proc_window_add_tab_opener(ProcWindow *pw, const char *url,
                       GINT_TO_POINTER(++g_next_tab_id));
 
     GtkWidget *wrapper = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_set_layout_manager(
+        wrapper, gtk_custom_layout_new(NULL, tab_measure, tab_allocate));
+    gtk_widget_set_overflow(wrapper, GTK_OVERFLOW_HIDDEN);
     gtk_widget_add_css_class(wrapper, "ns-tab");
     if (private_mode)
         gtk_widget_add_css_class(wrapper, "ns-tab-private");
@@ -2281,7 +2741,7 @@ proc_window_add_tab_opener(ProcWindow *pw, const char *url,
     GtkWidget *tabbtn = gtk_button_new();
     gtk_button_set_has_frame(GTK_BUTTON(tabbtn), FALSE);
     gtk_widget_add_css_class(tabbtn, "ns-tab-label");
-    GtkWidget *tabcontent = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 5);
+    GtkWidget *tabcontent = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     GtkWidget *icon = ns_icon_image_new(
         private_mode ? "nordstjernen-private-symbolic"
                      : "nordstjernen-page-symbolic");
@@ -2294,8 +2754,7 @@ proc_window_add_tab_opener(ProcWindow *pw, const char *url,
     GtkWidget *label = gtk_label_new(
         private_mode ? ns_i18n("Private tab") : ns_i18n("New Tab"));
     gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
-    gtk_label_set_width_chars(GTK_LABEL(label), 3);
-    gtk_label_set_max_width_chars(GTK_LABEL(label), 24);
+    gtk_label_set_width_chars(GTK_LABEL(label), 0);
     gtk_widget_set_hexpand(label, TRUE);
     gtk_label_set_xalign(GTK_LABEL(label), 0.0);
     gtk_box_append(GTK_BOX(tabcontent), spinner);
@@ -2318,7 +2777,7 @@ proc_window_add_tab_opener(ProcWindow *pw, const char *url,
     gtk_box_append(GTK_BOX(wrapper), close);
 
     g_object_set_data(G_OBJECT(wrapper), "ns-page", page);
-    g_object_set_data(G_OBJECT(wrapper), "ns-tab-close", close);
+    g_object_set_data(G_OBJECT(wrapper), "ns-tab-text", label);
     g_object_set_data(G_OBJECT(page), "ns-tab-label", label);
     g_object_set_data(G_OBJECT(page), "ns-tab-icon", icon);
     g_object_set_data(G_OBJECT(page), "ns-tab-spinner", spinner);
@@ -2605,6 +3064,14 @@ on_address_focus_enter(GtkEventControllerFocus *ctrl, gpointer user_data)
     if (pw->address_select_idle)
         g_source_remove(pw->address_select_idle);
     pw->address_select_idle = g_idle_add(address_select_all_idle, pw);
+    update_address_emphasis(pw, TRUE);
+}
+
+static void
+on_address_focus_leave(GtkEventControllerFocus *ctrl, gpointer user_data)
+{
+    (void)ctrl;
+    update_address_emphasis(user_data, FALSE);
 }
 
 static gboolean
@@ -2863,11 +3330,7 @@ show_site_permissions(ProcWindow *pw)
         g_free(origin);
         return;
     }
-    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
-    gtk_widget_set_margin_top(box, 8);
-    gtk_widget_set_margin_bottom(box, 8);
-    gtk_widget_set_margin_start(box, 8);
-    gtk_widget_set_margin_end(box, 8);
+    GtkWidget *box = panel_box_new(10);
     GtkWidget *title = gtk_label_new(ns_i18n("Site permissions"));
     gtk_widget_add_css_class(title, "heading");
     gtk_widget_set_halign(title, GTK_ALIGN_START);
@@ -2877,8 +3340,9 @@ show_site_permissions(ProcWindow *pw)
     gtk_widget_set_halign(who, GTK_ALIGN_START);
     gtk_box_append(GTK_BOX(box), who);
     GtkWidget *grid = gtk_grid_new();
+    gtk_widget_set_margin_top(grid, 8);
     gtk_grid_set_row_spacing(GTK_GRID(grid), 6);
-    gtk_grid_set_column_spacing(GTK_GRID(grid), 12);
+    gtk_grid_set_column_spacing(GTK_GRID(grid), 24);
     for (int k = 0; k < NS_CAP_COUNT; k++)
         site_permission_row(grid, k, origin, (ns_perm_kind)k,
                             ns_i18n(ns_capability_info_get((ns_perm_kind)k)->label));
@@ -2887,6 +3351,7 @@ show_site_permissions(ProcWindow *pw)
 
     GtkWidget *pop = gtk_popover_new();
     gtk_popover_set_child(GTK_POPOVER(pop), box);
+    gtk_popover_set_has_arrow(GTK_POPOVER(pop), FALSE);
     gtk_widget_set_parent(pop, pw->address);
     gtk_popover_set_position(GTK_POPOVER(pop), GTK_POS_BOTTOM);
     graphene_rect_t r;
@@ -3239,7 +3704,7 @@ task_mgr_header_label(const char *text, int width, gfloat xalign, gboolean expan
     gtk_label_set_xalign(GTK_LABEL(l), xalign);
     if (width > 0) gtk_label_set_width_chars(GTK_LABEL(l), width);
     if (expand) gtk_widget_set_hexpand(l, TRUE);
-    gtk_widget_add_css_class(l, "heading");
+    gtk_widget_add_css_class(l, "dim-label");
     return l;
 }
 
@@ -3576,12 +4041,12 @@ act_task_manager(GSimpleAction *action, GVariant *parameter, gpointer user_data)
                                          NULL, g_free);
     tm->ncpu = (int)g_get_num_processors();
 
-    GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    GtkWidget *vbox = panel_box_new(12);
+    gtk_widget_add_css_class(win, "ns-panel");
 
     GtkWidget *hdr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
-    gtk_widget_set_margin_start(hdr, 10);
-    gtk_widget_set_margin_end(hdr, 10);
-    gtk_widget_set_margin_top(hdr, 8);
+    gtk_widget_set_margin_start(hdr, 15);
+    gtk_widget_set_margin_end(hdr, 15);
     gtk_widget_set_margin_bottom(hdr, 4);
     gtk_box_append(GTK_BOX(hdr), task_mgr_header_label("Task", 0, 0, TRUE));
     gtk_box_append(GTK_BOX(hdr), task_mgr_header_label("Process ID", 8, 1, FALSE));
@@ -3594,14 +4059,12 @@ act_task_manager(GSimpleAction *action, GVariant *parameter, gpointer user_data)
     GtkWidget *scroll = gtk_scrolled_window_new();
     gtk_widget_set_vexpand(scroll, TRUE);
     tm->list = gtk_list_box_new();
+    gtk_widget_set_valign(tm->list, GTK_ALIGN_START);
     gtk_list_box_set_selection_mode(GTK_LIST_BOX(tm->list), GTK_SELECTION_SINGLE);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), tm->list);
 
-    GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-    gtk_widget_set_margin_start(bar, 10);
-    gtk_widget_set_margin_end(bar, 10);
-    gtk_widget_set_margin_top(bar, 6);
-    gtk_widget_set_margin_bottom(bar, 8);
+    GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_widget_set_margin_top(bar, 10);
     GtkWidget *spacer = gtk_label_new("");
     gtk_widget_set_hexpand(spacer, TRUE);
     GtkWidget *dump_btn = gtk_button_new_with_label("Thread dump");
@@ -3759,6 +4222,77 @@ menu_append_accel(GMenu *menu, const char *label, const char *action,
     g_object_unref(item);
 }
 
+static GtkWidget *
+sidebar_new(ProcWindow *pw)
+{
+    GtkWidget *sidebar = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_add_css_class(sidebar, "ns-sidebar");
+    gtk_widget_set_size_request(sidebar, ns_ui_px(NS_SIDEBAR_WIDTH), -1);
+    gtk_widget_set_hexpand(sidebar, FALSE);
+    gtk_widget_set_visible(sidebar, FALSE);
+    pw->sidebar_tabs = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(pw->sidebar_tabs),
+                                   GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_widget_set_vexpand(pw->sidebar_tabs, TRUE);
+    gtk_box_append(GTK_BOX(sidebar), pw->sidebar_tabs);
+    GtkWidget *brand = gtk_label_new(ns_brand_versioned());
+    gtk_label_set_ellipsize(GTK_LABEL(brand), PANGO_ELLIPSIZE_END);
+    gtk_label_set_xalign(GTK_LABEL(brand), 0.0);
+    gtk_widget_add_css_class(brand, "ns-brand-title");
+    gtk_box_append(GTK_BOX(sidebar), brand);
+    return sidebar;
+}
+
+static void
+pw_place_tabs(ProcWindow *pw)
+{
+    const ns_config *cfg = ns_config_get();
+    gboolean side = cfg && cfg->vertical_tabs && !g_chromeless &&
+                    !gtk_window_is_fullscreen(GTK_WINDOW(pw->window));
+    if (pw->side_tabs == side)
+        return;
+    pw->side_tabs = side;
+    GtkScrolledWindow *sidebar_tabs = GTK_SCROLLED_WINDOW(pw->sidebar_tabs);
+    g_object_ref(pw->tabstrip);
+    g_object_ref(pw->toolbar);
+    if (side) {
+        gtk_box_remove(GTK_BOX(pw->body), pw->toolbar);
+        ns_title_row_set_content(pw->title_row, pw->toolbar);
+        gtk_scrolled_window_set_child(sidebar_tabs, pw->tabstrip);
+    } else {
+        gtk_scrolled_window_set_child(sidebar_tabs, NULL);
+        ns_title_row_set_content(pw->title_row, pw->tabstrip);
+        gtk_box_prepend(GTK_BOX(pw->body), pw->toolbar);
+    }
+    g_object_unref(pw->toolbar);
+    g_object_unref(pw->tabstrip);
+    gtk_orientable_set_orientation(GTK_ORIENTABLE(pw->body),
+                                   side ? GTK_ORIENTATION_HORIZONTAL
+                                        : GTK_ORIENTATION_VERTICAL);
+    gtk_orientable_set_orientation(GTK_ORIENTABLE(pw->tabstrip),
+                                   side ? GTK_ORIENTATION_VERTICAL
+                                        : GTK_ORIENTATION_HORIZONTAL);
+    gtk_widget_set_layout_manager(
+        pw->tabbox, side ? gtk_box_layout_new(GTK_ORIENTATION_VERTICAL)
+                         : tabbox_layout_new());
+    toggle_css_class(pw->window, "ns-side-tabs", side);
+    gtk_widget_set_visible(pw->newtab_label, side);
+    gtk_widget_set_hexpand(gtk_widget_get_prev_sibling(pw->newtab_label),
+                           !side);
+    gtk_widget_set_visible(pw->sidebar, side);
+}
+
+static void
+place_tabs_in_every_window(void)
+{
+    for (GList *l = g_procapp ? gtk_application_get_windows(g_procapp) : NULL;
+         l; l = l->next) {
+        ProcWindow *pw = g_object_get_data(G_OBJECT(l->data), "ns-procwindow");
+        if (pw)
+            pw_place_tabs(pw);
+    }
+}
+
 static void
 pw_apply_remote_status(ProcWindow *pw)
 {
@@ -3817,29 +4351,41 @@ proc_window_new(GtkApplication *app)
     pw->tabstrip = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
     gtk_widget_add_css_class(pw->tabstrip, "ns-tabstrip");
     pw->tabbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-    gtk_widget_set_layout_manager(
-        pw->tabbox, gtk_custom_layout_new(NULL, tabbox_measure,
-                                          tabbox_allocate));
+    gtk_widget_set_layout_manager(pw->tabbox, tabbox_layout_new());
     gtk_box_append(GTK_BOX(pw->tabstrip), pw->tabbox);
-    pw->newtab_btn = ns_icon_button_new("nordstjernen-new-tab-symbolic");
+    pw->newtab_btn = gtk_button_new();
     gtk_button_set_has_frame(GTK_BUTTON(pw->newtab_btn), FALSE);
+    GtkWidget *newtab_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *newtab_icon = ns_icon_image_new("nordstjernen-new-tab-symbolic");
+    gtk_widget_set_hexpand(newtab_icon, TRUE);
+    pw->newtab_label = gtk_label_new(ns_i18n("New Tab"));
+    gtk_label_set_ellipsize(GTK_LABEL(pw->newtab_label), PANGO_ELLIPSIZE_END);
+    gtk_label_set_xalign(GTK_LABEL(pw->newtab_label), 0.0);
+    gtk_widget_set_hexpand(pw->newtab_label, TRUE);
+    gtk_widget_set_visible(pw->newtab_label, FALSE);
+    gtk_box_append(GTK_BOX(newtab_box), newtab_icon);
+    gtk_box_append(GTK_BOX(newtab_box), pw->newtab_label);
+    gtk_button_set_child(GTK_BUTTON(pw->newtab_btn), newtab_box);
     gtk_widget_add_css_class(pw->newtab_btn, "ns-newtab");
     gtk_widget_set_tooltip_text(pw->newtab_btn, ns_i18n("New Tab"));
     set_accessible_label(pw->newtab_btn, ns_i18n("New Tab"));
     g_signal_connect(pw->newtab_btn, "clicked",
                      G_CALLBACK(on_newtab_clicked), pw);
-    gtk_widget_set_valign(pw->newtab_btn, GTK_ALIGN_CENTER);
     gtk_box_append(GTK_BOX(pw->tabstrip), pw->newtab_btn);
     if (ns_proc_single_tab())
         gtk_widget_set_visible(pw->newtab_btn, FALSE);
+    pw->title_row = ns_title_row_new(pw->tabstrip);
     gtk_header_bar_set_title_widget(GTK_HEADER_BAR(pw->header),
-                                    ns_title_row_new(pw->tabstrip));
+                                    pw->title_row);
     gtk_window_set_titlebar(GTK_WINDOW(pw->window), pw->header);
 
     GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    pw->body = vbox;
+    pw->sidebar = sidebar_new(pw);
 
     pw->toolbar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
     gtk_widget_add_css_class(pw->toolbar, "ns-toolbar");
+    gtk_widget_set_hexpand(pw->toolbar, TRUE);
 
     pw->back = toolbar_button("nordstjernen-back-symbolic",
                               ns_i18n("Back"),
@@ -3899,6 +4445,8 @@ proc_window_new(GtkApplication *app)
     GtkEventController *addr_focus = gtk_event_controller_focus_new();
     g_signal_connect(addr_focus, "enter",
                      G_CALLBACK(on_address_focus_enter), pw);
+    g_signal_connect(addr_focus, "leave",
+                     G_CALLBACK(on_address_focus_leave), pw);
     gtk_widget_add_controller(pw->address, addr_focus);
     GtkGesture *addr_click = gtk_gesture_click_new();
     gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(addr_click),
@@ -3928,6 +4476,11 @@ proc_window_new(GtkApplication *app)
     gtk_widget_set_visible(pw->zoom_button, FALSE);
     g_signal_connect(pw->zoom_button, "clicked",
                      G_CALLBACK(on_zoom_indicator_clicked), pw);
+
+    pw->private_badge = gtk_label_new(ns_i18n("Private tab"));
+    gtk_widget_add_css_class(pw->private_badge, "ns-private-badge");
+    gtk_widget_set_valign(pw->private_badge, GTK_ALIGN_CENTER);
+    gtk_widget_set_visible(pw->private_badge, FALSE);
 
     pw->remote_badge = gtk_button_new_with_label("");
     gtk_button_set_has_frame(GTK_BUTTON(pw->remote_badge), FALSE);
@@ -3995,8 +4548,10 @@ proc_window_new(GtkApplication *app)
     gtk_widget_set_valign(menu_button, GTK_ALIGN_CENTER);
     gtk_menu_button_set_menu_model(GTK_MENU_BUTTON(menu_button),
                                    G_MENU_MODEL(appmenu));
-    ns_popover_menu_fit(GTK_WIDGET(gtk_menu_button_get_popover(
-                            GTK_MENU_BUTTON(menu_button))));
+    GtkPopover *menu_popover =
+        gtk_menu_button_get_popover(GTK_MENU_BUTTON(menu_button));
+    gtk_popover_set_has_arrow(menu_popover, FALSE);
+    ns_popover_menu_fit(GTK_WIDGET(menu_popover));
     gtk_widget_set_tooltip_text(menu_button, ns_i18n("Menu"));
     set_accessible_label(menu_button, ns_i18n("Menu"));
     g_object_unref(appmenu);
@@ -4013,12 +4568,14 @@ proc_window_new(GtkApplication *app)
     gtk_box_append(GTK_BOX(pw->toolbar), pw->address_box);
     gtk_box_append(GTK_BOX(pw->toolbar), pw->remote_badge);
     gtk_box_append(GTK_BOX(pw->toolbar), pw->zoom_button);
+    gtk_box_append(GTK_BOX(pw->toolbar), pw->private_badge);
     gtk_box_append(GTK_BOX(pw->toolbar), pw->bookmarks_button);
     gtk_box_append(GTK_BOX(pw->toolbar), downloads);
     gtk_box_append(GTK_BOX(pw->toolbar), pw->plugins_button);
     gtk_box_append(GTK_BOX(pw->toolbar), menu_button);
     gtk_box_append(GTK_BOX(pw->toolbar), logo);
     gtk_box_append(GTK_BOX(vbox), pw->toolbar);
+    gtk_box_append(GTK_BOX(vbox), pw->sidebar);
 
     pw->notebook = gtk_notebook_new();
     gtk_notebook_set_show_tabs(GTK_NOTEBOOK(pw->notebook), FALSE);
@@ -4063,6 +4620,9 @@ proc_window_new(GtkApplication *app)
         gtk_widget_set_visible(pw->toolbar, FALSE);
         gtk_window_set_decorated(GTK_WINDOW(pw->window), FALSE);
     }
+    pw_place_tabs(pw);
+    g_signal_connect_swapped(pw->window, "notify::fullscreened",
+                             G_CALLBACK(pw_place_tabs), pw);
 
     GtkSettings *settings = gtk_settings_get_default();
     if (settings) {
@@ -4215,30 +4775,77 @@ on_add_bookmark(GtkButton *button, gpointer user_data)
 }
 
 static GtkWidget *
+bookmark_row_new(ProcWindow *pw, const ns_bookmark *bm)
+{
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+    char *host = ns_proc_url_host(bm->url);
+    GtkWidget *text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_box_append(GTK_BOX(text),
+                   panel_label_new(bm->title && *bm->title ? bm->title
+                                                           : bm->url, NULL));
+    gtk_box_append(GTK_BOX(text),
+                   panel_label_new(host && *host ? host : bm->url,
+                                   "dim-label"));
+    g_free(host);
+    GtkWidget *open = gtk_button_new();
+    gtk_button_set_child(GTK_BUTTON(open), text);
+    gtk_widget_add_css_class(open, "ns-row");
+    gtk_widget_set_hexpand(open, TRUE);
+    gtk_widget_set_tooltip_text(open, bm->url);
+    g_object_set_data_full(G_OBJECT(open), "ns-bm-url", g_strdup(bm->url),
+                           g_free);
+    g_signal_connect(open, "clicked", G_CALLBACK(on_bookmark_activate), pw);
+    GtkWidget *del = ns_icon_button_new("nordstjernen-close-symbolic");
+    gtk_widget_add_css_class(del, "ns-icon-button");
+    gtk_widget_set_valign(del, GTK_ALIGN_CENTER);
+    gtk_widget_set_tooltip_text(del, ns_i18n("Remove bookmark"));
+    set_accessible_label(del, ns_i18n("Remove bookmark"));
+    g_object_set_data_full(G_OBJECT(del), "ns-bm-url", g_strdup(bm->url),
+                           g_free);
+    g_signal_connect(del, "clicked", G_CALLBACK(on_bookmark_remove), pw);
+    gtk_box_append(GTK_BOX(row), open);
+    gtk_box_append(GTK_BOX(row), del);
+    return row;
+}
+
+static GtkWidget *
+bookmark_toggle_new(ProcWindow *pw)
+{
+    gboolean saved = current_page_bookmarked(pw);
+    GtkWidget *content = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_box_append(GTK_BOX(content),
+                   ns_icon_image_new(saved
+                                     ? "nordstjernen-star-filled-symbolic"
+                                     : "nordstjernen-star-symbolic"));
+    gtk_box_append(GTK_BOX(content),
+                   panel_label_new(saved ? ns_i18n("Remove bookmark")
+                                         : ns_i18n("Bookmark This Page"),
+                                   NULL));
+    GtkWidget *toggle = gtk_button_new();
+    gtk_button_set_child(GTK_BUTTON(toggle), content);
+    gtk_widget_add_css_class(toggle, "ns-row");
+    g_signal_connect(toggle, "clicked", G_CALLBACK(on_add_bookmark), pw);
+    return toggle;
+}
+
+static GtkWidget *
 build_bookmarks_popover(ProcWindow *pw)
 {
-    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
-    gtk_widget_set_margin_top(box, 6);
-    gtk_widget_set_margin_bottom(box, 6);
-    gtk_widget_set_margin_start(box, 6);
-    gtk_widget_set_margin_end(box, 6);
-    gtk_widget_set_size_request(box, ns_ui_px(320), -1);
-
-    GtkWidget *add = gtk_button_new_with_label(
-        current_page_bookmarked(pw) ? ns_i18n("Remove bookmark")
-                                    : ns_i18n("Bookmark This Page"));
-    g_signal_connect(add, "clicked", G_CALLBACK(on_add_bookmark), pw);
-    gtk_box_append(GTK_BOX(box), add);
-    gtk_box_append(GTK_BOX(box),
-                   gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
+    GtkWidget *box = panel_box_new(0);
+    gtk_widget_set_size_request(box, ns_ui_px(NS_BOOKMARKS_WIDTH), -1);
+    gtk_box_append(GTK_BOX(box), bookmark_toggle_new(pw));
+    GtkWidget *line = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
+    gtk_widget_set_margin_top(line, 4);
+    gtk_widget_set_margin_bottom(line, 4);
+    gtk_box_append(GTK_BOX(box), line);
 
     GtkWidget *scroll = gtk_scrolled_window_new();
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll),
                                    GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     gtk_scrolled_window_set_propagate_natural_height(
         GTK_SCROLLED_WINDOW(scroll), TRUE);
-    gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(scroll),
-                                               320);
+    gtk_scrolled_window_set_max_content_height(
+        GTK_SCROLLED_WINDOW(scroll), ns_ui_px(NS_BOOKMARKS_MAX_HEIGHT));
     GtkWidget *list = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
     guint n = pw->bookmarks ? ns_bookmarks_count(pw->bookmarks) : 0;
     if (n == 0) {
@@ -4250,32 +4857,14 @@ build_bookmarks_popover(ProcWindow *pw)
     }
     for (guint i = 0; i < n; i++) {
         const ns_bookmark *bm = ns_bookmarks_get(pw->bookmarks, i);
-        if (!bm || !bm->url) continue;
-        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
-        GtkWidget *open = gtk_button_new_with_label(
-            (bm->title && *bm->title) ? bm->title : bm->url);
-        gtk_button_set_has_frame(GTK_BUTTON(open), FALSE);
-        gtk_widget_set_hexpand(open, TRUE);
-        gtk_widget_set_halign(open, GTK_ALIGN_START);
-        gtk_widget_set_tooltip_text(open, bm->url);
-        g_object_set_data_full(G_OBJECT(open), "ns-bm-url",
-                               g_strdup(bm->url), g_free);
-        g_signal_connect(open, "clicked", G_CALLBACK(on_bookmark_activate), pw);
-        GtkWidget *del = gtk_button_new_from_icon_name("user-trash-symbolic");
-        gtk_button_set_has_frame(GTK_BUTTON(del), FALSE);
-        gtk_widget_set_tooltip_text(del, ns_i18n("Remove bookmark"));
-        set_accessible_label(del, ns_i18n("Remove bookmark"));
-        g_object_set_data_full(G_OBJECT(del), "ns-bm-url",
-                               g_strdup(bm->url), g_free);
-        g_signal_connect(del, "clicked", G_CALLBACK(on_bookmark_remove), pw);
-        gtk_box_append(GTK_BOX(row), open);
-        gtk_box_append(GTK_BOX(row), del);
-        gtk_box_append(GTK_BOX(list), row);
+        if (bm && bm->url)
+            gtk_box_append(GTK_BOX(list), bookmark_row_new(pw, bm));
     }
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), list);
     gtk_box_append(GTK_BOX(box), scroll);
 
     GtkWidget *pop = gtk_popover_new();
+    gtk_popover_set_has_arrow(GTK_POPOVER(pop), FALSE);
     gtk_popover_set_child(GTK_POPOVER(pop), box);
     return pop;
 }

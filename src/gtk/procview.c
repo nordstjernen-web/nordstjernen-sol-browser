@@ -3,6 +3,7 @@
 #include "procview.h"
 #include "rjson.h"
 #include "uiscale.h"
+#include "icons.h"
 #include "i18n.h"
 #include "pagelayers.h"
 #include "pointerlock.h"
@@ -4367,7 +4368,7 @@ pv_perm_bar_show(NsProcView *v, ns_perm_kind kind, const char *origin)
     const ns_capability_info *info = ns_capability_info_get(kind);
     const char *what = info ? ns_i18n(info->prompt)
                             : "This site wants a permission";
-    char *text = g_strdup_printf("%s — %s", what, origin);
+    char *text = g_strdup_printf("%s: %s", what, origin);
     gtk_label_set_text(GTK_LABEL(v->perm_label), text);
     g_free(text);
     gtk_revealer_set_reveal_child(GTK_REVEALER(v->perm_revealer), TRUE);
@@ -6732,7 +6733,7 @@ build_search_bar(NsProcView *v)
 
     GtkWidget *prev = gtk_button_new_from_icon_name("go-up-symbolic");
     GtkWidget *next = gtk_button_new_from_icon_name("go-down-symbolic");
-    GtkWidget *close = gtk_button_new_from_icon_name("window-close-symbolic");
+    GtkWidget *close = ns_icon_button_new("nordstjernen-close-symbolic");
     set_label_with_shortcut(prev, ns_i18n("Previous match"), "Shift+Enter");
     set_label_with_shortcut(next, ns_i18n("Next match"), "Enter");
     set_label_with_shortcut(close, ns_i18n("Close"), "Esc");
@@ -6765,12 +6766,9 @@ static void
 build_perm_bar(NsProcView *v)
 {
     GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    gtk_widget_set_margin_top(bar, 4);
-    gtk_widget_set_margin_bottom(bar, 4);
-    gtk_widget_set_margin_start(bar, 8);
-    gtk_widget_set_margin_end(bar, 8);
+    gtk_widget_add_css_class(bar, "ns-panel");
 
-    GtkWidget *icon = gtk_image_new_from_icon_name("dialog-question-symbolic");
+    GtkWidget *icon = ns_icon_image_new("nordstjernen-shield-symbolic");
 
     v->perm_label = gtk_label_new("");
     gtk_label_set_xalign(GTK_LABEL(v->perm_label), 0.0);
@@ -6781,8 +6779,8 @@ build_perm_bar(NsProcView *v)
     gtk_widget_add_css_class(allow, "suggested-action");
     gtk_widget_set_tooltip_text(allow, ns_i18n("Allow and trust this site"));
     GtkWidget *deny = gtk_button_new_with_label(ns_i18n("Not now"));
-    GtkWidget *close = gtk_button_new_from_icon_name("window-close-symbolic");
-    gtk_button_set_has_frame(GTK_BUTTON(close), FALSE);
+    GtkWidget *close = ns_icon_button_new("nordstjernen-close-symbolic");
+    gtk_widget_add_css_class(close, "ns-icon-button");
     set_accessible_label(close, ns_i18n("Close"));
     g_signal_connect(allow, "clicked", G_CALLBACK(on_perm_allow), v);
     g_signal_connect(deny, "clicked", G_CALLBACK(on_perm_deny), v);
@@ -6795,6 +6793,7 @@ build_perm_bar(NsProcView *v)
     gtk_box_append(GTK_BOX(bar), close);
 
     GtkWidget *frame = gtk_frame_new(NULL);
+    gtk_widget_add_css_class(frame, "ns-permbar");
     gtk_frame_set_child(GTK_FRAME(frame), bar);
 
     v->perm_revealer = gtk_revealer_new();
@@ -6898,6 +6897,8 @@ ns_proc_view_new(void)
     g_signal_connect_swapped(v->vadj, "value-changed",
                              G_CALLBACK(scrollbars_wake), v);
 #else
+    gtk_widget_add_css_class(v->vscroll, "ns-page-scrollbar");
+    gtk_widget_add_css_class(v->hscroll, "ns-page-scrollbar");
     gtk_grid_attach(GTK_GRID(grid), v->vscroll, 1, 0, 1, 1);
     gtk_grid_attach(GTK_GRID(grid), v->hscroll, 0, 1, 1, 1);
 #endif
