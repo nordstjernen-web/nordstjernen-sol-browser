@@ -135,7 +135,6 @@ nordstjernen_engine_sources = files(
   'selection.c',
   'spellcheck.c',
   'text_case.c',
-  'texture.c',
   'video.c',
   'video_decode.c',
   'webcrypto.c',
@@ -215,6 +214,7 @@ nordstjernen_platform_sources = files(
   'netutil.c',
   'security.c',
   'security_root.c',
+  'texture.c',
 )
 
 nordstjernen_platform_deps = [glib, gobject, gio, sqlite3, libpsl]

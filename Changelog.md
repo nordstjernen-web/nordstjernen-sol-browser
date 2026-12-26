@@ -167,6 +167,11 @@ Changelog:
   that frame. They came from the top page, which gave a cross-origin frame
   access to the page's own objects. Pending reads are also cancelled when
   the page is left.
+* Video stays smooth while a page is busy. Decoded frames keep the small
+  format of the video (NV12) until they are shown, so four times as many fit
+  in the queue of the window: half a second in 1080p at 60 frames per second
+  instead of 0.13. Pauses of a page's scripts that used to stop the picture
+  for up to 0.3 seconds are no longer visible.
 * Security: a video loaded without `crossorigin` stays unreadable through
   a canvas when a script adds the attribute afterwards.
 * Security: a cross-origin response fetched with credentials, or one

@@ -36,8 +36,8 @@ time (`-DNS_HAVE_LIBAV`). These are the component libraries of
 the defunct [Libav](https://github.com/libav/libav) fork (last release 2018),
 whose `libav.org` domain is unrelated despite the shared library-name prefix.
 libav demuxes the Matroska container
-and decodes **VP9/VP8** frames, which are scaled to BGRA and served through the
-same off-tick frame loop as the MPEG-1 path — both royalty-free codecs. It is
+and decodes **VP9/VP8** frames, which are served through the same off-tick
+frame loop as the MPEG-1 path — both royalty-free codecs. It is
 **required on Linux and Windows** (`meson setup` fails without it, or with a
 pre-6.0 FFmpeg) because YouTube and most modern sites serve VP9/WebM and the
 poster-and-overlay fallback there is unacceptable; on **macOS** it is
@@ -99,9 +99,8 @@ no MP4 path yet, since the audio helper's container support comes from libav.
 GStreamer is required on Linux and auto-detected on the BSDs
 (`-Dgstreamer=disabled` drops it); the other
 backends are always built on their platforms. A backend returns NV12 or I420
-frames; the renderer converts only the frame it is about to show to BGRA
-(through swscale), so frames skipped while seeking forward from a keyframe
-cost no conversion. Video decodes in the sandboxed renderer and AAC in the
+frames; frames skipped while seeking forward from a keyframe are not copied or
+converted. Video decodes in the sandboxed renderer and AAC in the
 `nordstjernen-audio` helper. Media Foundation is loaded at runtime and
 initialised before the renderer applies its process mitigation policies, so
 Windows N editions without the Media Feature Pack still start (H.264 then
@@ -263,6 +262,26 @@ The cue active at the video's current time is drawn by `paint_video_caption`
 (`src/paint.c`) as centred, white-on-translucent-black lines across the
 bottom of the video box, right after the frame itself, so the caption pixels
 land on top of the picture.
+
+## Frames on their way to the window
+
+Decoded frames stay in NV12 (`ns_texture_new_nv12` in `src/texture.c`), 1.5
+bytes per pixel instead of the 4 of BGRA. Only 8-bit and 10-bit 4:2:0 video with
+an even size and square pixels takes this path; other frames become BGRA through
+swscale. A texture is converted when something reads its pixels: a canvas, a
+screenshot, or a video that is painted into the page.
+
+In the window a playing video is a layer of its own. The renderer decodes ahead
+of the clock and sends every frame with the time it is due (`vf` lines in
+`src/renderer_tiles.c`), so the shell (`src/gtk/pagelayers.c`) can go on showing
+frames while the page's scripts block the renderer. How far ahead follows the
+longest recent pause, up to 1.5 s and `NS_VIDEO_AHEAD_BYTES` (96 MB: 32 frames
+in 1080p, 8 in 4K). A page is busiest when its video starts, so the first seconds
+expect a pause of a quarter of a second. Beyond the next 8 frames, a tick decodes
+ahead for 12 ms at most, so filling the queue does not become a pause itself. The shell converts only the frame it is about to show. On
+macOS with GTK 4.24 or newer it hands GTK the planes and the conversion runs on
+the graphics card; elsewhere GTK may convert them slowly on the processor, so
+the shell does it itself.
 
 ## Media Source Extensions
 
