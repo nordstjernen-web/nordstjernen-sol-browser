@@ -392,14 +392,18 @@ scripts/sitebench/snapshot.py ab /path/to/old/nordstjernen builddir/src/gtk/nord
   that every measurement sees the same page. A file that cannot be
   fetched, or that comes back as an error or bot-check page, counts as
   missing; it and any video, audio or embedded object point to a missing
-  local file. The copies hold the sites' own content: they stay out of the
+  local file. A site that answers with a bot check, recognised by its title,
+  is reported as failed and not saved; sitebench does not try to pass one. The copies hold the sites' own content: they stay out of the
   repository, and are shared only privately. `freeze` exits with status 1
   when it could freeze none of the sites.
 - `score` serves the copies from a local web server, records the box of
   every element under `body` in Chrome and in the build, with any request
   to another host refused, and counts the elements that match: width,
   height and offset in the parent all within 2 px of Chrome's, for the
-  element at the same place in the DOM. Chrome's boxes are kept in
+  element at the same place in the DOM. Only elements that Chrome renders
+  count: one under `display: none` has the box 0,0,0,0 in both browsers, so
+  it would only repeat whether its parent moved. Elements that Chrome does
+  not render and the build does have a column of their own. Chrome's boxes are kept in
   `sitebench-out/snapshot-chrome/`, per Chrome version, viewport and
   locale, and measured again when a copy changes. It exits with status 1
   when the build crashes, times out or prints no elements on a site, or,
@@ -473,10 +477,12 @@ run at all.
 Both reports (`sitebench-out/report/snapshots.md` and `snapshots.json`)
 also rank where the build fails most. Every failing element is traced to
 the failure it most likely follows from: a wrong width to the parent's
-wrong width, a wrong height to the child that grew, a wrong offset to the
-earlier sibling that failed, a missing element to its missing parent. The
-sources with the most failing elements behind them are listed by site,
-kind and element. A weight counts the failing elements traced to a
+wrong width, a wrong height to the child that grew or was pushed down, a
+wrong offset to the earlier sibling that failed or to the parent whose
+height is wrong, a missing element to its missing parent, and one that only
+the build shows to its parent. The sources with the most failing elements
+behind them are listed by site, kind and element, with the box of the
+largest one in Chrome and in the build. A weight counts the failing elements traced to a
 source: an estimate of what fixing it would win, since a fix can also
 correct elements traced to another source.
 

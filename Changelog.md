@@ -50,6 +50,12 @@ Changelog:
 * Build: SQLite 3.46.1 or newer is required. Setup warns about a version
   without the upstream fix for the WAL-reset database corruption bug, which
   is in 3.51.3 and 3.50.7.
+* Sitebench: the frozen snapshot score counts only the elements Chrome
+  renders. A third of the elements before were hidden ones, which only
+  repeated whether their parent had moved. The list of what fails most skips
+  them too and shows both boxes, a site that answers with a bot check is not
+  saved as a snapshot, and YouTube search and watch pages and x.com profile
+  and post pages are in the site list.
 * Build: the macOS workflow sends the `.dmg` to Apple's notary service only
   for releases, no longer on every push and pull request.
 * Unused code is gone: six engine functions, a WebAuthn helper, a user
