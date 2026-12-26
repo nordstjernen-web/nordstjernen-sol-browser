@@ -22880,7 +22880,8 @@ static_abs_y_visit_other(ns_box *b, const static_abs_target *t, double *out)
     guint rb = b->order_rank;
     gboolean ranked = rb && t->rank;
     if (ranked ? t->rank < rb : node_precedes(t->node, b->dom)) return FALSE;
-    if (box_is_absolute_or_fixed(b)) return FALSE;
+    if (box_is_absolute_or_fixed(b) || float_side_of(b->style) >= 0)
+        return FALSE;
     if (ranked ? rb < t->rank : node_precedes(b->dom, t->node)) {
         double bottom = box_outer_bottom(b);
         if (bottom > *out) *out = bottom;
@@ -22999,6 +23000,7 @@ static_abs_y_batch_walk(const ns_box *b, GArray *calcs, guint *next,
             }
         }
     }
+    double before = *cur_max;
     if (b->dom && !style_is_absolute_or_fixed(b->style))
         *cur_max = b->y + b->margin.top + b->border.top + b->padding.top;
     for (const ns_box *c = b->first_child; c; c = c->next_sibling)
@@ -23013,7 +23015,9 @@ static_abs_y_batch_walk(const ns_box *b, GArray *calcs, guint *next,
         c->resolved = TRUE;
         (*next)++;
     }
-    if (b->dom && !style_is_absolute_or_fixed(b->style)) {
+    if (float_side_of(b->style) >= 0) {
+        *cur_max = before;
+    } else if (b->dom && !style_is_absolute_or_fixed(b->style)) {
         double bottom = box_outer_bottom(b);
         if (bottom > *cur_max) *cur_max = bottom;
     }
@@ -23233,6 +23237,17 @@ abs_calc_array_free(gpointer a)
     g_array_free(a, TRUE);
 }
 
+static ns_box *
+static_position_root(const ns_abs_entry *e, GHashTable *box_map, ns_box *cb)
+{
+    const ns_node *from = e->pseudo ? e->dom : layout_flat_parent(e->dom);
+    ns_box *atomic = NULL;
+    ns_box *b = nearest_ancestor_box(from, box_map, cb);
+    for (; b && b != cb; b = b->parent)
+        if (!atomic && b->parent && b->parent->inline_atomics) atomic = b;
+    return b && atomic ? atomic : cb;
+}
+
 static void
 static_abs_y_precompute(ns_box *root, GHashTable *box_map, GHashTable *styles,
                         double *out_y, gboolean *out_resolved)
@@ -23252,7 +23267,7 @@ static_abs_y_precompute(ns_box *root, GHashTable *box_map, GHashTable *styles,
         ns_box *cb = slot ? slot :
             cb_dom ? g_hash_table_lookup(box_map, cb_dom) : root;
         if (!cb) continue;
-        if (!cb) cb = root;
+        cb = static_position_root(&e, box_map, cb);
         GArray *calcs = g_hash_table_lookup(by_cb, cb);
         if (!calcs) {
             calcs = g_array_new(FALSE, FALSE, sizeof(ns_abs_static_calc));
@@ -24774,6 +24789,7 @@ process_absolute_boxes(ns_box *root, GHashTable *styles, double viewport_width)
         gboolean grid_cb = !cb_is_icb && !e.pseudo &&
             grid_abs_containing_block(cb, abox->style,
                                       &grid_x, &grid_y, &grid_w, &grid_h);
+        static_cb = static_position_root(&e, box_map, static_cb);
         if (anchor_has_imcb) {
             grid_cb = TRUE;
             grid_x = anchor_imcb[0];
