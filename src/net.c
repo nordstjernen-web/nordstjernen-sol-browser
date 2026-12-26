@@ -3193,9 +3193,9 @@ ns_header_cb(char *buffer, size_t size, size_t nitems, void *userdata)
     else if (header_capture(buffer, bytes, "Age:",             &hc->age))                     {}
     else if (header_append(buffer, bytes, "Content-Security-Policy:",
                             hc->csp_out))                                                     {}
-    else if (header_capture(buffer, bytes, "X-Frame-Options:", hc->xframe_options_out))       {}
-    else if (header_capture(buffer, bytes, "X-Content-Type-Options:",
-                            hc->x_content_type_options_out))                                  {}
+    else if (header_append(buffer, bytes, "X-Frame-Options:", hc->xframe_options_out))        {}
+    else if (header_append(buffer, bytes, "X-Content-Type-Options:",
+                           hc->x_content_type_options_out))                                   {}
     else if (header_append(buffer, bytes, "Access-Control-Allow-Origin:",
                            hc->cors_allow_origin_out))                                        {}
     else if (header_capture(buffer, bytes, "Content-Disposition:",
