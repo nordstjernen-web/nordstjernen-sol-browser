@@ -103,7 +103,7 @@ archive_index(ns_ext_archive *a)
         guint16 flags = rd16(z + p + 8);
         guint16 name_len = rd16(z + p + 28);
         gsize next = p + 46 + name_len + rd16(z + p + 30) + rd16(z + p + 32);
-        if (next > end) return FALSE;
+        if (next < p || next > end) return FALSE;
         archive_entry *e = g_new0(archive_entry, 1);
         e->method = rd16(z + p + 10);
         e->compressed = rd32(z + p + 20);
@@ -112,6 +112,7 @@ archive_index(ns_ext_archive *a)
         char *name = g_strndup((const char *)z + p + 46, name_len);
         gboolean usable = !(flags & 1u) && (e->method == 0 || e->method == 8) &&
                           e->size <= ARCHIVE_MAX_ENTRY &&
+                          !memchr(z + p + 46, '\0', name_len) &&
                           g_utf8_validate(name, -1, NULL) && archive_name_ok(name) &&
                           !g_str_has_suffix(name, "/");
         if (usable) {
@@ -154,7 +155,11 @@ static GBytes *
 archive_inflate(const guint8 *src, gsize src_len, gsize size)
 {
     GZlibDecompressor *dec = g_zlib_decompressor_new(G_ZLIB_COMPRESSOR_FORMAT_RAW);
-    guint8 *out = g_malloc(size + 1);
+    guint8 *out = g_try_malloc(size + 1);
+    if (!out) {
+        g_object_unref(dec);
+        return NULL;
+    }
     gsize in_done = 0, out_done = 0;
     gboolean ok = FALSE;
     for (;;) {
