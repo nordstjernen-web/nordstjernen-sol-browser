@@ -632,22 +632,32 @@ dock_add_always_accept(NsAgentPanel *p, GtkWidget *card)
     gtk_box_append(GTK_BOX(card), b);
 }
 
+static char *
+script_as_it_runs(const char *source)
+{
+    g_autofree char *valid = g_utf8_make_valid(source, -1);
+    GString *out = g_string_new(NULL);
+    for (const char *c = valid; *c; c = g_utf8_next_char(c)) {
+        gunichar u = g_utf8_get_char(c);
+        if (g_unichar_type(u) == G_UNICODE_FORMAT ||
+            (g_unichar_iscntrl(u) && u != '\n' && u != '\t'))
+            g_string_append_printf(out, "\\u{%X}", u);
+        else
+            g_string_append_unichar(out, u);
+    }
+    return g_string_free(out, FALSE);
+}
+
 static GtkWidget *
 script_view(const char *source)
 {
-    GtkWidget *view = gtk_text_view_new();
-    gtk_text_view_set_editable(GTK_TEXT_VIEW(view), FALSE);
-    gtk_text_view_set_cursor_visible(GTK_TEXT_VIEW(view), FALSE);
-    gtk_text_view_set_monospace(GTK_TEXT_VIEW(view), TRUE);
-    gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(view), GTK_WRAP_WORD_CHAR);
-    gtk_text_view_set_left_margin(GTK_TEXT_VIEW(view), ns_ui_px(12));
-    gtk_text_view_set_right_margin(GTK_TEXT_VIEW(view), ns_ui_px(12));
-    gtk_text_view_set_top_margin(GTK_TEXT_VIEW(view), ns_ui_px(10));
-    gtk_text_view_set_bottom_margin(GTK_TEXT_VIEW(view), ns_ui_px(10));
-    char *valid = g_utf8_make_valid(source, -1);
-    gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(view)),
-                             valid, -1);
-    g_free(valid);
+    g_autofree char *shown = script_as_it_runs(source);
+    GtkWidget *view = gtk_label_new(shown);
+    gtk_label_set_xalign(GTK_LABEL(view), 0.0f);
+    gtk_label_set_yalign(GTK_LABEL(view), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(view), TRUE);
+    gtk_label_set_wrap_mode(GTK_LABEL(view), PANGO_WRAP_WORD_CHAR);
+    gtk_widget_add_css_class(view, "ns-agent-code-text");
     GtkWidget *scroll = gtk_scrolled_window_new();
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll),
                                    GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);

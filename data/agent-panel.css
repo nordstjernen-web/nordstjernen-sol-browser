@@ -127,9 +127,6 @@ window.ns-dark .ns-agent-step-row.ns-failed .ns-agent-glyph { color: #ff9b71; }
   padding: 3px 4px 3px 12px; border-bottom: 1px solid alpha(currentColor, 0.1);
   font-size: 12px; color: alpha(currentColor, 0.66);
 }
-.ns-agent-code textview, .ns-agent-code textview > text {
-  background: none; color: inherit; font-size: 12.5px;
-}
 .ns-agent-code-text {
   padding: 10px 12px; font-family: monospace; font-size: 12.5px;
 }
