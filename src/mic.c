@@ -263,40 +263,46 @@ void
 ns_mic_fill_time_domain(guint8 *out, int n)
 {
     if (!out || n <= 0) return;
+    g_mutex_lock(&g_mic_lock);
     if (!g_mic_dev) {
+        g_mutex_unlock(&g_mic_lock);
         memset(out, 128, (gsize)n);
         return;
     }
-    g_sdl.lock_audio_stream(g_mic_dev);
     guint head = g_mic_head;
+    guint have = head < (guint)n ? head : (guint)n;
     for (int i = 0; i < n; i++) {
-        int idx = (int)head - n + i;
-        float s = 0.0f;
-        if (idx >= 0)
-            s = g_mic_ring[((guint)idx) % NS_MIC_RING];
+        guint back = (guint)(n - i);
+        float s = back <= have ? g_mic_ring[(head - back) % NS_MIC_RING] : 0.0f;
+        if (!isfinite(s)) s = 0.0f;
+        else if (s < -1.0f) s = -1.0f;
+        else if (s > 1.0f) s = 1.0f;
         int v = 128 + (int)(s * 128.0f);
         out[i] = (guint8)(v < 0 ? 0 : v > 255 ? 255 : v);
     }
-    g_sdl.unlock_audio_stream(g_mic_dev);
+    g_mutex_unlock(&g_mic_lock);
 }
 
 void
 ns_mic_fill_frequency(guint8 *out, int n)
 {
     if (!out || n <= 0) return;
+    int win = n > NS_MIC_RING / 2 ? NS_MIC_RING : n * 2;
+    float snap[NS_MIC_RING];
+    g_mutex_lock(&g_mic_lock);
     if (!g_mic_dev) {
+        g_mutex_unlock(&g_mic_lock);
         memset(out, 0, (gsize)n);
         return;
     }
-    int win = n > NS_MIC_RING / 2 ? NS_MIC_RING : n * 2;
-    float snap[NS_MIC_RING];
-    g_sdl.lock_audio_stream(g_mic_dev);
     guint head = g_mic_head;
+    guint have = head < (guint)win ? head : (guint)win;
     for (int t = 0; t < win; t++) {
-        int idx = (int)head - win + t;
-        snap[t] = idx >= 0 ? g_mic_ring[((guint)idx) % NS_MIC_RING] : 0.0f;
+        guint back = (guint)(win - t);
+        float s = back <= have ? g_mic_ring[(head - back) % NS_MIC_RING] : 0.0f;
+        snap[t] = isfinite(s) ? s : 0.0f;
     }
-    g_sdl.unlock_audio_stream(g_mic_dev);
+    g_mutex_unlock(&g_mic_lock);
     for (int k = 0; k < n; k++) {
         double freq = (double)(k + 1) * M_PI / (double)n;
         double re = 0.0, im = 0.0;
@@ -305,8 +311,8 @@ ns_mic_fill_frequency(guint8 *out, int n)
             im -= snap[t] * sin(freq * t);
         }
         double mag = sqrt(re * re + im * im) / (double)win;
-        int db = (int)(mag * 4.0 * 255.0);
-        out[k] = (guint8)(db < 0 ? 0 : db > 255 ? 255 : db);
+        double scaled = isfinite(mag) ? mag * 4.0 * 255.0 : 0.0;
+        out[k] = (guint8)(!(scaled > 0.0) ? 0 : scaled >= 255.0 ? 255 : (int)scaled);
     }
 }
 
