@@ -7048,6 +7048,9 @@ paint_inline_make_layout(const ns_box *b, const ns_style *s,
             attr_insert_range(attrs,
                 ns_pango_attr_background_new(br, bg, bb),
                 pos, needle_len);
+            attr_insert_range(attrs,
+                ns_pango_attr_foreground_new(0x0000, 0x0000, 0x0000),
+                pos, needle_len);
             pos += needle_len > 0 ? needle_len : 1;
         }
     }

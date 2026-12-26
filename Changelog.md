@@ -49,6 +49,8 @@ Changelog:
 * Tabs shrink to their icon before the window has to grow, and the Downloads
   window lists the newest files first.
 * The dangerous-site and error pages lost their box and read from the top.
+* Find in Page draws every match in black text, so a match on a dark button
+  can be read.
 * `EventSource` accepts its MIME type in any letter case and no longer
   accepts another type that only mentions it in a parameter.
 * `navigation.navigate()` rejects its promises when the navigation is blocked.
