@@ -35721,6 +35721,7 @@ resolve_pending_into_matches(GArray *pending_matches,
     "select:is([multiple], [size]:not([size=\"0\"], [size=\"1\"]))"
 
 static const char *kUa =
+    "::highlight(ns-agent){background-color:#ffe49a;color:#1c1f26}"
     "html { display: block; color: CanvasText; "
     "font-family: serif; font-size: 16px; line-height: normal; }\n"
     "body { display: block; margin: 8px; }\n"
@@ -42214,8 +42215,9 @@ highlight_rules_collect(const ns_css_stylesheet *const *sheets, gsize n_sheets)
     if (!g_highlight_rules)
         g_highlight_rules = g_array_new(FALSE, FALSE, sizeof(highlight_rule));
     g_array_set_size(g_highlight_rules, 0);
-    for (gsize i = 0; i < n_sheets; i++) {
-        const ns_css_stylesheet *sheet = sheets[i];
+    for (gsize i = 0; i <= n_sheets; i++) {
+        const ns_css_stylesheet *sheet = i ? sheets[i - 1]
+                                           : ns_css_ua_stylesheet();
         if (!sheet || !(sheet->pseudo_mask & (1u << NS_CSS_PE_HIGHLIGHT)))
             continue;
         for (guint ri = 0; ri < sheet->rules->len; ri++) {
