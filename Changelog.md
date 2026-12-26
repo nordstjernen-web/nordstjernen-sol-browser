@@ -30,6 +30,10 @@ Changelog:
   a WebDriver session, reading the answers to earlier requests. The late
   answer is discarded when it arrives, and a navigation or download it
   announces is kept.
+* Performance: elements inside a `display: none` element are no longer styled
+  until a script reads their style or they are shown, as in Chrome. More than
+  half of the elements of a YouTube page are hidden; its search and watch
+  pages load with about a quarter less main-thread work.
 * Headless: `--settle-ms` accepts up to an hour, and a number outside the
   allowed range is reported instead of silently ignored.
 * Security: a worker started by a web page can no longer load `file:` scripts
