@@ -54,6 +54,21 @@ Changelog:
 * `-webkit-line-clamp` counts the lines of nested blocks and of text with
   line breaks, as Chrome does. A clamped title inside a link, a comment of
   several paragraphs or a list used to show in full.
+* The window and every built-in page share one design: one palette for light
+  and dark, one set of sizes, corners and states, and a focus ring on every
+  control. The selected tab joins the toolbar, the window buttons are flat,
+  and the browser name and version sit quietly beside them. In the
+  address bar the site's name stands out from the rest of the address, and
+  the gap after "Not secure" is gone. A private tab turns the window's own bars
+  dark and says "Private tab". Menus, bookmarks, downloads, the find bar,
+  permission questions and the task manager follow the same style.
+* Settings, General, Tabs: tabs can be a list on the left of the window
+  instead of a strip along the top. The toolbar then moves into the title bar.
+* Tabs shrink to their icon before the window has to grow, and the Downloads
+  window lists the newest files first.
+* The dangerous-site and error pages lost their box and read from the top.
+* Find in Page draws every match in black text, so a match on a dark button
+  can be read.
 * `EventSource` accepts its MIME type in any letter case and no longer
   accepts another type that only mentions it in a parameter.
 * `navigation.navigate()` rejects its promises when the navigation is blocked.
@@ -61,6 +76,10 @@ Changelog:
   `bottom` stretch the button, and in a button with `appearance: none`. It
   used to stay at the top, as the search icon on YouTube did.
 * A WebAssembly start function can instantiate another module.
+* An absolutely positioned block without `top` that follows text starts below
+  that line, as in Chrome, instead of on top of it. A space between the text
+  before and after it is kept, and a line that holds only such boxes takes no
+  height.
 * IndexedDB stays fast as a store grows. Writing a record no longer scans
   the store's whole index, and reading a key range, counting, deleting a
   range or checking a unique index fetches only the matching rows. In a
@@ -72,6 +91,9 @@ Changelog:
   variable of the enclosing functions and module for each name it met; it now
   uses an index. The main script of YouTube compiles in 0.6 s instead of
   1.6 s, its player and the modules of x.com in about 40% less time.
+* A video keeps playing when a player switches to a quality in another format
+  (`SourceBuffer.changeType()`), as YouTube does. The switch used to reload
+  the element within 2.5 seconds, which stopped playback at 0.
 * Build: SQLite 3.46.1 or newer is required. Setup warns about a version
   without the upstream fix for the WAL-reset database corruption bug, which
   is in 3.51.3 and 3.50.7.
@@ -102,6 +124,9 @@ Changelog:
   inline-block is placed below that block, as in Chrome. It used to land at
   the top of the inline-block, on YouTube buttons 40 px too high. A float
   before the box no longer pushes it down.
+* VP9 and AV1 video has the right colours. They were converted with the
+  matrix for standard definition also in HD, so reds were too dark and greens
+  too bright; now each frame's own matrix and range are used, as for H.264.
 * Security: closing a window right after clicking its address bar no longer
   risks using the window after it is freed.
 * Web Locks work: `navigator.locks` queues exclusive and shared locks across
@@ -161,8 +186,17 @@ Changelog:
   that frame. They came from the top page, which gave a cross-origin frame
   access to the page's own objects. Pending reads are also cancelled when
   the page is left.
+* Video stays smooth while a page is busy. Decoded frames keep the small
+  format of the video (NV12) until they are shown, so four times as many fit
+  in the queue of the window: half a second in 1080p at 60 frames per second
+  instead of 0.13. Pauses of a page's scripts that used to stop the picture
+  for up to 0.3 seconds are no longer visible.
 * Security: a video loaded without `crossorigin` stays unreadable through
   a canvas when a script adds the attribute afterwards.
+* Video has a steady rhythm. The window picks each frame for the moment it
+  reaches the screen and keeps every frame for the same number of screen
+  refreshes, so motion is even, and the picture is about one refresh closer
+  to the sound.
 * Security: a cross-origin response fetched with credentials, or one
   fetched by a sandboxed frame, is stored as a compression dictionary only
   if the page is allowed to read it.

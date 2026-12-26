@@ -2,6 +2,7 @@
 
 #include "pagelayers.h"
 #include "../rproc_http.h"
+#include "../texture.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -44,6 +45,7 @@ typedef struct {
     guint       serial;
     gint64      deadline_us;
     GdkTexture *tex;
+    ns_texture *planes;
 } PlFrame;
 
 typedef struct {
@@ -52,6 +54,8 @@ typedef struct {
     int         slot;
     GArray     *frames;
     guint       shown;
+    gint64      shown_since_us;
+    gint64      shown_deadline_us;
 } PlVideo;
 
 struct NsLayerUpdate {
@@ -91,6 +95,7 @@ struct NsPageLayers {
     GArray     *wheels;
     gboolean    wheels_all;
     GPtrArray  *videos;
+    gboolean    gpu;
 };
 
 static void
@@ -120,7 +125,9 @@ pl_view_layer_free(gpointer p)
 static void
 pl_frame_clear(gpointer p)
 {
-    g_clear_object(&((PlFrame *)p)->tex);
+    PlFrame *f = p;
+    g_clear_object(&f->tex);
+    ns_texture_clear(&f->planes);
 }
 
 static void
@@ -131,20 +138,42 @@ pl_video_free(gpointer p)
     g_free(v);
 }
 
-static GdkTexture *
-pl_texture(NsLayerUpdate *u, const unsigned char *map, size_t map_size,
-           long long at, int width, int rows)
+static GBytes *
+pl_pixels(NsLayerUpdate *u, const unsigned char *map, size_t map_size,
+          long long at, size_t row, int rows)
 {
-    size_t row = (size_t)width * 4u;
-    if (!map || at < 0 || width <= 0 || rows <= 0 ||
-        (size_t)at > map_size ||
-        (size_t)rows * row > map_size - (size_t)at ||
+    if (!map || at < 0 || row == 0 || rows <= 0 || (size_t)at > map_size ||
+        row > (map_size - (size_t)at) / (size_t)rows ||
         (size_t)rows * row > u->pixel_budget ||
         ns_rproc_shm_commit((unsigned char *)map + at,
                             (size_t)rows * row) != 0)
         return NULL;
     u->pixel_budget -= (size_t)rows * row;
-    GBytes *bytes = g_bytes_new(map + at, (size_t)rows * row);
+    return g_bytes_new(map + at, (size_t)rows * row);
+}
+
+static ns_texture *
+pl_planes(NsLayerUpdate *u, const unsigned char *map, size_t map_size,
+          long long at, int width, int rows, int matrix, gboolean full_range)
+{
+    if (width <= 0 || rows <= 0 || rows % 2 || rows > G_MAXINT / 3) return NULL;
+    gsize row = (gsize)width;
+    GBytes *bytes = pl_pixels(u, map, map_size, at, row, rows / 2 * 3);
+    if (!bytes) return NULL;
+    ns_nv12 layout = { row, row * (gsize)rows, row, (ns_yuv_matrix)matrix,
+                       full_range };
+    ns_texture *planes = ns_texture_new_nv12(width, rows, bytes, &layout);
+    g_bytes_unref(bytes);
+    return planes;
+}
+
+static GdkTexture *
+pl_texture(NsLayerUpdate *u, const unsigned char *map, size_t map_size,
+           long long at, int width, int rows)
+{
+    size_t row = width > 0 ? (size_t)width * 4u : 0;
+    GBytes *bytes = pl_pixels(u, map, map_size, at, row, rows);
+    if (!bytes) return NULL;
     GdkTexture *tex = gdk_memory_texture_new(width, rows, GDK_MEMORY_DEFAULT,
                                              bytes, row);
     g_bytes_unref(bytes);
@@ -266,13 +295,17 @@ pl_parse_video_frame(NsLayerUpdate *u, const char *line,
     if (u->videos->len == 0) return;
     PlVideo *v = g_ptr_array_index(u->videos, u->videos->len - 1);
     PlFrame f = { 0 };
-    int fw = 0, fh = 0;
+    int fw = 0, fh = 0, matrix = 0, full_range = 0;
     long long deadline = 0, at = -1;
-    if (sscanf(line, "vf %u %lld %d %d %lld", &f.serial, &deadline, &fw, &fh,
-               &at) != 5)
+    if (sscanf(line, "vf %u %lld %d %d %lld %d %d", &f.serial, &deadline, &fw,
+               &fh, &at, &matrix, &full_range) != 7)
         return;
     f.deadline_us = deadline;
-    f.tex = at >= 0 ? pl_texture(u, map, map_size, at, fw, fh) : NULL;
+    if (at >= 0 && matrix)
+        f.planes = pl_planes(u, map, map_size, at, fw, fh, matrix,
+                             full_range != 0);
+    else if (at >= 0)
+        f.tex = pl_texture(u, map, map_size, at, fw, fh);
     g_array_append_val(v->frames, f);
 }
 
@@ -450,14 +483,86 @@ pl_video_by_id(const NsPageLayers *pl, guint id)
     return NULL;
 }
 
-static GdkTexture *
-pl_video_frame_texture(const PlVideo *v, guint serial)
+static gboolean
+pl_frame_arrived(const PlFrame *f)
+{
+    return f->tex || f->planes;
+}
+
+static PlFrame *
+pl_video_frame(const PlVideo *v, guint serial)
 {
     for (guint i = 0; v && i < v->frames->len; i++) {
-        const PlFrame *f = &g_array_index(v->frames, PlFrame, i);
-        if (f->serial == serial) return f->tex;
+        PlFrame *f = &g_array_index(v->frames, PlFrame, i);
+        if (f->serial == serial && pl_frame_arrived(f)) return f;
     }
     return NULL;
+}
+
+#if NS_GTK_DRAWS_NV12
+static GdkTexture *
+pl_nv12_texture(ns_texture *planes)
+{
+    const ns_nv12 *nv12 = ns_texture_nv12(planes);
+    GdkCicpParams *params = gdk_cicp_params_new();
+    gdk_cicp_params_set_color_primaries(params, 1);
+    gdk_cicp_params_set_transfer_function(params, 13);
+    gdk_cicp_params_set_matrix_coefficients(params, nv12->matrix);
+    gdk_cicp_params_set_range(params, nv12->full_range ? GDK_CICP_RANGE_FULL
+                                                       : GDK_CICP_RANGE_NARROW);
+    GdkColorState *state = gdk_cicp_params_build_color_state(params, NULL);
+    g_object_unref(params);
+    if (!state) return NULL;
+    GBytes *bytes = ns_texture_ref_planes(planes);
+    GdkMemoryTextureBuilder *b = gdk_memory_texture_builder_new();
+    gdk_memory_texture_builder_set_width(b, ns_texture_get_width(planes));
+    gdk_memory_texture_builder_set_height(b, ns_texture_get_height(planes));
+    gdk_memory_texture_builder_set_format(b, GDK_MEMORY_G8_B8R8_420);
+    gdk_memory_texture_builder_set_color_state(b, state);
+    gdk_memory_texture_builder_set_bytes(b, bytes);
+    gdk_memory_texture_builder_set_stride_for_plane(b, 0, nv12->stride);
+    gdk_memory_texture_builder_set_offset(b, 1, nv12->chroma_offset);
+    gdk_memory_texture_builder_set_stride_for_plane(b, 1, nv12->chroma_stride);
+    GdkTexture *tex = gdk_memory_texture_builder_build(b);
+    g_object_unref(b);
+    g_bytes_unref(bytes);
+    gdk_color_state_unref(state);
+    return tex;
+}
+#endif
+
+static GdkTexture *
+pl_converted_texture(ns_texture *planes)
+{
+    gsize stride = 0;
+    GBytes *bytes = ns_texture_ref_bytes(planes, &stride);
+    GdkTexture *tex = gdk_memory_texture_new(ns_texture_get_width(planes),
+                                             ns_texture_get_height(planes),
+                                             GDK_MEMORY_DEFAULT, bytes, stride);
+    g_bytes_unref(bytes);
+    return tex;
+}
+
+static void
+pl_frame_make_texture(PlFrame *f, gboolean gpu)
+{
+    if (!f || f->tex || !f->planes) return;
+#if NS_GTK_DRAWS_NV12
+    if (gpu) f->tex = pl_nv12_texture(f->planes);
+#endif
+    (void)gpu;
+    if (!f->tex) f->tex = pl_converted_texture(f->planes);
+    ns_texture_clear(&f->planes);
+}
+
+static void
+pl_video_show(PlVideo *v, guint serial, gint64 on_screen_us, gboolean gpu)
+{
+    PlFrame *f = pl_video_frame(v, serial);
+    v->shown = serial;
+    v->shown_since_us = on_screen_us;
+    v->shown_deadline_us = f ? f->deadline_us : 0;
+    pl_frame_make_texture(f, gpu);
 }
 
 static guint
@@ -466,11 +571,21 @@ pl_video_due(const PlVideo *v, gint64 now_us)
     guint due = 0;
     for (guint i = 0; i < v->frames->len; i++) {
         const PlFrame *f = &g_array_index(v->frames, PlFrame, i);
-        if (!f->tex) continue;
+        if (!pl_frame_arrived(f)) continue;
         if (!due || f->deadline_us <= now_us) due = f->serial;
         if (f->deadline_us > now_us) break;
     }
     return due;
+}
+
+static void
+pl_frame_keep(PlFrame *f, const PlVideo *old)
+{
+    const PlFrame *kept = pl_frame_arrived(f) ? NULL
+                                              : pl_video_frame(old, f->serial);
+    if (!kept) return;
+    if (kept->tex) f->tex = g_object_ref(kept->tex);
+    f->planes = ns_texture_ref(kept->planes);
 }
 
 static gboolean
@@ -481,15 +596,15 @@ pl_adopt_videos(NsPageLayers *pl, NsLayerUpdate *u)
     for (guint i = 0; i < u->videos->len; i++) {
         PlVideo *v = g_ptr_array_index(u->videos, i);
         const PlVideo *old = pl_video_by_id(pl, v->id);
-        for (guint j = 0; j < v->frames->len; j++) {
-            PlFrame *f = &g_array_index(v->frames, PlFrame, j);
-            GdkTexture *kept = f->tex ? NULL
-                                      : pl_video_frame_texture(old, f->serial);
-            if (kept) f->tex = g_object_ref(kept);
+        for (guint j = 0; j < v->frames->len; j++)
+            pl_frame_keep(&g_array_index(v->frames, PlFrame, j), old);
+        if (old) {
+            v->shown = old->shown;
+            v->shown_since_us = old->shown_since_us;
+            v->shown_deadline_us = old->shown_deadline_us;
         }
-        v->shown = old ? old->shown : 0;
-        if (!pl_video_frame_texture(v, v->shown)) {
-            v->shown = pl_video_due(v, now);
+        if (!pl_video_frame(v, v->shown)) {
+            pl_video_show(v, pl_video_due(v, now), now, pl->gpu);
             changed = TRUE;
         }
         if (!old || old->slot != v->slot || old->x != v->x ||
@@ -503,15 +618,42 @@ pl_adopt_videos(NsPageLayers *pl, NsLayerUpdate *u)
     return changed;
 }
 
+void
+ns_page_layers_set_gpu(NsPageLayers *pl, gboolean gpu)
+{
+    if (pl) pl->gpu = gpu;
+}
+
+static gint64
+pl_video_next_deadline(const PlVideo *v)
+{
+    for (guint i = 0; i + 1 < v->frames->len; i++)
+        if (g_array_index(v->frames, PlFrame, i).serial == v->shown)
+            return g_array_index(v->frames, PlFrame, i + 1).deadline_us;
+    return 0;
+}
+
+static gint64
+pl_video_cadence_shift(const PlVideo *v, gint64 on_screen_us, gint64 refresh_us)
+{
+    gint64 length = pl_video_next_deadline(v) - v->shown_deadline_us;
+    gint64 so_far = on_screen_us - v->shown_since_us;
+    if (length <= 0) return 0;
+    return so_far + refresh_us / 2 < length ? -refresh_us / 4 : refresh_us / 4;
+}
+
 gboolean
-ns_page_layers_advance_videos(NsPageLayers *pl, gint64 now_us)
+ns_page_layers_advance_videos(NsPageLayers *pl, gint64 on_screen_us,
+                              gint64 refresh_us)
 {
     gboolean changed = FALSE;
     for (guint i = 0; pl && i < pl->videos->len; i++) {
         PlVideo *v = g_ptr_array_index(pl->videos, i);
-        guint due = pl_video_due(v, now_us);
+        guint due = pl_video_due(v, on_screen_us + refresh_us / 2 +
+                                 pl_video_cadence_shift(v, on_screen_us,
+                                                        refresh_us));
         if (due && due != v->shown) {
-            v->shown = due;
+            pl_video_show(v, due, on_screen_us, pl->gpu);
             changed = TRUE;
         }
     }
@@ -579,7 +721,7 @@ ns_page_layers_video_held(const NsPageLayers *pl)
         const PlVideo *v = g_ptr_array_index(pl->videos, i);
         for (guint j = 0; j < v->frames->len; j++) {
             const PlFrame *f = &g_array_index(v->frames, PlFrame, j);
-            if (f->tex)
+            if (pl_frame_arrived(f))
                 g_string_append_printf(out, "%s%u", out->len ? "," : "",
                                        f->serial);
         }
@@ -731,7 +873,8 @@ pl_snapshot_videos(const NsPageLayers *pl, int slot, GtkSnapshot *snapshot,
     for (guint i = 0; i < pl->videos->len; i++) {
         const PlVideo *v = g_ptr_array_index(pl->videos, i);
         if (MIN(v->slot, pl->n_vp) != slot) continue;
-        GdkTexture *tex = pl_video_frame_texture(v, v->shown);
+        const PlFrame *f = pl_video_frame(v, v->shown);
+        GdkTexture *tex = f ? f->tex : NULL;
         if (!tex) continue;
         graphene_rect_t r = GRAPHENE_RECT_INIT(
             (float)((v->x - ox) / raster), (float)((v->y - oy) / raster),

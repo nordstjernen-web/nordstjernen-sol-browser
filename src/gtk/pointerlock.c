@@ -64,10 +64,9 @@ ns_pointer_lock_new(GtkWidget *area, GtkWidget *overlay)
         pl->notice = gtk_label_new(
             ns_i18n("This page has taken over the mouse pointer. "
                     "Press Esc to get it back."));
-        gtk_widget_add_css_class(pl->notice, "osd");
+        gtk_widget_add_css_class(pl->notice, "ns-page-notice");
         gtk_widget_set_halign(pl->notice, GTK_ALIGN_CENTER);
         gtk_widget_set_valign(pl->notice, GTK_ALIGN_START);
-        gtk_widget_set_margin_top(pl->notice, 24);
         gtk_widget_set_can_target(pl->notice, FALSE);
         gtk_widget_set_visible(pl->notice, FALSE);
         g_object_ref(pl->notice);

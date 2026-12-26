@@ -1,10 +1,11 @@
-/* Nordstjernen — title bar row that centres the browser name beside the tabs. */
+/* Nordstjernen: title bar row: the tabs or the toolbar, then the quiet browser name. */
 
 #include "titlerow.h"
 
 #define NS_TITLE_ROW_CONTROLS_GAP 6
 #define NS_TITLE_ROW_NAME_GAP 24
 #define NS_TITLE_ROW_TRAILING_GAP 10
+#define NS_TITLE_ROW_ROOMY_TABS 0.6
 #define NS_TITLE_ROW_FULL_NAME "Nordstjernen Web Browser " NS_VERSION
 #define NS_TITLE_ROW_SHORT_NAME "Sol Explorer"
 
@@ -16,7 +17,7 @@
 
 typedef struct {
     GtkWidget *start_controls;
-    GtkWidget *tabstrip;
+    GtkWidget *content;
     GtkWidget *full_name;
     GtkWidget *short_name;
     GtkWidget *end_controls;
@@ -51,6 +52,12 @@ controls_width(GtkWidget *controls)
     return natural_width(controls) + NS_TITLE_ROW_CONTROLS_GAP;
 }
 
+static gboolean
+title_row_shows_name(const NsTitleRow *r)
+{
+    return NS_TITLE_ROW_SHOWS_NAME && !gtk_widget_get_hexpand(r->content);
+}
+
 static void
 title_row_measure(GtkWidget *row, GtkOrientation orientation, int for_size,
                   int *minimum, int *natural, int *minimum_baseline,
@@ -62,7 +69,7 @@ title_row_measure(GtkWidget *row, GtkOrientation orientation, int for_size,
     NsTitleRow *r = title_row_parts(row);
     *minimum = *natural = 0;
     if (orientation == GTK_ORIENTATION_VERTICAL) {
-        GtkWidget *children[] = { r->start_controls, r->tabstrip,
+        GtkWidget *children[] = { r->start_controls, r->content,
                                   r->full_name, r->short_name,
                                   r->end_controls };
         for (guint i = 0; i < G_N_ELEMENTS(children); i++) {
@@ -74,18 +81,14 @@ title_row_measure(GtkWidget *row, GtkOrientation orientation, int for_size,
         }
         return;
     }
-    int tabs_min = 0, tabs_nat = 0;
-    measure_width(r->tabstrip, &tabs_min, &tabs_nat);
+    measure_width(r->content, minimum, natural);
     int edges = controls_width(r->start_controls) +
                 controls_width(r->end_controls);
-    if (!NS_TITLE_ROW_SHOWS_NAME) {
-        *minimum = edges + tabs_min;
-        *natural = edges + tabs_nat;
-        return;
-    }
-    edges += NS_TITLE_ROW_NAME_GAP + NS_TITLE_ROW_TRAILING_GAP;
-    *minimum = edges + tabs_min + natural_width(r->short_name);
-    *natural = edges + tabs_nat + natural_width(r->full_name);
+    *minimum += edges;
+    *natural += edges;
+    if (title_row_shows_name(r))
+        *natural += NS_TITLE_ROW_NAME_GAP + natural_width(r->full_name) +
+                    NS_TITLE_ROW_TRAILING_GAP;
 }
 
 static void
@@ -98,20 +101,17 @@ title_row_place(GtkWidget *row, GtkWidget *child, int x, int width,
                              -1);
 }
 
-static int
-centred_name_x(GtkWidget *row, int width, int name_width)
+static GtkWidget *
+title_row_name_for(const NsTitleRow *r, int room, int content_width)
 {
-    int origin = 0, span = width;
-    GtkWidget *header = gtk_widget_get_ancestor(row, GTK_TYPE_HEADER_BAR);
-    graphene_point_t p;
-    if (header && gtk_widget_compute_point(row, header,
-                                           &GRAPHENE_POINT_INIT(0, 0), &p)) {
-        span = gtk_widget_get_width(header);
-        origin = (int)p.x;
-        if (gtk_widget_get_direction(row) == GTK_TEXT_DIR_RTL)
-            origin = span - origin - width;
-    }
-    return (span - name_width) / 2 - origin;
+    if (!title_row_shows_name(r))
+        return NULL;
+    room -= NS_TITLE_ROW_NAME_GAP + NS_TITLE_ROW_TRAILING_GAP;
+    if (content_width + natural_width(r->full_name) <= room)
+        return r->full_name;
+    int left_for_tabs = room - natural_width(r->short_name);
+    return left_for_tabs >= content_width * NS_TITLE_ROW_ROOMY_TABS
+        ? r->short_name : NULL;
 }
 
 static void
@@ -131,31 +131,21 @@ title_row_allocate(GtkWidget *row, int width, int height, int baseline)
         right -= w + NS_TITLE_ROW_CONTROLS_GAP;
     }
 
-    int tabs_min = 0, tabs_nat = 0;
-    measure_width(r->tabstrip, &tabs_min, &tabs_nat);
-    if (!NS_TITLE_ROW_SHOWS_NAME) {
-        gtk_widget_set_child_visible(r->full_name, FALSE);
-        gtk_widget_set_child_visible(r->short_name, FALSE);
-        title_row_place(row, r->tabstrip, left,
-                        CLAMP(right - left, tabs_min, tabs_nat), height);
-        return;
+    int content_min = 0, content_nat = 0;
+    measure_width(r->content, &content_min, &content_nat);
+    GtkWidget *name = title_row_name_for(r, right - left, content_nat);
+    gtk_widget_set_child_visible(r->full_name, name == r->full_name);
+    gtk_widget_set_child_visible(r->short_name, name == r->short_name);
+    if (name) {
+        int w = natural_width(name);
+        right -= NS_TITLE_ROW_TRAILING_GAP + w;
+        title_row_place(row, name, right, w, height);
+        right -= NS_TITLE_ROW_NAME_GAP;
     }
-    int full_width = natural_width(r->full_name);
-    int room = right - left - NS_TITLE_ROW_NAME_GAP -
-               NS_TITLE_ROW_TRAILING_GAP;
-    gboolean full = tabs_nat + full_width <= room;
-    GtkWidget *name = full ? r->full_name : r->short_name;
-    int name_width = full ? full_width : natural_width(r->short_name);
-    int tabs_width = CLAMP(room - name_width, tabs_min, tabs_nat);
-    title_row_place(row, r->tabstrip, left, tabs_width, height);
-
-    int name_x = centred_name_x(row, width, name_width);
-    if (name_x < left + tabs_width + NS_TITLE_ROW_NAME_GAP ||
-        name_x + name_width > right - NS_TITLE_ROW_TRAILING_GAP)
-        name_x = right - NS_TITLE_ROW_TRAILING_GAP - name_width;
-    gtk_widget_set_child_visible(r->full_name, full);
-    gtk_widget_set_child_visible(r->short_name, !full);
-    title_row_place(row, name, name_x, name_width, height);
+    int room = MAX(right - left, content_min);
+    int content_width = gtk_widget_get_hexpand(r->content)
+        ? room : CLAMP(content_nat, content_min, room);
+    title_row_place(row, r->content, left, content_width, height);
 }
 
 static GtkWidget *
@@ -180,7 +170,7 @@ title_row_name(GtkWidget *row, const char *text)
 }
 
 GtkWidget *
-ns_title_row_new(GtkWidget *tabstrip)
+ns_title_row_new(GtkWidget *content)
 {
     GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_widget_set_layout_manager(
@@ -189,11 +179,20 @@ ns_title_row_new(GtkWidget *tabstrip)
     gtk_widget_set_hexpand(row, TRUE);
     NsTitleRow *r = g_new0(NsTitleRow, 1);
     r->start_controls = title_row_controls(row, GTK_PACK_START);
-    r->tabstrip = tabstrip;
-    gtk_widget_set_parent(tabstrip, row);
+    r->content = content;
+    gtk_widget_set_parent(content, row);
     r->full_name = title_row_name(row, NS_TITLE_ROW_FULL_NAME);
     r->short_name = title_row_name(row, NS_TITLE_ROW_SHORT_NAME);
     r->end_controls = title_row_controls(row, GTK_PACK_END);
     g_object_set_data_full(G_OBJECT(row), "ns-title-row", r, g_free);
     return row;
+}
+
+void
+ns_title_row_set_content(GtkWidget *row, GtkWidget *content)
+{
+    NsTitleRow *r = title_row_parts(row);
+    gtk_widget_unparent(r->content);
+    r->content = content;
+    gtk_widget_insert_after(content, row, r->start_controls);
 }

@@ -3,6 +3,7 @@
 #include "procview.h"
 #include "rjson.h"
 #include "uiscale.h"
+#include "icons.h"
 #include "i18n.h"
 #include "pagelayers.h"
 #include "pointerlock.h"
@@ -34,6 +35,7 @@
 #define NS_PROC_AUDIO_POLL_MS  250
 #define NS_PROC_AUDIO_START_POLL_MS 25
 #define NS_PROC_AUDIO_START_POLLS   60
+#define NS_PROC_REFRESH_US 16667
 #define NS_PROC_ANIM_FRAME_US  (G_USEC_PER_SEC / 60)
 #define NS_PROC_ANIM_FRAME_SLACK_US (NS_PROC_ANIM_FRAME_US / 4)
 #define NS_PROC_RELOAD_RESTART_US (1000 * 1000)
@@ -2444,6 +2446,14 @@ pv_tiles_range(NsProcView *v, double *y0, double *y1)
     *y1 = v->scroll_y + vh + (v->scroll_dir < 0 ? behind : ahead);
 }
 
+static gboolean
+pv_draws_on_gpu(NsProcView *v)
+{
+    GtkNative *native = gtk_widget_get_native(v->area);
+    GskRenderer *renderer = native ? gtk_native_get_renderer(native) : NULL;
+    return renderer && !GSK_IS_CAIRO_RENDERER(renderer);
+}
+
 static void
 pv_tiles_request(NsProcView *v, Req *req)
 {
@@ -2461,6 +2471,7 @@ pv_tiles_request(NsProcView *v, Req *req)
     req->have = ns_page_layers_have(v->layers, y0, y1, FALSE);
     req->hold = ns_page_layers_have(v->layers, y0, y1, TRUE);
     req->vheld = ns_page_layers_video_held(v->layers);
+    ns_page_layers_set_gpu(v->layers, pv_draws_on_gpu(v));
 }
 
 static gboolean
@@ -2848,6 +2859,16 @@ on_area_focus_notify(GObject *object, GParamSpec *pspec, gpointer data)
     request_render(v);
 }
 
+static gint64
+pv_on_screen_time(GdkFrameClock *clock, gint64 now, gint64 *refresh)
+{
+    gint64 expected = 0;
+    if (clock) gdk_frame_clock_get_refresh_info(clock, now, refresh, &expected);
+    if (*refresh <= 0) *refresh = NS_PROC_REFRESH_US;
+    return expected > now && expected - now <= 3 * *refresh ? expected
+                                                            : now + *refresh;
+}
+
 static gboolean
 anim_tick(GtkWidget *widget, GdkFrameClock *clock, gpointer data)
 {
@@ -2861,7 +2882,9 @@ anim_tick(GtkWidget *widget, GdkFrameClock *clock, gpointer data)
     }
     gint64 now = clock ? gdk_frame_clock_get_frame_time(clock) : 0;
     if (now <= 0) now = g_get_monotonic_time();
-    if (ns_page_layers_advance_videos(v->layers, g_get_monotonic_time()))
+    gint64 refresh = 0;
+    gint64 on_screen = pv_on_screen_time(clock, now, &refresh);
+    if (ns_page_layers_advance_videos(v->layers, on_screen, refresh))
         gtk_widget_queue_draw(v->area);
     gint64 interval = v->page_animating
                           ? NS_PROC_ANIM_FRAME_US - NS_PROC_ANIM_FRAME_SLACK_US
@@ -4396,7 +4419,7 @@ pv_perm_bar_show(NsProcView *v, ns_perm_kind kind, const char *origin)
     const ns_capability_info *info = ns_capability_info_get(kind);
     const char *what = info ? ns_i18n(info->prompt)
                             : "This site wants a permission";
-    char *text = g_strdup_printf("%s — %s", what, origin);
+    char *text = g_strdup_printf("%s: %s", what, origin);
     gtk_label_set_text(GTK_LABEL(v->perm_label), text);
     g_free(text);
     gtk_revealer_set_reveal_child(GTK_REVEALER(v->perm_revealer), TRUE);
@@ -6766,7 +6789,7 @@ build_search_bar(NsProcView *v)
 
     GtkWidget *prev = gtk_button_new_from_icon_name("go-up-symbolic");
     GtkWidget *next = gtk_button_new_from_icon_name("go-down-symbolic");
-    GtkWidget *close = gtk_button_new_from_icon_name("window-close-symbolic");
+    GtkWidget *close = ns_icon_button_new("nordstjernen-close-symbolic");
     set_label_with_shortcut(prev, ns_i18n("Previous match"), "Shift+Enter");
     set_label_with_shortcut(next, ns_i18n("Next match"), "Enter");
     set_label_with_shortcut(close, ns_i18n("Close"), "Esc");
@@ -6799,12 +6822,9 @@ static void
 build_perm_bar(NsProcView *v)
 {
     GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    gtk_widget_set_margin_top(bar, 4);
-    gtk_widget_set_margin_bottom(bar, 4);
-    gtk_widget_set_margin_start(bar, 8);
-    gtk_widget_set_margin_end(bar, 8);
+    gtk_widget_add_css_class(bar, "ns-panel");
 
-    GtkWidget *icon = gtk_image_new_from_icon_name("dialog-question-symbolic");
+    GtkWidget *icon = ns_icon_image_new("nordstjernen-shield-symbolic");
 
     v->perm_label = gtk_label_new("");
     gtk_label_set_xalign(GTK_LABEL(v->perm_label), 0.0);
@@ -6815,8 +6835,8 @@ build_perm_bar(NsProcView *v)
     gtk_widget_add_css_class(allow, "suggested-action");
     gtk_widget_set_tooltip_text(allow, ns_i18n("Allow and trust this site"));
     GtkWidget *deny = gtk_button_new_with_label(ns_i18n("Not now"));
-    GtkWidget *close = gtk_button_new_from_icon_name("window-close-symbolic");
-    gtk_button_set_has_frame(GTK_BUTTON(close), FALSE);
+    GtkWidget *close = ns_icon_button_new("nordstjernen-close-symbolic");
+    gtk_widget_add_css_class(close, "ns-icon-button");
     set_accessible_label(close, ns_i18n("Close"));
     g_signal_connect(allow, "clicked", G_CALLBACK(on_perm_allow), v);
     g_signal_connect(deny, "clicked", G_CALLBACK(on_perm_deny), v);
@@ -6829,6 +6849,7 @@ build_perm_bar(NsProcView *v)
     gtk_box_append(GTK_BOX(bar), close);
 
     GtkWidget *frame = gtk_frame_new(NULL);
+    gtk_widget_add_css_class(frame, "ns-permbar");
     gtk_frame_set_child(GTK_FRAME(frame), bar);
 
     v->perm_revealer = gtk_revealer_new();
@@ -6932,6 +6953,8 @@ ns_proc_view_new(void)
     g_signal_connect_swapped(v->vadj, "value-changed",
                              G_CALLBACK(scrollbars_wake), v);
 #else
+    gtk_widget_add_css_class(v->vscroll, "ns-page-scrollbar");
+    gtk_widget_add_css_class(v->hscroll, "ns-page-scrollbar");
     gtk_grid_attach(GTK_GRID(grid), v->vscroll, 1, 0, 1, 1);
     gtk_grid_attach(GTK_GRID(grid), v->hscroll, 0, 1, 1, 1);
 #endif
