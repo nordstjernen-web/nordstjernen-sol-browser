@@ -3343,11 +3343,19 @@ ns_ctx_putImageData(JSContext *ctx, JSValueConst this_val,
         rx = arx; ry = ary;
     }
     JSValue wv = JS_GetPropertyStr(ctx, argv[0], "width");
+    if (JS_IsException(wv)) return JS_EXCEPTION;
     JSValue hv = JS_GetPropertyStr(ctx, argv[0], "height");
+    if (JS_IsException(hv)) { JS_FreeValue(ctx, wv); return JS_EXCEPTION; }
     JSValue dv = JS_GetPropertyStr(ctx, argv[0], "data");
+    if (JS_IsException(dv)) {
+        JS_FreeValue(ctx, wv); JS_FreeValue(ctx, hv);
+        return JS_EXCEPTION;
+    }
     int iw = 0, ih = 0;
-    JS_ToInt32(ctx, &iw, wv); JS_ToInt32(ctx, &ih, hv);
+    int w_err = JS_ToInt32(ctx, &iw, wv);
+    int h_err = w_err ? -1 : JS_ToInt32(ctx, &ih, hv);
     JS_FreeValue(ctx, wv); JS_FreeValue(ctx, hv);
+    if (w_err || h_err) { JS_FreeValue(ctx, dv); return JS_EXCEPTION; }
     if (iw <= 0 || ih <= 0) { JS_FreeValue(ctx, dv); return JS_UNDEFINED; }
     if (iw > 32767 || ih > 32767) { JS_FreeValue(ctx, dv); return JS_UNDEFINED; }
     int64_t rw = argc >= 7 ? arw : iw, rh = argc >= 7 ? arh : ih;
@@ -3370,10 +3378,14 @@ ns_ctx_putImageData(JSContext *ctx, JSValueConst this_val,
 
     size_t byte_offset = 0, byte_len = 0, bpe = 0;
     JSValue ab = JS_GetTypedArrayBuffer(ctx, dv, &byte_offset, &byte_len, &bpe);
-    if (JS_IsException(ab)) { JS_FreeValue(ctx, dv); return JS_UNDEFINED; }
+    if (JS_IsException(ab)) { JS_FreeValue(ctx, dv); return JS_EXCEPTION; }
     size_t ab_len = 0;
     uint8_t *src = JS_GetArrayBuffer(ctx, &ab_len, ab);
-    if (!src || byte_len < (size_t)iw * (size_t)ih * 4u ||
+    if (!src) {
+        JS_FreeValue(ctx, ab); JS_FreeValue(ctx, dv);
+        return JS_HasException(ctx) ? JS_EXCEPTION : JS_UNDEFINED;
+    }
+    if (byte_len < (size_t)iw * (size_t)ih * 4u ||
         byte_offset + byte_len > ab_len) {
         JS_FreeValue(ctx, ab); JS_FreeValue(ctx, dv);
         return JS_UNDEFINED;
