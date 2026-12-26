@@ -76,6 +76,10 @@ Changelog:
   `bottom` stretch the button, and in a button with `appearance: none`. It
   used to stay at the top, as the search icon on YouTube did.
 * A WebAssembly start function can instantiate another module.
+* An absolutely positioned block without `top` that follows text starts below
+  that line, as in Chrome, instead of on top of it. A space between the text
+  before and after it is kept, and a line that holds only such boxes takes no
+  height.
 * IndexedDB stays fast as a store grows. Writing a record no longer scans
   the store's whole index, and reading a key range, counting, deleting a
   range or checking a unique index fetches only the matching rows. In a

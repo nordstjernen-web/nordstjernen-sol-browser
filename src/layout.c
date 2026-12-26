@@ -1504,7 +1504,7 @@ static gboolean is_inline_dom(const ns_node *n, GHashTable *styles);
 static gboolean
 abs_joins_inline_run(const ns_node *n, const ns_style *s, GHashTable *styles)
 {
-    if (!s || !s->specified_inline || !n->parent) return FALSE;
+    if (!s || !n->parent) return FALSE;
     const ns_style *parent = g_hash_table_lookup(styles, n->parent);
     if (parent && (style_is_flex_container(parent) ||
                    style_is_grid_container(parent)))
@@ -2104,6 +2104,7 @@ typedef struct ns_abs_static {
     double  rel_x;
     double  rel_y;
     gsize   byte_off;
+    gboolean at_block_start;
 } ns_abs_static;
 
 enum {
@@ -4488,10 +4489,12 @@ static char *pseudo_transformed_text(const ns_style *ps, const char *txt,
                                      const ns_node *owner);
 
 static void
-append_abs_placeholder(collector_ctx *ctx, gconstpointer key)
+append_abs_placeholder(collector_ctx *ctx, gconstpointer key,
+                       const ns_style *style)
 {
     if (!ctx->atomics || !ctx->abs_placeholders || !g_abs_ph_set) return;
     ns_box *ph = box_new(NS_BOX_BLOCK);
+    ph->static_below_line = !style->specified_inline;
     ns_atomic_raw rec = { .start = ctx->out->len, .box = ph,
                           .out_of_flow = TRUE };
     g_string_append(ctx->out, "\xef\xbf\xbc");
@@ -4565,7 +4568,7 @@ append_pseudo_inline(collector_ctx *ctx, const ns_style *ps,
     if (style_is_absolute_or_fixed(ps)) {
         register_abs_pseudo(host, ps);
         if (!keyword_is(ps->values[NS_CSS_POSITION], "fixed"))
-            append_abs_placeholder(ctx, ps);
+            append_abs_placeholder(ctx, ps, ps);
         return;
     }
     if (append_pseudo_image(ctx, ps, host)) return;
@@ -4998,7 +5001,7 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
             e.fixed = fixed;
             g_array_append_val(g_abs_pending, e);
         }
-        if (!fixed) append_abs_placeholder(ctx, n);
+        if (!fixed) append_abs_placeholder(ctx, n, s);
         return;
     }
 
@@ -10088,6 +10091,31 @@ inline_last_baseline(const ns_text_measure *measured,
     return top + ascent + shift;
 }
 
+static gboolean
+inline_run_ends_in_abs_line(const ns_box *box)
+{
+    if (!box->inline_atomics || !g_abs_ph_set) return FALSE;
+    gsize end = strlen(box->text);
+    for (guint found = 1; found > 0; ) {
+        found = 0;
+        for (guint i = 0; i < box->inline_atomics->len; i++) {
+            const ns_inline_atomic *a =
+                &g_array_index(box->inline_atomics, ns_inline_atomic, i);
+            if (a->byte_off + strlen("\xef\xbf\xbc") != end || !a->box ||
+                !g_hash_table_contains(g_abs_ph_set, a->box))
+                continue;
+            end = a->byte_off;
+            found++;
+        }
+    }
+    if (!box->text[end] || end == 0) return FALSE;
+    char *flow = g_strndup(box->text, end);
+    gboolean breaks = g_str_has_suffix(flow, "\n") ||
+                      g_str_has_suffix(flow, "\xe2\x80\xa8");
+    g_free(flow);
+    return breaks;
+}
+
 static void
 inline_run_clamp_lines(ns_box *box, NsPangoLayout *layout, int lines)
 {
@@ -10284,6 +10312,9 @@ inline_layout(ns_box *box, double content_width, const ns_style *parent_style)
     double *line_offsets = inline_atomic_line_offsets(box, layout, parent_style,
                                                       lh_control, line_heights,
                                                       line_count);
+    int flow_lines = line_count;
+    if (line_count > 1 && inline_run_ends_in_abs_line(box))
+        line_heights[--flow_lines] = 0;
     if (g_abs_static && g_abs_ph_set && box->inline_atomics) {
         double indent = ns_inline_text_indent_px(box, parent_style, content_width);
         for (guint i = 0; i < box->inline_atomics->len; i++) {
@@ -10301,9 +10332,15 @@ inline_layout(ns_box *box, double content_width, const ns_style *parent_style)
             for (int j = 0; j < line_index && j < line_count; j++)
                 line_y += line_heights[j];
             ns_abs_static *st = g_new0(ns_abs_static, 1);
+            NsPangoLayoutLine *line =
+                ns_pango_layout_get_line_readonly(layout, line_index);
+            gboolean below = a->box->static_below_line && line &&
+                             (gsize)line->start_index < a->byte_off &&
+                             line_index < line_count;
             st->run   = box;
             st->rel_x = indent + (double)pos.x / NS_PANGO_SCALE;
-            st->rel_y = line_y;
+            st->at_block_start = a->box->static_below_line;
+            st->rel_y = below ? line_y + line_heights[line_index] : line_y;
             st->byte_off = a->byte_off;
             g_hash_table_insert(g_abs_static, (gpointer)key, st);
         }
@@ -10337,7 +10374,8 @@ inline_layout(ns_box *box, double content_width, const ns_style *parent_style)
     else if (line_heights[0] > measured_h)
         box->first_baseline += (line_heights[0] - measured_h) / 2.0;
     box->last_baseline = inline_last_baseline(&measured, line_heights, line_offsets,
-                                              shown_lines, box->first_baseline);
+                                              MIN(shown_lines, flow_lines),
+                                              box->first_baseline);
     if (inline_run_holds_only_abs_placeholders(box, parent_style)) {
         box->phantom_line = TRUE;
         box->content_height = 0;
@@ -24818,8 +24856,14 @@ process_absolute_boxes(ns_box *root, GHashTable *styles, double viewport_width)
             : abs_flex_parent_box(e.dom, box_map);
         gboolean static_rtl = FALSE;
         double static_right = 0;
+        double base_x = static_cb->x + static_cb->margin.left +
+                        static_cb->border.left + static_cb->padding.left;
         if (st && st->run) {
             abs_place_at_static_run(abox, st);
+            if (st->at_block_start)
+                abox->x = static_abs_x_from_ancestors(
+                    static_cb, e.dom, box_map, base_x, &static_rtl,
+                    &static_right);
         } else {
             double static_y = static_cb->y + static_cb->margin.top +
                               static_cb->border.top + static_cb->padding.top;
@@ -24827,8 +24871,6 @@ process_absolute_boxes(ns_box *root, GHashTable *styles, double viewport_width)
                 static_y = batch_y[i];
             else
                 static_abs_y_walk(static_cb, e.dom, &static_y);
-            double base_x = static_cb->x + static_cb->margin.left +
-                            static_cb->border.left + static_cb->padding.left;
             abox->x = static_abs_x_from_ancestors(static_cb, e.dom, box_map, base_x,
                                                    &static_rtl, &static_right);
             abox->y = static_y;
@@ -24964,7 +25006,8 @@ process_absolute_boxes(ns_box *root, GHashTable *styles, double viewport_width)
                             (!arv || length_is_auto(arv));
         gboolean static_y = (!atv || length_is_auto(atv)) &&
                             (!abv || length_is_auto(abv));
-        if (static_x && static_rtl && !(st && st->run))
+        if (static_x && static_rtl &&
+            (!st || !st->run || st->at_block_start))
             shift_box_tree(abox, static_right - (abox->margin.left + abox->border.left +
                                                  abox->padding.left + abox->content_width +
                                                  abox->padding.right + abox->border.right +
