@@ -471,6 +471,9 @@ if not is_mobile
       endif
     else
       audio_output_sources += files('audio/audio_output_inline.c')
+      if host_machine.system() == 'darwin'
+        audio_deps += [dependency('appleframeworks', modules: ['CoreAudio'])]
+      endif
     endif
 
     executable(

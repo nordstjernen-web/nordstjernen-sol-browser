@@ -10,6 +10,7 @@ int  ns_audio_rate_followable(int rate);
 
 int  ns_audio_output_init(int rate);
 int  ns_audio_output_set_rate(int rate);
+double ns_audio_output_delay(void);
 void ns_audio_decoder_init(const char *tmp_dir);
 void ns_audio_output_lock(void);
 void ns_audio_output_unlock(void);

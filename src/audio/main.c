@@ -49,6 +49,7 @@
 #define NS_AUDIO_MAX_BYTES   (256u * 1024u * 1024u)
 #define NS_AUDIO_MAX_FLOATS  ((size_t)200u * 1024u * 1024u)
 #define NS_AUDIO_SPEED_FRAMES 512
+#define NS_AUDIO_MIX_GAP_US   100000
 #define NS_AUDIO_MAX_STREAMS 8
 #define NS_AUDIO_STREAM_FRAMES ((size_t)g_dev_rate * 2u)
 #define NS_AUDIO_STREAM_HIGH   ((size_t)g_dev_rate / 2u)
@@ -116,6 +117,7 @@ typedef struct {
 
 static int               g_output_ok;
 static int               g_dev_rate = NS_AUDIO_DEFAULT_RATE;
+static gint64            g_mixed_us;
 static ns_audio_stream   g_streams[NS_AUDIO_MAX_STREAMS];
 static ns_audio_player   g_players[NS_AUDIO_MAX_PLAYERS];
 
@@ -332,6 +334,47 @@ ns_audio_mix(float *out, int nframes)
         if (out[i] > 1.0f) out[i] = 1.0f;
         else if (out[i] < -1.0f) out[i] = -1.0f;
     }
+    g_mixed_us = g_get_monotonic_time();
+}
+
+typedef struct {
+    char     token[64];
+    double   heard;
+    gint64   at_us;
+    unsigned serial;
+} ns_audio_position;
+
+static ns_audio_position
+player_position(const ns_audio_player *p, double delay)
+{
+    ns_audio_position pos = { .serial = p->seek_serial };
+    memcpy(pos.token, p->token, sizeof pos.token);
+    gint64 now = g_get_monotonic_time();
+    pos.at_us = now - g_mixed_us < NS_AUDIO_MIX_GAP_US ? g_mixed_us : now;
+    double mixed = p->seek_pending ? p->seek_target
+                                   : (double)p->cursor / g_dev_rate;
+    pos.heard = p->timeline_offset + mixed - delay * p->speed;
+    return pos;
+}
+
+static void
+emit_position(const ns_audio_position *pos)
+{
+    emit("pos %s %.4f %u %lld", pos->token, pos->heard, pos->serial,
+         (long long)pos->at_us);
+}
+
+static void
+announce_position(const char *token)
+{
+    double delay = ns_audio_output_delay();
+    ns_audio_position pos;
+    ns_audio_output_lock();
+    ns_audio_player *p = player_find(token);
+    int known = p && p->pcm && p->playing;
+    if (known) pos = player_position(p, delay);
+    ns_audio_output_unlock();
+    if (known) emit_position(&pos);
 }
 
 int
@@ -1437,6 +1480,7 @@ cmd_play(const char *token)
     p->playing = 1;
     ns_audio_output_unlock();
     emit("playing %s", token);
+    announce_position(token);
 }
 
 static void
@@ -1452,7 +1496,9 @@ cmd_resume(const char *token)
         p->playing = 1;
     }
     ns_audio_output_unlock();
-    if (can_resume) emit("playing %s", token);
+    if (!can_resume) return;
+    emit("playing %s", token);
+    announce_position(token);
 }
 
 static void
@@ -1526,6 +1572,7 @@ cmd_seek(const char *token, double seconds, unsigned serial)
 #ifdef NS_HAVE_LIBAV
     if (frame < p->base && p->in_fmt) {
         ain_restart_at(p, seconds, frame);
+        announce_position(token);
         return;
     }
 #endif
@@ -1536,6 +1583,20 @@ cmd_seek(const char *token, double seconds, unsigned serial)
     p->cursor = frame;
     p->reached_end = 0;
     ns_audio_output_unlock();
+    announce_position(token);
+}
+
+static void
+cmd_sync(const char *token, double heard, unsigned serial, gint64 at_us)
+{
+    double delay = ns_audio_output_delay();
+    double speed = 1.0;
+    ns_audio_output_lock();
+    ns_audio_player *p = player_find(token);
+    if (p) speed = p->speed;
+    ns_audio_output_unlock();
+    double passed = (double)(g_get_monotonic_time() - at_us) / 1e6;
+    cmd_seek(token, heard + (passed + delay) * speed, serial);
 }
 
 static void
@@ -1743,19 +1804,16 @@ cmd_stop(const char *token)
 static void
 poll_players(void)
 {
-    struct { char token[64]; double pos; unsigned serial; int ended; int active; }
+    struct { ns_audio_position pos; int ended; int active; }
         snap[NS_AUDIO_MAX_PLAYERS];
     int m = 0;
+    double delay = ns_audio_output_delay();
     ns_audio_output_lock();
     for (int i = 0; i < NS_AUDIO_MAX_PLAYERS; i++) {
         ns_audio_player *p = &g_players[i];
         if (!p->used || !p->pcm) continue;
         if (p->playing || p->reached_end) {
-            memcpy(snap[m].token, p->token, sizeof snap[m].token);
-            snap[m].pos = p->timeline_offset +
-                          (p->seek_pending ? p->seek_target
-                           : (double)p->cursor / g_dev_rate);
-            snap[m].serial = p->seek_serial;
+            snap[m].pos = player_position(p, delay);
             snap[m].ended = p->reached_end && !p->incomplete;
             snap[m].active = p->playing;
             if (p->reached_end && p->incomplete) p->drained = 1;
@@ -1766,9 +1824,8 @@ poll_players(void)
     ns_audio_output_unlock();
 
     for (int i = 0; i < m; i++) {
-        if (snap[i].active)
-            emit("pos %s %.3f %u", snap[i].token, snap[i].pos, snap[i].serial);
-        if (snap[i].ended) emit("ended %s", snap[i].token);
+        if (snap[i].active) emit_position(&snap[i].pos);
+        if (snap[i].ended) emit("ended %s", snap[i].pos.token);
     }
 }
 
@@ -1836,6 +1893,13 @@ main(void)
             char *serial = next_token(&cur);
             cmd_seek(token, v ? atof(v) : 0.0,
                      serial ? (unsigned)strtoul(serial, NULL, 10) : 0u);
+        } else if (strcmp(op, "sync") == 0) {
+            char *v = next_token(&cur);
+            char *serial = next_token(&cur);
+            char *at = next_token(&cur);
+            if (v && serial && at)
+                cmd_sync(token, atof(v), (unsigned)strtoul(serial, NULL, 10),
+                         strtoll(at, NULL, 10));
         } else if (strcmp(op, "complete") == 0) {
             char *v = next_token(&cur);
             cmd_complete(token, v ? atoi(v) : 1);

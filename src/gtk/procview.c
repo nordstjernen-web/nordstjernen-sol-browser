@@ -32,6 +32,8 @@
 #define NS_PROC_FRAME_WAKE_MS  16
 #define NS_PROC_UNPRESENTED_TICK_MS 100
 #define NS_PROC_AUDIO_POLL_MS  250
+#define NS_PROC_AUDIO_START_POLL_MS 25
+#define NS_PROC_AUDIO_START_POLLS   60
 #define NS_PROC_ANIM_FRAME_US  (G_USEC_PER_SEC / 60)
 #define NS_PROC_ANIM_FRAME_SLACK_US (NS_PROC_ANIM_FRAME_US / 4)
 #define NS_PROC_RELOAD_RESTART_US (1000 * 1000)
@@ -261,6 +263,7 @@ struct NsProcView {
     GSubprocess  *audio_proc;
     GOutputStream *audio_in;
     guint         audio_poll_id;
+    guint         audio_start_polls;
 
     NsProcNotify notify;
     gpointer     notify_ud;
@@ -1116,11 +1119,33 @@ pv_audio_poll(gpointer data)
     NsProcView *v = data;
     if (!v->audio_in) {
         v->audio_poll_id = 0;
+        v->audio_start_polls = 0;
         return G_SOURCE_REMOVE;
     }
     g_output_stream_write_all(v->audio_in, "poll\n", 5, NULL, NULL, NULL);
     g_output_stream_flush(v->audio_in, NULL, NULL);
-    return G_SOURCE_CONTINUE;
+    if (!v->audio_start_polls || --v->audio_start_polls)
+        return G_SOURCE_CONTINUE;
+    v->audio_poll_id = g_timeout_add(NS_PROC_AUDIO_POLL_MS, pv_audio_poll, v);
+    return G_SOURCE_REMOVE;
+}
+
+static void
+pv_audio_poll_start(NsProcView *v)
+{
+    if (!v->audio_start_polls) {
+        if (v->audio_poll_id) g_source_remove(v->audio_poll_id);
+        v->audio_poll_id = g_timeout_add(NS_PROC_AUDIO_START_POLL_MS,
+                                         pv_audio_poll, v);
+    }
+    v->audio_start_polls = NS_PROC_AUDIO_START_POLLS;
+}
+
+static gboolean
+pv_audio_command_starts_sound(const char *cmd)
+{
+    return g_str_has_prefix(cmd, "play ") || g_str_has_prefix(cmd, "seek ") ||
+           g_str_has_prefix(cmd, "resume ");
 }
 
 static void
@@ -1177,6 +1202,7 @@ pv_audio_pump(NsProcView *v, const char *commands)
         g_output_stream_write_all(v->audio_in, line, strlen(line),
                                   NULL, NULL, NULL);
         g_free(line);
+        if (pv_audio_command_starts_sound(lines[i])) pv_audio_poll_start(v);
     }
     g_output_stream_flush(v->audio_in, NULL, NULL);
     g_strfreev(lines);
@@ -1188,6 +1214,7 @@ pv_audio_shutdown(NsProcView *v)
     if (v->audio_poll_id) {
         g_source_remove(v->audio_poll_id);
         v->audio_poll_id = 0;
+        v->audio_start_polls = 0;
     }
     if (!v->audio_proc) return;
     if (v->audio_in) {

@@ -30,8 +30,12 @@ static gboolean ns_video_is_layered(const ns_video_cache *cache,
 #define NS_VIDEO_REFRESH_HZ       60.0
 #define NS_VIDEO_AHEAD_MAX_S      1.50
 #define NS_VIDEO_STALL_DECAY_S    8.0
-#define NS_VIDEO_AUDIO_DRIFT_S 0.25
-#define NS_VIDEO_AUDIO_RESYNC_GAP_US (2 * G_USEC_PER_SEC)
+#define NS_VIDEO_SOUND_WAIT_US    (1500 * 1000)
+#define NS_VIDEO_SOUND_MOVED_S    0.010
+#define NS_VIDEO_SOUND_EXACT_S    0.004
+#define NS_VIDEO_SOUND_STEP_S     0.012
+#define NS_VIDEO_SOUND_JUMP_S     0.080
+#define NS_VIDEO_SOUND_RESYNC_US  (700 * 1000)
 #define NS_VIDEO_AUDIO_HOLD_AFTER_US (250 * 1000)
 #define NS_VIDEO_AHEAD_BYTES      (64u * 1024u * 1024u)
 #define NS_VIDEO_PREROLL_MAX_US   G_GINT64_CONSTANT(2000000)
@@ -752,11 +756,19 @@ ns_video_audio_start(ns_video_cache *cache, ns_video *v)
 }
 
 static void
+ns_video_await_sound(ns_video *v)
+{
+    if (v->playing && v->audio_opened && !v->muted)
+        v->sound_wait_us = g_get_monotonic_time();
+}
+
+static void
 ns_video_audio_pause(ns_video_cache *cache, ns_video *v)
 {
     if (!cache || !cache->audio_cb || !v || !v->audio_opened) return;
     ns_video_emit_audio(cache, "pause %s", v->token);
     v->audio_held = FALSE;
+    v->sound_wait_us = 0;
 }
 
 static void
@@ -766,6 +778,7 @@ ns_video_audio_stop(ns_video_cache *cache, ns_video *v)
     ns_video_emit_audio(cache, "stop %s", v->token);
     v->audio_opened = FALSE;
     v->audio_held = FALSE;
+    v->sound_wait_us = 0;
 }
 
 static void
@@ -802,30 +815,53 @@ ns_video_cache_by_token(ns_video_cache *cache, const char *token)
     return NULL;
 }
 
+static double
+ns_video_sound_offset(const ns_video *v, double heard, gint64 at_us)
+{
+    double off = heard - ns_video_clock(v, at_us);
+    return v->loop && v->duration > 0.0 ? remainder(off, v->duration) : off;
+}
+
 static void
-ns_video_correct_audio_drift(ns_video_cache *cache, ns_video *v,
-                             double audio_pos, gint64 now_us)
+ns_video_follow_sound(ns_video_cache *cache, ns_video *v, double heard,
+                      gint64 at_us, gint64 now_us)
 {
     if (!v->playing || v->muted || !v->audio_opened || v->audio_held ||
-        v->stalled || v->clock_us == 0 || !cache->audio_cb ||
-        now_us - v->audio_resync_us < NS_VIDEO_AUDIO_RESYNC_GAP_US)
+        v->stalled || v->clock_us == 0 || !cache->audio_cb)
         return;
-    double video_pos = ns_video_clock(v, now_us);
-    if (fabs(audio_pos - video_pos) < NS_VIDEO_AUDIO_DRIFT_S * MAX(v->speed, 1.0))
+    if (v->sound_wait_us) {
+        if (heard < v->cur_time + NS_VIDEO_SOUND_MOVED_S) return;
+        v->sound_wait_us = 0;
+        ns_video_set_clock(v, at_us, heard);
         return;
-    ns_video_emit_seek(cache, v, video_pos);
-    v->audio_resync_us = now_us;
+    }
+    double off = ns_video_sound_offset(v, heard, at_us);
+    double size = fabs(off) / MAX(v->speed, 1.0);
+    if (size < NS_VIDEO_SOUND_EXACT_S) return;
+    if (size > NS_VIDEO_SOUND_JUMP_S) {
+        if (now_us - v->audio_resync_us < NS_VIDEO_SOUND_RESYNC_US) return;
+        double t = ns_video_clock(v, now_us);
+        if (v->loop && v->duration > 0.0) t = fmod(t, v->duration);
+        ns_video_emit_audio(cache, "sync %s %.4f %u %lld", v->token, t,
+                            ++v->audio_seek_serial, (long long)now_us);
+        v->audio_resync_us = now_us;
+        return;
+    }
+    off = CLAMP(off / 2.0, -NS_VIDEO_SOUND_STEP_S, NS_VIDEO_SOUND_STEP_S);
+    ns_video_set_clock(v, now_us, ns_video_clock(v, now_us) + off);
 }
 
 static void
 ns_video_follow_audio_clock(ns_video_cache *cache, ns_video *v,
-                            double audio_pos, gint64 now_us)
+                            double audio_pos, gint64 at_us)
 {
     if (!v->playing || !v->audio_opened || v->audio_held) return;
+    v->sound_wait_us = 0;
+    audio_pos = MAX(audio_pos, 0.0);
     v->cur_time = audio_pos;
     v->prev_tick_time = audio_pos;
     v->last_emit_time = audio_pos;
-    ns_video_set_clock(v, now_us, audio_pos);
+    ns_video_set_clock(v, at_us, audio_pos);
     ns_video_emit_js(cache, v, "pos", audio_pos);
 }
 
@@ -872,17 +908,19 @@ ns_video_cache_audio_feedback(ns_video_cache *cache, const char *line,
     char kind[16], token[16];
     double value = 0.0;
     guint seek_serial = 0;
-    int fields = sscanf(line, "%15s %15s %lf %u", kind, token, &value,
-                        &seek_serial);
+    long long at_us = 0;
+    int fields = sscanf(line, "%15s %15s %lf %u %lld", kind, token, &value,
+                        &seek_serial, &at_us);
     if (fields < 2) return FALSE;
     ns_video *v = ns_video_cache_by_token(cache, token);
     if (!v) return FALSE;
     if (fields >= 3 && strcmp(kind, "pos") == 0) {
         if (seek_serial != v->audio_seek_serial) return TRUE;
+        if (fields < 5 || at_us > now_us) at_us = now_us;
         if (v->player)
-            ns_video_correct_audio_drift(cache, v, value, now_us);
+            ns_video_follow_sound(cache, v, value, at_us, now_us);
         else
-            ns_video_follow_audio_clock(cache, v, value, now_us);
+            ns_video_follow_audio_clock(cache, v, value, at_us);
     } else if (strcmp(kind, "ended") == 0 && !v->player && !v->loop &&
                v->playing && v->audio_opened && !v->audio_held) {
         ns_video_audio_ended(cache, v);
@@ -967,7 +1005,9 @@ ns_video_pause(ns_video *v, gint64 now_us)
 {
     if (!v || !v->player || !v->playing) return;
     v->cur_time = ns_video_clock(v, now_us);
+    if (!v->loop) v->cur_time = MAX(v->cur_time, v->prev_tick_time);
     v->playing = FALSE;
+    v->rolling = FALSE;
 }
 
 static gboolean
@@ -1241,8 +1281,10 @@ ns_video_cache_seek_node(ns_video_cache *cache, const void *dom_node,
         ns_video_mse_seek(cache, v, from, t);
     else
         ns_video_show_frame_at(v, t);
+    v->rolling = FALSE;
     if (v->audio_opened)
         ns_video_emit_seek(cache, v, t);
+    ns_video_await_sound(v);
     ns_video_emit_js(cache, v, "pos", t);
     double pts = 0.0;
     if (ns_video_take_presented(v, &pts))
@@ -1285,6 +1327,7 @@ ns_video_cache_set_node_playing(ns_video_cache *cache, const void *dom_node,
         ns_video_audio_start(cache, v);
         if (restart && v->audio_opened)
             ns_video_emit_seek(cache, v, 0.0);
+        ns_video_await_sound(v);
     } else {
         if (v->player) {
             ns_video_pause(v, now_us);
@@ -1402,6 +1445,7 @@ ns_video_cache_toggle(ns_video_cache *cache, ns_video *v, gint64 now_us)
     else ns_video_audio_start(cache, v);
     if (restart && v->audio_opened)
         ns_video_emit_seek(cache, v, 0.0);
+    ns_video_await_sound(v);
     return TRUE;
 }
 
@@ -2871,6 +2915,15 @@ ns_video_prefetch(ns_video *v, double t)
 }
 
 static gboolean
+ns_video_waits_for_sound(ns_video *v, gint64 now_us)
+{
+    if (!v->sound_wait_us) return FALSE;
+    if (now_us - v->sound_wait_us < NS_VIDEO_SOUND_WAIT_US) return TRUE;
+    v->sound_wait_us = 0;
+    return FALSE;
+}
+
+static gboolean
 ns_video_preroll(ns_video *v, gint64 now_us, gboolean *changed)
 {
     if (v->prerolled || v->loop) return TRUE;
@@ -3003,11 +3056,13 @@ ns_video_cache_tick(ns_video_cache *cache, gint64 now_us)
             ns_video_audio_start(cache, v);
             if (v->audio_opened && v->cur_time > 0)
                 ns_video_emit_seek(cache, v, v->cur_time);
+            if (!v->rolling) ns_video_await_sound(v);
         }
 
-        if (v->clock_us == 0)
+        if (v->clock_us == 0 || ns_video_waits_for_sound(v, now_us))
             ns_video_set_clock(v, now_us, v->cur_time);
         double elapsed = ns_video_clock(v, now_us);
+        if (!v->loop) elapsed = MAX(elapsed, v->prev_tick_time);
         if (g_getenv("NS_DBG_CLOCK") && v->mse_id)
             g_printerr("[clock] elapsed=%.2f prev=%.2f cur=%.2f edge=%.2f\n",
                        elapsed, v->prev_tick_time, v->cur_time,
@@ -3064,6 +3119,7 @@ ns_video_cache_tick(ns_video_cache *cache, gint64 now_us)
 
         if (v->loop && t + 1e-3 < v->prev_tick_time)
             ns_video_audio_resync(cache, v);
+        if (t > v->prev_tick_time) v->rolling = TRUE;
         v->prev_tick_time = t;
 
         gboolean ended = FALSE;

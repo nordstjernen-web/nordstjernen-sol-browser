@@ -215,6 +215,24 @@ The inline player drives the helper — `open`/`play`/`pause`/`seek`/
 side-channel to the shell, which spawns and pumps the helper
 (`src/gtk/procview.c`), and looping re-syncs the audio at each wrap.
 
+### Keeping picture and sound together
+
+The sound is the master. The helper reports `pos <token> <seconds> <serial>
+<time>`: the position that is **heard** at that monotonic time. For that it
+subtracts what is still on its way to the ear (`ns_audio_output_delay`): its own
+buffers and, on macOS, the latency CoreAudio reports for the device, which is
+large for wireless headphones. The shell asks every 250 ms, and every 25 ms
+for a moment after a start or a seek.
+
+`ns_video_follow_sound` in `src/video.c` compares that with the video clock:
+
+- **Start and seek:** the picture waits until the reported position moves, so
+  both begin together. It waits 1.5 s at most.
+- **Small differences** (up to 80 ms) move the video clock by at most 12 ms
+  per report, which is not visible.
+- **Larger ones**, and sound that joins a running video after unmuting, move the
+  sound with `sync <token> <seconds> <serial> <time>`.
+
 ### Playback speed
 
 `playbackRate` changes the video clock (`ns_video_clock` in `src/video.c`)
