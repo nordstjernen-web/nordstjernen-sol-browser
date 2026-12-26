@@ -409,6 +409,8 @@ smil_paced_segment(const smil_el *el, const char *const *vals, guint n,
 static guint
 smil_discrete_index(const smil_el *el, guint n, double p)
 {
+    if (!isfinite(p) || p < 0.0) p = 0.0;
+    else if (p > 1.0) p = 1.0;
     if (smil_key_times_usable(el, n)) {
         guint i = 0;
         while (i + 1 < n && p >= g_array_index(el->key_times, double, i + 1)) i++;
@@ -423,6 +425,8 @@ smil_sample(const smil_el *el, const char *const *vals, guint n, double p)
 {
     if (n == 0) return NULL;
     if (n == 1) return g_strdup(vals[0]);
+    if (!isfinite(p) || p < 0.0) p = 0.0;
+    else if (p > 1.0) p = 1.0;
     if (el->calc != SMIL_DISCRETE) {
         guint seg = 0;
         double local = 0;
@@ -580,11 +584,18 @@ smil_eval(const smil_el *el, double active_time, gboolean ended,
     double p = 0, iteration = 0;
     if (el->dur > 0) {
         double q = active_time / el->dur;
-        iteration = floor(q);
-        p = q - iteration;
-        if (ended && iteration > 0 && p < 1e-9) {
-            iteration -= 1;
-            p = 1;
+        if (!isfinite(q) || q < 0.0) {
+            iteration = 0;
+            p = ended ? 1.0 : 0.0;
+        } else {
+            iteration = floor(q);
+            p = q - iteration;
+            if (!isfinite(p) || p < 0.0) p = 0.0;
+            else if (p > 1.0) p = 1.0;
+            if (ended && iteration > 0 && p < 1e-9) {
+                iteration -= 1;
+                p = 1;
+            }
         }
     }
     if (el->kind == SMIL_MOTION && el->path && el->path->len > 0)
@@ -657,7 +668,7 @@ smil_parse_clock(const char *s, double *out)
         else if (*p == 'h')                  { v *= 3600.0; p += 1; }
         else if (*p == 's')                  { p += 1; }
     }
-    if (*smil_skip_ws(p)) return FALSE;
+    if (*smil_skip_ws(p) || !isfinite(v)) return FALSE;
     *out = sign * v;
     return TRUE;
 }
@@ -671,7 +682,7 @@ smil_parse_number_list(const char *s)
         gsize len = smil_number_span(p);
         if (!len) { p++; continue; }
         double v = smil_span_value(p, len);
-        g_array_append_val(out, v);
+        if (isfinite(v)) g_array_append_val(out, v);
         p += len;
     }
     return out;
@@ -1304,7 +1315,9 @@ static void
 smil_queue_event(ns_smil *s, const smil_el *el, ns_smil_event_kind kind,
                  double iteration)
 {
-    smil_event ev = { el->node, kind, (int)MIN(iteration, (double)G_MAXINT) };
+    int iter = (!isfinite(iteration) || iteration <= 0.0) ? 0
+        : iteration >= (double)G_MAXINT ? G_MAXINT : (int)iteration;
+    smil_event ev = { el->node, kind, iter };
     if (s->events->len < SMIL_MAX_EVENTS) g_array_append_val(s->events, ev);
 }
 
