@@ -2,12 +2,14 @@
  * QuickJS Intl.PluralRules implementation
  */
 
+#include <stdlib.h>
 #include <string.h>
 #include <math.h>
 
 #include "../quickjs.h"
 #include "../cutils.h"
 #include "intl_private.h"
+#include "plural-data.h"
 
 static JSClassID js_pluralrules_class_id;
 
@@ -31,373 +33,295 @@ enum {
 };
 static const char *pr_compactdisplay_names[] = {"short", "long"};
 
-enum {
-    PR_ROUNDINGMODE_CEIL = 0,
-    PR_ROUNDINGMODE_FLOOR,
-    PR_ROUNDINGMODE_EXPAND,
-    PR_ROUNDINGMODE_TRUNC,
-    PR_ROUNDINGMODE_HALFCEIL,
-    PR_ROUNDINGMODE_HALFFLOOR,
-    PR_ROUNDINGMODE_HALFEXPAND,
-    PR_ROUNDINGMODE_HALFTRUNC,
-    PR_ROUNDINGMODE_HALFEVEN,
-};
 static const char *pr_roundingmode_names[] = {"ceil", "floor", "expand", "trunc", "halfCeil", "halfFloor", "halfExpand", "halfTrunc", "halfEven"};
-
-enum {
-    PR_ROUNDINGPRIORITY_AUTO = 0,
-    PR_ROUNDINGPRIORITY_MOREPRECISION,
-    PR_ROUNDINGPRIORITY_LESSPRECISION,
-};
 static const char *pr_roundingpriority_names[] = {"auto", "morePrecision", "lessPrecision"};
-
-enum {
-    PR_TRAILINGZERO_AUTO = 0,
-    PR_TRAILINGZERO_STRIPIFINTEGER,
-};
 static const char *pr_trailingzero_names[] = {"auto", "stripIfInteger"};
+
+#define PR_ROUNDINGMODE_HALFEXPAND 6
+#define PR_DIGITS_MODULUS UINT64_C(1000000000000000000)
 
 typedef struct {
     char *locale;
     int type;
     int notation;
-    int compactDisplay;      /* only meaningful when notation == compact */
-    int minimumIntegerDigits;
-    int minimumFractionDigits;
-    int maximumFractionDigits;
-    int minimumSignificantDigits;
-    int maximumSignificantDigits;
-    int hasSignificantDigits;
-    int roundingIncrement;
-    int roundingMode;
-    int roundingPriority;
-    int trailingZeroDisplay;
+    int compactDisplay;
+    const PluralRuleSet *rules;
+    JSValue formatter;
 } JSPluralRulesData;
+
+typedef struct {
+    uint64_t low;
+    BOOL overflow;
+} PluralDigits;
+
+typedef struct {
+    PluralDigits i, f, t;
+    int v, w, e;
+} PluralOperands;
 
 static void js_pluralrules_finalizer(JSRuntime *rt, JSValue val)
 {
     JSPluralRulesData *s = JS_GetOpaque(val, js_pluralrules_class_id);
     if (s) {
+        JS_FreeValueRT(rt, s->formatter);
         js_free_rt(rt, s->locale);
         js_free_rt(rt, s);
     }
 }
 
+static void js_pluralrules_mark(JSRuntime *rt, JSValueConst val,
+                                JS_MarkFunc *mark_func)
+{
+    JSPluralRulesData *s = JS_GetOpaque(val, js_pluralrules_class_id);
+    if (s)
+        JS_MarkValue(rt, s->formatter, mark_func);
+}
+
 static JSClassDef js_pluralrules_class = {
     "PluralRules",
     .finalizer = js_pluralrules_finalizer,
+    .gc_mark = js_pluralrules_mark,
 };
 
 const char *plural_category_names[PLURAL_COUNT] = {
     "zero", "one", "two", "few", "many", "other"
 };
 
-/* Return plural categories array for locale and type.
-   bitmap: bit i set => include PLURAL_* category i.
-   For cardinal: returns categories in canonical order. */
-static JSValue js_pluralrules_get_categories(JSContext *ctx, const char *locale, int type)
+static BOOL plural_list_contains(const char *list, const char *name, size_t len)
 {
-    JSValue arr;
-    int bitmap;
-    int i;
-    uint32_t idx;
-
-    if (type == PR_TYPE_ORDINAL) {
-        bitmap = (1 << PLURAL_ONE) | (1 << PLURAL_TWO) | (1 << PLURAL_FEW) | (1 << PLURAL_OTHER);
-    } else if (!strcmp(locale, "ar")) {
-        bitmap = (1 << PLURAL_ZERO) | (1 << PLURAL_ONE) | (1 << PLURAL_TWO) |
-                 (1 << PLURAL_FEW) | (1 << PLURAL_MANY) | (1 << PLURAL_OTHER);
-    } else if (!strcmp(locale, "fa")) {
-        bitmap = (1 << PLURAL_ONE) | (1 << PLURAL_OTHER);
-    } else if (!strcmp(locale, "fr")) {
-        bitmap = (1 << PLURAL_ONE) | (1 << PLURAL_MANY) | (1 << PLURAL_OTHER);
-    } else if (!strcmp(locale, "gv")) {
-        bitmap = (1 << PLURAL_ONE) | (1 << PLURAL_TWO) | (1 << PLURAL_FEW) |
-                 (1 << PLURAL_MANY) | (1 << PLURAL_OTHER);
-    } else if (!strcmp(locale, "ko") || !strcmp(locale, "ja") ||
-               strstart(locale, "zh", NULL)) {
-        bitmap = (1 << PLURAL_OTHER);
-    } else if (!strcmp(locale, "sl")) {
-        bitmap = (1 << PLURAL_ONE) | (1 << PLURAL_TWO) | (1 << PLURAL_FEW) | (1 << PLURAL_OTHER);
-    } else if (strstart(locale, "ru", NULL)) {
-        bitmap = (1 << PLURAL_ONE) | (1 << PLURAL_FEW) | (1 << PLURAL_MANY) | (1 << PLURAL_OTHER);
-    } else {
-        /* Default: en, etc. */
-        bitmap = (1 << PLURAL_ONE) | (1 << PLURAL_OTHER);
+    while (*list) {
+        size_t n = strcspn(list, " ");
+        if (n == len && !memcmp(list, name, len))
+            return TRUE;
+        list += n;
+        list += strspn(list, " ");
     }
+    return FALSE;
+}
 
-    arr = JS_NewArray(ctx);
+static size_t plural_parent_locale_length(const char *locale, size_t len)
+{
+    while (len > 0 && locale[len - 1] != '-')
+        len--;
+    return len > 0 ? len - 1 : 0;
+}
+
+static const PluralRuleSet *plural_lookup_rules(const PluralRuleSet *sets, size_t count,
+                                                const char *locale)
+{
+    size_t len, i;
+
+    for (len = strlen(locale); len > 0; len = plural_parent_locale_length(locale, len)) {
+        for (i = 0; i < count; i++) {
+            if (plural_list_contains(sets[i].locales, locale, len))
+                return &sets[i];
+        }
+    }
+    return NULL;
+}
+
+static const PluralRuleSet *plural_find_rules(const char *locale, int type)
+{
+    const PluralRuleSet *cardinal =
+        plural_lookup_rules(plural_cardinal_rules, countof(plural_cardinal_rules), locale);
+
+    if (!cardinal) {
+        locale = "en";
+        cardinal = plural_lookup_rules(plural_cardinal_rules, countof(plural_cardinal_rules),
+                                       locale);
+    }
+    if (type == PR_TYPE_ORDINAL)
+        return plural_lookup_rules(plural_ordinal_rules, countof(plural_ordinal_rules), locale);
+    return cardinal;
+}
+
+static int plural_find_range(const char *locale, int start, int end)
+{
+    static const char letters[] = "zotfmx";
+    size_t len, i;
+
+    for (len = strlen(locale); len > 0; len = plural_parent_locale_length(locale, len)) {
+        for (i = 0; i < countof(plural_range_rules); i++) {
+            const char *p = plural_range_rules[i].triples;
+            if (!plural_list_contains(plural_range_rules[i].locales, locale, len))
+                continue;
+            for (; *p; p += 3, p += strspn(p, " ")) {
+                if (p[0] == letters[start] && p[1] == letters[end])
+                    return (int)(strchr(letters, p[2]) - letters);
+            }
+            return PLURAL_OTHER;
+        }
+    }
+    return PLURAL_OTHER;
+}
+
+static uint64_t plural_parse_number(const char **pp)
+{
+    uint64_t n = 0;
+    while (**pp >= '0' && **pp <= '9')
+        n = n * 10 + (uint64_t)(*(*pp)++ - '0');
+    return n;
+}
+
+static BOOL plural_match_relation(const char **pp, const PluralOperands *o)
+{
+    const char *p = *pp;
+    char operand = *p++;
+    PluralDigits d = { 0, FALSE };
+    BOOL integral = TRUE, negate, found = FALSE;
+
+    switch (operand) {
+    case 'n':
+        d = o->i;
+        integral = o->t.low == 0 && !o->t.overflow;
+        break;
+    case 'i': d = o->i; break;
+    case 'f': d = o->f; break;
+    case 't': d = o->t; break;
+    case 'v': d.low = o->v; break;
+    case 'w': d.low = o->w; break;
+    case 'e': d.low = o->e; break;
+    }
+    if (*p == '%') {
+        p++;
+        d.low %= plural_parse_number(&p);
+        d.overflow = FALSE;
+    }
+    negate = *p == '!';
+    p += negate ? 2 : 1;
+    for (;;) {
+        uint64_t lo = plural_parse_number(&p);
+        uint64_t hi = lo;
+        if (*p == '.') {
+            p += 2;
+            hi = plural_parse_number(&p);
+        }
+        if (integral && !d.overflow && d.low >= lo && d.low <= hi)
+            found = TRUE;
+        if (*p != ',')
+            break;
+        p++;
+    }
+    *pp = p;
+    return found != negate;
+}
+
+static BOOL plural_match_rule(const char *rule, const PluralOperands *o)
+{
+    const char *p = rule;
+    for (;;) {
+        BOOL match = TRUE;
+        for (;;) {
+            if (!plural_match_relation(&p, o))
+                match = FALSE;
+            if (*p != '&')
+                break;
+            p++;
+        }
+        if (match)
+            return TRUE;
+        if (*p != '|')
+            return FALSE;
+        p++;
+    }
+}
+
+static void plural_push_digit(PluralDigits *d, int digit)
+{
+    if (d->low >= PR_DIGITS_MODULUS / 10)
+        d->overflow = TRUE;
+    d->low = (d->low * 10 + (uint64_t)digit) % PR_DIGITS_MODULUS;
+}
+
+static int plural_parse_exponent(const char *suffix)
+{
+    switch (*suffix) {
+    case 'K': return 3;
+    case 'M': return 6;
+    case 'B': return 9;
+    case 'T': return 12;
+    case 'E': return atoi(suffix + 1);
+    }
+    return 0;
+}
+
+static BOOL plural_parse_operands(PluralOperands *o, const char *str)
+{
+    size_t len = strcspn(str, "KMBTE");
+    int exponent = plural_parse_exponent(str + len);
+    int int_digits = 0, seen = 0;
+    BOOL has_point = FALSE;
+    size_t i;
+
+    memset(o, 0, sizeof(*o));
+    for (i = 0; i < len; i++) {
+        if (str[i] == '.')
+            has_point = TRUE;
+        else if (str[i] >= '0' && str[i] <= '9')
+            int_digits += !has_point;
+        else if (str[i] != ',' && str[i] != '-')
+            return FALSE;
+    }
+    if (int_digits == 0)
+        return FALSE;
+
+    int_digits += exponent;
+    o->v = max_int(-int_digits, 0);
+    for (i = 0; i < len; i++) {
+        int digit = str[i] - '0';
+        if (digit < 0 || digit > 9)
+            continue;
+        if (seen++ < int_digits) {
+            plural_push_digit(&o->i, digit);
+            continue;
+        }
+        o->v++;
+        plural_push_digit(&o->f, digit);
+        if (digit) {
+            o->t = o->f;
+            o->w = o->v;
+        }
+    }
+    for (; seen < int_digits; seen++)
+        plural_push_digit(&o->i, 0);
+    o->e = max_int(exponent, 0);
+    return TRUE;
+}
+
+static int plural_category(const JSPluralRulesData *s, const char *formatted)
+{
+    PluralOperands o;
+    int i;
+
+    if (s->rules && plural_parse_operands(&o, formatted)) {
+        for (i = 0; i < PLURAL_OTHER; i++) {
+            if (s->rules->rules[i] && plural_match_rule(s->rules->rules[i], &o))
+                return i;
+        }
+    }
+    return PLURAL_OTHER;
+}
+
+static JSValue js_pluralrules_get_categories(JSContext *ctx, const JSPluralRulesData *s)
+{
+    JSValue arr = JS_NewArray(ctx);
+    uint32_t idx = 0;
+    int i;
+
     if (JS_IsException(arr))
-        return JS_EXCEPTION;
-
-    idx = 0;
+        return arr;
     for (i = 0; i < PLURAL_COUNT; i++) {
-        if (bitmap & (1 << i)) {
-            JSValue val = JS_NewString(ctx, plural_category_names[i]);
-            if (JS_IsException(val)) {
-                JS_FreeValue(ctx, arr);
-                return JS_EXCEPTION;
-            }
-            if (JS_DefinePropertyValueUint32(ctx, arr, idx++, val, JS_PROP_C_W_E) < 0) {
-                JS_FreeValue(ctx, arr);
-                return JS_EXCEPTION;
-            }
+        JSValue val;
+        if (i != PLURAL_OTHER && (!s->rules || !s->rules->rules[i]))
+            continue;
+        val = JS_NewString(ctx, plural_category_names[i]);
+        if (JS_IsException(val) ||
+            JS_DefinePropertyValueUint32(ctx, arr, idx++, val, JS_PROP_C_W_E) < 0) {
+            JS_FreeValue(ctx, arr);
+            return JS_EXCEPTION;
         }
     }
     return arr;
-}
-
-static JSValue js_pluralrules_constructor(JSContext *ctx,
-                                           JSValueConst new_target,
-                                           int argc, JSValueConst *argv)
-{
-    JSPluralRulesData *s;
-    JSValue obj = JS_UNDEFINED;
-    JSValue options = JS_UNDEFINED;
-    int v;
-    int ret;
-
-    s = js_mallocz(ctx, sizeof(*s));
-    if (!s)
-        return JS_EXCEPTION;
-
-    s->locale = js_strdup(ctx, JS_GetDefaultLocale(JS_GetRuntime(ctx)));
-    s->type = PR_TYPE_CARDINAL;
-    s->notation = PR_NOTATION_STANDARD;
-    s->minimumIntegerDigits = 1;
-    s->minimumFractionDigits = 0;
-    s->maximumFractionDigits = 3;
-    s->roundingIncrement = 1;
-    s->roundingMode = PR_ROUNDINGMODE_HALFEVEN;
-    s->roundingPriority = PR_ROUNDINGPRIORITY_AUTO;
-    s->trailingZeroDisplay = PR_TRAILINGZERO_AUTO;
-
-    {
-        char *loc = js_intl_extract_locale(ctx, argc, argv);
-        if (!loc)
-            goto fail;
-        js_free(ctx, s->locale);
-        s->locale = loc;
-    }
-
-    /* Handle options */
-    if (argc > 1 && !JS_IsUndefined(argv[1])) {
-        options = JS_ToObject(ctx, argv[1]);
-        if (JS_IsException(options))
-            goto fail;
-    } else {
-        options = JS_NewObjectProto(ctx, JS_NULL);
-        if (JS_IsException(options))
-            goto fail;
-    }
-
-    /* Read localeMatcher (from ResolveOptions) */
-    {
-        int idx = js_intl_get_string_option(ctx, options, "localeMatcher",
-                                             intl_localeMatcher_names,
-                                             countof(intl_localeMatcher_names),
-                                             INTL_LOCALEMATCHER_BESTFIT);
-        if (idx < 0)
-            goto fail;
-    }
-
-    /* Read type */
-    {
-        int idx = js_intl_get_string_option(ctx, options, "type",
-                                             pr_type_names,
-                                             countof(pr_type_names),
-                                             PR_TYPE_CARDINAL);
-        if (idx < 0)
-            goto fail;
-        s->type = idx;
-    }
-
-    /* Read notation */
-    {
-        int idx = js_intl_get_string_option(ctx, options, "notation",
-                                             pr_notation_names,
-                                             countof(pr_notation_names),
-                                             PR_NOTATION_STANDARD);
-        if (idx < 0)
-            goto fail;
-        s->notation = idx;
-    }
-
-    /* Read compactDisplay */
-    {
-        int idx = js_intl_get_string_option(ctx, options, "compactDisplay",
-                                             pr_compactdisplay_names,
-                                             countof(pr_compactdisplay_names),
-                                             PR_COMPACT_SHORT);
-        if (idx < 0)
-            goto fail;
-        if (s->notation == PR_NOTATION_COMPACT)
-            s->compactDisplay = idx;
-    }
-
-    /* SetNumberFormatDigitOptions */
-    ret = js_intl_get_number_option(ctx, options, "minimumIntegerDigits", &v, 1, 21);
-    if (ret < 0) goto fail;
-    if (ret > 0) s->minimumIntegerDigits = v;
-
-    ret = js_intl_get_number_option(ctx, options, "minimumFractionDigits", &v, 0, 100);
-    if (ret < 0) goto fail;
-    if (ret > 0) s->minimumFractionDigits = v;
-
-    ret = js_intl_get_number_option(ctx, options, "maximumFractionDigits", &v, 0, 100);
-    if (ret < 0) goto fail;
-    if (ret > 0) s->maximumFractionDigits = v;
-
-    {
-        int has_mnsd = 0, has_mxsd = 0;
-        int mnsd = 0, mxsd = 0;
-
-        ret = js_intl_get_number_option(ctx, options, "minimumSignificantDigits", &mnsd, 1, 21);
-        if (ret < 0) goto fail;
-        has_mnsd = ret;
-
-        ret = js_intl_get_number_option(ctx, options, "maximumSignificantDigits", &mxsd, 1, 21);
-        if (ret < 0) goto fail;
-        has_mxsd = ret;
-
-        if (has_mnsd && has_mxsd) {
-            s->minimumSignificantDigits = mnsd;
-            s->maximumSignificantDigits = mxsd;
-            s->hasSignificantDigits = 1;
-        }
-    }
-
-    ret = js_intl_get_number_option(ctx, options, "roundingIncrement", &v, 1, 5000);
-    if (ret < 0) goto fail;
-    if (ret > 0) s->roundingIncrement = v;
-
-    {
-        int idx = js_intl_get_string_option(ctx, options, "roundingMode",
-                                             pr_roundingmode_names,
-                                             countof(pr_roundingmode_names),
-                                             PR_ROUNDINGMODE_HALFEVEN);
-        if (idx < 0)
-            goto fail;
-        s->roundingMode = idx;
-    }
-
-    {
-        int idx = js_intl_get_string_option(ctx, options, "roundingPriority",
-                                             pr_roundingpriority_names,
-                                             countof(pr_roundingpriority_names),
-                                             PR_ROUNDINGPRIORITY_AUTO);
-        if (idx < 0)
-            goto fail;
-        s->roundingPriority = idx;
-    }
-
-    {
-        int idx = js_intl_get_string_option(ctx, options, "trailingZeroDisplay",
-                                             pr_trailingzero_names,
-                                             countof(pr_trailingzero_names),
-                                             PR_TRAILINGZERO_AUTO);
-        if (idx < 0)
-            goto fail;
-        s->trailingZeroDisplay = idx;
-    }
-
-    JS_FreeValue(ctx, options);
-    options = JS_UNDEFINED;
-
-    obj = JS_CreateFromConstructor(ctx, new_target, js_pluralrules_class_id);
-    if (JS_IsException(obj))
-        goto fail;
-    JS_SetOpaque(obj, s);
-    return obj;
- fail:
-    JS_FreeValue(ctx, options);
-    if (s->locale) js_free(ctx, s->locale);
-    js_free(ctx, s);
-    JS_FreeValue(ctx, obj);
-    return JS_EXCEPTION;
-}
-
-static int is_power_of_10(double n)
-{
-    if (n <= 0 || floor(n) != n)
-        return 0;
-    while (n > 1) {
-        if (fmod(n, 10.0) != 0)
-            return 0;
-        n /= 10.0;
-    }
-    return n == 1.0;
-}
-
-static JSValue js_pluralrules_select(JSContext *ctx, JSValueConst this_val,
-                                      int argc, JSValueConst *argv)
-{
-    JSPluralRulesData *s = JS_GetOpaque2(ctx, this_val, js_pluralrules_class_id);
-    double n, abs_n;
-    int ret;
-    if (!s)
-        return JS_EXCEPTION;
-    if (JS_IsUndefined(argv[0]))
-        return JS_ThrowTypeError(ctx, "select requires a value");
-    ret = JS_ToFloat64(ctx, &n, argv[0]);
-    if (ret < 0)
-        return JS_EXCEPTION;
-    if (isnan(n) || isinf(n))
-        return JS_NewString(ctx, "other");
-
-    abs_n = fabs(n);
-
-    if (!strcmp(s->locale, "ko") || !strcmp(s->locale, "ja") ||
-        strstart(s->locale, "zh", NULL)) {
-        return JS_NewString(ctx, plural_category_names[PLURAL_OTHER]);
-    }
-
-    if (strstart(s->locale, "fr", NULL)) {
-        if (abs_n < 2.0)
-            return JS_NewString(ctx, plural_category_names[PLURAL_ONE]);
-        if (s->notation == PR_NOTATION_COMPACT && abs_n >= 1000000.0)
-            return JS_NewString(ctx, plural_category_names[PLURAL_MANY]);
-        if (is_power_of_10(abs_n))
-            return JS_NewString(ctx, plural_category_names[PLURAL_MANY]);
-        return JS_NewString(ctx, plural_category_names[PLURAL_OTHER]);
-    }
-
-    if (strstart(s->locale, "ru", NULL)) {
-        int iv = (int)abs_n;
-        int mod10 = iv % 10;
-        int mod100 = iv % 100;
-        if (mod10 == 1 && mod100 != 11)
-            return JS_NewString(ctx, plural_category_names[PLURAL_ONE]);
-        if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20))
-            return JS_NewString(ctx, plural_category_names[PLURAL_FEW]);
-        return JS_NewString(ctx, plural_category_names[PLURAL_MANY]);
-    }
-
-    /* Default English-like rule */
-    if (abs_n == 1.0)
-        return JS_NewString(ctx, plural_category_names[PLURAL_ONE]);
-    return JS_NewString(ctx, plural_category_names[PLURAL_OTHER]);
-}
-
-static JSValue js_pluralrules_selectRange(JSContext *ctx, JSValueConst this_val,
-                                           int argc, JSValueConst *argv)
-{
-    JSPluralRulesData *s = JS_GetOpaque2(ctx, this_val, js_pluralrules_class_id);
-    double start, end;
-    int ret;
-    if (!s)
-        return JS_EXCEPTION;
-    if (JS_IsUndefined(argv[0]) || JS_IsUndefined(argv[1]))
-        return JS_ThrowTypeError(ctx, "selectRange requires two arguments");
-    ret = JS_ToFloat64(ctx, &start, argv[0]);
-    if (ret < 0)
-        return JS_EXCEPTION;
-    ret = JS_ToFloat64(ctx, &end, argv[1]);
-    if (ret < 0)
-        return JS_EXCEPTION;
-    if (isnan(start) || isnan(end))
-        return JS_ThrowRangeError(ctx, "selectRange argument is NaN");
-    return JS_NewString(ctx, "other");
 }
 
 static int js_add_prop_str(JSContext *ctx, JSValue obj, const char *name, const char *val)
@@ -408,57 +332,272 @@ static int js_add_prop_str(JSContext *ctx, JSValue obj, const char *name, const 
     return JS_DefinePropertyValueStr(ctx, obj, name, v, JS_PROP_C_W_E);
 }
 
-static int js_add_prop_int32(JSContext *ctx, JSValue obj, const char *name, int32_t val)
+static int js_pluralrules_copy_number_option(JSContext *ctx, JSValue digits, JSValueConst options,
+                                             const char *name, int min, int max)
 {
-    return JS_DefinePropertyValueStr(ctx, obj, name, JS_NewInt32(ctx, val), JS_PROP_C_W_E);
+    int v;
+    int ret = js_intl_get_number_option(ctx, options, name, &v, min, max);
+    if (ret > 0)
+        ret = JS_DefinePropertyValueStr(ctx, digits, name, JS_NewInt32(ctx, v), JS_PROP_C_W_E);
+    return ret;
+}
+
+static int js_pluralrules_copy_string_option(JSContext *ctx, JSValue digits, JSValueConst options,
+                                             const char *name, const char **names, int count, int def)
+{
+    int idx = js_intl_get_string_option(ctx, options, name, names, count, def);
+    if (idx < 0)
+        return -1;
+    return js_add_prop_str(ctx, digits, name, names[idx]);
+}
+
+static JSValue js_pluralrules_new_formatter(JSContext *ctx, JSValueConst options, int notation)
+{
+    static const struct {
+        const char *name;
+        int min, max;
+    } number_options[] = {
+        { "minimumIntegerDigits", 1, 21 },
+        { "minimumFractionDigits", 0, 100 },
+        { "maximumFractionDigits", 0, 100 },
+        { "minimumSignificantDigits", 1, 21 },
+        { "maximumSignificantDigits", 1, 21 },
+        { "roundingIncrement", 1, 5000 },
+    };
+    JSValue args[2], ctor, ret = JS_EXCEPTION;
+    size_t i;
+
+    args[0] = JS_NewString(ctx, "en");
+    args[1] = JS_NewObjectProto(ctx, JS_NULL);
+    if (JS_IsException(args[0]) || JS_IsException(args[1]) ||
+        js_add_prop_str(ctx, args[1], "notation", pr_notation_names[notation]) < 0 ||
+        JS_DefinePropertyValueStr(ctx, args[1], "useGrouping", JS_FALSE, JS_PROP_C_W_E) < 0)
+        goto done;
+    for (i = 0; i < countof(number_options); i++) {
+        if (js_pluralrules_copy_number_option(ctx, args[1], options, number_options[i].name,
+                                              number_options[i].min, number_options[i].max) < 0)
+            goto done;
+    }
+    if (js_pluralrules_copy_string_option(ctx, args[1], options, "roundingMode",
+                                          pr_roundingmode_names, countof(pr_roundingmode_names),
+                                          PR_ROUNDINGMODE_HALFEXPAND) < 0 ||
+        js_pluralrules_copy_string_option(ctx, args[1], options, "roundingPriority",
+                                          pr_roundingpriority_names,
+                                          countof(pr_roundingpriority_names), 0) < 0 ||
+        js_pluralrules_copy_string_option(ctx, args[1], options, "trailingZeroDisplay",
+                                          pr_trailingzero_names,
+                                          countof(pr_trailingzero_names), 0) < 0)
+        goto done;
+    ctor = JS_GetContextValue(ctx, JS_INTL_CTOR_NUMBERFORMAT);
+    ret = JS_CallConstructor(ctx, ctor, 2, args);
+    JS_FreeValue(ctx, ctor);
+done:
+    JS_FreeValue(ctx, args[0]);
+    JS_FreeValue(ctx, args[1]);
+    return ret;
+}
+
+static JSValue js_pluralrules_constructor(JSContext *ctx,
+                                           JSValueConst new_target,
+                                           int argc, JSValueConst *argv)
+{
+    JSPluralRulesData *s;
+    JSValue obj;
+    JSValue options = JS_UNDEFINED;
+    int idx;
+
+    s = js_mallocz(ctx, sizeof(*s));
+    if (!s)
+        return JS_EXCEPTION;
+    s->formatter = JS_UNDEFINED;
+
+    s->locale = js_intl_extract_locale(ctx, argc, argv);
+    if (!s->locale)
+        goto fail;
+
+    if (argc > 1 && !JS_IsUndefined(argv[1]))
+        options = JS_ToObject(ctx, argv[1]);
+    else
+        options = JS_NewObjectProto(ctx, JS_NULL);
+    if (JS_IsException(options))
+        goto fail;
+
+    if (js_intl_get_string_option(ctx, options, "localeMatcher",
+                                  intl_localeMatcher_names,
+                                  countof(intl_localeMatcher_names),
+                                  INTL_LOCALEMATCHER_BESTFIT) < 0)
+        goto fail;
+
+    idx = js_intl_get_string_option(ctx, options, "type", pr_type_names,
+                                    countof(pr_type_names), PR_TYPE_CARDINAL);
+    if (idx < 0)
+        goto fail;
+    s->type = idx;
+
+    idx = js_intl_get_string_option(ctx, options, "notation", pr_notation_names,
+                                    countof(pr_notation_names), PR_NOTATION_STANDARD);
+    if (idx < 0)
+        goto fail;
+    s->notation = idx;
+
+    idx = js_intl_get_string_option(ctx, options, "compactDisplay",
+                                    pr_compactdisplay_names,
+                                    countof(pr_compactdisplay_names), PR_COMPACT_SHORT);
+    if (idx < 0)
+        goto fail;
+    s->compactDisplay = idx;
+
+    s->formatter = js_pluralrules_new_formatter(ctx, options, s->notation);
+    if (JS_IsException(s->formatter))
+        goto fail;
+    s->rules = plural_find_rules(s->locale, s->type);
+
+    obj = JS_CreateFromConstructor(ctx, new_target, js_pluralrules_class_id);
+    if (JS_IsException(obj))
+        goto fail;
+    JS_FreeValue(ctx, options);
+    JS_SetOpaque(obj, s);
+    return obj;
+ fail:
+    JS_FreeValue(ctx, options);
+    JS_FreeValue(ctx, s->formatter);
+    js_free(ctx, s->locale);
+    js_free(ctx, s);
+    return JS_EXCEPTION;
+}
+
+static const char *js_pluralrules_format(JSContext *ctx, JSPluralRulesData *s, double n)
+{
+    const char *str;
+    JSValue val = js_numberformat_format_value(ctx, s->formatter, n);
+    if (JS_IsException(val))
+        return NULL;
+    str = JS_ToCString(ctx, val);
+    JS_FreeValue(ctx, val);
+    return str;
+}
+
+static JSValue js_pluralrules_select(JSContext *ctx, JSValueConst this_val,
+                                      int argc, JSValueConst *argv)
+{
+    JSPluralRulesData *s = JS_GetOpaque2(ctx, this_val, js_pluralrules_class_id);
+    const char *str;
+    int category = PLURAL_OTHER;
+    double n;
+
+    if (!s)
+        return JS_EXCEPTION;
+    if (JS_ToFloat64(ctx, &n, argv[0]) < 0)
+        return JS_EXCEPTION;
+    if (isfinite(n)) {
+        str = js_pluralrules_format(ctx, s, n);
+        if (!str)
+            return JS_EXCEPTION;
+        category = plural_category(s, str);
+        JS_FreeCString(ctx, str);
+    }
+    return JS_NewString(ctx, plural_category_names[category]);
+}
+
+static JSValue js_pluralrules_selectRange(JSContext *ctx, JSValueConst this_val,
+                                           int argc, JSValueConst *argv)
+{
+    JSPluralRulesData *s = JS_GetOpaque2(ctx, this_val, js_pluralrules_class_id);
+    const char *start_str, *end_str;
+    double start, end;
+    int category;
+
+    if (!s)
+        return JS_EXCEPTION;
+    if (JS_IsUndefined(argv[0]) || JS_IsUndefined(argv[1]))
+        return JS_ThrowTypeError(ctx, "selectRange requires two arguments");
+    if (JS_ToFloat64(ctx, &start, argv[0]) < 0 ||
+        JS_ToFloat64(ctx, &end, argv[1]) < 0)
+        return JS_EXCEPTION;
+    if (isnan(start) || isnan(end))
+        return JS_ThrowRangeError(ctx, "selectRange argument is NaN");
+
+    start_str = js_pluralrules_format(ctx, s, start);
+    if (!start_str)
+        return JS_EXCEPTION;
+    end_str = js_pluralrules_format(ctx, s, end);
+    if (!end_str) {
+        JS_FreeCString(ctx, start_str);
+        return JS_EXCEPTION;
+    }
+    category = plural_category(s, start_str);
+    if (strcmp(start_str, end_str))
+        category = plural_find_range(s->locale, category, plural_category(s, end_str));
+    JS_FreeCString(ctx, start_str);
+    JS_FreeCString(ctx, end_str);
+    return JS_NewString(ctx, plural_category_names[category]);
+}
+
+static int js_pluralrules_copy_resolved(JSContext *ctx, JSValue obj, JSValueConst resolved,
+                                        const char *name)
+{
+    JSPropertyDescriptor desc;
+    JSAtom atom = JS_NewAtom(ctx, name);
+    int ret;
+
+    if (atom == JS_ATOM_NULL)
+        return -1;
+    ret = JS_GetOwnProperty(ctx, &desc, resolved, atom);
+    if (ret > 0) {
+        JS_FreeValue(ctx, desc.getter);
+        JS_FreeValue(ctx, desc.setter);
+        ret = JS_DefinePropertyValue(ctx, obj, atom, desc.value, JS_PROP_C_W_E);
+    }
+    JS_FreeAtom(ctx, atom);
+    return ret;
 }
 
 static JSValue js_pluralrules_resolvedOptions(JSContext *ctx, JSValueConst this_val,
                                                int argc, JSValueConst *argv)
 {
-    JSValue obj;
+    static const char *digit_names[] = {
+        "minimumIntegerDigits", "minimumFractionDigits", "maximumFractionDigits",
+        "minimumSignificantDigits", "maximumSignificantDigits",
+    };
+    static const char *rounding_names[] = {
+        "roundingIncrement", "roundingMode", "roundingPriority", "trailingZeroDisplay",
+    };
     JSPluralRulesData *s = JS_GetOpaque2(ctx, this_val, js_pluralrules_class_id);
+    JSValue obj, resolved, categories;
+    size_t i;
+
     if (!s)
         return JS_EXCEPTION;
-
+    resolved = js_numberformat_resolvedOptions(ctx, s->formatter, 0, NULL);
+    if (JS_IsException(resolved))
+        return JS_EXCEPTION;
     obj = JS_NewObject(ctx);
     if (JS_IsException(obj))
-        return JS_EXCEPTION;
+        goto fail;
 
     if (js_add_prop_str(ctx, obj, "locale", s->locale) < 0 ||
         js_add_prop_str(ctx, obj, "type", pr_type_names[s->type]) < 0 ||
         js_add_prop_str(ctx, obj, "notation", pr_notation_names[s->notation]) < 0)
         goto fail;
-    if (s->notation == PR_NOTATION_COMPACT) {
-        if (js_add_prop_str(ctx, obj, "compactDisplay", pr_compactdisplay_names[s->compactDisplay]) < 0)
-            goto fail;
-    }
-    if (js_add_prop_int32(ctx, obj, "minimumIntegerDigits", s->minimumIntegerDigits) < 0 ||
-        js_add_prop_int32(ctx, obj, "minimumFractionDigits", s->minimumFractionDigits) < 0 ||
-        js_add_prop_int32(ctx, obj, "maximumFractionDigits", s->maximumFractionDigits) < 0)
+    if (s->notation == PR_NOTATION_COMPACT &&
+        js_add_prop_str(ctx, obj, "compactDisplay", pr_compactdisplay_names[s->compactDisplay]) < 0)
         goto fail;
-    if (s->hasSignificantDigits) {
-        if (js_add_prop_int32(ctx, obj, "minimumSignificantDigits", s->minimumSignificantDigits) < 0 ||
-            js_add_prop_int32(ctx, obj, "maximumSignificantDigits", s->maximumSignificantDigits) < 0)
+    for (i = 0; i < countof(digit_names); i++) {
+        if (js_pluralrules_copy_resolved(ctx, obj, resolved, digit_names[i]) < 0)
             goto fail;
     }
-    {
-        JSValue cats = js_pluralrules_get_categories(ctx, s->locale, s->type);
-        if (JS_IsException(cats)) {
-            JS_FreeValue(ctx, obj);
-            return JS_EXCEPTION;
-        }
-        if (JS_DefinePropertyValueStr(ctx, obj, "pluralCategories", cats, JS_PROP_C_W_E) < 0)
-            goto fail;
-    }
-    if (js_add_prop_int32(ctx, obj, "roundingIncrement", s->roundingIncrement) < 0 ||
-        js_add_prop_str(ctx, obj, "roundingMode", pr_roundingmode_names[s->roundingMode]) < 0 ||
-        js_add_prop_str(ctx, obj, "roundingPriority", pr_roundingpriority_names[s->roundingPriority]) < 0 ||
-        js_add_prop_str(ctx, obj, "trailingZeroDisplay", pr_trailingzero_names[s->trailingZeroDisplay]) < 0)
+    categories = js_pluralrules_get_categories(ctx, s);
+    if (JS_IsException(categories) ||
+        JS_DefinePropertyValueStr(ctx, obj, "pluralCategories", categories, JS_PROP_C_W_E) < 0)
         goto fail;
-
+    for (i = 0; i < countof(rounding_names); i++) {
+        if (js_pluralrules_copy_resolved(ctx, obj, resolved, rounding_names[i]) < 0)
+            goto fail;
+    }
+    JS_FreeValue(ctx, resolved);
     return obj;
 fail:
+    JS_FreeValue(ctx, resolved);
     JS_FreeValue(ctx, obj);
     return JS_EXCEPTION;
 }

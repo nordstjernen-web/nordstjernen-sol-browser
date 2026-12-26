@@ -3,6 +3,16 @@ Changelog:
 
 1.0.61-dev:
 ======
+* `Intl.PluralRules` follows the CLDR plural rules of every language it
+  knows, for cardinals, ordinals and ranges, and takes the digit options into
+  account. English 2nd and 3rd and most plurals in Polish, Arabic and others
+  came out as "other". imdb.com loaded a fallback because of it and then
+  stopped with a script error.
+* `Intl.NumberFormat` applies `trailingZeroDisplay: "stripIfInteger"`, throws
+  a RangeError when `minimumFractionDigits` is above `maximumFractionDigits`,
+  and `resolvedOptions()` lists only the digit options in use.
+* `Intl` locales with the old language codes `iw`, `tl`, `in` and `ji` are read
+  as `he`, `fil`, `id` and `yi`, also when a region or script follows.
 * IndexedDB: every same-origin frame has its own `IDB*` interfaces and
   `indexedDB`, instead of borrowing those of the page. Results are now
   instances of the frame's own classes, and a script that changes an `IDB*`
