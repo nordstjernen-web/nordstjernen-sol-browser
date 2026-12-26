@@ -27,6 +27,7 @@ static gboolean ns_video_is_layered(const ns_video_cache *cache,
                                     const ns_video *v);
 
 #define NS_VIDEO_AHEAD_MIN_S      0.12
+#define NS_VIDEO_REFRESH_HZ       60.0
 #define NS_VIDEO_AHEAD_MAX_S      1.50
 #define NS_VIDEO_STALL_DECAY_S    8.0
 #define NS_VIDEO_AUDIO_DRIFT_S 0.25
@@ -212,6 +213,8 @@ typedef struct ns_node_media_state {
     double   volume;
     gboolean has_seek;
     double   seek_time;
+    gboolean has_speed, keep_pitch;
+    double   speed;
 } ns_node_media_state;
 
 #define NS_MSE_GAP_S 0.5
@@ -638,6 +641,35 @@ ns_video_cache_set_audio_cb(ns_video_cache *cache, ns_video_audio_cb cb,
     cache->audio_user = user_data;
 }
 
+static double
+ns_video_clock(const ns_video *v, gint64 now_us)
+{
+    return v->clock_time + (double)(now_us - v->clock_us) / 1e6 * v->speed;
+}
+
+static void
+ns_video_set_clock(ns_video *v, gint64 now_us, double t)
+{
+    v->clock_us = now_us;
+    v->clock_time = t;
+}
+
+static gint64
+ns_video_deadline(const ns_video *v, double t)
+{
+    if (v->speed <= 0.0) return v->clock_us;
+    return v->clock_us + (gint64)((t - v->clock_time) / v->speed * 1e6);
+}
+
+static ns_video *
+ns_video_new(void)
+{
+    ns_video *v = g_new0(ns_video, 1);
+    v->speed = 1.0;
+    v->keep_pitch = TRUE;
+    return v;
+}
+
 static void
 ns_video_emit_audio(ns_video_cache *cache, const char *fmt, ...) G_GNUC_PRINTF(2, 3);
 
@@ -659,6 +691,13 @@ ns_video_emit_seek(ns_video_cache *cache, ns_video *v, double seconds)
     if (!cache || !cache->audio_cb || !v || !v->token) return;
     ns_video_emit_audio(cache, "seek %s %.3f %u", v->token, seconds,
                         ++v->audio_seek_serial);
+}
+
+static void
+ns_video_emit_speed(ns_video_cache *cache, ns_video *v)
+{
+    ns_video_emit_audio(cache, "speed %s %.4f %d", v->token, v->speed,
+                        v->keep_pitch ? 1 : 0);
 }
 
 static gboolean
@@ -704,6 +743,7 @@ ns_video_audio_start(ns_video_cache *cache, ns_video *v)
             ns_video_emit_audio(cache, "loop %s 1", v->token);
         if (v->volume >= 0.0 && v->volume < 1.0)
             ns_video_emit_audio(cache, "volume %s %.3f", v->token, v->volume);
+        if (v->speed != 1.0) ns_video_emit_speed(cache, v);
         v->audio_opened = TRUE;
         v->audio_complete = TRUE;
         ns_video_audio_sync_complete(cache, v, FALSE);
@@ -767,11 +807,12 @@ ns_video_correct_audio_drift(ns_video_cache *cache, ns_video *v,
                              double audio_pos, gint64 now_us)
 {
     if (!v->playing || v->muted || !v->audio_opened || v->audio_held ||
-        v->stalled || v->base_us == 0 || !cache->audio_cb ||
+        v->stalled || v->clock_us == 0 || !cache->audio_cb ||
         now_us - v->audio_resync_us < NS_VIDEO_AUDIO_RESYNC_GAP_US)
         return;
-    double video_pos = (double)(now_us - v->base_us) / 1e6;
-    if (fabs(audio_pos - video_pos) < NS_VIDEO_AUDIO_DRIFT_S) return;
+    double video_pos = ns_video_clock(v, now_us);
+    if (fabs(audio_pos - video_pos) < NS_VIDEO_AUDIO_DRIFT_S * MAX(v->speed, 1.0))
+        return;
     ns_video_emit_seek(cache, v, video_pos);
     v->audio_resync_us = now_us;
 }
@@ -784,7 +825,7 @@ ns_video_follow_audio_clock(ns_video_cache *cache, ns_video *v,
     v->cur_time = audio_pos;
     v->prev_tick_time = audio_pos;
     v->last_emit_time = audio_pos;
-    v->base_us = now_us - (gint64)(audio_pos * 1e6);
+    ns_video_set_clock(v, now_us, audio_pos);
     ns_video_emit_js(cache, v, "pos", audio_pos);
 }
 
@@ -917,7 +958,7 @@ ns_video_play(ns_video *v, gint64 now_us)
     if (!v || !v->player) return;
     if (v->playing) return;
     if (v->ended) { v->cur_time = 0.0; v->ended = FALSE; }
-    v->base_us = now_us - (gint64)(v->cur_time * 1e6);
+    ns_video_set_clock(v, now_us, v->cur_time);
     v->playing = TRUE;
 }
 
@@ -925,7 +966,7 @@ static void
 ns_video_pause(ns_video *v, gint64 now_us)
 {
     if (!v || !v->player || !v->playing) return;
-    v->cur_time = (double)(now_us - v->base_us) / 1e6;
+    v->cur_time = ns_video_clock(v, now_us);
     v->playing = FALSE;
 }
 
@@ -979,13 +1020,16 @@ ns_video_apply_node_state(ns_video_cache *cache, ns_video *v,
         v->muted = st->muted;
     if (st->has_volume)
         v->volume = st->volume;
+    if (st->has_speed) {
+        v->speed = st->speed;
+        v->keep_pitch = st->keep_pitch;
+    }
     if (st->has_seek) {
         v->cur_time = st->seek_time;
         v->prev_tick_time = st->seek_time;
         v->last_emit_time = st->seek_time;
         if (v->playing)
-            v->base_us = g_get_monotonic_time()
-                       - (gint64)(st->seek_time * 1e6);
+            ns_video_set_clock(v, g_get_monotonic_time(), st->seek_time);
     }
     if (st->has_playing) {
         if (v->player && st->playing != v->playing) {
@@ -1075,12 +1119,13 @@ ns_video_inherit_node_playback(ns_video *v, const ns_video *previous)
     v->playing = previous->playing;
     v->muted = previous->muted;
     v->volume = previous->volume;
+    v->speed = previous->speed;
+    v->keep_pitch = previous->keep_pitch;
     v->cur_time = previous->cur_time;
     v->prev_tick_time = previous->cur_time;
     v->last_emit_time = previous->cur_time;
     if (v->playing)
-        v->base_us = g_get_monotonic_time()
-                   - (gint64)(v->cur_time * 1e6);
+        ns_video_set_clock(v, g_get_monotonic_time(), v->cur_time);
 }
 
 static void
@@ -1165,7 +1210,7 @@ ns_video_cache_seek_node(ns_video_cache *cache, const void *dom_node,
             v->ended = FALSE;
             if (v->audio_opened) {
                 if (v->playing)
-                    v->base_us = now_us - (gint64)(v->cur_time * 1e6);
+                    ns_video_set_clock(v, now_us, v->cur_time);
                 ns_video_emit_seek(cache, v, v->cur_time);
                 if (v->playing && !v->muted)
                     ns_video_emit_audio(cache, "resume %s", v->token);
@@ -1190,7 +1235,7 @@ ns_video_cache_seek_node(ns_video_cache *cache, const void *dom_node,
                !v->loop;
     v->stall_since_us = 0;
     if (v->playing)
-        v->base_us = now_us - (gint64)(t * 1e6);
+        ns_video_set_clock(v, now_us, t);
 
     if (v->mse_id)
         ns_video_mse_seek(cache, v, from, t);
@@ -1234,7 +1279,7 @@ ns_video_cache_set_node_playing(ns_video_cache *cache, const void *dom_node,
                 v->cur_time = 0.0;
                 v->ended = FALSE;
             }
-            v->base_us = now_us - (gint64)(v->cur_time * 1e6);
+            ns_video_set_clock(v, now_us, v->cur_time);
             v->playing = TRUE;
         }
         ns_video_audio_start(cache, v);
@@ -1244,8 +1289,8 @@ ns_video_cache_set_node_playing(ns_video_cache *cache, const void *dom_node,
         if (v->player) {
             ns_video_pause(v, now_us);
         } else {
-            if (v->base_us > 0)
-                v->cur_time = (double)(now_us - v->base_us) / 1e6;
+            if (v->clock_us > 0)
+                v->cur_time = ns_video_clock(v, now_us);
             v->playing = FALSE;
         }
         ns_video_audio_pause(cache, v);
@@ -1274,6 +1319,27 @@ ns_video_cache_set_node_volume(ns_video_cache *cache, const void *dom_node,
             ns_video_emit_seek(cache, v, v->cur_time);
     }
     return TRUE;
+}
+
+void
+ns_video_cache_set_node_speed(ns_video_cache *cache, const void *dom_node,
+                              double speed, gboolean keep_pitch, gint64 now_us)
+{
+    if (!cache || !dom_node) return;
+    ns_video *v = ns_video_cache_find_by_node(cache, dom_node);
+    if (!v) {
+        ns_node_media_state *st = ns_video_node_state(cache, dom_node);
+        st->has_speed = TRUE;
+        st->speed = speed;
+        st->keep_pitch = keep_pitch;
+        return;
+    }
+    if (v->clock_us > 0)
+        ns_video_set_clock(v, now_us, v->playing ? ns_video_clock(v, now_us)
+                                                 : v->cur_time);
+    v->speed = speed;
+    v->keep_pitch = keep_pitch;
+    if (v->token && v->audio_opened) ns_video_emit_speed(cache, v);
 }
 
 gboolean
@@ -1320,15 +1386,15 @@ ns_video_cache_toggle(ns_video_cache *cache, ns_video *v, gint64 now_us)
     if (v->player) {
         ns_video_toggle(v, now_us);
     } else if (was_playing) {
-        if (v->base_us > 0)
-            v->cur_time = (double)(now_us - v->base_us) / 1e6;
+        if (v->clock_us > 0)
+            v->cur_time = ns_video_clock(v, now_us);
         v->playing = FALSE;
     } else {
         if (restart) {
             v->cur_time = 0.0;
             v->ended = FALSE;
         }
-        v->base_us = now_us - (gint64)(v->cur_time * 1e6);
+        ns_video_set_clock(v, now_us, v->cur_time);
         v->playing = TRUE;
     }
     ns_video_emit_js(cache, v, was_playing ? "pause" : "play", v->cur_time);
@@ -1466,8 +1532,7 @@ on_extend_fetched(GObject *src, GAsyncResult *result, gpointer user_data)
                 v->has_audio = ns_video_player_has_audio(fresh);
                 v->buf_sent = FALSE;
                 if (v->playing)
-                    v->base_us = g_get_monotonic_time()
-                               - (gint64)(v->cur_time * 1e6);
+                    ns_video_set_clock(v, g_get_monotonic_time(), v->cur_time);
             }
         }
     }
@@ -1566,9 +1631,8 @@ ns_video_build_player(ns_pending *pending, ns_response *resp)
                                    resp->body->data, resp->body->len, 0, 0.0);
 
     if (v->playing) {
-        if (v->base_us == 0)
-            v->base_us = g_get_monotonic_time()
-                       - (gint64)(v->cur_time * 1e6);
+        if (v->clock_us == 0)
+            ns_video_set_clock(v, g_get_monotonic_time(), v->cur_time);
         ns_video_audio_start(pending->cache, v);
         if (v->audio_opened && v->cur_time > 0)
             ns_video_emit_seek(pending->cache, v, v->cur_time);
@@ -1683,6 +1747,7 @@ ns_video_activate_pending(ns_video_cache *cache, ns_video *v)
         v->audio_held = FALSE;
         if (v->volume >= 0.0 && v->volume < 1.0)
             ns_video_emit_audio(cache, "volume %s %.3f", v->token, v->volume);
+        if (v->speed != 1.0) ns_video_emit_speed(cache, v);
         ns_video_emit_audio(cache, "offset %s %.3f", v->token,
                             v->audio_timeline_start);
         ns_video_emit_seek(cache, v, v->cur_time);
@@ -1794,12 +1859,11 @@ ns_video_mse_window_build(ns_video *v, ns_mse_stream *s, double t,
     if (ranged && t < start && any_start) {
         v->cur_time = start;
         v->prev_tick_time = start;
-        if (v->playing) v->base_us = g_get_monotonic_time()
-                                   - (gint64)(start * 1e6);
+        if (v->playing) ns_video_set_clock(v, g_get_monotonic_time(), start);
     }
     ns_video_show_frame_at(v, v->cur_time);
-    if (v->playing && v->base_us == 0)
-        v->base_us = g_get_monotonic_time() - (gint64)(v->cur_time * 1e6);
+    if (v->playing && v->clock_us == 0)
+        ns_video_set_clock(v, g_get_monotonic_time(), v->cur_time);
     return TRUE;
 }
 
@@ -2177,8 +2241,8 @@ ns_video_cache_mse_remove(ns_video_cache *cache, guint stream_id, char kind,
         }
     } else {
         gint64 now = g_get_monotonic_time();
-        if (v && v->playing && v->base_us > 0)
-            v->cur_time = (double)(now - v->base_us) / 1e6;
+        if (v && v->playing && v->clock_us > 0)
+            v->cur_time = ns_video_clock(v, now);
         s->video_gen++;
         s->video_gen_start = retained_start;
         s->video_dirty = kept_bytes->len > 0;
@@ -2186,8 +2250,8 @@ ns_video_cache_mse_remove(ns_video_cache *cache, guint stream_id, char kind,
         if (v) {
             v->prev_tick_time = v->cur_time;
             v->last_emit_time = v->cur_time;
-            v->base_us = v->playing
-                       ? now - (gint64)(v->cur_time * 1e6) : 0;
+            if (v->playing) ns_video_set_clock(v, now, v->cur_time);
+            else v->clock_us = 0;
             v->ended = FALSE;
             v->buf_sent = FALSE;
         }
@@ -2416,7 +2480,7 @@ ns_video_cache_start(ns_video_cache *cache, const ns_node *dom, ns_box *box,
         return;
     }
 
-    v = g_new0(ns_video, 1);
+    v = ns_video_new();
     v->url = g_strdup(abs_url);
     v->dom_node = dom;
     v->autoplay = attr_present(dom, "autoplay");
@@ -2540,7 +2604,7 @@ ns_video_live_track(ns_video_cache *cache, const ns_node *node)
     char *key = g_strdup_printf("camera:%p", (const void *)node);
     ns_video *v = g_hash_table_lookup(cache->by_url, key);
     if (!v && live) {
-        v = g_new0(ns_video, 1);
+        v = ns_video_new();
         v->is_live = TRUE;
         v->dom_node = node;
         v->playing = TRUE;
@@ -2698,6 +2762,15 @@ ns_video_queue_emit(GArray *q, ns_video *v, const char *kind, double value)
     g_array_append_val(q, rec);
 }
 
+static guint
+ns_video_missed_frames(const ns_video *v, double pts, guint passed_over)
+{
+    if (v->speed <= 1.0) return passed_over;
+    double refreshes = (pts - v->presented_pts) * NS_VIDEO_REFRESH_HZ / v->speed;
+    double missed = floor(refreshes + 0.5) - 1.0;
+    return missed > 0.0 ? MIN(passed_over, (guint)missed) : 0;
+}
+
 static void
 ns_video_queue_presented(GArray *q, ns_video *v)
 {
@@ -2705,6 +2778,13 @@ ns_video_queue_presented(GArray *q, ns_video *v)
     double pts = 0.0;
     gboolean presented = ns_video_take_presented(v, &pts);
     guint dropped = ns_video_player_take_dropped(v->player);
+    if (dropped && presented) {
+        guint missed = ns_video_missed_frames(v, pts, dropped);
+        if (missed < dropped)
+            ns_video_queue_emit(q, v, "composited", (double)(dropped - missed));
+        dropped = missed;
+    }
+    if (presented) v->presented_pts = pts;
     if (dropped && presented && v->layer_sent_serial > previous) {
         guint composited = MIN(dropped, v->layer_sent_serial - previous);
         ns_video_queue_emit(q, v, "composited", (double)composited);
@@ -2770,7 +2850,7 @@ static double
 ns_video_ahead_seconds(const ns_video *v)
 {
     return CLAMP(v->stall_peak_s * 1.5, NS_VIDEO_AHEAD_MIN_S,
-                 NS_VIDEO_AHEAD_MAX_S);
+                 NS_VIDEO_AHEAD_MAX_S) * v->speed;
 }
 
 static guint
@@ -2815,12 +2895,12 @@ ns_video_preroll(ns_video *v, gint64 now_us, gboolean *changed)
                      ahead >= v->cur_time + ns_video_ahead_seconds(v) * 0.9 ||
                      now_us - v->preroll_since_us > NS_VIDEO_PREROLL_MAX_US;
     if (!ready) {
-        v->base_us = now_us - (gint64)(v->cur_time * 1e6);
+        ns_video_set_clock(v, now_us, v->cur_time);
         v->prev_tick_time = v->cur_time;
         return FALSE;
     }
     v->prerolled = TRUE;
-    v->base_us = now_us - (gint64)(v->cur_time * 1e6);
+    ns_video_set_clock(v, now_us, v->cur_time);
     return TRUE;
 }
 
@@ -2925,16 +3005,17 @@ ns_video_cache_tick(ns_video_cache *cache, gint64 now_us)
                 ns_video_emit_seek(cache, v, v->cur_time);
         }
 
-        if (v->base_us == 0)
-            v->base_us = now_us - (gint64)(v->cur_time * 1e6);
-        double elapsed = (double)(now_us - v->base_us) / 1e6;
+        if (v->clock_us == 0)
+            ns_video_set_clock(v, now_us, v->cur_time);
+        double elapsed = ns_video_clock(v, now_us);
         if (g_getenv("NS_DBG_CLOCK") && v->mse_id)
             g_printerr("[clock] elapsed=%.2f prev=%.2f cur=%.2f edge=%.2f\n",
                        elapsed, v->prev_tick_time, v->cur_time,
                        ns_video_buffered_end(cache, v));
-        if (elapsed - v->prev_tick_time > 1.0 && !v->audio_opened) {
-            elapsed = v->prev_tick_time + 1.0;
-            v->base_us = now_us - (gint64)(elapsed * 1e6);
+        double longest_step = MAX(v->speed, 1.0);
+        if (elapsed - v->prev_tick_time > longest_step && !v->audio_opened) {
+            elapsed = v->prev_tick_time + longest_step;
+            ns_video_set_clock(v, now_us, elapsed);
             if (v->audio_opened)
                 ns_video_emit_seek(cache, v, elapsed);
         }
@@ -2944,7 +3025,7 @@ ns_video_cache_tick(ns_video_cache *cache, gint64 now_us)
 
         if (v->mse_window_wanted) {
             ns_video_audio_hold(cache, v);
-            v->base_us = now_us - (gint64)(v->cur_time * 1e6);
+            ns_video_set_clock(v, now_us, v->cur_time);
             v->prev_tick_time = v->cur_time;
             if (!v->stalled) {
                 v->stalled = TRUE;
@@ -2960,7 +3041,7 @@ ns_video_cache_tick(ns_video_cache *cache, gint64 now_us)
             if (edge < 0) edge = 0;
             if (t > edge) {
                 ns_video_refresh_growing_stream(cache, v, now_us);
-                v->base_us = now_us - (gint64)(edge * 1e6);
+                ns_video_set_clock(v, now_us, edge);
                 t = edge;
                 if (!v->stall_since_us)
                     v->stall_since_us = now_us;
@@ -3009,7 +3090,7 @@ ns_video_cache_tick(ns_video_cache *cache, gint64 now_us)
         if (ended) {
             if (ns_video_stream_growing(cache, v)) {
                 v->prev_tick_time = v->cur_time;
-                v->base_us = now_us - (gint64)(v->cur_time * 1e6);
+                ns_video_set_clock(v, now_us, v->cur_time);
                 if (!v->stalled) {
                     v->stalled = TRUE;
                     ns_video_queue_emit(emits, v, "waiting", v->cur_time);
@@ -3081,9 +3162,10 @@ ns_video_layer_frames(const ns_video *v, ns_video_frame_ref *out, guint max)
     if (!v || !v->frame_texture || max == 0) return 0;
     out[0].tex = v->frame_texture;
     out[0].serial = ns_video_player_current_serial(v->player);
-    out[0].deadline_us = v->base_us + (gint64)(v->cur_time * 1e6);
+    out[0].deadline_us = ns_video_deadline(v, v->cur_time);
     guint n = 1;
-    if (!v->playing || v->loop || v->base_us == 0) return n;
+    if (!v->playing || v->loop || v->clock_us == 0 || v->speed <= 0.0)
+        return n;
     for (guint i = 0; n < max; i++) {
         ns_texture *tex = NULL;
         double pts = 0.0;
@@ -3091,7 +3173,7 @@ ns_video_layer_frames(const ns_video *v, ns_video_frame_ref *out, guint max)
         if (!serial || !tex) break;
         out[n].tex = tex;
         out[n].serial = serial;
-        out[n].deadline_us = v->base_us + (gint64)(pts * 1e6);
+        out[n].deadline_us = ns_video_deadline(v, pts);
         n++;
     }
     return n;

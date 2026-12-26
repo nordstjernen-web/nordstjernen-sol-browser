@@ -58423,6 +58423,8 @@ ns_media_token(JSContext *ctx, ns_node *node)
 }
 
 #define NS_MEDIA_HELPER_MAX_BYTES (256u * 1024u * 1024u)
+#define NS_MEDIA_MIN_SPEED 0.0625
+#define NS_MEDIA_MAX_SPEED 16.0
 
 typedef struct {
     ns_js   *js;
@@ -58474,6 +58476,9 @@ ns_media_helper_fetch_free(ns_media_helper_fetch *f)
     g_free(f);
 }
 
+static void ns_media_emit_helper_speed(ns_js *js, JSValueConst el,
+                                       const char *token);
+
 static void
 ns_media_helper_fetched(GObject *source, GAsyncResult *result,
                         gpointer user_data)
@@ -58499,6 +58504,7 @@ ns_media_helper_fetched(GObject *source, GAsyncResult *result,
                                              resp->body->len);
         if (file_url) {
             ns_js_emit_audio(js, "open %s %s", f->token, file_url);
+            ns_media_emit_helper_speed(js, f->el, f->token);
             JSValue playing = JS_GetPropertyStr(ctx, f->el, "_nd_playing");
             if (JS_ToBool(ctx, playing) > 0)
                 ns_js_emit_audio(js, "play %s", f->token);
@@ -58786,13 +58792,49 @@ ns_media_get_error(JSContext *ctx, JSValueConst this_val)
     return ns_node_is_media_element(n) ? JS_NULL : JS_UNDEFINED;
 }
 
+static double
+ns_media_speed_prop(JSContext *ctx, JSValueConst el, const char *name)
+{
+    double speed = 1.0;
+    ns_media_prop_double(ctx, el, name, &speed);
+    return speed;
+}
+
+static gboolean
+ns_media_keeps_pitch(JSContext *ctx, JSValueConst el)
+{
+    JSValue v = JS_GetPropertyStr(ctx, el, "_nd_keep_pitch");
+    gboolean keep = JS_IsUndefined(v) || JS_ToBool(ctx, v) > 0;
+    JS_FreeValue(ctx, v);
+    return keep;
+}
+
+static void
+ns_media_emit_helper_speed(ns_js *js, JSValueConst el, const char *token)
+{
+    ns_js_emit_audio(js, "speed %s %.4f %d", token,
+                     ns_media_speed_prop(js->ctx, el, "_nd_rate"),
+                     ns_media_keeps_pitch(js->ctx, el) ? 1 : 0);
+}
+
+static void
+ns_media_apply_speed(JSContext *ctx, JSValueConst this_val, ns_node *el)
+{
+    ns_js *js = js_from_ctx(ctx);
+    if (!js || !el) return;
+    if (js->media_speed_cb)
+        js->media_speed_cb(el, ns_media_speed_prop(ctx, this_val, "_nd_rate"),
+                           ns_media_keeps_pitch(ctx, this_val),
+                           js->media_speed_user_data);
+    char *token = ns_media_existing_token(ctx, this_val);
+    if (token) ns_media_emit_helper_speed(js, this_val, token);
+    g_free(token);
+}
+
 static JSValue
 ns_media_get_playbackRate(JSContext *ctx, JSValueConst this_val)
 {
-    JSValue v = JS_GetPropertyStr(ctx, this_val, "_nd_rate");
-    if (JS_IsNumber(v)) return v;
-    JS_FreeValue(ctx, v);
-    return JS_NewFloat64(ctx, 1.0);
+    return JS_NewFloat64(ctx, ns_media_speed_prop(ctx, this_val, "_nd_rate"));
 }
 
 static JSValue
@@ -58803,26 +58845,30 @@ ns_media_set_playbackRate(JSContext *ctx, JSValueConst this_val,
     if (JS_ToFloat64(ctx, &rate, val)) return JS_EXCEPTION;
     if (!isfinite(rate))
         return JS_ThrowTypeError(ctx, "playbackRate must be finite");
-    JSValue old_value = JS_GetPropertyStr(ctx, this_val, "_nd_rate");
-    double old_rate = 1.0;
-    if (JS_IsNumber(old_value)) JS_ToFloat64(ctx, &old_rate, old_value);
-    JS_FreeValue(ctx, old_value);
-    if (old_rate == rate) return JS_UNDEFINED;
+    if (rate != 0.0 && (rate < NS_MEDIA_MIN_SPEED || rate > NS_MEDIA_MAX_SPEED)) {
+        char message[192];
+        g_snprintf(message, sizeof message, "Failed to set the 'playbackRate' "
+                   "property on 'HTMLMediaElement': The provided playback rate "
+                   "(%g) is not in the supported playback range.", rate);
+        return ns_throw_dom_exception(ctx, "NotSupportedError", 9, message);
+    }
+    if (ns_media_speed_prop(ctx, this_val, "_nd_rate") == rate)
+        return JS_UNDEFINED;
     JS_SetPropertyStr(ctx, this_val, "_nd_rate", JS_NewFloat64(ctx, rate));
     ns_js *js = js_from_ctx(ctx);
     ns_node *el = ns_unwrap_element_mut(this_val);
-    if (js && el && ns_node_is_media_element(el))
-        ns_js_dispatch_event(js, el, "ratechange", NULL);
+    if (js && el && ns_node_is_media_element(el)) {
+        ns_media_apply_speed(ctx, this_val, el);
+        ns_queue_event_task(js, el, "ratechange");
+    }
     return JS_UNDEFINED;
 }
 
 static JSValue
 ns_media_get_defaultPlaybackRate(JSContext *ctx, JSValueConst this_val)
 {
-    JSValue v = JS_GetPropertyStr(ctx, this_val, "_nd_default_rate");
-    if (JS_IsNumber(v)) return v;
-    JS_FreeValue(ctx, v);
-    return JS_NewFloat64(ctx, 1.0);
+    return JS_NewFloat64(ctx, ns_media_speed_prop(ctx, this_val,
+                                                  "_nd_default_rate"));
 }
 
 static JSValue
@@ -58833,18 +58879,33 @@ ns_media_set_defaultPlaybackRate(JSContext *ctx, JSValueConst this_val,
     if (JS_ToFloat64(ctx, &rate, val)) return JS_EXCEPTION;
     if (!isfinite(rate))
         return JS_ThrowTypeError(ctx, "defaultPlaybackRate must be finite");
-    JSValue old_value = JS_GetPropertyStr(ctx, this_val,
-                                          "_nd_default_rate");
-    double old_rate = 1.0;
-    if (JS_IsNumber(old_value)) JS_ToFloat64(ctx, &old_rate, old_value);
-    JS_FreeValue(ctx, old_value);
-    if (old_rate == rate) return JS_UNDEFINED;
+    if (ns_media_speed_prop(ctx, this_val, "_nd_default_rate") == rate)
+        return JS_UNDEFINED;
     JS_SetPropertyStr(ctx, this_val, "_nd_default_rate",
                       JS_NewFloat64(ctx, rate));
     ns_js *js = js_from_ctx(ctx);
     ns_node *el = ns_unwrap_element_mut(this_val);
     if (js && el && ns_node_is_media_element(el))
-        ns_js_dispatch_event(js, el, "ratechange", NULL);
+        ns_queue_event_task(js, el, "ratechange");
+    return JS_UNDEFINED;
+}
+
+static JSValue
+ns_media_get_preservesPitch(JSContext *ctx, JSValueConst this_val)
+{
+    return JS_NewBool(ctx, ns_media_keeps_pitch(ctx, this_val));
+}
+
+static JSValue
+ns_media_set_preservesPitch(JSContext *ctx, JSValueConst this_val,
+                            JSValueConst val)
+{
+    gboolean keep = JS_ToBool(ctx, val) > 0;
+    if (ns_media_keeps_pitch(ctx, this_val) == keep) return JS_UNDEFINED;
+    JS_SetPropertyStr(ctx, this_val, "_nd_keep_pitch", JS_NewBool(ctx, keep));
+    ns_node *el = ns_unwrap_element_mut(this_val);
+    if (el && ns_node_is_media_element(el))
+        ns_media_apply_speed(ctx, this_val, el);
     return JS_UNDEFINED;
 }
 
@@ -58870,6 +58931,9 @@ ns_media_run_load_algorithm(JSContext *ctx, JSValueConst this_val, ns_node *el)
     }
     if (js && js->media_seek_cb)
         js->media_seek_cb(el, 0.0, js->media_seek_user_data);
+    JSValue default_rate = ns_media_get_defaultPlaybackRate(ctx, this_val);
+    JS_FreeValue(ctx, ns_media_set_playbackRate(ctx, this_val, default_rate));
+    JS_FreeValue(ctx, default_rate);
     JS_SetPropertyStr(ctx, this_val, "_nd_pos", JS_NewFloat64(ctx, 0.0));
     JS_SetPropertyStr(ctx, this_val, "_nd_duration", JS_UNDEFINED);
     JS_SetPropertyStr(ctx, this_val, "_nd_buffered", JS_UNDEFINED);
@@ -62627,6 +62691,7 @@ static const JSCFunctionListEntry ns_element_proto_funcs[] = {
     JS_CGETSET_DEF("volume",            ns_media_get_volume,              ns_media_set_volume),
     JS_CGETSET_DEF("playbackRate",      ns_media_get_playbackRate,        ns_media_set_playbackRate),
     JS_CGETSET_DEF("defaultPlaybackRate", ns_media_get_defaultPlaybackRate, ns_media_set_defaultPlaybackRate),
+    JS_CGETSET_DEF("preservesPitch",    ns_media_get_preservesPitch,      ns_media_set_preservesPitch),
     JS_CGETSET_DEF("error",             ns_media_get_error,               NULL),
     JS_CGETSET_DEF("muted",             ns_media_get_muted,               ns_media_set_muted),
     JS_CGETSET_DEF("readyState",        ns_media_get_readyState,          NULL),
@@ -63067,6 +63132,8 @@ static const JSCFunctionListEntry ns_media_proto_funcs[] = {
                    ns_media_set_playbackRate),
     JS_CGETSET_DEF("defaultPlaybackRate", ns_media_get_defaultPlaybackRate,
                    ns_media_set_defaultPlaybackRate),
+    JS_CGETSET_DEF("preservesPitch", ns_media_get_preservesPitch,
+                   ns_media_set_preservesPitch),
     JS_CGETSET_DEF("readyState", ns_media_get_readyState, NULL),
     JS_CGETSET_DEF("networkState", ns_media_get_networkState,
                    NULL),
@@ -82377,6 +82444,14 @@ ns_js_set_mse_bytes_cb(ns_js *js, ns_js_mse_bytes_cb cb, gpointer user_data)
     if (!js) return;
     js->mse_bytes_cb = cb;
     js->mse_bytes_user_data = user_data;
+}
+
+void
+ns_js_set_media_speed_cb(ns_js *js, ns_js_media_speed_cb cb, gpointer user_data)
+{
+    if (!js) return;
+    js->media_speed_cb = cb;
+    js->media_speed_user_data = user_data;
 }
 
 void

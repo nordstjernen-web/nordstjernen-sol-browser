@@ -475,7 +475,8 @@ if not is_mobile
 
     executable(
       'nordstjernen-audio',
-      files('audio/main.c') + audio_output_sources + media_os_sources,
+      files('audio/main.c', 'audio/stretch.c') + audio_output_sources +
+        media_os_sources,
       include_directories: include_directories('audio', '.'),
       link_with: audio_link_with,
       c_args: audio_c_args,

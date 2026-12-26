@@ -215,6 +215,17 @@ The inline player drives the helper — `open`/`play`/`pause`/`seek`/
 side-channel to the shell, which spawns and pumps the helper
 (`src/gtk/procview.c`), and looping re-syncs the audio at each wrap.
 
+### Playback speed
+
+`playbackRate` changes the video clock (`ns_video_clock` in `src/video.c`)
+and is passed to the helper as `speed <token> <rate> <keep pitch>`. The helper
+stretches or shortens the decoded sound with `src/audio/stretch.c`: it joins
+pieces of 20 ms where their waveforms match (WSOLA), so speech keeps its
+pitch. With `preservesPitch = false` it resamples instead. Between 0.25 and 4
+the sound is played, outside that range only the picture runs. `playbackRate`
+accepts 0 and 0.0625 to 16, like Chrome, and throws `NotSupportedError`
+otherwise.
+
 ## Captions and subtitles (`<track>`)
 
 A `<video>` may carry a `<track>` child pointing at a

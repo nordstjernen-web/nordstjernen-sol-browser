@@ -1307,6 +1307,16 @@ browser_media_muted(const void *node, gboolean muted, gpointer ud)
 }
 
 static void
+browser_media_speed(const void *node, double speed, gboolean keep_pitch,
+                    gpointer ud)
+{
+    ns_browser *b = ud;
+    if (b && b->videos)
+        ns_video_cache_set_node_speed(b->videos, node, speed, keep_pitch,
+                                      g_get_monotonic_time());
+}
+
+static void
 browser_media_volume(const void *node, double volume, gpointer ud)
 {
     ns_browser *b = ud;
@@ -1684,6 +1694,7 @@ browser_build_from_doc(ns_node *doc, char *base, int viewport_width,
         ns_js_set_mse_buffered_cb(b->js, browser_mse_buffered, b);
         ns_js_set_mse_remove_cb(b->js, browser_mse_remove, b);
         ns_js_set_mse_bytes_cb(b->js, browser_mse_bytes, b);
+        ns_js_set_media_speed_cb(b->js, browser_media_speed, b);
         ns_js_set_media_volume_cb(b->js, browser_media_volume, b);
         ns_js_set_window_action_cb(b->js, browser_js_window_action, b);
         if (g_opener_token)

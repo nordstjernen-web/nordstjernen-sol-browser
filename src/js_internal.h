@@ -129,6 +129,8 @@ struct ns_js {
     gpointer      mse_remove_user_data;
     ns_js_mse_bytes_cb mse_bytes_cb;
     gpointer      mse_bytes_user_data;
+    ns_js_media_speed_cb media_speed_cb;
+    gpointer      media_speed_user_data;
     ns_js_media_volume_cb media_volume_cb;
     gpointer      media_volume_user_data;
     guint         next_audio_token;

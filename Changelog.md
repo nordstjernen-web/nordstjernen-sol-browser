@@ -72,6 +72,10 @@ Changelog:
   not only the first.
 * Security: a page can no longer make its own events pass as real user
   input by writing the engine's internal `isTrusted` flag.
+* Media elements play at their `playbackRate`, so the speed menu of YouTube
+  and other players works. Picture and sound change speed together, from
+  0.0625 to 16, and the sound keeps its pitch unless `preservesPitch` is
+  false. Until now only the property changed.
 * Chinese, Japanese and other input methods work in web pages: the text
   being composed is shown underlined in the field, the candidate window
   opens at the text cursor, Enter, Escape, Tab and the arrow keys go to the

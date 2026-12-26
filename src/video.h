@@ -69,7 +69,10 @@ typedef struct ns_video {
     double       sent_buffered_end;
     double       sent_buffered_start;
     guint        seq;
-    gint64       base_us;
+    gint64       clock_us;
+    double       clock_time;
+    double       speed;
+    gboolean     keep_pitch;
     gint64       last_refresh_us;
     gboolean     stalled;
     gint64       stall_since_us;
@@ -99,6 +102,7 @@ typedef struct ns_video {
     gint64       last_tick_us;
     double       stall_peak_s;
     guint        presented_serial;
+    double       presented_pts;
     guint        dropped_frames;
 } ns_video;
 
@@ -171,6 +175,9 @@ void     ns_video_cache_set_node_source(ns_video_cache *cache,
 void     ns_video_cache_forget_node(ns_video_cache *cache, const void *dom_node);
 gboolean ns_video_cache_set_node_muted(ns_video_cache *cache,
                                        const void *dom_node, gboolean muted);
+void     ns_video_cache_set_node_speed(ns_video_cache *cache,
+                                       const void *dom_node, double speed,
+                                       gboolean keep_pitch, gint64 now_us);
 gboolean ns_video_cache_set_node_volume(ns_video_cache *cache,
                                         const void *dom_node, double volume);
 gboolean ns_video_cache_toggle(ns_video_cache *cache, ns_video *v, gint64 now_us);
