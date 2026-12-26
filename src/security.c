@@ -688,6 +688,7 @@ ns_security_sandbox_init(const char *self_exe)
         add_path_rw(rfd, fs_read | fs_exec, system_exec_dirs[i]);
     for (gsize i = 0; system_read_dirs[i]; i++)
         add_path_rw(rfd, fs_read, system_read_dirs[i]);
+    add_regular_file_read(rfd, "/etc/resolv.conf");
     static const char *const content_process_run_dirs[] = {
         "/run/systemd/resolve", "/run/NetworkManager", "/run/resolvconf",
         "/run/connman", "/run/udev", "/run/opengl-driver",
