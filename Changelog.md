@@ -60,6 +60,10 @@ Changelog:
   removed; `NORDSTJERNEN.md` no longer lists finished work as planned.
 * The source tree has the build file, threat model and guidelines that
   Anthropic's OSS Scanner uses to look for vulnerabilities (`.oss-scanner/`).
+* An absolute box without `top` or `bottom` that follows a block inside an
+  inline-block is placed below that block, as in Chrome. It used to land at
+  the top of the inline-block, on YouTube buttons 40 px too high. A float
+  before the box no longer pushes it down.
 * Security: closing a window right after clicking its address bar no longer
   risks using the window after it is freed.
 * Web Locks work: `navigator.locks` queues exclusive and shared locks across
