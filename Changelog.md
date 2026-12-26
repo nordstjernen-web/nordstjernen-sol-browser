@@ -60,6 +60,9 @@ Changelog:
   removed; `NORDSTJERNEN.md` no longer lists finished work as planned.
 * The source tree has the build file, threat model and guidelines that
   Anthropic's OSS Scanner uses to look for vulnerabilities (`.oss-scanner/`).
+* VP9 and AV1 video has the right colours. They were converted with the
+  matrix for standard definition also in HD, so reds were too dark and greens
+  too bright; now each frame's own matrix and range are used, as for H.264.
 * Security: closing a window right after clicking its address bar no longer
   risks using the window after it is freed.
 * Web Locks work: `navigator.locks` queues exclusive and shared locks across
