@@ -15278,8 +15278,15 @@ flex_relayout_after_cross_resize(ns_box *c, double layout_width,
 static gboolean box_is_menulist_select(const ns_box *box);
 static void center_form_control_content(ns_box *box, double measured);
 
+static gboolean
+box_is_block_button(const ns_box *box)
+{
+    return ns_node_is_tag(box->dom, NS_TAG_BUTTON) &&
+           !box_is_flex_container(box) && !box_is_grid_container(box);
+}
+
 static void
-flex_recenter_input_text(ns_box *c)
+recenter_control_content(ns_box *c)
 {
     if (box_is_gauge(c)) {
         gauge_place_parts(c);
@@ -15293,7 +15300,8 @@ flex_recenter_input_text(ns_box *c)
         range_place_parts(c);
         return;
     }
-    if (!ns_node_is_tag(c->dom, NS_TAG_INPUT) || !c->first_child ||
+    gboolean button = box_is_block_button(c);
+    if ((!button && !ns_node_is_tag(c->dom, NS_TAG_INPUT)) || !c->first_child ||
         node_is_file_input(c->dom) || node_is_toggle_input(c->dom))
         return;
     double top = G_MAXDOUBLE, bottom = -G_MAXDOUBLE;
@@ -15307,7 +15315,9 @@ flex_recenter_input_text(ns_box *c)
     }
     if (top > bottom) return;
     double inner_y = c->y + c->margin.top + c->border.top + c->padding.top;
-    double shift = inner_y + (c->content_height - (bottom - top)) * 0.5 - top;
+    double free_h = c->content_height - (bottom - top);
+    if (button) free_h = MAX(free_h, 0);
+    double shift = inner_y + free_h * 0.5 - top;
     if (fabs(shift) < 0.25) return;
     for (ns_box *k = c->first_child; k; k = k->next_sibling)
         if (!style_is_absolute_or_fixed(k->style)) shift_box_tree(k, 0, shift);
@@ -15661,7 +15671,7 @@ layout_flex_row(ns_box *box, double cw,
             if (!cross_preset)
                 flex_relayout_after_cross_resize(c, item_layout_width, a,
                                                  pre_h, child_inherited);
-            flex_recenter_input_text(c);
+            recenter_control_content(c);
         }
         if (main_reversed) cursor_x -= gap + between;
         else               cursor_x += outer_main + gap + between;
@@ -15909,7 +15919,7 @@ layout_flex_row_wrap(ns_box *box, double cw,
                         c, item_layout_width,
                         g_array_index(main_arr, double, idx),
                         pre_h, child_inherited);
-                flex_recenter_input_text(c);
+                recenter_control_content(c);
             }
             cursor_x += outer + c->margin.left + c->margin.right + gap + between;
         }
@@ -15995,7 +16005,7 @@ layout_flex_row_wrap(ns_box *box, double cw,
                                + g_array_index(extras_arr, double, idx),
                             g_array_index(main_arr, double, idx),
                             pre_h, child_inherited);
-                        flex_recenter_input_text(c);
+                        recenter_control_content(c);
                     } else if (strcmp(eff_align, "center") == 0) {
                         shift_box_tree(c, 0, per_line / 2.0);
                     } else if (strcmp(eff_align, "flex-end") == 0 ||
@@ -16769,7 +16779,7 @@ layout_flex_column(ns_box *box, double cw,
 
     flex_column_relayout_remeasured(items, lens, child_inherited);
     for (guint k = 0; k < items->len; k++)
-        flex_recenter_input_text(items->pdata[k]);
+        recenter_control_content(items->pdata[k]);
     *cursor_y_out = inner_y + main_extent;
     g_free(lens);
     g_array_free(contribs, TRUE);
@@ -18534,6 +18544,7 @@ grid_stretch_item(ns_box *c, double row_h, double item_outer, double row_basis,
     double pre_h = c->content_height;
     c->content_height = grid_stretched_height(c, row_h);
     grid_relayout_stretched_item(c, pre_h, child_inherited);
+    if (box_is_block_button(c)) recenter_control_content(c);
 }
 
 static void
@@ -21974,8 +21985,6 @@ flex_done: ;
     if (align_shift == 0) center_form_control_content(box, measured);
     if (align_shift == 0 &&
         box->dom && box->dom->kind == NS_NODE_ELEMENT && ns_node_is_tag(box->dom, NS_TAG_BUTTON) &&
-        !keyword_is(box->style ? box->style->values[NS_CSS_APPEARANCE] : NULL,
-                    "none") &&
         box->content_height > measured + 0.5) {
         double shift = (box->content_height - measured) * 0.5;
         for (ns_box *c = box->first_child; c; c = c->next_sibling) {
@@ -24795,6 +24804,7 @@ process_absolute_boxes(ns_box *root, GHashTable *styles, double viewport_width)
             layout_box(abox, layout_w, cs);
             double natural_h = abox->content_height;
             abox->content_height = stretched_h;
+            if (box_is_block_button(abox)) recenter_control_content(abox);
             if (natural_h > stretched_h + 0.01 && abox->style &&
                 overflow_kw_scrolls(overflow_axis_keyword(abox->style,
                                                           NS_CSS_OVERFLOW_Y))) {
