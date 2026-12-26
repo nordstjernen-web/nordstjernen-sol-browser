@@ -11326,7 +11326,11 @@ box_establishes_bfc(const ns_box *box)
         box_is_grid_container(box->parent))
         return TRUE;
     if (box->is_rendered_legend ||
-        ns_node_is_tag(box->dom, NS_TAG_FIELDSET))
+        ns_node_is_tag(box->dom, NS_TAG_FIELDSET) ||
+        ns_node_is_tag(box->dom, NS_TAG_BUTTON) ||
+        ns_node_is_tag(box->dom, NS_TAG_INPUT) ||
+        ns_node_is_tag(box->dom, NS_TAG_SELECT) ||
+        ns_node_is_tag(box->dom, NS_TAG_TEXTAREA))
         return TRUE;
     const ns_css_value *d = box->style
         ? box->style->values[NS_CSS_DISPLAY] : NULL;
@@ -13403,6 +13407,7 @@ measure_max_content_width(ns_box *box, const ns_style *parent_style)
         strncmp(flex_direction_of(box->style), "row", 3) == 0;
     double max_child = 0;
     double float_row = 0;
+    gboolean row_has_text = FALSE;
     double row_sum = 0;
     int flex_items = 0;
     for (ns_box *c = box->first_child; c; c = c->next_sibling) {
@@ -13423,10 +13428,15 @@ measure_max_content_width(ns_box *box, const ns_style *parent_style)
             if (clear_kind_of(c->style)) float_row = 0;
             if (fside >= 0 || c->kind == NS_BOX_INLINE) {
                 float_row += outer;
+                if (fside < 0 && w > 0) row_has_text = TRUE;
                 if (float_row > max_child) max_child = float_row;
             } else {
-                if (float_row + outer > max_child) max_child = float_row + outer;
+                gboolean avoids_floats = c->kind != NS_BOX_BLOCK ||
+                                         box_establishes_bfc(c);
+                double beside = avoids_floats && !row_has_text ? float_row : 0;
+                if (beside + outer > max_child) max_child = beside + outer;
                 float_row = 0;
+                row_has_text = FALSE;
             }
         } else {
             max_child += w;

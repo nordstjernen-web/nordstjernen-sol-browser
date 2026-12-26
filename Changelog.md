@@ -68,6 +68,11 @@ Changelog:
   that relied on one could write the same data together. Locks are not yet
   shared between tabs.
 * A worker started by a frame stops when the frame is removed or navigates.
+* Boxes that shrink to their content (floats, flex items, table cells,
+  inline-blocks, menus) are no longer too wide when they hold text and then
+  a block. They were as wide as both together instead of the wider one. A
+  float now widens only a following block that is placed beside it, and
+  buttons and fields with `display: block` stand beside a float.
 * When an image request fails, every element waiting for that image is told,
   not only the first.
 * Security: a page can no longer make its own events pass as real user
