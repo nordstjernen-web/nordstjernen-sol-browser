@@ -163,6 +163,7 @@ typedef struct {
     gboolean    is_event_stream;
     char       *allow_origin;
     gboolean    allow_credentials;
+    gboolean    allow_credentials_seen;
     char       *location;
     const char *url;
 } ns_es_parse;
@@ -310,6 +311,7 @@ ns_es_header_cb(char *buffer, size_t size, size_t nitems, void *userdata)
         p->is_event_stream = FALSE;
         g_clear_pointer(&p->allow_origin, g_free);
         p->allow_credentials = FALSE;
+        p->allow_credentials_seen = FALSE;
         g_clear_pointer(&p->location, g_free);
     } else if (total >= 9 && ns_es_status_redirects(p->status) &&
                !g_ascii_strncasecmp(buffer, "Location:", 9)) {
@@ -317,12 +319,21 @@ ns_es_header_cb(char *buffer, size_t size, size_t nitems, void *userdata)
         p->location = g_strstrip(g_strndup(buffer + 9, total - 9));
     } else if (total >= 28 &&
                !g_ascii_strncasecmp(buffer, "Access-Control-Allow-Origin:", 28)) {
-        g_free(p->allow_origin);
-        p->allow_origin = g_strstrip(g_strndup(buffer + 28, total - 28));
+        char *value = g_strstrip(g_strndup(buffer + 28, total - 28));
+        if (p->allow_origin) {
+            char *joined = g_strconcat(p->allow_origin, ", ", value, NULL);
+            g_free(p->allow_origin);
+            g_free(value);
+            p->allow_origin = joined;
+        } else {
+            p->allow_origin = value;
+        }
     } else if (total >= 33 &&
                !g_ascii_strncasecmp(buffer, "Access-Control-Allow-Credentials:", 33)) {
         g_autofree char *value = g_strstrip(g_strndup(buffer + 33, total - 33));
-        p->allow_credentials = strcmp(value, "true") == 0;
+        p->allow_credentials = !p->allow_credentials_seen &&
+                               strcmp(value, "true") == 0;
+        p->allow_credentials_seen = TRUE;
     } else if (total >= 13 &&
                !g_ascii_strncasecmp(buffer, "Content-Type:", 13)) {
         g_autofree char *value = g_strndup(buffer + 13, total - 13);
