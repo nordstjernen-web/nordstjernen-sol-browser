@@ -2152,9 +2152,14 @@ svg_mask_surface(svg_ctx *ctx, const ns_node *n, const svg_state *st)
     cairo_get_matrix(ctx->cr, &ctm);
     cairo_matrix_transform_point(&ctm, &cx1, &cy1);
     cairo_matrix_transform_point(&ctm, &cx2, &cy2);
-    int w = (int)ceil(MAX(cx1, cx2) + ox);
-    int h = (int)ceil(MAX(cy1, cy2) + oy);
-    if (w <= 0 || h <= 0 || (double)w * h > (double)NS_SVG_MAX_PIXELS) return NULL;
+    double fw = ceil(MAX(cx1, cx2) + ox);
+    double fh = ceil(MAX(cy1, cy2) + oy);
+    if (!isfinite(fw) || !isfinite(fh) || fw <= 0 || fh <= 0 ||
+        fw > (double)NS_SVG_MAX_DIM_PX || fh > (double)NS_SVG_MAX_DIM_PX ||
+        fw * fh > (double)NS_SVG_MAX_PIXELS)
+        return NULL;
+    int w = (int)fw;
+    int h = (int)fh;
     if (ctx->mask_pixels + (guint64)w * (guint64)h > NS_SVG_MAX_MASK_PIXELS)
         return NULL;
     ctx->mask_pixels += (guint64)w * (guint64)h;
