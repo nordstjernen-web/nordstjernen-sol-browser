@@ -47,6 +47,9 @@ Changelog:
   reading ten records 0.2 ms instead of 32 ms. Existing databases get the
   new indexes when they are opened; an older browser can still read such a
   database but no longer write to it.
+* A video keeps playing when a player switches to a quality in another format
+  (`SourceBuffer.changeType()`), as YouTube does. The switch used to reload
+  the element within 2.5 seconds, which stopped playback at 0.
 * Build: SQLite 3.46.1 or newer is required. Setup warns about a version
   without the upstream fix for the WAL-reset database corruption bug, which
   is in 3.51.3 and 3.50.7.
