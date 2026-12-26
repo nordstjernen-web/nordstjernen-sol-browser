@@ -134,7 +134,7 @@ stage_init(const ns_content_decoder *dec, ns_decode_stage *st, ns_coding coding)
     switch (coding) {
     case NS_CODING_DCB:
 #ifdef NS_HAVE_BROTLI_DEC
-        if (!dec->dictionary) return FALSE;
+        if (!dec->dictionary || !dec->dictionary_hash) return FALSE;
         st->dict_header = g_byte_array_new();
         st->br = BrotliDecoderCreateInstance(NULL, NULL, NULL);
         return st->br &&
@@ -147,7 +147,7 @@ stage_init(const ns_content_decoder *dec, ns_decode_stage *st, ns_coding coding)
 #endif
     case NS_CODING_DCZ:
 #ifdef NS_HAVE_ZSTD
-        if (!dec->dictionary) return FALSE;
+        if (!dec->dictionary || !dec->dictionary_hash) return FALSE;
         st->dict_header = g_byte_array_new();
         st->zstd = ZSTD_createDStream();
         return st->zstd && !ZSTD_isError(ZSTD_initDStream(st->zstd)) &&
@@ -217,29 +217,36 @@ zlib_run(ns_content_decoder *dec, ns_decode_stage *st, const guint8 *data,
          gsize len, GByteArray *out, gsize *produced)
 {
     guint8 buf[NS_DECODE_CHUNK];
-    st->zs.next_in = (Bytef *)data;
-    st->zs.avail_in = (uInt)len;
     *produced = 0;
-    while (st->zs.avail_in > 0 && !st->done) {
-        st->zs.next_out = buf;
-        st->zs.avail_out = sizeof buf;
-        int rc = inflate(&st->zs, Z_NO_FLUSH);
-        gsize n = sizeof buf - st->zs.avail_out;
-        if (n) {
-            if (!append_capped(dec, out, buf, n)) return Z_MEM_ERROR;
-            *produced += n;
+    while (len > 0 && !st->done) {
+        uInt chunk = len > G_MAXUINT ? G_MAXUINT : (uInt)len;
+        st->zs.next_in = (Bytef *)data;
+        st->zs.avail_in = chunk;
+        while (st->zs.avail_in > 0 && !st->done) {
+            st->zs.next_out = buf;
+            st->zs.avail_out = sizeof buf;
+            int rc = inflate(&st->zs, Z_NO_FLUSH);
+            gsize n = sizeof buf - st->zs.avail_out;
+            if (n) {
+                if (!append_capped(dec, out, buf, n)) return Z_MEM_ERROR;
+                *produced += n;
+            }
+            if (rc == Z_STREAM_END) {
+                gboolean next_gzip_member = st->coding == NS_CODING_GZIP &&
+                    st->zs.avail_in >= 2 && st->zs.next_in[0] == 0x1f &&
+                    st->zs.next_in[1] == 0x8b;
+                if (next_gzip_member && inflateReset(&st->zs) == Z_OK) continue;
+                st->done = TRUE;
+            } else if (rc == Z_BUF_ERROR && n == 0) {
+                break;
+            } else if (rc != Z_OK) {
+                return rc;
+            }
         }
-        if (rc == Z_STREAM_END) {
-            gboolean next_gzip_member = st->coding == NS_CODING_GZIP &&
-                st->zs.avail_in >= 2 && st->zs.next_in[0] == 0x1f &&
-                st->zs.next_in[1] == 0x8b;
-            if (next_gzip_member && inflateReset(&st->zs) == Z_OK) continue;
-            st->done = TRUE;
-        } else if (rc == Z_BUF_ERROR && n == 0) {
-            break;
-        } else if (rc != Z_OK) {
-            return rc;
-        }
+        gsize consumed = (gsize)(chunk - st->zs.avail_in);
+        data += consumed;
+        len -= consumed;
+        if (consumed == 0) break;
     }
     return Z_OK;
 }
@@ -251,6 +258,7 @@ stage_feed_deflate(ns_content_decoder *dec, ns_decode_stage *st,
     gsize produced = 0;
     if (st->deflate_settled)
         return zlib_run(dec, st, data, len, out, &produced) == Z_OK;
+    if (len > (gsize)(G_MAXUINT - st->deflate_probe->len)) return FALSE;
     g_byte_array_append(st->deflate_probe, data, (guint)len);
     guint mark = out->len;
     int rc = zlib_run(dec, st, data, len, out, &produced);
