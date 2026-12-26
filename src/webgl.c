@@ -4390,6 +4390,7 @@ wgl_vertexAttribIPointer(JSContext *ctx, JSValueConst this_val, int argc, JSValu
     WGL_GET(0);
     GLuint index = (GLuint)argi(ctx, argc, argv, 0);
     GLint size = argi(ctx, argc, argv, 1);
+    GLenum type = (GLenum)argi(ctx, argc, argv, 2);
     GLsizei stride = argi(ctx, argc, argv, 3);
     GLintptr offset = (GLintptr)argi(ctx, argc, argv, 4);
     if (size < 0 || stride < 0 || offset < 0) return JS_UNDEFINED;
@@ -4398,9 +4399,7 @@ wgl_vertexAttribIPointer(JSContext *ctx, JSValueConst this_val, int argc, JSValu
         g->injected_error = GL_INVALID_OPERATION;
         return JS_UNDEFINED;
     }
-    glVertexAttribIPointer(index, size,
-                           (GLenum)argi(ctx, argc, argv, 2), stride,
-                           (const void *)offset);
+    glVertexAttribIPointer(index, size, type, stride, (const void *)offset);
     if (index < 64) {
         ns_wgl_vao *vao = wgl_vao_state(g, g->bound_vao, TRUE);
         if (vao) vao->attrib_buf_gen[index] = wgl_buffer_gen(g, buf);
