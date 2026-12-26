@@ -36,6 +36,9 @@ Changelog:
   with `importScripts()`, removing an element while its resize corner is
   being dragged no longer uses freed memory, and the renderer checks a
   received file descriptor before using it.
+* `-webkit-line-clamp` counts the lines of nested blocks and of text with
+  line breaks, as Chrome does. A clamped title inside a link, a comment of
+  several paragraphs or a list used to show in full.
 * `EventSource` accepts its MIME type in any letter case and no longer
   accepts another type that only mentions it in a parameter.
 * `navigation.navigate()` rejects its promises when the navigation is blocked.
