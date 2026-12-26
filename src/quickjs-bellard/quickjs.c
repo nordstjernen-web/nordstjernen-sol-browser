@@ -26723,6 +26723,39 @@ static int js_parse_skip_parens_token(JSParseState *s, int *pbits, BOOL no_line_
     return tok;
 }
 
+static BOOL is_ascii_space(int c)
+{
+    return c == ' ' || (c >= '\t' && c <= '\r');
+}
+
+/* The current token is '('. Return FALSE if it cannot open the parameters of
+   an arrow function: these start with ')', a pattern, '...' or a name that
+   ',', ')' or an initializer follows. Anything unusual returns TRUE. */
+static BOOL may_be_arrow_params(JSParseState *s)
+{
+    const uint8_t *p = s->buf_ptr;
+
+    while (is_ascii_space(*p))
+        p++;
+    switch(*p) {
+    case ')': case '{': case '[': case '.':
+    case '/': case '<': case '-': case '\\': case '\0':
+        return TRUE;
+    }
+    if (*p >= 0x80)
+        return TRUE;
+    if (!lre_js_is_ident_first(*p))
+        return FALSE;
+    while (*p < 0x80 && lre_js_is_ident_next(*p))
+        p++;
+    while (is_ascii_space(*p))
+        p++;
+    if (*p == '=')
+        return p[1] != '=' && p[1] != '>';
+    return *p == ',' || *p == ')' || *p == '/' || *p == '<' || *p == '-' ||
+        *p == '\\' || *p == '\0' || *p >= 0x80;
+}
+
 static void set_object_name(JSParseState *s, JSAtom name)
 {
     JSFunctionDef *fd = s->cur_func;
@@ -29995,7 +30028,7 @@ static __exception int js_parse_assign_expr2(JSParseState *s, int parse_flags)
             emit_label(s, label_next);
         }
         return 0;
-    } else if (s->token.val == '(' &&
+    } else if (s->token.val == '(' && may_be_arrow_params(s) &&
                js_parse_skip_parens_token(s, NULL, TRUE) == TOK_ARROW) {
         return js_parse_function_decl(s, JS_PARSE_FUNC_ARROW,
                                       JS_FUNC_NORMAL, JS_ATOM_NULL,
@@ -30014,7 +30047,7 @@ static __exception int js_parse_assign_expr2(JSParseState *s, int parse_flags)
         js_parse_get_pos(s, &pos);
         if (next_token(s))
             return -1;
-        if ((s->token.val == '(' &&
+        if ((s->token.val == '(' && may_be_arrow_params(s) &&
              js_parse_skip_parens_token(s, NULL, TRUE) == TOK_ARROW) ||
             (s->token.val == TOK_IDENT && !s->token.u.ident.is_reserved &&
              peek_token(s, TRUE) == TOK_ARROW)) {

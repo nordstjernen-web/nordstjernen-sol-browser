@@ -22,6 +22,10 @@ Changelog:
   and its frames; removing 2,500 of 5,000 takes 3 ms instead of 2 s. In a
   ten-iteration Speedometer 3.1 run the Svelte, Web Components and Backbone
   suites stay flat instead of getting five to eight times slower.
+* Performance: the JavaScript parser no longer reads the contents of a bracket
+  twice to find out whether an arrow function starts there, when its first
+  words already rule that out. The YouTube player compiles with a quarter
+  fewer instructions.
 * Performance: elements with a CSS transition whose style did not change are
   no longer examined again on every layout. The two Speedometer news sites
   run about 28% faster. Together with the listener change the full
