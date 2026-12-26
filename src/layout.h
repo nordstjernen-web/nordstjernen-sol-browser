@@ -192,6 +192,7 @@ typedef struct ns_box {
     gboolean block_size_indefinite;
     double cb_width_override;
     gboolean cb_width_set;
+    gboolean fills_insets;
     double flex_main_size;
     gboolean has_flex_main;
     gboolean inline_stretch;

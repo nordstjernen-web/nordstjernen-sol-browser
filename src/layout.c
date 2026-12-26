@@ -21250,7 +21250,7 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
         if (cw < 0) cw = 0;
         explicit_width = TRUE;
         intrinsic_width = TRUE;
-    } else if (!flex_col_item_stretch &&
+    } else if (!flex_col_item_stretch && !box->fills_insets &&
                (display_is_atomic_inline_container(
                     ns_css_display_of(box->style)) ||
                 (node_is_form_hit_target(box->dom) &&
@@ -24705,6 +24705,7 @@ process_absolute_boxes(ns_box *root, GHashTable *styles, double viewport_width)
         abox->cb_width_override = avail;
         abox->cb_width_set = TRUE;
         abox->cb_height_override = cb_h;
+        abox->fills_insets = stretch_w;
         if (stretch_w) {
             double l = l_set ? length_resolve(alv, avail, 0) : 0;
             double r = r_set ? length_resolve(arv, avail, 0) : 0;
