@@ -15,6 +15,7 @@
 
 #define NS_WS_RECV_BUF       8192
 #define NS_WS_MAX_MESSAGE    (8 * 1024 * 1024)
+#define NS_WS_MAX_OUT_BYTES  (64u * 1024u * 1024u)
 #define NS_WS_POLL_MSEC      10
 #define NS_WS_MAX_PENDING    256
 
@@ -39,6 +40,7 @@ struct ns_ws {
     char             *top_url;
     GPtrArray        *protocols;
     char             *protocol;
+    gboolean          protocol_dup;
 
     ns_ws_callbacks   cbs;
     gpointer          user_data;
@@ -46,6 +48,7 @@ struct ns_ws {
     GMutex            lock;
     GCond             cond;
     GQueue            out_queue;
+    gsize             out_bytes;
     volatile gint     state;
     volatile gint     exit_requested;
     volatile gint     detached;
@@ -352,6 +355,7 @@ ns_ws_drain_outgoing(ns_ws *ws, CURL *curl, gboolean *want_close,
     for (;;) {
         g_mutex_lock(&ws->lock);
         ns_ws_out_msg *m = g_queue_pop_head(&ws->out_queue);
+        if (m && ws->out_bytes >= m->len) ws->out_bytes -= m->len;
         g_mutex_unlock(&ws->lock);
         if (!m) return;
         switch (m->kind) {
@@ -475,12 +479,16 @@ ns_ws_response_header(char *line, size_t size, size_t nitems, void *userdata)
 {
     static const char name[] = "sec-websocket-protocol:";
     ns_ws *ws = userdata;
+    if (size != 0 && nitems > G_MAXSIZE / size) return 0;
     size_t len = size * nitems;
     if (len >= sizeof name - 1 &&
         g_ascii_strncasecmp(line, name, sizeof name - 1) == 0) {
-        g_free(ws->protocol);
-        ws->protocol = g_strstrip(g_strndup(line + sizeof name - 1,
-                                            len - (sizeof name - 1)));
+        if (ws->protocol) {
+            ws->protocol_dup = TRUE;
+        } else {
+            ws->protocol = g_strstrip(g_strndup(line + sizeof name - 1,
+                                                len - (sizeof name - 1)));
+        }
     }
     return len;
 }
@@ -593,7 +601,7 @@ ns_ws_worker_curl(gpointer data)
         if (code != 101)
             msg = g_strdup_printf(
                 "WebSocket handshake failed (HTTP %ld)", code);
-        else if (ws->protocol && !ns_ws_protocol_requested(ws))
+        else if (ws->protocol_dup || (ws->protocol && !ns_ws_protocol_requested(ws)))
             msg = g_strdup("WebSocket handshake failed (unrequested subprotocol)");
         if (msg) {
             ns_ws_dispatch_error(ws, msg);
@@ -764,6 +772,15 @@ ns_ws_enqueue(ns_ws *ws, ns_ws_out_kind kind,
         m->len = len;
     }
     g_mutex_lock(&ws->lock);
+    if (kind != NS_WS_OUT_CLOSE &&
+        (m->len > NS_WS_MAX_OUT_BYTES ||
+         ws->out_bytes > NS_WS_MAX_OUT_BYTES - m->len)) {
+        g_mutex_unlock(&ws->lock);
+        g_free(m->data);
+        g_free(m);
+        return FALSE;
+    }
+    ws->out_bytes += m->len;
     g_queue_push_tail(&ws->out_queue, m);
     g_cond_signal(&ws->cond);
     g_mutex_unlock(&ws->lock);
