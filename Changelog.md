@@ -72,6 +72,9 @@ Changelog:
   variable of the enclosing functions and module for each name it met; it now
   uses an index. The main script of YouTube compiles in 0.6 s instead of
   1.6 s, its player and the modules of x.com in about 40% less time.
+* A video keeps playing when a player switches to a quality in another format
+  (`SourceBuffer.changeType()`), as YouTube does. The switch used to reload
+  the element within 2.5 seconds, which stopped playback at 0.
 * Build: SQLite 3.46.1 or newer is required. Setup warns about a version
   without the upstream fix for the WAL-reset database corruption bug, which
   is in 3.51.3 and 3.50.7.

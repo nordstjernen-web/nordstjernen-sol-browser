@@ -1062,6 +1062,7 @@
 
     function mediaSourceRefreshBlob(ms) {
         var s = mediaSources.get(ms);
+        if (ndMseNative && s.mseId) return true;
         if (!s.url || typeof Blob !== 'function' ||
             typeof global.__ndUpdateBlobURL !== 'function')
             return false;
