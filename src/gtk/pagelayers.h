@@ -7,6 +7,12 @@
 
 G_BEGIN_DECLS
 
+#ifdef __APPLE__
+#define NS_GTK_DRAWS_NV12 GTK_CHECK_VERSION(4, 24, 0)
+#else
+#define NS_GTK_DRAWS_NV12 0
+#endif
+
 typedef struct NsPageLayers NsPageLayers;
 typedef struct NsLayerUpdate NsLayerUpdate;
 
@@ -20,6 +26,7 @@ void ns_page_layers_free(NsPageLayers *pl);
 void ns_page_layers_reset(NsPageLayers *pl);
 gboolean ns_page_layers_apply(NsPageLayers *pl, NsLayerUpdate *u);
 gboolean ns_page_layers_active(const NsPageLayers *pl);
+void     ns_page_layers_set_gpu(NsPageLayers *pl, gboolean gpu);
 gboolean ns_page_layers_advance_videos(NsPageLayers *pl, gint64 now_us);
 int ns_page_layers_gen(const NsPageLayers *pl);
 int ns_page_layers_vp_held(const NsPageLayers *pl);

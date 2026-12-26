@@ -2415,6 +2415,14 @@ pv_tiles_range(NsProcView *v, double *y0, double *y1)
     *y1 = v->scroll_y + vh + (v->scroll_dir < 0 ? behind : ahead);
 }
 
+static gboolean
+pv_draws_on_gpu(NsProcView *v)
+{
+    GtkNative *native = gtk_widget_get_native(v->area);
+    GskRenderer *renderer = native ? gtk_native_get_renderer(native) : NULL;
+    return renderer && !GSK_IS_CAIRO_RENDERER(renderer);
+}
+
 static void
 pv_tiles_request(NsProcView *v, Req *req)
 {
@@ -2432,6 +2440,7 @@ pv_tiles_request(NsProcView *v, Req *req)
     req->have = ns_page_layers_have(v->layers, y0, y1, FALSE);
     req->hold = ns_page_layers_have(v->layers, y0, y1, TRUE);
     req->vheld = ns_page_layers_video_held(v->layers);
+    ns_page_layers_set_gpu(v->layers, pv_draws_on_gpu(v));
 }
 
 static gboolean

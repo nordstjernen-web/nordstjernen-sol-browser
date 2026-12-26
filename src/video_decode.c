@@ -85,6 +85,9 @@ struct ns_video_player {
     guint       dropped;
 };
 
+#define NS_VIDEO_SOON_FRAMES 8
+#define NS_VIDEO_PREFETCH_US 12000
+
 static guint g_video_frame_serial;
 
 static guint
@@ -673,6 +676,132 @@ ns_lav_frame_matrix(const AVFrame *frame)
     }
 }
 
+typedef struct ns_lav_picture {
+    const uint8_t      *data[4];
+    int                 stride[4];
+    int                 width, height;
+    enum AVPixelFormat  format;
+    int                 matrix;
+    gboolean            full_range;
+} ns_lav_picture;
+
+static ns_yuv_matrix
+ns_lav_nv12_matrix(int matrix)
+{
+    return matrix == SWS_CS_ITU709 ? NS_YUV_BT709
+         : matrix == SWS_CS_ITU601 ? NS_YUV_BT601
+         : matrix == SWS_CS_BT2020 ? NS_YUV_BT2020 : 0;
+}
+
+static void
+ns_lav_copy_plane(guint8 *dst, gsize dst_stride, const uint8_t *src,
+                  int src_stride, int row, int rows)
+{
+    for (int y = 0; y < rows; y++)
+        memcpy(dst + (gsize)y * dst_stride, src + (gssize)y * src_stride,
+               (gsize)row);
+}
+
+static void
+ns_lav_interleave(guint8 *restrict dst, const uint8_t *restrict u,
+                  const uint8_t *restrict v, int pairs)
+{
+    for (int x = 0; x < pairs; x++) {
+        dst[2 * x] = u[x];
+        dst[2 * x + 1] = v[x];
+    }
+}
+
+static gboolean
+ns_lav_write_nv12(ns_lav *L, const ns_lav_picture *p, guint8 *luma,
+                  guint8 *chroma, gsize stride)
+{
+    switch (p->format) {
+    case AV_PIX_FMT_NV12:
+        ns_lav_copy_plane(luma, stride, p->data[0], p->stride[0], p->width,
+                          p->height);
+        ns_lav_copy_plane(chroma, stride, p->data[1], p->stride[1], p->width,
+                          p->height / 2);
+        return TRUE;
+    case AV_PIX_FMT_YUV420P:
+    case AV_PIX_FMT_YUVJ420P:
+        ns_lav_copy_plane(luma, stride, p->data[0], p->stride[0], p->width,
+                          p->height);
+        for (int y = 0; y < p->height / 2; y++)
+            ns_lav_interleave(chroma + (gsize)y * stride,
+                              p->data[1] + (gssize)y * p->stride[1],
+                              p->data[2] + (gssize)y * p->stride[2],
+                              p->width / 2);
+        return TRUE;
+    case AV_PIX_FMT_P010:
+    case AV_PIX_FMT_YUV420P10:
+        break;
+    default:
+        return FALSE;
+    }
+    L->sws = sws_getCachedContext(L->sws, p->width, p->height, p->format,
+                                  p->width, p->height, AV_PIX_FMT_NV12,
+                                  SWS_BILINEAR, NULL, NULL, NULL);
+    if (!L->sws) return FALSE;
+    const int *coef = sws_getCoefficients(p->matrix);
+    sws_setColorspaceDetails(L->sws, coef, p->full_range, coef, p->full_range,
+                             0, 1 << 16, 1 << 16);
+    uint8_t *dst[4] = { luma, chroma, NULL, NULL };
+    int dst_stride[4] = { (int)stride, (int)stride, 0, 0 };
+    return sws_scale(L->sws, p->data, p->stride, 0, p->height, dst,
+                     dst_stride) > 0;
+}
+
+static gboolean
+ns_lav_convert_nv12(const guchar *planes, const ns_nv12 *layout, int width,
+                    int height, guchar *bgra, gsize stride)
+{
+    static GMutex lock;
+    static struct SwsContext *sws;
+    if (stride > G_MAXINT || layout->stride > G_MAXINT) return FALSE;
+    g_mutex_lock(&lock);
+    sws = sws_getCachedContext(sws, width, height, AV_PIX_FMT_NV12, width,
+                               height, AV_PIX_FMT_BGRA, SWS_BILINEAR, NULL,
+                               NULL, NULL);
+    gboolean ok = sws != NULL;
+    if (ok) {
+        ns_lav_use_matrix(sws, layout->matrix == NS_YUV_BT709 ? SWS_CS_ITU709
+                               : layout->matrix == NS_YUV_BT2020
+                                   ? SWS_CS_BT2020 : SWS_CS_ITU601,
+                          layout->full_range);
+        const uint8_t *src[4] = { planes, planes + layout->chroma_offset };
+        int src_stride[4] = { (int)layout->stride, (int)layout->chroma_stride };
+        uint8_t *dst[4] = { bgra };
+        int dst_stride[4] = { (int)stride };
+        ok = sws_scale(sws, src, src_stride, 0, height, dst, dst_stride) > 0;
+    }
+    g_mutex_unlock(&lock);
+    return ok;
+}
+
+static ns_texture *
+ns_lav_nv12_texture(ns_lav *L, const ns_lav_picture *p)
+{
+    ns_yuv_matrix matrix = ns_lav_nv12_matrix(p->matrix);
+    if (!matrix || p->width % 2 || p->height % 2)
+        return NULL;
+    gsize stride = ((gsize)p->width + 63) & ~(gsize)63;
+    gsize luma_len = stride * (gsize)p->height;
+    gsize len = luma_len + stride * (gsize)(p->height / 2);
+    guint8 *planes = av_malloc(len + 64);
+    if (!planes) return NULL;
+    if (!ns_lav_write_nv12(L, p, planes, planes + luma_len, stride)) {
+        av_free(planes);
+        return NULL;
+    }
+    GBytes *bytes = g_bytes_new_with_free_func(planes, len, av_free, planes);
+    ns_nv12 layout = { stride, luma_len, stride, matrix, p->full_range };
+    ns_texture_set_nv12_converter(ns_lav_convert_nv12);
+    ns_texture *tex = ns_texture_new_nv12(p->width, p->height, bytes, &layout);
+    g_bytes_unref(bytes);
+    return tex;
+}
+
 static ns_texture *
 ns_lav_frame_to_texture(ns_lav *L, AVFrame *frame)
 {
@@ -681,6 +810,20 @@ ns_lav_frame_to_texture(ns_lav *L, AVFrame *frame)
     if (sar.num > 0 && sar.den > 0 && sar.num != sar.den)
         w = (int)((double)w * sar.num / sar.den + 0.5);
     if (w <= 0 || h <= 0 || w > 16384 || h > 16384) return NULL;
+    if (w == frame->width) {
+        ns_lav_picture p = {
+            .width = w, .height = h, .format = frame->format,
+            .matrix = ns_lav_frame_matrix(frame),
+            .full_range = frame->color_range == AVCOL_RANGE_JPEG ||
+                          frame->format == AV_PIX_FMT_YUVJ420P,
+        };
+        for (int i = 0; i < 4; i++) {
+            p.data[i] = frame->data[i];
+            p.stride[i] = frame->linesize[i];
+        }
+        ns_texture *planar = ns_lav_nv12_texture(L, &p);
+        if (planar) return planar;
+    }
     gsize stride = ((gsize)w * 4 + 63) & ~(gsize)63;
     gsize buf_len = stride * (gsize)h;
     guint8 *bgra = av_mallocz(buf_len + 64);
@@ -758,6 +901,18 @@ ns_lav_os_frame_to_texture(ns_lav *L, ns_os_frame *f)
     enum AVPixelFormat src_fmt = f->format == NS_OS_PIX_NV12 ? AV_PIX_FMT_NV12
                                : f->format == NS_OS_PIX_I420 ? AV_PIX_FMT_YUV420P
                                : AV_PIX_FMT_BGRA;
+    int matrix = f->colorspace == 709 ? SWS_CS_ITU709
+               : f->colorspace ? SWS_CS_ITU601 : ns_lav_guess_matrix(h);
+    const uint8_t *src[4] = { f->data + f->offset[0], f->data + f->offset[1],
+                              f->data + f->offset[2], NULL };
+    int src_stride[4] = { f->stride[0], f->stride[1], f->stride[2], 0 };
+    const ns_lav_picture p = {
+        { src[0], src[1], src[2], NULL },
+        { src_stride[0], src_stride[1], src_stride[2], 0 },
+        w, h, src_fmt, matrix, f->full_range != 0,
+    };
+    ns_texture *planar = ns_lav_nv12_texture(L, &p);
+    if (planar) return planar;
     gsize stride = ((gsize)w * 4 + 63) & ~(gsize)63;
     gsize buf_len = stride * (gsize)h;
     guint8 *bgra = av_mallocz(buf_len + 64);
@@ -765,12 +920,7 @@ ns_lav_os_frame_to_texture(ns_lav *L, ns_os_frame *f)
     L->sws = sws_getCachedContext(L->sws, w, h, src_fmt, w, h, AV_PIX_FMT_BGRA,
                                   SWS_BILINEAR, NULL, NULL, NULL);
     if (!L->sws) { av_free(bgra); return NULL; }
-    ns_lav_use_matrix(L->sws, f->colorspace == 709 ? SWS_CS_ITU709
-                              : f->colorspace ? SWS_CS_ITU601
-                              : ns_lav_guess_matrix(h), f->full_range != 0);
-    const uint8_t *src[4] = { f->data + f->offset[0], f->data + f->offset[1],
-                              f->data + f->offset[2], NULL };
-    int src_stride[4] = { f->stride[0], f->stride[1], f->stride[2], 0 };
+    ns_lav_use_matrix(L->sws, matrix, f->full_range != 0);
     uint8_t *dst[4] = { bgra, NULL, NULL, NULL };
     int dst_stride[4] = { (int)stride, 0, 0, 0 };
     sws_scale(L->sws, src, src_stride, 0, h, dst, dst_stride);
@@ -1375,7 +1525,11 @@ ns_video_player_prefetch(ns_video_player *player, double until,
         player->ahead = g_array_new(FALSE, FALSE, sizeof(ns_vframe));
         g_array_set_clear_func(player->ahead, ns_vframe_clear);
     }
+    gint64 started = g_get_monotonic_time();
     while (player->ahead->len + 1 < max_frames) {
+        if (player->ahead->len >= NS_VIDEO_SOON_FRAMES &&
+            g_get_monotonic_time() - started > NS_VIDEO_PREFETCH_US)
+            break;
         double last = player->ahead->len > 0
             ? g_array_index(player->ahead, ns_vframe,
                             player->ahead->len - 1).pts

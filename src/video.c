@@ -32,10 +32,11 @@ static gboolean ns_video_is_layered(const ns_video_cache *cache,
 #define NS_VIDEO_AUDIO_DRIFT_S 0.25
 #define NS_VIDEO_AUDIO_RESYNC_GAP_US (2 * G_USEC_PER_SEC)
 #define NS_VIDEO_AUDIO_HOLD_AFTER_US (250 * 1000)
-#define NS_VIDEO_AHEAD_BYTES      (64u * 1024u * 1024u)
+#define NS_VIDEO_AHEAD_BYTES      (96u * 1024u * 1024u)
 #define NS_VIDEO_PREROLL_MAX_US   G_GINT64_CONSTANT(2000000)
 
 #define NS_VIDEO_MAX_BYTES (256u * 1024u * 1024u)
+#define NS_VIDEO_FIRST_STALL_S 0.25
 
 typedef struct ns_vtt_cue {
     double start;
@@ -2762,6 +2763,8 @@ ns_video_note_tick_gap(ns_video *v, gint64 now_us)
         double gap = (double)(now_us - v->last_tick_us) / 1e6;
         v->stall_peak_s *= exp(-gap / NS_VIDEO_STALL_DECAY_S);
         if (gap > v->stall_peak_s) v->stall_peak_s = MIN(gap, 10.0);
+    } else if (v->stall_peak_s <= 0.0) {
+        v->stall_peak_s = NS_VIDEO_FIRST_STALL_S;
     }
     v->last_tick_us = now_us;
 }
@@ -2776,9 +2779,7 @@ ns_video_ahead_seconds(const ns_video *v)
 static guint
 ns_video_ahead_frames(const ns_video *v)
 {
-    int w = v->frame_texture ? ns_texture_get_width(v->frame_texture) : 0;
-    int h = v->frame_texture ? ns_texture_get_height(v->frame_texture) : 0;
-    gsize bytes = w > 0 && h > 0 ? (gsize)w * (gsize)h * 4u : 0;
+    gsize bytes = ns_texture_packed_size(v->frame_texture);
     gsize fit = bytes ? NS_VIDEO_AHEAD_BYTES / bytes : NS_VIDEO_LAYER_FRAMES;
     return (guint)CLAMP(fit, 2, NS_VIDEO_LAYER_FRAMES - 1);
 }

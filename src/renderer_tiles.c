@@ -410,6 +410,13 @@ typedef struct tiles_video_out {
     const tiles_req *r;
 } tiles_video_out;
 
+static void
+tiles_copy_frame(ns_texture *tex, unsigned char *dst, size_t bgra_row)
+{
+    if (ns_texture_nv12(tex)) ns_texture_copy_nv12(tex, dst);
+    else ns_texture_download(tex, dst, bgra_row);
+}
+
 static gboolean
 tiles_write_video_frame(tiles_video_out *vo, const ns_video_frame_ref *f,
                         guint sent)
@@ -418,8 +425,8 @@ tiles_write_video_frame(tiles_video_out *vo, const ns_video_frame_ref *f,
     int fw = ns_texture_get_width(f->tex);
     int fh = ns_texture_get_height(f->tex);
     if (fw <= 0 || fh <= 0) return FALSE;
-    size_t row = (size_t)fw * 4u;
-    size_t need = row * (size_t)fh;
+    size_t need = ns_texture_packed_size(f->tex);
+    const ns_nv12 *nv12 = ns_texture_nv12(f->tex);
     long long at = -1;
     gboolean held = tiles_list_has(vo->r->vheld, vo->r->n_vheld,
                                    (long)f->serial);
@@ -427,12 +434,14 @@ tiles_write_video_frame(tiles_video_out *vo, const ns_video_frame_ref *f,
         if (o->off > o->cap || need > o->cap - o->off ||
             ns_rproc_shm_commit(o->fb + o->off, need) != 0)
             return FALSE;
-        ns_texture_download(f->tex, o->fb + o->off, row);
+        tiles_copy_frame(f->tex, o->fb + o->off, (size_t)fw * 4u);
         at = (long long)o->off;
         o->off += need;
     }
-    g_string_append_printf(o->desc, "vf %u %lld %d %d %lld\n", f->serial,
-                           (long long)f->deadline_us, fw, fh, at);
+    g_string_append_printf(o->desc, "vf %u %lld %d %d %lld %d %d\n", f->serial,
+                           (long long)f->deadline_us, fw, fh, at,
+                           nv12 ? (int)nv12->matrix : 0,
+                           nv12 && nv12->full_range ? 1 : 0);
     return TRUE;
 }
 
