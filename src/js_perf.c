@@ -663,41 +663,56 @@ ns_perf_entry_list_getEntries(JSContext *ctx, JSValueConst this_val,
 {
     (void)argc; (void)argv;
     JSValue entries = JS_GetPropertyStr(ctx, this_val, "_entries");
+    if (JS_IsException(entries)) return JS_EXCEPTION;
     JSValue out = JS_NewArray(ctx);
     if (!JS_IsObject(entries)) {
         JS_FreeValue(ctx, entries);
         return out;
     }
     uint32_t len = ns_js_array_length(ctx, entries);
+    if (JS_HasException(ctx)) {
+        JS_FreeValue(ctx, entries);
+        JS_FreeValue(ctx, out);
+        return JS_EXCEPTION;
+    }
     for (uint32_t i = 0; i < len; i++) {
         JSValue v = JS_GetPropertyUint32(ctx, entries, i);
-        if (!JS_IsException(v)) JS_SetPropertyUint32(ctx, out, i, v);
+        if (JS_IsException(v)) {
+            JS_FreeValue(ctx, entries);
+            JS_FreeValue(ctx, out);
+            return JS_EXCEPTION;
+        }
+        JS_SetPropertyUint32(ctx, out, i, v);
     }
     JS_FreeValue(ctx, entries);
     return out;
 }
 
-static gboolean
+static int
 ns_perf_js_entry_matches(JSContext *ctx, JSValueConst entry,
                          const char *name, const char *type)
 {
     if (name) {
         JSValue v = JS_GetPropertyStr(ctx, entry, "name");
+        if (JS_IsException(v)) return -1;
         const char *s = JS_ToCString(ctx, v);
-        gboolean ok = s && strcmp(s, name) == 0;
-        if (s) JS_FreeCString(ctx, s);
         JS_FreeValue(ctx, v);
-        if (!ok) return FALSE;
+        if (!s) return -1;
+        gboolean ok = strcmp(s, name) == 0;
+        JS_FreeCString(ctx, s);
+        if (!ok) return 0;
     }
     if (type) {
         JSValue v = JS_GetPropertyStr(ctx, entry, "entryType");
+        if (JS_IsException(v)) return -1;
         const char *s = JS_ToCString(ctx, v);
-        gboolean ok = s && strcmp(s, type) == 0;
-        if (s) JS_FreeCString(ctx, s);
         JS_FreeValue(ctx, v);
-        if (!ok) return FALSE;
+        if (!s) return -1;
+        gboolean ok = strcmp(s, type) == 0;
+        JS_FreeCString(ctx, s);
+        if (!ok) return 0;
     }
-    return TRUE;
+    return 1;
 }
 
 static JSValue
@@ -705,9 +720,19 @@ ns_perf_entry_list_getEntriesByName(JSContext *ctx, JSValueConst this_val,
                                     int argc, JSValueConst *argv)
 {
     const char *name = argc > 0 ? JS_ToCString(ctx, argv[0]) : NULL;
+    if (argc > 0 && !name) return JS_EXCEPTION;
     const char *type = argc > 1 && JS_IsString(argv[1])
                          ? JS_ToCString(ctx, argv[1]) : NULL;
+    if (argc > 1 && JS_IsString(argv[1]) && !type) {
+        if (name) JS_FreeCString(ctx, name);
+        return JS_EXCEPTION;
+    }
     JSValue entries = JS_GetPropertyStr(ctx, this_val, "_entries");
+    if (JS_IsException(entries)) {
+        if (name) JS_FreeCString(ctx, name);
+        if (type) JS_FreeCString(ctx, type);
+        return JS_EXCEPTION;
+    }
     JSValue out = JS_NewArray(ctx);
     if (!name || !JS_IsObject(entries)) {
         if (name) JS_FreeCString(ctx, name);
@@ -716,11 +741,33 @@ ns_perf_entry_list_getEntriesByName(JSContext *ctx, JSValueConst this_val,
         return out;
     }
     uint32_t len = ns_js_array_length(ctx, entries);
+    if (JS_HasException(ctx)) {
+        JS_FreeCString(ctx, name);
+        if (type) JS_FreeCString(ctx, type);
+        JS_FreeValue(ctx, entries);
+        JS_FreeValue(ctx, out);
+        return JS_EXCEPTION;
+    }
     uint32_t oi = 0;
     for (uint32_t i = 0; i < len; i++) {
         JSValue v = JS_GetPropertyUint32(ctx, entries, i);
-        if (JS_IsException(v)) continue;
-        if (ns_perf_js_entry_matches(ctx, v, name, type))
+        if (JS_IsException(v)) {
+            JS_FreeCString(ctx, name);
+            if (type) JS_FreeCString(ctx, type);
+            JS_FreeValue(ctx, entries);
+            JS_FreeValue(ctx, out);
+            return JS_EXCEPTION;
+        }
+        int matched = ns_perf_js_entry_matches(ctx, v, name, type);
+        if (matched < 0) {
+            JS_FreeValue(ctx, v);
+            JS_FreeCString(ctx, name);
+            if (type) JS_FreeCString(ctx, type);
+            JS_FreeValue(ctx, entries);
+            JS_FreeValue(ctx, out);
+            return JS_EXCEPTION;
+        }
+        if (matched)
             JS_SetPropertyUint32(ctx, out, oi++, v);
         else
             JS_FreeValue(ctx, v);
@@ -736,7 +783,12 @@ ns_perf_entry_list_getEntriesByType(JSContext *ctx, JSValueConst this_val,
                                     int argc, JSValueConst *argv)
 {
     const char *type = argc > 0 ? JS_ToCString(ctx, argv[0]) : NULL;
+    if (argc > 0 && !type) return JS_EXCEPTION;
     JSValue entries = JS_GetPropertyStr(ctx, this_val, "_entries");
+    if (JS_IsException(entries)) {
+        if (type) JS_FreeCString(ctx, type);
+        return JS_EXCEPTION;
+    }
     JSValue out = JS_NewArray(ctx);
     if (!type || !JS_IsObject(entries)) {
         if (type) JS_FreeCString(ctx, type);
@@ -744,11 +796,30 @@ ns_perf_entry_list_getEntriesByType(JSContext *ctx, JSValueConst this_val,
         return out;
     }
     uint32_t len = ns_js_array_length(ctx, entries);
+    if (JS_HasException(ctx)) {
+        JS_FreeCString(ctx, type);
+        JS_FreeValue(ctx, entries);
+        JS_FreeValue(ctx, out);
+        return JS_EXCEPTION;
+    }
     uint32_t oi = 0;
     for (uint32_t i = 0; i < len; i++) {
         JSValue v = JS_GetPropertyUint32(ctx, entries, i);
-        if (JS_IsException(v)) continue;
-        if (ns_perf_js_entry_matches(ctx, v, NULL, type))
+        if (JS_IsException(v)) {
+            JS_FreeCString(ctx, type);
+            JS_FreeValue(ctx, entries);
+            JS_FreeValue(ctx, out);
+            return JS_EXCEPTION;
+        }
+        int matched = ns_perf_js_entry_matches(ctx, v, NULL, type);
+        if (matched < 0) {
+            JS_FreeValue(ctx, v);
+            JS_FreeCString(ctx, type);
+            JS_FreeValue(ctx, entries);
+            JS_FreeValue(ctx, out);
+            return JS_EXCEPTION;
+        }
+        if (matched)
             JS_SetPropertyUint32(ctx, out, oi++, v);
         else
             JS_FreeValue(ctx, v);
@@ -972,34 +1043,48 @@ ns_perf_schedule_drain(ns_js *js)
     JS_EnqueueJob(js->ctx, ns_perf_drain_job, 0, NULL);
 }
 
-static void
+static gboolean
 ns_perf_observer_collect_types(JSContext *ctx, ns_perf_observer *o,
                                JSValueConst options)
 {
     JSValue type = JS_GetPropertyStr(ctx, options, "type");
+    if (JS_IsException(type)) return FALSE;
     if (JS_IsString(type)) {
         const char *s = JS_ToCString(ctx, type);
-        if (s) {
+        JS_FreeValue(ctx, type);
+        if (!s) return FALSE;
+        ns_perf_observer_add_type(o, s);
+        JS_FreeCString(ctx, s);
+    } else {
+        JS_FreeValue(ctx, type);
+    }
+
+    JSValue entry_types = JS_GetPropertyStr(ctx, options, "entryTypes");
+    if (JS_IsException(entry_types)) return FALSE;
+    if (JS_IsObject(entry_types)) {
+        uint32_t len = ns_js_array_length(ctx, entry_types);
+        if (JS_HasException(ctx)) {
+            JS_FreeValue(ctx, entry_types);
+            return FALSE;
+        }
+        for (uint32_t i = 0; i < len; i++) {
+            JSValue v = JS_GetPropertyUint32(ctx, entry_types, i);
+            if (JS_IsException(v)) {
+                JS_FreeValue(ctx, entry_types);
+                return FALSE;
+            }
+            const char *s = JS_ToCString(ctx, v);
+            JS_FreeValue(ctx, v);
+            if (!s) {
+                JS_FreeValue(ctx, entry_types);
+                return FALSE;
+            }
             ns_perf_observer_add_type(o, s);
             JS_FreeCString(ctx, s);
         }
     }
-    JS_FreeValue(ctx, type);
-
-    JSValue entry_types = JS_GetPropertyStr(ctx, options, "entryTypes");
-    if (JS_IsObject(entry_types)) {
-        uint32_t len = ns_js_array_length(ctx, entry_types);
-        for (uint32_t i = 0; i < len; i++) {
-            JSValue v = JS_GetPropertyUint32(ctx, entry_types, i);
-            const char *s = JS_ToCString(ctx, v);
-            if (s) {
-                ns_perf_observer_add_type(o, s);
-                JS_FreeCString(ctx, s);
-            }
-            JS_FreeValue(ctx, v);
-        }
-    }
     JS_FreeValue(ctx, entry_types);
+    return TRUE;
 }
 
 JSValue
@@ -1013,7 +1098,8 @@ ns_perf_observer_observe(JSContext *ctx, JSValueConst this_val,
     if (!o->entry_types)
         o->entry_types = g_ptr_array_new_with_free_func(g_free);
     g_ptr_array_set_size(o->entry_types, 0);
-    ns_perf_observer_collect_types(ctx, o, argv[0]);
+    if (!ns_perf_observer_collect_types(ctx, o, argv[0]))
+        return JS_EXCEPTION;
     if (o->entry_types->len == 0)
         return JS_ThrowTypeError(ctx, "PerformanceObserver.observe: type or entryTypes required");
     o->disconnected = FALSE;
@@ -1021,7 +1107,9 @@ ns_perf_observer_observe(JSContext *ctx, JSValueConst this_val,
         JS_DupValue(ctx, o->wrapper);
         o->pinned = TRUE;
     }
-    if (js && js->perf_entries && ns_js_get_bool_prop(ctx, argv[0], "buffered", NULL)) {
+    gboolean buffered = ns_js_get_bool_prop(ctx, argv[0], "buffered", NULL);
+    if (JS_HasException(ctx)) return JS_EXCEPTION;
+    if (js && js->perf_entries && buffered) {
         for (guint i = 0; i < js->perf_entries->len; i++) {
             const ns_perf_entry *e = g_ptr_array_index(js->perf_entries, i);
             if (!e || e->realm != o->realm ||
@@ -1201,6 +1289,7 @@ ns_window_performance_mark(JSContext *ctx, JSValueConst this_val,
 {
     ns_js *js = js_from_ctx(ctx);
     const char *name = argc > 0 ? JS_ToCString(ctx, argv[0]) : NULL;
+    if (argc > 0 && !name) return JS_EXCEPTION;
     gconstpointer realm = ns_perf_this_realm(js, this_val);
     double t = ns_perf_relative_ms(g_get_monotonic_time(),
                                    ns_js_time_origin_us(js, realm));
@@ -1264,14 +1353,18 @@ ns_window_performance_measure(JSContext *ctx, JSValueConst this_val,
     ns_js *js = js_from_ctx(ctx);
     gconstpointer realm = ns_perf_this_realm(js, this_val);
     const char *name = argc > 0 ? JS_ToCString(ctx, argv[0]) : NULL;
+    if (argc > 0 && !name) return JS_EXCEPTION;
     double end_time = ns_perf_relative_ms(g_get_monotonic_time(),
                                           ns_js_time_origin_us(js, realm));
     double start_time = 0.0;
     double resolved_end = end_time;
     JSValue start_v = argc > 1 ? argv[1] : JS_UNDEFINED;
     JSValue end_v   = argc > 2 ? argv[2] : JS_UNDEFINED;
-    ns_perf_resolve_time(ctx, start_v, js, realm, 0.0, &start_time);
-    ns_perf_resolve_time(ctx, end_v,   js, realm, end_time, &resolved_end);
+    if (!ns_perf_resolve_time(ctx, start_v, js, realm, 0.0, &start_time) ||
+        !ns_perf_resolve_time(ctx, end_v,   js, realm, end_time, &resolved_end)) {
+        if (name) JS_FreeCString(ctx, name);
+        return JS_EXCEPTION;
+    }
     double duration = resolved_end - start_time;
     if (duration < 0) duration = 0;
     ns_perf_push(js, realm, "measure", name, start_time, duration);
@@ -1306,6 +1399,7 @@ ns_window_performance_clearMarks(JSContext *ctx, JSValueConst this_val,
     ns_js *js = js_from_ctx(ctx);
     const char *name = argc > 0 && JS_IsString(argv[0])
                          ? JS_ToCString(ctx, argv[0]) : NULL;
+    if (argc > 0 && JS_IsString(argv[0]) && !name) return JS_EXCEPTION;
     ns_perf_clear(js, ns_perf_this_realm(js, this_val), "mark", name);
     if (name) JS_FreeCString(ctx, name);
     return JS_UNDEFINED;
@@ -1318,6 +1412,7 @@ ns_window_performance_clearMeasures(JSContext *ctx, JSValueConst this_val,
     ns_js *js = js_from_ctx(ctx);
     const char *name = argc > 0 && JS_IsString(argv[0])
                          ? JS_ToCString(ctx, argv[0]) : NULL;
+    if (argc > 0 && JS_IsString(argv[0]) && !name) return JS_EXCEPTION;
     ns_perf_clear(js, ns_perf_this_realm(js, this_val), "measure", name);
     if (name) JS_FreeCString(ctx, name);
     return JS_UNDEFINED;
@@ -1365,8 +1460,17 @@ ns_window_performance_getEntriesByName(JSContext *ctx, JSValueConst this_val,
     if (!js || !js->perf_entries || argc < 1) return arr;
     gconstpointer realm = ns_perf_this_realm(js, this_val);
     const char *name = JS_ToCString(ctx, argv[0]);
+    if (!name) {
+        JS_FreeValue(ctx, arr);
+        return JS_EXCEPTION;
+    }
     const char *type = argc > 1 && JS_IsString(argv[1])
                          ? JS_ToCString(ctx, argv[1]) : NULL;
+    if (argc > 1 && JS_IsString(argv[1]) && !type) {
+        JS_FreeCString(ctx, name);
+        JS_FreeValue(ctx, arr);
+        return JS_EXCEPTION;
+    }
     uint32_t out = 0;
     for (guint i = 0; i < js->perf_entries->len; i++) {
         const ns_perf_entry *e = g_ptr_array_index(js->perf_entries, i);
@@ -1389,6 +1493,10 @@ ns_window_performance_getEntriesByType(JSContext *ctx, JSValueConst this_val,
     if (!js || argc < 1) return arr;
     gconstpointer realm = ns_perf_this_realm(js, this_val);
     const char *type = JS_ToCString(ctx, argv[0]);
+    if (!type) {
+        JS_FreeValue(ctx, arr);
+        return JS_EXCEPTION;
+    }
     uint32_t out = 0;
     if (type && strcmp(type, "navigation") == 0)
         JS_SetPropertyUint32(ctx, arr, out++,
