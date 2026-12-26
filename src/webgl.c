@@ -3610,14 +3610,30 @@ wgl_tex_source_pixels(JSContext *ctx, ns_webgl *g, JSValueConst src,
     return out;
 }
 
+static gboolean
+wgl_unpack_pbo_bound(ns_webgl *g)
+{
+    if (g->version < 2) return FALSE;
+    GLint unpack_buffer = 0;
+    glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &unpack_buffer);
+    return unpack_buffer != 0;
+}
+
 static int
 wgl_unpack_pbo_offset(JSContext *ctx, ns_webgl *g, JSValueConst v,
                       int w, int h, int depth, int format, int type,
                       const void **out)
 {
-    if (g->version < 2 || !JS_IsNumber(v)) return 0;
+    if (g->version < 2) return 0;
     GLint unpack_buffer = 0;
     glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &unpack_buffer);
+    if (!JS_IsNumber(v)) {
+        if (unpack_buffer) {
+            g->injected_error = GL_INVALID_OPERATION;
+            return -1;
+        }
+        return 0;
+    }
     int64_t off = 0;
     if (arg64(ctx, v, &off) < 0) return -2;
     if (!unpack_buffer || off < 0) {
@@ -3708,6 +3724,10 @@ wgl_texImage2D(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *ar
 
     GLenum format = (GLenum)argi(ctx, argc, argv, 3);
     GLenum type = (GLenum)argi(ctx, argc, argv, 4);
+    if (wgl_unpack_pbo_bound(g)) {
+        g->injected_error = GL_INVALID_OPERATION;
+        return JS_UNDEFINED;
+    }
     if (argc >= 6 && JS_IsObject(argv[5])) {
         int w = 0, h = 0;
         size_t len = 0;
@@ -3813,6 +3833,10 @@ wgl_texSubImage2D(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst 
 
     GLenum format = (GLenum)argi(ctx, argc, argv, 4);
     GLenum type = (GLenum)argi(ctx, argc, argv, 5);
+    if (wgl_unpack_pbo_bound(g)) {
+        g->injected_error = GL_INVALID_OPERATION;
+        return JS_UNDEFINED;
+    }
     if (argc >= 7 && JS_IsObject(argv[6])) {
         int w = 0, h = 0;
         size_t len = 0;
@@ -5622,6 +5646,11 @@ wgl_compressed_upload(JSContext *ctx, JSValueConst this_val, int argc,
     size_t len = 0;
     JSValue hold;
     const uint8_t *px = wgl_compressed_source(ctx, argc, argv, data_at, &len, &hold);
+    if (wgl_unpack_pbo_bound(g)) {
+        if (!JS_IsUndefined(hold)) JS_FreeValue(ctx, hold);
+        g->injected_error = GL_INVALID_OPERATION;
+        return JS_UNDEFINED;
+    }
     if (!px || len != need || len > NS_WEBGL_MAX_ALLOC) {
         if (!JS_IsUndefined(hold)) JS_FreeValue(ctx, hold);
         g->injected_error = GL_INVALID_VALUE;
