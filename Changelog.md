@@ -174,6 +174,10 @@ Changelog:
   for up to 0.3 seconds are no longer visible.
 * Security: a video loaded without `crossorigin` stays unreadable through
   a canvas when a script adds the attribute afterwards.
+* Video has a steady rhythm. The window picks each frame for the moment it
+  reaches the screen and keeps every frame for the same number of screen
+  refreshes, so motion is even, and the picture is about one refresh closer
+  to the sound.
 * Security: a cross-origin response fetched with credentials, or one
   fetched by a sandboxed frame, is stored as a compression dictionary only
   if the page is allowed to read it.

@@ -54,6 +54,8 @@ typedef struct {
     int         slot;
     GArray     *frames;
     guint       shown;
+    gint64      shown_since_us;
+    gint64      shown_deadline_us;
 } PlVideo;
 
 struct NsLayerUpdate {
@@ -554,10 +556,13 @@ pl_frame_make_texture(PlFrame *f, gboolean gpu)
 }
 
 static void
-pl_video_show(PlVideo *v, guint serial, gboolean gpu)
+pl_video_show(PlVideo *v, guint serial, gint64 on_screen_us, gboolean gpu)
 {
+    PlFrame *f = pl_video_frame(v, serial);
     v->shown = serial;
-    pl_frame_make_texture(pl_video_frame(v, serial), gpu);
+    v->shown_since_us = on_screen_us;
+    v->shown_deadline_us = f ? f->deadline_us : 0;
+    pl_frame_make_texture(f, gpu);
 }
 
 static guint
@@ -593,9 +598,13 @@ pl_adopt_videos(NsPageLayers *pl, NsLayerUpdate *u)
         const PlVideo *old = pl_video_by_id(pl, v->id);
         for (guint j = 0; j < v->frames->len; j++)
             pl_frame_keep(&g_array_index(v->frames, PlFrame, j), old);
-        v->shown = old ? old->shown : 0;
+        if (old) {
+            v->shown = old->shown;
+            v->shown_since_us = old->shown_since_us;
+            v->shown_deadline_us = old->shown_deadline_us;
+        }
         if (!pl_video_frame(v, v->shown)) {
-            pl_video_show(v, pl_video_due(v, now), pl->gpu);
+            pl_video_show(v, pl_video_due(v, now), now, pl->gpu);
             changed = TRUE;
         }
         if (!old || old->slot != v->slot || old->x != v->x ||
@@ -615,15 +624,36 @@ ns_page_layers_set_gpu(NsPageLayers *pl, gboolean gpu)
     if (pl) pl->gpu = gpu;
 }
 
+static gint64
+pl_video_next_deadline(const PlVideo *v)
+{
+    for (guint i = 0; i + 1 < v->frames->len; i++)
+        if (g_array_index(v->frames, PlFrame, i).serial == v->shown)
+            return g_array_index(v->frames, PlFrame, i + 1).deadline_us;
+    return 0;
+}
+
+static gint64
+pl_video_cadence_shift(const PlVideo *v, gint64 on_screen_us, gint64 refresh_us)
+{
+    gint64 length = pl_video_next_deadline(v) - v->shown_deadline_us;
+    gint64 so_far = on_screen_us - v->shown_since_us;
+    if (length <= 0) return 0;
+    return so_far + refresh_us / 2 < length ? -refresh_us / 4 : refresh_us / 4;
+}
+
 gboolean
-ns_page_layers_advance_videos(NsPageLayers *pl, gint64 now_us)
+ns_page_layers_advance_videos(NsPageLayers *pl, gint64 on_screen_us,
+                              gint64 refresh_us)
 {
     gboolean changed = FALSE;
     for (guint i = 0; pl && i < pl->videos->len; i++) {
         PlVideo *v = g_ptr_array_index(pl->videos, i);
-        guint due = pl_video_due(v, now_us);
+        guint due = pl_video_due(v, on_screen_us + refresh_us / 2 +
+                                 pl_video_cadence_shift(v, on_screen_us,
+                                                        refresh_us));
         if (due && due != v->shown) {
-            pl_video_show(v, due, pl->gpu);
+            pl_video_show(v, due, on_screen_us, pl->gpu);
             changed = TRUE;
         }
     }

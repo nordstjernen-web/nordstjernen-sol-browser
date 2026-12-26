@@ -34,6 +34,7 @@
 #define NS_PROC_AUDIO_POLL_MS  250
 #define NS_PROC_AUDIO_START_POLL_MS 25
 #define NS_PROC_AUDIO_START_POLLS   60
+#define NS_PROC_REFRESH_US 16667
 #define NS_PROC_ANIM_FRAME_US  (G_USEC_PER_SEC / 60)
 #define NS_PROC_ANIM_FRAME_SLACK_US (NS_PROC_ANIM_FRAME_US / 4)
 #define NS_PROC_RELOAD_RESTART_US (1000 * 1000)
@@ -2857,6 +2858,16 @@ on_area_focus_notify(GObject *object, GParamSpec *pspec, gpointer data)
     request_render(v);
 }
 
+static gint64
+pv_on_screen_time(GdkFrameClock *clock, gint64 now, gint64 *refresh)
+{
+    gint64 expected = 0;
+    if (clock) gdk_frame_clock_get_refresh_info(clock, now, refresh, &expected);
+    if (*refresh <= 0) *refresh = NS_PROC_REFRESH_US;
+    return expected > now && expected - now <= 3 * *refresh ? expected
+                                                            : now + *refresh;
+}
+
 static gboolean
 anim_tick(GtkWidget *widget, GdkFrameClock *clock, gpointer data)
 {
@@ -2870,7 +2881,9 @@ anim_tick(GtkWidget *widget, GdkFrameClock *clock, gpointer data)
     }
     gint64 now = clock ? gdk_frame_clock_get_frame_time(clock) : 0;
     if (now <= 0) now = g_get_monotonic_time();
-    if (ns_page_layers_advance_videos(v->layers, g_get_monotonic_time()))
+    gint64 refresh = 0;
+    gint64 on_screen = pv_on_screen_time(clock, now, &refresh);
+    if (ns_page_layers_advance_videos(v->layers, on_screen, refresh))
         gtk_widget_queue_draw(v->area);
     gint64 interval = v->page_animating
                           ? NS_PROC_ANIM_FRAME_US - NS_PROC_ANIM_FRAME_SLACK_US

@@ -27,7 +27,8 @@ void ns_page_layers_reset(NsPageLayers *pl);
 gboolean ns_page_layers_apply(NsPageLayers *pl, NsLayerUpdate *u);
 gboolean ns_page_layers_active(const NsPageLayers *pl);
 void     ns_page_layers_set_gpu(NsPageLayers *pl, gboolean gpu);
-gboolean ns_page_layers_advance_videos(NsPageLayers *pl, gint64 now_us);
+gboolean ns_page_layers_advance_videos(NsPageLayers *pl, gint64 on_screen_us,
+                                       gint64 refresh_us);
 int ns_page_layers_gen(const NsPageLayers *pl);
 int ns_page_layers_vp_held(const NsPageLayers *pl);
 char *ns_page_layers_video_held(const NsPageLayers *pl);
