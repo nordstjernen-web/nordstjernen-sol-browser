@@ -129,6 +129,9 @@ void     ns_proc_view_download_poll(NsProcView *view, long id,
                                     NsProcViewTextFn cb, gpointer user_data);
 void     ns_proc_view_remote_console(NsProcView *view, NsProcViewTextFn cb,
                                      gpointer user_data);
+gboolean ns_proc_view_remote_unloaded(NsProcView *view);
+void     ns_proc_view_remote_dump(NsProcView *view, const char *kind,
+                                  NsProcViewTextFn cb, gpointer user_data);
 gboolean ns_proc_view_remote_click(NsProcView *view, double x, double y,
                                    gboolean page_coords, int count, int mods);
 gboolean ns_proc_view_remote_hover(NsProcView *view, double x, double y,

@@ -45,7 +45,13 @@ Allow WebGPU even when Settings turns it off.
 Let the MCP server drive this window.
 .TP
 .B \-\-mcp
-Run the MCP server over standard input and output.
+Run the MCP server over standard input and output, for the browser window.
+With
+.B \-\-headless
+it drives a browser of its own without a window and with an empty private
+profile;
+.BI \-\-viewport= WxH
+sets its page size.
 .TP
 .BR \-\-webdriver [ =\fIPORT\fR ]
 Serve W3C WebDriver on 127.0.0.1, on port 4444 unless

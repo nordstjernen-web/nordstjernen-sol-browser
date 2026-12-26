@@ -42027,7 +42027,8 @@ ns_js_document_blocks_wheel(ns_js *js)
     js->listener_snapshots++;
     for (guint i = 0; !found && i < js->listeners->len; i++) {
         ns_listener *l = g_ptr_array_index(js->listeners, i);
-        found = (l->window_level || !l->target || !l->target->parent) &&
+        found = l &&
+                (l->window_level || !l->target || !l->target->parent) &&
                 ns_listener_blocks_wheel(js, l);
     }
     js->listener_snapshots--;

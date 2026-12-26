@@ -1,6 +1,7 @@
 /* Nordstjernen — W3C WebDriver server that drives sandboxed renderers over the engine protocol. */
 
 #include "webdriver.h"
+#include "webdriver_core.h"
 
 #include <cairo.h>
 #include <gio/gio.h>
@@ -70,68 +71,12 @@ typedef struct wd_source {
     double          click_y;
 } wd_source;
 
-typedef struct wd_window {
-    char          *handle;
-    ns_rproc_http *proc;
-    GPtrArray     *history;
-    int            hist_index;
-    int            scroll_x;
-    int            scroll_y;
-    int            page_w;
-    int            page_h;
-    GPtrArray     *frame_path;
-    gboolean       navigated;
-} wd_window;
-
-typedef struct wd_session {
-    char       *id;
-    GPtrArray  *windows;
-    wd_window  *current;
-    int         vw;
-    int         vh;
-    int         win_x;
-    int         win_y;
-    int         settle_ms;
-    gint64      t_script;
-    gint64      t_page_load;
-    gint64      t_implicit;
-    char       *load_strategy;
-    char       *prompt_behavior;
-    gboolean    strict_file;
-    gboolean    private_mode;
-    RjValue    *proxy;
-    GHashTable *issued;
-    GPtrArray  *sources;
-    gint64      next_frame_us;
-} wd_session;
-
-typedef struct wd_call {
-    const char *method;
-    char      **seg;
-    int         nseg;
-    RjValue    *body;
-    RjValue    *value;
-    char       *error;
-    char       *message;
-    char       *stacktrace;
-} wd_call;
-
 typedef struct {
     gunichar    cp;
     const char *key;
     const char *code;
     int         keycode;
 } wd_special_key;
-
-typedef struct {
-    char        key[32];
-    const char *code;
-    int         keycode;
-    gboolean    printable;
-    gboolean    shifted;
-    gboolean    modifier;
-    int         modifier_bit;
-} wd_key;
 
 typedef struct {
     GSocket    *sock;
@@ -749,7 +694,7 @@ wd_fail(wd_call *c, const char *code, const char *fmt, ...)
     va_end(ap);
 }
 
-static void
+void
 wd_clear_error(wd_call *c)
 {
     g_clear_pointer(&c->error, g_free);
@@ -766,7 +711,7 @@ wd_set_value(wd_call *c, RjValue *v)
 
 static gboolean wd_failed(const wd_call *c) { return c->error != NULL; }
 
-static gint64
+gint64
 wd_now_ms(void)
 {
     return g_get_monotonic_time() / 1000;
@@ -793,7 +738,7 @@ wd_window_free(wd_window *w)
     g_free(w);
 }
 
-static void
+void
 wd_session_free(wd_session *s)
 {
     if (!s) return;
@@ -820,7 +765,7 @@ wd_history_push(wd_window *w, const char *url)
     w->hist_index = (int)w->history->len - 1;
 }
 
-static const char *
+const char *
 wd_history_current(const wd_window *w)
 {
     if (!w || !w->history || w->hist_index < 0 ||
@@ -829,7 +774,7 @@ wd_history_current(const wd_window *w)
     return g_ptr_array_index(w->history, w->hist_index);
 }
 
-static gboolean
+gboolean
 wd_renderer_nav_allowed(const char *from_url, const char *to_url)
 {
     if (!to_url || !*to_url) return FALSE;
@@ -855,6 +800,8 @@ wd_spawn_renderer(wd_session *s)
         s->private_mode ? 1 : 0);
     if (proc)
         ns_rproc_http_set_device_pixel_ratio(proc, 1.0);
+    if (proc && s->popups)
+        ns_rproc_http_set_opener(proc, NULL, NULL);
     return proc;
 }
 
@@ -886,7 +833,7 @@ wd_proc_open(wd_session *s, wd_window *w, const char *url, gboolean history,
                                  user_activated ? 1 : 0, pg);
 }
 
-static gboolean
+gboolean
 wd_window_open(wd_session *s, wd_window *w, const char *url,
                gboolean history_load, gboolean user_activated, gboolean push)
 {
@@ -966,7 +913,7 @@ wd_window_render_wheel(wd_session *s, wd_window *w,
     return TRUE;
 }
 
-static gboolean
+gboolean
 wd_window_render(wd_session *s, wd_window *w, ns_rproc_http_frame *out)
 {
     return wd_window_render_wheel(s, w, NULL, out);
@@ -995,7 +942,7 @@ wd_window_tick(wd_session *s, wd_window *w)
     }
 }
 
-static void
+void
 wd_pump_step(wd_session *s)
 {
     if (!s) return;
@@ -1006,7 +953,7 @@ wd_pump_step(wd_session *s)
         wd_window_tick(s, g_ptr_array_index(s->windows, i));
 }
 
-static void
+void
 wd_pump(wd_session *s, int ms)
 {
     gint64 end = g_get_monotonic_time() + (gint64)ms * 1000;
@@ -1129,7 +1076,7 @@ wd_probe(wd_session *s, wd_window *w, RjValue *req, gboolean top)
     return v;
 }
 
-static gboolean
+gboolean
 wd_wait_for_load(wd_session *s, wd_window *w, gint64 start_ms, wd_call *c)
 {
     if (g_strcmp0(s->load_strategy, "none") == 0) return TRUE;
@@ -1150,7 +1097,7 @@ wd_wait_for_load(wd_session *s, wd_window *w, gint64 start_ms, wd_call *c)
     }
 }
 
-static void
+void
 wd_settle_after_input(wd_session *s, wd_window *w, char *href,
                       gint64 start_ms, wd_call *c)
 {
@@ -1163,7 +1110,7 @@ wd_settle_after_input(wd_session *s, wd_window *w, char *href,
         wd_wait_for_load(s, w, start_ms, c);
 }
 
-static void
+void
 wd_key_lookup(gunichar ch, gboolean shift_down, wd_key *k)
 {
     memset(k, 0, sizeof *k);
@@ -1225,6 +1172,34 @@ wd_key_lookup(gunichar ch, gboolean shift_down, wd_key *k)
     }
 }
 
+gboolean
+wd_key_named(const char *name, gboolean shift_down, wd_key *k)
+{
+    static const struct { const char *alias; const char *key; } aliases[] = {
+        { "return", "Enter" },        { "esc", "Escape" },
+        { "del", "Delete" },          { "up", "ArrowUp" },
+        { "down", "ArrowDown" },      { "left", "ArrowLeft" },
+        { "right", "ArrowRight" },    { "page_up", "PageUp" },
+        { "page_down", "PageDown" },  { "space", " " },
+        { "plus", "+" },              { "minus", "-" },
+        { "ctrl", "Control" },        { "cmd", "Meta" },
+        { "option", "Alt" },
+    };
+    for (gsize i = 0; i < G_N_ELEMENTS(aliases); i++)
+        if (g_ascii_strcasecmp(name, aliases[i].alias) == 0)
+            name = aliases[i].key;
+    if (g_utf8_strlen(name, -1) == 1) {
+        wd_key_lookup(g_utf8_get_char(name), shift_down, k);
+        return TRUE;
+    }
+    for (gsize i = 0; i < G_N_ELEMENTS(wd_special_keys); i++) {
+        if (g_ascii_strcasecmp(name, wd_special_keys[i].key) != 0) continue;
+        wd_key_lookup(wd_special_keys[i].cp, shift_down, k);
+        return TRUE;
+    }
+    return FALSE;
+}
+
 static int
 wd_session_mods(wd_session *s)
 {
@@ -1243,7 +1218,7 @@ wd_session_mods(wd_session *s)
     return mods;
 }
 
-static char *
+char *
 wd_keep_nav(char *nav, char *more)
 {
     if (nav && *nav) {
@@ -1254,14 +1229,17 @@ wd_keep_nav(char *nav, char *more)
     return more;
 }
 
-static char *
-wd_send_key_down(wd_window *w, const wd_key *k, int mods)
+char *
+wd_send_key_down(wd_window *w, const wd_key *k, int mods,
+                 gboolean *out_prevented)
 {
+    if (out_prevented) *out_prevented = FALSE;
     if (!w->proc) return NULL;
     int prevented = 0;
     char *nav = ns_rproc_http_key_full(w->proc, 0, k->key, k->code, k->keycode,
                                        mods | NS_KEY_MOD_TEXT_SEPARATE,
                                        &prevented);
+    if (out_prevented) *out_prevented = prevented != 0;
     if (k->printable && !(mods & (2 | 4 | 8))) {
         nav = wd_keep_nav(nav, ns_rproc_http_key_full(w->proc, 3, k->key, k->code,
                                                       k->keycode, mods, NULL));
@@ -1271,7 +1249,7 @@ wd_send_key_down(wd_window *w, const wd_key *k, int mods)
     return nav;
 }
 
-static char *
+char *
 wd_send_key_up(wd_window *w, const wd_key *k, int mods)
 {
     if (!w->proc) return NULL;
@@ -1313,12 +1291,12 @@ wd_type_string(wd_window *w, const char *text)
             } else {
                 mods |= k.modifier_bit;
                 g_array_append_val(held, ch);
-                nav = wd_keep_nav(nav, wd_send_key_down(w, &k, mods));
+                nav = wd_keep_nav(nav, wd_send_key_down(w, &k, mods, NULL));
             }
             continue;
         }
         int m = mods | (k.shifted ? 1 : 0);
-        nav = wd_keep_nav(nav, wd_send_key_down(w, &k, m));
+        nav = wd_keep_nav(nav, wd_send_key_down(w, &k, m, NULL));
         nav = wd_keep_nav(nav, wd_send_key_up(w, &k, m));
     }
     for (guint i = held->len; i > 0; i--) {
@@ -1542,11 +1520,12 @@ wd_proxy_url(const RjValue *proxy)
     return strstr(p, "://") ? g_strdup(p) : g_strdup_printf("http://%s", p);
 }
 
-static wd_window *
+wd_window *
 wd_window_new(wd_session *s)
 {
     wd_window *w = g_new0(wd_window, 1);
     w->handle = g_uuid_string_random();
+    w->id = ++s->next_window_id;
     w->proc = wd_spawn_renderer(s);
     w->history = g_ptr_array_new_with_free_func(g_free);
     w->hist_index = -1;
@@ -1565,6 +1544,26 @@ wd_window_new(wd_session *s)
     wd_history_push(w, "about:blank");
     g_ptr_array_add(s->windows, w);
     return w;
+}
+
+wd_session *
+wd_session_new(gboolean private_mode)
+{
+    wd_session *s = g_new0(wd_session, 1);
+    s->id = g_uuid_string_random();
+    s->windows = g_ptr_array_new_with_free_func((GDestroyNotify)wd_window_free);
+    s->vw = g_opts.viewport_width;
+    s->vh = g_opts.viewport_height;
+    s->settle_ms = g_opts.settle_ms;
+    s->t_script = 30000;
+    s->t_page_load = 300000;
+    s->t_implicit = 0;
+    s->issued = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+    s->sources = g_ptr_array_new_with_free_func((GDestroyNotify)wd_source_free);
+    s->load_strategy = g_strdup("normal");
+    s->prompt_behavior = g_strdup("dismiss and notify");
+    s->private_mode = private_mode;
+    return s;
 }
 
 static void
@@ -1635,22 +1634,14 @@ wd_cmd_new_session(wd_session *unused, wd_call *c)
         return;
     }
 
-    wd_session *s = g_new0(wd_session, 1);
-    s->id = g_uuid_string_random();
-    s->windows = g_ptr_array_new_with_free_func((GDestroyNotify)wd_window_free);
-    s->vw = g_opts.viewport_width;
-    s->vh = g_opts.viewport_height;
-    s->settle_ms = g_opts.settle_ms;
-    s->t_script = 30000;
-    s->t_page_load = 300000;
-    s->t_implicit = 0;
-    s->issued = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
-    s->sources = g_ptr_array_new_with_free_func((GDestroyNotify)wd_source_free);
+    wd_session *s = wd_session_new(
+        rj_get_bool(rj_get(match, "ns:options"), "private", TRUE));
     const char *strategy = rj_get_str(match, "pageLoadStrategy");
-    s->load_strategy = g_strdup(strategy ? strategy : "normal");
-    s->prompt_behavior = g_strdup("dismiss and notify");
+    if (strategy) {
+        g_free(s->load_strategy);
+        s->load_strategy = g_strdup(strategy);
+    }
     s->strict_file = rj_get_bool(match, "strictFileInteractability", FALSE);
-    s->private_mode = rj_get_bool(rj_get(match, "ns:options"), "private", TRUE);
     const RjValue *v = rj_get(match, "timeouts");
     if (v) wd_apply_timeouts(s, v, c);
     v = rj_get(match, "proxy");
@@ -1815,11 +1806,15 @@ wd_cmd_get_title(wd_session *s, wd_call *c)
     rj_free(info);
 }
 
-static void
-wd_traverse(wd_session *s, wd_call *c, int delta)
+RjValue *
+wd_window_info(wd_session *s, wd_window *w)
 {
-    wd_window *w = wd_current(s, c);
-    if (!w) return;
+    return wd_probe(s, w, wd_req("info"), TRUE);
+}
+
+gboolean
+wd_window_traverse(wd_session *s, wd_window *w, int delta, wd_call *c)
+{
     gint64 start = wd_now_ms();
     RjValue *req = wd_req("execute");
     rj_obj_set(req, "script", rj_new_str(delta < 0
@@ -1831,29 +1826,34 @@ wd_traverse(wd_session *s, wd_call *c, int delta)
     rj_free(same_doc);
     if (handled) {
         wd_pump(s, 20);
-        wd_set_value(c, rj_new_null());
-        return;
+        return TRUE;
     }
     int target = w->hist_index + delta;
-    if (target >= 0 && target < (int)w->history->len) {
-        w->hist_index = target;
-        char *url = g_strdup(g_ptr_array_index(w->history, target));
-        wd_window_open(s, w, url, TRUE, TRUE, FALSE);
-        g_free(url);
-        wd_window_render(s, w, NULL);
-        wd_wait_for_load(s, w, start, c);
-    }
+    if (target < 0 || target >= (int)w->history->len) return FALSE;
+    w->hist_index = target;
+    char *url = g_strdup(g_ptr_array_index(w->history, target));
+    wd_window_open(s, w, url, TRUE, TRUE, FALSE);
+    g_free(url);
+    wd_window_render(s, w, NULL);
+    wd_wait_for_load(s, w, start, c);
+    return TRUE;
+}
+
+static void
+wd_traverse(wd_session *s, wd_call *c, int delta)
+{
+    wd_window *w = wd_current(s, c);
+    if (!w) return;
+    wd_window_traverse(s, w, delta, c);
     if (!wd_failed(c)) wd_set_value(c, rj_new_null());
 }
 
 static void wd_cmd_back(wd_session *s, wd_call *c) { wd_traverse(s, c, -1); }
 static void wd_cmd_forward(wd_session *s, wd_call *c) { wd_traverse(s, c, 1); }
 
-static void
-wd_cmd_refresh(wd_session *s, wd_call *c)
+gboolean
+wd_window_reload(wd_session *s, wd_window *w, wd_call *c)
 {
-    wd_window *w = wd_current(s, c);
-    if (!w) return;
     gint64 start = wd_now_ms();
     RjValue *info = wd_probe(s, w, wd_req("info"), TRUE);
     const char *u = info ? rj_get_str(info, "url") : NULL;
@@ -1879,7 +1879,17 @@ wd_cmd_refresh(wd_session *s, wd_call *c)
         wd_window_render(s, w, NULL);
         wd_wait_for_load(s, w, start, c);
     }
+    gboolean had_url = url != NULL;
     g_free(url);
+    return had_url;
+}
+
+static void
+wd_cmd_refresh(wd_session *s, wd_call *c)
+{
+    wd_window *w = wd_current(s, c);
+    if (!w) return;
+    wd_window_reload(s, w, c);
     if (!wd_failed(c)) wd_set_value(c, rj_new_null());
 }
 
@@ -2186,13 +2196,20 @@ wd_pointer_release(wd_session *s, wd_window *w, int px, int py, int button,
     return href;
 }
 
-static char *
-wd_mouse_click(wd_session *s, wd_window *w, int px, int py, int mods)
+char *
+wd_mouse_click(wd_session *s, wd_window *w, int px, int py, int mods,
+               int count)
 {
     if (!w->proc) return NULL;
     ns_rproc_http_hover_buttons(w->proc, px, py, mods, 0, NULL, NULL);
-    char *nav = ns_rproc_http_press(w->proc, px, py, mods, 0, 1);
-    return wd_keep_nav(nav, wd_pointer_release(s, w, px, py, 0, 1));
+    char *nav = NULL;
+    for (int n = 1; n <= count && n <= 3; n++) {
+        nav = wd_keep_nav(nav, ns_rproc_http_press(w->proc, px, py, mods, 0, n));
+        if (n >= 2)
+            free(ns_rproc_http_select(w->proc, n == 2 ? 5 : 6, px, py));
+        nav = wd_keep_nav(nav, wd_pointer_release(s, w, px, py, 0, n));
+    }
+    return nav;
 }
 
 static void
@@ -2207,7 +2224,7 @@ wd_cmd_click(wd_session *s, wd_call *c)
     if (!rj_get_bool(pt, "done", FALSE) && !wd_window_render(s, w, NULL))
         nav = wd_mouse_click(s, w, (int)wd_num(pt, "x", 0) + w->scroll_x,
                              (int)wd_num(pt, "y", 0) + w->scroll_y,
-                             wd_session_mods(s));
+                             wd_session_mods(s), 1);
     rj_free(pt);
     wd_settle_after_input(s, w, nav, start, c);
     if (!wd_failed(c)) wd_set_value(c, rj_new_null());
@@ -2728,7 +2745,7 @@ wd_dispatch_key_action(wd_session *s, wd_window *w, wd_source *src,
     char *nav = NULL;
     if (strcmp(type, "keyDown") == 0) {
         if (at == src->pressed->len) g_ptr_array_add(src->pressed, g_strdup(k.key));
-        nav = wd_send_key_down(w, &k, wd_session_mods(s));
+        nav = wd_send_key_down(w, &k, wd_session_mods(s), NULL);
     } else {
         for (guint i = 0; at == src->pressed->len && i < src->pressed->len; i++)
             if (g_ascii_strcasecmp(g_ptr_array_index(src->pressed, i), k.key) == 0)
@@ -2779,23 +2796,31 @@ wd_dispatch_button_action(wd_session *s, wd_window *w, wd_source *src,
     wd_follow(s, w, nav, c);
 }
 
+void
+wd_window_scroll_at(wd_session *s, wd_window *w, int x, int y, int dx, int dy,
+                    int mods)
+{
+    ns_rproc_http_wheel wheel;
+    memset(&wheel, 0, sizeof wheel);
+    wheel.x = wheel.ev_x = x + w->scroll_x;
+    wheel.y = wheel.ev_y = y + w->scroll_y;
+    wheel.dx = wheel.ev_dx = dx;
+    wheel.dy = wheel.ev_dy = dy;
+    wheel.ev = 1;
+    wheel.ev_mods = mods;
+    if (wd_window_render_wheel(s, w, &wheel, NULL)) return;
+    wd_pump(s, WD_SCROLL_SETTLE_MS);
+    wd_window_tick(s, w);
+}
+
 static void
 wd_dispatch_scroll_action(wd_session *s, wd_window *w, const RjValue *a,
                           wd_call *c)
 {
     double tx, ty;
     if (!wd_action_point(s, w, NULL, a, &tx, &ty, c)) return;
-    ns_rproc_http_wheel wheel;
-    memset(&wheel, 0, sizeof wheel);
-    wheel.x = wheel.ev_x = (int)tx + w->scroll_x;
-    wheel.y = wheel.ev_y = (int)ty + w->scroll_y;
-    wheel.dx = wheel.ev_dx = (int)wd_num(a, "deltaX", 0);
-    wheel.dy = wheel.ev_dy = (int)wd_num(a, "deltaY", 0);
-    wheel.ev = 1;
-    wheel.ev_mods = wd_session_mods(s);
-    if (wd_window_render_wheel(s, w, &wheel, NULL)) return;
-    wd_pump(s, WD_SCROLL_SETTLE_MS);
-    wd_window_tick(s, w);
+    wd_window_scroll_at(s, w, (int)tx, (int)ty, (int)wd_num(a, "deltaX", 0),
+                        (int)wd_num(a, "deltaY", 0), wd_session_mods(s));
 }
 
 static gint64
@@ -2934,15 +2959,13 @@ wd_byte_sink(void *closure, const unsigned char *data, unsigned int length)
     return CAIRO_STATUS_SUCCESS;
 }
 
-static void
-wd_cmd_screenshot(wd_session *s, wd_call *c)
+GByteArray *
+wd_window_screenshot(wd_session *s, wd_window *w, int *out_w, int *out_h)
 {
-    wd_window *w = wd_current(s, c);
-    if (!w) return;
     if (wd_window_render(s, w, NULL)) wd_window_render(s, w, NULL);
     ns_rproc_http_frame fr;
     wd_window_render(s, w, &fr);
-    char *b64 = NULL;
+    GByteArray *png = NULL;
     if (fr.ok && fr.pixels && fr.width > 0 && fr.height > 0) {
         cairo_surface_t *src = cairo_image_surface_create_for_data(
             (unsigned char *)fr.pixels, CAIRO_FORMAT_ARGB32, fr.width,
@@ -2955,20 +2978,31 @@ wd_cmd_screenshot(wd_session *s, wd_call *c)
         cairo_set_source_surface(cr, src, 0, 0);
         cairo_paint(cr);
         cairo_destroy(cr);
-        GByteArray *buf = g_byte_array_new();
-        if (cairo_surface_write_to_png_stream(dst, wd_byte_sink, buf) ==
-                CAIRO_STATUS_SUCCESS && buf->len)
-            b64 = g_base64_encode(buf->data, buf->len);
-        g_byte_array_free(buf, TRUE);
+        png = g_byte_array_new();
+        if (cairo_surface_write_to_png_stream(dst, wd_byte_sink, png) !=
+                CAIRO_STATUS_SUCCESS || !png->len)
+            g_clear_pointer(&png, g_byte_array_unref);
         cairo_surface_destroy(dst);
         cairo_surface_destroy(src);
+        if (out_w) *out_w = fr.width;
+        if (out_h) *out_h = fr.height;
     }
     ns_rproc_http_frame_clear(&fr);
-    if (!b64) {
+    return png;
+}
+
+static void
+wd_cmd_screenshot(wd_session *s, wd_call *c)
+{
+    wd_window *w = wd_current(s, c);
+    if (!w) return;
+    GByteArray *png = wd_window_screenshot(s, w, NULL, NULL);
+    if (!png) {
         wd_fail(c, "unable to capture screen", "The page could not be rendered");
         return;
     }
-    wd_set_value(c, rj_new_str_take(b64));
+    wd_set_value(c, rj_new_str_take(g_base64_encode(png->data, png->len)));
+    g_byte_array_unref(png);
 }
 
 static void
@@ -3372,8 +3406,8 @@ wd_listen(int port, guint16 *out_port)
     return listener;
 }
 
-int
-ns_webdriver_run(const ns_webdriver_opts *opts)
+gboolean
+wd_core_init(const ns_webdriver_opts *opts)
 {
     g_opts = *opts;
     if (g_opts.viewport_width <= 0) g_opts.viewport_width = 1280;
@@ -3386,13 +3420,26 @@ ns_webdriver_run(const ns_webdriver_opts *opts)
     if (!g_renderer_path || !g_file_test(g_renderer_path, G_FILE_TEST_IS_EXECUTABLE)) {
         g_printerr("nordstjernen: the renderer %s is missing\n",
                    g_renderer_path ? g_renderer_path : "(unknown)");
-        g_free(g_renderer_path);
-        return 1;
+        g_clear_pointer(&g_renderer_path, g_free);
+        return FALSE;
     }
+    return TRUE;
+}
+
+void
+wd_core_shutdown(void)
+{
+    g_clear_pointer(&g_renderer_path, g_free);
+}
+
+int
+ns_webdriver_run(const ns_webdriver_opts *opts)
+{
+    if (!wd_core_init(opts)) return 1;
     guint16 port = 0;
     GSocketListener *listener = wd_listen(opts->port, &port);
     if (!listener) {
-        g_free(g_renderer_path);
+        wd_core_shutdown();
         return 1;
     }
     g_wd_queue = g_async_queue_new();
@@ -3427,6 +3474,6 @@ ns_webdriver_run(const ns_webdriver_opts *opts)
     g_source_remove(sig_term);
 #endif
     g_thread_unref(acceptor);
-    g_free(g_renderer_path);
+    wd_core_shutdown();
     return 0;
 }
