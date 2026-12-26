@@ -801,7 +801,7 @@ paint_blurred_box_shadow(cairo_t *cr, double sx, double sy, double sw, double sh
                          corner_radii clip_radii)
 {
     if (!isfinite(blur) || !isfinite(sw) || !isfinite(sh_h) ||
-        sw > 8192 || sh_h > 8192)
+        sw <= 0 || sh_h <= 0 || sw > 8192 || sh_h > 8192)
         return;
     int radius = blur >= 512.0 ? 256 : (int)(blur * 0.5 + 0.5);
     if (radius < 1) radius = 1;
@@ -1024,7 +1024,7 @@ paint_inset_box_shadow(cairo_t *cr, const ns_css_shadow *sh,
     cairo_clip(cr);
     cairo_set_source_rgba(cr, sh->r / 255.0, sh->g / 255.0, sh->b / 255.0,
                           sh->a / 255.0);
-    int radius = (isfinite(sh->blur) && sh->blur > 0 && sh->blur <= 512.0)
+    int radius = (isfinite(sh->blur) && sh->blur > 0 && sh->blur < 513.0)
                      ? (int)(sh->blur * 0.5 + 0.5)
                      : 0;
     int pad = radius * 3 + 2;
