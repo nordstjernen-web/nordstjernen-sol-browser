@@ -42,6 +42,9 @@ Changelog:
 * `EventSource` accepts its MIME type in any letter case and no longer
   accepts another type that only mentions it in a parameter.
 * `navigation.navigate()` rejects its promises when the navigation is blocked.
+* The content of a button is centred when a flex row, a grid cell or `top` and
+  `bottom` stretch the button, and in a button with `appearance: none`. It
+  used to stay at the top, as the search icon on YouTube did.
 * A WebAssembly start function can instantiate another module.
 * IndexedDB stays fast as a store grows. Writing a record no longer scans
   the store's whole index, and reading a key range, counting, deleting a
