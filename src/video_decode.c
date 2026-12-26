@@ -637,6 +637,42 @@ ns_lav_seek_to(ns_lav *L, double seconds)
     return TRUE;
 }
 
+static void
+ns_lav_use_matrix(struct SwsContext *sws, int matrix, gboolean full_range)
+{
+    const int *wanted = sws_getCoefficients(matrix);
+    int *from = NULL, *to = NULL;
+    int from_full = 0, to_full = 0, brightness = 0, contrast = 0, saturation = 0;
+    if (sws_getColorspaceDetails(sws, &from, &from_full, &to, &to_full,
+                                 &brightness, &contrast, &saturation) >= 0 &&
+        from_full == full_range &&
+        memcmp(from, wanted, 4 * sizeof *wanted) == 0)
+        return;
+    sws_setColorspaceDetails(sws, wanted, full_range, wanted, 1,
+                             0, 1 << 16, 1 << 16);
+}
+
+static int
+ns_lav_guess_matrix(int height)
+{
+    return height >= 600 ? SWS_CS_ITU709 : SWS_CS_ITU601;
+}
+
+static int
+ns_lav_frame_matrix(const AVFrame *frame)
+{
+    switch (frame->colorspace) {
+    case AVCOL_SPC_BT709:      return SWS_CS_ITU709;
+    case AVCOL_SPC_BT470BG:
+    case AVCOL_SPC_SMPTE170M:  return SWS_CS_ITU601;
+    case AVCOL_SPC_SMPTE240M:  return SWS_CS_SMPTE240M;
+    case AVCOL_SPC_FCC:        return SWS_CS_FCC;
+    case AVCOL_SPC_BT2020_NCL:
+    case AVCOL_SPC_BT2020_CL:  return SWS_CS_BT2020;
+    default:                   return ns_lav_guess_matrix(frame->height);
+    }
+}
+
 static ns_texture *
 ns_lav_frame_to_texture(ns_lav *L, AVFrame *frame)
 {
@@ -654,6 +690,8 @@ ns_lav_frame_to_texture(ns_lav *L, AVFrame *frame)
                                   frame->format, w, h, AV_PIX_FMT_BGRA,
                                   SWS_BILINEAR, NULL, NULL, NULL);
     if (!L->sws) { av_free(bgra); return NULL; }
+    ns_lav_use_matrix(L->sws, ns_lav_frame_matrix(frame),
+                      frame->color_range == AVCOL_RANGE_JPEG);
 
     uint8_t *dst[4] = { bgra, NULL, NULL, NULL };
     int dst_stride[4] = { (int)stride, 0, 0, 0 };
@@ -729,10 +767,9 @@ ns_lav_os_frame_to_texture(ns_lav *L, ns_os_frame *f)
     L->sws = sws_getCachedContext(L->sws, w, h, src_fmt, w, h, AV_PIX_FMT_BGRA,
                                   SWS_BILINEAR, NULL, NULL, NULL);
     if (!L->sws) { av_free(bgra); return NULL; }
-    gboolean bt709 = f->colorspace ? f->colorspace == 709 : h >= 600;
-    const int *coef = sws_getCoefficients(bt709 ? SWS_CS_ITU709 : SWS_CS_ITU601);
-    sws_setColorspaceDetails(L->sws, coef, f->full_range, coef, 1,
-                             0, 1 << 16, 1 << 16);
+    ns_lav_use_matrix(L->sws, f->colorspace == 709 ? SWS_CS_ITU709
+                              : f->colorspace ? SWS_CS_ITU601
+                              : ns_lav_guess_matrix(h), f->full_range != 0);
     const uint8_t *src[4] = { f->data + f->offset[0], f->data + f->offset[1],
                               f->data + f->offset[2], NULL };
     int src_stride[4] = { f->stride[0], f->stride[1], f->stride[2], 0 };

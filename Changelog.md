@@ -105,6 +105,9 @@ Changelog:
   inline-block is placed below that block, as in Chrome. It used to land at
   the top of the inline-block, on YouTube buttons 40 px too high. A float
   before the box no longer pushes it down.
+* VP9 and AV1 video has the right colours. They were converted with the
+  matrix for standard definition also in HD, so reds were too dark and greens
+  too bright; now each frame's own matrix and range are used, as for H.264.
 * Security: closing a window right after clicking its address bar no longer
   risks using the window after it is freed.
 * Web Locks work: `navigator.locks` queues exclusive and shared locks across
