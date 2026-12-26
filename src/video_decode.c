@@ -1365,6 +1365,12 @@ ns_video_player_current_time(const ns_video_player *player)
     return player ? player->cur_time : -1.0;
 }
 
+ns_texture *
+ns_video_player_current_texture(const ns_video_player *player)
+{
+    return player ? player->cur_tex : NULL;
+}
+
 guint
 ns_video_player_take_dropped(ns_video_player *player)
 {

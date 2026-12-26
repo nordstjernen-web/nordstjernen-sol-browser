@@ -47,7 +47,15 @@ typedef struct ns_video {
     guint        pending_audio_file_gen;
     double       pending_audio_start;
     GByteArray  *mse_window;
-    guint        mse_window_gen;
+    guint        mse_window_init;
+    gboolean     mse_window_cut;
+    void        *next_player;
+    GByteArray  *next_window;
+    guint        next_init;
+    guint        next_serial;
+    double       next_start;
+    double       next_end;
+    double       play_edge;
     guint        mse_window_serial;
     gboolean     mse_window_ranged;
     gboolean     mse_window_wanted;
@@ -150,6 +158,7 @@ gboolean ns_video_cache_waiting_growth(const ns_video_cache *cache);
 gboolean ns_video_cache_mse_append(ns_video_cache *cache, guint stream_id,
                                    char kind, const guint8 *data, gsize len);
 void     ns_video_cache_mse_eos(ns_video_cache *cache, guint stream_id);
+guint    ns_video_mse_url_id(const char *url);
 double   ns_video_cache_mse_buffered(ns_video_cache *cache, guint stream_id,
                                      char kind, int index, double *start);
 gboolean ns_video_cache_mse_remove(ns_video_cache *cache, guint stream_id,
