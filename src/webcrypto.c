@@ -264,6 +264,7 @@ ns_crypto_generate_keypair(const char *algo, const char *hash, const char *curve
 static EVP_PKEY *
 ns_crypto_pkey_from_der(const char *format, const guint8 *data, gsize len)
 {
+    if (!data || len == 0 || len > (gsize)G_MAXLONG) return NULL;
     const unsigned char *p = data;
     const unsigned char *end = data + len;
     if (!g_strcmp0(format, "spki")) {
@@ -282,6 +283,30 @@ ns_crypto_pkey_from_der(const char *format, const guint8 *data, gsize len)
         return pk;
     }
     return NULL;
+}
+
+static gboolean
+ns_crypto_pkey_matches_algo(const EVP_PKEY *pkey, const char *algo,
+                            const char *curve)
+{
+    if (!pkey || !algo) return FALSE;
+    const char *okp = ns_crypto_okp_name(algo);
+    if (okp) return EVP_PKEY_is_a(pkey, okp) != 0;
+    if (!g_ascii_strcasecmp(algo, "ECDSA") || !g_ascii_strcasecmp(algo, "ECDH")) {
+        const char *group = ns_crypto_curve_group(curve);
+        if (!group || !EVP_PKEY_is_a(pkey, "EC")) return FALSE;
+        char gname[64];
+        if (EVP_PKEY_get_utf8_string_param(pkey, OSSL_PKEY_PARAM_GROUP_NAME,
+                                           gname, sizeof gname, NULL) <= 0)
+            return FALSE;
+        return g_ascii_strcasecmp(gname, group) == 0;
+    }
+    if (!g_ascii_strcasecmp(algo, "RSA-OAEP") ||
+        !g_ascii_strcasecmp(algo, "RSASSA-PKCS1-v1_5"))
+        return EVP_PKEY_is_a(pkey, "RSA") != 0;
+    if (!g_ascii_strcasecmp(algo, "RSA-PSS"))
+        return EVP_PKEY_is_a(pkey, "RSA") || EVP_PKEY_is_a(pkey, "RSA-PSS");
+    return FALSE;
 }
 
 ns_crypto_key *
@@ -362,6 +387,11 @@ ns_crypto_import_raw(const char *format, const guint8 *data, gsize len,
 
     EVP_PKEY *pkey = ns_crypto_pkey_from_der(format, data, len);
     if (!pkey) return ns_crypto_err(err, "DataError: key import");
+    if (!ns_crypto_pkey_matches_algo(pkey, algo, curve)) {
+        EVP_PKEY_free(pkey);
+        if (err) *err = g_strdup("DataError: key algorithm mismatch");
+        return NULL;
+    }
     ns_ck_type t = !g_strcmp0(format, "pkcs8") ? NS_CK_PRIVATE : NS_CK_PUBLIC;
     ns_crypto_key *k = ns_crypto_key_new(t, algo, hash, curve,
                                          EVP_PKEY_get_bits(pkey), extractable,
