@@ -684,11 +684,13 @@ ns_wa_delay(JSContext *ctx, JSValueConst node, uint32_t frames,
 {
     double t = ns_wa_param(ctx, node, "delayTime", 0.0, walk);
     if (!(t > 0)) return;
-    uint32_t d = (uint32_t)(t * rate);
-    if (d == 0 || d >= frames) {
-        if (d >= frames) memset(out, 0, frames * sizeof(float));
+    double sd = t * rate;
+    if (!isfinite(sd) || sd >= (double)frames) {
+        memset(out, 0, frames * sizeof(float));
         return;
     }
+    uint32_t d = (uint32_t)sd;
+    if (d == 0) return;
     for (uint32_t i = frames; i-- > d;) out[i] = out[i - d];
     memset(out, 0, d * sizeof(float));
 }
@@ -703,6 +705,7 @@ ns_wa_waveshaper(JSContext *ctx, JSValueConst node, uint32_t frames,
     if (c && n >= 2) {
         for (uint32_t i = 0; i < frames; i++) {
             double x = out[i];
+            if (!isfinite(x)) x = 0.0;
             if (x < -1.0) x = -1.0;
             if (x > 1.0) x = 1.0;
             double pos = (x + 1.0) * 0.5 * (n - 1);
@@ -759,7 +762,9 @@ ns_wa_script_processor(JSContext *ctx, JSValueConst node, uint32_t frames,
         JS_SetPropertyStr(ctx, node, "_rtChunkPos", JS_NewFloat64(ctx, pos));
         JS_SetPropertyStr(ctx, node, "_rtPos", JS_NewFloat64(ctx, pos + frames));
     }
-    uint32_t at = (uint32_t)ns_wa_num(ctx, node, "_rtChunkPos", 0.0);
+    double at_d = ns_wa_num(ctx, node, "_rtChunkPos", 0.0);
+    if (!isfinite(at_d) || at_d < 0.0 || at_d >= (double)G_MAXUINT32) return;
+    uint32_t at = (uint32_t)at_d;
     JSValue outbuf = JS_GetPropertyStr(ctx, node, "_rtOut");
     JSValue chans = JS_GetPropertyStr(ctx, outbuf, "_chans");
     uint32_t nch = JS_IsObject(chans) ? ns_js_array_length(ctx, chans) : 0;
