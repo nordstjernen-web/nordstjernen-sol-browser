@@ -809,6 +809,7 @@
     var ndMseNative = typeof global.__ndMseAppend === 'function' &&
                       typeof global.__ndMseEos === 'function';
     var ndMseNextId = 0;
+    var ndAttachedSources = new Map();
     var ndSourceBufferQuota = { a: 12 * 1024 * 1024, v: 150 * 1024 * 1024 };
 
     function ndBufferSourceBytes(data) {
@@ -1038,6 +1039,20 @@
         idlFireEvent(ms, 'sourceopen');
     }
 
+    function mediaSourceClose(ms) {
+        var s = mediaSources.get(ms);
+        if (s.readyState === 'closed') return;
+        s.readyState = 'closed';
+        s.duration = NaN;
+        sourceBufferLists.get(s.sourceBuffers).items.slice().forEach(
+            function (buffer) {
+                sourceBufferOf(buffer).removed = true;
+                dropSourceBuffer(s.activeSourceBuffers, buffer);
+                dropSourceBuffer(s.sourceBuffers, buffer);
+            });
+        ndMediaTask(function () { idlFireEvent(ms, 'sourceclose'); });
+    }
+
     function mediaSourceReopen(ms) {
         var s = mediaSources.get(ms);
         if (s.readyState !== 'ended') return;
@@ -1134,6 +1149,7 @@
         var url;
         if (ndMseNative) {
             s.mseId = ++ndMseNextId;
+            ndAttachedSources.set(s.mseId, new WeakRef(ms));
             url = 'blob:nd-mse/' + s.mseId;
             s.url = url;
             s.objectURL = url;
@@ -1590,6 +1606,13 @@
     });
 
     var ndBoundStreams = [];
+    global.__ndMediaSourceDetached = function (id) {
+        var attached = ndAttachedSources.get(id);
+        var ms = attached && attached.deref();
+        ndAttachedSources.delete(id);
+        if (ms) mediaSourceClose(ms);
+    };
+
     global.__nd_stream_bind = function (element, stream) {
         for (var i = ndBoundStreams.length - 1; i >= 0; i--)
             if (ndBoundStreams[i].element === element) ndBoundStreams.splice(i, 1);

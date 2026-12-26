@@ -157,6 +157,11 @@ Changelog:
 * Security: a cross-origin response fetched with credentials, or one
   fetched by a sandboxed frame, is stored as a compression dictionary only
   if the page is allowed to read it.
+* Jumping in a video tells the page the same as in Chrome: seeked comes when
+  the new position is really loaded and is followed by canplay, so a player
+  can show its waiting circle and hide it at the right time. play() after the
+  end starts the video again instead of ending at once. When a video element
+  gets another source, its old MediaSource is closed and fires sourceclose.
 * The window process checks the length of each render request it builds,
   and skips an unexpected reply body from the page process so that the
   next reply is read correctly.
