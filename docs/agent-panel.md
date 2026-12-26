@@ -50,9 +50,9 @@ already typed is sent when that is done.
 While the agent works, the address box says "Agent working", the tab and
 the page carry a gold edge, and a pointer marked "Agent" moves to where it
 clicked. The panel lists every step, and folds the list when the answer is
-there. When an answer comes from the page, the agent marks the sentences it
-used in the page itself. With "reduce motion" on in the desktop settings the
-marks stand still.
+there. When an answer comes from the page, the agent marks the sentences
+it used in the page itself, until you ask the next thing. With "reduce
+motion" on in the desktop settings the marks stand still.
 
 The list button in the panel's header opens the **activity log**: every page
 the agent read, every step it ran, every step that was refused and every
@@ -158,6 +158,9 @@ environment the browser was started in, point at a program in another place, and
 - Codex keeps four small tools of its own that cannot be switched off: three
   that list and read resources of tool servers (only the browser's server is
   left) and one that asks the user a question (the browser declines it).
+- Codex also follows your personal `~/.codex/AGENTS.md`, because it has no
+  switch for that file. Claude Code runs here without your personal
+  instructions.
 - Mods you installed in `~/.claude/mods` still load in Claude Code. They
   cannot add tools here, because the broker checks the tool list.
 - Both programs change often. When a new version drops an option the browser

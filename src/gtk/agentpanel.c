@@ -125,6 +125,7 @@ struct NsAgentPanel {
     const SetupStep *setup_step;
     char           *sign_in_url;
     gboolean        send_when_ready;
+    int             marked_tab;
     double          drag_width;
     gboolean        follow;
     guint           follow_idle;
@@ -360,9 +361,19 @@ icon_button(const char *icon, const char *tooltip, GCallback cb, gpointer data)
 }
 
 static GtkWidget *
+wrapping_button(const char *text)
+{
+    GtkWidget *b = gtk_button_new_with_label(text);
+    GtkLabel *label = GTK_LABEL(gtk_button_get_child(GTK_BUTTON(b)));
+    gtk_label_set_wrap(label, TRUE);
+    gtk_label_set_justify(label, GTK_JUSTIFY_CENTER);
+    return b;
+}
+
+static GtkWidget *
 action_button(const char *label, gboolean primary, GCallback cb, gpointer data)
 {
-    GtkWidget *b = gtk_button_new_with_label(label);
+    GtkWidget *b = wrapping_button(label);
     gtk_widget_add_css_class(b, "ns-agent-action");
     if (primary)
         gtk_widget_add_css_class(b, "ns-primary");
@@ -478,6 +489,8 @@ on_chat_tool(NsAgentChat *chat, const char *call_id, const char *tool,
     if (g_queue_is_empty(&p->questions))
         ns_agent_marks_say(p->marks, now ? now : ns_i18n("Thinking"));
     g_free(now);
+    if (!strcmp(tool, "highlight") && state == NS_AGENT_CHAT_TOOL_DONE)
+        p->marked_tab = p->state_tab;
     status_sync(p);
 }
 
@@ -613,8 +626,7 @@ dock_add_button(NsAgentPanel *p, GtkWidget *card, const char *label,
 static void
 dock_add_always_accept(NsAgentPanel *p, GtkWidget *card)
 {
-    GtkWidget *b = gtk_button_new_with_label(
-        ns_i18n("Stop asking on every site"));
+    GtkWidget *b = wrapping_button(ns_i18n("Stop asking on every site"));
     gtk_widget_add_css_class(b, "ns-agent-quiet");
     g_signal_connect_swapped(b, "clicked", G_CALLBACK(ask_to_always_accept), p);
     gtk_box_append(GTK_BOX(card), b);
@@ -949,7 +961,7 @@ on_setup_page(GtkButton *b, gpointer data)
 static GtkWidget *
 quiet_button(const char *label, GCallback cb, gpointer data)
 {
-    GtkWidget *b = gtk_button_new_with_label(label);
+    GtkWidget *b = wrapping_button(label);
     gtk_widget_add_css_class(b, "ns-agent-quiet");
     g_signal_connect(b, "clicked", cb, data);
     return b;
@@ -1683,8 +1695,26 @@ on_composer_focus(GtkEventControllerFocus *focus, gpointer data)
 }
 
 static void
+on_marks_removed(const char *text, gpointer data)
+{
+    (void)text;
+    (void)data;
+}
+
+static void
+page_marks_remove(NsAgentPanel *p)
+{
+    NsProcView *v = p->marked_tab ? ns_procapp_tab_view(p->marked_tab) : NULL;
+    p->marked_tab = 0;
+    if (v)
+        ns_proc_view_remote_call(v, "{\"fn\":\"highlight\",\"args\":[[]]}",
+                                 on_marks_removed, NULL);
+}
+
+static void
 panel_reset(NsAgentPanel *p)
 {
+    page_marks_remove(p);
     if (p->render_timer)
         g_source_remove(p->render_timer);
     p->render_timer = 0;
@@ -1770,6 +1800,7 @@ panel_send(NsAgentPanel *p, const char *raw)
         composer_put(p, text);
         return;
     }
+    page_marks_remove(p);
     ns_agent_session_use_tab(p->session, tab);
     if (p->failure_card)
         gtk_box_remove(GTK_BOX(p->log), p->failure_card);

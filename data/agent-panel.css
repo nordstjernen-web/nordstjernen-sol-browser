@@ -156,7 +156,7 @@ window.ns-dark .ns-agent-card-head > image { color: @ns_agent_gold; }
 window.ns-dark .ns-agent-ring { color: @ns_agent_gold; }
 
 .ns-agent button.ns-agent-action {
-  min-height: 34px; padding: 0 14px; border: 1px solid alpha(currentColor, 0.18);
+  min-height: 20px; padding: 7px 14px; border: 1px solid alpha(currentColor, 0.18);
   border-radius: 9px; box-shadow: none; background-image: none;
   background-color: transparent; font-size: 13px; font-weight: 600;
   transition: background-color 120ms ease-out;
@@ -174,7 +174,7 @@ window.ns-dark .ns-agent button.ns-agent-action.ns-primary {
 window.ns-dark .ns-agent button.ns-agent-action.ns-primary:hover { background-color: white; }
 
 .ns-agent button.ns-agent-quiet {
-  min-height: 28px; padding: 0 10px; border: none; border-radius: 8px;
+  min-height: 20px; padding: 4px 10px; border: none; border-radius: 8px;
   background: none; box-shadow: none; font-size: 13px; font-weight: 500;
   color: alpha(currentColor, 0.76);
   transition: background-color 120ms ease-out, color 120ms ease-out;
