@@ -11073,7 +11073,8 @@ ns_fetch_on_signal_abort(JSContext *ctx, JSValueConst this_val,
 }
 
 static gboolean
-ns_cors_header_exposed(const char *name, gsize len, const char *expose)
+ns_cors_header_exposed(const char *name, gsize len, const char *expose,
+                       gboolean credentials_included)
 {
     static const char *const safelisted[] = {
         "cache-control", "content-language", "content-length", "content-type",
@@ -11088,7 +11089,7 @@ ns_cors_header_exposed(const char *name, gsize len, const char *expose)
     gchar **parts = g_strsplit(expose, ",", -1);
     for (int i = 0; parts[i] && !found; i++) {
         g_strstrip(parts[i]);
-        found = strcmp(parts[i], "*") == 0 ||
+        found = (!credentials_included && strcmp(parts[i], "*") == 0) ||
                 (strlen(parts[i]) == len &&
                  g_ascii_strncasecmp(parts[i], name, len) == 0);
     }
@@ -11097,7 +11098,7 @@ ns_cors_header_exposed(const char *name, gsize len, const char *expose)
 }
 
 static char *
-ns_cors_exposed_raw_headers(const char *raw)
+ns_cors_exposed_raw_headers(const char *raw, gboolean credentials_included)
 {
     if (!raw) return NULL;
     g_autofree char *expose =
@@ -11107,7 +11108,8 @@ ns_cors_exposed_raw_headers(const char *raw)
         const char *eol = strchr(line, '\n');
         gsize llen = eol ? (gsize)(eol - line + 1) : strlen(line);
         const char *colon = memchr(line, ':', llen);
-        if (colon && ns_cors_header_exposed(line, (gsize)(colon - line), expose))
+        if (colon && ns_cors_header_exposed(line, (gsize)(colon - line),
+                                            expose, credentials_included))
             g_string_append_len(out, line, (gssize)llen);
         line += llen;
     }
@@ -11360,7 +11362,8 @@ ns_fetch_response_object(ns_js_fetch_state *st, const ns_response *resp,
     JSValue header_init = JS_NewObject(st->ctx);
     if (allow) {
         g_autofree char *exposed = same_origin ? NULL
-            : ns_cors_exposed_raw_headers(resp->raw_headers);
+            : ns_cors_exposed_raw_headers(resp->raw_headers,
+                                          st->credentials_included);
         g_autofree char *expose = same_origin ? NULL
             : ns_net_raw_header_values(resp->raw_headers,
                                        "Access-Control-Expose-Headers");
@@ -11378,7 +11381,8 @@ ns_fetch_response_object(ns_js_fetch_state *st, const ns_response *resp,
             if (ns_raw_headers_have(raw, known[i].name)) continue;
             if (!same_origin &&
                 !ns_cors_header_exposed(known[i].name,
-                                        strlen(known[i].name), expose))
+                                        strlen(known[i].name), expose,
+                                        st->credentials_included))
                 continue;
             JS_SetPropertyStr(st->ctx, header_init, known[i].name,
                               JS_NewString(st->ctx, known[i].value));
@@ -24607,7 +24611,8 @@ ns_xhr_deliver_events(ns_xhr_state *st, ns_response *resp, GError *err)
         } else if (same_origin) {
             hdrs = ns_xhr_serialize_headers(resp);
         } else {
-            hdrs = ns_cors_exposed_raw_headers(resp->raw_headers);
+            hdrs = ns_cors_exposed_raw_headers(resp->raw_headers,
+                                               ns_xhr_with_credentials(ctx, st->obj));
             if (!hdrs || !*hdrs) {
                 g_free(hdrs);
                 hdrs = resp->content_type && *resp->content_type
@@ -24812,7 +24817,8 @@ ns_xhr_on_chunk(gpointer user_data, const char *hop_url, long status,
             JS_SetPropertyStr(ctx, st->obj, "_responseHeaders",
                               JS_NewString(ctx, raw_headers));
         } else {
-            char *exposed = ns_cors_exposed_raw_headers(raw_headers);
+            char *exposed = ns_cors_exposed_raw_headers(
+                raw_headers, ns_xhr_with_credentials(ctx, st->obj));
             JS_SetPropertyStr(ctx, st->obj, "_responseHeaders",
                               JS_NewString(ctx, exposed ? exposed : ""));
             g_free(exposed);
