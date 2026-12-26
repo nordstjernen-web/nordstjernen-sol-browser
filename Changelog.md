@@ -32,6 +32,9 @@ Changelog:
   announces is kept.
 * Headless: `--settle-ms` accepts up to an hour, and a number outside the
   allowed range is reported instead of silently ignored.
+* A button, field or other form control with both `left` and `right` set fills
+  the space between them. It used to shrink to its content, so an empty button
+  laid over a video or a card, as on x.com, had no area to click.
 * Security: a worker started by a web page can no longer load `file:` scripts
   with `importScripts()`, removing an element while its resize corner is
   being dragged no longer uses freed memory, and the renderer checks a
