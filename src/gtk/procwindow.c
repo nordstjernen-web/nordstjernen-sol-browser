@@ -1119,9 +1119,12 @@ update_address_emphasis(ProcWindow *pw, gboolean editing)
     PangoAttrList *attrs = pango_attr_list_new();
     if (!editing && g_str_has_prefix(text + scheme_len, "://")) {
         gsize host = scheme_len + strlen("://");
+        gsize end = host + strcspn(text + host, "/?#\\");
+        const char *at = g_strrstr_len(text + host, (gssize)(end - host), "@");
+        if (at)
+            host = (gsize)(at - text) + 1;
         dim_address_range(attrs, 0, host);
-        dim_address_range(attrs, host + strcspn(text + host, "/?#\\"),
-                          strlen(text));
+        dim_address_range(attrs, end, strlen(text));
     }
     gtk_entry_set_attributes(GTK_ENTRY(pw->address), attrs);
     pango_attr_list_unref(attrs);
