@@ -7992,6 +7992,8 @@ ns_fetch_sync_hop(const char *url, const char *top_url, const char *method,
         g_free(header_ctx.date);
         g_free(header_ctx.age);
         g_free(header_ctx.location);
+        g_free(header_ctx.content_encoding);
+        ns_write_ctx_clear(&write_ctx);
         if (header_ctx.raw) g_string_free(header_ctx.raw, TRUE);
         if (header_ctx.early_links) g_ptr_array_free(header_ctx.early_links, TRUE);
         ns_cache_entry_free(cached);
