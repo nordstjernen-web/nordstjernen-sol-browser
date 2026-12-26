@@ -9540,6 +9540,30 @@ inline_run_line_height(const ns_box *box, gsize offset, double line_height,
     return px >= 0 ? px : line_height;
 }
 
+static void
+inline_line_add_element_strut(const ns_box *box, gsize offset, double *above,
+                              double *below)
+{
+    const ns_inline_attr *inner = NULL;
+    for (guint i = 0; box->attrs && i < box->attrs->len; i++) {
+        const ns_inline_attr *r = &g_array_index(box->attrs, ns_inline_attr, i);
+        if (offset < r->start || offset >= r->start + r->len ||
+            !inline_attr_sets_line_height(r))
+            continue;
+        if (!inner || r->start > inner->start ||
+            (r->start == inner->start && r->len < inner->len))
+            inner = r;
+    }
+    double height = inner ? ns_paint_css_line_height_px(inner->style) : -1;
+    ns_css_font_metrics font = { 0 };
+    if (height < 0 || !ns_paint_style_font_metrics(inner->style, &font)) return;
+    double ascent = round(font.ascent_px);
+    double over = ascent +
+        floor((height - ascent - round(font.descent_px)) / 2.0);
+    *above = MAX(*above, over);
+    *below = MAX(*below, height - over);
+}
+
 static gboolean
 inline_line_css_extent(const ns_box *box, NsPangoLayoutLine *line,
                        double line_height, gboolean normal,
@@ -9556,6 +9580,8 @@ inline_line_css_extent(const ns_box *box, NsPangoLayoutLine *line,
                 g_array_free(edge_items, TRUE);
                 return FALSE;
             }
+            inline_line_add_element_strut(box, (gsize)run->item->offset, above,
+                                          below);
             if (edge == INLINE_EDGE_OUT_OF_FLOW) continue;
             double y = (double)shape->logical_rect.y / NS_PANGO_SCALE;
             double h = (double)shape->logical_rect.height / NS_PANGO_SCALE;
@@ -9579,6 +9605,9 @@ inline_line_css_extent(const ns_box *box, NsPangoLayoutLine *line,
         *above = MAX(*above, (double)run_above / NS_PANGO_SCALE);
         *below = MAX(*below, (double)run_below / NS_PANGO_SCALE);
     }
+    if (line && !line->runs)
+        inline_line_add_element_strut(box, (gsize)line->start_index, above,
+                                      below);
     inline_line_fit_edge_items(edge_items, above, below);
     g_array_free(edge_items, TRUE);
     return TRUE;
