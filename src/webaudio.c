@@ -891,7 +891,10 @@ ns_webaudio_rt_add(ns_js *js, JSContext *ctx, JSValueConst obj, double rate,
     rt->ctx = ctx;
     ns_js_pin_realm(ctx);
     rt->obj = JS_DupValue(ctx, obj);
-    rt->rate = rate > 0 ? rate : 44100.0;
+    if (!isfinite(rate) || rate <= 0.0) rate = 44100.0;
+    else if (rate < 3000.0) rate = 3000.0;
+    else if (rate > 384000.0) rate = 384000.0;
+    rt->rate = rate;
     g_snprintf(rt->token, sizeof rt->token, "wa%u", ++serial);
     rt->running = running;
     rt->start_us = g_get_monotonic_time();
@@ -985,25 +988,30 @@ ns_wa_rt_render(ns_js *js, ns_wa_rt *rt, gint64 now)
         rt->frames_done = target;
         return;
     }
-    guint chunks = (guint)ceil((target - rt->frames_done) / NS_WA_RT_CHUNK);
+    double need_chunks = ceil((target - rt->frames_done) / NS_WA_RT_CHUNK);
+    if (!isfinite(need_chunks) || need_chunks <= 0.0) return;
+    guint chunks = need_chunks > 1024.0 ? 1024u : (guint)need_chunks;
     gboolean halve = rt->rate > NS_WA_RT_MAX_RATE;
     double tx_rate = halve ? rt->rate / 2 : rt->rate;
     gsize cap = (gsize)chunks * NS_WA_RT_CHUNK;
-    gint16 *pcm = g_new0(gint16, cap * 2);
+    gint16 *pcm = g_try_new0(gint16, cap * 2);
+    if (!pcm) return;
     gsize out_frames = 0;
     gboolean audible = FALSE;
     float left[NS_WA_RT_CHUNK], right[NS_WA_RT_CHUNK];
     JSValue dest = JS_GetPropertyStr(ctx, rt->obj, "destination");
-    for (guint c = 0; c < chunks; c++) {
+    for (guint c = 0; c < chunks && !rt->closed; c++) {
         ns_wa_walk walk = { 0, NS_WA_MAX_NODE_RENDERS, TRUE,
                             rt->frames_done / rt->rate, 0, rt->chunks };
         memset(left, 0, sizeof left);
         ns_wa_render(ctx, dest, NS_WA_RT_CHUNK, rt->rate, left, &walk);
+        if (rt->closed) break;
         walk.depth = 0;
         walk.renders_left = NS_WA_MAX_NODE_RENDERS;
         walk.channel = 1;
         memset(right, 0, sizeof right);
         ns_wa_render(ctx, dest, NS_WA_RT_CHUNK, rt->rate, right, &walk);
+        if (rt->closed) break;
         rt->chunks += 1;
         rt->frames_done += NS_WA_RT_CHUNK;
         guint step = halve ? 2 : 1;
@@ -1051,7 +1059,7 @@ ns_webaudio_rt_pump(ns_js *js)
 {
     if (!js || !js->webaudio_rt) return FALSE;
     gint64 now = g_get_monotonic_time();
-    for (guint i = 0; i < js->webaudio_rt->len; ) {
+    for (guint i = 0; js->webaudio_rt && i < js->webaudio_rt->len; ) {
         ns_wa_rt *rt = g_ptr_array_index(js->webaudio_rt, i);
         if (rt->closed) {
             g_ptr_array_remove_index(js->webaudio_rt, i);
@@ -1061,7 +1069,7 @@ ns_webaudio_rt_pump(ns_js *js)
         ns_js_run_in_realm(js, rt->ctx, ns_wa_rt_render_pass, &pass);
         i++;
     }
-    return js->webaudio_rt->len > 0;
+    return js->webaudio_rt && js->webaudio_rt->len > 0;
 }
 
 void
