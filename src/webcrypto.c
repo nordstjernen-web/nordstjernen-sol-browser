@@ -416,32 +416,36 @@ ns_crypto_import_rsa_jwk(const guint8 *n, gsize n_len, const guint8 *e, gsize e_
                          guint32 usages, char **err)
 {
     gboolean private = d && d_len;
-    OSSL_PARAM_BLD *bld = OSSL_PARAM_BLD_new();
     BIGNUM *bn_n = ns_crypto_bn(n, n_len), *bn_e = ns_crypto_bn(e, e_len);
     BIGNUM *bn_d = NULL, *bn_p = NULL, *bn_q = NULL, *bn_dp = NULL,
            *bn_dq = NULL, *bn_qi = NULL;
-    OSSL_PARAM_BLD_push_BN(bld, OSSL_PKEY_PARAM_RSA_N, bn_n);
-    OSSL_PARAM_BLD_push_BN(bld, OSSL_PKEY_PARAM_RSA_E, bn_e);
-    if (private) {
+    OSSL_PARAM_BLD *bld = (bn_n && bn_e) ? OSSL_PARAM_BLD_new() : NULL;
+    gboolean ok = bld != NULL &&
+        OSSL_PARAM_BLD_push_BN(bld, OSSL_PKEY_PARAM_RSA_N, bn_n) > 0 &&
+        OSSL_PARAM_BLD_push_BN(bld, OSSL_PKEY_PARAM_RSA_E, bn_e) > 0;
+    if (ok && private) {
         bn_d = ns_crypto_bn(d, d_len);
-        OSSL_PARAM_BLD_push_BN(bld, OSSL_PKEY_PARAM_RSA_D, bn_d);
-        if (p && q) {
+        ok = bn_d != NULL &&
+            OSSL_PARAM_BLD_push_BN(bld, OSSL_PKEY_PARAM_RSA_D, bn_d) > 0;
+        if (ok && p && p_len && q && q_len) {
             bn_p = ns_crypto_bn(p, p_len);
             bn_q = ns_crypto_bn(q, q_len);
-            OSSL_PARAM_BLD_push_BN(bld, OSSL_PKEY_PARAM_RSA_FACTOR1, bn_p);
-            OSSL_PARAM_BLD_push_BN(bld, OSSL_PKEY_PARAM_RSA_FACTOR2, bn_q);
-            if (dp && dq && qi) {
+            ok = bn_p != NULL && bn_q != NULL &&
+                OSSL_PARAM_BLD_push_BN(bld, OSSL_PKEY_PARAM_RSA_FACTOR1, bn_p) > 0 &&
+                OSSL_PARAM_BLD_push_BN(bld, OSSL_PKEY_PARAM_RSA_FACTOR2, bn_q) > 0;
+            if (ok && dp && dp_len && dq && dq_len && qi && qi_len) {
                 bn_dp = ns_crypto_bn(dp, dp_len);
                 bn_dq = ns_crypto_bn(dq, dq_len);
                 bn_qi = ns_crypto_bn(qi, qi_len);
-                OSSL_PARAM_BLD_push_BN(bld, OSSL_PKEY_PARAM_RSA_EXPONENT1, bn_dp);
-                OSSL_PARAM_BLD_push_BN(bld, OSSL_PKEY_PARAM_RSA_EXPONENT2, bn_dq);
-                OSSL_PARAM_BLD_push_BN(bld, OSSL_PKEY_PARAM_RSA_COEFFICIENT1, bn_qi);
+                ok = bn_dp != NULL && bn_dq != NULL && bn_qi != NULL &&
+                    OSSL_PARAM_BLD_push_BN(bld, OSSL_PKEY_PARAM_RSA_EXPONENT1, bn_dp) > 0 &&
+                    OSSL_PARAM_BLD_push_BN(bld, OSSL_PKEY_PARAM_RSA_EXPONENT2, bn_dq) > 0 &&
+                    OSSL_PARAM_BLD_push_BN(bld, OSSL_PKEY_PARAM_RSA_COEFFICIENT1, bn_qi) > 0;
             }
         }
     }
-    OSSL_PARAM *params = OSSL_PARAM_BLD_to_param(bld);
-    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_from_name(NULL, "RSA", NULL);
+    OSSL_PARAM *params = ok ? OSSL_PARAM_BLD_to_param(bld) : NULL;
+    EVP_PKEY_CTX *ctx = params ? EVP_PKEY_CTX_new_from_name(NULL, "RSA", NULL) : NULL;
     EVP_PKEY *pkey = NULL;
     int selection = private ? EVP_PKEY_KEYPAIR : EVP_PKEY_PUBLIC_KEY;
     ns_crypto_key *k = NULL;
@@ -457,9 +461,9 @@ ns_crypto_import_rsa_jwk(const guint8 *n, gsize n_len, const guint8 *e, gsize e_
     OSSL_PARAM_free(params);
     OSSL_PARAM_BLD_free(bld);
     EVP_PKEY_CTX_free(ctx);
-    BN_free(bn_n); BN_free(bn_e); BN_free(bn_d);
-    BN_free(bn_p); BN_free(bn_q);
-    BN_free(bn_dp); BN_free(bn_dq); BN_free(bn_qi);
+    BN_free(bn_n); BN_free(bn_e); BN_clear_free(bn_d);
+    BN_clear_free(bn_p); BN_clear_free(bn_q);
+    BN_clear_free(bn_dp); BN_clear_free(bn_dq); BN_clear_free(bn_qi);
     return k;
 }
 
