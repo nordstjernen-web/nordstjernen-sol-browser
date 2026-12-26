@@ -220,8 +220,10 @@ ns_window_webauthn_cancel(JSContext *ctx, JSValueConst this_val,
     (void)this_val;
     ns_js *js = js_from_ctx(ctx);
     uint32_t id = 0;
-    if (!js || argc < 1 || JS_ToUint32(ctx, &id, argv[0]) < 0)
+    if (!js || argc < 1)
         return JS_UNDEFINED;
+    if (JS_ToUint32(ctx, &id, argv[0]) < 0)
+        return JS_EXCEPTION;
     if (js->webauthn_pending &&
         g_hash_table_remove(js->webauthn_pending, GUINT_TO_POINTER(id)))
         ns_webauthn_outbox_cancel(id);
