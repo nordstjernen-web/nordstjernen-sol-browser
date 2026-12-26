@@ -314,8 +314,12 @@ struct JSContext;
 gboolean ns_js_ctx_is_cross_origin_isolated(struct JSContext *ctx);
 
 void     ns_js_set_style_table(ns_js *js, GHashTable *styles);
-GHashTable *ns_js_session_storage_area_new(void);
-void     ns_js_set_next_session_storage_area(GHashTable *area);
+typedef struct ns_js_session_area ns_js_session_area;
+ns_js_session_area *ns_js_session_area_new(void);
+void     ns_js_session_area_unref(ns_js_session_area *area);
+GHashTable *ns_js_session_area_buckets(ns_js_session_area *area);
+void     ns_js_set_next_session_storage_area(ns_js_session_area *area);
+void     ns_js_storage_clear_origin(const char *origin);
 guint64  ns_js_session_storage_generation(void);
 void     ns_js_sync_window_metrics(ns_js *js);
 void     ns_js_dispatch_resize(ns_js *js);

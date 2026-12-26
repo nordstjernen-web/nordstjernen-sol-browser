@@ -11,6 +11,7 @@
 #include "about_page.h"
 #include "i18n.h"
 #include "history.h"
+#include "idb.h"
 #include "csp.h"
 #include "connection_allowlist.h"
 #include "compression_dictionary.h"
@@ -102,6 +103,8 @@ typedef struct ns_header_ctx {
     gboolean http1;
     gboolean body_framed;
     gboolean set_cookie_seen;
+    char    *clear_site_data;
+    gboolean cache_cleared;
     CURL    *cookie_curl;
     const char *cookie_partition;
     const char *url;
@@ -3141,6 +3144,49 @@ ns_header_ext_inject(ns_header_ctx *hc)
     hc->ext_injecting = FALSE;
 }
 
+static gboolean
+clear_site_data_has(char **directives, const char *type)
+{
+    g_autofree char *quoted = g_strdup_printf("\"%s\"", type);
+    for (int i = 0; directives[i]; i++)
+        if (strcmp(directives[i], quoted) == 0 ||
+            strcmp(directives[i], "\"*\"") == 0)
+            return TRUE;
+    return FALSE;
+}
+
+static void
+ns_header_clear_site_data(ns_header_ctx *hc)
+{
+    char *url = NULL;
+    if (!hc->cookie_curl || !hc->cookie_partition ||
+        curl_easy_getinfo(hc->cookie_curl, CURLINFO_EFFECTIVE_URL, &url) != CURLE_OK ||
+        !ns_net_url_is_trustworthy(url))
+        return;
+    g_autofree char *host = ns_url_host_from(url);
+    if (!host) return;
+    g_auto(GStrv) directives = g_strsplit(hc->clear_site_data, ",", -1);
+    for (int i = 0; directives[i]; i++) g_strstrip(directives[i]);
+    if (clear_site_data_has(directives, "cache")) {
+        ns_cache_clear_host(host);
+        ns_dictionary_clear_host(host);
+        hc->cache_cleared = TRUE;
+    }
+    if (clear_site_data_has(directives, "cookies")) {
+        g_autofree char *domain = ns_host_registrable_domain(host);
+        ns_cookie_store_clear_domain(hc->cookie_partition,
+                                     domain ? domain : host, domain != NULL);
+        ns_cookie_store_flush_soon();
+    }
+    g_autofree char *site = ns_url_site_from(url);
+    if (clear_site_data_has(directives, "storage") &&
+        g_strcmp0(site, hc->cookie_partition) == 0) {
+        g_autofree char *origin = ns_url_origin_from(url);
+        ns_js_storage_clear_origin(origin);
+        ns_idb_clear_origin(origin);
+    }
+}
+
 static size_t
 ns_header_cb(char *buffer, size_t size, size_t nitems, void *userdata)
 {
@@ -3152,6 +3198,7 @@ ns_header_cb(char *buffer, size_t size, size_t nitems, void *userdata)
     if (bytes >= 5 && g_ascii_strncasecmp(buffer, "HTTP/", 5) == 0) {
         if (hc->raw) g_string_set_size(hc->raw, 0);
         g_clear_pointer(&hc->content_encoding, g_free);
+        g_clear_pointer(&hc->clear_site_data, g_free);
         hc->response_seq++;
         const char *sp = memchr(buffer, ' ', bytes);
         hc->status = sp ? (long)g_ascii_strtoll(sp + 1, NULL, 10) : 0;
@@ -3208,7 +3255,13 @@ ns_header_cb(char *buffer, size_t size, size_t nitems, void *userdata)
         hc->set_cookie_seen = TRUE;
         ns_header_store_cookie(hc, buffer, bytes);
     }
+    else if (header_append(buffer, bytes, "Clear-Site-Data:",
+                           &hc->clear_site_data))                                              {}
 
+    if (bytes <= 2 && hc->clear_site_data) {
+        ns_header_clear_site_data(hc);
+        g_clear_pointer(&hc->clear_site_data, g_free);
+    }
     return bytes;
 }
 
@@ -6624,6 +6677,7 @@ ns_hop_transport(const ns_hop_req *req, ns_write_ctx *wctx,
     curl_easy_setopt(curl, CURLOPT_URL, req->url);
     if (req->proxy && *req->proxy)
         curl_easy_setopt(curl, CURLOPT_PROXY, req->proxy);
+    curl_easy_setopt(curl, CURLOPT_SUPPRESS_CONNECT_HEADERS, 1L);
     if (req->no_proxy && *req->no_proxy)
         curl_easy_setopt(curl, CURLOPT_NOPROXY, req->no_proxy);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION,
@@ -7991,6 +8045,7 @@ ns_fetch_sync_hop(const char *url, const char *top_url, const char *method,
         g_free(header_ctx.expires);
         g_free(header_ctx.date);
         g_free(header_ctx.age);
+        g_free(header_ctx.clear_site_data);
         g_free(header_ctx.location);
         g_free(header_ctx.content_encoding);
         ns_write_ctx_clear(&write_ctx);
@@ -8094,6 +8149,7 @@ ns_fetch_sync_hop(const char *url, const char *top_url, const char *method,
             response_restore_policy_headers(resp, cached->policy_headers);
         } else if (resp->status > 0 && resp->status < 300 &&
                    resp->body && resp->body->len > 0 &&
+                   !header_ctx.cache_cleared &&
                    !(no_cors_request &&
                      ns_net_corp_blocks(url, top_url,
                                         raw_block ? raw_block : resp->raw_headers))) {
@@ -8116,6 +8172,7 @@ ns_fetch_sync_hop(const char *url, const char *top_url, const char *method,
         }
     }
     if (transport_ok && dictionary_eligible && resp->status == 200 &&
+        !header_ctx.cache_cleared &&
         !resp->error && !resp->tls_warning && resp->body && header_ctx.raw &&
         ns_net_dictionary_readable(top_url,
                                    resp->final_url ? resp->final_url : url,
@@ -8137,6 +8194,7 @@ ns_fetch_sync_hop(const char *url, const char *top_url, const char *method,
     g_free(header_ctx.expires);
     g_free(header_ctx.date);
     g_free(header_ctx.age);
+    g_free(header_ctx.clear_site_data);
     if (header_ctx.early_links) g_ptr_array_free(header_ctx.early_links, TRUE);
     if (location_out)
         *location_out = header_ctx.location;
