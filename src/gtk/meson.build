@@ -1,6 +1,7 @@
 nordstjernen_gtk_sources = files(
   'appmain.c',
   'mcp.c',
+  'mcp_headless.c',
   'pagelayers.c',
   'permissions.c',
   'plugins.c',

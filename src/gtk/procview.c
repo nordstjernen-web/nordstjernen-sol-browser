@@ -2182,6 +2182,8 @@ worker_main(gpointer data)
             res->type = RES_DUMP;
             res->seq = req->seq;
             res->dump_tab = req->dump_tab;
+            res->remote_cb = req->remote_cb;
+            res->remote_ud = req->remote_ud;
             res->href = v->proc ? ns_rproc_http_dump(v->proc, req->query) : NULL;
             post(res);
         } else if (req->type == REQ_CLEAR_CACHE) {
@@ -4620,6 +4622,11 @@ on_result(gpointer data)
             console_append(v, res->href);
         res->remote_cb(v->closed ? NULL : res->href ? res->href : "",
                        res->remote_ud);
+        goto done;
+    }
+
+    if (res->type == RES_DUMP && res->remote_cb) {
+        res->remote_cb(v->closed ? NULL : res->href, res->remote_ud);
         goto done;
     }
 
@@ -7101,6 +7108,28 @@ ns_proc_view_remote_console(NsProcView *v, NsProcViewTextFn cb,
     push_req(v, req);
 }
 
+gboolean
+ns_proc_view_remote_unloaded(NsProcView *v)
+{
+    return v && v->deferred_url != NULL;
+}
+
+void
+ns_proc_view_remote_dump(NsProcView *v, const char *kind, NsProcViewTextFn cb,
+                         gpointer user_data)
+{
+    if (!v || v->closed) {
+        cb(NULL, user_data);
+        return;
+    }
+    Req *req = g_new0(Req, 1);
+    req->type = REQ_DUMP;
+    req->query = g_strdup(kind);
+    req->remote_cb = cb;
+    req->remote_ud = user_data;
+    push_req(v, req);
+}
+
 static void
 remote_to_page(NsProcView *v, double x, double y, gboolean page_coords,
                int *px, int *py)
@@ -7212,7 +7241,9 @@ gboolean
 ns_proc_view_remote_rendering(NsProcView *v)
 {
     return v && (v->render_inflight || v->render_pending ||
-                 v->wheel_tick_id != 0);
+                 v->wheel_tick_id != 0 || v->hover_after_scroll_id != 0 ||
+                 fabs(v->wheel_pend_x) >= 1.0 ||
+                 fabs(v->wheel_pend_y) >= 1.0);
 }
 
 void

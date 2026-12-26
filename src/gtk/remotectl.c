@@ -372,7 +372,8 @@ rc_op_timeout(gpointer data)
 {
     RcOp *op = data;
     op->timeout = 0;
-    rc_op_err(op, "timed out waiting for the page");
+    rc_op_err(op, "the page did not answer in time. Call wait and try "
+                  "again, or reload the tab");
     return G_SOURCE_REMOVE;
 }
 
@@ -381,7 +382,8 @@ rc_eval_done(const char *text, gpointer data)
 {
     RcOp *op = data;
     if (!text) {
-        rc_op_err(op, "the page did not answer (it may be loading or busy)");
+        rc_op_err(op, "the page did not answer: it is loading or busy. "
+                      "Call wait, then try again");
     } else {
         GString *s = g_string_new("{\"text\":");
         rj_append_str(s, text);
@@ -403,7 +405,9 @@ rc_op_screenshot_now(RcOp *op)
     int w = 0, h = 0;
     GBytes *png = ns_proc_view_remote_screenshot(v, &w, &h);
     if (!png) {
-        rc_op_err(op, "could not capture the tab (is the window minimised?)");
+        rc_op_err(op, "could not capture the tab because its window is not "
+                      "visible. Use read_page or get_page_text, or ask the "
+                      "user to show the window");
         return;
     }
     gsize len = 0;
@@ -552,6 +556,13 @@ rc_set_client(const char *name)
     rc_update_indicator();
 }
 
+static gboolean
+rc_reads_page(const char *cmd)
+{
+    return !g_strcmp0(cmd, "eval") || !g_strcmp0(cmd, "remote_call") ||
+           !g_strcmp0(cmd, "console") || !g_strcmp0(cmd, "network");
+}
+
 static void
 rc_dispatch(RcOp *op)
 {
@@ -595,7 +606,9 @@ rc_dispatch(RcOp *op)
 
     NsProcView *v = ns_procapp_tab_view(op->tab);
     if (!v) {
-        rc_op_err(op, op->tab > 0 ? "no tab with that id" : "no open tab");
+        rc_op_err(op, op->tab > 0 ? "no tab with that tab_id. Call tabs_list "
+                                    "for the open tabs"
+                                  : "no open tab. Call tabs_create first");
         return;
     }
     op->tab = ns_procapp_tab_id(v);
@@ -609,11 +622,16 @@ rc_dispatch(RcOp *op)
     }
     if (!g_strcmp0(cmd, "tab_select")) {
         ns_procapp_tab_select(op->tab, TRUE);
-        rc_op_reply_state(op);
+        rc_op_start_wait(op, RC_WAIT_LOAD, RC_LOAD_TIMEOUT_MS);
         return;
     }
     if (!g_strcmp0(cmd, "state")) {
         rc_op_reply_state(op);
+        return;
+    }
+    if (rc_reads_page(cmd) && ns_proc_view_remote_unloaded(v)) {
+        rc_op_err(op, "this tab has not loaded yet: a background tab loads "
+                      "when it is first shown. Call tab_select with its tab_id");
         return;
     }
     if (!g_strcmp0(cmd, "eval")) {
@@ -639,6 +657,16 @@ rc_dispatch(RcOp *op)
     if (!g_strcmp0(cmd, "console")) {
         op->timeout = g_timeout_add(RC_EVAL_TIMEOUT_MS, rc_op_timeout, op);
         ns_proc_view_remote_console(v, rc_eval_done, rc_op_ref(op));
+        return;
+    }
+    if (!g_strcmp0(cmd, "network")) {
+        op->timeout = g_timeout_add(RC_EVAL_TIMEOUT_MS, rc_op_timeout, op);
+        ns_proc_view_remote_dump(v, "network", rc_eval_done, rc_op_ref(op));
+        return;
+    }
+    if (!g_strcmp0(cmd, "refresh")) {
+        ns_proc_view_remote_refresh(v);
+        rc_op_start_wait(op, RC_WAIT_SETTLE, RC_SETTLE_MS);
         return;
     }
     if (!g_strcmp0(cmd, "wait_load")) {

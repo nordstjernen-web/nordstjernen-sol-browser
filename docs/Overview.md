@@ -176,8 +176,9 @@ system.
   (`nordstjernen --help` lists the options). `nordstjernen --mcp` is a
   built-in MCP server that lets a local agent read and drive the browser
   window; it is off until allowed in Settings or with `--remote-control`,
-  loopback only and token-authenticated
-  ([remote-control.md](remote-control.md)). `nordstjernen
+  loopback only and token-authenticated. `nordstjernen --mcp --headless`
+  gives the agent a browser of its own without a window and with an empty
+  private profile ([remote-control.md](remote-control.md)). `nordstjernen
   --webdriver` serves the W3C WebDriver protocol for Selenium, WebdriverIO
   and other test frameworks, one sandboxed renderer per window
   ([webdriver.md](webdriver.md)).

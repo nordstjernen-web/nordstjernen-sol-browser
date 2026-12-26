@@ -580,6 +580,25 @@ ns_run_webdriver_if_wanted(int argc, char **argv)
     return ns_webdriver_run(&opts);
 }
 
+static int
+ns_run_mcp(int argc, char **argv)
+{
+    NsMcpOptions options = { 0 };
+    for (int i = 1; i < argc; i++) {
+        if (g_strcmp0(argv[i], "--headless") == 0) {
+            options.headless = TRUE;
+        } else if (g_str_has_prefix(argv[i], "--viewport=")) {
+            const char *spec = argv[i] + 11;
+            const char *x = strpbrk(spec, "xX");
+            if (ns_parse_dimension(spec, &options.viewport_width) && x)
+                ns_parse_dimension(x + 1, &options.viewport_height);
+        }
+    }
+    if (options.headless)
+        g_setenv("NS_CONFIG_VIA_PARENT", "1", TRUE);
+    return ns_mcp_run(g_self_exe, &options);
+}
+
 static gboolean
 ns_single_process_wanted(int argc, char **argv)
 {
@@ -609,6 +628,8 @@ ns_print_version_or_help(int argc, char **argv)
                   "  --enable-webgpu        allow WebGPU even when Settings turns it off\n"
                   "  --remote-control       let the MCP server drive this window\n"
                   "  --mcp                  run the MCP server over stdio\n"
+                  "  --mcp --headless       the same, without a window and with an\n"
+                  "                         empty private profile\n"
                   "  --webdriver[=PORT]     serve W3C WebDriver on 127.0.0.1 (port 4444)\n"
                   "  --print-config         print the effective configuration and exit\n"
                   "  --headless             load URL without a window\n"
@@ -696,7 +717,7 @@ main(int argc, char **argv)
     ns_config_init();
     for (int i = 1; i < argc; i++) {
         if (g_strcmp0(argv[i], "--mcp") == 0) {
-            int rc = ns_mcp_run(g_self_exe);
+            int rc = ns_run_mcp(argc, argv);
             ns_config_shutdown();
             return rc;
         }
@@ -734,8 +755,13 @@ main(int argc, char **argv)
         return rc;
     }
 
-    if (proc_mode)
+    if (proc_mode) {
+        const char *appimage = g_getenv("APPIMAGE");
         g_setenv("NS_CONFIG_VIA_PARENT", "1", TRUE);
+        if (g_self_exe)
+            g_setenv("NS_BROWSER_EXE",
+                     appimage && *appimage ? appimage : g_self_exe, TRUE);
+    }
     ns_security_win32_mitigations_init(proc_mode);
     ns_add_gtk_cache_writable_dir();
 

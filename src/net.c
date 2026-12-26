@@ -5243,6 +5243,12 @@ static const char k_about_nordstjernen_template[] =
     "<span class=\"sw\"><input type=\"checkbox\" id=\"" id "\">" \
     "<span></span></span></label>"
 
+#define SETTINGS_COMMAND(id, label, desc) \
+    "<div class=\"command\"><span class=\"lbl\">" label "</span>" \
+    "<span class=\"desc\">" desc "</span>" \
+    "<div class=\"command-line\"><code id=\"" id "\"></code>" \
+    "<button class=\"btn small\" data-copy=\"" id "\">Copy</button></div></div>"
+
 static const char k_about_settings_html[] =
 "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\n"
 "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
@@ -5302,6 +5308,14 @@ static const char k_about_settings_html[] =
 "gap:20px;padding:12px 0}\n"
 ".site-row .lbl{word-break:break-all}\n"
 ".btn.small{height:32px;padding:0 14px;font-size:13px}\n"
+"#mcp[hidden]{display:none}\n"
+".command{padding:4px 0 14px}\n"
+".command .lbl,.command .desc{display:block}\n"
+".command-line{display:flex;align-items:center;gap:10px;margin-top:8px}\n"
+".command-line code{flex:1;min-width:0;padding:8px 12px;border-radius:8px;"
+"background:var(--accent-soft);font-size:12.5px;line-height:1.45;"
+"overflow-wrap:anywhere;user-select:all}\n"
+".command-line .btn{flex:0 0 auto;justify-content:center;min-width:76px}\n"
 ".empty{padding:14px 0}\n"
 ".toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);"
 "padding:10px 18px;border-radius:999px;background:var(--text);"
@@ -5392,6 +5406,16 @@ SETTINGS_SWITCH("remote_control",
     "Allow remote control",
     "Let automation tools on this computer control the browser. "
     "Other devices can\xe2\x80\x99t connect.")
+"<div id=\"mcp\" hidden>"
+"<div class=\"row\"><span class=\"txt\"><span class=\"lbl\">Connect an AI "
+"tool</span><span class=\"desc\">Nordstjernen is an MCP server. Run a command "
+"once in a terminal to add it to Claude Code. Other MCP clients take the part "
+"after the dashes.</span></span></div>"
+SETTINGS_COMMAND("mcp_window", "Use this window",
+    "You see every step. Needs the switch above.")
+SETTINGS_COMMAND("mcp_headless", "Use a hidden browser",
+    "No window, no sign-ins, an empty private profile.")
+"</div>"
 "</div></section>\n"
 "<section id=\"network\"><h2 class=\"group-label\">Network</h2>"
 "<div class=\"card\">"
@@ -5494,7 +5518,18 @@ SETTINGS_SWITCH("cache_enabled",
 "$('search_engine').value=c.search_engine||'';buildPick(c.search_engine||'');"
 "$('cookie_policy').value=''+(c.cookie_policy||0);"
 "$('proxy').value=c.proxy||'';$('no_proxy').value=c.no_proxy||'';"
+"showCommands(c.browser_exe);"
 "toggles.forEach(function(k){$(k).checked=!!c[k];});loaded=true;});}\n"
+"function showCommands(exe){$('mcp').hidden=!exe;if(!exe)return;"
+"if(/[^\\w.:\\/\\\\+-]/.test(exe))exe='\"'+exe+'\"';"
+"$('mcp_window').textContent='claude mcp add nordstjernen -- '+exe+' --mcp';"
+"$('mcp_headless').textContent='claude mcp add nordstjernen-headless -- '+exe+"
+"' --mcp --headless';}\n"
+"document.querySelectorAll('[data-copy]').forEach(function(b){"
+"b.onclick=function(){navigator.clipboard.writeText("
+"$(b.dataset.copy).textContent).then(function(){b.textContent='Copied';"
+"setTimeout(function(){b.textContent='Copy';},1600);},function(){"
+"toast('Could not copy. Select the command and copy it.');});};});\n"
 "function ready(){document.body.classList.add('ready');}\n"
 "document.addEventListener('pointerdown',ready,{once:true});\n"
 "document.addEventListener('keydown',ready,{once:true});\n"
@@ -5685,6 +5720,7 @@ about_settings_json(void)
         : c->http_proxy ? c->http_proxy : "";
     char *proxy = about_json_escape(proxy_url);
     char *no_proxy = about_json_escape(c && c->no_proxy ? c->no_proxy : "");
+    char *exe = about_json_escape(g_getenv("NS_BROWSER_EXE"));
     char *json = g_strdup_printf(
         "{\"home_url\":\"%s\",\"search_engine\":\"%s\",\"cookie_policy\":%d,"
         "\"proxy\":\"%s\",\"no_proxy\":\"%s\","
@@ -5694,7 +5730,7 @@ about_settings_json(void)
         "\"images_enabled\":%s,\"javascript_enabled\":%s,"
         "\"webgl_enabled\":%s,\"webgpu_enabled\":%s,"
         "\"local_storage_enabled\":%s,\"cache_enabled\":%s,"
-        "\"remote_control\":%s}",
+        "\"remote_control\":%s,\"browser_exe\":\"%s\"}",
         home, eng, c ? (int)c->cookie_policy : 1, proxy, no_proxy,
         (c && c->do_not_track) ? "true" : "false",
         (c && c->global_privacy_control) ? "true" : "false",
@@ -5707,12 +5743,13 @@ about_settings_json(void)
         (c && c->webgpu_enabled) ? "true" : "false",
         (c && c->local_storage_enabled) ? "true" : "false",
         (c && c->cache_enabled) ? "true" : "false",
-        (c && c->remote_control) ? "true" : "false");
+        (c && c->remote_control) ? "true" : "false", exe);
     ns_config_unlock();
     g_free(home);
     g_free(eng);
     g_free(proxy);
     g_free(no_proxy);
+    g_free(exe);
     return json;
 }
 

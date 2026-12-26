@@ -353,6 +353,27 @@
     return 'Matches for ' + JSON.stringify(q) + ':\n' + hits.join('\n');
   }
 
+  function plain(s) {
+    return String(s).replace(/\s+/g, ' ').trim().toLowerCase();
+  }
+
+  function present(kind, what) {
+    if (kind === 'text') {
+      var body = document.body || document.documentElement;
+      return JSON.stringify({ found: !!body && plain(textOf(body)).indexOf(plain(what)) >= 0 });
+    }
+    var hits;
+    try { hits = document.querySelectorAll(what); } catch (e) {
+      return JSON.stringify({ invalid: JSON.stringify(what) + ' is not a valid CSS selector' });
+    }
+    for (var i = 0; i < hits.length; i++) {
+      var rect = rectOf(hits[i]);
+      if (!hidden(hits[i], rect))
+        return JSON.stringify({ found: true, desc: describe(hits[i], role(hits[i]), rect) });
+    }
+    return JSON.stringify({ found: false });
+  }
+
   function point(ref) {
     var el = byRef(ref);
     var rect = rectOf(el);
@@ -431,12 +452,17 @@
     return 'Set ' + describe(el, role(el), rectOf(el));
   }
 
-  function pageText(maxChars) {
+  function pageText(maxChars, offset) {
     maxChars = maxChars > 0 ? maxChars : 100000;
+    offset = offset > 0 ? offset : 0;
     var body = document.body || document.documentElement;
     var t = body ? textOf(body) : '';
     t = String(t).replace(/[ \t\f\v]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim();
-    if (t.length > maxChars) t = t.slice(0, maxChars) + '\n[text truncated]';
+    var end = offset + maxChars;
+    if (end < t.length)
+      t = t.slice(offset, end) + '\n[text truncated at ' + end + ' of ' + t.length +
+        ' characters; pass offset ' + end + ' to read on]';
+    else t = t.slice(offset);
     return 'Title: ' + document.title + '\nURL: ' + location.href + '\n\n' + t;
   }
 
@@ -484,7 +510,7 @@
 
   var api = {
     readPage: readPage, find: find, point: point, setValue: setValue,
-    pageText: pageText, run: run, poll: poll
+    pageText: pageText, run: run, poll: poll, present: present
   };
   return function (request) {
     var call = JSON.parse(request);

@@ -67,6 +67,13 @@ Changelog:
   `signal` and `query()`. Every lock used to be granted at once, so scripts
   that relied on one could write the same data together. Locks are not yet
   shared between tabs.
+* MCP server: `nordstjernen --mcp --headless` gives Claude Code and other MCP
+  clients a browser without a window, with an empty private profile and the
+  same tools. Settings shows the commands to copy.
+* MCP server: new tools `wait_for`, `console` and `network`. An address that
+  cannot be reached is reported as an error, a click reports the tab it
+  opened, large screenshots are scaled down, a client can cancel a wait, and
+  the server speaks MCP `2026-07-28` next to the older versions.
 * A tab no longer crashes when a page removes an event listener and is then
   redrawn in the window. Every click in Settings did this, and reloaded it.
 * A worker started by a frame stops when the frame is removed or navigates.

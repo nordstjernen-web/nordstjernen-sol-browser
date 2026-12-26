@@ -7,7 +7,13 @@
 
 G_BEGIN_DECLS
 
-int ns_mcp_run(const char *self_exe);
+typedef struct {
+    gboolean headless;
+    int      viewport_width;
+    int      viewport_height;
+} NsMcpOptions;
+
+int ns_mcp_run(const char *self_exe, const NsMcpOptions *options);
 
 G_END_DECLS
 
