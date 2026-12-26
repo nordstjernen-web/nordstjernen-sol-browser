@@ -285,7 +285,9 @@ That gives three properties:
   through a byte stream whose offsets do not match the original file. A seek
   into a range that is not buffered yet leaves the element `waiting` at the
   target time until the page appends that segment, then playback resumes
-  there.
+  there. `seeking` stays true and `readyState` is 1 for that time; `seeked`,
+  `canplay` and, when playing, `playing` follow once both video and sound are
+  loaded there (`ns_media_finish_seek` in `src/js.c`).
 - **Accurate `buffered`.** `SourceBuffer.buffered` reports every disjoint
   range, merging segments whose gap is under half a second, so a player that
   seeks past its buffer sees the hole and fetches the right segment.

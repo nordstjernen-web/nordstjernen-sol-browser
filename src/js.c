@@ -40338,6 +40338,15 @@ ns_media_int_prop(JSContext *ctx, JSValueConst el, const char *name)
     return out;
 }
 
+static gboolean
+ns_media_bool_prop(JSContext *ctx, JSValueConst media, const char *name)
+{
+    JSValue value = JS_GetPropertyStr(ctx, media, name);
+    gboolean on = JS_ToBool(ctx, value) > 0;
+    JS_FreeValue(ctx, value);
+    return on;
+}
+
 static int32_t
 ns_media_frame_count(JSContext *ctx, ns_node *media)
 {
@@ -58426,6 +58435,9 @@ ns_media_token(JSContext *ctx, ns_node *node)
 #define NS_MEDIA_HELPER_MAX_BYTES (256u * 1024u * 1024u)
 #define NS_MEDIA_MIN_SPEED 0.0625
 #define NS_MEDIA_MAX_SPEED 16.0
+#define NS_MEDIA_SEEK_BEFORE_S 0.5
+#define NS_MEDIA_SEEK_PAST_S 0.1
+#define NS_MEDIA_SEEK_MOVED_S 0.02
 
 typedef struct {
     ns_js   *js;
@@ -58570,6 +58582,10 @@ ns_media_plays_in_helper(ns_js *js, const ns_node *el, const char *url)
 }
 
 static JSValue
+ns_media_set_current_time(JSContext *ctx, JSValueConst this_val,
+                          JSValueConst val);
+
+static JSValue
 ns_media_play(JSContext *ctx, JSValueConst this_val,
               int argc, JSValueConst *argv)
 {
@@ -58579,6 +58595,9 @@ ns_media_play(JSContext *ctx, JSValueConst this_val,
     JS_FreeValue(ctx, playing_value);
     if (already_playing)
         return ns_returns_resolved_undefined(ctx, this_val, 0, NULL);
+    if (ns_media_bool_prop(ctx, this_val, "_nd_ended"))
+        JS_FreeValue(ctx, ns_media_set_current_time(ctx, this_val,
+                                                    JS_NewInt32(ctx, 0)));
     JS_SetPropertyStr(ctx, this_val, "_nd_playing", JS_TRUE);
     JS_SetPropertyStr(ctx, this_val, "_nd_ended", JS_FALSE);
     ns_node *el = ns_unwrap_element_mut(this_val);
@@ -58761,6 +58780,19 @@ ns_time_edges_intersect(const GArray *a, const GArray *b)
     return both;
 }
 
+static GArray *
+ns_media_mse_edges(ns_js *js, guint id)
+{
+    GArray *video = ns_mse_buffered_edges(js, id, 'v');
+    GArray *audio = ns_mse_buffered_edges(js, id, 'a');
+    GArray *both = video->len && audio->len
+        ? ns_time_edges_intersect(video, audio)
+        : g_array_ref(video->len ? video : audio);
+    g_array_unref(audio);
+    g_array_unref(video);
+    return both;
+}
+
 static gboolean
 ns_media_get_mse_ranges(JSContext *ctx, JSValueConst this_val, JSValue *out)
 {
@@ -58768,16 +58800,10 @@ ns_media_get_mse_ranges(JSContext *ctx, JSValueConst this_val, JSValue *out)
     const ns_node *el = ns_unwrap_element(this_val);
     guint id = el ? ns_video_mse_url_id(ns_element_get_attr(el, "src")) : 0;
     if (!id || !js || !js->mse_buffered_cb) return FALSE;
-    GArray *video = ns_mse_buffered_edges(js, id, 'v');
-    GArray *audio = ns_mse_buffered_edges(js, id, 'a');
-    GArray *both = video->len && audio->len
-        ? ns_time_edges_intersect(video, audio)
-        : g_array_ref(video->len ? video : audio);
-    *out = ns_media_time_ranges(ctx, (const double *)(void *)both->data,
-                                both->len / 2);
-    g_array_unref(both);
-    g_array_unref(audio);
-    g_array_unref(video);
+    GArray *edges = ns_media_mse_edges(js, id);
+    *out = ns_media_time_ranges(ctx, (const double *)(void *)edges->data,
+                                edges->len / 2);
+    g_array_unref(edges);
     return TRUE;
 }
 
@@ -58968,6 +58994,25 @@ ns_media_set_preservesPitch(JSContext *ctx, JSValueConst this_val,
 }
 
 static void
+ns_media_attach_source(ns_js *js, JSValueConst media, guint id)
+{
+    JSContext *ctx = js->ctx;
+    guint previous = (guint)ns_media_int_prop(ctx, media, "_nd_mse_id");
+    JS_SetPropertyStr(ctx, media, "_nd_mse_id", JS_NewInt32(ctx, (int32_t)id));
+    if (!previous || previous == id) return;
+    JSValue global = JS_GetGlobalObject(ctx);
+    JSValue closed = JS_GetPropertyStr(ctx, global, "__ndMediaSourceDetached");
+    if (JS_IsFunction(ctx, closed)) {
+        JSValueConst args[1] = { JS_NewInt32(ctx, (int32_t)previous) };
+        JSValue r = JS_Call(ctx, closed, global, 1, args);
+        if (JS_IsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, r);
+    }
+    JS_FreeValue(ctx, closed);
+    JS_FreeValue(ctx, global);
+}
+
+static void
 ns_media_run_load_algorithm(JSContext *ctx, JSValueConst this_val, ns_node *el)
 {
     ns_js *js = js_from_ctx(ctx);
@@ -59023,8 +59068,13 @@ ns_media_run_load_algorithm(JSContext *ctx, JSValueConst this_val, ns_node *el)
         ns_js_dispatch_event(js, el, "abort", NULL);
     if (network_state != 0)
         ns_js_dispatch_event(js, el, "emptied", NULL);
-    ns_js_dispatch_event(js, el, "loadstart", NULL);
     char *url = ns_media_resolve_src(ctx, el);
+    ns_media_attach_source(js, this_val, ns_video_mse_url_id(url));
+    if (url && *url)
+        ns_js_dispatch_event(js, el, "loadstart", NULL);
+    else
+        JS_SetPropertyStr(ctx, this_val, "_nd_networkState",
+                          JS_NewInt32(ctx, 0));
     if (js->media_source_cb)
         js->media_source_cb(el, url, js->media_source_user_data);
     if (ns_media_plays_in_helper(js, el, url)) {
@@ -59127,6 +59177,57 @@ ns_media_set_muted(JSContext *ctx, JSValueConst this_val, JSValueConst val)
     return JS_UNDEFINED;
 }
 
+static void
+ns_media_set_ready_state(JSContext *ctx, JSValueConst media, int32_t state)
+{
+    JS_SetPropertyStr(ctx, media, "_nd_readyState", JS_NewInt32(ctx, state));
+    JS_DefinePropertyValueStr(ctx, media, "readyState", JS_NewInt32(ctx, state),
+                              JS_PROP_C_W_E);
+}
+
+static gboolean
+ns_media_has_data_at_position(ns_js *js, JSValueConst media, const ns_node *el)
+{
+    guint id = ns_video_mse_url_id(ns_element_get_attr(el, "src"));
+    if (!id || !js->mse_buffered_cb) return TRUE;
+    double t = ns_media_prop_number(js->ctx, media, "_nd_pos");
+    GArray *edges = ns_media_mse_edges(js, id);
+    gboolean found = FALSE;
+    for (guint i = 0; i + 1 < edges->len && !found; i += 2)
+        found = t >= g_array_index(edges, double, i) - NS_MEDIA_SEEK_BEFORE_S &&
+                t <= g_array_index(edges, double, i + 1) + NS_MEDIA_SEEK_PAST_S;
+    g_array_unref(edges);
+    return found;
+}
+
+static void
+ns_media_finish_seek(ns_js *js, JSValueConst media, ns_node *el)
+{
+    static const char *const events[] = {
+        "timeupdate", "seeked", "canplay", "playing",
+    };
+    JSContext *ctx = js->ctx;
+    int32_t gen = ns_media_int_prop(ctx, media, "_nd_seek_gen");
+    JS_SetPropertyStr(ctx, media, "_nd_seeking", JS_FALSE);
+    JS_SetPropertyStr(ctx, media, "_nd_seek_waits", JS_FALSE);
+    if (ns_media_int_prop(ctx, media, "_nd_readyState") > 0)
+        ns_media_set_ready_state(ctx, media, 4);
+    for (guint i = 0; i < G_N_ELEMENTS(events); i++) {
+        if (ns_media_int_prop(ctx, media, "_nd_seek_gen") != gen) return;
+        if (i == 3 && !ns_media_bool_prop(ctx, media, "_nd_playing")) return;
+        ns_js_dispatch_event(js, el, events[i], NULL);
+    }
+}
+
+static void
+ns_media_settle_seek(ns_js *js, JSValueConst media, ns_node *el,
+                     gboolean moving)
+{
+    if (ns_media_bool_prop(js->ctx, media, "_nd_seek_waits") &&
+        (moving || ns_media_has_data_at_position(js, media, el)))
+        ns_media_finish_seek(js, media, el);
+}
+
 static JSValue
 ns_media_seek_done_task(JSContext *ctx, JSValueConst this_val, int argc,
                         JSValueConst *argv, int magic, JSValueConst *data)
@@ -59139,9 +59240,18 @@ ns_media_seek_done_task(JSContext *ctx, JSValueConst this_val, int argc,
     if (!js || !el || js->halted || js->in_pump ||
         ns_media_int_prop(ctx, data[0], "_nd_seek_gen") != gen)
         return JS_UNDEFINED;
-    JS_SetPropertyStr(ctx, data[0], "_nd_seeking", JS_FALSE);
-    ns_js_dispatch_event(js, el, "timeupdate", NULL);
-    ns_js_dispatch_event(js, el, "seeked", NULL);
+    if (ns_media_bool_prop(ctx, data[0], "_nd_playing")) {
+        ns_js_dispatch_event(js, el, "waiting", NULL);
+        if (ns_media_int_prop(ctx, data[0], "_nd_seek_gen") != gen)
+            return JS_UNDEFINED;
+    }
+    if (ns_media_has_data_at_position(js, data[0], el)) {
+        ns_media_finish_seek(js, data[0], el);
+    } else {
+        JS_SetPropertyStr(ctx, data[0], "_nd_seek_waits", JS_TRUE);
+        if (ns_media_int_prop(ctx, data[0], "_nd_readyState") > 1)
+            ns_media_set_ready_state(ctx, data[0], 1);
+    }
     return JS_UNDEFINED;
 }
 
@@ -59152,6 +59262,7 @@ ns_media_queue_seek(ns_js *js, JSValueConst media, ns_node *el)
     int32_t gen = ns_media_int_prop(ctx, media, "_nd_seek_gen") + 1;
     JS_SetPropertyStr(ctx, media, "_nd_seek_gen", JS_NewInt32(ctx, gen));
     JS_SetPropertyStr(ctx, media, "_nd_seeking", JS_TRUE);
+    JS_SetPropertyStr(ctx, media, "_nd_seek_waits", JS_FALSE);
     ns_queue_event_task(js, el, "seeking");
     JSValue data[2] = { JS_DupValue(ctx, media), JS_NewInt32(ctx, gen) };
     JSValue fn = JS_NewCFunctionData(ctx, ns_media_seek_done_task, 0, 0, 2,
@@ -59175,6 +59286,7 @@ ns_media_set_current_time(JSContext *ctx, JSValueConst this_val,
     ns_node *el = ns_unwrap_element_mut(this_val);
     ns_js *js = js_from_ctx(ctx);
     if (!el || !js) return JS_UNDEFINED;
+    JS_SetPropertyStr(ctx, this_val, "_nd_seek_waits", JS_FALSE);
     gboolean handled = js->media_seek_cb &&
         js->media_seek_cb(el, t, js->media_seek_user_data);
     if (!handled && js->audio_cb) {
@@ -82857,15 +82969,18 @@ ns_js_video_event(ns_js *js, const void *node, const char *kind, double value)
         ns_js_dispatch_event(js, n, "resize", NULL);
     } else if (strcmp(kind, "waiting") == 0) {
         JS_SetPropertyStr(ctx, el, "_nd_pos", JS_NewFloat64(ctx, value));
-        JS_DefinePropertyValueStr(ctx, el, "readyState", JS_NewInt32(ctx, 2),
-                                  JS_PROP_C_W_E);
-        ns_js_dispatch_event(js, n, "timeupdate", NULL);
-        ns_js_dispatch_event(js, n, "waiting", NULL);
+        if (!ns_media_bool_prop(ctx, el, "_nd_seeking")) {
+            ns_media_set_ready_state(ctx, el, 2);
+            ns_js_dispatch_event(js, n, "timeupdate", NULL);
+            ns_js_dispatch_event(js, n, "waiting", NULL);
+        }
     } else if (strcmp(kind, "resumed") == 0) {
-        JS_DefinePropertyValueStr(ctx, el, "readyState", JS_NewInt32(ctx, 4),
-                                  JS_PROP_C_W_E);
-        ns_js_dispatch_event(js, n, "canplay", NULL);
-        ns_js_dispatch_event(js, n, "playing", NULL);
+        ns_media_settle_seek(js, el, (ns_node *)n, TRUE);
+        if (ns_media_int_prop(ctx, el, "_nd_readyState") < 4) {
+            ns_media_set_ready_state(ctx, el, 4);
+            ns_js_dispatch_event(js, n, "canplay", NULL);
+            ns_js_dispatch_event(js, n, "playing", NULL);
+        }
     } else if (strcmp(kind, "unmuted") == 0) {
         JS_SetPropertyStr(ctx, el, "_nd_muted", JS_FALSE);
         ns_js_dispatch_event(js, n, "volumechange", NULL);
@@ -82874,8 +82989,12 @@ ns_js_video_event(ns_js *js, const void *node, const char *kind, double value)
     } else if (strcmp(kind, "buf") == 0) {
         JS_SetPropertyStr(ctx, el, "_nd_buffered", JS_NewFloat64(ctx, value));
         ns_js_dispatch_event(js, n, "progress", NULL);
+        ns_media_settle_seek(js, el, (ns_node *)n, FALSE);
     } else if (strcmp(kind, "pos") == 0 || strcmp(kind, "clock") == 0) {
+        gboolean moving = value >
+            ns_media_prop_number(ctx, el, "_nd_pos") + NS_MEDIA_SEEK_MOVED_S;
         JS_SetPropertyStr(ctx, el, "_nd_pos", JS_NewFloat64(ctx, value));
+        if (moving) ns_media_settle_seek(js, el, (ns_node *)n, TRUE);
         JSValue playing = JS_GetPropertyStr(ctx, el, "_nd_playing");
         if (JS_ToBool(ctx, playing) > 0) {
             JSValue previous = JS_GetPropertyStr(ctx, el, "_nd_played_end");
