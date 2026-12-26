@@ -55,6 +55,7 @@ static GArray *
 polygon_edges(const GArray *points)
 {
     GArray *edges = g_array_new(FALSE, FALSE, sizeof(shape_edge));
+    if (!points) return edges;
     guint n = points->len / 2;
     const double *p = (const double *)(gpointer)points->data;
     for (guint i = 0; n > 2 && i < n; i++) {
@@ -75,23 +76,25 @@ path_edges(const ns_clip_shape *shape)
     cairo_identity_matrix(cr);
     cairo_path_t *path = cairo_copy_path_flat(cr);
     double sx = 0, sy = 0, x = 0, y = 0;
-    for (int i = 0; path->status == CAIRO_STATUS_SUCCESS && i < path->num_data;
-         i += path->data[i].header.length) {
+    for (int i = 0; path->status == CAIRO_STATUS_SUCCESS && i < path->num_data;) {
         const cairo_path_data_t *d = &path->data[i];
+        int step = d->header.length;
+        if (step <= 0 || step > path->num_data - i) break;
         gboolean moves = d->header.type == CAIRO_PATH_MOVE_TO;
         if (moves || d->header.type == CAIRO_PATH_CLOSE_PATH) {
             if (x != sx || y != sy) shape_add_edge(edges, x, y, sx, sy);
             x = sx;
             y = sy;
         }
-        if (moves) {
+        if (moves && step >= 2) {
             sx = x = d[1].point.x;
             sy = y = d[1].point.y;
-        } else if (d->header.type == CAIRO_PATH_LINE_TO) {
+        } else if (d->header.type == CAIRO_PATH_LINE_TO && step >= 2) {
             shape_add_edge(edges, x, y, d[1].point.x, d[1].point.y);
             x = d[1].point.x;
             y = d[1].point.y;
         }
+        i += step;
     }
     if (x != sx || y != sy) shape_add_edge(edges, x, y, sx, sy);
     cairo_path_destroy(path);
@@ -147,6 +150,10 @@ ns_float_shape_new_alpha(const guint8 *alpha, int stride, int width, int height,
     s->refs = 1;
     s->kind = FLOAT_SHAPE_ROWS;
     s->margin = margin;
+    if (!alpha || width <= 0 || height <= 0 || stride < width) {
+        s->rows = g_array_new(FALSE, FALSE, sizeof(shape_row));
+        return s;
+    }
     s->rows = g_array_sized_new(FALSE, FALSE, sizeof(shape_row), (guint)height);
     double least = threshold * 255.0;
     for (int y = 0; y < height; y++) {
@@ -266,9 +273,14 @@ static void
 rows_extent(const ns_float_shape *s, double top, double bottom,
             shape_extent *e)
 {
-    double m = s->margin, last = s->rows->len;
-    int from = (int)CLAMP(floor(top - m), 0, last);
-    int to = (int)CLAMP(ceil(bottom + m), 0, last);
+    if (!s->rows || s->rows->len == 0) return;
+    double m = isfinite(s->margin) ? s->margin : 0.0;
+    double lo = floor(top - m);
+    double hi = ceil(bottom + m);
+    if (!isfinite(lo) || !isfinite(hi)) return;
+    double last = (double)s->rows->len;
+    int from = lo <= 0.0 ? 0 : lo >= last ? (int)s->rows->len : (int)lo;
+    int to = hi <= 0.0 ? 0 : hi >= last ? (int)s->rows->len : (int)hi;
     for (int i = from; i < to; i++) {
         const shape_row *row = &g_array_index(s->rows, shape_row, i);
         if (row->left >= row->right) continue;
