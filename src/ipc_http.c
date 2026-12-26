@@ -124,23 +124,29 @@ http_recv_fd(int sock)
         ;
     if (r <= 0)
         return -1;
-    struct cmsghdr *c = CMSG_FIRSTHDR(&msg);
-    if (!c || (msg.msg_flags & MSG_CTRUNC) != 0 ||
-        c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS ||
-        c->cmsg_len < CMSG_LEN(sizeof(int)))
-        return -1;
-    size_t extra = c->cmsg_len - CMSG_LEN(sizeof(int));
-    for (size_t off = sizeof(int); off + sizeof(int) <= sizeof(int) + extra;
-         off += sizeof(int)) {
-        int extra_fd = -1;
-        memcpy(&extra_fd, CMSG_DATA(c) + off, sizeof(int));
-        if (extra_fd >= 0)
-            close(extra_fd);
-    }
     int fd = -1;
-    memcpy(&fd, CMSG_DATA(c), sizeof(int));
-    if (fd < 0)
+    int truncated = (msg.msg_flags & MSG_CTRUNC) != 0;
+    for (struct cmsghdr *c = CMSG_FIRSTHDR(&msg); c; c = CMSG_NXTHDR(&msg, c)) {
+        if (c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS ||
+            c->cmsg_len < CMSG_LEN(0))
+            continue;
+        size_t data_len = c->cmsg_len - CMSG_LEN(0);
+        for (size_t off = 0; off + sizeof(int) <= data_len; off += sizeof(int)) {
+            int got_fd = -1;
+            memcpy(&got_fd, CMSG_DATA(c) + off, sizeof(int));
+            if (got_fd < 0)
+                continue;
+            if (!truncated && fd < 0)
+                fd = got_fd;
+            else
+                close(got_fd);
+        }
+    }
+    if (truncated || fd < 0) {
+        if (fd >= 0)
+            close(fd);
         return -1;
+    }
     fcntl(fd, F_SETFD, FD_CLOEXEC);
     return fd;
 }
