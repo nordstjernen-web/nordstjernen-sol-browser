@@ -667,6 +667,31 @@ delete_key(const char *key)
     sqlite3_finalize(st);
 }
 
+void
+ns_cache_clear_host(const char *host)
+{
+    if (!host || !*host) return;
+    G_GNUC_UNUSED g_autoptr(GMutexLocker) locker =
+        g_mutex_locker_new(&g_cache_mutex);
+    if (!g_cache_db) return;
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(g_cache_db,
+            "SELECT key,url FROM entries WHERE instr(lower(url),lower(?))",
+            -1, &st, NULL) != SQLITE_OK)
+        return;
+    sqlite3_bind_text(st, 1, host, -1, SQLITE_TRANSIENT);
+    g_autoptr(GPtrArray) keys = g_ptr_array_new_with_free_func(g_free);
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        g_autofree char *url = column_dup(st, 1);
+        g_autofree char *entry_host = ns_url_host_from(url);
+        if (entry_host && g_ascii_strcasecmp(entry_host, host) == 0)
+            g_ptr_array_add(keys, column_dup(st, 0));
+    }
+    sqlite3_finalize(st);
+    for (guint i = 0; i < keys->len; i++)
+        delete_key(g_ptr_array_index(keys, i));
+}
+
 static void
 touch_key(const char *key)
 {

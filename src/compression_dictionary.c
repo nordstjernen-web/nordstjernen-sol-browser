@@ -376,3 +376,17 @@ ns_dictionary_clear_all(void)
     if (g_dictionaries) g_ptr_array_set_size(g_dictionaries, 0);
     g_mutex_unlock(&g_dictionary_lock);
 }
+
+void
+ns_dictionary_clear_host(const char *host)
+{
+    if (!host || !*host) return;
+    g_mutex_lock(&g_dictionary_lock);
+    for (guint i = g_dictionaries ? g_dictionaries->len : 0; i-- > 0;) {
+        const ns_dictionary *d = g_ptr_array_index(g_dictionaries, i);
+        g_autofree char *dictionary_host = ns_url_host_from(d->url);
+        if (dictionary_host && g_ascii_strcasecmp(dictionary_host, host) == 0)
+            g_ptr_array_remove_index(g_dictionaries, i);
+    }
+    g_mutex_unlock(&g_dictionary_lock);
+}
