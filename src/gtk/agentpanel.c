@@ -1162,21 +1162,33 @@ on_chat_checked(NsAgentChat *chat, gpointer data)
 }
 
 static GtkWidget *
-menu_option(const char *label, gboolean current, GCallback cb, gpointer data)
+menu_option(const char *label, const char *note, gboolean current,
+            GCallback cb, gpointer data)
 {
     GtkWidget *b = gtk_button_new();
     gtk_widget_add_css_class(b, "ns-agent-option");
-    if (current)
-        gtk_widget_add_css_class(b, "ns-current");
     GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+    GtkWidget *lines = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_set_hexpand(lines, TRUE);
+    gtk_widget_set_valign(lines, GTK_ALIGN_CENTER);
     GtkWidget *text = gtk_label_new(label);
     gtk_label_set_xalign(GTK_LABEL(text), 0.0f);
     gtk_label_set_ellipsize(GTK_LABEL(text), PANGO_ELLIPSIZE_END);
-    gtk_widget_set_hexpand(text, TRUE);
-    gtk_box_append(GTK_BOX(row), text);
-    if (current)
+    gtk_box_append(GTK_BOX(lines), text);
+    if (note && *note) {
+        GtkWidget *more = gtk_label_new(note);
+        gtk_label_set_xalign(GTK_LABEL(more), 0.0f);
+        gtk_label_set_ellipsize(GTK_LABEL(more), PANGO_ELLIPSIZE_END);
+        gtk_label_set_max_width_chars(GTK_LABEL(more), 46);
+        gtk_widget_add_css_class(more, "ns-agent-option-note");
+        gtk_box_append(GTK_BOX(lines), more);
+    }
+    gtk_box_append(GTK_BOX(row), lines);
+    if (current) {
+        gtk_widget_add_css_class(b, "ns-current");
         gtk_box_append(GTK_BOX(row),
                        ns_icon_image_new("nordstjernen-agent-check-symbolic"));
+    }
     gtk_button_set_child(GTK_BUTTON(b), row);
     g_signal_connect(b, "clicked", cb, data);
     return b;
@@ -1241,6 +1253,39 @@ on_program_picked(GtkButton *b, gpointer data)
 }
 
 static void
+on_more_models(GtkButton *b, gpointer data)
+{
+    gtk_widget_set_visible(GTK_WIDGET(b), FALSE);
+    gtk_widget_set_visible(GTK_WIDGET(data), TRUE);
+}
+
+static GtkWidget *
+model_list_new(NsAgentPanel *p, const GPtrArray *models, const char *current)
+{
+    GtkWidget *list = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
+    GtkWidget *older = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
+    for (guint i = 0; i < models->len; i++) {
+        NsAgentChatChoice *c = g_ptr_array_index(models, i);
+        gboolean chosen = !g_strcmp0(c->value, current);
+        const char *note = c->stands_for ? c->stands_for
+                           : c->note && *c->note ? ns_i18n(c->note) : NULL;
+        GtkWidget *opt = menu_option(c->name, note, chosen,
+                                     G_CALLBACK(on_model_picked), p);
+        g_object_set_data_full(G_OBJECT(opt), "ns-agent-value",
+                               g_strdup(c->value), g_free);
+        gtk_box_append(GTK_BOX(c->older && !chosen ? older : list), opt);
+    }
+    if (gtk_widget_get_first_child(older)) {
+        gtk_widget_set_visible(older, FALSE);
+        gtk_box_append(GTK_BOX(list),
+                       menu_option(ns_i18n("More models"), NULL, FALSE,
+                                   G_CALLBACK(on_more_models), older));
+    }
+    gtk_box_append(GTK_BOX(list), older);
+    return list;
+}
+
+static void
 build_model_menu(GtkMenuButton *button, gpointer data)
 {
     NsAgentPanel *p = data;
@@ -1250,7 +1295,7 @@ build_model_menu(GtkMenuButton *button, gpointer data)
     gtk_box_append(GTK_BOX(box),
                    menu_label(ns_i18n("Agent"), "ns-agent-menu-head"));
     for (gsize i = 0; i < G_N_ELEMENTS(programs); i++) {
-        GtkWidget *opt = menu_option(ns_agent_program_label(programs[i]),
+        GtkWidget *opt = menu_option(ns_agent_program_label(programs[i]), NULL,
                                      !g_strcmp0(p->program, programs[i]),
                                      G_CALLBACK(on_program_picked), p);
         g_object_set_data(G_OBJECT(opt), "ns-agent-value",
@@ -1269,23 +1314,17 @@ build_model_menu(GtkMenuButton *button, gpointer data)
         gtk_menu_button_set_popover(button, menu_popover(box));
         return;
     }
-    GtkWidget *list = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
-    for (guint i = 0; i < models->len; i++) {
-        NsAgentChatChoice *c = g_ptr_array_index(models, i);
-        GtkWidget *opt = menu_option(c->name, g_strcmp0(c->value, current) == 0,
-                                     G_CALLBACK(on_model_picked), p);
-        g_object_set_data_full(G_OBJECT(opt), "ns-agent-value",
-                               g_strdup(c->value), g_free);
-        gtk_box_append(GTK_BOX(list), opt);
-    }
     GtkWidget *scroll = gtk_scrolled_window_new();
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll),
                                    GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_propagate_natural_width(
+        GTK_SCROLLED_WINDOW(scroll), TRUE);
     gtk_scrolled_window_set_propagate_natural_height(
         GTK_SCROLLED_WINDOW(scroll), TRUE);
     gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(scroll),
-                                               ns_ui_px(300));
-    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), list);
+                                               ns_ui_px(330));
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll),
+                                  model_list_new(p, models, current));
     gtk_box_append(GTK_BOX(box), scroll);
     gtk_menu_button_set_popover(button, menu_popover(box));
 }
@@ -1356,14 +1395,14 @@ build_mode_menu(GtkMenuButton *button, gpointer data)
     NsAgentPanel *p = data;
     gboolean always = config_always_accept();
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
-    GtkWidget *ask = menu_option(ns_i18n("Ask first"), !always,
+    GtkWidget *ask = menu_option(ns_i18n("Ask first"), NULL, !always,
                                  G_CALLBACK(on_mode_picked), p);
     gtk_box_append(GTK_BOX(box), ask);
     gtk_box_append(GTK_BOX(box),
                    menu_label(ns_i18n("Asks before the agent works on a new "
                                       "site or runs a script."),
                               "ns-agent-menu-hint"));
-    GtkWidget *go = menu_option(ns_i18n("Always accept"), always,
+    GtkWidget *go = menu_option(ns_i18n("Always accept"), NULL, always,
                                 G_CALLBACK(on_mode_picked), p);
     g_object_set_data(G_OBJECT(go), "ns-agent-value", GINT_TO_POINTER(1));
     gtk_box_append(GTK_BOX(box), go);

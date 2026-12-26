@@ -12,8 +12,11 @@ G_BEGIN_DECLS
 typedef struct NsAgentChat NsAgentChat;
 
 typedef struct {
-    char *value;
-    char *name;
+    char    *value;
+    char    *name;
+    char    *stands_for;
+    char    *note;
+    gboolean older;
 } NsAgentChatChoice;
 
 typedef enum {

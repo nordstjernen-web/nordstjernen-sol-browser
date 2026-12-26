@@ -112,6 +112,18 @@ account_is_signed_out(const RjValue *account)
            (!key || !strcmp(key, "none"));
 }
 
+static const char *
+claude_model_behind(const RjValue *offered, const RjValue *alias)
+{
+    const char *behind = rj_get_str(alias, "resolvedModel");
+    for (guint i = 0; behind && i < offered->items->len; i++) {
+        const RjValue *one = g_ptr_array_index(offered->items, i);
+        if (one != alias && !g_strcmp0(rj_get_str(one, "value"), behind))
+            return rj_get_str(one, "displayName");
+    }
+    return NULL;
+}
+
 static void
 claude_answered(NsAgentLink *link, const RjValue *response)
 {
@@ -130,8 +142,14 @@ claude_answered(NsAgentLink *link, const RjValue *response)
     for (guint i = 0; offered && offered->type == RJ_ARR &&
                       i < offered->items->len; i++) {
         const RjValue *one = g_ptr_array_index(offered->items, i);
-        ns_agent_link_add_model(link, models, rj_get_str(one, "value"),
-                                rj_get_str(one, "displayName"));
+        const NsAgentModel model = {
+            .value = rj_get_str(one, "value"),
+            .name = rj_get_str(one, "displayName"),
+            .stands_for = claude_model_behind(offered, one),
+            .note = rj_get_str(one, "description"),
+            .older = rj_get_bool(one, "overflow", FALSE),
+        };
+        ns_agent_link_add_model(link, models, &model);
     }
     ns_agent_link_opened(link, models, "default");
 }

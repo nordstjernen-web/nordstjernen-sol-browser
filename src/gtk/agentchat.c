@@ -30,6 +30,8 @@ choice_free(gpointer data)
     NsAgentChatChoice *c = data;
     g_free(c->value);
     g_free(c->name);
+    g_free(c->stands_for);
+    g_free(c->note);
     g_free(c);
 }
 
@@ -84,6 +86,9 @@ chat_session_opened(NsAgentChat *chat, const RjValue *session)
         NsAgentChatChoice *choice = g_new0(NsAgentChatChoice, 1);
         choice->value = g_strdup(rj_get_str(one, "value"));
         choice->name = g_strdup(rj_get_str(one, "name"));
+        choice->stands_for = g_strdup(rj_get_str(one, "stands_for"));
+        choice->note = g_strdup(rj_get_str(one, "note"));
+        choice->older = rj_get_bool(one, "older", FALSE);
         g_ptr_array_add(chat->models, choice);
     }
     g_free(chat->model);
@@ -306,7 +311,7 @@ ns_agent_chat_model_name(NsAgentChat *chat)
     for (guint i = 0; chat && i < chat->models->len; i++) {
         NsAgentChatChoice *c = g_ptr_array_index(chat->models, i);
         if (g_strcmp0(c->value, chat->model) == 0)
-            return c->name;
+            return c->stands_for ? c->stands_for : c->name;
     }
     return NULL;
 }

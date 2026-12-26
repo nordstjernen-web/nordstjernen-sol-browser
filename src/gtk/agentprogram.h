@@ -52,8 +52,16 @@ extern const char ns_agent_link_instructions[];
 const NsAgentProgram *ns_agent_program_find(const char *id);
 
 void ns_agent_link_write(NsAgentLink *link, RjValue *msg);
+typedef struct {
+    const char *value;
+    const char *name;
+    const char *stands_for;
+    const char *note;
+    gboolean    older;
+} NsAgentModel;
+
 void ns_agent_link_add_model(NsAgentLink *link, RjValue *models,
-                             const char *value, const char *name);
+                             const NsAgentModel *model);
 void ns_agent_link_opened(NsAgentLink *link, RjValue *models, const char *model);
 void ns_agent_link_not_opened(NsAgentLink *link, gboolean signed_out);
 void ns_agent_link_checked(NsAgentLink *link);

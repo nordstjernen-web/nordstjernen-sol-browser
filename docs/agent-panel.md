@@ -41,7 +41,9 @@ already typed is sent when that is done.
 - **From the address bar**: type a request with spaces and press
   Ctrl+Enter. Enter still searches.
 - **The program and its model**, and **Ask first / Always accept**, are the two
-  buttons in the box.
+  buttons in the box. The model list is the one your Claude Code or Codex
+  offers, for example Opus 5.6, Fable 5.2 and Sonnet 5.6, with older models
+  under "More models". The choice is kept for the next chats.
 - **Stop** with the button in the box, the Stop button on the page, or
   Escape. A click or a key press in the page the agent is driving also
   stops it. The turn ends at once: the browser refuses every further command

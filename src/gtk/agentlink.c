@@ -158,16 +158,22 @@ link_tell(NsAgentLink *link, char kind, RjValue *what)
 }
 
 void
-ns_agent_link_add_model(NsAgentLink *link, RjValue *models, const char *value,
-                        const char *name)
+ns_agent_link_add_model(NsAgentLink *link, RjValue *models,
+                        const NsAgentModel *model)
 {
-    if (!value || !*value)
+    if (!model->value || !*model->value)
         return;
-    g_hash_table_add(link->models, g_strdup(value));
-    RjValue *model = rj_new_obj();
-    rj_obj_set(model, "value", rj_new_str(value));
-    rj_obj_set(model, "name", rj_new_str(name && *name ? name : value));
-    rj_arr_add(models, model);
+    gboolean named = model->name && *model->name;
+    g_hash_table_add(link->models, g_strdup(model->value));
+    RjValue *one = rj_new_obj();
+    rj_obj_set(one, "value", rj_new_str(model->value));
+    rj_obj_set(one, "name", rj_new_str(named ? model->name : model->value));
+    if (model->stands_for)
+        rj_obj_set(one, "stands_for", rj_new_str(model->stands_for));
+    if (model->note)
+        rj_obj_set(one, "note", rj_new_str(model->note));
+    rj_obj_set(one, "older", rj_new_bool(model->older));
+    rj_arr_add(models, one);
 }
 
 void

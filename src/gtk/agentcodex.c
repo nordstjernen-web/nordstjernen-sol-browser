@@ -5,7 +5,8 @@
 #include "agentprogram.h"
 #include "version.h"
 
-#define CODEX_LIST_MAX 500
+#define CODEX_LIST_MAX     500
+#define CODEX_MODELS_FIRST 4
 
 typedef enum {
     CODEX_INITIALIZE = 1,
@@ -253,9 +254,15 @@ codex_got_models(NsAgentLink *link, const RjValue *result)
     RjValue *models = rj_new_arr();
     for (guint i = 0; data && i < data->items->len; i++) {
         const RjValue *one = g_ptr_array_index(data->items, i);
-        if (!rj_get_bool(one, "hidden", FALSE))
-            ns_agent_link_add_model(link, models, rj_get_str(one, "id"),
-                                    rj_get_str(one, "displayName"));
+        if (rj_get_bool(one, "hidden", FALSE))
+            continue;
+        const NsAgentModel model = {
+            .value = rj_get_str(one, "id"),
+            .name = rj_get_str(one, "displayName"),
+            .note = rj_get_str(one, "description"),
+            .older = models->items->len >= CODEX_MODELS_FIRST,
+        };
+        ns_agent_link_add_model(link, models, &model);
     }
     ns_agent_link_opened(link, models, link->model ? link->model : "");
 }
