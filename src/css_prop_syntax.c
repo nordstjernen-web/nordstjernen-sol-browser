@@ -167,7 +167,7 @@ math_add(ns_math_value *a, const ns_math_value *b, double sign)
     return TRUE;
 }
 
-static const char *g_math_input;
+static __thread const char *g_math_input;
 
 static char *
 component_text(const ns_css_component *c)
@@ -538,10 +538,10 @@ math_eval_component(const ns_css_component *c, ns_math_value *out)
 static char *
 syn_ident_unescape(const char *text, gssize len)
 {
+    g_autofree char *copy = len < 0 ? NULL : g_strndup(text, (gsize)len);
+    const char *p = copy ? copy : text;
     GString *out = g_string_new(NULL);
-    const char *p = text;
-    const char *end = text + (len < 0 ? (gssize)strlen(text) : len);
-    while (p < end) {
+    while (*p) {
         if (*p == '\\') {
             const char *q = p;
             ns_css_append_unescaped(out, &q);
