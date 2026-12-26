@@ -58,6 +58,10 @@ Changelog:
   is in 3.51.3 and 3.50.7.
 * Build: the macOS workflow sends the `.dmg` to Apple's notary service only
   for releases, no longer on every push and pull request.
+* An inline element adds its own line height to a line that holds no text of
+  it, only an image, an icon or nothing. Blank lines in a comment with an emoji
+  image lost up to half their height, and an icon in a large span got the line
+  height of the small text around it.
 * Unused code is gone: six engine functions, a WebAuthn helper, a user
   agent constant, a leftover ownerDocument check and four polyfill helpers
   that nothing called.
