@@ -254,6 +254,12 @@ macOS with GTK 4.24 or newer it hands GTK the planes and the conversion runs on
 the graphics card; elsewhere GTK may convert them slowly on the processor, so
 the shell does it itself.
 
+Which frame is drawn depends on when the drawing reaches the screen, not on when
+it starts: the shell takes the time GTK expects for that and picks the frame
+that covers most of that refresh. A quarter of a refresh of tolerance keeps the
+rhythm (`pl_video_cadence_shift`), so a 30 fps video changes every second
+refresh of a 60 Hz screen even when both clocks are nearly in step.
+
 ## Media Source Extensions
 
 MSE streams (YouTube-style playback) decode in the renderer, like every other
