@@ -73,6 +73,7 @@ on the active tab of the most recently focused window.
 | `screenshot` | PNG of the tab's viewport as MCP image content. One image pixel is one CSS pixel, so screenshot coordinates are what `click`, `hover` and `scroll` take. |
 | `javascript` | Evaluates `code` in the page's global scope and returns the last expression's value (objects as JSON, elements as HTML). A returned Promise is awaited for up to 30 s. |
 | `get_page_text` | Title, URL and the body's rendered text. |
+| `highlight` | Marks `quotes` (passages copied from the page) in the page, replacing earlier marks. |
 | `wait` | Sleeps for `ms` milliseconds (at most 30000). |
 
 Refs are assigned per document and stay stable while it lives; after a

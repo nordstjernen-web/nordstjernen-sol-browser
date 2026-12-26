@@ -488,6 +488,10 @@ if not webrtc_feature.disabled() and not is_mobile
   endif
 endif
 
+have_agent = not get_option('agent').disabled()
+if have_agent
+  add_project_arguments('-DNS_HAVE_AGENT=1', language: 'c')
+endif
 pdfjs_sub = subproject('pdfjs-dist', required: get_option('pdfjs'))
 have_pdfjs = pdfjs_sub.found()
 if have_pdfjs
@@ -785,6 +789,7 @@ summary({
   'USDT trace probes (sys/sdt.h)': have_usdt,
   'TraceLogging trace events (ETW)': have_tracelogging,
   'PDF viewer (PDF.js)': have_pdfjs,
+  'Agent panel': have_agent,
   'Spell-checking (Enchant)': have_enchant,
 }, section: 'Features', bool_yn: true)
 summary({'GTK 4 shell': have_gtk}, section: 'Shells', bool_yn: true)
