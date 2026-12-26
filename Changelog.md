@@ -56,6 +56,10 @@ Changelog:
   reading ten records 0.2 ms instead of 32 ms. Existing databases get the
   new indexes when they are opened; an older browser can still read such a
   database but no longer write to it.
+* Performance: large scripts compile much faster. The compiler searched every
+  variable of the enclosing functions and module for each name it met; it now
+  uses an index. The main script of YouTube compiles in 0.6 s instead of
+  1.6 s, its player and the modules of x.com in about 40% less time.
 * Build: SQLite 3.46.1 or newer is required. Setup warns about a version
   without the upstream fix for the WAL-reset database corruption bug, which
   is in 3.51.3 and 3.50.7.

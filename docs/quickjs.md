@@ -45,6 +45,11 @@ Local changes, by kind:
 3. **Security fixes** the pinned upstream commit still lacks (the table
    below). They were a patch series while the engine was fetched by a
    wrap and are applied to the sources now.
+4. **Name index** (`JSNameIndex` in `quickjs.c`): functions and modules
+   with 32 or more variables find a name through a hash index instead of
+   scanning the table. A bundle with thousands of top-level names compiled
+   in quadratic time. The index follows the tables, which only grow while a
+   script compiles; `test262` with `JS_NAME_INDEX_MIN` set to 1 checks it.
 
 ### Security fixes carried
 

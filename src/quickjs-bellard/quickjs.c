@@ -23790,6 +23790,14 @@ typedef struct JSVarDef {
     int func_pool_idx;
 } JSVarDef;
 
+/* hash index over the names of an append only variable table */
+typedef struct JSNameIndex {
+    uint32_t *slots; /* 1 + index of the variable, 0 = free */
+    uint32_t mask;
+    int count; /* number of table entries seen so far */
+    BOOL has_scope_object; /* 'with' or eval scope object in the table */
+} JSNameIndex;
+
 typedef struct JSFunctionDef {
     JSContext *ctx;
     struct JSFunctionDef *parent;
@@ -23879,6 +23887,8 @@ typedef struct JSFunctionDef {
     int closure_var_count;
     int closure_var_size;
     JSClosureVar *closure_var;
+    JSNameIndex var_index;
+    JSNameIndex closure_var_index;
 
     JumpSlot *jump_slots;
     int jump_size;
@@ -25815,9 +25825,86 @@ static int find_arg(JSContext *ctx, JSFunctionDef *fd, JSAtom name)
     return -1;
 }
 
+/* smaller tables are searched linearly */
+#define JS_NAME_INDEX_MIN 32
+
+static JSAtom name_index_atom(const JSAtom *names, size_t stride, uint32_t i)
+{
+    return *(const JSAtom *)((const uint8_t *)names + i * stride);
+}
+
+/* return the slot of 'name' or the free slot where it can be added */
+static uint32_t *name_index_slot(JSNameIndex *ix, const JSAtom *names,
+                                 size_t stride, JSAtom name)
+{
+    uint32_t h = (name * 0x9e3779b1U) >> 8;
+    for(;; h++) {
+        uint32_t *slot = &ix->slots[h & ix->mask];
+        if (!*slot || name_index_atom(names, stride, *slot - 1) == name)
+            return slot;
+    }
+}
+
+/* make room for 'count' names. Return FALSE if there is not enough memory */
+static BOOL name_index_reserve(JSContext *ctx, JSNameIndex *ix,
+                               const JSAtom *names, size_t stride, int count)
+{
+    uint32_t *old_slots = ix->slots, old_size, size, i;
+
+    old_size = old_slots ? ix->mask + 1 : 0;
+    if ((uint32_t)count * 2 <= old_size)
+        return TRUE;
+    size = 64;
+    while (size < (uint32_t)count * 4)
+        size *= 2;
+    ix->slots = js_mallocz_rt(ctx->rt, size * sizeof(ix->slots[0]));
+    if (!ix->slots) {
+        ix->slots = old_slots;
+        return FALSE;
+    }
+    ix->mask = size - 1;
+    for(i = 0; i < old_size; i++) {
+        if (old_slots[i])
+            *name_index_slot(ix, names, stride,
+                             name_index_atom(names, stride,
+                                             old_slots[i] - 1)) = old_slots[i];
+    }
+    js_free_rt(ctx->rt, old_slots);
+    return TRUE;
+}
+
+/* return the last function level variable called 'name', -1 if there is
+   none or -2 if the table must be searched */
+static int find_indexed_var(JSContext *ctx, JSFunctionDef *fd, JSAtom name)
+{
+    JSNameIndex *ix = &fd->var_index;
+    const JSAtom *names = &fd->vars[0].var_name;
+    uint32_t *slot;
+
+    if (!name_index_reserve(ctx, ix, names, sizeof(JSVarDef), fd->var_count))
+        return -2;
+    for(; ix->count < fd->var_count; ix->count++) {
+        JSVarDef *vd = &fd->vars[ix->count];
+        if (vd->scope_level == 0)
+            *name_index_slot(ix, names, sizeof(JSVarDef),
+                             vd->var_name) = ix->count + 1;
+    }
+    slot = name_index_slot(ix, names, sizeof(JSVarDef), name);
+    if (!*slot)
+        return -1;
+    return fd->vars[*slot - 1].scope_level == 0 ? (int)*slot - 1 : -2;
+}
+
 static int find_var(JSContext *ctx, JSFunctionDef *fd, JSAtom name)
 {
     int i;
+    if (fd->var_count >= JS_NAME_INDEX_MIN) {
+        i = find_indexed_var(ctx, fd, name);
+        if (i >= 0)
+            return i;
+        if (i == -1)
+            return find_arg(ctx, fd, name);
+    }
     for(i = fd->var_count; i-- > 0;) {
         if (fd->vars[i].var_name == name && fd->vars[i].scope_level == 0)
             return i;
@@ -34531,6 +34618,8 @@ static void js_free_function_def(JSContext *ctx, JSFunctionDef *fd)
         JS_FreeAtom(ctx, cv->var_name);
     }
     js_free(ctx, fd->closure_var);
+    js_free_rt(ctx->rt, fd->var_index.slots);
+    js_free_rt(ctx->rt, fd->closure_var_index.slots);
 
     if (fd->scopes != fd->def_scope_array)
         js_free(ctx, fd->scopes);
@@ -35045,10 +35134,53 @@ static int add_closure_var(JSContext *ctx, JSFunctionDef *s,
     return s->closure_var_count - 1;
 }
 
+/* return the first closure variable called 'name', -1 if there is none or
+   -2 if the table must be searched */
+static int find_indexed_closure_var(JSContext *ctx, JSFunctionDef *s,
+                                    JSAtom name)
+{
+    JSNameIndex *ix = &s->closure_var_index;
+    const JSAtom *names = &s->closure_var[0].var_name;
+    uint32_t *slot;
+
+    if (!name_index_reserve(ctx, ix, names, sizeof(JSClosureVar),
+                            s->closure_var_count))
+        return -2;
+    for(; ix->count < s->closure_var_count; ix->count++) {
+        JSAtom atom = s->closure_var[ix->count].var_name;
+        if (atom == JS_ATOM__var_ || atom == JS_ATOM__arg_var_ ||
+            atom == JS_ATOM__with_)
+            ix->has_scope_object = TRUE;
+        slot = name_index_slot(ix, names, sizeof(JSClosureVar), atom);
+        if (!*slot)
+            *slot = ix->count + 1;
+    }
+    slot = name_index_slot(ix, names, sizeof(JSClosureVar), name);
+    return *slot ? (int)*slot - 1 : -1;
+}
+
+/* return the first closure variable that resolve_scope_var() must look at */
+static int first_closure_candidate(JSContext *ctx, JSFunctionDef *fd,
+                                   JSAtom name)
+{
+    int i;
+    if (fd->closure_var_count < JS_NAME_INDEX_MIN)
+        return 0;
+    i = find_indexed_closure_var(ctx, fd, name);
+    if (i == -2 || fd->closure_var_index.has_scope_object)
+        return 0;
+    return i < 0 ? fd->closure_var_count : i;
+}
+
 static int find_closure_var(JSContext *ctx, JSFunctionDef *s,
                             JSAtom var_name)
 {
     int i;
+    if (s->closure_var_count >= JS_NAME_INDEX_MIN) {
+        i = find_indexed_closure_var(ctx, s, var_name);
+        if (i != -2)
+            return i;
+    }
     for(i = 0; i < s->closure_var_count; i++) {
         JSClosureVar *cv = &s->closure_var[i];
         if (cv->var_name == var_name)
@@ -35552,7 +35684,8 @@ static int resolve_scope_var(JSContext *ctx, JSFunctionDef *s,
         fd = s;
     if (var_idx < 0 && fd->is_eval) {
         int idx1;
-        for (idx1 = 0; idx1 < fd->closure_var_count; idx1++) {
+        for (idx1 = first_closure_candidate(ctx, fd, var_name);
+             idx1 < fd->closure_var_count; idx1++) {
             JSClosureVar *cv = &fd->closure_var[idx1];
             if (var_name == cv->var_name) {
                 if (fd != s) {
@@ -38711,6 +38844,8 @@ static JSValue js_create_function(JSContext *ctx, JSFunctionDef *fd)
         memcpy(js_cload(JSClosureVar *, b->closure_var), fd->closure_var, b->closure_var_count * sizeof(*js_cload(JSClosureVar *, b->closure_var)));
     }
     js_free(ctx, fd->closure_var);
+    js_free_rt(ctx->rt, fd->var_index.slots);
+    js_free_rt(ctx->rt, fd->closure_var_index.slots);
     fd->closure_var = NULL;
 
     b->has_prototype = fd->has_prototype;
