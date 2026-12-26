@@ -43,6 +43,10 @@ true, instead of re-fetching and re-rendering. Reload always re-fetches.
 | `Ctrl+Q` | Quit |
 | `F11` | Toggle full screen (`Escape` also leaves it) |
 
+Tabs run along the top of the window. **Settings → General → Tabs** can put
+them in a list on the left instead (`vertical_tabs` in the configuration
+file); the toolbar then sits in the title bar. The shortcuts stay the same.
+
 ### Zoom
 
 | Shortcut | Action |
@@ -82,7 +86,8 @@ A **private tab** (☰ menu → New Private Tab, or `Ctrl+Alt+P`) runs its own
 renderer in an ephemeral mode: cookies, the HTTP cache, history,
 `localStorage`, and IndexedDB are kept in memory and discarded when the
 tab closes, so the session leaves no trace on disk. Private tabs are
-marked with a distinct icon in the tab bar. Launching with `--private`
+marked with a distinct icon in the tab bar, and the window's own bars turn
+dark while one is in front. Launching with `--private`
 opens the first tab this way. (Private tabs require the default
 multi-process mode; the entry is disabled under `--single-process`.)
 

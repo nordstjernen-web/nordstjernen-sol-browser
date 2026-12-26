@@ -43,6 +43,7 @@ typedef struct ns_config {
     ns_referer_policy      referer_policy;
     ns_cookie_policy       cookie_policy;
     ns_color_scheme_pref   color_scheme;
+    gboolean vertical_tabs;
     gboolean do_not_track;
     gboolean safe_browsing;
     gboolean global_privacy_control;

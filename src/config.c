@@ -133,6 +133,7 @@ static const cfg_field cfg_fields[] = {
     FE(referer_policy,        CFG_REFERER,      NS_REFERER_STRICT_ORIGIN_WHEN_CROSS),
     FE(cookie_policy,         CFG_COOKIE,       NS_COOKIE_FIRST_PARTY),
     FE(color_scheme,          CFG_COLOR_SCHEME,    NS_COLOR_SCHEME_PREF_AUTO),
+    FB(vertical_tabs,         FALSE),
     FB(do_not_track,          FALSE),
     FB(safe_browsing,         TRUE),
     FB(global_privacy_control, FALSE),
@@ -449,6 +450,7 @@ config_free_strings(ns_config *c)
 }
 
 static const char *const unprompted_keys[] = {
+    "vertical_tabs",
     "speculative_preload", "async_image_decode", "images_enabled",
     "cache_cap_mb", "cache_enabled",
 };
@@ -587,7 +589,8 @@ ns_config_sensitive_changes(const char *text)
 }
 
 static const char *const renderer_keys[] = {
-    "home_url", "search_engine", "cookie_policy", "do_not_track",
+    "home_url", "search_engine", "vertical_tabs", "cookie_policy",
+    "do_not_track",
     "safe_browsing", "global_privacy_control", "strip_tracking_params",
     "https_first", "images_enabled", "javascript_enabled", "webgl_enabled",
     "webgpu", "local_storage_enabled", "cache_enabled", "remote_control",
@@ -721,6 +724,7 @@ ns_config_dump(void)
     g_string_append_printf(s, "referer_policy        = %s\n", referer_policy_name(c->referer_policy));
     g_string_append_printf(s, "cookie_policy         = %s\n", cookie_policy_name(c->cookie_policy));
     g_string_append_printf(s, "color_scheme          = %s\n", color_scheme_name(c->color_scheme));
+    g_string_append_printf(s, "vertical_tabs         = %s\n", c->vertical_tabs ? "true" : "false");
     g_string_append_printf(s, "do_not_track          = %s\n", c->do_not_track ? "true" : "false");
     g_string_append_printf(s, "safe_browsing         = %s\n", c->safe_browsing ? "true" : "false");
     g_string_append_printf(s, "global_privacy_control = %s\n", c->global_privacy_control ? "true" : "false");

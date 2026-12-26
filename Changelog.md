@@ -54,6 +54,21 @@ Changelog:
 * `-webkit-line-clamp` counts the lines of nested blocks and of text with
   line breaks, as Chrome does. A clamped title inside a link, a comment of
   several paragraphs or a list used to show in full.
+* The window and every built-in page share one design: one palette for light
+  and dark, one set of sizes, corners and states, and a focus ring on every
+  control. The selected tab joins the toolbar, the window buttons are flat,
+  and the browser name and version sit quietly beside them. In the
+  address bar the site's name stands out from the rest of the address, and
+  the gap after "Not secure" is gone. A private tab turns the window's own bars
+  dark and says "Private tab". Menus, bookmarks, downloads, the find bar,
+  permission questions and the task manager follow the same style.
+* Settings, General, Tabs: tabs can be a list on the left of the window
+  instead of a strip along the top. The toolbar then moves into the title bar.
+* Tabs shrink to their icon before the window has to grow, and the Downloads
+  window lists the newest files first.
+* The dangerous-site and error pages lost their box and read from the top.
+* Find in Page draws every match in black text, so a match on a dark button
+  can be read.
 * `EventSource` accepts its MIME type in any letter case and no longer
   accepts another type that only mentions it in a parameter.
 * `navigation.navigate()` rejects its promises when the navigation is blocked.
