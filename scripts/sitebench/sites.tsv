@@ -1,6 +1,8 @@
 # id	category	url
 google	search	https://www.google.com/
 youtube	video	https://www.youtube.com/
+youtube-search	video	https://www.youtube.com/results?search_query=norway+fjords
+youtube-watch	video	https://www.youtube.com/watch?v=aqz-KE-bpKQ
 claude	ai	https://claude.com/
 claude-ai	ai	https://claude.ai/
 chatgpt	ai	https://chatgpt.com/
@@ -23,6 +25,8 @@ wikipedia-article	reference	https://en.wikipedia.org/wiki/Web_browser
 facebook	social	https://www.facebook.com/
 instagram	social	https://www.instagram.com/
 x	social	https://x.com/
+x-profile	social	https://x.com/NASA
+x-post	social	https://x.com/jack/status/20
 reddit	social	https://www.reddit.com/
 linkedin	social	https://www.linkedin.com/
 pinterest	social	https://www.pinterest.com/

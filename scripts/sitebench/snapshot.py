@@ -30,6 +30,10 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 TOL = 2
 MIN_ELEMENTS = 100
+PUSH = 0.8
+BOT_CHECK = re.compile(r"prove your humanity|just a moment|attention required|access (?:to this page has been )?denied"
+                       r"|unusual traffic|robot check|are you (?:a )?(?:human|robot)|verify(?:ing)? (?:that )?you are"
+                       r"|security check(?:point)?|pardon our interruption|captcha", re.I)
 WINDOW_PAD = [0, 87]
 RECTS_ATTR = "data-sitebench-rects"
 VIEW_ATTR = "data-sitebench-viewport"
@@ -526,12 +530,19 @@ def freeze_site(site, a, chrome, version):
         return site["id"], "failed after %.0fs: %s" % (time.time() - t0, str(e) or type(e).__name__)
 
 
+def is_bot_check(source):
+    title = re.search(r"<title\b[^>]*>([^<]*)", source, re.I)
+    return bool(title and BOT_CHECK.search(html.unescape(title.group(1)))) and source.count("</") < 2000
+
+
 def freeze_into(site, a, chrome, version, dest, tmp, t0):
     ua = chrome_user_agent(version)
     page, err = freeze_dom(chrome, site["url"], a, ua)
     if err:
         return "failed after %.0fs: %s" % (time.time() - t0, err)
     shutil.rmtree(tmp, ignore_errors=True)
+    if is_bot_check(page["html"]):
+        return "failed after %.0fs: the site served a bot check" % (time.time() - t0)
     stats = Freezer(page.get("base") or site["url"], tmp, "/" + site["id"], ua, lang_tag(a.locale)).run(page)
     meta = {"id": site["id"], "url": site["url"], "base": page.get("base"),
             "frozen": datetime.now(timezone.utc).isoformat(timespec="seconds"), "chrome": version,
@@ -551,6 +562,12 @@ def inject_probe(src, settle_ms):
         return src[:m.end()] + script + src[m.end():]
     m = re.search(r"<html\b[^>]*>", src, re.I)
     return src[:m.end()] + script + src[m.end():] if m else script + src
+
+
+class SnapshotServer(http.server.ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        if not isinstance(sys.exc_info()[1], ConnectionError):
+            super().handle_error(request, client_address)
 
 
 def serve(root, settle_ms):
@@ -576,7 +593,7 @@ def serve(root, settle_ms):
             self.end_headers()
             self.wfile.write(body)
 
-    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Handler, directory=root))
+    httpd = SnapshotServer(("127.0.0.1", 0), functools.partial(Handler, directory=root))
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     return httpd, "http://127.0.0.1:%d/" % httpd.server_address[1]
 
@@ -731,13 +748,25 @@ def load_rects(path):
     return rects
 
 
+def hidden(rects, path):
+    return path not in rects or rects[path][1] == (0, 0, 0, 0)
+
+
+def rendered(rects):
+    return {p: v for p, v in rects.items() if v[1] != (0, 0, 0, 0)}
+
+
+def shown_only(ch, ns):
+    return [p for p, (_, box) in ns.items() if box[2] > TOL and box[3] > TOL and p in ch and hidden(ch, p)]
+
+
 def parent(path):
     return path.rsplit("/", 1)[0] if "/" in path else None
 
 
 def matching(ch, ns):
     same = set()
-    for path, (_, c) in ch.items():
+    for path, (_, c) in rendered(ch).items():
         n = ns.get(path)
         if not n or any(abs(n[1][i] - c[i]) > TOL for i in (2, 3)):
             continue
@@ -758,7 +787,10 @@ def boxes_changed(a, b):
 
 class Sources:
     def __init__(self, ch, ns):
-        self.ch, self.ns = ch, ns
+        self.extra = set(shown_only(ch, ns))
+        self.ch = {p: v for p, v in ch.items() if p in self.extra or not hidden(ch, p)}
+        self.ns = ns
+        ch = self.ch
         self.kids = collections.defaultdict(list)
         for p in ch:
             if parent(p) is not None:
@@ -776,7 +808,9 @@ class Sources:
             return -1
 
     def how(self, p):
-        if p not in self.ns:
+        if p in self.extra:
+            return "shown"
+        if hidden(self.ns, p):
             return "missing"
         c, n = self.ch[p][1], self.ns[p][1]
         if abs(c[2] - n[2]) > TOL:
@@ -792,21 +826,37 @@ class Sources:
         return "offset" if off else None
 
     def height_gap(self, p):
-        return abs(self.ch[p][1][3] - self.ns[p][1][3]) if p in self.ns else 0
+        if p in self.extra:
+            return self.ns[p][1][3]
+        if hidden(self.ns, p):
+            return self.ch[p][1][3]
+        return abs(self.ch[p][1][3] - self.ns[p][1][3])
+
+    def moved_down(self, p):
+        par = parent(p)
+        if par not in self.ch or hidden(self.ns, par) or hidden(self.ns, p):
+            return 0
+        return abs((self.ch[p][1][1] - self.ch[par][1][1]) - (self.ns[p][1][1] - self.ns[par][1][1]))
 
     def follows(self, p):
         f, par = self.fail[p], parent(p)
-        if f == "missing":
-            return par if self.fail.get(par) == "missing" else None
-        if f == "width":
-            return par if self.fail.get(par) == "width" else None
+        if f in ("missing", "shown", "width"):
+            return par if self.fail.get(par) == f else None
         if f == "height":
-            kids = [k for k in self.kids.get(p, ()) if self.fail.get(k) in ("width", "height")]
-            return max(kids, key=self.height_gap) if kids else None
+            kids = [k for k in self.kids.get(p, ()) if k in self.fail]
+            sized = [k for k in kids if self.fail[k] != "offset"]
+            if sized:
+                return max(sized, key=self.height_gap)
+            pushed = [k for k in kids if self.moved_down(k) >= PUSH * self.height_gap(p)]
+            return pushed[0] if pushed else None
         earlier = [k for k in self.kids.get(par, ()) if self.index(k) < self.index(p) and k in self.fail]
         if earlier:
             return earlier[-1]
-        return par if self.fail.get(par) == "width" else None
+        if self.fail.get(par) == "width":
+            return par
+        if self.fail.get(par) == "height" and self.moved_down(p) < PUSH * self.height_gap(par):
+            return par
+        return None
 
     def source(self, p):
         seen = []
@@ -827,20 +877,26 @@ class Sources:
 
 
 def levers(ref, ns_dir, names, limit):
-    groups = collections.defaultdict(list)
+    groups, boxes = collections.defaultdict(list), {}
     for name in names:
         ch, ns = load_rects(ref / name / "rects.tsv"), load_rects(ns_dir / name / "rects.tsv")
         if len(ch) < MIN_ELEMENTS or not ns:
             continue
         st = Sources(ch, ns)
+        boxes[name] = tuple({p: list(v[1]) for p, v in r.items()} for r in (ch, ns))
         for p, w in st.weights().items():
             groups[(name, st.fail[p], re.sub(r"\d+", "#", ch[p][0]))].append((w, p))
     rows = []
     for (name, kind, label), g in sorted(groups.items(), key=lambda x: -sum(w for w, _ in x[1]))[:limit]:
         w, p = max(g)
         rows.append({"site": name, "kind": kind, "element": label, "weight": sum(w for w, _ in g),
-                     "sources": len(g), "example": p})
+                     "sources": len(g), "example": p, "chromeBox": boxes[name][0].get(p),
+                     "box": boxes[name][1].get(p)})
     return rows
+
+
+def box_text(box):
+    return "%dx%d at %d,%d" % (box[2], box[3], box[0], box[1]) if box and tuple(box) != (0, 0, 0, 0) else "none"
 
 
 def meta_line(m):
@@ -849,7 +905,8 @@ def meta_line(m):
 
 
 METRIC = ("An element matches when its width, its height and its offset in its parent are all within 2 px of "
-          "Chrome's, for the element at the same place in the DOM.")
+          "Chrome's, for the element at the same place in the DOM. Elements that Chrome does not render, such as "
+          "those under display: none, are not counted.")
 
 
 def levers_md(rows, label):
@@ -857,12 +914,15 @@ def levers_md(rows, label):
         return []
     out = ["", "## Where %s fails most" % label, "",
            "Every failing element is traced to the failure it most likely follows from (widths flow down, heights "
-           "up, an offset follows the earlier sibling that failed); weight is the number of failing elements traced "
-           "to the sources of one kind and element on one site, an estimate of what fixing them wins.", "",
-           "| Weight | Site | Kind | Element | Sources | Largest source |", "| ---: | --- | --- | --- | ---: | --- |"]
+           "up, an offset follows the earlier sibling that failed or the parent whose height is wrong; missing is an "
+           "element only Chrome renders, shown one that only %s does); weight is the number of failing elements traced "
+           "to the sources of one kind and element on one site, an estimate of what fixing them wins." % label, "",
+           "| Weight | Site | Kind | Element | Sources | Largest source | Chrome | %s |" % label,
+           "| ---: | --- | --- | --- | ---: | --- | --- | --- |"]
     for r in rows:
-        out.append("| %d | %s | %s | `%s` | %d | `%s` |" % (r["weight"], r["site"], r["kind"], r["element"][:60],
-                                                             r["sources"], r["example"]))
+        out.append("| %d | %s | %s | `%s` | %d | `%s` | %s | %s |" % (
+            r["weight"], r["site"], r["kind"], r["element"][:60], r["sources"], r["example"],
+            box_text(r["chromeBox"]), box_text(r["box"])))
     return out
 
 
@@ -933,8 +993,9 @@ def cmd_score(a):
         ns = load_rects(ns_dir / name / "rects.tsv")
         if name in errors or not ns:
             failed[name] = errors.get(name) or "no elements"
-        m = len(matching(ch, ns))
-        rows.append({"site": name, "chrome": len(ch), "matching": m, "share": round(100.0 * m / len(ch), 2)})
+        m, shown = len(matching(ch, ns)), len(rendered(ch))
+        rows.append({"site": name, "chrome": shown, "matching": m, "share": round(100.0 * m / max(shown, 1), 2),
+                     "shownOnly": len(shown_only(ch, ns))})
     if not rows:
         fail("nothing to score (%s)" % "; ".join("%s: %s" % kv for kv in skipped.items()))
     total, same = sum(r["chrome"] for r in rows), sum(r["matching"] for r in rows)
@@ -943,11 +1004,13 @@ def cmd_score(a):
                 binary={"path": a.bin, "sha256": file_digest(a.bin)})
     lever_rows = levers(ref, ns_dir, [r["site"] for r in rows], a.levers)
     lines = ["# Frozen snapshots: %s vs Chrome" % a.label, "", meta_line(meta), "", METRIC, "",
-             "| Site | Chrome elements | Matching | Share |", "| --- | ---: | ---: | ---: |"]
+             "| Site | Chrome elements | Matching | Share | Shown only here |", "| --- | ---: | ---: | ---: | ---: |"]
     for r in rows:
-        lines.append("| %s | %s | %s | %.2f%% |" % (r["site"], format(r["chrome"], ","), format(r["matching"], ","),
-                                                   r["share"]))
-    lines.append("| **All** | %s | %s | **%.2f%%** |" % (format(total, ","), format(same, ","), share))
+        lines.append("| %s | %s | %s | %.2f%% | %s |" % (r["site"], format(r["chrome"], ","),
+                                                        format(r["matching"], ","), r["share"],
+                                                        format(r["shownOnly"], ",")))
+    lines.append("| **All** | %s | %s | **%.2f%%** | %s |" % (format(total, ","), format(same, ","), share,
+                                                             format(sum(r["shownOnly"] for r in rows), ",")))
     lines += levers_md(lever_rows, a.label)
     if skipped:
         lines += ["", "Skipped: " + "; ".join("%s (%s)" % kv for kv in sorted(skipped.items()))]
@@ -976,7 +1039,7 @@ def ab_row(name, ref, dirs, errs, before_label, skipped, failed):
     before, noise = (len(p1) + len(p2)) / 2.0, abs(len(p1) - len(p2))
     delta = len(pn) - before
     lost = sorted((p1 & p2) - pn, key=Sources.index)
-    return {"site": name, "chrome": len(co), "before": before, "after": len(pn), "delta": delta, "noise": noise,
+    return {"site": name, "chrome": len(rendered(co)), "before": before, "after": len(pn), "delta": delta, "noise": noise,
             "won": len(pn - (p1 | p2)), "lost": len(lost), "boxesMoved": boxes_changed(r1, rn),
             "boxNoise": boxes_changed(r1, r2), "significant": abs(delta) > noise / 2.0 + 2,
             "lostExamples": [[p, co[p][0], co[p][1], rn.get(p, (None, None))[1]] for p in sorted(lost)[:20]]}
