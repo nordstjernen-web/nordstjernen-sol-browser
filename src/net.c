@@ -8079,7 +8079,9 @@ ns_fetch_sync_hop(const char *url, const char *top_url, const char *method,
         if (resp->status == 304 && cached && cached->body) {
             revalidated_from_cache = TRUE;
             ns_cache_promote_304(url, cache_partition, cache_request_headers,
-                                 header_ctx.cache_control, header_ctx.expires,
+                                 all_cache_control ? all_cache_control
+                                                   : header_ctx.cache_control,
+                                 header_ctx.expires,
                                  header_ctx.date, header_ctx.age,
                                  header_ctx.last_modified);
             g_byte_array_set_size(resp->body, 0);
