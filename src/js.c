@@ -73908,6 +73908,58 @@ ns_js_orphan_is_detached_root(const ns_js *js, const ns_node *node)
 }
 
 static void
+ns_js_close_pending_sockets(ns_js *js, gboolean free_arrays)
+{
+    if (!js) return;
+    if (js->pending_ws) {
+        for (guint i = 0; i < js->pending_ws->len; i++) {
+            ns_js_ws *s = g_ptr_array_index(js->pending_ws, i);
+            if (!s) continue;
+            if (s->ws) { ns_ws_free(s->ws); s->ws = NULL; }
+            JSValue wrapper = s->wrapper;
+            gboolean pinned = s->wrapper_pinned;
+            s->wrapper_pinned = FALSE;
+            s->ctx = NULL;
+            s->js  = NULL;
+            ns_hostobj *host_data = ns_ho_data(wrapper);
+            if (host_data) host_data->native = NULL;
+            ns_js_ws_free_storage(s);
+            if (pinned)
+                JS_FreeValue(js->ctx, wrapper);
+        }
+        if (free_arrays) {
+            g_ptr_array_free(js->pending_ws, TRUE);
+            js->pending_ws = NULL;
+        } else {
+            g_ptr_array_set_size(js->pending_ws, 0);
+        }
+    }
+    if (js->pending_es) {
+        for (guint i = 0; i < js->pending_es->len; i++) {
+            ns_js_es *s = g_ptr_array_index(js->pending_es, i);
+            if (!s) continue;
+            if (s->es) { ns_es_free(s->es); s->es = NULL; }
+            JSValue wrapper = s->wrapper;
+            gboolean pinned = s->pinned;
+            s->pinned = FALSE;
+            s->ctx = NULL;
+            s->js  = NULL;
+            JS_SetOpaque(wrapper, NULL);
+            g_free(s->origin);
+            g_free(s);
+            if (pinned)
+                JS_FreeValue(js->ctx, wrapper);
+        }
+        if (free_arrays) {
+            g_ptr_array_free(js->pending_es, TRUE);
+            js->pending_es = NULL;
+        } else {
+            g_ptr_array_set_size(js->pending_es, 0);
+        }
+    }
+}
+
+static void
 ns_js_reset_runtime_state(ns_js *js)
 {
     if (!js) return;
@@ -73957,11 +74009,13 @@ ns_js_reset_runtime_state(ns_js *js)
             JS_FreeValue(js->ctx, st->signal);
             JS_FreeValue(js->ctx, st->abort_handler);
             JS_FreeValue(js->ctx, st->promise);
+            JS_FreeValue(js->ctx, st->stream_ctrl);
             st->resolve = JS_UNDEFINED;
             st->reject  = JS_UNDEFINED;
             st->signal = JS_UNDEFINED;
             st->abort_handler = JS_UNDEFINED;
             st->promise = JS_UNDEFINED;
+            st->stream_ctrl = JS_UNDEFINED;
             st->ctx = NULL;
             st->js  = NULL;
         }
@@ -74056,6 +74110,7 @@ ns_js_reset_runtime_state(ns_js *js)
     ns_js_drop_webdriver_helper(js);
     ns_js_cancel_pending_aborts(js, FALSE);
     ns_js_cancel_filereader_idles(js, FALSE);
+    ns_js_close_pending_sockets(js, FALSE);
     if (js->frame_ctxs) {
         for (guint i = 0; i < js->frame_ctxs->len; i++)
             JS_FreeContext(g_ptr_array_index(js->frame_ctxs, i));
@@ -74951,44 +75006,7 @@ ns_js_free(ns_js *js)
     }
     ns_js_link_fetches_free(js);
     ns_js_cancel_pending_aborts(js, TRUE);
-    if (js->pending_ws) {
-        for (guint i = 0; i < js->pending_ws->len; i++) {
-            ns_js_ws *s = g_ptr_array_index(js->pending_ws, i);
-            if (!s) continue;
-            if (s->ws) { ns_ws_free(s->ws); s->ws = NULL; }
-            JSValue wrapper = s->wrapper;
-            gboolean pinned = s->wrapper_pinned;
-            s->wrapper_pinned = FALSE;
-            s->ctx = NULL;
-            s->js  = NULL;
-            ns_hostobj *host_data = ns_ho_data(wrapper);
-            if (host_data) host_data->native = NULL;
-            ns_js_ws_free_storage(s);
-            if (pinned)
-                JS_FreeValue(js->ctx, wrapper);
-        }
-        g_ptr_array_free(js->pending_ws, TRUE);
-        js->pending_ws = NULL;
-    }
-    if (js->pending_es) {
-        for (guint i = 0; i < js->pending_es->len; i++) {
-            ns_js_es *s = g_ptr_array_index(js->pending_es, i);
-            if (!s) continue;
-            if (s->es) { ns_es_free(s->es); s->es = NULL; }
-            JSValue wrapper = s->wrapper;
-            gboolean pinned = s->pinned;
-            s->pinned = FALSE;
-            s->ctx = NULL;
-            s->js  = NULL;
-            JS_SetOpaque(wrapper, NULL);
-            g_free(s->origin);
-            g_free(s);
-            if (pinned)
-                JS_FreeValue(js->ctx, wrapper);
-        }
-        g_ptr_array_free(js->pending_es, TRUE);
-        js->pending_es = NULL;
-    }
+    ns_js_close_pending_sockets(js, TRUE);
     if (js->observer_tick_source) {
         g_source_remove(js->observer_tick_source);
         js->observer_tick_source = 0;
@@ -79486,6 +79504,10 @@ ns_js_realm_has_pending_work(ns_js *js, JSContext *realm)
             return TRUE;
     for (guint i = 0; js->pending_ws && i < js->pending_ws->len; i++) {
         ns_js_ws *s = g_ptr_array_index(js->pending_ws, i);
+        if (s && s->ctx == realm) return TRUE;
+    }
+    for (guint i = 0; js->pending_es && i < js->pending_es->len; i++) {
+        ns_js_es *s = g_ptr_array_index(js->pending_es, i);
         if (s && s->ctx == realm) return TRUE;
     }
     for (guint i = 0; js->workers && i < js->workers->len; i++) {
