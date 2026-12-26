@@ -177,7 +177,9 @@ system.
   built-in MCP server that lets a local agent read and drive the browser
   window; it is off until allowed in Settings or with `--remote-control`,
   loopback only and token-authenticated
-  ([remote-control.md](remote-control.md)). `nordstjernen
+  ([remote-control.md](remote-control.md)). The same tools drive the agent
+  panel, which runs your own Claude Code beside the page and is off by
+  default ([agent-panel.md](agent-panel.md)). `nordstjernen
   --webdriver` serves the W3C WebDriver protocol for Selenium, WebdriverIO
   and other test frameworks, one sandboxed renderer per window
   ([webdriver.md](webdriver.md)).
