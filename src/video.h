@@ -59,6 +59,8 @@ typedef struct ns_video {
     char        *token;
     gboolean     audio_held;
     gint64       audio_resync_us;
+    gint64       sound_wait_us;
+    gboolean     rolling;
     guint        audio_seek_serial;
     gboolean     audio_complete;
     gboolean     playing;

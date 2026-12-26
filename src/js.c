@@ -82725,7 +82725,7 @@ ns_js_audio_feedback(ns_js *js, const char *line)
                           JS_NewFloat64(ctx, value));
         ns_js_video_event(js, el, "meta", value);
     } else if (strcmp(kind, "pos") == 0 && fields == 3) {
-        ns_js_video_event(js, el, "pos", value);
+        ns_js_video_event(js, el, "pos", MAX(value, 0.0));
     } else if (strcmp(kind, "playing") == 0) {
         ns_js_dispatch_event(js, el, "playing", NULL);
     } else if (strcmp(kind, "ended") == 0) {

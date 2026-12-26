@@ -76,6 +76,11 @@ Changelog:
   and other players works. Picture and sound change speed together, from
   0.0625 to 16, and the sound keeps its pitch unless `preservesPitch` is
   false. Until now only the property changed.
+* Picture and sound of a video stay together. The picture now follows the
+  sound that is heard, with the delay of the sound device counted, which
+  matters for wireless headphones, and both start at the same moment. They
+  could be up to 250 ms apart before, and the first second of sound was
+  skipped when the sound took a moment to start.
 * Chinese, Japanese and other input methods work in web pages: the text
   being composed is shown underlined in the field, the candidate window
   opens at the text cursor, Enter, Escape, Tab and the arrow keys go to the

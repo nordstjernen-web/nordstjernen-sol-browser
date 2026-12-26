@@ -21,6 +21,10 @@
 
 #define NS_AUDIO_PIPE_FRAMES 256
 #define NS_AUDIO_PIPE_BYTES  (NS_AUDIO_PIPE_FRAMES * 2 * sizeof(float))
+#define NS_AUDIO_PIPE_CAPACITY 4096
+#define NS_AUDIO_QUEUE_FRAMES  1024
+#define NS_AUDIO_DEVICE_FRAMES 512
+#define NS_AUDIO_DEVICE_CHUNKS 2
 
 static int g_rate = NS_AUDIO_DEFAULT_RATE;
 static int g_launcher_fd = -1;
@@ -119,7 +123,7 @@ output_process_main(int pcm_fd, int status_fd, int rate)
     close(status_fd);
     ns_audio_sandbox_output();
 
-    const int queue_high = 1024 * 2 * (int)sizeof(float);
+    const int queue_high = NS_AUDIO_QUEUE_FRAMES * 2 * (int)sizeof(float);
     float buf[NS_AUDIO_PIPE_FRAMES * 2];
     Uint64 start = SDL_GetTicks();
     Uint64 total_frames = 0;
@@ -272,7 +276,7 @@ output_request(int rate)
         return -1;
     int fd = -1;
     memcpy(&fd, CMSG_DATA(cm), sizeof(int));
-    if (fd >= 0) fcntl(fd, F_SETPIPE_SZ, 4096);
+    if (fd >= 0) fcntl(fd, F_SETPIPE_SZ, NS_AUDIO_PIPE_CAPACITY);
     return fd;
 }
 
@@ -310,6 +314,16 @@ ns_audio_decoder_init(const char *tmp_dir)
 {
     ns_audio_sandbox_decoder(tmp_dir);
     (void)ns_audio_null_start(g_pcm_fd >= 0 ? pcm_pipe_feed : NULL, g_rate);
+}
+
+double
+ns_audio_output_delay(void)
+{
+    if (g_launcher_fd < 0) return 0.0;
+    int piped = NS_AUDIO_PIPE_CAPACITY / (2 * (int)sizeof(float));
+    int frames = piped + NS_AUDIO_PIPE_FRAMES + NS_AUDIO_QUEUE_FRAMES +
+                 NS_AUDIO_DEVICE_FRAMES * NS_AUDIO_DEVICE_CHUNKS;
+    return (double)frames / g_rate;
 }
 
 int
