@@ -2,6 +2,7 @@
 
 #include "renderer_tiles.h"
 
+#include <limits.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -239,12 +240,30 @@ tiles_crop(const unsigned char *buf, int width, int rows, size_t row_bytes)
     return r;
 }
 
+static int
+tiles_clamp_int(double v, int lo, int hi)
+{
+    if (!isfinite(v) || v <= (double)lo) return lo;
+    if (v >= (double)hi) return hi;
+    return (int)v;
+}
+
+static long
+tiles_clamp_long(double v, long lo, long hi)
+{
+    if (!isfinite(v) || v <= (double)lo) return lo;
+    if (v >= (double)hi) return hi;
+    return (long)v;
+}
+
 static gboolean
 tiles_out_fits(const tiles_out *o, size_t rows)
 {
+    if (o->off > o->cap || o->row_bytes == 0 ||
+        rows > (o->cap - o->off) / o->row_bytes)
+        return FALSE;
     size_t need = rows * o->row_bytes;
-    return o->off <= o->cap && need <= o->cap - o->off &&
-           ns_rproc_shm_commit(o->fb + o->off, need) == 0;
+    return ns_rproc_shm_commit(o->fb + o->off, need) == 0;
 }
 
 static size_t
@@ -285,8 +304,11 @@ tiles_write_vp_layer(ns_tiles *t, ns_browser *b, const ns_tiles_view *v,
 {
     ns_vp_layer_info info;
     ns_browser_vp_layer_info(b, &t->plan, (int)j, &info);
-    int origin = (int)floor(info.top * v->scale);
-    int rows = (int)ceil(info.bottom * v->scale) - origin;
+    int origin = tiles_clamp_int(floor(info.top * v->scale), INT_MIN / 2,
+                                 INT_MAX / 2);
+    int bottom = tiles_clamp_int(ceil(info.bottom * v->scale), INT_MIN / 2,
+                                 INT_MAX / 2);
+    int rows = bottom > origin ? bottom - origin : 0;
     size_t src = o->off;
     tiles_rect rect = { 0, 0, 0, 0 };
     if (rows > 0 && tiles_out_fits(o, (size_t)rows) &&
@@ -323,7 +345,10 @@ tiles_paint_one(ns_tiles *t, ns_browser *b, const ns_tiles_view *v,
 {
     int n_upper = (int)t->plan.vp->len;
     int th = t->tile_h;
-    if (!tiles_out_fits(o, (size_t)th * (size_t)(n_upper + 1))) return FALSE;
+    if (th <= 0 || n_upper < 0 ||
+        (size_t)(n_upper + 1) > SIZE_MAX / (size_t)th ||
+        !tiles_out_fits(o, (size_t)th * (size_t)(n_upper + 1)))
+        return FALSE;
     size_t start = o->off;
     unsigned char **bufs = g_new(unsigned char *, n_upper + 1);
     gboolean *used = g_new0(gboolean, MAX(n_upper, 1));
@@ -387,11 +412,16 @@ tiles_write_doc(ns_tiles *t, ns_browser *b, const ns_tiles_view *v,
                 const tiles_req *r, gboolean fresh, tiles_out *o)
 {
     long th = t->tile_h;
-    long last = MAX((long)ceil(v->page_h * v->scale / th) - 1, 0);
-    long v0 = (long)floor(v->sy * v->scale / th);
-    long v1 = MIN((long)floor((v->sy * v->scale + v->vh - 1) / th), last);
-    long w0 = MIN(MAX((long)floor(r->want_y0 * v->scale / th), 0), v0);
-    long w1 = MAX(MIN((long)floor(r->want_y1 * v->scale / th), last), v1);
+    long cap = LONG_MAX / 2;
+    long last = MAX(tiles_clamp_long(ceil(v->page_h * v->scale / th) - 1.0,
+                                     0, cap), 0);
+    long v0 = tiles_clamp_long(floor(v->sy * v->scale / th), 0, last);
+    long v1 = tiles_clamp_long(floor((v->sy * v->scale + v->vh - 1) / th),
+                               v0, last);
+    long w0 = MIN(tiles_clamp_long(floor(r->want_y0 * v->scale / th), 0, cap),
+                  v0);
+    long w1 = MAX(tiles_clamp_long(floor(r->want_y1 * v->scale / th), 0, last),
+                  v1);
     gint64 t0 = g_get_monotonic_time();
     int prefetched = 0;
     for (long d = 0; d <= MAX(v0 - w0, w1 - v1); d++)
@@ -488,7 +518,10 @@ ns_tiles_render(ns_tiles *t, ns_browser *b, const char *body,
                 unsigned char *fb, size_t fb_size, GString *desc)
 {
     tiles_req r;
-    if (!t || !b || !tiles_req_parse(body, &r)) return -1;
+    if (!t || !b || !view || view->vw <= 0 || view->vh <= 0 ||
+        !isfinite(view->scale) || view->scale <= 0 ||
+        !tiles_req_parse(body, &r))
+        return -1;
     gint64 t0 = g_get_monotonic_time();
     tiles_prepare(t, b, view, &r, invalid);
     if (t->state < 0) return -1;
