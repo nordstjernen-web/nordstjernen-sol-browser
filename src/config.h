@@ -40,6 +40,9 @@ typedef struct ns_config {
     char  *no_proxy;
     char  *doh_url;
     char  *gsk_renderer;
+    char  *agent_program;
+    char  *agent_model;
+    char  *agent_codex_model;
     ns_referer_policy      referer_policy;
     ns_cookie_policy       cookie_policy;
     ns_color_scheme_pref   color_scheme;
@@ -60,6 +63,10 @@ typedef struct ns_config {
     gboolean cache_enabled;
     gboolean tls_allow_insecure_override;
     gboolean remote_control;
+    gboolean agent_enabled;
+    gboolean agent_always_accept;
+    gboolean agent_javascript;
+    int      agent_panel_width;
     gboolean private_mode;
     int      cache_cap_mb;
     int      js_eval_budget_ms;

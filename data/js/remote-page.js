@@ -9,6 +9,7 @@
   var nextRef = 1;
   var pending = new Map();
   var nextPending = 1;
+  var agent = false;
   var MAX_NODES = 30000;
 
   var INTERACTIVE_ROLES = {
@@ -192,6 +193,34 @@
     return false;
   }
 
+  function sensitive(el) {
+    if (!el || el.nodeType !== 1) return false;
+    var tag = el.tagName;
+    if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') return false;
+    if (tag === 'INPUT' && (el.type || '').toLowerCase() === 'password') return true;
+    var ac = (attr(el, 'autocomplete') || '').toLowerCase();
+    if (/(^|\s)(cc-[a-z-]+|current-password|new-password|one-time-code)(\s|$)/.test(ac)) return true;
+    var hint = ((attr(el, 'name') || '') + ' ' + (el.id || '')).toLowerCase();
+    return /card.?num|cc.?num|cvc|cvv|security.?code/.test(hint);
+  }
+
+  function focusKind() {
+    var el = document.activeElement;
+    for (var depth = 0; el && depth < 16; depth++) {
+      if (el.tagName === 'IFRAME' || el.tagName === 'FRAME') {
+        var inner = null;
+        try { inner = el.contentDocument; } catch (e) {}
+        if (!inner) return 'frame';
+        el = inner.activeElement;
+      } else if (el.shadowRoot && el.shadowRoot.activeElement) {
+        el = el.shadowRoot.activeElement;
+      } else {
+        break;
+      }
+    }
+    return sensitive(el) ? 'sensitive' : 'plain';
+  }
+
   function describe(el, r, rect) {
     var parts = [];
     var label = r || el.tagName.toLowerCase();
@@ -206,7 +235,7 @@
       var t = (el.type || 'text').toLowerCase();
       parts.push('type=' + t);
       if (t === 'checkbox' || t === 'radio') parts.push(el.checked ? 'checked' : 'unchecked');
-      else if (t === 'password') { if (el.value) parts.push('value=\u2022\u2022\u2022'); }
+      else if (t === 'password' || (agent && sensitive(el))) { if (el.value) parts.push('value=\u2022\u2022\u2022'); }
       else if (el.value && t !== 'submit' && t !== 'button' && t !== 'reset')
         parts.push('value=' + JSON.stringify(clip(el.value, 80)));
     }
@@ -421,6 +450,8 @@
     var el = byRef(ref);
     var tag = el.tagName;
     if (el.disabled) throw new Error(ref + ' is disabled');
+    if (agent && sensitive(el))
+      throw new Error(ref + ' is a password or payment field. The agent may not fill it in. Ask the user to do this step');
     if (typeof el.focus === 'function') el.focus();
     if (tag === 'SELECT') {
       var want = Array.isArray(value) ? value.map(String) : [String(value)];
@@ -464,6 +495,65 @@
         ' characters; pass offset ' + end + ' to read on]';
     else t = t.slice(offset);
     return 'Title: ' + document.title + '\nURL: ' + location.href + '\n\n' + t;
+  }
+
+  function quoteRange(quote) {
+    var want = String(quote).replace(/\s+/g, ' ').trim().toLowerCase();
+    if (!want) return null;
+    var flat = '', nodes = [], offsets = [], space = true, visited = 0;
+    (function walk(node) {
+      if (flat.length > 400000 || ++visited > MAX_NODES) return;
+      if (node.nodeType === 3) {
+        var data = node.data;
+        for (var i = 0; i < data.length; i++) {
+          var blank = /\s/.test(data.charAt(i));
+          if (blank && space) continue;
+          flat += blank ? ' ' : data.charAt(i).toLowerCase();
+          nodes.push(node);
+          offsets.push(i);
+          space = blank;
+        }
+      } else if (node.nodeType === 1 && !SKIP[node.tagName]) {
+        var kids = childrenOf(node);
+        for (var k = 0; k < kids.length; k++) walk(kids[k]);
+      }
+    })(document.body || document.documentElement);
+    var at = flat.indexOf(want);
+    if (at < 0) return null;
+    var last = at + want.length - 1;
+    var range = document.createRange();
+    range.setStart(nodes[at], offsets[at]);
+    range.setEnd(nodes[last], offsets[last] + 1);
+    return range;
+  }
+
+  function highlight(quotes) {
+    var registry = page.CSS && page.CSS.highlights;
+    if (!page.Highlight || !registry) throw new Error('this page cannot show highlights');
+    var list = (Array.isArray(quotes) ? quotes : [quotes]).slice(0, 12);
+    var ranges = [];
+    for (var i = 0; i < list.length; i++) {
+      var range = quoteRange(list[i]);
+      if (range) ranges.push(range);
+    }
+    if (!ranges.length) {
+      registry.delete('ns-agent');
+      return 'None of the passages were found in the page text. Quote the page word for word.';
+    }
+    var mark = new page.Highlight();
+    for (var r = 0; r < ranges.length; r++) mark.add(ranges[r]);
+    registry.set('ns-agent', mark);
+    var first = ranges[0].startContainer.parentNode;
+    var box = first && rectOf(first);
+    if (first && (!box || box.top < 0 || box.bottom > page.innerHeight)) {
+      try { first.scrollIntoView({ block: 'center' }); } catch (e) { first.scrollIntoView(); }
+    }
+    return 'Marked ' + ranges.length + ' of ' + list.length + ' passages in the page.';
+  }
+
+  function selection() {
+    var chosen = page.getSelection && page.getSelection();
+    return clip(chosen ? String(chosen) : '', 8000);
   }
 
   function format(v) {
@@ -510,7 +600,8 @@
 
   var api = {
     readPage: readPage, find: find, point: point, setValue: setValue,
-    pageText: pageText, run: run, poll: poll, present: present
+    pageText: pageText, run: run, poll: poll, present: present,
+    focusKind: focusKind, highlight: highlight, selection: selection
   };
   return function (request) {
     var call = JSON.parse(request);
@@ -518,6 +609,7 @@
     if (!fn) throw new Error('unknown remote call ' + call.fn);
     document = page.document;
     location = page.location;
+    agent = call.agent === true;
     return fn.apply(null, Array.isArray(call.args) ? call.args : []);
   };
 })

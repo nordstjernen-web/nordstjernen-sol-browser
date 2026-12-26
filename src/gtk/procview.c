@@ -7188,6 +7188,16 @@ remote_to_page(NsProcView *v, double x, double y, gboolean page_coords,
     *py = page_coords ? (int)y : v->scroll_y + (int)y;
 }
 
+static void
+remote_take_focus(NsProcView *v)
+{
+    GtkRoot *root = gtk_widget_get_root(v->area);
+    GtkWidget *focus = root ? gtk_root_get_focus(root) : NULL;
+    gboolean user_is_writing = GTK_IS_TEXT_VIEW(focus) || GTK_IS_TEXT(focus);
+    if (!user_is_writing)
+        gtk_widget_grab_focus(v->area);
+}
+
 gboolean
 ns_proc_view_remote_click(NsProcView *v, double x, double y,
                           gboolean page_coords, int count, int mods)
@@ -7200,7 +7210,7 @@ ns_proc_view_remote_click(NsProcView *v, double x, double y,
     double s = cur_scale(v);
     v->pointer_x = (px - v->scroll_x) * s;
     v->pointer_y = (py - v->scroll_y) * s;
-    gtk_widget_grab_focus(v->area);
+    remote_take_focus(v);
     if (count < 1)
         count = 1;
     for (int n = 1; n <= count && n <= 3; n++) {
@@ -7237,7 +7247,7 @@ ns_proc_view_remote_key(NsProcView *v, guint keyval, GdkModifierType state)
 {
     if (!v || v->closed || !v->opened)
         return FALSE;
-    gtk_widget_grab_focus(v->area);
+    remote_take_focus(v);
     gboolean handled = on_key(NULL, keyval, 0, state, v);
     gunichar uc = gdk_keyval_to_unicode(keyval);
     if (!handled && uc >= 0x20 && uc != 0x7f &&
@@ -7255,7 +7265,7 @@ ns_proc_view_remote_text(NsProcView *v, const char *text)
 {
     if (!v || v->closed || !v->opened || !text)
         return FALSE;
-    gtk_widget_grab_focus(v->area);
+    remote_take_focus(v);
     char **lines = g_strsplit(text, "\n", -1);
     for (int i = 0; lines[i]; i++) {
         if (i > 0)
@@ -7313,6 +7323,25 @@ ns_proc_view_remote_geometry(NsProcView *v, int *width, int *height,
     *scroll_x = v->scroll_x;
     *scroll_y = v->scroll_y;
     *scale = s;
+}
+
+void
+ns_proc_view_remote_pointer(NsProcView *v, double *x, double *y)
+{
+    *x = v ? v->pointer_x : 0;
+    *y = v ? v->pointer_y : 0;
+}
+
+gboolean
+ns_proc_view_has_selection(NsProcView *v)
+{
+    return v && v->has_selection;
+}
+
+GtkWidget *
+ns_proc_view_overlay(NsProcView *v)
+{
+    return v ? v->overlay : NULL;
 }
 
 static cairo_status_t
