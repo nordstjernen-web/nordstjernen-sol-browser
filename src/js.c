@@ -41302,7 +41302,8 @@ ns_js_walk_collect_media_events(const ns_box *b, GPtrArray *imgs,
             }
         } else if (ns_node_is_tag(b->dom, NS_TAG_VIDEO) && b->media->video) {
             ns_video *v = b->media->video;
-            if (v->loaded && !v->load_events_fired) {
+            gboolean reported_by_tick = v->player && v->duration > 0.0;
+            if (v->loaded && !v->load_events_fired && !reported_by_tick) {
                 v->load_events_fired = TRUE;
                 g_ptr_array_add(videos, (gpointer)b->dom);
             }
@@ -58657,12 +58658,8 @@ ns_time_ranges_edge(JSContext *ctx, JSValueConst this_val,
                     JSValue *func_data)
 {
     (void)this_val;
-    double dur = 0;
-    double start = 0;
     int32_t len = 0;
-    JS_ToFloat64(ctx, &dur, func_data[0]);
     JS_ToInt32(ctx, &len, func_data[1]);
-    JS_ToFloat64(ctx, &start, func_data[2]);
     if (argc < 1)
         return JS_ThrowTypeError(ctx, "Failed to execute '%s' on 'TimeRanges': "
                                  "1 argument required, but only 0 present.",
@@ -58673,7 +58670,7 @@ ns_time_ranges_edge(JSContext *ctx, JSValueConst this_val,
     if (idx >= (uint32_t)MAX(len, 0))
         return ns_throw_dom_exception(ctx, "IndexSizeError", 1,
                                       "index out of TimeRanges bounds");
-    return JS_NewFloat64(ctx, magic == 0 ? start : dur);
+    return JS_GetPropertyUint32(ctx, func_data[0], idx * 2 + (uint32_t)magic);
 }
 
 static void
@@ -58687,23 +58684,28 @@ ns_obj_adopt_global_proto(JSContext *ctx, JSValueConst obj, const char *iface)
 }
 
 static JSValue
-ns_media_time_range_span(JSContext *ctx, double start, double end)
+ns_media_time_ranges(JSContext *ctx, const double *edges, guint ranges)
 {
-    if (!(start >= 0) || start >= end) start = 0;
-    int len = end > 0 ? 1 : 0;
     JSValue obj = JS_NewObject(ctx);
     ns_obj_adopt_global_proto(ctx, obj, "TimeRanges");
-    JS_SetPropertyStr(ctx, obj, "length", JS_NewInt32(ctx, len));
-    JSValue data[3] = { JS_NewFloat64(ctx, end), JS_NewInt32(ctx, len),
-                        JS_NewFloat64(ctx, start) };
+    JS_SetPropertyStr(ctx, obj, "length", JS_NewInt32(ctx, (int)ranges));
+    JSValue data[2] = { JS_NewArray(ctx), JS_NewInt32(ctx, (int)ranges) };
+    for (guint i = 0; i < ranges * 2; i++)
+        JS_SetPropertyUint32(ctx, data[0], i, JS_NewFloat64(ctx, edges[i]));
     JS_SetPropertyStr(ctx, obj, "start",
-        JS_NewCFunctionData(ctx, ns_time_ranges_edge, 1, 0, 3, data));
+        JS_NewCFunctionData(ctx, ns_time_ranges_edge, 1, 0, 2, data));
     JS_SetPropertyStr(ctx, obj, "end",
-        JS_NewCFunctionData(ctx, ns_time_ranges_edge, 1, 1, 3, data));
+        JS_NewCFunctionData(ctx, ns_time_ranges_edge, 1, 1, 2, data));
     JS_FreeValue(ctx, data[0]);
     JS_FreeValue(ctx, data[1]);
-    JS_FreeValue(ctx, data[2]);
     return obj;
+}
+
+static JSValue
+ns_media_time_range_span(JSContext *ctx, double start, double end)
+{
+    const double edges[2] = { start >= 0 && start < end ? start : 0, end };
+    return ns_media_time_ranges(ctx, edges, end > 0 ? 1 : 0);
 }
 
 static JSValue
@@ -58758,9 +58760,65 @@ ns_media_get_seekable_ranges(JSContext *ctx, JSValueConst this_val)
         buffered_end > buffered_start ? buffered_end : 0);
 }
 
+static GArray *
+ns_mse_buffered_edges(ns_js *js, guint id, char kind)
+{
+    GArray *edges = g_array_new(FALSE, FALSE, sizeof(double));
+    double start = 0.0, end = 0.0;
+    for (int i = 0; ; i++) {
+        end = js->mse_buffered_cb(id, kind, i, &start,
+                                  js->mse_buffered_user_data);
+        if (!(end > start)) return edges;
+        g_array_append_val(edges, start);
+        g_array_append_val(edges, end);
+    }
+}
+
+static GArray *
+ns_time_edges_intersect(const GArray *a, const GArray *b)
+{
+    GArray *both = g_array_new(FALSE, FALSE, sizeof(double));
+    for (guint i = 0, j = 0; i < a->len && j < b->len;) {
+        double a_end = g_array_index(a, double, i + 1);
+        double b_end = g_array_index(b, double, j + 1);
+        double start = MAX(g_array_index(a, double, i),
+                           g_array_index(b, double, j));
+        double end = MIN(a_end, b_end);
+        if (end > start) {
+            g_array_append_val(both, start);
+            g_array_append_val(both, end);
+        }
+        if (a_end < b_end) i += 2;
+        else j += 2;
+    }
+    return both;
+}
+
+static gboolean
+ns_media_get_mse_ranges(JSContext *ctx, JSValueConst this_val, JSValue *out)
+{
+    ns_js *js = js_from_ctx(ctx);
+    const ns_node *el = ns_unwrap_element(this_val);
+    guint id = el ? ns_video_mse_url_id(ns_element_get_attr(el, "src")) : 0;
+    if (!id || !js || !js->mse_buffered_cb) return FALSE;
+    GArray *video = ns_mse_buffered_edges(js, id, 'v');
+    GArray *audio = ns_mse_buffered_edges(js, id, 'a');
+    GArray *both = video->len && audio->len
+        ? ns_time_edges_intersect(video, audio)
+        : g_array_ref(video->len ? video : audio);
+    *out = ns_media_time_ranges(ctx, (const double *)(void *)both->data,
+                                both->len / 2);
+    g_array_unref(both);
+    g_array_unref(audio);
+    g_array_unref(video);
+    return TRUE;
+}
+
 static JSValue
 ns_media_get_buffered_ranges(JSContext *ctx, JSValueConst this_val)
 {
+    JSValue ranges = JS_UNDEFINED;
+    if (ns_media_get_mse_ranges(ctx, this_val, &ranges)) return ranges;
     double end = ns_media_prop_number(ctx, this_val, "_nd_buffered");
     double start = ns_media_prop_number(ctx, this_val, "_nd_buffered_start");
     return ns_media_time_range_span(ctx, start, end);

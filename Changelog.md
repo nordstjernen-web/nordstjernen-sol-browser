@@ -137,6 +137,13 @@ Changelog:
 * The first key typed over a selected address is no longer lost with an
   input method, and Enter and Escape in the address bar act on the text
   being composed first.
+* Changing the quality of a video no longer stops the picture. The browser
+  keeps the loaded parts of the old quality, opens the decoder for the new
+  one in advance and changes over exactly where the new part begins; the
+  picture stood still for up to 0.8 seconds before. When a video runs out of
+  loaded data the picture stands still instead of jumping back,
+  video.buffered lists every loaded part, loadedmetadata fires once and
+  with the right size, and load() on a video that was loaded before works.
 * Copy, paste, cut, select all, find, zoom and print shortcuts work on a
   page while a Russian or other non-Latin keyboard layout is active, and
   pages get the usual `keyCode` and `code` for those keys.

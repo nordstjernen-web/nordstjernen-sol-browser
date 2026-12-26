@@ -293,9 +293,18 @@ That gives three properties:
   keeps its own copy of the window, so evicting behind the playhead never
   interrupts playback.
 
-A new initialization segment (a quality switch) starts a new generation: the
-current window plays on until the playhead reaches the first segment of the new
-generation, and the decoder is rebuilt there.
+A new initialization segment (a quality change) does not discard anything: every
+chunk remembers the initialization segment it belongs to, and new data replaces
+only the old data at the same times (`ns_mse_replace_range`). A window holds one
+quality, so it ends where the next one begins. The decoder of the next window is
+opened about a second earlier and decodes its first frames ahead
+(`ns_video_mse_prepare_next`), and the clock enters it exactly at the boundary
+(`ns_video_mse_enter_next`), so the picture does not stop.
+
+When the playhead reaches the end of the loaded data, frames behind that point are
+not handed to the window, so the picture stands still instead of stepping back.
+`video.buffered` is the intersection of the loaded video and sound, with every
+gap, read at the moment the page asks.
 
 The audio track still plays in `nordstjernen-audio`: the renderer materializes
 the audio byte stream under `~/.cache/nordstjernen/msaudio/` and cues the
