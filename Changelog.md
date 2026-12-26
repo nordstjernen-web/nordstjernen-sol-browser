@@ -67,6 +67,8 @@ Changelog:
   `signal` and `query()`. Every lock used to be granted at once, so scripts
   that relied on one could write the same data together. Locks are not yet
   shared between tabs.
+* A tab no longer crashes when a page removes an event listener and is then
+  redrawn in the window. Every click in Settings did this, and reloaded it.
 * A worker started by a frame stops when the frame is removed or navigates.
 * When an image request fails, every element waiting for that image is told,
   not only the first.
