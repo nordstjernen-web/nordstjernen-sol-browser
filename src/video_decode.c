@@ -716,7 +716,9 @@ typedef enum {
 static ns_texture *
 ns_lav_os_frame_to_texture(ns_lav *L, ns_os_frame *f)
 {
+    if (!f || !f->data) return NULL;
     int w = f->width, h = f->height;
+    if (w <= 0 || h <= 0 || w > 16384 || h > 16384) return NULL;
     enum AVPixelFormat src_fmt = f->format == NS_OS_PIX_NV12 ? AV_PIX_FMT_NV12
                                : f->format == NS_OS_PIX_I420 ? AV_PIX_FMT_YUV420P
                                : AV_PIX_FMT_BGRA;
