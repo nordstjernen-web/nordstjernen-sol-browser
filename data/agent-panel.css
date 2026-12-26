@@ -1,0 +1,299 @@
+@define-color ns_agent_gold #f5a524;
+
+@keyframes ns-agent-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes ns-agent-ripple {
+  from { opacity: 0.7; transform: scale(0.2); }
+  to { opacity: 0; transform: scale(1); }
+}
+
+.ns-agent { background-color: #fbfbfc; color: #1d2027; }
+window.ns-dark .ns-agent { background-color: #1d222c; color: #e8eaef; }
+.ns-agent-in { animation: ns-agent-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+
+.ns-agent-grip { min-width: 5px; border-left: 1px solid alpha(currentColor, 0.12); }
+.ns-agent-grip:hover, .ns-agent-grip.ns-dragging {
+  border-left-color: alpha(currentColor, 0.45);
+}
+
+.ns-agent-head { padding: 7px 8px 7px 11px; }
+.ns-agent-head > image { -gtk-icon-size: 15px; color: #b87400; }
+window.ns-dark .ns-agent-head > image { color: @ns_agent_gold; }
+.ns-agent-head > label { font-size: 13.5px; font-weight: 600; }
+.ns-agent button.ns-agent-icon {
+  min-width: 30px; min-height: 30px; margin: 0; padding: 0;
+  border: none; border-radius: 8px; background: none; box-shadow: none;
+  -gtk-icon-size: 16px; color: alpha(currentColor, 0.68);
+  transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+.ns-agent button.ns-agent-icon:hover {
+  background-color: alpha(currentColor, 0.08); color: currentColor;
+}
+.ns-agent button.ns-agent-icon:active { background-color: alpha(currentColor, 0.14); }
+.ns-agent button:focus-visible, .ns-agent menubutton > button:focus-visible {
+  outline: 2px solid #3574e2; outline-offset: 1px;
+}
+
+.ns-agent-intro { padding: 14px 16px 20px 11px; }
+.ns-agent-site { padding: 0 0 18px 0; }
+.ns-agent-site > image, .ns-agent-site > picture { -gtk-icon-size: 18px; margin-right: 10px; }
+.ns-agent-site-title { font-size: 13.5px; font-weight: 600; }
+.ns-agent-site-host { font-size: 12.5px; color: alpha(currentColor, 0.64); }
+.ns-agent-intro-title { font-size: 21px; font-weight: 700; letter-spacing: -0.2px; }
+.ns-agent-intro-text {
+  margin: 6px 0 18px 0; font-size: 13.5px; line-height: 20px;
+  color: alpha(currentColor, 0.72);
+}
+.ns-agent-starters { border-top: 1px solid alpha(currentColor, 0.1); }
+.ns-agent button.ns-agent-starter {
+  min-height: 42px; padding: 0 10px 0 1px; border: none; border-radius: 0;
+  border-bottom: 1px solid alpha(currentColor, 0.1);
+  background: none; box-shadow: none; font-size: 13.5px; font-weight: 500;
+  -gtk-icon-size: 16px;
+  transition: background-color 120ms ease-out;
+}
+.ns-agent button.ns-agent-starter > box > image {
+  margin-right: 12px; color: alpha(currentColor, 0.6);
+}
+.ns-agent button.ns-agent-starter:hover { background-color: alpha(currentColor, 0.05); }
+.ns-agent button.ns-agent-starter:active { background-color: alpha(currentColor, 0.09); }
+
+.ns-agent-log { padding: 6px 16px 18px 11px; }
+.ns-agent-req {
+  padding: 9px 13px 10px 13px; border-radius: 14px 14px 4px 14px;
+  background-color: alpha(currentColor, 0.075);
+}
+.ns-agent-req-text { font-size: 14px; line-height: 20px; }
+.ns-agent-quote {
+  font-size: 12.5px; line-height: 17px; color: alpha(currentColor, 0.7);
+}
+.ns-agent-req .ns-agent-quote { margin-bottom: 6px; }
+
+.ns-agent-step-row {
+  min-height: 27px; background-repeat: no-repeat;
+  background-image: linear-gradient(alpha(currentColor, 0.16), alpha(currentColor, 0.16));
+  background-position: 7px 0; background-size: 1px 100%;
+}
+.ns-agent-step-row:first-child { background-position: 7px 14px; }
+.ns-agent-step-row:last-child { background-size: 1px 14px; }
+.ns-agent-step-row:only-child { background-size: 0 0; }
+.ns-agent-glyph {
+  min-width: 15px; min-height: 17px; margin-right: 11px; -gtk-icon-size: 14px;
+  background-color: #fbfbfc; color: alpha(currentColor, 0.62);
+}
+window.ns-dark .ns-agent-glyph { background-color: #1d222c; }
+.ns-agent-glyph.ns-busy { color: #b87400; }
+window.ns-dark .ns-agent-glyph.ns-busy { color: @ns_agent_gold; }
+.ns-agent-step-row.ns-failed .ns-agent-glyph { color: #c4320a; }
+window.ns-dark .ns-agent-step-row.ns-failed .ns-agent-glyph { color: #ff9b71; }
+.ns-agent-step { font-size: 13px; color: alpha(currentColor, 0.76); }
+.ns-agent-step.ns-live { color: currentColor; }
+.ns-agent-why { font-size: 12.5px; color: alpha(currentColor, 0.66); }
+.ns-agent-time {
+  margin-left: 10px; font-size: 12px; color: alpha(currentColor, 0.6);
+  font-variant-numeric: tabular-nums;
+}
+.ns-agent button.ns-agent-fold {
+  min-height: 28px; margin: 0 0 0 -6px; padding: 0 8px 0 6px; border: none;
+  border-radius: 8px; background: none; box-shadow: none; font-size: 13px;
+  font-weight: 500; color: alpha(currentColor, 0.74); -gtk-icon-size: 12px;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+.ns-agent button.ns-agent-fold:hover {
+  background-color: alpha(currentColor, 0.06); color: currentColor;
+}
+.ns-agent-receipt { min-height: 22px; -gtk-icon-size: 14px; }
+.ns-agent-receipt > image { margin: 2px 11px 0 0; color: alpha(currentColor, 0.62); }
+.ns-agent-receipt-text { font-size: 13px; color: alpha(currentColor, 0.74); }
+
+.ns-agent-text { font-size: 14px; line-height: 21px; }
+.ns-agent-heading { margin-top: 6px; font-size: 15px; font-weight: 700; }
+.ns-agent-bullet {
+  min-width: 20px; font-size: 14px; line-height: 21px;
+  color: alpha(currentColor, 0.6); font-variant-numeric: tabular-nums;
+}
+.ns-agent-answer-quote {
+  padding-left: 12px; border-left: 2px solid alpha(currentColor, 0.2);
+  font-size: 14px; line-height: 21px; color: alpha(currentColor, 0.76);
+}
+.ns-agent-rule { min-height: 1px; background-color: alpha(currentColor, 0.12); }
+.ns-agent-code {
+  border: 1px solid alpha(currentColor, 0.12); border-radius: 10px;
+  background-color: alpha(currentColor, 0.035);
+}
+.ns-agent-code-head {
+  padding: 3px 4px 3px 12px; border-bottom: 1px solid alpha(currentColor, 0.1);
+  font-size: 12px; color: alpha(currentColor, 0.66);
+}
+.ns-agent-code textview, .ns-agent-code textview > text {
+  background: none; color: inherit; font-size: 12.5px;
+}
+.ns-agent-code-text {
+  padding: 10px 12px; font-family: monospace; font-size: 12.5px;
+}
+.ns-agent-table { border-top: 1px solid alpha(currentColor, 0.14); }
+.ns-agent-cell {
+  padding: 7px 12px 7px 0; border-bottom: 1px solid alpha(currentColor, 0.1);
+  font-size: 13px; font-variant-numeric: tabular-nums;
+}
+.ns-agent-cell.ns-head { font-weight: 600; }
+.ns-agent-tools { margin: -4px 0 0 -7px; }
+
+.ns-agent-card {
+  padding: 14px; border-radius: 14px; border: 1px solid alpha(currentColor, 0.14);
+  background-color: white;
+}
+window.ns-dark .ns-agent-card { background-color: #272d39; }
+.ns-agent-card-title { font-size: 14px; font-weight: 600; }
+.ns-agent-card-text {
+  font-size: 13px; line-height: 18px; color: alpha(currentColor, 0.76);
+}
+.ns-agent-card-head > image { margin: 1px 10px 0 0; -gtk-icon-size: 16px; color: #b87400; }
+window.ns-dark .ns-agent-card-head > image { color: @ns_agent_gold; }
+.ns-agent-command {
+  padding: 6px 6px 6px 12px; border-radius: 9px;
+  background-color: alpha(currentColor, 0.06);
+}
+.ns-agent-command > label { font-family: monospace; font-size: 12px; }
+
+.ns-agent button.ns-agent-action {
+  min-height: 34px; padding: 0 14px; border: 1px solid alpha(currentColor, 0.18);
+  border-radius: 9px; box-shadow: none; background-image: none;
+  background-color: transparent; font-size: 13px; font-weight: 600;
+  transition: background-color 120ms ease-out;
+}
+.ns-agent button.ns-agent-action:hover { background-color: alpha(currentColor, 0.07); }
+.ns-agent button.ns-agent-action:active { background-color: alpha(currentColor, 0.13); }
+.ns-agent button.ns-agent-action:disabled { opacity: 0.45; }
+.ns-agent button.ns-agent-action.ns-primary {
+  border-color: transparent; background-color: #1d2027; color: white;
+}
+.ns-agent button.ns-agent-action.ns-primary:hover { background-color: #363b47; }
+window.ns-dark .ns-agent button.ns-agent-action.ns-primary {
+  background-color: #e8eaef; color: #1d2027;
+}
+window.ns-dark .ns-agent button.ns-agent-action.ns-primary:hover { background-color: white; }
+
+.ns-agent button.ns-agent-quiet {
+  min-height: 28px; padding: 0 10px; border: none; border-radius: 8px;
+  background: none; box-shadow: none; font-size: 13px; font-weight: 500;
+  color: alpha(currentColor, 0.76);
+  transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+.ns-agent button.ns-agent-quiet:hover {
+  background-color: alpha(currentColor, 0.06); color: currentColor;
+}
+.ns-agent button.ns-agent-quiet:active { background-color: alpha(currentColor, 0.12); }
+
+.ns-agent-foot { padding: 0 12px 12px 7px; }
+.ns-agent-comp {
+  padding: 10px 8px 8px 8px; border: 1px solid alpha(currentColor, 0.16);
+  border-radius: 14px; background-color: white;
+  transition: border-color 120ms ease-out;
+}
+window.ns-dark .ns-agent-comp { background-color: #272d39; }
+.ns-agent-comp:focus-within { border-color: alpha(currentColor, 0.42); }
+.ns-agent-tag {
+  padding: 2px 9px 2px 7px; border-radius: 7px;
+  background-color: alpha(currentColor, 0.065); font-size: 12px;
+  color: alpha(currentColor, 0.8); -gtk-icon-size: 13px;
+}
+.ns-agent-tag.ns-removable { padding-right: 2px; }
+.ns-agent-tag button.ns-agent-icon {
+  min-width: 20px; min-height: 20px; border-radius: 5px; -gtk-icon-size: 10px;
+}
+.ns-agent-tags { margin: 0 4px 8px 4px; }
+.ns-agent-comp overlay { margin: 0 6px; }
+.ns-agent-comp scrolledwindow, .ns-agent-comp textview,
+.ns-agent-comp textview > text {
+  background: none; color: inherit; font-size: 14px;
+}
+.ns-agent-placeholder { font-size: 14px; color: alpha(currentColor, 0.6); }
+.ns-agent-comp menubutton.ns-agent-choice > button {
+  min-height: 28px; padding: 0 8px; border: none; border-radius: 7px;
+  background: none; box-shadow: none; font-size: 12.5px; font-weight: 500;
+  color: alpha(currentColor, 0.76);
+  transition: background-color 120ms ease-out;
+}
+.ns-agent-comp menubutton.ns-agent-choice > button:hover,
+.ns-agent-comp menubutton.ns-agent-choice > button:checked {
+  background-color: alpha(currentColor, 0.08); color: currentColor;
+}
+.ns-agent-comp menubutton.ns-agent-choice.ns-always > button {
+  background-color: alpha(@ns_agent_gold, 0.22); color: currentColor;
+}
+.ns-agent-comp button.ns-agent-send {
+  min-width: 32px; min-height: 32px; padding: 0; border: none; border-radius: 9px;
+  box-shadow: none; background-image: none; -gtk-icon-size: 14px;
+  background-color: alpha(currentColor, 0.08); color: alpha(currentColor, 0.5);
+  transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+.ns-agent-comp button.ns-agent-send.ns-armed { background-color: #1d2027; color: white; }
+.ns-agent-comp button.ns-agent-send.ns-armed:hover { background-color: #363b47; }
+window.ns-dark .ns-agent-comp button.ns-agent-send.ns-armed {
+  background-color: #e8eaef; color: #1d2027;
+}
+window.ns-dark .ns-agent-comp button.ns-agent-send.ns-armed:hover { background-color: white; }
+
+popover.ns-agent-menu > contents { padding: 5px; border-radius: 12px; }
+.ns-agent-menu-head { padding: 7px 10px 4px 10px; font-size: 12px; font-weight: 600; }
+.ns-agent-menu-hint {
+  padding: 0 10px 7px 10px; font-size: 12.5px; color: alpha(currentColor, 0.7);
+}
+popover.ns-agent-menu button.ns-agent-option {
+  min-height: 32px; padding: 0 10px; border: none; border-radius: 8px;
+  background: none; box-shadow: none; font-size: 13.5px; font-weight: normal;
+  -gtk-icon-size: 14px; transition: background-color 100ms ease-out;
+}
+popover.ns-agent-menu button.ns-agent-option:hover { background-color: alpha(currentColor, 0.08); }
+popover.ns-agent-menu button.ns-agent-option.ns-current { font-weight: 600; }
+
+.ns-agent-edge { box-shadow: inset 0 0 0 2px @ns_agent_gold; }
+.ns-agent-bar {
+  margin-bottom: 20px; padding: 6px 6px 6px 14px; border-radius: 12px;
+  background-color: #1a1d23; color: white; border: 1px solid alpha(white, 0.18);
+  box-shadow: 0 6px 20px alpha(black, 0.24); font-size: 13px;
+  animation: ns-agent-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.ns-agent-bar > image { margin-right: 10px; color: @ns_agent_gold; }
+.ns-agent-bar-hint {
+  margin-left: 12px; padding-left: 12px; border-left: 1px solid alpha(white, 0.22);
+  color: alpha(white, 0.72);
+}
+.ns-agent-bar button {
+  min-height: 28px; margin-left: 12px; padding: 0 13px; border: none;
+  border-radius: 8px; box-shadow: none; background-image: none;
+  background-color: white; color: #1a1d23; font-size: 12.5px; font-weight: 600;
+  transition: background-color 120ms ease-out;
+}
+.ns-agent-bar button:hover { background-color: #dfe2e8; }
+.ns-agent-pointer-tag {
+  margin: 19px 0 0 -4px; padding: 2px 8px; border-radius: 6px;
+  background-color: @ns_agent_gold; color: #2a1c00; font-size: 11px; font-weight: 700;
+}
+.ns-agent-ripple {
+  border-radius: 999px; border: 2px solid @ns_agent_gold;
+  background-color: alpha(@ns_agent_gold, 0.22);
+  animation: ns-agent-ripple 560ms cubic-bezier(0.2, 0.7, 0.3, 1) both;
+}
+
+.ns-agent-activity { background-color: #fbfbfc; color: #1d2027; }
+window.ns-dark .ns-agent-activity { background-color: #1d222c; color: #e8eaef; }
+.ns-agent-activity list { background: none; color: inherit; }
+.ns-agent-activity row { padding: 7px 18px; border-bottom: 1px solid alpha(currentColor, 0.08); }
+.ns-agent-activity row.ns-day {
+  padding-top: 18px; font-size: 13px; font-weight: 600;
+}
+.ns-agent-activity-time {
+  min-width: 68px; font-size: 13px; color: alpha(currentColor, 0.62);
+  font-variant-numeric: tabular-nums;
+}
+.ns-agent-activity-what { font-size: 13.5px; }
+.ns-agent-activity-site { font-size: 13px; color: alpha(currentColor, 0.66); }
+.ns-agent-activity row.ns-refused .ns-agent-activity-what { color: #b42318; }
+window.ns-dark .ns-agent-activity row.ns-refused .ns-agent-activity-what { color: #ff9b8a; }
+.ns-agent-activity-foot { padding: 10px 14px 12px 18px; border-top: 1px solid alpha(currentColor, 0.1); }
+.ns-agent-activity-foot > label { font-size: 12.5px; color: alpha(currentColor, 0.66); }
+.ns-agent-activity-empty { padding: 40px; font-size: 14px; color: alpha(currentColor, 0.7); }

@@ -57,6 +57,7 @@ static struct {
     GByteArray        *buf;
     char              *token;
     long               next_id;
+    long               call;
 } mcp;
 
 static void G_GNUC_PRINTF(2, 3)
@@ -124,7 +125,8 @@ ctl_roundtrip(const char *cmd, int tab, const char *fields, char **error)
 {
     GString *line = g_string_new("{\"token\":");
     rj_append_str(line, mcp.token);
-    g_string_append_printf(line, ",\"id\":%ld,\"cmd\":", ++mcp.next_id);
+    g_string_append_printf(line, ",\"id\":%ld,\"call\":%ld,\"cmd\":",
+                           ++mcp.next_id, mcp.call);
     rj_append_str(line, cmd);
     if (tab > 0)
         g_string_append_printf(line, ",\"tab\":%d", tab);
@@ -304,10 +306,42 @@ launch_gui(void)
 }
 
 static gboolean
+ctl_try_agent(const char *port_text, const char *token)
+{
+    guint64 port = g_ascii_strtoull(port_text, NULL, 10);
+    if (port == 0 || port > 65535)
+        return FALSE;
+    GSocketConnection *conn = g_socket_client_connect_to_host(
+        mcp.client, "127.0.0.1", (guint16)port, NULL, NULL);
+    if (!conn)
+        return FALSE;
+    mcp.conn = conn;
+    mcp.in = g_io_stream_get_input_stream(G_IO_STREAM(conn));
+    mcp.out = g_io_stream_get_output_stream(G_IO_STREAM(conn));
+    mcp.token = g_strdup(token);
+    char *error = NULL;
+    RjValue *resp = ctl_roundtrip("hello", 0, "\"client\":\"agent\"", &error);
+    gboolean ok = resp && rj_get_bool(resp, "ok", FALSE);
+    rj_free(resp);
+    g_free(error);
+    if (!ok)
+        ctl_drop();
+    return ok;
+}
+
+static gboolean
 ctl_ensure(char **error)
 {
     if (mcp.conn)
         return TRUE;
+    const char *agent_port = g_getenv("NS_AGENT_PORT");
+    const char *agent_token = g_getenv("NS_AGENT_TOKEN");
+    if (agent_port && agent_token) {
+        if (ctl_try_agent(agent_port, agent_token))
+            return TRUE;
+        *error = g_strdup("the browser closed this conversation");
+        return FALSE;
+    }
     if (ctl_try_file())
         return TRUE;
     if (ctl_stopped_by_user()) {
@@ -811,6 +845,29 @@ tool_get_page_text(const RjValue *args, McpResult *r)
 }
 
 static void
+tool_highlight(const RjValue *args, McpResult *r)
+{
+    const RjValue *quotes = rj_get(args, "quotes");
+    if (!quotes || quotes->type != RJ_ARR) {
+        res_fail(r, "quotes must be a list of passages");
+        return;
+    }
+    GString *call = g_string_new("highlight(");
+    rj_write(call, quotes);
+    g_string_append_c(call, ')');
+    char *error = NULL;
+    char *text = page_call(arg_tab(args), call->str, &error);
+    g_string_free(call, TRUE);
+    if (!text) {
+        res_fail(r, "%s", error);
+        g_free(error);
+        return;
+    }
+    res_add(r, "%s", text);
+    g_free(text);
+}
+
+static void
 tool_javascript(const RjValue *args, McpResult *r)
 {
     int tab = arg_tab(args);
@@ -1092,6 +1149,10 @@ static const McpTool tools[] = {
       "Return the page's readable text (title, URL and body text) without markup.",
       "{\"type\":\"object\",\"properties\":{\"max_chars\":{\"type\":\"integer\",\"description\":\"Truncate after this many characters (default 100000).\"}," TAB_PROP "}}",
       tool_get_page_text },
+    { "highlight", "Highlight passages",
+      "Mark passages in the page so the user sees where an answer comes from. Each quote must be text of the page, word for word. Replaces earlier marks.",
+      "{\"type\":\"object\",\"properties\":{\"quotes\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Up to 12 passages, each copied exactly from the page.\"}," TAB_PROP "},\"required\":[\"quotes\"]}",
+      tool_highlight },
     { "wait", "Wait", "Wait for a number of milliseconds (at most 30000), e.g. for a page to update.",
       "{\"type\":\"object\",\"properties\":{\"ms\":{\"type\":\"integer\",\"description\":\"Milliseconds to wait (default 1000).\"}}}",
       tool_wait },
@@ -1220,6 +1281,7 @@ handle_tools_call(const RjValue *id, const RjValue *params)
         return;
     }
     McpResult res = { g_string_new(NULL), NULL, FALSE };
+    mcp.call++;
     tool->fn(args && args->type == RJ_OBJ ? args : NULL, &res);
     GString *s = g_string_new("{\"content\":[");
     if (res.image) {

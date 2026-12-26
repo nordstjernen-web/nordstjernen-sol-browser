@@ -5243,6 +5243,40 @@ static const char k_about_nordstjernen_template[] =
     "<span class=\"sw\"><input type=\"checkbox\" id=\"" id "\">" \
     "<span></span></span></label>"
 
+#ifdef NS_HAVE_AGENT
+#define SETTINGS_AGENT_NAV \
+    "<a href=\"#agent\">" SETTINGS_NAV_ICON( \
+        "<path d=\"M8 .5 8.7 6.4 10.6 5.4 9.6 7.3 15.5 8 9.6 8.7 10.6 10.6 " \
+        "8.7 9.6 8 15.5 7.3 9.6 5.4 10.6 6.4 8.7 .5 8 6.4 7.3 5.4 5.4 7.3 6.4z\"/>") \
+    "Agent</a>"
+#define SETTINGS_AGENT_SECTION \
+    "<section id=\"agent\"><h2 class=\"group-label\">Agent</h2>" \
+    "<div class=\"card\">\n" \
+    SETTINGS_SWITCH("agent_enabled", \
+        "Turn on the agent", \
+        "Ask about a page or give the browser a task, in a panel beside the " \
+        "page. It runs your own Claude Code on this computer. When you ask, " \
+        "it sends what it reads to your Claude account. Starts after you " \
+        "restart the browser.") \
+    SETTINGS_SWITCH("agent_always_accept", \
+        "Always accept", \
+        "The agent works on its own: it clicks, types, opens sites and runs " \
+        "scripts without a question. " \
+        "Text on a page can then steer it, and nothing stops to ask you. " \
+        "Password and payment fields stay off limits.") \
+    SETTINGS_SWITCH("agent_javascript", \
+        "Let the agent run JavaScript", \
+        "It shows you the whole script and asks first, unless it may act " \
+        "without asking.") \
+    "</div></section>\n"
+#define SETTINGS_AGENT_TOGGLES \
+    ",'agent_enabled','agent_always_accept','agent_javascript'"
+#else
+#define SETTINGS_AGENT_NAV ""
+#define SETTINGS_AGENT_SECTION ""
+#define SETTINGS_AGENT_TOGGLES ""
+#endif
+
 static const char k_about_settings_html[] =
 "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\n"
 "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
@@ -5330,6 +5364,7 @@ static const char k_about_settings_html[] =
     "<rect x=\"2.25\" y=\"2.75\" width=\"11.5\" height=\"10.5\""
     " rx=\"2\"/><path d=\"M2.25 6h11.5\"/>")
     "Content</a>"
+SETTINGS_AGENT_NAV
 "<a href=\"#plugins\">" SETTINGS_NAV_ICON(
     "<path d=\"M6.25 2.75h3.5v2.5h3.5v3h-1.5a1.5 1.5 0 0 0 0 3h1.5v2H2.75v-2"
     "h1.5a1.5 1.5 0 0 0 0-3h-1.5v-3h3.5z\"/>")
@@ -5428,6 +5463,7 @@ SETTINGS_SWITCH("cache_enabled",
     "Cache",
     "Keep copies of pages and files to load them faster.")
 "</div></section>\n"
+SETTINGS_AGENT_SECTION
 "<section id=\"plugins\"><h2 class=\"group-label\">Plug-ins</h2>"
 "<div class=\"card\">"
 "<div class=\"danger-row\"><span class=\"txt\"><span class=\"lbl\">"
@@ -5475,7 +5511,7 @@ SETTINGS_SWITCH("cache_enabled",
 "var toggles=['do_not_track','global_privacy_control','safe_browsing',"
 "'strip_tracking_params','https_first','remote_control','images_enabled',"
 "'javascript_enabled','webgl_enabled','webgpu_enabled','local_storage_enabled',"
-"'cache_enabled'];\n"
+"'cache_enabled'" SETTINGS_AGENT_TOGGLES "];\n"
 "var loaded=false,toastTimer=0;\n"
 "function toast(t){var s=$('status');s.textContent=t;s.className='toast show';"
 "clearTimeout(toastTimer);toastTimer=setTimeout(function(){"
@@ -5694,7 +5730,8 @@ about_settings_json(void)
         "\"images_enabled\":%s,\"javascript_enabled\":%s,"
         "\"webgl_enabled\":%s,\"webgpu_enabled\":%s,"
         "\"local_storage_enabled\":%s,\"cache_enabled\":%s,"
-        "\"remote_control\":%s}",
+        "\"remote_control\":%s,\"agent_enabled\":%s,"
+        "\"agent_always_accept\":%s,\"agent_javascript\":%s}",
         home, eng, c ? (int)c->cookie_policy : 1, proxy, no_proxy,
         (c && c->do_not_track) ? "true" : "false",
         (c && c->global_privacy_control) ? "true" : "false",
@@ -5707,7 +5744,10 @@ about_settings_json(void)
         (c && c->webgpu_enabled) ? "true" : "false",
         (c && c->local_storage_enabled) ? "true" : "false",
         (c && c->cache_enabled) ? "true" : "false",
-        (c && c->remote_control) ? "true" : "false");
+        (c && c->remote_control) ? "true" : "false",
+        (c && c->agent_enabled) ? "true" : "false",
+        (c && c->agent_always_accept) ? "true" : "false",
+        (c && c->agent_javascript) ? "true" : "false");
     ns_config_unlock();
     g_free(home);
     g_free(eng);
@@ -5769,6 +5809,12 @@ about_settings_save(const char *form)
         c->cache_enabled = atoi(v) != 0;
     if ((v = g_hash_table_lookup(q, "remote_control")))
         c->remote_control = atoi(v) != 0;
+    if ((v = g_hash_table_lookup(q, "agent_enabled")))
+        c->agent_enabled = atoi(v) != 0;
+    if ((v = g_hash_table_lookup(q, "agent_always_accept")))
+        c->agent_always_accept = atoi(v) != 0;
+    if ((v = g_hash_table_lookup(q, "agent_javascript")))
+        c->agent_javascript = atoi(v) != 0;
     ns_config_save(NULL);
     ns_config_unlock();
     g_hash_table_destroy(q);

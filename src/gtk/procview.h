@@ -53,6 +53,7 @@ void        ns_proc_view_set_notify(NsProcView *view, NsProcNotify cb,
 
 void        ns_proc_view_set_private(NsProcView *view, gboolean private_mode);
 gboolean    ns_proc_view_is_private(NsProcView *view);
+gboolean    ns_proc_view_has_selection(NsProcView *view);
 
 void ns_proc_view_load(NsProcView *view, const char *url);
 
@@ -145,6 +146,8 @@ void     ns_proc_view_remote_geometry(NsProcView *view, int *width,
                                       int *scroll_y, double *scale);
 GBytes  *ns_proc_view_remote_screenshot(NsProcView *view, int *out_w,
                                         int *out_h);
+void     ns_proc_view_remote_pointer(NsProcView *view, double *x, double *y);
+GtkWidget *ns_proc_view_overlay(NsProcView *view);
 
 G_END_DECLS
 
