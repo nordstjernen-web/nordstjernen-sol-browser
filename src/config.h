@@ -40,7 +40,9 @@ typedef struct ns_config {
     char  *no_proxy;
     char  *doh_url;
     char  *gsk_renderer;
+    char  *agent_program;
     char  *agent_model;
+    char  *agent_codex_model;
     ns_referer_policy      referer_policy;
     ns_cookie_policy       cookie_policy;
     ns_color_scheme_pref   color_scheme;

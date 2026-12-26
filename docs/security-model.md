@@ -337,12 +337,14 @@ Both bind loopback only.
   `ns_agent_session_check` (`src/gtk/agentsession.c`) first: tab scope, no
   browser pages, the per-site `agent` capability, no password or payment
   fields. The agent program runs outside the shell's sandbox, started by a
-  broker that launches one fixed program and writes every message it
-  receives (`src/gtk/agentlink.c`). The shell can send the broker a port, a
-  token, a prompt, a cancel and a model name, never a command or a start
-  option, so a compromised shell cannot use it to leave its sandbox. The
-  broker closes a program that reports any tool besides the browser's, and
-  the shell accepts no command from the chat before that check passed.
+  broker that launches one of two known programs (Claude Code, Codex), or
+  their installer, sign-in or updater, and writes every message they receive
+  (`src/gtk/agentlink.c`). The shell can send the broker a program name, a
+  port, a token, a prompt, a cancel, a model name and one of three job names,
+  never a command or a start option, so a compromised shell cannot use it to
+  leave its sandbox. The broker closes a program that has any tool besides the
+  browser's, and the shell accepts no command from the chat before that check
+  passed.
 
 ## Known gaps
 
@@ -365,9 +367,9 @@ Both bind loopback only.
   reported address. A form POST over 16 MB to another site likewise loads
   in the renderer that sent it.
 - The shell has no seccomp filter (see "Linux sandbox" above).
-- The agent program is not confined by the browser. Claude Code is started
-  with its own tools off and the broker checks the tool list it reports, but
-  that report comes from the program itself. Password fields are recognised
+- The agent program is not confined by the browser. It is started with its
+  own tools off and the broker checks what it reports about them, but that
+  report comes from the program itself. Password fields are recognised
   by a heuristic in the page process (`docs/agent-panel.md`, "What these
   rules do not cover").
 - Extensions have no permission model (content scripts are injected by

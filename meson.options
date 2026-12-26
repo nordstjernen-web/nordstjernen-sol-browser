@@ -29,7 +29,7 @@ option('libav', type: 'feature', value: 'auto',
 option('pdfjs', type: 'feature', value: 'auto',
        description: 'Show PDF documents with PDF.js, run as sandboxed script inside the engine. The pinned pdfjs-dist release is fetched through subprojects/pdfjs-dist.wrap and embedded at build time, never committed. Auto: used when the wrap can be fetched or is already in subprojects/. Without it a PDF shows a notice with a link to the file.')
 option('agent', type: 'feature', value: 'auto',
-       description: 'Build the agent panel, which runs the user\'s own Claude Code beside the page (off at run time until turned on in Settings). Disable to leave all of it out of the build.')
+       description: 'Build the agent panel, which runs the user\'s own Claude Code or Codex beside the page (off at run time until turned on in Settings). Disable to leave all of it out of the build.')
 option('enchant', type: 'feature', value: 'auto',
        description: 'Spell-check editable text through Enchant. Auto: used when present. Disable to leave spell-checking out of the build.')
 option('webgpu', type: 'feature', value: 'auto',

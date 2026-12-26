@@ -5,7 +5,7 @@
 
 #include <gtk/gtk.h>
 
-#include "acp.h"
+#include "agentchat.h"
 
 G_BEGIN_DECLS
 
@@ -15,7 +15,7 @@ NsAgentSteps *ns_agent_steps_new(void);
 void          ns_agent_steps_free(NsAgentSteps *steps);
 GtkWidget    *ns_agent_steps_widget(NsAgentSteps *steps);
 char         *ns_agent_steps_update(NsAgentSteps *steps, const char *call_id,
-                                    const char *tool, NsAcpToolState state,
+                                    const char *tool, NsAgentChatToolState state,
                                     const RjValue *input, const char *output);
 gboolean      ns_agent_steps_has(NsAgentSteps *steps, const char *call_id);
 gboolean      ns_agent_steps_live(NsAgentSteps *steps);

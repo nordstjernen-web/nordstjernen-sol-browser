@@ -4,9 +4,9 @@
 
 #include <string.h>
 
-#include "acp.h"
 #include "agentactivity.h"
 #include "agentanswer.h"
+#include "agentchat.h"
 #include "agentfx.h"
 #include "agentmarks.h"
 #include "agentproc.h"
@@ -39,6 +39,41 @@ typedef struct {
     NsAgentPanel *panel;
 } SelectionProbe;
 
+typedef struct {
+    const char *job;
+    const char *icon;
+    const char *title;
+    const char *text;
+    const char *button;
+    const char *busy;
+    const char *failed;
+} SetupStep;
+
+static const SetupStep setup_install = {
+    NS_AGENT_JOB_INSTALL, "nordstjernen-downloads-symbolic", "Set up %s",
+    "The agent is %s, working with your own account. The browser can install "
+    "it for you from its official site. It takes about a minute.",
+    "Install", "Installing %s",
+    "The installation did not finish. Check your internet connection and try "
+    "again."
+};
+
+static const SetupStep setup_sign_in = {
+    NS_AGENT_JOB_SIGN_IN, "nordstjernen-agent-you-symbolic", "Sign in to %s",
+    "The agent works with your own account. The sign-in page opens in your "
+    "browser.",
+    "Sign in", "Finish the sign-in on the page that opened",
+    "The sign-in did not finish."
+};
+
+static const SetupStep setup_update = {
+    NS_AGENT_JOB_UPDATE, "nordstjernen-reload-symbolic", "Update %s",
+    "The version on this computer did not start with the browser. An update "
+    "usually fixes that.",
+    "Update", "Updating %s",
+    "The update did not finish. Check your internet connection and try again."
+};
+
 struct NsAgentPanel {
     NsAgentHost     host;
     gpointer        host_data;
@@ -64,7 +99,7 @@ struct NsAgentPanel {
     GtkWidget      *model_button;
     GtkWidget      *mode_button;
     NsAgentSession *session;
-    NsAcp          *acp;
+    NsAgentChat    *chat;
     NsAgentMarks   *marks;
     NsAgentState    state;
     int             state_tab;
@@ -84,6 +119,12 @@ struct NsAgentPanel {
     char           *next_request;
     char           *selection;
     SelectionProbe *probe;
+    char           *program;
+    GtkWidget      *request;
+    NsAgentProc    *setup;
+    const SetupStep *setup_step;
+    char           *sign_in_url;
+    gboolean        send_when_ready;
     double          drag_width;
     gboolean        follow;
     guint           follow_idle;
@@ -98,6 +139,10 @@ static void chips_sync(NsAgentPanel *p);
 static void panel_drop_session(NsAgentPanel *p);
 static void intro_sync(NsAgentPanel *p);
 static void ask_to_always_accept(NsAgentPanel *p);
+static void composer_submit(NsAgentPanel *p);
+static void composer_put(NsAgentPanel *p, const char *text);
+static char *composer_text(NsAgentPanel *p);
+static void use_program(NsAgentPanel *p, const char *program);
 
 static void
 install_agent_css(void)
@@ -135,22 +180,22 @@ ns_agent_enabled(void)
 }
 
 static char *
-config_model(void)
-{
-    ns_config_lock();
-    const ns_config *cfg = ns_config_get();
-    char *model = g_strdup(cfg && cfg->agent_model ? cfg->agent_model : "");
-    ns_config_unlock();
-    return model;
-}
-
-static void
-config_store_model(const char *model)
+config_copy(gsize offset)
 {
     ns_config_lock();
     ns_config *cfg = ns_config_mut();
-    g_free(cfg->agent_model);
-    cfg->agent_model = g_strdup(model);
+    char *value = g_strdup(G_STRUCT_MEMBER(char *, cfg, offset));
+    ns_config_unlock();
+    return value ? value : g_strdup("");
+}
+
+static void
+config_store(gsize offset, const char *value)
+{
+    ns_config_lock();
+    char **slot = G_STRUCT_MEMBER_P(ns_config_mut(), offset);
+    g_free(*slot);
+    *slot = g_strdup(value);
     ns_config_save(NULL);
     ns_config_unlock();
 }
@@ -354,20 +399,6 @@ card_new(const char *icon, const char *title, const char *text)
 }
 
 static void
-card_add_command(GtkWidget *card, const char *what, const char *command)
-{
-    gtk_box_append(GTK_BOX(card), ns_agent_label(what, "ns-agent-card-text"));
-    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-    gtk_widget_add_css_class(row, "ns-agent-command");
-    GtkWidget *label = ns_agent_label(command, "ns-agent-command-text");
-    gtk_widget_set_hexpand(label, TRUE);
-    gtk_box_append(GTK_BOX(row), label);
-    gtk_box_append(GTK_BOX(row),
-                   ns_agent_copy_button(command, ns_i18n("Copy command")));
-    gtk_box_append(GTK_BOX(card), row);
-}
-
-static void
 log_receipt(NsAgentPanel *p, const char *icon, const char *text)
 {
     log_add(p, glyph_row("ns-agent-receipt", icon, text,
@@ -401,9 +432,9 @@ on_answer_link(const char *url, gpointer data)
 }
 
 static void
-on_acp_text(NsAcp *acp, const char *chunk, gpointer data)
+on_chat_text(NsAgentChat *chat, const char *chunk, gpointer data)
 {
-    (void)acp;
+    (void)chat;
     NsAgentPanel *p = data;
     if (!p->answer) {
         p->answer = ns_agent_answer_new(on_answer_link, p);
@@ -436,11 +467,11 @@ steps_for_call(NsAgentPanel *p, const char *call_id)
 }
 
 static void
-on_acp_tool(NsAcp *acp, const char *call_id, const char *tool,
-            NsAcpToolState state, const RjValue *input, const char *output,
+on_chat_tool(NsAgentChat *chat, const char *call_id, const char *tool,
+            NsAgentChatToolState state, const RjValue *input, const char *output,
             gpointer data)
 {
-    (void)acp;
+    (void)chat;
     NsAgentPanel *p = data;
     char *now = ns_agent_steps_update(steps_for_call(p, call_id), call_id, tool,
                                       state, input, output);
@@ -777,9 +808,9 @@ turn_close(NsAgentPanel *p)
 }
 
 static void
-on_acp_turn_done(NsAcp *acp, const char *stop_reason, gpointer data)
+on_chat_turn_done(NsAgentChat *chat, const char *stop_reason, gpointer data)
 {
-    (void)acp;
+    (void)chat;
     NsAgentPanel *p = data;
     turn_close(p);
     gboolean stopped = p->taken_over || !strcmp(stop_reason, "cancelled");
@@ -830,7 +861,6 @@ on_new_chat(GtkButton *b, gpointer data)
 static void
 on_reconnect(GtkButton *b, gpointer data)
 {
-    (void)b;
     NsAgentPanel *p = data;
     if (p->failure_card)
         gtk_box_remove(GTK_BOX(p->log), p->failure_card);
@@ -838,80 +868,219 @@ on_reconnect(GtkButton *b, gpointer data)
     panel_drop_session(p);
     panel_start(p);
     intro_sync(p);
-    gtk_widget_grab_focus(p->text);
+    if (b)
+        gtk_widget_grab_focus(p->text);
+}
+
+static void
+setup_drop(NsAgentPanel *p)
+{
+    if (p->setup)
+        ns_agent_proc_close(g_steal_pointer(&p->setup));
+    g_clear_pointer(&p->sign_in_url, g_free);
+}
+
+static void
+show_card(NsAgentPanel *p, GtkWidget *card)
+{
+    if (p->failure_card)
+        gtk_box_remove(GTK_BOX(p->log), p->failure_card);
+    weak_clear((gpointer *)&p->failure_card);
+    weak_set((gpointer *)&p->failure_card, card);
+    log_add(p, card);
+}
+
+static void setup_show(NsAgentPanel *p, const SetupStep *step, gboolean failed);
+static void setup_show_busy(NsAgentPanel *p);
+
+static void
+on_setup_line(char kind, const char *line, gpointer data)
+{
+    NsAgentPanel *p = data;
+    if (p->sign_in_url)
+        return;
+    p->sign_in_url = g_strdup_printf("%c%s", kind, line);
+    setup_show_busy(p);
+}
+
+static void
+on_setup_exit(const char *reason, gpointer data)
+{
+    NsAgentPanel *p = data;
+    gboolean done = !strcmp(reason, NS_AGENT_EXIT_DONE);
+    setup_drop(p);
+    if (done)
+        on_reconnect(NULL, p);
+    else
+        setup_show(p, p->setup_step, TRUE);
+}
+
+static void
+on_setup_start(GtkButton *b, gpointer data)
+{
+    (void)b;
+    NsAgentPanel *p = data;
+    setup_drop(p);
+    g_autofree char *what = g_strdup_printf("%s %s", p->setup_step->job,
+                                            p->program);
+    p->setup = ns_agent_proc_run_job(what, on_setup_line, on_setup_exit, p);
+    setup_show_busy(p);
+}
+
+static void
+on_setup_cancel(GtkButton *b, gpointer data)
+{
+    (void)b;
+    NsAgentPanel *p = data;
+    setup_drop(p);
+    setup_show(p, p->setup_step, FALSE);
+}
+
+static void
+on_setup_page(GtkButton *b, gpointer data)
+{
+    (void)b;
+    NsAgentPanel *p = data;
+    p->host.open_url(p->host_data, p->sign_in_url
+                                       ? p->sign_in_url
+                                       : ns_agent_program_page(p->program));
 }
 
 static GtkWidget *
-failure_card_new(NsAgentPanel *p, NsAcpFailure why, const char *detail)
+quiet_button(const char *label, GCallback cb, gpointer data)
 {
-    GtkWidget *card;
-    char *title = NULL;
-    const char *again = ns_i18n("Try again");
-    if (why == NS_ACP_FAIL_MISSING) {
-        title = ns_agent_filled(ns_i18n("Connect %s to the browser"),
-                                NS_AGENT_PROGRAM_NAME);
-        card = card_new("nordstjernen-agent-symbolic", title,
-                        ns_i18n("The agent runs on this computer with your own "
-                                "account. Run these two commands in a "
-                                "terminal."));
-        card_add_command(card, ns_i18n("1. Install the adapter"),
-                         NS_AGENT_INSTALL_COMMAND);
-        card_add_command(card, ns_i18n("2. Sign in, if you have not yet"),
-                         NS_AGENT_SIGN_IN_COMMAND);
-        again = ns_i18n("I did it, connect");
-    } else if (why == NS_ACP_FAIL_SIGN_IN) {
-        title = ns_agent_filled(ns_i18n("Sign in to %s first"),
-                                NS_AGENT_PROGRAM_NAME);
-        card = card_new("nordstjernen-agent-you-symbolic", title, NULL);
-        card_add_command(card, ns_i18n("Run this in a terminal and sign in."),
-                         NS_AGENT_SIGN_IN_COMMAND);
-        again = ns_i18n("I did it, connect");
-    } else if (why == NS_ACP_FAIL_OWN_TOOLS) {
-        title = g_strdup(
-            detail && *detail
-                ? ns_i18n("Stopped: the agent has tools of its own")
-                : ns_i18n("Stopped: the agent did not list its tools"));
-        card = card_new(
-            "nordstjernen-warning-symbolic", title,
-            ns_i18n("The browser starts the agent with only the browser "
-                    "tools. This version of the adapter did not follow that, "
-                    "so the browser closed it. Update the adapter and try "
-                    "again."));
-        card_add_command(card, ns_i18n("Update the adapter"),
-                         NS_AGENT_INSTALL_COMMAND);
-    } else {
-        title = ns_agent_filled(ns_i18n("%s stopped"), NS_AGENT_PROGRAM_NAME);
-        card = card_new("nordstjernen-warning-symbolic", title,
-                        detail && *detail
-                            ? detail
-                            : ns_i18n("The agent program ended. Your chat is "
-                                      "still here, but the agent no longer "
-                                      "remembers it."));
-    }
-    g_free(title);
-    gtk_box_append(GTK_BOX(card), action_button(again, TRUE,
+    GtkWidget *b = gtk_button_new_with_label(label);
+    gtk_widget_add_css_class(b, "ns-agent-quiet");
+    g_signal_connect(b, "clicked", cb, data);
+    return b;
+}
+
+static const char *
+other_program(NsAgentPanel *p)
+{
+    return !g_strcmp0(p->program, NS_AGENT_PROGRAM_CODEX)
+        ? NS_AGENT_PROGRAM_CLAUDE : NS_AGENT_PROGRAM_CODEX;
+}
+
+static void
+on_use_other(GtkButton *b, gpointer data)
+{
+    (void)b;
+    NsAgentPanel *p = data;
+    gboolean send = p->send_when_ready;
+    g_autofree char *asked = composer_text(p);
+    use_program(p, other_program(p));
+    gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(p->text)),
+                             "", 0);
+    if (*asked)
+        composer_put(p, asked);
+    p->send_when_ready = send;
+}
+
+static void
+setup_show(NsAgentPanel *p, const SetupStep *step, gboolean failed)
+{
+    p->setup_step = step;
+    const char *label = ns_agent_program_label(p->program);
+    g_autofree char *title = ns_agent_filled(ns_i18n(step->title), label);
+    g_autofree char *text = ns_agent_filled(
+        ns_i18n(failed ? step->failed : step->text), label);
+    GtkWidget *card = card_new(step->icon, title, text);
+    gtk_box_append(GTK_BOX(card),
+                   action_button(failed ? ns_i18n("Try again")
+                                        : ns_i18n(step->button), TRUE,
+                                 G_CALLBACK(on_setup_start), p));
+    if (failed && step == &setup_install)
+        gtk_box_append(GTK_BOX(card),
+                       quiet_button(ns_i18n("Open the download page"),
+                                    G_CALLBACK(on_setup_page), p));
+    g_autofree char *other = ns_agent_filled(
+        ns_i18n("Use %s instead"), ns_agent_program_label(other_program(p)));
+    gtk_box_append(GTK_BOX(card),
+                   quiet_button(other, G_CALLBACK(on_use_other), p));
+    show_card(p, card);
+}
+
+static void
+setup_show_busy(NsAgentPanel *p)
+{
+    const char *label = ns_agent_program_label(p->program);
+    g_autofree char *title = ns_agent_filled(ns_i18n(p->setup_step->title),
+                                             label);
+    g_autofree char *doing = ns_agent_filled(ns_i18n(p->setup_step->busy),
+                                             label);
+    GtkWidget *card = card_new(p->setup_step->icon, title, NULL);
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, ns_ui_px(10));
+    GtkWidget *ring = ns_agent_mark_new(NS_AGENT_MARK_RING, ns_ui_px(14));
+    gtk_widget_add_css_class(ring, "ns-agent-ring");
+    GtkWidget *busy = ns_agent_label(doing, "ns-agent-card-text");
+    gtk_widget_set_hexpand(busy, TRUE);
+    gtk_box_append(GTK_BOX(row), ring);
+    gtk_box_append(GTK_BOX(row), busy);
+    gtk_box_append(GTK_BOX(card), row);
+    if (p->sign_in_url)
+        gtk_box_append(GTK_BOX(card),
+                       action_button(ns_i18n("Open the sign-in page"), FALSE,
+                                     G_CALLBACK(on_setup_page), p));
+    gtk_box_append(GTK_BOX(card),
+                   quiet_button(ns_i18n("Cancel"), G_CALLBACK(on_setup_cancel),
+                                p));
+    show_card(p, card);
+}
+
+static GtkWidget *
+failure_card_new(NsAgentPanel *p, NsAgentChatFailure why, const char *detail)
+{
+    const char *label = ns_agent_program_label(p->program);
+    g_autofree char *stopped = ns_agent_filled(ns_i18n("%s stopped"), label);
+    g_autofree char *closed = ns_agent_filled(
+        ns_i18n("The browser starts the agent with only the browser tools. %s "
+                "did not follow that, so the browser closed it."), label);
+    gboolean own_tools = why == NS_AGENT_CHAT_FAIL_OWN_TOOLS;
+    const char *title = !own_tools ? stopped
+        : detail && *detail ? ns_i18n("Stopped: the agent has tools of its own")
+                            : ns_i18n("Stopped: the agent did not list its tools");
+    GtkWidget *card = card_new(
+        "nordstjernen-warning-symbolic", title,
+        own_tools
+            ? closed
+            : ns_i18n("The agent program ended. Your chat is still here, but "
+                      "the agent no longer remembers it."));
+    gtk_box_append(GTK_BOX(card), action_button(ns_i18n("Try again"), TRUE,
                                                 G_CALLBACK(on_reconnect), p));
     return card;
 }
 
 static void
-on_acp_failed(NsAcp *acp, NsAcpFailure why, const char *detail, gpointer data)
+on_chat_failed(NsAgentChat *chat, NsAgentChatFailure why, const char *detail,
+               gpointer data)
 {
-    (void)acp;
+    (void)chat;
     NsAgentPanel *p = data;
     turn_close(p);
     p->answer = NULL;
-    if (p->failure_card)
-        gtk_box_remove(GTK_BOX(p->log), p->failure_card);
-    weak_clear((gpointer *)&p->failure_card);
-    GtkWidget *card = failure_card_new(p, why, detail);
-    weak_set((gpointer *)&p->failure_card, card);
-    log_add(p, card);
+    gboolean setup = why == NS_AGENT_CHAT_FAIL_MISSING ||
+                     why == NS_AGENT_CHAT_FAIL_SIGN_IN ||
+                     why == NS_AGENT_CHAT_FAIL_NOT_STARTED;
+    if (setup)
+        setup_show(p, why == NS_AGENT_CHAT_FAIL_MISSING ? &setup_install
+                      : why == NS_AGENT_CHAT_FAIL_SIGN_IN ? &setup_sign_in
+                                                          : &setup_update,
+                   FALSE);
+    else
+        show_card(p, failure_card_new(p, why, detail));
     gboolean unanswered = p->state == NS_AGENT_WORKING;
     panel_set_state(p, NS_AGENT_IDLE, p->state_tab);
-    char *again = g_steal_pointer(&p->next_request);
-    if (!again && unanswered)
-        again = g_strdup(p->last_request);
+    char *next = g_steal_pointer(&p->next_request);
+    char *again = next;
+    if (unanswered)
+        again = next ? g_strconcat(p->last_request, "\n\n", next, NULL)
+                     : g_strdup(p->last_request);
+    if (again != next)
+        g_free(next);
+    p->send_when_ready = setup && unanswered;
+    if (p->send_when_ready && p->request)
+        gtk_box_remove(GTK_BOX(p->log), p->request);
     if (again) {
         chips_sync(p);
         composer_put(p, again);
@@ -922,9 +1091,10 @@ on_acp_failed(NsAcp *acp, NsAcpFailure why, const char *detail, gpointer data)
 static void
 model_button_sync(NsAgentPanel *p)
 {
-    const char *name = p->acp ? ns_acp_model_name(p->acp) : NULL;
+    const char *name = p->chat ? ns_agent_chat_model_name(p->chat) : NULL;
     gtk_menu_button_set_label(GTK_MENU_BUTTON(p->model_button),
-                              name && *name ? name : NS_AGENT_PROGRAM_NAME);
+                              name && *name
+                                  ? name : ns_agent_program_label(p->program));
 }
 
 static void
@@ -941,25 +1111,39 @@ mode_button_sync(NsAgentPanel *p)
 }
 
 static void
-on_acp_ready(NsAcp *acp, gpointer data)
+on_chat_program(NsAgentChat *chat, const char *id, gpointer data)
 {
-    (void)acp;
-    model_button_sync(data);
+    (void)chat;
+    NsAgentPanel *p = data;
+    g_free(p->program);
+    p->program = g_strdup(id);
+    model_button_sync(p);
 }
 
 static void
-on_acp_turn_started(NsAcp *acp, gpointer data)
+on_chat_ready(NsAgentChat *chat, gpointer data)
 {
-    (void)acp;
+    (void)chat;
+    NsAgentPanel *p = data;
+    model_button_sync(p);
+    if (p->send_when_ready && p->state == NS_AGENT_IDLE)
+        composer_submit(p);
+    p->send_when_ready = FALSE;
+}
+
+static void
+on_chat_turn_started(NsAgentChat *chat, gpointer data)
+{
+    (void)chat;
     NsAgentPanel *p = data;
     if (p->session)
         ns_agent_session_begin_turn(p->session);
 }
 
 static void
-on_acp_checked(NsAcp *acp, gpointer data)
+on_chat_checked(NsAgentChat *chat, gpointer data)
 {
-    (void)acp;
+    (void)chat;
     NsAgentPanel *p = data;
     if (p->session)
         ns_agent_session_program_checked(p->session);
@@ -1015,22 +1199,56 @@ on_model_picked(GtkButton *b, gpointer data)
     NsAgentPanel *p = data;
     const char *value = g_object_get_data(G_OBJECT(b), "ns-agent-value");
     gtk_menu_button_popdown(GTK_MENU_BUTTON(p->model_button));
-    if (!p->acp)
+    if (!p->chat)
         return;
-    ns_acp_set_model(p->acp, value);
-    config_store_model(value);
+    ns_agent_chat_set_model(p->chat, value);
+    config_store(!g_strcmp0(p->program, NS_AGENT_PROGRAM_CODEX)
+                     ? G_STRUCT_OFFSET(ns_config, agent_codex_model)
+                     : G_STRUCT_OFFSET(ns_config, agent_model), value);
     model_button_sync(p);
+}
+
+static void
+use_program(NsAgentPanel *p, const char *program)
+{
+    config_store(G_STRUCT_OFFSET(ns_config, agent_program), program);
+    g_free(p->program);
+    p->program = g_strdup(program);
+    panel_reset(p);
+    panel_start(p);
+}
+
+static void
+on_program_picked(GtkButton *b, gpointer data)
+{
+    NsAgentPanel *p = data;
+    const char *program = g_object_get_data(G_OBJECT(b), "ns-agent-value");
+    gtk_menu_button_popdown(GTK_MENU_BUTTON(p->model_button));
+    if (g_strcmp0(program, p->program) != 0)
+        use_program(p, program);
 }
 
 static void
 build_model_menu(GtkMenuButton *button, gpointer data)
 {
     NsAgentPanel *p = data;
+    static const char *const programs[] = { NS_AGENT_PROGRAM_CLAUDE,
+                                            NS_AGENT_PROGRAM_CODEX };
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
     gtk_box_append(GTK_BOX(box),
-                   menu_label(NS_AGENT_PROGRAM_NAME, "ns-agent-menu-head"));
-    const GPtrArray *models = p->acp ? ns_acp_models(p->acp) : NULL;
-    const char *current = p->acp ? ns_acp_model(p->acp) : NULL;
+                   menu_label(ns_i18n("Agent"), "ns-agent-menu-head"));
+    for (gsize i = 0; i < G_N_ELEMENTS(programs); i++) {
+        GtkWidget *opt = menu_option(ns_agent_program_label(programs[i]),
+                                     !g_strcmp0(p->program, programs[i]),
+                                     G_CALLBACK(on_program_picked), p);
+        g_object_set_data(G_OBJECT(opt), "ns-agent-value",
+                          (gpointer)programs[i]);
+        gtk_box_append(GTK_BOX(box), opt);
+    }
+    gtk_box_append(GTK_BOX(box),
+                   menu_label(ns_i18n("Model"), "ns-agent-menu-head"));
+    const GPtrArray *models = p->chat ? ns_agent_chat_models(p->chat) : NULL;
+    const char *current = p->chat ? ns_agent_chat_model(p->chat) : NULL;
     if (!models || models->len == 0) {
         gtk_box_append(GTK_BOX(box),
                        menu_label(ns_i18n("The models appear here when the "
@@ -1041,7 +1259,7 @@ build_model_menu(GtkMenuButton *button, gpointer data)
     }
     GtkWidget *list = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
     for (guint i = 0; i < models->len; i++) {
-        NsAcpChoice *c = g_ptr_array_index(models, i);
+        NsAgentChatChoice *c = g_ptr_array_index(models, i);
         GtkWidget *opt = menu_option(c->name, g_strcmp0(c->value, current) == 0,
                                      G_CALLBACK(on_model_picked), p);
         g_object_set_data_full(G_OBJECT(opt), "ns-agent-value",
@@ -1167,8 +1385,8 @@ panel_usable(NsAgentPanel *p, gboolean explain)
     } else if (!enabled) {
         card = card_new("nordstjernen-agent-symbolic",
                         ns_i18n("The agent is off"),
-                        ns_i18n("Turn it on in Settings. It uses your own "
-                                "Claude Code on this computer, and nothing is "
+                        ns_i18n("Turn it on in Settings. It works with your "
+                                "own Claude or ChatGPT account, and nothing is "
                                 "sent until you ask."));
         GtkWidget *open = action_button(ns_i18n("Open Settings"), TRUE,
                                         NULL, NULL);
@@ -1183,18 +1401,14 @@ panel_usable(NsAgentPanel *p, gboolean explain)
                                 "started. It starts with the browser, before "
                                 "the browser locks itself in its sandbox."));
     }
-    if (p->failure_card)
-        gtk_box_remove(GTK_BOX(p->log), p->failure_card);
-    weak_clear((gpointer *)&p->failure_card);
-    weak_set((gpointer *)&p->failure_card, card);
-    log_add(p, card);
+    show_card(p, card);
     return FALSE;
 }
 
 static void
 panel_start(NsAgentPanel *p)
 {
-    if (p->acp || !panel_usable(p, FALSE))
+    if (p->chat || !panel_usable(p, FALSE))
         return;
     static const NsAgentSessionHooks hooks = {
         .ask = on_session_ask,
@@ -1203,14 +1417,15 @@ panel_start(NsAgentPanel *p)
         .acted = on_session_acted,
         .handoff = on_session_handoff,
     };
-    static const NsAcpEvents events = {
-        .ready = on_acp_ready,
-        .checked = on_acp_checked,
-        .turn_started = on_acp_turn_started,
-        .text = on_acp_text,
-        .tool = on_acp_tool,
-        .turn_done = on_acp_turn_done,
-        .failed = on_acp_failed,
+    static const NsAgentChatEvents events = {
+        .program = on_chat_program,
+        .ready = on_chat_ready,
+        .checked = on_chat_checked,
+        .turn_started = on_chat_turn_started,
+        .text = on_chat_text,
+        .tool = on_chat_tool,
+        .turn_done = on_chat_turn_done,
+        .failed = on_chat_failed,
     };
     p->session = ns_agent_session_new(&hooks, p);
     guint16 port = ns_remote_control_agent_port();
@@ -1222,17 +1437,27 @@ panel_start(NsAgentPanel *p)
             ns_agent_session_free(g_steal_pointer(&p->session));
         return;
     }
-    char *model = config_model();
-    p->acp = ns_acp_new(port, ns_agent_session_token(p->session), model,
-                        &events, p);
-    g_free(model);
+    g_autofree char *program =
+        config_copy(G_STRUCT_OFFSET(ns_config, agent_program));
+    g_autofree char *claude_model =
+        config_copy(G_STRUCT_OFFSET(ns_config, agent_model));
+    g_autofree char *codex_model =
+        config_copy(G_STRUCT_OFFSET(ns_config, agent_codex_model));
+    const NsAgentChatStart start = {
+        .program = program,
+        .port = port,
+        .token = ns_agent_session_token(p->session),
+        .claude_model = claude_model,
+        .codex_model = codex_model,
+    };
+    p->chat = ns_agent_chat_new(&start, &events, p);
     model_button_sync(p);
 }
 
 static void
 panel_drop_session(NsAgentPanel *p)
 {
-    g_clear_pointer(&p->acp, ns_acp_free);
+    g_clear_pointer(&p->chat, ns_agent_chat_free);
     if (p->session)
         ns_agent_session_free(g_steal_pointer(&p->session));
     g_queue_clear_full(&p->questions, question_free);
@@ -1471,9 +1696,12 @@ panel_reset(NsAgentPanel *p)
     g_clear_pointer(&p->selection, g_free);
     weak_clear((gpointer *)&p->retry);
     weak_clear((gpointer *)&p->failure_card);
+    weak_clear((gpointer *)&p->request);
     box_clear(p->log);
     p->handed_off = FALSE;
     p->taken_over = FALSE;
+    setup_drop(p);
+    p->send_when_ready = FALSE;
     panel_drop_session(p);
     gtk_label_set_text(GTK_LABEL(p->title), ns_i18n("Agent"));
     panel_set_state(p, NS_AGENT_IDLE, 0);
@@ -1506,6 +1734,8 @@ log_add_request(NsAgentPanel *p, const char *text, const char *selection)
         gtk_label_set_text(GTK_LABEL(p->title), title);
         g_free(title);
     }
+    weak_clear((gpointer *)&p->request);
+    weak_set((gpointer *)&p->request, bubble);
     log_add(p, bubble);
 }
 
@@ -1533,10 +1763,10 @@ panel_send(NsAgentPanel *p, const char *raw)
         composer_put(p, text);
         return;
     }
-    if (ns_acp_failed(p->acp))
+    if (ns_agent_chat_failed(p->chat))
         panel_drop_session(p);
     panel_start(p);
-    if (!p->acp || !p->session) {
+    if (!p->chat || !p->session) {
         composer_put(p, text);
         return;
     }
@@ -1552,7 +1782,7 @@ panel_send(NsAgentPanel *p, const char *raw)
     log_add_request(p, text, p->selection);
     p->handed_off = FALSE;
     p->taken_over = FALSE;
-    const NsAcpPrompt prompt = {
+    const NsAgentChatPrompt prompt = {
         .tab = tab,
         .url = ns_proc_view_url(v),
         .title = ns_proc_view_title(v),
@@ -1560,7 +1790,7 @@ panel_send(NsAgentPanel *p, const char *raw)
         .text = text,
         .on_its_own = config_always_accept(),
     };
-    ns_acp_prompt(p->acp, &prompt);
+    ns_agent_chat_prompt(p->chat, &prompt);
     g_clear_pointer(&p->selection, g_free);
     g_free(p->last_request);
     p->last_request = g_steal_pointer(&text);
@@ -1976,11 +2206,13 @@ ns_agent_panel_free(NsAgentPanel *p)
         return;
     if (p->probe)
         p->probe->panel = NULL;
-    g_clear_pointer(&p->acp, ns_acp_free);
+    setup_drop(p);
+    g_clear_pointer(&p->chat, ns_agent_chat_free);
     ns_agent_session_free(p->session);
     ns_agent_marks_free(p->marks);
     weak_clear((gpointer *)&p->retry);
     weak_clear((gpointer *)&p->failure_card);
+    weak_clear((gpointer *)&p->request);
     g_clear_handle_id(&p->status_timer, g_source_remove);
     g_clear_handle_id(&p->follow_idle, g_source_remove);
     g_clear_handle_id(&p->render_timer, g_source_remove);
@@ -1990,6 +2222,7 @@ ns_agent_panel_free(NsAgentPanel *p)
     g_free(p->last_request);
     g_free(p->next_request);
     g_free(p->selection);
+    g_free(p->program);
     g_free(p);
 }
 
@@ -2036,8 +2269,8 @@ ns_agent_panel_stop(NsAgentPanel *p)
         return;
     if (p->session)
         ns_agent_session_end_turn(p->session);
-    if (p->acp && ns_acp_busy(p->acp))
-        ns_acp_cancel(p->acp);
+    if (p->chat && ns_agent_chat_busy(p->chat))
+        ns_agent_chat_cancel(p->chat);
     else
         panel_set_state(p, NS_AGENT_IDLE, p->state_tab);
 }

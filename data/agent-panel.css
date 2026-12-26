@@ -152,11 +152,8 @@ window.ns-dark .ns-agent-card { background-color: #272d39; }
 }
 .ns-agent-card-head > image { margin: 1px 10px 0 0; -gtk-icon-size: 16px; color: #b87400; }
 window.ns-dark .ns-agent-card-head > image { color: @ns_agent_gold; }
-.ns-agent-command {
-  padding: 6px 6px 6px 12px; border-radius: 9px;
-  background-color: alpha(currentColor, 0.06);
-}
-.ns-agent-command > label { font-family: monospace; font-size: 12px; }
+.ns-agent-ring { color: #b87400; }
+window.ns-dark .ns-agent-ring { color: @ns_agent_gold; }
 
 .ns-agent button.ns-agent-action {
   min-height: 34px; padding: 0 14px; border: 1px solid alpha(currentColor, 0.18);

@@ -5255,9 +5255,9 @@ static const char k_about_nordstjernen_template[] =
     SETTINGS_SWITCH("agent_enabled", \
         "Turn on the agent", \
         "Ask about a page or give the browser a task, in a panel beside the " \
-        "page. It runs your own Claude Code on this computer. When you ask, " \
-        "it sends what it reads to your Claude account. Starts after you " \
-        "restart the browser.") \
+        "page. It works with your own Claude or ChatGPT account, through " \
+        "Claude Code or Codex on this computer. When you ask, it sends what " \
+        "it reads to that account. Starts after you restart the browser.") \
     SETTINGS_SWITCH("agent_always_accept", \
         "Always accept", \
         "The agent works on its own: it clicks, types, opens sites and runs " \

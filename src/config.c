@@ -130,7 +130,9 @@ static const cfg_field cfg_fields[] = {
     FS(no_proxy,              ""),
     FS(doh_url,               ""),
     FS(gsk_renderer,          "auto"),
+    FS(agent_program,         ""),
     FS(agent_model,           ""),
+    FS(agent_codex_model,     ""),
     FE(referer_policy,        CFG_REFERER,      NS_REFERER_STRICT_ORIGIN_WHEN_CROSS),
     FE(cookie_policy,         CFG_COOKIE,       NS_COOKIE_FIRST_PARTY),
     FE(color_scheme,          CFG_COLOR_SCHEME,    NS_COLOR_SCHEME_PREF_AUTO),
@@ -455,8 +457,8 @@ config_free_strings(ns_config *c)
 
 static const char *const unprompted_keys[] = {
     "speculative_preload", "async_image_decode", "images_enabled",
-    "cache_cap_mb", "cache_enabled", "agent_model",
-    "agent_panel_width",
+    "cache_cap_mb", "cache_enabled", "agent_program",
+    "agent_model", "agent_codex_model", "agent_panel_width",
 };
 
 static const struct { const char *key; const char *value; } safer_values[] = {
@@ -748,7 +750,9 @@ ns_config_dump(void)
     g_string_append_printf(s, "agent_enabled         = %s\n", c->agent_enabled ? "true" : "false");
     g_string_append_printf(s, "agent_always_accept   = %s\n", c->agent_always_accept ? "true" : "false");
     g_string_append_printf(s, "agent_javascript      = %s\n", c->agent_javascript ? "true" : "false");
+    g_string_append_printf(s, "agent_program         = %s\n", c->agent_program);
     g_string_append_printf(s, "agent_model           = %s\n", c->agent_model);
+    g_string_append_printf(s, "agent_codex_model     = %s\n", c->agent_codex_model);
     g_string_append_printf(s, "agent_panel_width     = %d\n", c->agent_panel_width);
     g_string_append_printf(s, "private_mode          = %s\n", c->private_mode ? "true" : "false");
     g_string_append_printf(s, "cache_cap_mb          = %d\n", c->cache_cap_mb);

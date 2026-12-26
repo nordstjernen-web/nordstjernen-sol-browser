@@ -5,8 +5,8 @@ you are looking at, or you give a task, and the agent reads, clicks and
 types in real tabs while you watch. It is off until you turn it on, and
 `-Dagent=disabled` leaves it out of the build.
 
-The browser contains no model and stores no key. It starts **your own
-Claude Code** on this computer and gives it the browser tools of
+The browser contains no model and stores no key. It works with **your own
+Claude Code or Codex** on this computer and gives it the browser tools of
 [remote-control.md](remote-control.md). Your subscription, your login. The
 Nordstjernen project runs no server for this and receives nothing.
 
@@ -14,19 +14,19 @@ Nordstjernen project runs no server for this and receives nothing.
 
 ## Setup
 
-1. Install the Agent Client Protocol adapter for Claude Code:
+**Settings → Agent → Turn on the agent**, confirm the dialog, and restart the
+browser. That is all when Claude Code or Codex is on the computer and signed
+in: the panel finds it by itself, also the Codex inside the ChatGPT app for
+macOS. When both are there it uses Claude Code; the model button switches.
 
-   ```sh
-   npm install -g @agentclientprotocol/claude-agent-acp
-   ```
+Otherwise the panel shows one button at a time. "Install" runs the official
+installer (`https://claude.ai/install.sh` or
+`https://chatgpt.com/codex/install.sh`, the `.ps1` on Windows), "Sign in" runs
+the program's own sign-in, which opens its page in your browser, and "Update"
+runs its own updater when the installed version does not start. A question you
+already typed is sent when that is done.
 
-2. Sign in to Claude Code as you normally do (`claude`).
-3. **Settings → Agent → Turn on the agent**, confirm the dialog, and
-   restart the browser.
-
-When a step is missing, the panel says which one and shows the command.
-
-![The panel when the adapter is missing](agent-panel/setup.png)
+![The panel on a computer without Claude Code](agent-panel/setup.png)
 
 ## Using it
 
@@ -40,7 +40,8 @@ When a step is missing, the panel says which one and shows the command.
   agent is done.
 - **From the address bar**: type a request with spaces and press
   Ctrl+Enter. Enter still searches.
-- **Model** and **Ask first / Always accept** are the two buttons in the box.
+- **The program and its model**, and **Ask first / Always accept**, are the two
+  buttons in the box.
 - **Stop** with the button in the box, the Stop button on the page, or
   Escape. A click or a key press in the page the agent is driving also
   stops it. The turn ends at once: the browser refuses every further command
@@ -79,7 +80,7 @@ or on what a page tells it.
 | Sites | Reading the site you asked from is free. Clicking, typing, and opening or reading any other site needs the per-site **Agent** permission. In "Ask first" the panel asks once per site per chat. While a page loads the agent can do nothing in it, so an answer for one site never counts for the next. "Always allow" is stored in the site permissions next to camera and pop-ups, where you can also block a site. |
 | JavaScript | The `javascript` tool asks every time and shows the whole script. A script longer than 16,000 characters is refused, because nobody can review it. `agent_javascript = false` removes the tool. |
 | Password and payment fields | The agent does not fill them. `form_input` refuses, and typing is refused while such a field has the focus or while the focus is in a frame from another site. The agent types one line or one key at a time, and the focus is checked before each. Their values are masked in what the agent reads. The panel then shows "Your turn". |
-| The program's own tools | Claude Code starts with its file, shell and web tools off. The broker checks the list of tools the program reports when it starts, and closes the program if the list has anything besides the browser tools, or if it calls a tool before the list arrived. The browser accepts no command from the chat until that check passed. |
+| The program's own tools | Both programs start with their file, shell and web tools off, and the browser checks that before it accepts any command from the chat. Claude Code reports its tool list, and anything besides the browser tools closes it. Codex reports no list, so the browser switches off every feature it has and every tool server from your own settings, asks it which servers and features are left, and closes it when one remains or when it starts any step that is not a browser tool. |
 
 ### Always accept
 
@@ -110,24 +111,28 @@ nothing stops to ask you. Use it only for tasks you watch. It is
 
 ```
 GTK shell (sandboxed)               broker (started before the sandbox)
-  agentpanel.c  -- start, prompt, cancel, model -->  agentlink.c  <-- ACP --> claude-agent-acp
-  remotectl.c   <-- loopback, per-chat token --  nordstjernen --mcp  <-- MCP --------^
+  agentpanel.c  -- start, prompt, cancel, model -->  agentlink.c  <-- JSON --> claude or codex
+  remotectl.c   <-- loopback, per-chat token --  nordstjernen --mcp  <-- MCP -----^
 ```
 
 - **`src/gtk/agentproc.c`**: the shell confines itself with Landlock or
   Seatbelt, and a child would inherit that and could not read its own
   login. So `main` starts a small broker (`nordstjernen --agent-broker`)
-  before the sandbox is applied, and only when the agent is enabled.
-- **`src/gtk/agentlink.c`**: runs in the broker and writes every message the
-  program receives: the start options, the one tool server (this browser's
-  own executable), the instructions, the answers to permission requests. The
-  shell can send four things: a port and a token to start with, a prompt, a
-  cancel, and a model from the list the program offered. A shell that was
-  taken over cannot name a command, change the start options or allow
-  another tool. On Windows the shell has no filesystem sandbox and runs the
-  same code in its own process.
-- **`src/gtk/acp.c`**: the panel's view of the conversation: text, steps,
-  models, failures.
+  before the sandbox is applied, and only when the agent is enabled. The
+  broker finds the program and runs the three setup jobs.
+- **`src/gtk/agentlink.c`** with **`agentclaude.c`** (Claude Code's
+  `stream-json` mode) and **`agentcodex.c`** (`codex app-server`): runs in the
+  broker and writes every message the program receives: the start options, the
+  one tool server (this browser's own executable), the instructions, the
+  switches. The shell can send a port and a token, one of two program names, a
+  prompt, a cancel, a model from the list the program offered, and one of three
+  job names. A shell that was taken over cannot name a command, change the
+  start options or allow another tool. The token reaches the program through its
+  environment, not its command line, and the account data the program reports
+  stays in the broker. On Windows the shell has no filesystem sandbox and runs
+  the same code in its own process.
+- **`src/gtk/agentchat.c`**: the panel's view of the conversation: text, steps,
+  models, failures, in one form for both programs.
 - **`src/gtk/agentsession.c`**: one chat. It owns a 256-bit token that
   exists only in memory, the set of tabs, the sites allowed for this
   chat, and the checks in the table above. `remotectl.c` passes every
@@ -144,16 +149,20 @@ GTK shell (sandboxed)               broker (started before the sandbox)
 A setting takes effect at once, also in a running chat: turning the agent off
 stops it, and turning "Always accept" off brings the questions back.
 
-`NS_AGENT_CLAUDE_COMMAND`, read from the environment the browser was started
-in, points at an adapter in another place, and `NS_AGENT_DEBUG=1` lets the
-adapter's own log through to the browser's stderr.
+`NS_AGENT_CLAUDE_COMMAND` and `NS_AGENT_CODEX_COMMAND`, read from the
+environment the browser was started in, point at a program in another place, and
+`NS_AGENT_DEBUG=1` lets the program's own log through to the browser's stderr.
 
 ## Limits
 
-- Claude Code only. Codex was tried and left out: its adapter has no switch
-  for its own shell and file tools.
+- Codex keeps four small tools of its own that cannot be switched off: three
+  that list and read resources of tool servers (only the browser's server is
+  left) and one that asks the user a question (the browser declines it).
 - Mods you installed in `~/.claude/mods` still load in Claude Code. They
   cannot add tools here, because the broker checks the tool list.
+- Both programs change often. When a new version drops an option the browser
+  needs, it does not start, and the panel offers the update button instead of
+  running it with fewer locks.
 - Enabling the agent takes effect after a restart, because the broker must
   exist before the sandbox.
 - What the agent program sends to its provider is covered by that provider's

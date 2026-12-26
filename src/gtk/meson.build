@@ -21,9 +21,11 @@ nordstjernen_gtk_sources = files(
 
 if have_agent
   nordstjernen_gtk_sources += files(
-    'acp.c',
     'agentactivity.c',
     'agentanswer.c',
+    'agentchat.c',
+    'agentclaude.c',
+    'agentcodex.c',
     'agentfx.c',
     'agentlink.c',
     'agentmarks.c',

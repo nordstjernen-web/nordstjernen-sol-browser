@@ -369,7 +369,7 @@ step_show_failure(Step *step, const char *output)
 
 char *
 ns_agent_steps_update(NsAgentSteps *s, const char *call_id, const char *tool,
-                      NsAcpToolState state, const RjValue *input,
+                      NsAgentChatToolState state, const RjValue *input,
                       const char *output)
 {
     Step *step = g_hash_table_lookup(s->steps, call_id);
@@ -381,8 +381,8 @@ ns_agent_steps_update(NsAgentSteps *s, const char *call_id, const char *tool,
         rj_free(step->input);
         step->input = rj_copy(input);
     }
-    gboolean failed = state == NS_ACP_TOOL_FAILED;
-    char *text = step_text(tool, state == NS_ACP_TOOL_DONE,
+    gboolean failed = state == NS_AGENT_CHAT_TOOL_FAILED;
+    char *text = step_text(tool, state == NS_AGENT_CHAT_TOOL_DONE,
                            failed && !strcmp(tool, "type") ? NULL : step->input,
                            failed ? NULL : output);
     if (failed) {
@@ -392,7 +392,7 @@ ns_agent_steps_update(NsAgentSteps *s, const char *call_id, const char *tool,
     }
     gtk_label_set_text(GTK_LABEL(step->label), text);
     ns_agent_shimmer_set_text(step->live, text);
-    if (state == NS_ACP_TOOL_PENDING)
+    if (state == NS_AGENT_CHAT_TOOL_PENDING)
         return text;
     g_free(text);
     step_settle(s, step);

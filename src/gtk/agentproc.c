@@ -1,4 +1,4 @@
-/* Nordstjernen: starts the user's agent program outside the shell sandbox and carries its stdio lines. */
+/* Nordstjernen: starts the agent program outside the shell sandbox, carries its lines and runs its installer and sign-in. */
 
 #include "agentproc.h"
 
@@ -7,16 +7,15 @@
 #include <string.h>
 
 #include "agentlink.h"
+#include "agentprogram.h"
 #include "procview.h"
 
 #ifdef G_OS_WIN32
 #include <windows.h>
 #else
+#include <signal.h>
 #include <unistd.h>
 #endif
-
-#define AGENT_PROGRAM_BINARY   "claude-agent-acp"
-#define AGENT_PROGRAM_OVERRIDE "NS_AGENT_CLAUDE_COMMAND"
 
 typedef struct {
     GOutputStream *out;
@@ -102,6 +101,7 @@ struct Child {
     ChildExitFn       on_exit;
     gpointer          user_data;
     NsAgentLink      *link;
+    gboolean          is_job;
     gboolean          gone;
 #ifdef G_OS_WIN32
     HANDLE            job;
@@ -139,6 +139,10 @@ child_kill(Child *c)
 #ifdef G_OS_WIN32
     if (c->job)
         TerminateJobObject(c->job, 1);
+#else
+    const char *pid = c->proc ? g_subprocess_get_identifier(c->proc) : NULL;
+    if (pid)
+        kill(-(pid_t)g_ascii_strtoll(pid, NULL, 10), SIGKILL);
 #endif
     if (c->proc)
         g_subprocess_force_exit(c->proc);
@@ -177,12 +181,26 @@ child_finish(Child *c, const char *reason)
 static void child_read_next(Child *c);
 
 static void
+job_ended(GObject *src, GAsyncResult *res, gpointer data)
+{
+    Child *c = data;
+    gboolean ended = g_subprocess_wait_finish(G_SUBPROCESS(src), res, NULL);
+    child_finish(c, ended && g_subprocess_get_successful(c->proc)
+                        ? NS_AGENT_EXIT_DONE : NS_AGENT_EXIT_FAILED);
+    child_unref(c);
+}
+
+static void
 child_line_done(GObject *src, GAsyncResult *res, gpointer data)
 {
     Child *c = data;
     gsize len = 0;
     char *line = g_data_input_stream_read_line_finish(G_DATA_INPUT_STREAM(src),
                                                       res, &len, NULL);
+    if (!line && c->is_job && !c->gone) {
+        g_subprocess_wait_async(c->proc, c->cancel, job_ended, c);
+        return;
+    }
     if (!line) {
         child_finish(c, "exited");
         child_unref(c);
@@ -204,6 +222,15 @@ child_read_next(Child *c)
                                         child_line_done, c);
 }
 
+#ifndef G_OS_WIN32
+static void
+own_process_group(gpointer data)
+{
+    (void)data;
+    setpgid(0, 0);
+}
+#endif
+
 static Child *
 child_spawn(char **argv, char **envp, const char *cwd, ChildLineFn on_line,
             ChildExitFn on_exit, gpointer user_data)
@@ -217,6 +244,9 @@ child_spawn(char **argv, char **envp, const char *cwd, ChildLineFn on_line,
         g_subprocess_launcher_set_environ(l, envp);
     if (cwd)
         g_subprocess_launcher_set_cwd(l, cwd);
+#ifndef G_OS_WIN32
+    g_subprocess_launcher_set_child_setup(l, own_process_group, NULL, NULL);
+#endif
     GSubprocess *proc = g_subprocess_launcher_spawnv(
         l, (const char *const *)argv, NULL);
     g_object_unref(l);
@@ -248,17 +278,88 @@ child_to_program(const char *line, gpointer data)
 }
 
 static char *
+sign_in_page(const char *line)
+{
+    const char *start = strstr(line, "https://");
+    if (!start)
+        return NULL;
+    char *url = g_strndup(start, strcspn(start, " \t\r\"'<>"));
+    GUri *uri = g_uri_parse(url, G_URI_FLAGS_NONE, NULL);
+    const char *host = uri ? g_uri_get_host(uri) : NULL;
+    gboolean known = host && (!strcmp(host, "claude.ai") ||
+                              !strcmp(host, "claude.com") ||
+                              !strcmp(host, "auth.openai.com") ||
+                              g_str_has_suffix(host, ".claude.com") ||
+                              g_str_has_suffix(host, ".anthropic.com"));
+    g_clear_pointer(&uri, g_uri_unref);
+    if (!known)
+        g_clear_pointer(&url, g_free);
+    return url;
+}
+
+static char **
+clean_environ(char **envp)
+{
+    static const char *const nested[] = { "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT",
+                                          "CLAUDE_CODE_SSE_PORT" };
+    envp = g_environ_setenv(envp, "CODEX_NON_INTERACTIVE", "true", TRUE);
+    for (gsize i = 0; i < G_N_ELEMENTS(nested); i++)
+        envp = g_environ_unsetenv(envp, nested[i]);
+    return envp;
+}
+
+static char **
+job_argv(const char *job, const NsAgentProgram *program, const char *path)
+{
+    if (!strcmp(job, NS_AGENT_JOB_INSTALL)) {
+#ifdef G_OS_WIN32
+        g_autofree char *script = g_strdup_printf("irm %s.ps1 | iex",
+                                                  program->installer);
+        const char *const install[] = {
+            "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+            "-Command", script, NULL };
+#else
+        g_autofree char *script = g_strdup_printf(
+            "set -e; f=$(mktemp); trap 'rm -f \"$f\"' EXIT; "
+            "curl -fsSL --proto '=https' %s.sh -o \"$f\"; bash \"$f\"",
+            program->installer);
+        const char *const install[] = { "/bin/sh", "-c", script, NULL };
+#endif
+        return g_strdupv((char **)install);
+    }
+    const char *const sign_in[] = { path, program->sign_in[0],
+                                    program->sign_in[1], NULL };
+    const char *const update[] = { path, program->update, NULL };
+    if (path && !strcmp(job, NS_AGENT_JOB_SIGN_IN))
+        return g_strdupv((char **)sign_in);
+    if (path && !strcmp(job, NS_AGENT_JOB_UPDATE))
+        return g_strdupv((char **)update);
+    return NULL;
+}
+
+static const NsAgentProgram *
+job_parse(const char *what, char **job)
+{
+    char **words = g_strsplit(what, " ", 2);
+    const NsAgentProgram *program = g_strv_length(words) == 2
+        ? ns_agent_program_find(words[1]) : NULL;
+    *job = program ? g_strdup(words[0]) : NULL;
+    g_strfreev(words);
+    return program;
+}
+
+#ifdef G_OS_WIN32
+
+static char *
 agent_work_dir(void)
 {
-#ifdef G_OS_WIN32
     char *dir = g_build_filename(g_get_user_cache_dir(), "nordstjernen",
                                  "agent", NULL);
     g_mkdir_with_parents(dir, 0700);
     return dir;
-#else
-    return g_strdup("/");
-#endif
 }
+
+#endif
 
 #ifndef G_OS_WIN32
 
@@ -292,41 +393,56 @@ login_shell_lookup(const char *binary)
 }
 
 static char *
-program_resolve(void)
+runnable(const char *dir, const char *binary)
 {
-    const char *forced = g_getenv(AGENT_PROGRAM_OVERRIDE);
+    char *path = g_build_filename(dir, binary, NULL);
+    if (!g_file_test(path, G_FILE_TEST_IS_EXECUTABLE))
+        g_clear_pointer(&path, g_free);
+    return path;
+}
+
+static char *
+program_resolve(const NsAgentProgram *program)
+{
+    const char *forced = g_getenv(program->override_env);
     if (forced && g_path_is_absolute(forced))
         return g_file_test(forced, G_FILE_TEST_IS_EXECUTABLE)
             ? g_strdup(forced) : NULL;
-    char *found = g_find_program_in_path(AGENT_PROGRAM_BINARY);
-    if (found)
-        return found;
-    const char *home = g_get_home_dir();
-    const char *const dirs[] = { ".local/bin", ".npm-global/bin", ".volta/bin",
-                                 ".bun/bin", NULL };
-    for (int i = 0; dirs[i]; i++) {
-        char *candidate = g_build_filename(home, dirs[i],
-                                           AGENT_PROGRAM_BINARY, NULL);
-        if (g_file_test(candidate, G_FILE_TEST_IS_EXECUTABLE))
-            return candidate;
-        g_free(candidate);
+    char *found = g_find_program_in_path(program->binary);
+    static const char *const dirs[] = { ".local/bin", ".claude/local",
+                                        ".npm-global/bin", ".volta/bin",
+                                        ".bun/bin" };
+    for (gsize i = 0; !found && i < G_N_ELEMENTS(dirs); i++) {
+        g_autofree char *dir = g_build_filename(g_get_home_dir(), dirs[i], NULL);
+        found = runnable(dir, program->binary);
     }
     const char *const system_dirs[] = { "/opt/homebrew/bin", "/usr/local/bin",
-                                        NULL };
-    for (int i = 0; system_dirs[i]; i++) {
-        char *candidate = g_build_filename(system_dirs[i],
-                                           AGENT_PROGRAM_BINARY, NULL);
-        if (g_file_test(candidate, G_FILE_TEST_IS_EXECUTABLE))
-            return candidate;
-        g_free(candidate);
+                                        program->inside_app };
+    for (gsize i = 0; !found && i < G_N_ELEMENTS(system_dirs); i++)
+        if (system_dirs[i])
+            found = runnable(system_dirs[i], program->binary);
+    return found ? found : login_shell_lookup(program->binary);
+}
+
+static const NsAgentProgram *
+program_choose(const char *start, char **path)
+{
+    g_autofree char *wanted = ns_agent_link_wanted_program(start);
+    if (wanted) {
+        *path = program_resolve(ns_agent_program_find(wanted));
+        return ns_agent_program_find(wanted);
     }
-    return login_shell_lookup(AGENT_PROGRAM_BINARY);
+    *path = program_resolve(&ns_agent_claude);
+    if (*path)
+        return &ns_agent_claude;
+    *path = program_resolve(&ns_agent_codex);
+    return *path ? &ns_agent_codex : &ns_agent_claude;
 }
 
 static char **
 program_environ(const char *resolved)
 {
-    char **envp = g_get_environ();
+    char **envp = clean_environ(g_get_environ());
     char *dir = g_path_get_dirname(resolved);
     char *local = g_build_filename(g_get_home_dir(), ".local", "bin", NULL);
     const char *path = g_environ_getenv(envp, "PATH");
@@ -382,37 +498,80 @@ broker_child_exit(Child *c, const char *reason)
 }
 
 static void
+broker_keep(guint id, Child *c)
+{
+    c->id = id;
+    g_hash_table_insert(broker.children, GUINT_TO_POINTER(id), c);
+}
+
+static void
 broker_spawn(guint id, const char *start)
 {
     static const NsAgentLinkHost host = {
         .to_program = child_to_program,
         .to_panel = broker_to_panel,
     };
-    char *resolved = program_resolve();
+    char *resolved = NULL;
+    const NsAgentProgram *program = program_choose(start, &resolved);
     if (!resolved) {
+        g_autofree char *named = g_strdup_printf("%c%s", NS_AGENT_LINE_PROGRAM,
+                                                 program->id);
+        broker_emit('O', id, named);
         broker_emit('X', id, NS_AGENT_EXIT_MISSING);
         return;
     }
-    char *argv[] = { resolved, NULL };
-    char **envp = program_environ(resolved);
-    char *cwd = agent_work_dir();
-    Child *c = child_spawn(argv, envp, cwd, broker_child_line,
-                           broker_child_exit, NULL);
-    if (c)
-        c->link = ns_agent_link_new(broker.self_exe, cwd, start, &host, c);
-    g_free(cwd);
-    g_strfreev(envp);
+    Child *c = NULL;
+    NsAgentLink *link = ns_agent_link_new(program->id, broker.self_exe, start,
+                                          &host);
+    if (link) {
+        char **argv = ns_agent_link_argv(link, resolved);
+        char **envp = ns_agent_link_environ(link, program_environ(resolved));
+        c = child_spawn(argv, envp, "/", broker_child_line, broker_child_exit,
+                        NULL);
+        g_strfreev(envp);
+        g_strfreev(argv);
+    }
     g_free(resolved);
     if (!c) {
-        broker_emit('X', id, NS_AGENT_EXIT_MISSING);
+        ns_agent_link_free(link);
+        broker_emit('X', id, NS_AGENT_EXIT_FAILED);
         return;
     }
-    c->id = id;
-    g_hash_table_insert(broker.children, GUINT_TO_POINTER(id), c);
-    if (c->link)
-        ns_agent_link_begin(c->link);
-    else
-        child_finish(c, "refused");
+    c->link = link;
+    ns_agent_link_set_user_data(link, c);
+    broker_keep(id, c);
+    ns_agent_link_begin(link);
+}
+
+static void
+broker_job_line(Child *c, const char *line)
+{
+    char *url = sign_in_page(line);
+    if (url)
+        broker_emit('O', c->id, url);
+    g_free(url);
+}
+
+static void
+broker_run_job(guint id, const char *what)
+{
+    g_autofree char *job = NULL;
+    const NsAgentProgram *program = job_parse(what, &job);
+    char *path = program ? program_resolve(program) : NULL;
+    char **argv = program ? job_argv(job, program, path) : NULL;
+    char **envp = path ? program_environ(path)
+                       : clean_environ(g_get_environ());
+    Child *c = argv ? child_spawn(argv, envp, "/", broker_job_line,
+                                  broker_child_exit, NULL) : NULL;
+    g_strfreev(envp);
+    g_strfreev(argv);
+    g_free(path);
+    if (!c) {
+        broker_emit('X', id, NS_AGENT_EXIT_FAILED);
+        return;
+    }
+    c->is_job = TRUE;
+    broker_keep(id, c);
 }
 
 static gboolean
@@ -428,7 +587,9 @@ broker_handle(gpointer data)
                   : NULL;
     if (tag == 'S' && id && !c)
         broker_spawn(id, rest);
-    else if (tag == 'C' && c)
+    else if (tag == 'J' && id && !c)
+        broker_run_job(id, rest);
+    else if (tag == 'C' && c && c->link)
         ns_agent_link_command(c->link, rest);
     else if (tag == 'K' && c)
         child_finish(c, "closed");
@@ -612,9 +773,9 @@ shell_read_next(void)
                                         shell_line_done, NULL);
 }
 
-NsAgentProc *
-ns_agent_proc_spawn(const char *start, NsAgentLineFn on_line,
-                    NsAgentExitFn on_exit, gpointer user_data)
+static NsAgentProc *
+shell_start(char tag, const char *what, NsAgentLineFn on_line,
+            NsAgentExitFn on_exit, gpointer user_data)
 {
     NsAgentProc *p = g_new0(NsAgentProc, 1);
     p->on_line = on_line;
@@ -628,10 +789,24 @@ ns_agent_proc_spawn(const char *start, NsAgentLineFn on_line,
     g_hash_table_insert(shell.procs, GUINT_TO_POINTER(p->id), p);
     if (!shell.reading)
         shell_read_next();
-    char *prefix = g_strdup_printf("S %u ", p->id);
-    line_writer_push(shell.out, prefix, start);
+    char *prefix = g_strdup_printf("%c %u ", tag, p->id);
+    line_writer_push(shell.out, prefix, what);
     g_free(prefix);
     return p;
+}
+
+NsAgentProc *
+ns_agent_proc_spawn(const char *start, NsAgentLineFn on_line,
+                    NsAgentExitFn on_exit, gpointer user_data)
+{
+    return shell_start('S', start, on_line, on_exit, user_data);
+}
+
+NsAgentProc *
+ns_agent_proc_run_job(const char *what, NsAgentLineFn on_line,
+                      NsAgentExitFn on_exit, gpointer user_data)
+{
+    return shell_start('J', what, on_line, on_exit, user_data);
 }
 
 void
@@ -700,35 +875,111 @@ direct_exit(Child *c, const char *reason)
         p->on_exit(reason, p->user_data);
 }
 
-NsAgentProc *
-ns_agent_proc_spawn(const char *start, NsAgentLineFn on_line,
-                    NsAgentExitFn on_exit, gpointer user_data)
+static char *
+direct_resolve(const NsAgentProgram *program)
+{
+    const char *forced = g_getenv(program->override_env);
+    if (forced && *forced)
+        return g_strdup(forced);
+    g_autofree char *name = g_strconcat(program->binary, ".exe", NULL);
+    char *found = g_find_program_in_path(name);
+    if (found)
+        return found;
+    found = g_build_filename(g_get_home_dir(), ".local", "bin", name, NULL);
+    if (!g_file_test(found, G_FILE_TEST_EXISTS))
+        g_clear_pointer(&found, g_free);
+    return found;
+}
+
+static const NsAgentProgram *
+direct_choose(const char *start, char **path)
+{
+    g_autofree char *wanted = ns_agent_link_wanted_program(start);
+    const NsAgentProgram *program = wanted ? ns_agent_program_find(wanted)
+                                           : &ns_agent_claude;
+    *path = direct_resolve(program);
+    if (!*path && !wanted) {
+        *path = direct_resolve(&ns_agent_codex);
+        program = *path ? &ns_agent_codex : program;
+    }
+    return program;
+}
+
+static NsAgentProc *
+direct_new(NsAgentLineFn on_line, NsAgentExitFn on_exit, gpointer user_data)
 {
     NsAgentProc *p = g_new0(NsAgentProc, 1);
     p->on_line = on_line;
     p->on_exit = on_exit;
     p->user_data = user_data;
+    return p;
+}
+
+NsAgentProc *
+ns_agent_proc_spawn(const char *start, NsAgentLineFn on_line,
+                    NsAgentExitFn on_exit, gpointer user_data)
+{
     static const NsAgentLinkHost host = {
         .to_program = child_to_program,
         .to_panel = direct_to_panel,
     };
-    const char *forced = g_getenv(AGENT_PROGRAM_OVERRIDE);
-    char *resolved = forced && *forced ? g_strdup(forced)
-        : g_find_program_in_path(AGENT_PROGRAM_BINARY ".cmd");
-    if (resolved) {
-        char *argv[] = { (char *)"cmd.exe", (char *)"/d", (char *)"/c",
-                         resolved, NULL };
+    NsAgentProc *p = direct_new(on_line, on_exit, user_data);
+    char *path = NULL;
+    const NsAgentProgram *program = direct_choose(start, &path);
+    NsAgentLink *link = path
+        ? ns_agent_link_new(program->id, ns_app_self_exe(), start, &host) : NULL;
+    if (link) {
         char *cwd = agent_work_dir();
-        p->child = child_spawn(argv, NULL, cwd, direct_line, direct_exit, p);
-        if (p->child)
-            p->child->link = ns_agent_link_new(ns_app_self_exe(), cwd, start,
-                                               &host, p->child);
-        if (p->child && p->child->link)
-            ns_agent_link_begin(p->child->link);
+        char **argv = ns_agent_link_argv(link, path);
+        char **envp = ns_agent_link_environ(link,
+                                            clean_environ(g_get_environ()));
+        p->child = child_spawn(argv, envp, cwd, direct_line, direct_exit, p);
+        g_strfreev(envp);
+        g_strfreev(argv);
         g_free(cwd);
-        g_free(resolved);
     }
-    if (!p->child)
+    g_free(path);
+    if (!p->child) {
+        ns_agent_link_free(link);
+        proc_report_missing_later(p);
+        return p;
+    }
+    p->child->link = link;
+    ns_agent_link_set_user_data(link, p->child);
+    ns_agent_link_begin(link);
+    return p;
+}
+
+static void
+direct_job_line(Child *c, const char *line)
+{
+    NsAgentProc *p = c->user_data;
+    char *url = sign_in_page(line);
+    if (url && !p->closed && p->on_line)
+        p->on_line(url[0], url + 1, p->user_data);
+    g_free(url);
+}
+
+NsAgentProc *
+ns_agent_proc_run_job(const char *what, NsAgentLineFn on_line,
+                      NsAgentExitFn on_exit, gpointer user_data)
+{
+    NsAgentProc *p = direct_new(on_line, on_exit, user_data);
+    g_autofree char *job = NULL;
+    const NsAgentProgram *program = job_parse(what, &job);
+    char *path = program ? direct_resolve(program) : NULL;
+    char **argv = program ? job_argv(job, program, path) : NULL;
+    char **envp = clean_environ(g_get_environ());
+    char *cwd = agent_work_dir();
+    p->child = argv ? child_spawn(argv, envp, cwd, direct_job_line, direct_exit,
+                                  p) : NULL;
+    g_free(cwd);
+    g_strfreev(envp);
+    g_strfreev(argv);
+    g_free(path);
+    if (p->child)
+        p->child->is_job = TRUE;
+    else
         proc_report_missing_later(p);
     return p;
 }
@@ -757,3 +1008,17 @@ ns_agent_proc_close(NsAgentProc *p)
 }
 
 #endif
+
+const char *
+ns_agent_program_label(const char *id)
+{
+    const NsAgentProgram *program = ns_agent_program_find(id);
+    return program ? program->label : ns_agent_claude.label;
+}
+
+const char *
+ns_agent_program_page(const char *id)
+{
+    const NsAgentProgram *program = ns_agent_program_find(id);
+    return program ? program->install_page : ns_agent_claude.install_page;
+}
