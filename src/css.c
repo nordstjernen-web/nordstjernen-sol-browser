@@ -10837,11 +10837,17 @@ ns_css_style_may_animate(const ns_style *s)
 {
     if (!s) return FALSE;
     if (s->animation_hint) return s->animation_hint == 2;
-    gboolean may = s->values[NS_CSS_ANIMATION_NAME] != NULL;
-    gsize count;
-    const ns_css_prop *lh = anim_longhand_props(FALSE, &count);
-    for (gsize i = 0; !may && i < count; i++)
-        if (s->values[lh[i]]) may = TRUE;
+    const ns_css_value *name = s->values[NS_CSS_ANIMATION_NAME];
+    gboolean may = name && !ns_css_keyword_is(name, "none");
+    if (!may && (s->values[NS_CSS_TRANSITION_DURATION] ||
+                 s->values[NS_CSS_TRANSITION_DELAY])) {
+        ns_css_anim_list transitions;
+        ns_css_anim_effective(s, FALSE, &transitions);
+        for (int i = 0; !may && i < transitions.n; i++)
+            may = MAX(transitions.entries[i].duration_ms, 0) +
+                  transitions.entries[i].delay_ms > 0;
+        ns_css_anim_list_clear(&transitions);
+    }
     ((ns_style *)s)->animation_hint = may ? 2 : 1;
     return may;
 }

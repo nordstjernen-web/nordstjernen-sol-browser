@@ -30,6 +30,10 @@ Changelog:
   no longer examined again on every layout. The two Speedometer news sites
   run about 28% faster. Together with the listener change the full
   Speedometer 3.1 score rises from 1.86 to 2.35 on the same machine.
+* Performance: an element with `transition: none`, `animation: none` or
+  transitions of zero seconds is no longer tracked as animated. Resets and
+  reduced-motion rules that set this on every element made each restyle copy
+  all their styles.
 * A page that is busy for more than 30 seconds no longer leaves its tab, or
   a WebDriver session, reading the answers to earlier requests. The late
   answer is discarded when it arrives, and a navigation or download it
