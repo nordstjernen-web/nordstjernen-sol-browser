@@ -7461,6 +7461,38 @@ inline_fragment_add_cloned_edges(const ns_box *b, const inline_range *range,
     f->x1 += ltr ? after : before;
 }
 
+static const ns_style *
+inline_text_style_at(const ns_box *b, gsize offset)
+{
+    const ns_inline_attr *inner = NULL;
+    for (guint i = 0; b->attrs && i < b->attrs->len; i++) {
+        const ns_inline_attr *r = &g_array_index(b->attrs, ns_inline_attr, i);
+        if (!r->style || offset < r->start || offset >= r->start + r->len)
+            continue;
+        if (!inner || r->start > inner->start ||
+            (r->start == inner->start && r->len < inner->len))
+            inner = r;
+    }
+    return inner ? inner->style : inherited_style(b);
+}
+
+static double
+wrapped_space_width(const ns_box *b, gsize line_end)
+{
+    if (b->vertical_wm || line_end == 0 || b->text[line_end - 1] != ' ' ||
+        b->text[line_end] == '\0' || b->text[line_end] == '\n')
+        return 0;
+    const ns_style *s = inline_text_style_at(b, line_end - 1);
+    if (!s || !keyword_is(s->values[NS_CSS_WHITE_SPACE], "pre-wrap")) return 0;
+    NsPangoLayout *space = paint_create_layout();
+    ns_paint_apply_inline_font(space, s);
+    ns_pango_layout_set_text(space, " ", 1);
+    int width = 0;
+    ns_pango_layout_get_size(space, &width, NULL);
+    g_object_unref(space);
+    return (double)width / NS_PANGO_SCALE;
+}
+
 static void
 inline_range_fragments(const ns_box *b, NsPangoLayout *layout, double y_origin,
                        const inline_range *range, inline_fragment_fn fn,
@@ -7489,6 +7521,11 @@ inline_range_fragments(const ns_box *b, NsPangoLayout *layout, double y_origin,
         if (lo >= hi) continue;
         inline_fragment f;
         if (!inline_line_x_extent(line, lo, hi, &f.x0, &f.x1)) continue;
+        if (hi == line_end) {
+            double space = wrapped_space_width(b, line_end);
+            if (line->resolved_dir == NS_PANGO_DIRECTION_RTL) f.x0 -= space;
+            else f.x1 += space;
+        }
         if (own_box) {
             double baseline = baselines[line_index] - range->rise;
             f.y0 = baseline - above;

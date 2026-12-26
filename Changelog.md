@@ -61,6 +61,9 @@ Changelog:
 * Unused code is gone: six engine functions, a WebAuthn helper, a user
   agent constant, a leftover ownerDocument check and four polyfill helpers
   that nothing called.
+* The box of an inline element with `white-space: pre-wrap` includes the space
+  at the end of a wrapped line, as in Chrome, in its background and in
+  `getBoundingClientRect()`.
 * Docs: the full WPT reports of 5 and 8 December, which the one of
   10 December replaces, and the June 2026 history in `Benchmarking.md` are
   removed; `NORDSTJERNEN.md` no longer lists finished work as planned.
