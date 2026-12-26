@@ -38169,6 +38169,7 @@ static gboolean       g_incr_pass_active;
 static guint64        g_incr_has_sig;
 static gboolean       g_incr_eligible;
 static guint          g_incr_reused;
+static gboolean g_incr_subtree_dropped;
 static guint          g_incr_recomputed;
 static double         g_incr_zoom = 1.0;
 
@@ -42153,6 +42154,37 @@ incr_walk_needed_build(void)
 }
 
 static gboolean
+subtree_is_read_from_outside(const ns_node *node)
+{
+    for (const ns_node *c = node->first_child; c; c = c->next_sibling) {
+        if (c->kind != NS_NODE_ELEMENT) continue;
+        if (ns_node_is_tag(c, NS_TAG_SLOT) ||
+            ((c->flags & NS_NODE_SVG_NS) && ns_element_get_attr(c, "id")) ||
+            subtree_is_read_from_outside(c))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static gboolean
+style_hides_subtree(const ns_node *node, const ns_style *s)
+{
+    return s && ns_display_is_none(ns_css_display_of(s)) &&
+           !(node->flags & (NS_NODE_HIDDEN_STYLED | NS_NODE_SVG_NS));
+}
+
+static gboolean
+has_styled_child(const ns_node *node, GHashTable *styles)
+{
+    if (!styles) return FALSE;
+    for (const ns_node *c = node->first_child; c; c = c->next_sibling) {
+        if (c->kind == NS_NODE_ELEMENT) return g_hash_table_contains(styles, c);
+        if (c->kind == NS_NODE_DOCUMENT) return has_styled_child(c, styles);
+    }
+    return FALSE;
+}
+
+static gboolean
 incr_copy_clean_subtree(ns_node *node, GHashTable *out)
 {
     ns_style *s = g_hash_table_lookup(g_incr_prev_styles, node);
@@ -42160,6 +42192,9 @@ incr_copy_clean_subtree(ns_node *node, GHashTable *out)
     s->ref++;
     g_hash_table_insert(out, node, s);
     g_incr_reused++;
+    if (style_hides_subtree(node, s) &&
+        !has_styled_child(node, g_incr_prev_styles))
+        return TRUE;
     for (ns_node *c = node->first_child; c; c = c->next_sibling) {
         if (c->kind == NS_NODE_DOCUMENT) return FALSE;
         if (c->kind == NS_NODE_ELEMENT && !incr_copy_clean_subtree(c, out))
@@ -42930,7 +42965,13 @@ cascade_walk(ns_node *node,
     ns_node *outer_parent_node = g_cascade_parent_node;
     if (node->kind == NS_NODE_ELEMENT && !shadow_wrapper)
         g_cascade_parent_node = node;
-    ns_node *shadow_child = node->kind == NS_NODE_ELEMENT && !shadow_wrapper
+    gboolean children_hidden = node->kind == NS_NODE_ELEMENT &&
+        !shadow_wrapper && style_hides_subtree(node, child_parent_style) &&
+        !subtree_is_read_from_outside(node);
+    if (children_hidden && has_styled_child(node, g_incr_prev_styles))
+        g_incr_subtree_dropped = TRUE;
+    ns_node *shadow_child = node->kind == NS_NODE_ELEMENT && !shadow_wrapper &&
+                            !children_hidden
         ? (ns_node *)css_shadow_root_of(node) : NULL;
     guint container_changes_before = g_container_change_count;
     if (shadow_child)
@@ -42940,7 +42981,8 @@ cascade_walk(ns_node *node,
                      child_parent_changed);
     if (g_container_change_count != container_changes_before)
         g_container_changes |= STYLE_READS_CONTAINER | STYLE_READS_CONTAINER_STYLE;
-    for (ns_node *c = node->first_child; c; c = c->next_sibling) {
+    for (ns_node *c = children_hidden ? NULL : node->first_child; c;
+         c = c->next_sibling) {
         if (c == shadow_child) continue;
         cq_ancestors_mark outside_slot = cq_ancestors_save();
         if (shadow_child && g_ancestor_styles_queried && c->kind == NS_NODE_ELEMENT)
@@ -44040,7 +44082,8 @@ incr_mark_newly_defined(ns_node *doc)
 static gboolean
 incr_prev_update_in_place(GHashTable *out)
 {
-    if (!g_incr_pass_active || !g_incr_prev_styles || !g_incr_changed)
+    if (!g_incr_pass_active || !g_incr_prev_styles || !g_incr_changed ||
+        g_incr_subtree_dropped)
         return FALSE;
     guint added = 0;
     for (guint i = 0; i < g_incr_changed->len; i++)
@@ -44232,6 +44275,7 @@ ns_css_compute(ns_node *doc,
     GHashTable *outer_doc_sheets = g_doc_sheets;
     g_doc_sheets = doc_sheets_new(author_sheets, sheet_docs, n_sheets);
     if (g_starting_styles) g_hash_table_remove_all(g_starting_styles);
+    g_incr_subtree_dropped = FALSE;
     highlight_rules_collect(author_sheets, n_sheets);
     g_document_scheme_dark =
         color_scheme_text_is_dark(document_meta_color_scheme(doc, 0));

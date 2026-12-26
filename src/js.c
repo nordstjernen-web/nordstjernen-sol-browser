@@ -8839,7 +8839,7 @@ ns_element_get_innerText(JSContext *ctx, JSValueConst this_val)
         return ns_element_get_textContent(ctx, this_val);
     if (n->kind == NS_NODE_ELEMENT) {
         const ns_style *s = g_hash_table_lookup(js->style_table, n);
-        if (ns_display_is_none(ns_css_display_of(s)))
+        if (!s || ns_display_is_none(ns_css_display_of(s)))
             return ns_element_get_textContent(ctx, this_val);
     }
     ns_inner_text_ctx c = { g_string_new(NULL), FALSE, 0, FALSE, FALSE };
@@ -21884,6 +21884,31 @@ content_value_is_bare_text(const char *value)
     return !(p > value && *p == '(');
 }
 
+static void
+ns_js_style_hidden_node(ns_js *js, const ns_node *n)
+{
+    if (!js || !n) return;
+    ns_js_flush_style(js);
+    if (!js->style_table || js->in_layout_flush ||
+        g_hash_table_contains(js->style_table, n))
+        return;
+    gboolean hidden = FALSE;
+    for (const ns_node *p = n; p; p = p->parent) {
+        if (p->kind != NS_NODE_ELEMENT ||
+            (p->flags & NS_NODE_HIDDEN_STYLED))
+            continue;
+        const ns_style *s = g_hash_table_lookup(js->style_table, p);
+        if (s && !ns_display_is_none(ns_css_display_of(s))) continue;
+        ((ns_node *)p)->flags |= NS_NODE_HIDDEN_STYLED;
+        if (!s) continue;
+        ns_css_mark_subtree_dirty((ns_node *)p);
+        hidden = TRUE;
+    }
+    if (!hidden) return;
+    js->mutation_serial++;
+    ns_js_flush_style(js);
+}
+
 static char *
 ns_computed_lookup_pseudo(JSContext *ctx, const ns_node *n,
                           const char *pseudo, const char *name)
@@ -22093,7 +22118,7 @@ ns_computed_item(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *
     JS_FreeValue(ctx, node_value);
     ns_js *js = js_from_ctx(ctx);
     if (!node || !js) return JS_NewString(ctx, "");
-    ns_js_flush_layout(js);
+    ns_js_style_hidden_node(js, node);
     const ns_style *style = js->style_table
         ? g_hash_table_lookup(js->style_table, node) : NULL;
     GPtrArray *custom_names = style && style->vars
@@ -22122,6 +22147,7 @@ ns_computed_getPropertyValue(JSContext *ctx, JSValueConst this_val,
     const ns_node *n = ns_unwrap_element(node_v);
     JS_FreeValue(ctx, node_v);
     if (!n) { JS_FreeCString(ctx, name); return JS_NewString(ctx, ""); }
+    ns_js_style_hidden_node(js_from_ctx(ctx), n);
     JSValue pseudo_v = JS_GetPropertyStr(ctx, this_val, "_pseudo");
     const char *pseudo = JS_IsString(pseudo_v) ? JS_ToCString(ctx, pseudo_v) : NULL;
     char *val = (pseudo && *pseudo)
@@ -22643,6 +22669,7 @@ ns_window_computed_value(JSContext *ctx, JSValueConst this_val,
     const ns_node *n = ns_unwrap_element(argv[0]);
     const char *name = n ? JS_ToCString(ctx, argv[1]) : NULL;
     if (!name) return JS_NewString(ctx, "");
+    ns_js_style_hidden_node(js_from_ctx(ctx), n);
     g_computed_unresolved = TRUE;
     char *val = ns_computed_lookup(ctx, n, name);
     g_computed_unresolved = FALSE;
@@ -22692,7 +22719,7 @@ ns_window_getComputedStyle(JSContext *ctx, JSValueConst this_val,
         const ns_node *node = ns_unwrap_element(argv[0]);
         ns_js *style_js = js_from_ctx(ctx);
         if (node && style_js) {
-            ns_js_flush_style(style_js);
+            ns_js_style_hidden_node(style_js, node);
             const ns_style *style = style_js->style_table
                 ? g_hash_table_lookup(style_js->style_table, node) : NULL;
             if (style && style->vars)

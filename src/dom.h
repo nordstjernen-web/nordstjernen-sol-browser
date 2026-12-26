@@ -77,6 +77,7 @@ typedef void (*ns_node_invalidator)(ns_node *self);
 #define NS_NODE_STYLE_ATTR_TRUSTED (1u << 27)
 #define NS_NODE_ATTR_MAYBE_ID  (1u << 22)
 #define NS_NODE_ATTR_MAYBE_SHADOW (1u << 23)
+#define NS_NODE_HIDDEN_STYLED  (1u << 24)
 #define NS_NODE_JS_ARMED       (1u << 28)
 #define NS_NODE_MATHML_NS      (1u << 16)
 #define NS_NODE_CMD_CSS_STYLING (1u << 29)
