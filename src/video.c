@@ -227,6 +227,7 @@ typedef struct ns_node_media_state {
 #define NS_MSE_FRAME_SLACK_S 0.050
 #define NS_MSE_OPEN_NEXT_S 1.0
 #define NS_MSE_NEXT_FRAMES_PER_TICK 2
+#define NS_MSE_MAX_INITS 64
 #define NS_MSE_WINDOW_TRIM_BYTES (96u * 1024u * 1024u)
 
 typedef struct ns_mse_chunk {
@@ -2250,10 +2251,15 @@ ns_mse_use_init(ns_mse_stream *s, const guint8 *data, gsize len)
     if (!s->video_inits)
         s->video_inits = g_ptr_array_new_with_free_func(
             (GDestroyNotify)g_byte_array_unref);
+    gsize total = 0;
     for (guint i = 0; i < s->video_inits->len; i++) {
         const GByteArray *known = g_ptr_array_index(s->video_inits, i);
         if (known->len == len && memcmp(known->data, data, len) == 0) return i;
+        total += known->len;
     }
+    if (s->video_inits->len >= NS_MSE_MAX_INITS ||
+        len > NS_VIDEO_MAX_BYTES || total > NS_VIDEO_MAX_BYTES - len)
+        return G_MAXUINT;
     GByteArray *init = g_byte_array_new();
     g_byte_array_append(init, data, (guint)len);
     g_ptr_array_add(s->video_inits, init);
@@ -2325,11 +2331,16 @@ ns_video_mse_append_unit(ns_video_cache *cache, ns_mse_stream *s,
         *gen_start = -1.0;
         *appended_end = 0.0;
     }
+    if (len > NS_VIDEO_MAX_BYTES) return FALSE;
     if (is_init) {
+        if (kind != 'a') {
+            guint idx = ns_mse_use_init(s, data, len);
+            if (idx == G_MAXUINT) return FALSE;
+            s->video_init_at = idx;
+        }
         if (!*init) *init = g_byte_array_new();
         g_byte_array_set_size(*init, 0);
-        g_byte_array_append(*init, data, len);
-        if (kind != 'a') s->video_init_at = ns_mse_use_init(s, data, len);
+        g_byte_array_append(*init, data, (guint)len);
         if (new_generation && separate) return TRUE;
     }
     if ((*dst)->len + len > NS_VIDEO_MAX_BYTES) return FALSE;
