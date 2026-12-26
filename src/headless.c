@@ -972,6 +972,16 @@ headless_media_muted(const void *node, gboolean muted, gpointer ud)
 }
 
 static void
+headless_media_speed(const void *node, double speed, gboolean keep_pitch,
+                     gpointer ud)
+{
+    ns_video_cache *cache = ud;
+    if (cache)
+        ns_video_cache_set_node_speed(cache, node, speed, keep_pitch,
+                                      g_get_monotonic_time());
+}
+
+static void
 headless_media_volume(const void *node, double volume, gpointer ud)
 {
     ns_video_cache *cache = ud;
@@ -2550,6 +2560,7 @@ ns_headless_run_one(const ns_headless_opts *opts, const char *fetch_url, int hop
         ns_js_set_media_seek_cb(js, headless_media_seek, video_cache);
         ns_js_set_media_play_cb(js, headless_media_play, video_cache);
         ns_js_set_media_muted_cb(js, headless_media_muted, video_cache);
+        ns_js_set_media_speed_cb(js, headless_media_speed, video_cache);
         ns_js_set_media_volume_cb(js, headless_media_volume, video_cache);
         ns_video_cache_set_js_cb(video_cache, headless_video_event, js);
         ns_video_cache_set_base(video_cache, flush_base);

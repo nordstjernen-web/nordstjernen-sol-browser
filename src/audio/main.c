@@ -30,6 +30,7 @@
 #endif
 
 #include "audio_output.h"
+#include "stretch.h"
 
 #ifdef NS_HAVE_LIBAV
 #include <libavformat/avformat.h>
@@ -47,6 +48,7 @@
 #define NS_AUDIO_KEEP_BEHIND ((size_t)g_dev_rate * 30u)
 #define NS_AUDIO_MAX_BYTES   (256u * 1024u * 1024u)
 #define NS_AUDIO_MAX_FLOATS  ((size_t)200u * 1024u * 1024u)
+#define NS_AUDIO_SPEED_FRAMES 512
 #define NS_AUDIO_MAX_STREAMS 8
 #define NS_AUDIO_STREAM_FRAMES ((size_t)g_dev_rate * 2u)
 #define NS_AUDIO_STREAM_HIGH   ((size_t)g_dev_rate / 2u)
@@ -66,6 +68,10 @@ typedef struct {
     size_t  pcm_cap;
     size_t  cursor;
     float   volume;
+    double  speed;
+    int     keep_pitch;
+    double  cursor_part;
+    ns_stretch *stretch;
     double  timeline_offset;
     double  seek_target;
     unsigned seek_serial;
@@ -170,6 +176,8 @@ player_alloc(const char *token)
             memset(&g_players[i], 0, sizeof g_players[i]);
             g_players[i].used = 1;
             g_players[i].volume = 1.0f;
+            g_players[i].speed = 1.0;
+            g_players[i].keep_pitch = 1;
             snprintf(g_players[i].token, sizeof g_players[i].token, "%s", token);
             return &g_players[i];
         }
@@ -204,11 +212,96 @@ player_release(ns_audio_player *p)
 #endif
     char *tmp = p->tmp_path;
     free(p->pcm);
+    ns_stretch_free(p->stretch);
     memset(p, 0, sizeof *p);
     if (tmp) {
         remove(tmp);
         free(tmp);
     }
+}
+
+static int
+player_at_end(ns_audio_player *p)
+{
+    if (p->cursor < p->frames) return 0;
+    if (p->loop && p->frames > 0 && p->base == 0) {
+        p->cursor = 0;
+        p->cursor_part = 0.0;
+        return 0;
+    }
+    p->playing = 0;
+    p->reached_end = 1;
+    return 1;
+}
+
+static void
+player_mix_plain(ns_audio_player *p, float *out, int nframes)
+{
+    p->cursor_part = 0.0;
+    for (int f = 0; f < nframes; f++) {
+        if (player_at_end(p)) return;
+        if (p->cursor < p->base) p->cursor = p->base;
+        size_t at = p->cursor - p->base;
+        out[f * 2 + 0] += p->pcm[at * 2 + 0] * p->volume;
+        out[f * 2 + 1] += p->pcm[at * 2 + 1] * p->volume;
+        p->cursor++;
+    }
+}
+
+static double
+player_resample(const ns_audio_player *p, double cursor, float *out, int nframes)
+{
+    for (int f = 0; f < nframes; f++, cursor += p->speed) {
+        size_t at = (size_t)cursor;
+        float part = (float)(cursor - (double)at);
+        if (at >= p->frames) at = p->frames - 1;
+        size_t next = at + 1 < p->frames ? at + 1 : at;
+        const float *a = p->pcm + (at - p->base) * 2;
+        const float *b = p->pcm + (next - p->base) * 2;
+        out[f * 2 + 0] = a[0] + (b[0] - a[0]) * part;
+        out[f * 2 + 1] = a[1] + (b[1] - a[1]) * part;
+    }
+    return cursor;
+}
+
+static void
+player_mix_speed(ns_audio_player *p, float *out, int nframes)
+{
+    static float part[NS_AUDIO_SPEED_FRAMES * 2];
+    int audible = p->speed >= NS_STRETCH_MIN_RATE &&
+                  p->speed <= NS_STRETCH_MAX_RATE;
+    while (nframes > 0) {
+        if (player_at_end(p)) return;
+        if (p->cursor < p->base) p->cursor = p->base;
+        int n = nframes < NS_AUDIO_SPEED_FRAMES ? nframes
+                                                : NS_AUDIO_SPEED_FRAMES;
+        double cursor = (double)p->cursor + p->cursor_part;
+        if (!audible) {
+            cursor += p->speed * n;
+        } else if (p->keep_pitch && p->stretch) {
+            ns_stretch_source src = { p->pcm, p->base, p->frames };
+            cursor = ns_stretch_run(p->stretch, &src, g_dev_rate, cursor,
+                                    p->speed, part, n);
+        } else {
+            cursor = player_resample(p, cursor, part, n);
+        }
+        for (int i = 0; audible && i < n * 2; i++)
+            out[i] += part[i] * p->volume;
+        p->cursor = (size_t)cursor;
+        p->cursor_part = cursor - (double)p->cursor;
+        out += n * 2;
+        nframes -= n;
+    }
+}
+
+static void
+player_mix(ns_audio_player *p, float *out, int nframes)
+{
+    if (p->speed == 1.0 &&
+        !ns_stretch_active(p->stretch, (double)p->cursor + p->cursor_part))
+        player_mix_plain(p, out, nframes);
+    else
+        player_mix_speed(p, out, nframes);
 }
 
 void
@@ -218,23 +311,7 @@ ns_audio_mix(float *out, int nframes)
 
     for (int i = 0; i < NS_AUDIO_MAX_PLAYERS; i++) {
         ns_audio_player *p = &g_players[i];
-        if (!p->used || !p->playing || !p->pcm) continue;
-        for (int f = 0; f < nframes; f++) {
-            if (p->cursor >= p->frames) {
-                if (p->loop && p->frames > 0 && p->base == 0) {
-                    p->cursor = 0;
-                } else {
-                    p->playing = 0;
-                    p->reached_end = 1;
-                    break;
-                }
-            }
-            if (p->cursor < p->base) p->cursor = p->base;
-            size_t at = p->cursor - p->base;
-            out[f * 2 + 0] += p->pcm[at * 2 + 0] * p->volume;
-            out[f * 2 + 1] += p->pcm[at * 2 + 1] * p->volume;
-            p->cursor++;
-        }
+        if (p->used && p->playing && p->pcm) player_mix(p, out, nframes);
     }
 
     for (int i = 0; i < NS_AUDIO_MAX_STREAMS; i++) {
@@ -1499,6 +1576,21 @@ cmd_volume(const char *token, double vol)
 }
 
 static void
+cmd_speed(const char *token, double speed, int keep_pitch)
+{
+    ns_audio_player *p = player_find(token);
+    if (!p) return;
+    if (!(speed >= 0.0)) speed = 0.0;
+    if (speed > 16.0) speed = 16.0;
+    ns_stretch *stretch = p->stretch ? NULL : ns_stretch_new();
+    ns_audio_output_lock();
+    if (stretch) p->stretch = stretch;
+    p->speed = speed;
+    p->keep_pitch = keep_pitch;
+    ns_audio_output_unlock();
+}
+
+static void
 cmd_loop(const char *token, int on)
 {
     ns_audio_player *p = player_find(token);
@@ -1753,6 +1845,10 @@ main(void)
         } else if (strcmp(op, "volume") == 0) {
             char *v = next_token(&cur);
             cmd_volume(token, v ? atof(v) : 1.0);
+        } else if (strcmp(op, "speed") == 0) {
+            char *v = next_token(&cur);
+            char *keep = next_token(&cur);
+            cmd_speed(token, v ? atof(v) : 1.0, keep ? atoi(keep) : 1);
         } else if (strcmp(op, "loop") == 0) {
             char *v = next_token(&cur);
             cmd_loop(token, v ? atoi(v) : 0);
