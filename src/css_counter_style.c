@@ -3,6 +3,7 @@
 #include "css_counter_style.h"
 
 #include <limits.h>
+#include <math.h>
 #include <string.h>
 
 #include "css_syntax.h"
@@ -93,8 +94,9 @@ static gboolean
 component_is_integer(const ns_css_component *c)
 {
     return c->type == NS_CSS_COMPONENT_NUMBER &&
-           c->number == (double)(gint64)c->number &&
-           c->number >= INT_MIN && c->number <= INT_MAX;
+           isfinite(c->number) &&
+           c->number >= INT_MIN && c->number <= INT_MAX &&
+           c->number == (double)(gint64)c->number;
 }
 
 static gboolean
