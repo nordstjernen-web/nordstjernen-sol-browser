@@ -250,6 +250,7 @@ typedef struct {
     int formatMatcher;
     int required;
     int defaults;
+    JSValue bound_format;
 } JSDateTimeFormatData;
 
 static const char *en_tz_utc_long = "Coordinated Universal Time";
@@ -2213,13 +2214,23 @@ static void js_datetimeformat_finalizer(JSRuntime *rt, JSValue val)
         js_free_rt(rt, s->locale);
         js_free_rt(rt, s->locale_canonical);
         js_free_rt(rt, s->timeZone);
+        JS_FreeValueRT(rt, s->bound_format);
         js_free_rt(rt, s);
     }
+}
+
+static void js_datetimeformat_mark(JSRuntime *rt, JSValueConst val,
+                                  JS_MarkFunc *mark_func)
+{
+    JSDateTimeFormatData *s = JS_GetOpaque(val, js_datetimeformat_class_id);
+    if (s)
+        JS_MarkValue(rt, s->bound_format, mark_func);
 }
 
 static JSClassDef js_datetimeformat_class = {
     "DateTimeFormat",
     .finalizer = js_datetimeformat_finalizer,
+    .gc_mark = js_datetimeformat_mark,
 };
 
 /* UnwrapDateTimeFormat: handle fallback symbol for cross-realm objects */
@@ -2283,12 +2294,15 @@ static JSValue js_datetimeformat_constructor(JSContext *ctx,
     if (!s)
         return JS_EXCEPTION;
 
+    s->bound_format = JS_UNDEFINED;
     s->calendar = CAL_GREGORY;
     s->numberingSystem = NS_LATN;
     {
         char tz[TI_TIMEZONE_BUF_SIZE];
         ti_get_default_timezone(tz, sizeof(tz));
         s->timeZone = js_strdup(ctx, tz);
+        if (!s->timeZone)
+            goto fail;
     }
     s->dateStyle = DTF_STYLE_UNSET;
     s->timeStyle = DTF_STYLE_UNSET;
@@ -2309,13 +2323,9 @@ static JSValue js_datetimeformat_constructor(JSContext *ctx,
     s->required = 0;
     s->defaults = 0;
 
-    {
-        char *loc = js_intl_extract_locale(ctx, argc, argv);
-        if (!loc)
-            goto fail;
-        js_free(ctx, s->locale);
-        s->locale = loc;
-    }
+    s->locale = js_intl_extract_locale(ctx, argc, argv);
+    if (!s->locale)
+        goto fail;
 
     /* Save canonical locale with extensions for resolvedOptions, and extract
        numberingSystem and calendar from the Unicode extension. */
@@ -2337,22 +2347,12 @@ static JSValue js_datetimeformat_constructor(JSContext *ctx,
             {
                 char *cal = js_intl_locale_get_unicode_key(ctx, canonical, "ca");
                 if (cal) {
-                    if (!strcasecmp(cal, "islamicc")) {
-                        js_free(ctx, cal);
-                        cal = js_strdup(ctx, "islamic-civil");
-                    } else if (!strcasecmp(cal, "ethiopic-amete-alem")) {
-                        js_free(ctx, cal);
-                        cal = js_strdup(ctx, "ethioaa");
-                    }
-                    if (cal) {
-                        int cal_enum = ti_calendar_string_to_enum(cal);
-                        if (cal_enum == CAL_UNKNOWN) {
-                            js_free(ctx, cal);
-                            s->calendar = CAL_GREGORY;
-                        } else {
-                            js_free(ctx, cal);
-                            s->calendar = cal_enum;
-                        }
+                    int cal_enum = ti_calendar_string_to_enum(cal);
+                    js_free(ctx, cal);
+                    if (cal_enum == CAL_UNKNOWN) {
+                        s->calendar = CAL_GREGORY;
+                    } else {
+                        s->calendar = cal_enum;
                     }
                 }
             }
@@ -2430,18 +2430,14 @@ static JSValue js_datetimeformat_constructor(JSContext *ctx,
                 }
                 {
                     char cal_buf[64];
-                    const char *cal_str = str;
-                    if (!strcasecmp(str, "islamicc")) cal_str = "islamic-civil";
-                    else if (!strcasecmp(str, "ethiopic-amete-alem")) cal_str = "ethioaa";
-                    else {
+                    {
                         int i;
                         pstrcpy(cal_buf, sizeof(cal_buf), str);
                         for (i = 0; cal_buf[i]; i++)
                             cal_buf[i] = (char)tolower((unsigned char)cal_buf[i]);
-                        cal_str = cal_buf;
                     }
                     {
-                        int cal_enum = ti_calendar_string_to_enum(cal_str);
+                        int cal_enum = ti_calendar_string_to_enum(cal_buf);
                         if (cal_enum != CAL_UNKNOWN) {
                             s->has_calendar_option = 1;
                             s->calendar = cal_enum;
@@ -2769,7 +2765,7 @@ static JSValue js_datetimeformat_constructor(JSContext *ctx,
                     js_free(ctx, v);
                 }
             }
-            dbuf_put(&db, (uint8_t *)"", (size_t)1);
+            dbuf_putc(&db, '\0');
             if (dbuf_error(&db)) {
                 dbuf_free(&db);
                 goto fail;
@@ -2777,6 +2773,8 @@ static JSValue js_datetimeformat_constructor(JSContext *ctx,
             js_free(ctx, s->locale);
             s->locale = js_strdup(ctx, (char *)db.buf);
             dbuf_free(&db);
+            if (!s->locale)
+                goto fail;
         }
     }
 
@@ -3023,9 +3021,18 @@ static JSValue js_datetimeformat_get_format(JSContext *ctx, JSValueConst this_va
         return JS_EXCEPTION;
     }
 
+    /* return the cached bound format function */
+    if (!JS_IsUndefined(s->bound_format)) {
+        JSValue cached = JS_DupValue(ctx, s->bound_format);
+        JS_FreeValue(ctx, unwrapped);
+        return cached;
+    }
+
     func_data[0] = unwrapped;
     JSValue ret = JS_NewCFunctionData(ctx, (JSCFunctionData *)js_datetimeformat_bound_format,
                                 1, 0, 1, func_data);
+    if (!JS_IsException(ret))
+        s->bound_format = JS_DupValue(ctx, ret);
     JS_FreeValue(ctx, unwrapped);
     return ret;
 }

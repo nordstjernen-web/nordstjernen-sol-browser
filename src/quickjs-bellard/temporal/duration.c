@@ -318,6 +318,7 @@ int js_parse_duration_string(JSContext *ctx, const char *str, JSDurationData *ou
     double num = 0;
     int in_time = 0;
     int has_value = 0;
+    int last_rank = -1;
     double hours = 0, minutes = 0, seconds = 0;
     double milliseconds = 0, microseconds = 0, nanoseconds = 0;
     int has_minutes = 0, has_seconds = 0;
@@ -395,6 +396,26 @@ int js_parse_duration_string(JSContext *ctx, const char *str, JSDurationData *ou
             return -1;
         }
         has_value = 1;
+        {
+            /* the units must appear in the order Y M W D T H M S, at most
+               once each (Duration grammar) */
+            int rank;
+            if (in_time) {
+                rank = (c == 'H' || c == 'h') ? 4 :
+                    (c == 'M' || c == 'm') ? 5 :
+                    (c == 'S' || c == 's') ? 6 : -1;
+            } else {
+                rank = (c == 'Y' || c == 'y') ? 0 :
+                    (c == 'M' || c == 'm') ? 1 :
+                    (c == 'W' || c == 'w') ? 2 :
+                    (c == 'D' || c == 'd') ? 3 : -1;
+            }
+            if (rank < 0 || rank <= last_rank) {
+                JS_ThrowRangeError(ctx, "invalid duration string");
+                return -1;
+            }
+            last_rank = rank;
+        }
         if (in_time) {
             switch (c) {
             case 'H': case 'h':
@@ -502,6 +523,11 @@ int js_parse_duration_string(JSContext *ctx, const char *str, JSDurationData *ou
         p++;
     }
     if (!has_value) {
+        JS_ThrowRangeError(ctx, "invalid duration string");
+        return -1;
+    }
+    /* 'T' must be followed by at least one time unit */
+    if (has_t && last_rank < 4) {
         JS_ThrowRangeError(ctx, "invalid duration string");
         return -1;
     }
@@ -2736,6 +2762,7 @@ static JSValue js_duration_round(JSContext *ctx, JSValueConst this_val,
     {
         int use_iso_rounding = 0;
         int has_timeZone = 0;
+        const char *tz_name = NULL;
         int has_calendar_units = duration_has_calendar_units(s) || s->days != 0;
         int is_calendar_unit = (largestUnit >= TI_UNIT_YEAR && largestUnit <= TI_UNIT_DAY);
         int rel_year = 0, rel_month = 0, rel_day = 0;
@@ -2794,6 +2821,7 @@ static JSValue js_duration_round(JSContext *ctx, JSValueConst this_val,
                         rel_ns = local_nsec % 1000;
                         use_iso_rounding = 1;
                         has_timeZone = 1;
+                        tz_name = zdt->timeZone;
                     }
                 }
             }
@@ -3091,7 +3119,7 @@ static JSValue js_duration_round(JSContext *ctx, JSValueConst this_val,
                                                     rel_hour, rel_minute, rel_second, rel_ms, rel_us, rel_ns,
                                                     &diff, largestUnit, unit,
                                                     roundingIncrement, mode,
-                                                    has_timeZone, &out) < 0) {
+                                                    tz_name, &out) < 0) {
                     JS_FreeValue(ctx, relativeTo_val);
                     return JS_EXCEPTION;
                 }

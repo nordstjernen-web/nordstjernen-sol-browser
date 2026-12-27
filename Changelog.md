@@ -307,6 +307,18 @@ Changelog:
   outside the directories the sandbox can read, as on WSL. The renderer
   could not read the DNS servers, so no host name resolved. It may now read
   that one file.
+* JavaScript: the engine takes thirteen upstream QuickJS commits (base
+  `a62efe5`). Strings compared with a BigInt report errors, typed arrays
+  refuse to mix BigInt and Number elements in `set()`, `Temporal` checks
+  duration and date strings more strictly, and `Intl` knows each locale's
+  numbering systems.
+* Audio: the vendored minimp3 decoder moves to upstream `43ca0d8`, which
+  corrects 8 kHz MP3 files that use mixed blocks.
+* Build: SIMDe goes from 0.8.2 to 0.8.4, the Android build takes the
+  `sysroot-20261208-68efe3236-r227` dependencies and CMake 4.4.5, and the
+  AppImage GTK plug-in, the Maven source plug-in and the site benchmark's
+  Playwright move to their newest versions. NDK r31 is still a beta, so the
+  Android build stays on r30; the other pinned dependencies were current.
 
 1.0.60:
 ======

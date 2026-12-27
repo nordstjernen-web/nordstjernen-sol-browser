@@ -553,6 +553,85 @@ static int ti_parse_temporal_calendar_string(JSContext *ctx, JSValue val, Calend
     return 0;
 }
 
+/* Return TRUE if c is an ASCII decimal digit */
+static BOOL ti_is_digit(char c)
+{
+    return (c >= '0' && c <= '9');
+}
+
+/* Return TRUE if [s, s+len) is a valid AnnotationValue:
+   AnnotationValueComponent ('-' AnnotationValueComponent)* where
+   AnnotationValueComponent is a non empty sequence of Alpha or DecimalDigit. */
+static BOOL ti_is_annotation_value(const char *s, int len)
+{
+    int i = 0;
+
+    for (;;) {
+        int n = 0;
+        while (i < len && ((s[i] >= 'a' && s[i] <= 'z') ||
+                           (s[i] >= 'A' && s[i] <= 'Z') ||
+                           ti_is_digit(s[i]))) {
+            i++;
+            n++;
+        }
+        if (n == 0)
+            return FALSE;
+        if (i == len)
+            return TRUE;
+        if (s[i++] != '-')
+            return FALSE;
+    }
+}
+
+/* Return TRUE if [s, s+len) is a valid TimeZoneIdentifier:
+   UTCOffset[~SubMinutePrecision] | TimeZoneIANAName */
+static BOOL ti_is_tz_identifier(const char *s, int len)
+{
+    int i, hour, minute;
+    char c;
+
+    if (len <= 0)
+        return FALSE;
+    if (s[0] == '+' || s[0] == '-') {
+        /* UTCOffset[~SubMinutePrecision]: +/-HH, +/-HH:MM or +/-HHMM */
+        i = 1;
+        if (i + 2 > len || !ti_is_digit(s[i]) || !ti_is_digit(s[i + 1]))
+            return FALSE;
+        hour = (s[i] - '0') * 10 + (s[i + 1] - '0');
+        i += 2;
+        minute = 0;
+        if (i < len) {
+            if (s[i] == ':')
+                i++;
+            if (i + 2 != len || !ti_is_digit(s[i]) || !ti_is_digit(s[i + 1]))
+                return FALSE;
+            minute = (s[i] - '0') * 10 + (s[i + 1] - '0');
+        }
+        return hour <= 23 && minute <= 59;
+    }
+    /* TimeZoneIANAName: TimeZoneIANANameComponent ('/' component)* */
+    i = 0;
+    for (;;) {
+        /* TimeZoneIANANameComponent: TZLeadingChar TZChar* */
+        c = s[i++];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              c == '.' || c == '_'))
+            return FALSE;
+        while (i < len) {
+            c = s[i];
+            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                  ti_is_digit(c) || c == '.' || c == '_' ||
+                  c == '-' || c == '+'))
+                break;
+            i++;
+        }
+        if (i == len)
+            return TRUE;
+        if (s[i++] != '/' || i == len)
+            return FALSE;
+    }
+}
+
 /* Shared ISO date/time string parser for Temporal.
    Parses date, time, timezone offset/Z, and bracket annotations.
    Returns 0 on success, -1 on error (RangeError). */
@@ -1164,9 +1243,9 @@ int ti_parse_iso_datetime_string(JSContext *ctx, const char *str, TISODateTimePa
                     goto error;
                 val_len = (int)(p - val_start);
 
-                /* Validate key characters */
+                /* Validate key characters (AKeyLeadingChar AKeyChar*) */
                 {
-                    int valid = 1;
+                    int valid = (key_len > 0);
                     for (i = 0; i < key_len; i++) {
                         char c = key_start[i];
                         if (i == 0) {
@@ -1180,6 +1259,10 @@ int ti_parse_iso_datetime_string(JSContext *ctx, const char *str, TISODateTimePa
                     if (!valid)
                         goto error;
                 }
+
+                /* Validate value characters (AnnotationValue) */
+                if (!ti_is_annotation_value(val_start, val_len))
+                    goto error;
 
                 if (key_len == 4 && memcmp(key_start, "u-ca", 4) == 0) {
                     cal_annotation_count++;
@@ -1203,19 +1286,12 @@ int ti_parse_iso_datetime_string(JSContext *ctx, const char *str, TISODateTimePa
                         goto error;
                 }
             } else if (*p == ']') {
+                /* TimeZoneAnnotation: the content must be a well formed
+                   TimeZoneIdentifier even if it is ignored */
+                if (!ti_is_tz_identifier(key_start, key_len))
+                    goto error;
                 tz_annotation_count++;
-                if (!out->has_tz_annotation && key_len > 0 && key_len < 64) {
-                    /* Reject sub-minute offsets in timezone annotations */
-                    if (key_start[0] == '+' || key_start[0] == '-') {
-                        int colon_count = 0;
-                        int j;
-                        for (j = 0; j < key_len; j++) {
-                            if (key_start[j] == ':')
-                                colon_count++;
-                        }
-                        if (colon_count >= 2 || (colon_count == 0 && key_len > 5))
-                            goto error;
-                    }
+                if (!out->has_tz_annotation && key_len < 64) {
                     memcpy(out->tz_annotation, key_start, (size_t)key_len);
                     out->tz_annotation[key_len] = '\0';
                     out->has_tz_annotation = 1;
@@ -2736,7 +2812,43 @@ int ti_calendar_datetime_difference(
     return 0;
 }
 
-/* Round a duration relative to an ISO datetime. For ISO calendar only. */
+/* Compute the epoch nanoseconds of a local date and time in a time zone
+   (GetEpochNanosecondsFor with "compatible" disambiguation). Throw a
+   RangeError and return -1 if the result is outside the instant range. */
+static int ti_get_epoch_nanoseconds_for(JSContext *ctx, const char *timeZone,
+                                       int year, int month, int day,
+                                       int hour, int minute, int second,
+                                       int ms, int us, int ns,
+                                       JSTimeSpec *out)
+{
+    int64_t local_sec, utc_sec;
+    int tz_id = ti_tz_find_id(timeZone);
+
+    local_sec = (pdt_to_ordinal_days(year, month, day) - 719162) * 86400LL
+              + hour * 3600LL + minute * 60LL + second;
+    if (tz_id >= 0) {
+        int offset_sec;
+        if (ti_tz_local_to_utc(tz_id, local_sec, 2, &utc_sec, &offset_sec) < 0) {
+            JS_ThrowRangeError(ctx, "local time is ambiguous or invalid");
+            return -1;
+        }
+    } else {
+        int64_t offset_ns;
+        if (ti_parse_temporal_timezone_string(timeZone, &offset_ns) < 0)
+            return -1;
+        utc_sec = local_sec - offset_ns / 1000000000LL;
+    }
+    out->secs = utc_sec;
+    out->nsecs = ms * 1000000 + us * 1000 + ns;
+    if (!is_valid_epoch_timespec(out)) {
+        JS_ThrowRangeError(ctx, "date outside valid instant range");
+        return -1;
+    }
+    return 0;
+}
+
+/* Round a duration relative to an ISO datetime. For ISO calendar only.
+   timeZone is the time zone of a ZonedDateTime relativeTo or NULL. */
 int ti_round_relative_duration_iso(
     JSContext *ctx,
     int rel_year, int rel_month, int rel_day,
@@ -2745,9 +2857,10 @@ int ti_round_relative_duration_iso(
     const JSDurationData *duration,
     TIUnit largestUnit, TIUnit smallestUnit,
     int64_t increment, TIRoundingMode roundingMode,
-    BOOL has_timeZone,
+    const char *timeZone,
     JSDurationData *out)
 {
+    BOOL has_timeZone = (timeZone != NULL);
     int end_year, end_month, end_day, end_hour, end_minute, end_second, end_ms, end_us, end_ns;
     js_int128_t us_val = duration->microseconds.int128_value;
     js_int128_t ns_val = duration->nanoseconds.int128_value;
@@ -2803,16 +2916,6 @@ int ti_round_relative_duration_iso(
         rounded.days = rd;
     } else {
         /* Time unit rounding */
-        js_int128_t day_time_ns;
-        if (has_timeZone) {
-            /* For ZonedDateTime, days are kept separate because day length
-               varies due to timezone offsets. Only round the time part. */
-            day_time_ns = ti_duration_time_fields_to_ns(duration);
-        } else {
-            day_time_ns = (js_int128_t)duration->days * 86400000000000LL;
-            day_time_ns += ti_duration_time_fields_to_ns(duration);
-        }
-
         js_int128_t unit_ns;
         switch (smallestUnit) {
         case TI_UNIT_DAY: unit_ns = 86400000000000LL; break;
@@ -2825,29 +2928,79 @@ int ti_round_relative_duration_iso(
         default: unit_ns = 1LL; break;
         }
 
-        js_int128_t rounded_ns = ti_round_to_increment128(day_time_ns, unit_ns * increment, roundingMode);
-
         int64_t new_days;
         js_int128_t new_time_ns;
-        if (largestUnit <= TI_UNIT_DAY) {
-            /* Date category: split into days and time using truncate toward zero */
-            new_days = (int64_t)(rounded_ns / 86400000000000LL);
-            new_time_ns = rounded_ns % 86400000000000LL;
+        if (has_timeZone) {
+            /* NudgeToZonedTime: the time part is rounded relative to the
+               start of the final day, whose length depends on the time
+               zone. A RangeError is thrown if a boundary of this day is
+               outside the instant range. */
+            js_int128_t time_ns = ti_duration_time_fields_to_ns(duration);
+            js_int128_t rounded_time, beyond_day;
+            int sign, beyond_sign;
+            int sy, sm, sd, ey, em, ed;
+            JSTimeSpec start_ts, end_ts;
+
+            if (duration->years != 0)
+                sign = (duration->years > 0) ? 1 : -1;
+            else if (duration->months != 0)
+                sign = (duration->months > 0) ? 1 : -1;
+            else if (duration->weeks != 0)
+                sign = (duration->weeks > 0) ? 1 : -1;
+            else if (duration->days != 0)
+                sign = (duration->days > 0) ? 1 : -1;
+            else
+                sign = (time_ns < 0) ? -1 : 1;
+            /* start = relativeTo date + date duration, end = start + sign days */
+            if (ti_iso_calendar_date_add(rel_year, rel_month, rel_day,
+                                        duration->years, duration->months,
+                                        duration->weeks, duration->days,
+                                        &sy, &sm, &sd) < 0 ||
+                ti_iso_calendar_date_add(sy, sm, sd, 0, 0, 0, sign,
+                                        &ey, &em, &ed) < 0) {
+                JS_ThrowRangeError(ctx, "rounded date outside valid ISO range");
+                return -1;
+            }
+            if (ti_get_epoch_nanoseconds_for(ctx, timeZone, sy, sm, sd,
+                                            rel_hour, rel_minute, rel_second,
+                                            rel_ms, rel_us, rel_ns, &start_ts) < 0 ||
+                ti_get_epoch_nanoseconds_for(ctx, timeZone, ey, em, ed,
+                                            rel_hour, rel_minute, rel_second,
+                                            rel_ms, rel_us, rel_ns, &end_ts) < 0)
+                return -1;
+            rounded_time = ti_round_to_increment128(time_ns, unit_ns * increment, roundingMode);
+            beyond_day = rounded_time -
+                         (ti_timespec_to_ns(&end_ts) - ti_timespec_to_ns(&start_ts));
+            beyond_sign = (beyond_day < 0) ? -1 : (beyond_day > 0) ? 1 : 0;
+            if (beyond_sign != -sign) {
+                /* the rounded time goes past the end of the final day */
+                new_days = duration->days + sign;
+                new_time_ns = ti_round_to_increment128(beyond_day, unit_ns * increment, roundingMode);
+            } else {
+                new_days = duration->days;
+                new_time_ns = rounded_time;
+            }
         } else {
-            /* Time category: keep everything in time */
-            new_days = 0;
-            new_time_ns = rounded_ns;
+            js_int128_t day_time_ns = (js_int128_t)duration->days * 86400000000000LL
+                                    + ti_duration_time_fields_to_ns(duration);
+            js_int128_t rounded_ns = ti_round_to_increment128(day_time_ns, unit_ns * increment, roundingMode);
+
+            if (largestUnit <= TI_UNIT_DAY) {
+                /* Date category: split into days and time using truncate toward zero */
+                new_days = (int64_t)(rounded_ns / 86400000000000LL);
+                new_time_ns = rounded_ns % 86400000000000LL;
+            } else {
+                /* Time category: keep everything in time */
+                new_days = 0;
+                new_time_ns = rounded_ns;
+            }
         }
 
         memset(&rounded, 0, sizeof(rounded));
         rounded.years = duration->years;
         rounded.months = duration->months;
         rounded.weeks = duration->weeks;
-        if (has_timeZone) {
-            rounded.days = duration->days + new_days;
-        } else {
-            rounded.days = new_days;
-        }
+        rounded.days = new_days;
 
         if (new_time_ns < 0) {
             js_int128_t abs_time = -new_time_ns;
@@ -3818,8 +3971,7 @@ int ti_validate_timezone_identifier(JSContext *ctx, JSValueConst v, const char *
     size_t len, i;
 
     if (JS_IsUndefined(v)) {
-        *out_str = NULL;
-        return 0;
+        return JS_ThrowTypeError(ctx, "timeZone must be a string"), -1;
     }
     if (!JS_IsString(v)) {
         JS_ThrowTypeError(ctx, "timeZone must be a string");

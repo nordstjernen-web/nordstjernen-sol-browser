@@ -24,7 +24,7 @@ jobs:
 
     env:
       NDK_VERSION: '30.0.16248370'
-      CMAKE_VERSION: '4.1.2'
+      CMAKE_VERSION: '4.4.5'
       ANDROID_API: '34'
 
     steps:
