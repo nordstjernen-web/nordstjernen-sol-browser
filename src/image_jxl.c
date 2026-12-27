@@ -39,9 +39,10 @@ static int
 ns_jxl_ticks_to_ms(const JxlBasicInfo *info, uint32_t ticks)
 {
     if (info->animation.tps_numerator == 0) return 100;
-    guint64 ms = (guint64)ticks * 1000u * info->animation.tps_denominator /
-                 info->animation.tps_numerator;
-    return (int)MIN(ms, (guint64)G_MAXINT);
+    double ms = (double)ticks * 1000.0 * (double)info->animation.tps_denominator /
+                (double)info->animation.tps_numerator;
+    if (ms >= (double)G_MAXINT) return G_MAXINT;
+    return (int)ms;
 }
 
 static GArray *
