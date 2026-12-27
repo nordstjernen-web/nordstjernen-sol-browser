@@ -78,7 +78,7 @@ token_angle(const ns_css_component *t, double *deg)
     else if (g_ascii_strcasecmp(t->value, "grad") == 0) *deg = t->number * 0.9;
     else if (g_ascii_strcasecmp(t->value, "turn") == 0) *deg = t->number * 360.0;
     else return FALSE;
-    return TRUE;
+    return isfinite(*deg);
 }
 
 static gboolean
@@ -91,7 +91,7 @@ token_length(const ns_css_component *t, const ns_shape_ctx *cx, double *px)
         return TRUE;
     }
     if (!ns_css_shape_eval_math(t, cx, &num, &pct, px, &dim)) return FALSE;
-    return dim && pct == 0;
+    return dim && pct == 0 && isfinite(*px);
 }
 
 static gboolean
@@ -101,7 +101,7 @@ token_amount(const ns_css_component *t, const ns_shape_ctx *cx, double *v)
     gboolean dim;
     if (!ns_css_shape_eval_math(t, cx, &num, &pct, &px, &dim) || px != 0) return FALSE;
     *v = num + pct / 100.0;
-    return TRUE;
+    return isfinite(*v);
 }
 
 static gboolean
@@ -216,8 +216,11 @@ static void
 fmt_color(GString *s, const double *rgba)
 {
     int c[3];
-    for (int k = 0; k < 3; k++) c[k] = (int)CLAMP(lround(rgba[k]), 0, 255);
-    double a = CLAMP(rgba[3], 0, 255) / 255.0;
+    for (int k = 0; k < 3; k++) {
+        double v = isfinite(rgba[k]) ? CLAMP(rgba[k], 0.0, 255.0) : 0.0;
+        c[k] = (int)lround(v);
+    }
+    double a = isfinite(rgba[3]) ? CLAMP(rgba[3], 0.0, 255.0) / 255.0 : 0.0;
     if (a >= 1) {
         g_string_append_printf(s, "rgb(%d, %d, %d)", c[0], c[1], c[2]);
         return;
