@@ -92,11 +92,12 @@ download_chunk(gpointer user_data, const char *url, long status,
     if (d->state != NS_DOWNLOAD_RUNNING || !d->file) return;
     if (d->total == 0)
         d->total = header_content_length(raw_headers);
-    if (d->bytes + len > NS_DOWNLOAD_MAX_BYTES) {
+    if (len > NS_DOWNLOAD_MAX_BYTES ||
+        d->bytes > NS_DOWNLOAD_MAX_BYTES - len) {
         download_fail(d, "file is larger than the download limit");
         return;
     }
-    if (len && fwrite(data, 1, len, d->file) != len) {
+    if (len && (!data || fwrite(data, 1, len, d->file) != len)) {
         download_fail(d, "cannot write the download file");
         return;
     }
@@ -182,6 +183,7 @@ ns_download_start(const char *url, const char *top_url)
 gboolean
 ns_download_poll(long id, ns_download_status *out)
 {
+    if (!out) return FALSE;
     memset(out, 0, sizeof *out);
     ns_download *d = g_downloads
         ? g_hash_table_lookup(g_downloads, GINT_TO_POINTER(id)) : NULL;
@@ -211,6 +213,7 @@ ns_download_cancel(long id)
 void
 ns_download_status_clear(ns_download_status *st)
 {
+    if (!st) return;
     g_free(st->path);
     g_free(st->final_url);
     g_free(st->content_type);
