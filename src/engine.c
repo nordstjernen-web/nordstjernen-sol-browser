@@ -1871,9 +1871,10 @@ collect_stylesheets_walk(ns_node *n, const char *base_url,
             link_sheet_enabled(n) &&
             (!media || !*media || ns_css_media_query_matches(media))) {
             char *abs = ns_url_resolve(base_url, href);
-            if (abs && !ns_net_csp_allows(cc->csp_url, NS_CSP_STYLE, abs,
-                                          ns_element_get_attr(n, "nonce"),
-                                          TRUE))
+            if (abs && (!ns_net_csp_allows(cc->csp_url, NS_CSP_STYLE, abs,
+                                           ns_element_get_attr(n, "nonce"),
+                                           TRUE) ||
+                        !ns_engine_frame_csp_allows(n, NS_CSP_STYLE, abs)))
                 g_clear_pointer(&abs, g_free);
             gboolean blocking = engine_node_in_head(n);
             const char *header = NULL;

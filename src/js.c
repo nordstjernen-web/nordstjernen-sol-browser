@@ -628,6 +628,7 @@ static char *ns_js_url_parse_in_document(ns_js *js, const ns_node *n,
 static char *ns_js_url_encode_query_for_document(ns_js *js, const ns_node *n,
                                                  const char *raw);
 static char **ns_js_csp_headers_dup(const ns_js *js);
+static char **ns_js_realm_csp_headers_dup(ns_js *js, JSContext *realm);
 static void ns_event_define_cancel_bubble(JSContext *ctx, JSValueConst ev);
 static void ns_hide_shared_array_buffer(JSContext *ctx, JSValueConst global);
 static void ns_target_report_exception(ns_js *js, JSContext *ctx, const char *type);
@@ -34858,7 +34859,7 @@ ns_worker_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *ar
     host->context = g_main_context_new();
     host->url = abs_url;
     host->base_url = g_strdup(owner_url ? owner_url : abs_url);
-    host->csp_headers = ns_js_csp_headers_dup(js);
+    host->csp_headers = ns_js_realm_csp_headers_dup(js, ctx);
     host->name = g_strdup(name ? name : "");
     host->inline_script = inline_script;
     host->inline_script_len = inline_script_len;
@@ -81735,34 +81736,64 @@ ns_js_wait_for_frame_images(ns_js *js, ns_node *content_root)
     js->in_pump = saved;
 }
 
-static ns_csp *
-ns_js_frame_meta_csp_rec(const ns_node *node, ns_csp *csp, int depth)
+static void
+ns_js_frame_meta_csp_string_rec(const ns_node *node, GString *out, int depth)
 {
-    if (depth > NS_DOM_MAX_DEPTH) return csp;
+    if (depth > NS_DOM_MAX_DEPTH) return;
     for (const ns_node *c = node ? node->first_child : NULL; c;
          c = c->next_sibling) {
         if (ns_node_is_tag(c, NS_TAG_META)) {
             const char *equiv = ns_element_get_attr(c, "http-equiv");
             const char *content = ns_element_get_attr(c, "content");
-            ns_csp *parsed = equiv && content && *content &&
-                g_ascii_strcasecmp(equiv, "content-security-policy") == 0
-                ? ns_csp_parse(content) : NULL;
-            if (parsed && csp) {
-                ns_csp_merge(csp, parsed);
-                ns_csp_free(parsed);
-            } else if (parsed) {
-                csp = parsed;
+            if (equiv && content && *content &&
+                g_ascii_strcasecmp(equiv, "content-security-policy") == 0) {
+                if (out->len) g_string_append(out, ", ");
+                g_string_append(out, content);
             }
         }
-        csp = ns_js_frame_meta_csp_rec(c, csp, depth + 1);
+        ns_js_frame_meta_csp_string_rec(c, out, depth + 1);
     }
-    return csp;
 }
 
-static ns_csp *
-ns_js_frame_meta_csp(const ns_node *content_root, ns_csp *csp)
+static char *
+ns_js_embedder_csp_string(ns_js *js, const ns_node *iframe)
 {
-    return ns_js_frame_meta_csp_rec(content_root, csp, 0);
+    const ns_node *parent = ns_js_node_frame(iframe ? iframe->parent : NULL);
+    if (parent) {
+        const char *h = ns_element_get_attr(parent, "data-nd-frame-csp");
+        return h && *h ? g_strdup(h) : NULL;
+    }
+    if (!js->csp_headers || js->csp_headers->len == 0) return NULL;
+    GString *out = g_string_new(NULL);
+    for (guint i = 0; i < js->csp_headers->len; i++) {
+        if (out->len) g_string_append(out, ", ");
+        g_string_append(out, (const char *)g_ptr_array_index(js->csp_headers, i));
+    }
+    return g_string_free(out, FALSE);
+}
+
+static char *
+ns_js_frame_effective_csp_string(ns_js *js, ns_node *iframe,
+                                 const ns_node *content_root,
+                                 const char *frame_url, gboolean inherits,
+                                 const char *own_header)
+{
+    GString *out = g_string_new(NULL);
+    if (inherits) {
+        g_autofree char *emb = ns_js_embedder_csp_string(js, iframe);
+        if (emb && *emb) g_string_append(out, emb);
+    }
+    if (own_header && *own_header) {
+        if (out->len) g_string_append(out, ", ");
+        g_string_append(out, own_header);
+    }
+    ns_js_frame_meta_csp_string_rec(content_root, out, 0);
+    (void)frame_url;
+    if (out->len == 0) {
+        g_string_free(out, TRUE);
+        return NULL;
+    }
+    return g_string_free(out, FALSE);
 }
 
 static gboolean
@@ -82260,23 +82291,28 @@ ns_js_load_iframe_in_embedder(ns_js *js, ns_node *iframe)
         GHashTable *globals_before = ns_js_snapshot_globals(js);
         js->iframe_load_depth++;
         ns_js_set_doc_ready_state(js, content_doc, 0);
-        if (resp) {
-            ns_csp *own_csp = resp->csp_header && *resp->csp_header
-                ? ns_csp_parse(resp->csp_header) : NULL;
+        gboolean frame_inherits_csp =
+            blank_frame || !resp ||
+            (iorigin && (g_str_has_prefix(iorigin, "data:") ||
+                         g_str_has_prefix(iorigin, "blob:") ||
+                         g_str_has_prefix(iorigin, "about:")));
+        const char *own_csp_header =
+            resp && resp->csp_header && *resp->csp_header ? resp->csp_header
+                                                          : NULL;
+        g_autofree char *effective_csp = ns_js_frame_effective_csp_string(
+            js, iframe, content_root, iorigin, frame_inherits_csp,
+            own_csp_header);
+        if (effective_csp) {
             g_hash_table_replace(js->frame_csps, iframe,
-                                 ns_js_frame_meta_csp(content_root, own_csp));
-        } else {
+                                 ns_csp_parse(effective_csp));
+            ns_element_set_attr(iframe, "data-nd-frame-csp", effective_csp);
+        } else if (frame_inherits_csp) {
             g_hash_table_remove(js->frame_csps, iframe);
-            if (!ns_js_frame_csp(js, ns_js_node_frame(iframe->parent))) {
-                ns_csp *meta_csp = ns_js_frame_meta_csp(content_root, NULL);
-                if (meta_csp)
-                    g_hash_table_replace(js->frame_csps, iframe, meta_csp);
-            }
-        }
-        if (resp && resp->csp_header && *resp->csp_header)
-            ns_element_set_attr(iframe, "data-nd-frame-csp", resp->csp_header);
-        else
             ns_element_remove_attr(iframe, "data-nd-frame-csp");
+        } else {
+            g_hash_table_replace(js->frame_csps, iframe, NULL);
+            ns_element_remove_attr(iframe, "data-nd-frame-csp");
+        }
         g_autofree char *frame_policy = resp
             ? ns_net_raw_header_values(resp->raw_headers, "Permissions-Policy")
             : NULL;
@@ -83247,6 +83283,25 @@ ns_js_csp_headers_dup(const ns_js *js)
     for (guint i = 0; i < js->csp_headers->len; i++)
         out[i] = g_strdup(g_ptr_array_index(js->csp_headers, i));
     return out;
+}
+
+static char **
+ns_js_realm_csp_headers_dup(ns_js *js, JSContext *realm)
+{
+    if (!js) return NULL;
+    JSContext *main_ctx = js->main_realm_ctx ? js->main_realm_ctx : js->ctx;
+    if (realm && realm != main_ctx) {
+        const ns_node *frame = ns_js_frame_of_realm(js, realm);
+        const char *h = frame
+            ? ns_element_get_attr(frame, "data-nd-frame-csp") : NULL;
+        if (h && *h) {
+            char **out = g_new0(char *, 2);
+            out[0] = g_strdup(h);
+            return out;
+        }
+        return NULL;
+    }
+    return ns_js_csp_headers_dup(js);
 }
 
 void
