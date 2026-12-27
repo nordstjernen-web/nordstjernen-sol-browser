@@ -10838,6 +10838,12 @@ static void js_free_desc(JSContext *ctx, JSPropertyDescriptor *desc)
     JS_FreeValue(ctx, desc->value);
 }
 
+static BOOL js_typed_array_is_bigint(int class_id)
+{
+    return (class_id == JS_CLASS_BIG_INT64_ARRAY ||
+            class_id == JS_CLASS_BIG_UINT64_ARRAY);
+}
+
 /* return -1 in case of exception or TRUE or FALSE. Warning: 'val' is
    freed by the function. 'flags' is a bitmask of JS_PROP_THROW and
    JS_PROP_THROW_STRICT. 'this_obj' is the receiver. If obj !=
@@ -10959,8 +10965,7 @@ int JS_SetPropertyInternal(JSContext *ctx, JSValueConst obj,
                         }
                         if (p == p1) {
                             /* must convert the argument even if out of bound access */
-                            if (p1->class_id == JS_CLASS_BIG_INT64_ARRAY ||
-                                p1->class_id == JS_CLASS_BIG_UINT64_ARRAY) {
+                            if (js_typed_array_is_bigint(p1->class_id)) {
                                 int64_t v;
                                 if (JS_ToBigInt64Free(ctx, &v, val))
                                     return -1;
@@ -16995,12 +17000,20 @@ static no_inline int js_relational_slow(JSContext *ctx, JSValue *sp,
               tag_is_string(tag1)))) {
             if (tag_is_string(tag1)) {
                 op1 = JS_StringToBigInt(ctx, op1);
+                if (JS_IsException(op1)) {
+                    JS_FreeValue(ctx, op2);
+                    goto exception;
+                }
                 if (JS_VALUE_GET_TAG(op1) != JS_TAG_BIG_INT &&
                     JS_VALUE_GET_TAG(op1) != JS_TAG_SHORT_BIG_INT)
                     goto invalid_bigint_string;
             }
             if (tag_is_string(tag2)) {
                 op2 = JS_StringToBigInt(ctx, op2);
+                if (JS_IsException(op2)) {
+                    JS_FreeValue(ctx, op1);
+                    goto exception;
+                }
                 if (JS_VALUE_GET_TAG(op2) != JS_TAG_BIG_INT &&
                     JS_VALUE_GET_TAG(op2) != JS_TAG_SHORT_BIG_INT) {
                 invalid_bigint_string:
@@ -17130,12 +17143,20 @@ static no_inline __exception int js_eq_slow(JSContext *ctx, JSValue *sp,
             tag2 == JS_TAG_BIG_INT || tag2 == JS_TAG_SHORT_BIG_INT) {
             if (tag_is_string(tag1)) {
                 op1 = JS_StringToBigInt(ctx, op1);
+                if (JS_IsException(op1)) {
+                    JS_FreeValue(ctx, op2);
+                    goto exception;
+                }
                 if (JS_VALUE_GET_TAG(op1) != JS_TAG_BIG_INT &&
                     JS_VALUE_GET_TAG(op1) != JS_TAG_SHORT_BIG_INT)
                     goto invalid_bigint_string;
             }
             if (tag_is_string(tag2)) {
                 op2 = JS_StringToBigInt(ctx, op2);
+                if (JS_IsException(op2)) {
+                    JS_FreeValue(ctx, op1);
+                    goto exception;
+                }
                 if (JS_VALUE_GET_TAG(op2) != JS_TAG_BIG_INT &&
                     JS_VALUE_GET_TAG(op2) != JS_TAG_SHORT_BIG_INT ) {
                 invalid_bigint_string:
@@ -43520,16 +43541,16 @@ static JSValue js_object_fromEntries(JSContext *ctx, JSValueConst this_val,
 
     iter = JS_GetIterator(ctx, iterable, FALSE);
     if (JS_IsException(iter))
-        goto fail;
+        goto fail_no_close;
     next_method = JS_GetProperty(ctx, iter, JS_ATOM_next);
     if (JS_IsException(next_method))
-        goto fail;
+        goto fail_no_close;
 
     for(;;) {
         JSValue key, value, item;
         item = JS_IteratorNext(ctx, iter, next_method, &done);
         if (JS_IsException(item))
-            goto fail;
+            goto fail_no_close;
         if (done)
             break;
 
@@ -43559,10 +43580,9 @@ static JSValue js_object_fromEntries(JSContext *ctx, JSValueConst this_val,
     JS_FreeValue(ctx, iter);
     return obj;
  fail:
-    if (JS_IsObject(iter)) {
-        /* close the iterator object, preserving pending exception */
-        JS_IteratorClose(ctx, iter, TRUE);
-    }
+    /* close the iterator object, preserving pending exception */
+    JS_IteratorClose(ctx, iter, TRUE);
+ fail_no_close:
     JS_FreeValue(ctx, next_method);
     JS_FreeValue(ctx, iter);
     JS_FreeValue(ctx, obj);
@@ -44239,7 +44259,7 @@ static JSValue iterator_to_array(JSContext *ctx, JSValueConst items)
     for (k = 0;; k++) {
         v = JS_IteratorNext(ctx, iter, next_method, &done);
         if (JS_IsException(v))
-            goto exception_close;
+            goto exception;
         if (done)
             break;
         if (JS_DefinePropertyValueInt64(ctx, r, k, v,
@@ -61383,14 +61403,15 @@ static JSValue set_date_field(JSContext *ctx, JSValueConst this_val,
 {
     // _field(obj, first_field, end_field, args, is_local)
     double fields[9];
-    int res, first_field, end_field, is_local, i, n, res1;
+    int res, first_field, end_field, is_local, i, n, res1, is_setYear;
     double d, a;
 
     d = NAN;
     first_field = (magic >> 8) & 0x0F;
     end_field = (magic >> 4) & 0x0F;
     is_local = magic & 0x0F;
-
+    is_setYear = magic & 0x1000;
+    
     res = get_date_fields(ctx, this_val, fields, is_local, first_field == 0);
     if (res < 0)
         return JS_EXCEPTION;
@@ -61403,7 +61424,10 @@ static JSValue set_date_field(JSContext *ctx, JSValueConst this_val,
             return JS_EXCEPTION;
         if (!isfinite(a))
             res = FALSE;
-        fields[first_field + i] = trunc(a);
+        a = trunc(a);
+        if (is_setYear && a >= 0 && a < 100)
+            a += 1900;
+        fields[first_field + i] = a;
     }
 
     if (!res1)
@@ -62176,25 +62200,6 @@ static JSValue js_date_setTime(JSContext *ctx, JSValueConst this_val,
     return JS_SetThisDateValue(ctx, this_val, time_clip(v));
 }
 
-static JSValue js_date_setYear(JSContext *ctx, JSValueConst this_val,
-                               int argc, JSValueConst *argv)
-{
-    // setYear(y)
-    double y;
-    JSValueConst args[1];
-
-    if (JS_ThisDateValue(ctx, &y, this_val) || JS_ToFloat64(ctx, &y, argv[0]))
-        return JS_EXCEPTION;
-    y = +y;
-    if (isfinite(y)) {
-        y = trunc(y);
-        if (y >= 0 && y < 100)
-            y += 1900;
-    }
-    args[0] = JS_NewFloat64(ctx, y);
-    return set_date_field(ctx, this_val, 1, args, 0x011);
-}
-
 static JSValue js_date_toJSON(JSContext *ctx, JSValueConst this_val,
                               int argc, JSValueConst *argv)
 {
@@ -62283,7 +62288,7 @@ static const JSCFunctionListEntry js_date_proto_funcs[] = {
     JS_CFUNC_MAGIC_DEF("setUTCDate", 1, set_date_field, 0x230 ),
     JS_CFUNC_MAGIC_DEF("setMonth", 2, set_date_field, 0x131 ),
     JS_CFUNC_MAGIC_DEF("setUTCMonth", 2, set_date_field, 0x130 ),
-    JS_CFUNC_DEF("setYear", 1, js_date_setYear ),
+    JS_CFUNC_MAGIC_DEF("setYear", 1, set_date_field, 0x1011 ),
     JS_CFUNC_MAGIC_DEF("setFullYear", 3, set_date_field, 0x031 ),
     JS_CFUNC_MAGIC_DEF("setUTCFullYear", 3, set_date_field, 0x030 ),
     JS_CFUNC_DEF("toJSON", 1, js_date_toJSON ),
@@ -63937,6 +63942,12 @@ static JSValue js_typed_array_set_internal(JSContext *ctx,
                     js_cload(uint8_t *, src_abuf->data) + src_ta->offset, src_len << shift);
             goto done;
         }
+        /* [[ContentType] must be identical */
+        if (js_typed_array_is_bigint(src_p->class_id) !=
+            js_typed_array_is_bigint(p->class_id)) {
+            JS_ThrowTypeError(ctx, "Cannot mix BigInt and other types, use explicit conversions");
+            goto fail;
+        }
         if (js_cload(uint8_t *, dest_abuf->data) == js_cload(uint8_t *, src_abuf->data)) {
             /* copying between the same buffer using different types of mappings
                would require a temporary buffer */
@@ -64014,7 +64025,7 @@ static JSValue js_typed_array_with(JSContext *ctx, JSValueConst this_val,
     if (idx < 0)
         idx = len + idx;
 
-    if (p->class_id == JS_CLASS_BIG_INT64_ARRAY || p->class_id == JS_CLASS_BIG_UINT64_ARRAY) {
+    if (js_typed_array_is_bigint(p->class_id)) {
         val = JS_ToBigInt(ctx, argv[1]);
     } else {
         val = JS_ToNumber(ctx, argv[1]);
@@ -66400,10 +66411,8 @@ static JSValue js_typed_array_constructor_ta(JSContext *ctx,
         memcpy(js_cload(uint8_t *, abuf->data), js_cload(uint8_t *, src_abuf->data) + ta->offset, abuf->byte_length);
     } else {
         /* [[ContentType] must be identical */
-        if ((p->class_id == JS_CLASS_BIG_INT64_ARRAY ||
-             p->class_id == JS_CLASS_BIG_UINT64_ARRAY) !=
-            (classid == JS_CLASS_BIG_INT64_ARRAY ||
-             classid == JS_CLASS_BIG_UINT64_ARRAY)) {
+        if (js_typed_array_is_bigint(p->class_id) !=
+            js_typed_array_is_bigint(classid)) {
             JS_ThrowTypeError(ctx, "Cannot mix BigInt and other types, use explicit conversions");
             goto fail;
         }
