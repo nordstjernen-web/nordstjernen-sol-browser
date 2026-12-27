@@ -145,8 +145,11 @@ child_kill(Child *c)
         TerminateJobObject(c->job, 1);
 #else
     const char *pid = c->proc ? g_subprocess_get_identifier(c->proc) : NULL;
-    if (pid)
-        kill(-(pid_t)g_ascii_strtoll(pid, NULL, 10), SIGKILL);
+    if (pid) {
+        gint64 p = g_ascii_strtoll(pid, NULL, 10);
+        if (p > 1)
+            kill(-(pid_t)p, SIGKILL);
+    }
 #endif
     if (c->proc)
         g_subprocess_force_exit(c->proc);
@@ -384,7 +387,8 @@ read_until(int fd, gint64 deadline_us)
         GPollFD poll_fd = { .fd = fd, .events = G_IO_IN | G_IO_HUP };
         if (left_ms <= 0 || g_poll(&poll_fd, 1, (int)left_ms) <= 0)
             break;
-        gssize got = read(fd, buf, sizeof buf);
+        gsize want = MIN(sizeof buf, (gsize)SHELL_OUTPUT_MAX - text->len);
+        gssize got = read(fd, buf, want);
         if (got <= 0)
             break;
         g_string_append_len(text, buf, got);
@@ -405,8 +409,10 @@ login_shell_output(char **argv)
     char *out = read_until(out_fd, g_get_monotonic_time() +
                                    SHELL_LOOKUP_TIMEOUT_S * G_USEC_PER_SEC);
     close(out_fd);
-    kill(-pid, SIGKILL);
-    kill(pid, SIGKILL);
+    if (pid > 1)
+        kill(-pid, SIGKILL);
+    if (pid > 0)
+        kill(pid, SIGKILL);
     waitpid(pid, NULL, 0);
     g_spawn_close_pid(pid);
     return out;
