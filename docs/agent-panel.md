@@ -2,7 +2,8 @@
 
 Nordstjernen has an agent panel beside the page. You ask about the page
 you are looking at, or you give a task, and the agent reads, clicks and
-types in real tabs while you watch. It is off until you turn it on, and
+types in real tabs while you watch. It is off unless you start the browser
+with `--enable-agent`, and
 `-Dagent=disabled` leaves it out of the build.
 
 The browser contains no model and stores no key. It works with **your own
@@ -14,9 +15,16 @@ Nordstjernen project runs no server for this and receives nothing.
 
 ## Setup
 
-**Settings → Agent → Turn on the agent**, confirm the dialog, and restart the
-browser. That is all when Claude Code or Codex is on the computer and signed
-in: the panel finds it by itself, also the Codex inside the ChatGPT app for
+Start the browser with the option:
+
+```sh
+nordstjernen --enable-agent
+```
+
+There is no setting that turns the agent on: a browser started without the
+option shows no agent button, starts no agent program and refuses every
+command of one. That is all when Claude Code or Codex is on the computer and
+signed in: the panel finds it by itself, also the Codex inside the ChatGPT app for
 macOS. When both are there it uses Claude Code; the model button switches.
 
 Otherwise the panel shows one button at a time. "Install" runs the official
@@ -75,14 +83,15 @@ or on what a page tells it.
 
 | Rule | Detail |
 | --- | --- |
-| Off by default | `agent_enabled`. Turning it on needs the confirmation dialog the shell shows for security settings. |
+| Off by default | Only `--enable-agent` on the command line turns it on, for that run. A config file cannot. |
 | Nothing is sent before you ask | The agent program starts when the panel opens. A page is read only inside a turn you started. |
 | Tabs | The agent sees the tab you were on when you sent each message, and tabs it opened itself. It can close only its own tabs. Private tabs are never visible to it. |
 | Browser pages | `about:`, `file:`, `data:` and `view-source:` pages cannot be read or used. The agent can only open `http` and `https` addresses, and none with a user name, a backslash or an encoded host, because those can hide which site opens. |
-| Sites | Reading the site you asked from is free. Clicking, typing, and opening or reading any other site needs the per-site **Agent** permission. In "Ask first" the panel asks once per site per chat. While a page loads the agent can do nothing in it, so an answer for one site never counts for the next. "Always allow" is stored in the site permissions next to camera and pop-ups, where you can also block a site. |
+| Sites | Reading the site you asked from is free. Clicking, typing, and opening or reading any other site needs the per-site **Agent** permission. In "Ask first" the panel asks once per site per chat. While a page loads the agent can do nothing in it, and a result is left out when the tab has moved to another site before it arrives, so an answer for one site never counts for the next. The address and title of a tab on a site the agent may not read are hidden from it. "Always allow" is stored in the site permissions next to camera and pop-ups, where you can also block a site. |
 | JavaScript | The `javascript` tool asks every time and shows the whole script, with invisible characters written out. A script longer than 16,000 characters is refused, because nobody can review it. `agent_javascript = false` removes the tool. |
 | Password and payment fields | The agent does not fill them. `form_input` refuses, and typing is refused while such a field has the focus or while the focus is in a frame from another site. The agent types one line or one key at a time, and the focus is checked before each. Their values are masked in what the agent reads. The panel then shows "Your turn". |
-| The program's own tools | Both programs start with their file, shell and web tools off, and the browser checks that before it accepts any command from the chat. Claude Code reports its tool list, and anything besides the browser tools closes it. Codex reports no list, so the browser switches off every feature it has and every tool server from your own settings, asks it which servers and features are left, and closes it when one remains or when it starts any step that is not a browser tool. |
+| Clipboard | The agent cannot paste: what you copied last may be a password. |
+| The program's own tools | Both programs start with their file, shell and web tools off, and the browser checks that before it accepts any command from the chat. Claude Code reports its tool list, and anything besides the browser tools closes it. Codex reports no list, so the browser switches off every feature it has and every tool server from your own settings, asks it which servers and features are left, and closes it when one remains that is not on a short list of harmless ones, or when it starts any step that is not a browser tool. |
 
 ### Always accept
 
@@ -120,7 +129,7 @@ GTK shell (sandboxed)               broker (started before the sandbox)
 - **`src/gtk/agentproc.c`**: the shell confines itself with Landlock or
   Seatbelt, and a child would inherit that and could not read its own
   login. So `main` starts a small broker (`nordstjernen --agent-broker`)
-  before the sandbox is applied, and only when the agent is enabled. The
+  before the sandbox is applied, and only with `--enable-agent`. The
   broker finds the program and runs the three setup jobs.
 - **`src/gtk/agentlink.c`** with **`agentclaude.c`** (Claude Code's
   `stream-json` mode) and **`agentcodex.c`** (`codex app-server`): runs in the
@@ -148,8 +157,8 @@ GTK shell (sandboxed)               broker (started before the sandbox)
   `agentfx.c` (the two drawn widgets). The styles are in
   `data/agent-panel.css`.
 
-A setting takes effect at once, also in a running chat: turning the agent off
-stops it, and turning "Always accept" off brings the questions back.
+A setting takes effect at once, also in a running chat: turning "Always
+accept" off brings the questions back.
 
 `NS_AGENT_CLAUDE_COMMAND` and `NS_AGENT_CODEX_COMMAND`, read from the
 environment the browser was started in, point at a program in another place, and
@@ -168,7 +177,7 @@ environment the browser was started in, point at a program in another place, and
 - Both programs change often. When a new version drops an option the browser
   needs, it does not start, and the panel offers the update button instead of
   running it with fewer locks.
-- Enabling the agent takes effect after a restart, because the broker must
+- The agent cannot be turned on in a running browser, because the broker must
   exist before the sandbox.
 - What the agent program sends to its provider is covered by that provider's
   terms.

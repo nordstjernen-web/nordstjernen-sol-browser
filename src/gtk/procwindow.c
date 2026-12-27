@@ -123,7 +123,6 @@ static void pw_agent_set_open(ProcWindow *pw, gboolean open, gboolean by_user);
 static void pw_agent_show(gpointer data);
 static void pw_agent_close(gpointer data);
 static void pw_agent_open_url(gpointer data, const char *url);
-static void pw_agent_open_settings(gpointer data);
 
 static const char *
 ns_brand_versioned(void)
@@ -3340,7 +3339,6 @@ pw_agent_set_open(ProcWindow *pw, gboolean open, gboolean by_user)
         .show = pw_agent_show,
         .close = pw_agent_close,
         .open_url = pw_agent_open_url,
-        .open_settings = pw_agent_open_settings,
     };
     if (open && !pw->agent) {
         pw->agent = ns_agent_panel_new(&host, pw);
@@ -3373,12 +3371,6 @@ static void
 pw_agent_open_url(gpointer data, const char *url)
 {
     proc_window_add_tab(data, url, TRUE);
-}
-
-static void
-pw_agent_open_settings(gpointer data)
-{
-    proc_window_add_tab(data, "about:settings#agent", TRUE);
 }
 
 static void
@@ -4366,8 +4358,9 @@ install_shortcuts(ProcWindow *pw)
     install_action(pw, "fullscreen", G_CALLBACK(act_fullscreen), NULL);
     install_action(pw, "settings", G_CALLBACK(act_settings),
                    (const char *[]){ "<Ctrl>comma", NULL });
-    install_action(pw, "agent", G_CALLBACK(act_agent),
-                   (const char *[]){ "<Ctrl><Shift>a", NULL });
+    if (ns_agent_enabled())
+        install_action(pw, "agent", G_CALLBACK(act_agent),
+                       (const char *[]){ "<Ctrl><Shift>a", NULL });
     install_action(pw, "plugins", G_CALLBACK(act_plugins), NULL);
     install_action(pw, "quit", G_CALLBACK(act_quit),
                    (const char *[]){ "<Ctrl>q", NULL });
@@ -4758,8 +4751,9 @@ proc_window_new(GtkApplication *app)
                       "<Ctrl>u");
     menu_append_accel(sec_tools, ns_i18n("JavaScript Console"), "win.console",
                       "<Ctrl><Shift>j");
-    menu_append_accel(sec_tools, ns_i18n("Agent"), "win.agent",
-                      "<Ctrl><Shift>a");
+    if (ns_agent_enabled())
+        menu_append_accel(sec_tools, ns_i18n("Agent"), "win.agent",
+                          "<Ctrl><Shift>a");
     menu_append_accel(sec_tools, ns_i18n("Task Manager"), "win.task-manager",
                       NULL);
     menu_append_accel(sec_tools, ns_i18n("Plug-ins"), "win.plugins", NULL);

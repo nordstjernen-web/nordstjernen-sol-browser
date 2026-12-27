@@ -600,6 +600,27 @@ ns_run_mcp(int argc, char **argv)
     return ns_mcp_run(g_self_exe, &options);
 }
 
+static void
+ns_start_agent_if_wanted(int argc, char **argv)
+{
+    gboolean wanted = FALSE;
+    for (int i = 1; i < argc; i++)
+        wanted = wanted || g_strcmp0(argv[i], NS_AGENT_ENABLE_FLAG) == 0;
+    if (!wanted)
+        return;
+#ifdef NS_HAVE_AGENT
+    const ns_config *cfg = ns_config_get();
+    if (cfg && cfg->private_mode)
+        g_printerr("nordstjernen: " NS_AGENT_ENABLE_FLAG " ignored "
+                   "(the agent stays out of private mode)\n");
+    else
+        ns_agent_broker_start(g_self_exe);
+#else
+    g_printerr("nordstjernen: " NS_AGENT_ENABLE_FLAG " ignored "
+               "(built without the agent panel)\n");
+#endif
+}
+
 static gboolean
 ns_single_process_wanted(int argc, char **argv)
 {
@@ -627,6 +648,8 @@ ns_print_version_or_help(int argc, char **argv)
                   "  --single-process       one tab and one renderer process\n"
                   "  --proxy=URL            send traffic through this proxy\n"
                   "  --enable-webgpu        allow WebGPU even when Settings turns it off\n"
+                  "  --enable-agent         offer the agent panel, which works with your own\n"
+                  "                         Claude Code or Codex (off without this option)\n"
                   "  --remote-control       let the MCP server drive this window\n"
                   "  --mcp                  run the MCP server over stdio\n"
                   "  --mcp --headless       the same, without a window and with an\n"
@@ -775,10 +798,7 @@ main(int argc, char **argv)
         ns_proc_single_tab_enable();
 
     if (proc_mode) {
-        const ns_config *agent_cfg = ns_config_get();
-        if (agent_cfg && agent_cfg->agent_enabled &&
-            !ns_private_mode_wanted(argc, argv))
-            ns_agent_broker_start(g_self_exe);
+        ns_start_agent_if_wanted(argc, argv);
         ns_security_add_writable_dir("/dev/shm");
         char *rpath = ns_proc_renderer_path();
         if (rpath) {

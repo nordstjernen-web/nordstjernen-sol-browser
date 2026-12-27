@@ -497,8 +497,17 @@
     return 'Title: ' + document.title + '\nURL: ' + location.href + '\n\n' + t;
   }
 
+  function foldCase(text) {
+    var out = '';
+    for (var i = 0; i < text.length; i++) {
+      var low = text.charAt(i).toLowerCase();
+      out += low.length === 1 ? low : text.charAt(i);
+    }
+    return out;
+  }
+
   function quoteRange(quote) {
-    var want = String(quote).replace(/\s+/g, ' ').trim().toLowerCase();
+    var want = foldCase(String(quote).replace(/\s+/g, ' ').trim());
     if (!want) return null;
     var flat = '', nodes = [], offsets = [], space = true, visited = 0;
     (function walk(node) {
@@ -508,7 +517,7 @@
         for (var i = 0; i < data.length; i++) {
           var blank = /\s/.test(data.charAt(i));
           if (blank && space) continue;
-          flat += blank ? ' ' : data.charAt(i).toLowerCase();
+          flat += blank ? ' ' : foldCase(data.charAt(i));
           nodes.push(node);
           offsets.push(i);
           space = blank;

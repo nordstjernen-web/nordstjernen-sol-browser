@@ -137,6 +137,7 @@ gboolean ns_proc_view_remote_click(NsProcView *view, double x, double y,
                                    gboolean page_coords, int count, int mods);
 gboolean ns_proc_view_remote_hover(NsProcView *view, double x, double y,
                                    gboolean page_coords);
+gboolean     ns_proc_view_key_pastes(guint keyval, GdkModifierType state);
 gboolean ns_proc_view_remote_key(NsProcView *view, guint keyval,
                                  GdkModifierType state);
 gboolean ns_proc_view_remote_text(NsProcView *view, const char *text);

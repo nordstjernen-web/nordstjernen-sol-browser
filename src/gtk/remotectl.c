@@ -154,6 +154,7 @@ rc_conn_close(RcConn *c)
     g_cancellable_cancel(c->cancel);
     g_io_stream_close(G_IO_STREAM(c->conn), NULL, NULL);
     rc.conns = g_list_remove(rc.conns, c);
+    c->agent = NULL;
     rc_update_indicator();
     rc_conn_unref(c);
 }
@@ -277,10 +278,11 @@ rc_op_err(RcOp *op, const char *message)
 }
 
 static void
-rc_append_view_state(GString *s, NsProcView *v)
+rc_append_view_state(GString *s, NsProcView *v, NsAgentSession *agent)
 {
-    const char *url = ns_proc_view_display_url(v);
-    const char *title = ns_proc_view_title(v);
+    gboolean named = !agent || ns_agent_session_may_name(agent, v);
+    const char *url = named ? ns_proc_view_display_url(v) : NULL;
+    const char *title = named ? ns_proc_view_title(v) : NULL;
     int w = 0, h = 0, sx = 0, sy = 0;
     double scale = 1.0;
     ns_proc_view_remote_geometry(v, &w, &h, &sx, &sy, &scale);
@@ -305,7 +307,7 @@ rc_op_reply_state(RcOp *op)
     }
     GString *s = g_string_new("{");
     g_string_append_printf(s, "\"tab\":%d,", ns_procapp_tab_id(v));
-    rc_append_view_state(s, v);
+    rc_append_view_state(s, v, op->conn->agent);
     g_string_append_c(s, '}');
     rc_op_ok(op, s->str);
     g_string_free(s, TRUE);
@@ -394,6 +396,14 @@ rc_eval_done(const char *text, gpointer data)
     } else {
         if (op->conn->agent && !op->conn->closed)
             ns_agent_session_call_done(op->conn->agent, op->req, op->tab, text);
+        if (op->conn->agent &&
+            !ns_agent_session_still_on(op->conn->agent, op->tab,
+                                       op->agent_pass.origin)) {
+            rc_op_err(op, "the step ran, but the page changed or is loading, "
+                          "so its result was left out. Read the page again");
+            rc_op_unref(op);
+            return;
+        }
         GString *s = g_string_new("{\"text\":");
         rj_append_str(s, text);
         g_string_append_c(s, '}');
@@ -431,7 +441,7 @@ rc_op_screenshot_now(RcOp *op)
     GString *s = g_string_sized_new(strlen(b64) + 256);
     g_string_append_printf(s, "{\"tab\":%d,\"width\":%d,\"height\":%d,"
                            "\"png\":\"%s\",", ns_procapp_tab_id(v), w, h, b64);
-    rc_append_view_state(s, v);
+    rc_append_view_state(s, v, op->conn->agent);
     g_string_append_c(s, '}');
     g_free(b64);
     rc_op_ok(op, s->str);
@@ -456,8 +466,8 @@ rc_parse_mod(const char *word, GdkModifierType *mods)
     return TRUE;
 }
 
-static guint
-rc_keyval(const char *name)
+guint
+ns_remote_control_keyval(const char *name)
 {
     static const struct { const char *alias; guint keyval; } aliases[] = {
         { "enter", GDK_KEY_Return }, { "return", GDK_KEY_Return },
@@ -489,7 +499,7 @@ rc_keyval(const char *name)
 }
 
 static gboolean
-rc_send_combo(NsProcView *v, char *combo, char **error)
+rc_send_combo(NsProcView *v, char *combo, gboolean may_paste, char **error)
 {
     const char *key = combo;
     char *mods_part = NULL;
@@ -519,25 +529,30 @@ rc_send_combo(NsProcView *v, char *combo, char **error)
         }
         g_strfreev(words);
     }
-    guint kv = rc_keyval(key);
+    guint kv = ns_remote_control_keyval(key);
     if (kv == 0 || kv == GDK_KEY_VoidSymbol) {
         *error = g_strdup_printf("unknown key '%s'", key);
         return FALSE;
     }
     if (mods & GDK_SHIFT_MASK)
         kv = gdk_keyval_to_upper(kv);
+    if (!may_paste && ns_proc_view_key_pastes(kv, mods)) {
+        *error = g_strdup("the agent may not paste: the clipboard belongs to "
+                          "the user. Type the text instead");
+        return FALSE;
+    }
     ns_proc_view_remote_key(v, kv, mods);
     return TRUE;
 }
 
 static gboolean
-rc_send_keys(NsProcView *v, const char *spec, char **error)
+rc_send_keys(NsProcView *v, const char *spec, gboolean may_paste, char **error)
 {
     char **combos = g_strsplit_set(spec, " ", -1);
     gboolean ok = TRUE;
     for (int i = 0; combos[i] && ok; i++)
         if (*combos[i])
-            ok = rc_send_combo(v, combos[i], error);
+            ok = rc_send_combo(v, combos[i], may_paste, error);
     g_strfreev(combos);
     return ok;
 }
@@ -560,7 +575,7 @@ rc_tabs_json(GString *s, NsAgentSession *agent)
                                "\"private\":%s,", t->id, t->window,
                                t->active ? "true" : "false",
                                ns_proc_view_is_private(t->view) ? "true" : "false");
-        rc_append_view_state(s, t->view);
+        rc_append_view_state(s, t->view, agent);
         g_string_append_c(s, '}');
     }
     g_string_append(s, "]}");
@@ -764,7 +779,7 @@ rc_run(RcOp *op)
             rc_op_err(op, "missing keys");
             return;
         }
-        if (!rc_send_keys(v, keys, &error)) {
+        if (!rc_send_keys(v, keys, agent == NULL, &error)) {
             rc_op_err(op, error ? error : "bad key");
             g_free(error);
             return;

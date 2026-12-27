@@ -14,8 +14,12 @@
 #include <windows.h>
 #else
 #include <signal.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #endif
+
+#define SHELL_LOOKUP_TIMEOUT_S 5
+#define SHELL_OUTPUT_MAX       (256 * 1024)
 
 typedef struct {
     GOutputStream *out;
@@ -363,6 +367,51 @@ agent_work_dir(void)
 
 #ifndef G_OS_WIN32
 
+static void
+own_session(gpointer data)
+{
+    (void)data;
+    setsid();
+}
+
+static char *
+read_until(int fd, gint64 deadline_us)
+{
+    GString *text = g_string_new(NULL);
+    char buf[4096];
+    while (text->len < SHELL_OUTPUT_MAX) {
+        gint64 left_ms = (deadline_us - g_get_monotonic_time()) / 1000;
+        GPollFD poll_fd = { .fd = fd, .events = G_IO_IN | G_IO_HUP };
+        if (left_ms <= 0 || g_poll(&poll_fd, 1, (int)left_ms) <= 0)
+            break;
+        gssize got = read(fd, buf, sizeof buf);
+        if (got <= 0)
+            break;
+        g_string_append_len(text, buf, got);
+    }
+    return g_string_free(text, FALSE);
+}
+
+static char *
+login_shell_output(char **argv)
+{
+    GPid pid = 0;
+    int out_fd = -1;
+    if (!g_spawn_async_with_pipes("/", argv, NULL,
+                                  G_SPAWN_STDERR_TO_DEV_NULL |
+                                  G_SPAWN_DO_NOT_REAP_CHILD, own_session, NULL,
+                                  &pid, NULL, &out_fd, NULL, NULL))
+        return NULL;
+    char *out = read_until(out_fd, g_get_monotonic_time() +
+                                   SHELL_LOOKUP_TIMEOUT_S * G_USEC_PER_SEC);
+    close(out_fd);
+    kill(-pid, SIGKILL);
+    kill(pid, SIGKILL);
+    waitpid(pid, NULL, 0);
+    g_spawn_close_pid(pid);
+    return out;
+}
+
 static char *
 login_shell_lookup(const char *binary)
 {
@@ -372,10 +421,9 @@ login_shell_lookup(const char *binary)
     char *script = g_strdup_printf("command -v %s", binary);
     char *argv[] = { (char *)login, (char *)"-l", (char *)"-i", (char *)"-c",
                      script, NULL };
-    char *out = NULL;
+    char *out = login_shell_output(argv);
     char *found = NULL;
-    if (g_spawn_sync(NULL, argv, NULL, G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL,
-                     &out, NULL, NULL, NULL) && out) {
+    if (out) {
         char **lines = g_strsplit(out, "\n", -1);
         for (int i = 0; lines[i]; i++) {
             g_strstrip(lines[i]);
@@ -838,16 +886,18 @@ ns_agent_proc_close(NsAgentProc *p)
 
 #else
 
+static gboolean direct_allowed;
+
 void
 ns_agent_broker_start(const char *self_exe)
 {
-    (void)self_exe;
+    direct_allowed = self_exe != NULL;
 }
 
 gboolean
 ns_agent_broker_ready(void)
 {
-    return TRUE;
+    return direct_allowed;
 }
 
 static void

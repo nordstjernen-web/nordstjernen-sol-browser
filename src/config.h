@@ -63,7 +63,6 @@ typedef struct ns_config {
     gboolean cache_enabled;
     gboolean tls_allow_insecure_override;
     gboolean remote_control;
-    gboolean agent_enabled;
     gboolean agent_always_accept;
     gboolean agent_javascript;
     int      agent_panel_width;

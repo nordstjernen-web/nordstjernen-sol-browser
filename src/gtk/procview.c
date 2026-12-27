@@ -5504,6 +5504,12 @@ edit_op_for_key(guint keyval, GdkModifierType state)
     }
 }
 
+gboolean
+ns_proc_view_key_pastes(guint keyval, GdkModifierType state)
+{
+    return edit_op_for_key(keyval, state) == EDIT_PASTE;
+}
+
 static void
 run_edit_op(NsProcView *v, EditOp op)
 {

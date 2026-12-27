@@ -54,7 +54,8 @@ by their own privacy policies.
 
 ## The agent
 
-The agent panel is off by default. When you turn it on and send a
+The agent panel is off unless you start the browser with
+`--enable-agent`. When you do and send a
 message, your message and the content of the pages the agent reads for
 it go to Claude Code or Codex, whichever you use, which runs on your
 device under your own account and sends them to its provider. Text you selected in the page goes with

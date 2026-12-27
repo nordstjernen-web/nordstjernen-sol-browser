@@ -7,6 +7,7 @@
 
 G_BEGIN_DECLS
 
+#define NS_AGENT_ENABLE_FLAG  "--enable-agent"
 #define NS_AGENT_BROKER_FLAG  "--agent-broker"
 #define NS_AGENT_EXIT_MISSING "missing"
 #define NS_AGENT_EXIT_FAILED  "failed"

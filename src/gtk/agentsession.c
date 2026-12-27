@@ -2,11 +2,13 @@
 
 #include "agentsession.h"
 
+#include <gdk/gdk.h>
 #include <glib/gstdio.h>
 #include <openssl/rand.h>
 #include <stdio.h>
 #include <string.h>
 
+#include "agentproc.h"
 #include "capability.h"
 #include "config.h"
 #include "permissions.h"
@@ -355,10 +357,12 @@ key_writes_text(const char *combo)
 {
     const char *plus = strrchr(combo, '+');
     const char *key = plus && plus != combo && plus[1] ? plus + 1 : combo;
-    if (!g_ascii_strcasecmp(key, "space") || !g_ascii_strcasecmp(key, "insert"))
+    if (!g_ascii_strcasecmp(key, "insert"))
         return TRUE;
-    if (g_utf8_strlen(key, -1) != 1)
-        return FALSE;
+    if (g_utf8_strlen(key, -1) != 1) {
+        gunichar typed = gdk_keyval_to_unicode(ns_remote_control_keyval(key));
+        return typed >= 0x20 && typed != 0x7f;
+    }
     g_autofree char *mods = g_ascii_strdown(combo, key - combo);
     gboolean command = strstr(mods, "ctrl") || strstr(mods, "control") ||
                        strstr(mods, "cmd") || strstr(mods, "meta");
@@ -563,7 +567,7 @@ rules_now(void)
     ns_config_lock();
     const ns_config *cfg = ns_config_get();
     if (cfg) {
-        rules.enabled = cfg->agent_enabled && !cfg->private_mode;
+        rules.enabled = ns_agent_broker_ready() && !cfg->private_mode;
         rules.always_accept = cfg->agent_always_accept;
         rules.script = cfg->agent_javascript;
     }
@@ -773,7 +777,7 @@ session_check(NsAgentSession *s, RjValue *req, NsAgentPass *pass, char **error,
         s->call_turn = s->turn;
     }
     if (!rules_now().enabled) {
-        *error = g_strdup("the user turned the agent off");
+        *error = g_strdup("the agent is off in this browser");
         return NS_AGENT_REFUSE;
     }
     if (s->paused || (call > 0 && s->call_turn != s->turn)) {
@@ -878,19 +882,47 @@ session_check(NsAgentSession *s, RjValue *req, NsAgentPass *pass, char **error,
     return verdict;
 }
 
-gboolean
-ns_agent_session_may_see(NsAgentSession *s, int tab)
+static gboolean
+site_is_open(NsAgentSession *s, const char *url)
 {
-    NsProcView *v = ns_agent_session_owns_tab(s, tab) ? ns_procapp_tab_view(tab)
-                                                      : NULL;
-    const char *url = v && !ns_proc_view_is_loading(v) ? ns_proc_view_url(v)
-                                                       : NULL;
     g_autofree char *origin = url_is_web(url) ? ns_proc_url_origin(url) : NULL;
-    if (!origin || s->paused)
+    if (!origin)
         return FALSE;
     ns_perm_state stored = ns_perm_get(origin, NS_CAP_AGENT);
     return stored != NS_PERM_DENY &&
            (stored == NS_PERM_ALLOW || rules_now().always_accept ||
             g_hash_table_contains(s->sites, origin) ||
             g_hash_table_contains(s->asked_from, origin));
+}
+
+gboolean
+ns_agent_session_may_see(NsAgentSession *s, int tab)
+{
+    NsProcView *v = ns_agent_session_owns_tab(s, tab) ? ns_procapp_tab_view(tab)
+                                                      : NULL;
+    return v && !s->paused && !ns_proc_view_is_loading(v) &&
+           site_is_open(s, ns_proc_view_url(v));
+}
+
+gboolean
+ns_agent_session_may_name(NsAgentSession *s, NsProcView *v)
+{
+    const char *url = ns_proc_view_url(v);
+    const char *shown = ns_proc_view_display_url(v);
+    return !ns_proc_view_is_private(v) &&
+           (url_is_blank(url) || site_is_open(s, url)) &&
+           (url_is_blank(shown) || site_is_open(s, shown));
+}
+
+gboolean
+ns_agent_session_still_on(NsAgentSession *s, int tab, const char *checked)
+{
+    NsProcView *v = ns_agent_session_owns_tab(s, tab) ? ns_procapp_tab_view(tab)
+                                                      : NULL;
+    if (!v || !checked || s->paused || ns_proc_view_is_loading(v))
+        return FALSE;
+    const char *url = ns_proc_view_url(v);
+    g_autofree char *origin = url_is_web(url) ? ns_proc_url_origin(url) : NULL;
+    return !g_strcmp0(origin, checked) &&
+           ns_perm_get(origin, NS_CAP_AGENT) != NS_PERM_DENY;
 }

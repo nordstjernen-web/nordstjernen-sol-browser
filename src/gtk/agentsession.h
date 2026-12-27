@@ -5,6 +5,7 @@
 
 #include <glib.h>
 
+#include "procview.h"
 #include "rjson.h"
 
 G_BEGIN_DECLS
@@ -74,6 +75,10 @@ NsAgentVerdict  ns_agent_session_check(NsAgentSession *session, RjValue *req,
                                        NsAgentPass *pass, char **error,
                                        NsAgentResume resume, gpointer op);
 gboolean        ns_agent_session_may_see(NsAgentSession *session, int tab);
+gboolean        ns_agent_session_may_name(NsAgentSession *session,
+                                          NsProcView *view);
+gboolean        ns_agent_session_still_on(NsAgentSession *session, int tab,
+                                          const char *checked_origin);
 gboolean        ns_agent_session_owns_tab(NsAgentSession *session, int tab);
 void            ns_agent_session_tab_opened(NsAgentSession *session, int tab);
 void            ns_agent_session_acted(NsAgentSession *session, int tab);
@@ -86,6 +91,8 @@ static inline guint ns_agent_session_count(void) { return 0; }
 static inline int ns_agent_session_tab(NsAgentSession *session) { (void)session; return 0; }
 static inline NsAgentVerdict ns_agent_session_check(NsAgentSession *session, RjValue *req, NsAgentPass *pass, char **error, NsAgentResume resume, gpointer op) { (void)session; (void)req; (void)pass; (void)error; (void)resume; (void)op; return NS_AGENT_REFUSE; }
 static inline gboolean ns_agent_session_may_see(NsAgentSession *session, int tab) { (void)session; (void)tab; return FALSE; }
+static inline gboolean ns_agent_session_may_name(NsAgentSession *session, NsProcView *view) { (void)session; (void)view; return FALSE; }
+static inline gboolean ns_agent_session_still_on(NsAgentSession *session, int tab, const char *checked_origin) { (void)session; (void)tab; (void)checked_origin; return FALSE; }
 static inline gboolean ns_agent_session_owns_tab(NsAgentSession *session, int tab) { (void)session; (void)tab; return FALSE; }
 static inline void ns_agent_session_tab_opened(NsAgentSession *session, int tab) { (void)session; (void)tab; }
 static inline void ns_agent_session_acted(NsAgentSession *session, int tab) { (void)session; (void)tab; }

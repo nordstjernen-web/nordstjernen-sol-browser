@@ -5243,12 +5243,13 @@ static const char k_about_nordstjernen_template[] =
 #define SETTINGS_AGENT_SECTION \
     "<section id=\"agent\"><h2 class=\"group-label\">Agent</h2>" \
     "<div class=\"card\">\n" \
-    SETTINGS_SWITCH("agent_enabled", \
-        "Turn on the agent", \
-        "Ask about a page or give the browser a task, in a panel beside the " \
-        "page. It works with your own Claude or ChatGPT account, through " \
-        "Claude Code or Codex on this computer. When you ask, it sends what " \
-        "it reads to that account. Starts after you restart the browser.") \
+    "<div class=\"row\"><span class=\"txt\"><span class=\"lbl\">" \
+    "Agent panel</span><span class=\"desc\">" \
+    "Off unless the browser is started with <code>--enable-agent</code>. Ask " \
+    "about a page or give the browser a task, in a panel beside the page. It " \
+    "works with your own Claude or ChatGPT account, through Claude Code or " \
+    "Codex on this computer. When you ask, it sends what it reads to that " \
+    "account.</span></span></div>\n" \
     SETTINGS_SWITCH("agent_always_accept", \
         "Always accept", \
         "The agent works on its own: it clicks, types, opens sites and runs " \
@@ -5261,7 +5262,7 @@ static const char k_about_nordstjernen_template[] =
         "without asking.") \
     "</div></section>\n"
 #define SETTINGS_AGENT_TOGGLES \
-    ",'agent_enabled','agent_always_accept','agent_javascript'"
+    ",'agent_always_accept','agent_javascript'"
 #else
 #define SETTINGS_AGENT_NAV ""
 #define SETTINGS_AGENT_SECTION ""
@@ -5776,7 +5777,7 @@ about_settings_json(void)
         "\"images_enabled\":%s,\"javascript_enabled\":%s,"
         "\"webgl_enabled\":%s,\"webgpu_enabled\":%s,"
         "\"local_storage_enabled\":%s,\"cache_enabled\":%s,"
-        "\"remote_control\":%s,\"browser_exe\":\"%s\",\"agent_enabled\":%s,"
+        "\"remote_control\":%s,\"browser_exe\":\"%s\","
         "\"agent_always_accept\":%s,\"agent_javascript\":%s}",
         home, eng, c ? (int)c->cookie_policy : 1, proxy, no_proxy,
         (c && c->do_not_track) ? "true" : "false",
@@ -5792,7 +5793,6 @@ about_settings_json(void)
         (c && c->local_storage_enabled) ? "true" : "false",
         (c && c->cache_enabled) ? "true" : "false",
         (c && c->remote_control) ? "true" : "false", exe,
-        (c && c->agent_enabled) ? "true" : "false",
         (c && c->agent_always_accept) ? "true" : "false",
         (c && c->agent_javascript) ? "true" : "false");
     ns_config_unlock();
@@ -5859,8 +5859,6 @@ about_settings_save(const char *form)
         c->cache_enabled = atoi(v) != 0;
     if ((v = g_hash_table_lookup(q, "remote_control")))
         c->remote_control = atoi(v) != 0;
-    if ((v = g_hash_table_lookup(q, "agent_enabled")))
-        c->agent_enabled = atoi(v) != 0;
     if ((v = g_hash_table_lookup(q, "agent_always_accept")))
         c->agent_always_accept = atoi(v) != 0;
     if ((v = g_hash_table_lookup(q, "agent_javascript")))

@@ -21,7 +21,6 @@ typedef struct {
     void (*show)(gpointer host);
     void (*close)(gpointer host);
     void (*open_url)(gpointer host, const char *url);
-    void (*open_settings)(gpointer host);
 } NsAgentHost;
 
 #ifdef NS_HAVE_AGENT

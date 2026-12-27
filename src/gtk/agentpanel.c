@@ -175,7 +175,7 @@ ns_agent_enabled(void)
 {
     ns_config_lock();
     const ns_config *cfg = ns_config_get();
-    gboolean on = cfg && cfg->agent_enabled && !cfg->private_mode;
+    gboolean on = cfg && !cfg->private_mode && ns_agent_broker_ready();
     ns_config_unlock();
     return on;
 }
@@ -1427,41 +1427,15 @@ build_mode_menu(GtkMenuButton *button, gpointer data)
 static gboolean
 panel_usable(NsAgentPanel *p, gboolean explain)
 {
-    if (ns_agent_enabled() && ns_agent_broker_ready())
+    if (ns_agent_enabled())
         return TRUE;
     if (!explain)
         return FALSE;
-    ns_config_lock();
-    const ns_config *cfg = ns_config_get();
-    gboolean private_mode = cfg && cfg->private_mode;
-    gboolean enabled = cfg && cfg->agent_enabled;
-    ns_config_unlock();
-    GtkWidget *card;
-    if (private_mode) {
-        card = card_new("nordstjernen-private-symbolic",
-                        ns_i18n("Not available in private windows"),
-                        ns_i18n("The agent sends what it reads to its "
-                                "provider, so it stays out of private "
-                                "windows and tabs."));
-    } else if (!enabled) {
-        card = card_new("nordstjernen-agent-symbolic",
-                        ns_i18n("The agent is off"),
-                        ns_i18n("Turn it on in Settings. It works with your "
-                                "own Claude or ChatGPT account, and nothing is "
-                                "sent until you ask."));
-        GtkWidget *open = action_button(ns_i18n("Open Settings"), TRUE,
-                                        NULL, NULL);
-        g_signal_connect_swapped(open, "clicked",
-                                 G_CALLBACK(p->host.open_settings),
-                                 p->host_data);
-        gtk_box_append(GTK_BOX(card), open);
-    } else {
-        card = card_new("nordstjernen-reload-symbolic",
-                        ns_i18n("Restart the browser to finish"),
-                        ns_i18n("The agent was turned on after the browser "
-                                "started. It starts with the browser, before "
-                                "the browser locks itself in its sandbox."));
-    }
+    GtkWidget *card = card_new("nordstjernen-private-symbolic",
+                               ns_i18n("Not available in private windows"),
+                               ns_i18n("The agent sends what it reads to its "
+                                       "provider, so it stays out of private "
+                                       "windows and tabs."));
     show_card(p, card);
     return FALSE;
 }

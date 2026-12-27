@@ -153,7 +153,6 @@ static const cfg_field cfg_fields[] = {
     FB(cache_enabled,         TRUE),
     FB(tls_allow_insecure_override, FALSE),
     FB(remote_control,        FALSE),
-    FB(agent_enabled,         FALSE),
     FB(agent_always_accept,   FALSE),
     FB(agent_javascript,      TRUE),
     FI(cache_cap_mb,          256),
@@ -467,7 +466,7 @@ static const struct { const char *key; const char *value; } safer_values[] = {
     { "do_not_track", "true" },          { "global_privacy_control", "true" },
     { "strip_tracking_params", "true" }, { "safe_browsing", "true" },
     { "https_first", "true" },           { "remote_control", "false" },
-    { "agent_enabled", "false" },
+    { "agent_always_accept", "false" },   { "agent_javascript", "false" },
     { "webgl_enabled", "false" },        { "webgpu", "false" },
 };
 
@@ -603,7 +602,7 @@ static const char *const renderer_keys[] = {
     "safe_browsing", "global_privacy_control", "strip_tracking_params",
     "https_first", "images_enabled", "javascript_enabled", "webgl_enabled",
     "webgpu", "local_storage_enabled", "cache_enabled", "remote_control",
-    "agent_enabled", "agent_always_accept", "agent_javascript",
+    "agent_always_accept", "agent_javascript",
     "http_proxy", "https_proxy", "no_proxy",
 };
 
@@ -751,7 +750,6 @@ ns_config_dump(void)
     g_string_append_printf(s, "cache_enabled         = %s\n", c->cache_enabled ? "true" : "false");
     g_string_append_printf(s, "tls_allow_insecure_override = %s\n", c->tls_allow_insecure_override ? "true" : "false");
     g_string_append_printf(s, "remote_control        = %s\n", c->remote_control ? "true" : "false");
-    g_string_append_printf(s, "agent_enabled         = %s\n", c->agent_enabled ? "true" : "false");
     g_string_append_printf(s, "agent_always_accept   = %s\n", c->agent_always_accept ? "true" : "false");
     g_string_append_printf(s, "agent_javascript      = %s\n", c->agent_javascript ? "true" : "false");
     g_string_append_printf(s, "agent_program         = %s\n", c->agent_program);

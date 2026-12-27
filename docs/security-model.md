@@ -331,7 +331,8 @@ Both bind loopback only.
   when started with its flag, and also whenever the `remote_control`
   setting is on: switched on in Settings (after the confirmation dialog)
   or written to the config file while the browser runs.
-- The agent panel (`docs/agent-panel.md`) uses the same listener with a token
+- The agent panel (`docs/agent-panel.md`) exists only in a browser started
+  with `--enable-agent`; no setting turns it on. It uses the same listener with a token
   of its own per chat, held in memory only. A connection that presents it
   is bound to that chat, and every command passes
   `ns_agent_session_check` (`src/gtk/agentsession.c`) first: tab scope, no

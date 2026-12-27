@@ -214,11 +214,8 @@ codex_got_servers(NsAgentLink *link, const RjValue *result)
 static void
 codex_got_features_left(NsAgentLink *link, const RjValue *result)
 {
-    static const char *const never[] = {
-        "shell_tool", "apps", "plugins", "remote_plugin", "hooks",
-        "multi_agent", "multi_agent_v2", "browser_use", "browser_use_external",
-        "in_app_browser", "computer_use", "image_generation", "view_image",
-        "code_mode", "code_mode_only", "js_repl",
+    static const char *const may_stay_on[] = {
+        "unified_exec", "daemon_updates", NULL
     };
     gboolean shell_listed = FALSE;
     const RjValue *data = codex_list(result);
@@ -229,18 +226,16 @@ codex_got_features_left(NsAgentLink *link, const RjValue *result)
     for (guint i = 0; i < data->items->len; i++) {
         const RjValue *feature = g_ptr_array_index(data->items, i);
         const char *name = rj_get_str(feature, "name");
-        shell_listed |= !g_strcmp0(name, never[0]);
-        if (!rj_get_bool(feature, "enabled", TRUE))
-            continue;
-        for (gsize k = 0; k < G_N_ELEMENTS(never); k++) {
-            if (!g_strcmp0(name, never[k])) {
-                ns_agent_link_refuse(link, name);
-                return;
-            }
+        shell_listed |= !g_strcmp0(name, "shell_tool");
+        gboolean retired = !g_strcmp0(rj_get_str(feature, "stage"), "removed");
+        if (rj_get_bool(feature, "enabled", TRUE) && !retired &&
+            !(name && g_strv_contains(may_stay_on, name))) {
+            ns_agent_link_refuse(link, name);
+            return;
         }
     }
     if (!shell_listed) {
-        ns_agent_link_refuse(link, never[0]);
+        ns_agent_link_refuse(link, "shell_tool");
         return;
     }
     ns_agent_link_checked(link);

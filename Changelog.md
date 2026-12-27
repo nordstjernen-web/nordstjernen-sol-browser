@@ -236,7 +236,7 @@ Changelog:
   follows a symbolic link put in place of the staging directory, which
   let a compromised page process make the browser delete files that the
   process itself cannot reach.
-* Agent panel (off by default): ask about the page or give a task, and your
+* Agent panel (off unless the browser is started with `--enable-agent`): ask about the page or give a task, and your
   own Claude Code or Codex reads, clicks and types in real tabs while you
   watch. The panel finds the installed program by itself, and installs it or
   signs in with one button when needed. The browser holds no model and no
@@ -246,8 +246,10 @@ Changelog:
   every message to the program and closes it if it has a tool of its own.
   Answers mark their source in the page, selected text goes with the message,
   and an activity log lists every step on this device. "Always accept" lets
-  the agent work on its own, without questions. Settings has an Agent
-  section, Ctrl+Shift+A opens the panel, and `-Dagent=disabled` leaves it out
+  the agent work on its own, without questions. The agent cannot paste the
+  clipboard, gets no result from a tab that moved to another site, and sees
+  no address of a site it may not read. Settings has an Agent section,
+  Ctrl+Shift+A opens the panel, and `-Dagent=disabled` leaves it out
   of the build (`docs/agent-panel.md`).
 * Settings: "Saved" appears only once a change is stored, and cancelling
   the confirmation puts the control back. The page claimed success, and
