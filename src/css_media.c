@@ -373,7 +373,7 @@ mq_calc_primary(const char **pp, const char *end, mq_unit_fn fn,
         *pp = p;
         return TRUE;
     }
-    if (p < end && g_ascii_strncasecmp(p, "calc(", 5) == 0) {
+    if (end - p >= 5 && g_ascii_strncasecmp(p, "calc(", 5) == 0) {
         p += 5;
         if (!mq_calc_sum(&p, end, fn, out, depth + 1)) return FALSE;
         p = mq_skip_ws(p, end);
@@ -384,7 +384,7 @@ mq_calc_primary(const char **pp, const char *end, mq_unit_fn fn,
     }
     char *num_end = NULL;
     double v = g_ascii_strtod(p, &num_end);
-    if (!num_end || num_end == p || num_end > end) return FALSE;
+    if (!num_end || num_end == p || num_end > end || !isfinite(v)) return FALSE;
     char unit[8];
     gsize u = 0;
     const char *q = num_end;
@@ -396,7 +396,7 @@ mq_calc_primary(const char **pp, const char *end, mq_unit_fn fn,
         *out = v;
     } else {
         double c = fn(v, unit);
-        if (isnan(c)) return FALSE;
+        if (!isfinite(c)) return FALSE;
         *is_number = FALSE;
         *out = c;
     }
@@ -424,6 +424,7 @@ mq_calc_product(const char **pp, const char *end, mq_unit_fn fn,
             if (!rhs_num || rhs == 0) return FALSE;
             *out /= rhs;
         }
+        if (!isfinite(*out)) return FALSE;
         *pp = p;
     }
 }
@@ -446,6 +447,7 @@ mq_calc_sum(const char **pp, const char *end, mq_unit_fn fn,
         if (!mq_calc_product(&p, end, fn, &rhs, &rhs_num, depth)) return FALSE;
         if (rhs_num != is_number) return FALSE;
         *out += op == '+' ? rhs : -rhs;
+        if (!isfinite(*out)) return FALSE;
         *pp = p;
     }
 }
@@ -454,7 +456,7 @@ static gboolean
 mq_parse_calc(const char *s, const char *end, mq_unit_fn fn, double *out)
 {
     const char *p = s;
-    if (g_ascii_strncasecmp(p, "calc(", 5) != 0) return FALSE;
+    if (end - p < 5 || g_ascii_strncasecmp(p, "calc(", 5) != 0) return FALSE;
     p += 5;
     if (!mq_calc_sum(&p, end, fn, out, 0)) return FALSE;
     p = mq_skip_ws(p, end);
@@ -468,7 +470,7 @@ mq_parse_number(const char *s, const char *end, double *out,
 {
     char *num_end = NULL;
     double v = g_ascii_strtod(s, &num_end);
-    if (!num_end || num_end == s || num_end > end) return FALSE;
+    if (!num_end || num_end == s || num_end > end || !isfinite(v)) return FALSE;
     *out = v;
     *unit_start = num_end;
     return TRUE;
@@ -504,6 +506,7 @@ mq_value_parse(const char *s, const char *e, mq_feature_type type,
         for (const char *q = p; q < e; q++)
             if (!g_ascii_isdigit(*q)) return FALSE;
         out->num = g_ascii_strtod(s, NULL);
+        if (!isfinite(out->num)) return FALSE;
         if (f && g_ascii_strcasecmp(f->name, "grid") == 0 &&
             out->num != 0 && out->num != 1)
             return FALSE;
@@ -541,7 +544,7 @@ mq_value_parse(const char *s, const char *e, mq_feature_type type,
     }
 
     if (type == MQF_RESOLUTION) {
-        if (g_ascii_strncasecmp(s, "calc(", 5) == 0) {
+        if (e - s >= 5 && g_ascii_strncasecmp(s, "calc(", 5) == 0) {
             double v = 0;
             if (!mq_parse_calc(s, e, mq_resolution_unit_dppx, &v)) return FALSE;
             out->num = v;
@@ -565,7 +568,7 @@ mq_value_parse(const char *s, const char *e, mq_feature_type type,
         return TRUE;
     }
 
-    if (g_ascii_strncasecmp(s, "calc(", 5) == 0) {
+    if (e - s >= 5 && g_ascii_strncasecmp(s, "calc(", 5) == 0) {
         double v = 0;
         if (!mq_parse_calc(s, e, mq_length_unit_px, &v)) return FALSE;
         out->num = v;
