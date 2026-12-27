@@ -3,6 +3,16 @@ Changelog:
 
 1.0.61-dev:
 ======
+* Content-Security-Policy is now enforced for framed documents the way it is
+  for the top page. A frame's own policy (response header and `<meta>`) is
+  applied to the stylesheets and images the engine loads for it, not only to
+  script; before, an external stylesheet in a framed document loaded despite
+  the frame's `default-src`/`style-src`, and a frame whose policy came from a
+  `<meta>` tag was not enforced for subresources at all. A `blob:`, `data:`,
+  `about:blank` or `srcdoc` frame now inherits the embedding document's policy
+  as the standard requires, so a page's `script-src` can no longer be
+  side-stepped by injecting such a frame, and a worker started inside a frame
+  runs under that frame's policy instead of the top page's.
 * The `Clear-Site-Data` response header is honoured for `"cookies"`,
   `"storage"`, `"cache"` and `"*"`, so a site that asks for its data to be
   removed, for example at sign-out, gets it removed. It was ignored before.
