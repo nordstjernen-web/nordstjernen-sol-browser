@@ -3544,9 +3544,17 @@ ns_round_rect_corner(cairo_t *cr, double kx, double ky, double ex, double ey)
                    ex + kappa * (kx - ex), ey + kappa * (ky - ey), ex, ey);
 }
 
+typedef struct {
+    double x, y, w, h, sx, sy;
+    ns_corner_radius ul, ur, lr, ll;
+    gboolean draw;
+} ns_round_rect_geom;
+
 static JSValue
-ns_round_rect_apply(JSContext *ctx, cairo_t *cr, int argc, JSValueConst *argv)
+ns_round_rect_parse(JSContext *ctx, int argc, JSValueConst *argv,
+                    ns_round_rect_geom *geom)
 {
+    geom->draw = FALSE;
     if (argc < 4)
         return JS_ThrowTypeError(ctx, "roundRect: 4 arguments required");
     double x, y, w, h;
@@ -3589,7 +3597,19 @@ ns_round_rect_apply(JSContext *ctx, cairo_t *cr, int argc, JSValueConst *argv)
             all[i]->y *= scale;
         }
     }
-    double sx = w < 0 ? -1.0 : 1.0, sy = h < 0 ? -1.0 : 1.0;
+    geom->x = x; geom->y = y; geom->w = w; geom->h = h;
+    geom->sx = w < 0 ? -1.0 : 1.0;
+    geom->sy = h < 0 ? -1.0 : 1.0;
+    geom->ul = ul; geom->ur = ur; geom->lr = lr; geom->ll = ll;
+    geom->draw = TRUE;
+    return JS_UNDEFINED;
+}
+
+static void
+ns_round_rect_draw(cairo_t *cr, const ns_round_rect_geom *g)
+{
+    double x = g->x, y = g->y, w = g->w, h = g->h, sx = g->sx, sy = g->sy;
+    ns_corner_radius ul = g->ul, ur = g->ur, lr = g->lr, ll = g->ll;
     cairo_new_sub_path(cr);
     ns_cr_move_to(cr, x + sx * ul.x, y);
     ns_cr_line_to(cr, x + w - sx * ur.x, y);
@@ -3602,16 +3622,19 @@ ns_round_rect_apply(JSContext *ctx, cairo_t *cr, int argc, JSValueConst *argv)
     ns_round_rect_corner(cr, x, y, x + sx * ul.x, y);
     cairo_close_path(cr);
     ns_cr_move_to(cr, x, y);
-    return JS_UNDEFINED;
 }
 
 JSValue
 ns_ctx_roundRect(JSContext *ctx, JSValueConst this_val,
                  int argc, JSValueConst *argv)
 {
+    ns_round_rect_geom geom;
+    JSValue r = ns_round_rect_parse(ctx, argc, argv, &geom);
+    if (JS_IsException(r)) return r;
+    if (!geom.draw) return JS_UNDEFINED;
     ns_canvas_state *st = ns_ctx_state(ctx, this_val);
-    if (!st) return JS_UNDEFINED;
-    return ns_round_rect_apply(ctx, st->cr, argc, argv);
+    if (st) ns_round_rect_draw(st->cr, &geom);
+    return JS_UNDEFINED;
 }
 
 JSValue
@@ -3922,10 +3945,15 @@ JSValue
 ns_path2d_roundRect(JSContext *ctx, JSValueConst this_val,
                     int argc, JSValueConst *argv)
 {
+    ns_round_rect_geom geom;
+    JSValue r = ns_round_rect_parse(ctx, argc, argv, &geom);
+    if (JS_IsException(r)) return r;
+    if (!geom.draw) return JS_UNDEFINED;
     cairo_t *cr = NULL;
     JSValue err = ns_path2d_get_cr(ctx, this_val, &cr);
     if (JS_IsException(err)) return err;
-    return ns_round_rect_apply(ctx, cr, argc, argv);
+    ns_round_rect_draw(cr, &geom);
+    return JS_UNDEFINED;
 }
 
 JSValue
