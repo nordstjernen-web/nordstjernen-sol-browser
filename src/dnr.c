@@ -16,6 +16,9 @@
 #define DNR_ALL_METHODS   0x1ffu
 #define DNR_LIST_SORTED_MIN 8u
 #define DNR_MAX_TOKENS    96u
+#define DNR_MAX_JSON_RULES 330000u
+#define DNR_MAX_ARRAY_ITEMS 65536u
+#define DNR_MAX_HEADERS   1024u
 
 enum { DNR_ANCHOR_NONE, DNR_ANCHOR_LEFT, DNR_ANCHOR_DOMAIN };
 enum { DNR_PARTY_ANY, DNR_PARTY_FIRST, DNR_PARTY_THIRD };
@@ -873,8 +876,9 @@ dnr_js_strings(JSContext *ctx, JSValueConst obj, const char *key,
         out = g_ptr_array_new_with_free_func(g_free);
         JSValue lenv = JS_GetPropertyStr(ctx, v, "length");
         uint32_t n = 0;
-        JS_ToUint32(ctx, &n, lenv);
+        if (JS_IsException(lenv) || JS_ToUint32(ctx, &n, lenv) < 0) n = 0;
         JS_FreeValue(ctx, lenv);
+        if (n > DNR_MAX_ARRAY_ITEMS) n = DNR_MAX_ARRAY_ITEMS;
         for (uint32_t i = 0; i < n; i++) {
             JSValue item = JS_GetPropertyUint32(ctx, v, i);
             if (JS_IsString(item)) {
@@ -1094,7 +1098,11 @@ dnr_parse_transform(JSContext *ctx, JSValueConst t, dnr_transform *out)
             out->add_replace_only = g_array_new(FALSE, FALSE, sizeof(gboolean));
             JSValue lenv = JS_GetPropertyStr(ctx, add, "length");
             uint32_t n = 0;
-            JS_ToUint32(ctx, &n, lenv);
+            if (JS_IsException(lenv) || JS_ToUint32(ctx, &n, lenv) < 0 ||
+                n > DNR_MAX_HEADERS) {
+                n = 0;
+                ok = FALSE;
+            }
             JS_FreeValue(ctx, lenv);
             for (uint32_t i = 0; i < n; i++) {
                 JSValue item = JS_GetPropertyUint32(ctx, add, i);
@@ -1143,7 +1151,11 @@ dnr_parse_headers(ns_dnr_ruleset *rs, JSContext *ctx, JSValueConst action,
         *out = g_ptr_array_new_with_free_func(g_free);
         JSValue lenv = JS_GetPropertyStr(ctx, arr, "length");
         uint32_t n = 0;
-        JS_ToUint32(ctx, &n, lenv);
+        if (JS_IsException(lenv) || JS_ToUint32(ctx, &n, lenv) < 0 ||
+            n > DNR_MAX_HEADERS) {
+            n = 0;
+            ok = FALSE;
+        }
         JS_FreeValue(ctx, lenv);
         for (uint32_t i = 0; i < n && ok; i++) {
             JSValue item = JS_GetPropertyUint32(ctx, arr, i);
@@ -1261,8 +1273,9 @@ ns_dnr_ruleset_add_json(ns_dnr_ruleset *rs, JSContext *ctx, JSValueConst rules)
     if (!rs || rs->finished || !JS_IsArray(rules)) return 0;
     JSValue lenv = JS_GetPropertyStr(ctx, rules, "length");
     uint32_t n = 0;
-    JS_ToUint32(ctx, &n, lenv);
+    if (JS_IsException(lenv) || JS_ToUint32(ctx, &n, lenv) < 0) n = 0;
     JS_FreeValue(ctx, lenv);
+    if (n > DNR_MAX_JSON_RULES) n = DNR_MAX_JSON_RULES;
     guint added = 0;
     for (uint32_t i = 0; i < n; i++) {
         JSValue item = JS_GetPropertyUint32(ctx, rules, i);
@@ -1542,7 +1555,8 @@ dnr_abp_line(ns_dnr_ruleset *rs, const char *line)
         types = DNR_FRAME_TYPES;
     }
     if (ok && csp) {
-        if (exception || !csp_value || !*csp_value) {
+        if (exception || !csp_value || !*csp_value ||
+            strpbrk(csp_value, "\r\n")) {
             ok = FALSE;
         } else {
             r->action = NS_DNR_MODIFY_HEADERS;
