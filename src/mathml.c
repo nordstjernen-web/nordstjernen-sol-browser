@@ -339,6 +339,7 @@ render_mtable(cairo_t *cr, const ns_node *n, double fpx, int depth,
     int ncells = 0;
     for (const ns_node *r = n->first_child; r; r = r->next_sibling) {
         if (!tag_is(r, "mtr") && !tag_is(r, "mlabeledtr")) continue;
+        if ((int)rowa->len >= NS_MATH_MAX_CELLS || ncells >= NS_MATH_MAX_CELLS) break;
         double ra = fpx * 0.7, rd = fpx * 0.2;
         int col = 0;
         for (const ns_node *c = r->first_child; c; c = c->next_sibling) {
@@ -372,9 +373,10 @@ render_mtable(cairo_t *cr, const ns_node *n, double fpx, int depth,
     if (cr) {
         double cy = top;
         guint ri = 0;
+        int pcells = 0;
         for (const ns_node *r = n->first_child; r; r = r->next_sibling) {
             if (!tag_is(r, "mtr") && !tag_is(r, "mlabeledtr")) continue;
-            if (ri >= rowa->len) break;
+            if (ri >= rowa->len || pcells >= NS_MATH_MAX_CELLS) break;
             double ra = g_array_index(rowa, double, ri);
             double rd = g_array_index(rowd, double, ri);
             double row_base = cy + ra;
@@ -382,6 +384,7 @@ render_mtable(cairo_t *cr, const ns_node *n, double fpx, int depth,
             int col = 0;
             for (const ns_node *c = r->first_child; c; c = c->next_sibling) {
                 if (!tag_is(c, "mtd")) continue;
+                if (++pcells > NS_MATH_MAX_CELLS) break;
                 if ((int)colw->len <= col) break;
                 double cwidth = g_array_index(colw, double, col);
                 double ca = 0, cd = 0;
