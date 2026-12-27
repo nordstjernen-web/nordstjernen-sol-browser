@@ -80,6 +80,7 @@ chat_session_opened(NsAgentChat *chat, const RjValue *session)
         return;
     }
     const RjValue *models = rj_get(session, "models");
+    g_ptr_array_set_size(chat->models, 0);
     for (guint i = 0; models && models->type == RJ_ARR &&
                       i < models->items->len; i++) {
         const RjValue *one = g_ptr_array_index(models->items, i);
@@ -153,7 +154,7 @@ static void
 chat_on_line(char kind, const char *line, gpointer data)
 {
     NsAgentChat *chat = data;
-    if (chat->dead)
+    if (chat->dead || !line)
         return;
     if (kind == NS_AGENT_LINE_REFUSED) {
         chat_fail(chat, NS_AGENT_CHAT_FAIL_OWN_TOOLS, line);
@@ -246,7 +247,7 @@ ns_agent_chat_busy(NsAgentChat *chat)
 void
 ns_agent_chat_prompt(NsAgentChat *chat, const NsAgentChatPrompt *prompt)
 {
-    if (!chat || chat->dead || chat->busy)
+    if (!chat || !prompt || !prompt->text || chat->dead || chat->busy)
         return;
     chat->busy = TRUE;
     RjValue *command = rj_new_obj();
@@ -286,6 +287,7 @@ ns_agent_chat_cancel(NsAgentChat *chat)
         rj_obj_set(command, "op", rj_new_str("cancel"));
         chat_command(chat, command);
         chat->stopping = TRUE;
+        g_clear_handle_id(&chat->stop_timer, g_source_remove);
         chat->stop_timer = g_timeout_add_seconds(CHAT_STOP_TIMEOUT_S,
                                                 chat_stop_expired, chat);
     }
