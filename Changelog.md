@@ -3,6 +3,10 @@ Changelog:
 
 1.0.61-dev:
 ======
+* A positioned box nested inside another positioned box is now cut off by the
+  `overflow` box around them, unless it is fixed to the viewport. Before, only
+  the outer one was clipped, so the hidden part of collapsed or scrolled
+  content was painted over whatever followed it on the page.
 * Hardening: the shell no longer loops on a malformed layer-update `gen`
   line from the renderer. The page scale is required to be finite and within
   a sane range, and tile indices are clamped, so a compromised renderer

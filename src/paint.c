@@ -12245,6 +12245,23 @@ deferred_list_adopt_clipped(GPtrArray *found, const ns_box *clip_box,
     g_free(caps);
 }
 
+static void
+deferred_list_inherit_clips(GPtrArray *found, const deferred_capture *outer)
+{
+    for (guint i = 0; i < found->len; i++) {
+        deferred_capture *cap = g_ptr_array_index(found, i);
+        if (!cap->spec.layout && ns_box_is_fixed(cap->spec.box)) continue;
+        if (outer->clips) {
+            if (!cap->clips)
+                cap->clips = g_array_new(FALSE, FALSE, sizeof(deferred_clip));
+            g_array_append_vals(cap->clips, outer->clips->data,
+                                outer->clips->len);
+        }
+        cap->anchor_dx += outer->anchor_dx;
+        cap->anchor_dy += outer->anchor_dy;
+    }
+}
+
 static int
 compare_values(gint64 a, gint64 b)
 {
@@ -12605,6 +12622,53 @@ deferred_capture_apply_clips(cairo_t *cr, const deferred_capture *cap)
     }
 }
 
+typedef struct sticky_viewport {
+    cairo_surface_t *target;
+    double x0, y0, x1, y1;
+} sticky_viewport;
+
+static sticky_viewport g_paint_sticky_vp;
+
+static void
+rect_bounds_mapped(cairo_t *cr, void (*map)(cairo_t *, double *, double *),
+                   double *x0, double *y0, double *x1, double *y1)
+{
+    double xs[4] = { *x0, *x1, *x1, *x0 };
+    double ys[4] = { *y0, *y0, *y1, *y1 };
+    for (int i = 0; i < 4; i++) map(cr, &xs[i], &ys[i]);
+    *x0 = MIN(MIN(xs[0], xs[1]), MIN(xs[2], xs[3]));
+    *y0 = MIN(MIN(ys[0], ys[1]), MIN(ys[2], ys[3]));
+    *x1 = MAX(MAX(xs[0], xs[1]), MAX(xs[2], xs[3]));
+    *y1 = MAX(MAX(ys[0], ys[1]), MAX(ys[2], ys[3]));
+}
+
+static void
+sticky_viewport_enter(cairo_t *cr, const deferred_capture *cap)
+{
+    if (!cap->clips || g_paint_sticky_vp.target == cairo_get_target(cr))
+        return;
+    sticky_viewport vp = { .target = cairo_get_target(cr) };
+    cairo_clip_extents(cr, &vp.x0, &vp.y0, &vp.x1, &vp.y1);
+    rect_bounds_mapped(cr, cairo_user_to_device,
+                       &vp.x0, &vp.y0, &vp.x1, &vp.y1);
+    g_paint_sticky_vp = vp;
+}
+
+static void
+sticky_viewport_extents(cairo_t *cr, const ns_box *b, double *x0, double *y0,
+                        double *x1, double *y1)
+{
+    if (g_paint_sticky_vp.target != cairo_get_target(cr) || ns_box_in_frame(b)) {
+        cairo_clip_extents(cr, x0, y0, x1, y1);
+        return;
+    }
+    *x0 = g_paint_sticky_vp.x0;
+    *y0 = g_paint_sticky_vp.y0;
+    *x1 = g_paint_sticky_vp.x1;
+    *y1 = g_paint_sticky_vp.y1;
+    rect_bounds_mapped(cr, cairo_device_to_user, x0, y0, x1, y1);
+}
+
 static void
 paint_flush_deferred(cairo_t *cr, GPtrArray *list, const char *highlight)
 {
@@ -12637,6 +12701,8 @@ paint_flush_deferred(cairo_t *cr, GPtrArray *list, const char *highlight)
             cairo_get_matrix(cr, &m);
             cairo_set_matrix(target, &m);
         }
+        const sticky_viewport saved_sticky_vp = g_paint_sticky_vp;
+        sticky_viewport_enter(target, cap);
         deferred_capture_apply_clips(target, cap);
         if (dx != 0 || dy != 0) cairo_translate(target, dx, dy);
         g_paint_flush_box = s->box;
@@ -12655,6 +12721,7 @@ paint_flush_deferred(cairo_t *cr, GPtrArray *list, const char *highlight)
         if (cap->scrollbars_only) {
             paint_box_scrollbars(target, s->box, FALSE);
             cairo_restore(target);
+            g_paint_sticky_vp = saved_sticky_vp;
             continue;
         }
         gboolean flat = !deferred_capture_isolates(cap);
@@ -12675,11 +12742,13 @@ paint_flush_deferred(cairo_t *cr, GPtrArray *list, const char *highlight)
             g_paint_deferred_list = saved_list;
             g_paint_defer_depth--;
             if (found) {
+                deferred_list_inherit_clips(found, cap);
                 deferred_queue_insert(queue, i + 1, found);
                 g_ptr_array_add(adopted, found);
             }
         }
         cairo_restore(target);
+        g_paint_sticky_vp = saved_sticky_vp;
     }
     g_paint_flush_box = saved_flush;
     g_ptr_array_free(queue, TRUE);
@@ -12732,7 +12801,7 @@ compute_sticky_offset(const ns_box *b, cairo_t *cr,
     }
     if (!keyword_is(b->style->values[NS_CSS_POSITION], "sticky")) return;
     double clip_x1, clip_y1, clip_x2, clip_y2;
-    cairo_clip_extents(cr, &clip_x1, &clip_y1, &clip_x2, &clip_y2);
+    sticky_viewport_extents(cr, b, &clip_x1, &clip_y1, &clip_x2, &clip_y2);
     ns_box_sticky_offset(b, clip_x1, clip_y1, clip_x2, clip_y2,
                          out_dx, out_dy);
 }

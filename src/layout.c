@@ -25997,6 +25997,14 @@ ns_box_scroll_restore(ns_box *root, GHashTable *map)
 }
 
 gboolean
+ns_box_in_frame(const ns_box *b)
+{
+    for (const ns_box *p = b->parent; p; p = p->parent)
+        if (node_is_frame_element(p->dom)) return TRUE;
+    return FALSE;
+}
+
+gboolean
 ns_box_is_fixed(const ns_box *b)
 {
     if (!b || !b->style ||
