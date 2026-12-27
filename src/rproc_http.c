@@ -651,8 +651,10 @@ ns_rproc_http_spawn_shm_flags(const char *renderer_path, int max_width,
 void
 ns_rproc_http_set_device_pixel_ratio(ns_rproc_http *r, double dpr)
 {
-    if (r && dpr > 0)
-        r->dpr_milli = (int)(dpr * 1000.0 + 0.5);
+    if (r && isfinite(dpr) && dpr > 0) {
+        double clamped = CLAMP(dpr, 0.25, 40.0);
+        r->dpr_milli = (int)(clamped * 1000.0 + 0.5);
+    }
 }
 
 static int
@@ -1080,7 +1082,7 @@ ns_rproc_http_render_wheel(ns_rproc_http *r, int width, int height,
         width = r->max_w;
     if (height > r->max_h)
         height = r->max_h;
-    if (!(scale > 0))
+    if (!isfinite(scale) || scale <= 0 || scale > 1000.0)
         scale = 1.0;
     char json[512];
     int jn = render_request_json(r, json, sizeof json, width, height,
@@ -1120,16 +1122,17 @@ tiles_request_json(char *json, size_t cap, int jn,
 {
     if (jn <= 0 || (size_t)jn >= cap) return -1;
     jn--;
-    jn += snprintf(json + jn, cap - (size_t)jn,
-                   ",\"tiles\":1,\"tile_h\":%d,\"want_y0\":%d,"
-                   "\"want_y1\":%d,\"gen\":%d,\"vp_held\":%d,"
-                   "\"fill\":%d,\"have\":\"%s\",\"hold\":\"%s\","
-                   "\"vheld\":\"%s\"}",
-                   t->tile_h, t->want_y0, t->want_y1, t->gen, t->vp_held,
-                   t->fill,
-                   t->have ? t->have : "", t->hold ? t->hold : "",
-                   t->vheld ? t->vheld : "");
-    return (size_t)jn < cap ? jn : -1;
+    int add = snprintf(json + jn, cap - (size_t)jn,
+                       ",\"tiles\":1,\"tile_h\":%d,\"want_y0\":%d,"
+                       "\"want_y1\":%d,\"gen\":%d,\"vp_held\":%d,"
+                       "\"fill\":%d,\"have\":\"%s\",\"hold\":\"%s\","
+                       "\"vheld\":\"%s\"}",
+                       t->tile_h, t->want_y0, t->want_y1, t->gen, t->vp_held,
+                       t->fill,
+                       t->have ? t->have : "", t->hold ? t->hold : "",
+                       t->vheld ? t->vheld : "");
+    if (add < 0 || (size_t)add >= cap - (size_t)jn) return -1;
+    return jn + add;
 }
 
 static int
@@ -1169,6 +1172,8 @@ static int
 tiles_read_frame(ns_rproc_http *r, const http_head *head, int width,
                  int height, ns_rproc_http_frame *out)
 {
+    if (head->content_length < 0)
+        return -1;
     if (head->content_length > 0) {
         reply_skip_body(r, head);
         return -1;
@@ -1205,7 +1210,7 @@ ns_rproc_http_render_tiles(ns_rproc_http *r, int width, int height,
     out->scroll_y = out->scroll_x = -1;
     width = MIN(width, r->max_w);
     height = MIN(height, r->max_h);
-    if (!(scale > 0))
+    if (!isfinite(scale) || scale <= 0 || scale > 1000.0)
         scale = 1.0;
     char json[8192];
     int jn = render_request_json(r, json, sizeof json, width, height,
