@@ -28,9 +28,15 @@ static double
 ns_wa_num(JSContext *ctx, JSValueConst obj, const char *name, double dflt)
 {
     JSValue v = JS_GetPropertyStr(ctx, obj, name);
+    if (JS_IsException(v)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return dflt;
+    }
     double d = dflt;
-    if (!JS_IsUndefined(v) && !JS_IsNull(v) && JS_ToFloat64(ctx, &d, v) < 0)
+    if (!JS_IsUndefined(v) && !JS_IsNull(v) && JS_ToFloat64(ctx, &d, v) < 0) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
         d = dflt;
+    }
     JS_FreeValue(ctx, v);
     return d;
 }
@@ -39,7 +45,13 @@ static char *
 ns_wa_str(JSContext *ctx, JSValueConst obj, const char *name)
 {
     JSValue v = JS_GetPropertyStr(ctx, obj, name);
+    if (JS_IsException(v)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return g_strdup("");
+    }
     const char *s = JS_ToCString(ctx, v);
+    if (!s && JS_HasException(ctx))
+        JS_FreeValue(ctx, JS_GetException(ctx));
     char *r = g_strdup(s ? s : "");
     if (s) JS_FreeCString(ctx, s);
     JS_FreeValue(ctx, v);
@@ -55,14 +67,15 @@ ns_wa_float32(JSContext *ctx, JSValueConst arr, uint32_t *count)
     JSValue buf = JS_GetTypedArrayBuffer(ctx, arr, &off, &blen, &bpe);
     if (JS_IsException(buf)) { JS_FreeValue(ctx, JS_GetException(ctx)); return NULL; }
     uint8_t *base = JS_GetArrayBuffer(ctx, &total, buf);
+    if (!base && JS_HasException(ctx)) JS_FreeValue(ctx, JS_GetException(ctx));
     JS_FreeValue(ctx, buf);
-    if (!base || bpe != sizeof(float) || off + blen > total) return NULL;
+    if (!base || bpe != sizeof(float) || off > total || blen > total - off)
+        return NULL;
     if ((off % sizeof(float)) != 0) return NULL;
     *count = (uint32_t)(blen / sizeof(float));
     return (float *)(void *)(base + off);
 }
 
-/* Borrows a Float64Array's aligned data; valid until script next runs. */
 static double *
 ns_wa_float64(JSContext *ctx, JSValueConst arr, uint32_t *count)
 {
@@ -72,8 +85,10 @@ ns_wa_float64(JSContext *ctx, JSValueConst arr, uint32_t *count)
     JSValue buf = JS_GetTypedArrayBuffer(ctx, arr, &off, &blen, &bpe);
     if (JS_IsException(buf)) { JS_FreeValue(ctx, JS_GetException(ctx)); return NULL; }
     uint8_t *base = JS_GetArrayBuffer(ctx, &total, buf);
+    if (!base && JS_HasException(ctx)) JS_FreeValue(ctx, JS_GetException(ctx));
     JS_FreeValue(ctx, buf);
-    if (!base || bpe != sizeof(double) || off + blen > total) return NULL;
+    if (!base || bpe != sizeof(double) || off > total || blen > total - off)
+        return NULL;
     if (((uintptr_t)(base + off) % _Alignof(double)) != 0) return NULL;
     *count = (uint32_t)MIN(blen / sizeof(double), (size_t)G_MAXUINT32);
     return (double *)(void *)(base + off);
@@ -285,7 +300,7 @@ ns_wa_param_insert(JSContext *ctx, JSValueConst p, int type, double value,
             JS_FreeValue(ctx, arr);
             return;
         }
-        if (old && n <= ocap / 4) memcpy(gev, old, (size_t)n * 4 * sizeof(double));
+        if (old && n <= ocap / 4) memmove(gev, old, (size_t)n * 4 * sizeof(double));
         else n = 0;
         JS_FreeValue(ctx, arr);
         JS_SetPropertyStr(ctx, p, "_ev", JS_DupValue(ctx, grown));
