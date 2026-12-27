@@ -577,18 +577,28 @@ rdrv_png_sink(void *closure, const unsigned char *data, unsigned int length)
     return CAIRO_STATUS_SUCCESS;
 }
 
+static void
+rdrv_frame_clear(ns_rproc_http_frame *fr)
+{
+    free(fr->nav);
+    free(fr->webgl);
+    free(fr->camera);
+    free(fr->capability);
+    free(fr->download);
+    free(fr->config);
+    free(fr->audio);
+    free(fr->window_action);
+    free(fr->plugin);
+    free(fr->tiles);
+}
+
 static char *
 rdrv_tick_take_nav(ns_rproc_http *r, int vw, int vh)
 {
     ns_rproc_http_frame fr;
     if (ns_rproc_http_render(r, vw, vh, 0, 0, 1.0, 0, &fr) != 0) return NULL;
     char *nav = (fr.nav && *fr.nav) ? g_strdup(fr.nav) : NULL;
-    free(fr.nav);
-    free(fr.webgl);
-    free(fr.camera);
-    free(fr.download);
-    free(fr.audio);
-    free(fr.window_action);
+    rdrv_frame_clear(&fr);
     return nav;
 }
 
@@ -737,12 +747,7 @@ rdrv_run_actions(ns_rproc_http *r, const char *spec, int vw, int vh,
                     fprintf(stderr, "[headless] shot %dx%d emitted\n",
                             fr.width, fr.height);
                 }
-                free(fr.nav);
-                free(fr.webgl);
-                free(fr.camera);
-                free(fr.download);
-                free(fr.audio);
-                free(fr.window_action);
+                rdrv_frame_clear(&fr);
             }
         } else if (g_str_has_prefix(a, "viewport ")) {
             int nw = 0, nh = 0;
@@ -751,16 +756,11 @@ rdrv_run_actions(ns_rproc_http *r, const char *spec, int vw, int vh,
                 vw = nw;
                 vh = nh;
                 ns_rproc_http_page pg;
-                ns_rproc_http_set_viewport(r, vw, vh, &pg);
+                if (ns_rproc_http_set_viewport(r, vw, vh, &pg) == 0)
+                    ns_rproc_http_page_clear(&pg);
                 ns_rproc_http_frame fr;
-                if (ns_rproc_http_render(r, vw, vh, sx, sy, 1.0, 0, &fr) == 0) {
-                    free(fr.nav);
-                    free(fr.webgl);
-                    free(fr.camera);
-                    free(fr.download);
-                    free(fr.audio);
-                    free(fr.window_action);
-                    }
+                if (ns_rproc_http_render(r, vw, vh, sx, sy, 1.0, 0, &fr) == 0)
+                    rdrv_frame_clear(&fr);
             }
         } else if (g_str_has_prefix(a, "scroll ")) {
             double x = 0, y = 0;
@@ -769,30 +769,19 @@ rdrv_run_actions(ns_rproc_http *r, const char *spec, int vw, int vh,
             sx = (int)x;
             sy = (int)y;
             ns_rproc_http_frame fr;
-            if (ns_rproc_http_render(r, vw, vh, sx, sy, 1.0, 0, &fr) == 0) {
-                free(fr.nav);
-                free(fr.webgl);
-                free(fr.camera);
-                free(fr.download);
-                free(fr.audio);
-                free(fr.window_action);
-            }
+            if (ns_rproc_http_render(r, vw, vh, sx, sy, 1.0, 0, &fr) == 0)
+                rdrv_frame_clear(&fr);
         } else if (strcmp(a, "plugin") == 0) {
             g_free(ns_rproc_http_extension_action(r, ""));
         } else if (g_str_has_prefix(a, "wait ")) {
-            gint64 ms = g_ascii_strtoll(a + 5, NULL, 10);
+            gint64 ms = CLAMP(g_ascii_strtoll(a + 5, NULL, 10), 0, 3600000);
             fprintf(stderr, "[headless] wait %" G_GINT64_FORMAT "ms\n", ms);
             gint64 end = g_get_monotonic_time() + ms * 1000;
             while (g_get_monotonic_time() < end) {
                 ns_rproc_http_frame fr;
                 if (ns_rproc_http_render(r, vw, vh, sx, sy, 1.0, 0, &fr) == 0) {
                     char *nav = (fr.nav && *fr.nav) ? g_strdup(fr.nav) : NULL;
-                    free(fr.nav);
-                    free(fr.webgl);
-                    free(fr.camera);
-                    free(fr.download);
-                    free(fr.audio);
-                    free(fr.window_action);
+                    rdrv_frame_clear(&fr);
                     if (nav) {
                         rdrv_follow_nav(r, nav, vw, vh, settle_ms);
                         continue;
