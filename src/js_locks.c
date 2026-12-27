@@ -310,7 +310,9 @@ ns_locks_request(JSContext *ctx, JSValueConst this_val, int argc,
     (void)this_val;
     ns_js *js = JS_GetContextOpaque(ctx);
     gint64 id;
-    if (!js || argc < 6 || JS_ToInt64(ctx, &id, argv[1]) < 0)
+    if (!js) return JS_UNDEFINED;
+    if (argc < 6) return JS_ThrowTypeError(ctx, "locks.request requires 6 arguments");
+    if (JS_ToInt64(ctx, &id, argv[1]) < 0)
         return JS_EXCEPTION;
     g_autofree char *origin = NULL;
     if (ns_js_realm_lock_scope(ctx, &origin) != NS_LOCK_SCOPE_OK)
@@ -357,7 +359,9 @@ ns_locks_release(JSContext *ctx, JSValueConst this_val, int argc,
     (void)this_val;
     ns_js *js = JS_GetContextOpaque(ctx);
     gint64 id;
-    if (!js || argc < 2 || JS_ToInt64(ctx, &id, argv[0]) < 0)
+    if (!js) return JS_UNDEFINED;
+    if (argc < 2) return JS_ThrowTypeError(ctx, "locks.release requires 2 arguments");
+    if (JS_ToInt64(ctx, &id, argv[0]) < 0)
         return JS_EXCEPTION;
     ns_lock_client *client = ns_lock_client_of(js, ctx);
     if (!client) return JS_UNDEFINED;
