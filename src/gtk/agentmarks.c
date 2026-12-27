@@ -58,6 +58,8 @@ ns_agent_marks_new(void (*stop)(gboolean, gpointer), gpointer user_data)
 void
 ns_agent_marks_free(NsAgentMarks *p)
 {
+    if (!p)
+        return;
     ns_agent_marks_detach(p);
     g_free(p);
 }
@@ -72,6 +74,11 @@ ns_agent_marks_say(NsAgentMarks *p, const char *text)
 void
 ns_agent_marks_detach(NsAgentMarks *p)
 {
+    if (!p)
+        return;
+    if (p->tick && p->pointer)
+        gtk_widget_remove_tick_callback(p->pointer, p->tick);
+    p->tick = 0;
     GtkWidget *marks[] = { p->edge, p->bar, p->pointer };
     for (gsize i = 0; i < G_N_ELEMENTS(marks); i++) {
         GtkWidget *parent = marks[i] ? gtk_widget_get_parent(marks[i]) : NULL;
@@ -261,6 +268,10 @@ pointer_step(GtkWidget *widget, GdkFrameClock *clock, gpointer data)
 static void
 pointer_move(NsAgentMarks *p, double x, double y)
 {
+    if (!isfinite(x) || !isfinite(y))
+        return;
+    x = CLAMP(x, 0.0, 1e6);
+    y = CLAMP(y, 0.0, 1e6);
     gboolean shown = gtk_widget_get_visible(p->pointer);
     if (shown && fabs(x - p->to_x) < 1 && fabs(y - p->to_y) < 1)
         return;
