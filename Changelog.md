@@ -3,6 +3,15 @@ Changelog:
 
 1.0.61-dev:
 ======
+* Hardening: the shell no longer loops on a malformed layer-update `gen`
+  line from the renderer. The page scale is required to be finite and within
+  a sane range, and tile indices are clamped, so a compromised renderer
+  cannot hang the shell's main thread with a huge or non-finite scale.
+* `CanvasRenderingContext2D.roundRect()` now reads all of its arguments
+  before it touches the drawing context, so a page that resizes the canvas
+  from an argument's `valueOf`/iterator no longer leaves `roundRect()`
+  drawing through a context that was torn down mid-call. `Path2D.roundRect()`
+  is parsed the same way.
 * Content-Security-Policy is now enforced for framed documents the way it is
   for the top page. A frame's own policy (response header and `<meta>`) is
   applied to the stylesheets and images the engine loads for it, not only to

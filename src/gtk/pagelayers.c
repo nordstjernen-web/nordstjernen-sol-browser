@@ -11,6 +11,8 @@
 enum { PL_STICKY = 2 };
 
 #define NS_PAGE_LAYERS_MAX_VIEW_LAYERS 4096
+#define NS_PAGE_LAYERS_MAX_SCALE 1024.0
+#define NS_PAGE_LAYERS_MAX_TILE_INDEX (1L << 22)
 
 typedef struct {
     int         layer;
@@ -205,8 +207,9 @@ pl_parse_gen(NsLayerUpdate *u, const char *line)
         return FALSE;
     u->fresh = fresh != 0;
     u->canvas = (GdkRGBA){ r / 255.0f, g / 255.0f, b / 255.0f, 1.0f };
-    return u->width > 0 && u->tile_h > 0 && u->scale > 0 && u->n_vp >= 0 &&
-           u->n_vp <= NS_PAGE_LAYERS_MAX_VIEW_LAYERS;
+    return u->width > 0 && u->tile_h > 0 && isfinite(u->scale) &&
+           u->scale > 0 && u->scale <= NS_PAGE_LAYERS_MAX_SCALE &&
+           u->n_vp >= 0 && u->n_vp <= NS_PAGE_LAYERS_MAX_VIEW_LAYERS;
 }
 
 static void
@@ -697,7 +700,11 @@ ns_page_layers_gen(const NsPageLayers *pl)
 static long
 pl_tile_of(const NsPageLayers *pl, double y)
 {
-    return (long)floor(y * pl->scale / pl->tile_h);
+    double t = floor(y * pl->scale / pl->tile_h);
+    if (isnan(t)) return 0;
+    if (t > NS_PAGE_LAYERS_MAX_TILE_INDEX) return NS_PAGE_LAYERS_MAX_TILE_INDEX;
+    if (t < -NS_PAGE_LAYERS_MAX_TILE_INDEX) return -NS_PAGE_LAYERS_MAX_TILE_INDEX;
+    return (long)t;
 }
 
 static const PlTile *
