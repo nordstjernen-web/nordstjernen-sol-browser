@@ -855,6 +855,7 @@ eval_node(const an_node *n, const ns_anchor_eval_ctx *cx, double *out)
             const an_node *k = n->kids->pdata[i];
             double kv;
             if (!eval_node(k, cx, &kv)) return FALSE;
+            if (k->inv && kv == 0.0) return FALSE;
             v = k->inv ? v / kv : v * kv;
         }
         break;
@@ -877,6 +878,7 @@ eval_node(const an_node *n, const ns_anchor_eval_ctx *cx, double *out)
     }
     }
     if (n->neg && n->kind == AN_NUM) v = -v;
+    if (!isfinite(v)) return FALSE;
     *out = v;
     return TRUE;
 }
@@ -1000,6 +1002,7 @@ word_is_dashed(const char *w)
 char *
 ns_css_dashed_ident_list_canonical(const char *text, const char *const *keywords)
 {
+    if (!text) return NULL;
     char *t = g_strstrip(g_strdup(text));
     for (int i = 0; keywords && keywords[i]; i++)
         if (g_ascii_strcasecmp(t, keywords[i]) == 0) {
@@ -1030,6 +1033,7 @@ ns_css_dashed_ident_list_canonical(const char *text, const char *const *keywords
 char *
 ns_css_position_anchor_canonical(const char *text)
 {
+    if (!text) return NULL;
     char *t = g_strstrip(g_strdup(text));
     char *r = NULL;
     if (g_ascii_strcasecmp(t, "normal") == 0 || g_ascii_strcasecmp(t, "none") == 0 ||
@@ -1118,7 +1122,10 @@ pa_ambig_long(const char *kw, gboolean block)
 char *
 ns_css_position_area_canonical(const char *text, gboolean computed)
 {
-    char **w = g_strsplit_set(g_strstrip(g_strdup(text)), " \t\n", -1);
+    if (!text) return NULL;
+    char *t = g_strstrip(g_strdup(text));
+    char **w = g_strsplit_set(t, " \t\n", -1);
+    g_free(t);
     GPtrArray *words = g_ptr_array_new();
     for (int i = 0; w[i]; i++)
         if (*w[i]) g_ptr_array_add(words, w[i]);
@@ -1262,6 +1269,7 @@ ns_css_position_area_resolve(const char *value, int *col_lo, int *col_hi,
 char *
 ns_css_position_visibility_canonical(const char *text)
 {
+    if (!text) return NULL;
     char *t = g_strstrip(g_strdup(text));
     if (g_ascii_strcasecmp(t, "always") == 0) {
         g_free(t);
@@ -1303,6 +1311,7 @@ ns_css_position_visibility_canonical(const char *text)
 char *
 ns_css_position_try_order_canonical(const char *text)
 {
+    if (!text) return NULL;
     static const char *const kws[] = {
         "normal", "most-width", "most-height", "most-block-size", "most-inline-size",
     };
@@ -1346,6 +1355,7 @@ try_tactic_canonical(char **words, int n, GString *out)
 char *
 ns_css_position_try_fallbacks_canonical(const char *text)
 {
+    if (!text) return NULL;
     char *t = g_strstrip(g_strdup(text));
     if (g_ascii_strcasecmp(t, "none") == 0) {
         g_free(t);
