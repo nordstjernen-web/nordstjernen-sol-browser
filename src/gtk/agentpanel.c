@@ -119,6 +119,7 @@ struct NsAgentPanel {
     char           *next_request;
     char           *selection;
     SelectionProbe *probe;
+    GCancellable   *alert_cancel;
     char           *program;
     GtkWidget      *request;
     NsAgentProc    *setup;
@@ -511,6 +512,8 @@ on_retry(GtkButton *b, gpointer data)
 {
     (void)b;
     NsAgentPanel *p = data;
+    if (!p->last_request)
+        return;
     char *text = g_strdup(p->last_request);
     panel_send(p, text);
     g_free(text);
@@ -1357,13 +1360,23 @@ mode_apply(NsAgentPanel *p, gboolean always)
 static void
 on_always_confirmed(GObject *src, GAsyncResult *res, gpointer data)
 {
-    if (gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(src), res, NULL) == 1)
+    GError *err = NULL;
+    int chosen = gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(src), res,
+                                                &err);
+    gboolean cancelled = g_error_matches(err, G_IO_ERROR, G_IO_ERROR_CANCELLED);
+    g_clear_error(&err);
+    if (!cancelled && chosen == 1)
         mode_apply(data, TRUE);
 }
 
 static void
 ask_to_always_accept(NsAgentPanel *p)
 {
+    if (p->alert_cancel) {
+        g_cancellable_cancel(p->alert_cancel);
+        g_clear_object(&p->alert_cancel);
+    }
+    p->alert_cancel = g_cancellable_new();
     GtkAlertDialog *dialog = gtk_alert_dialog_new(
         "%s", ns_i18n("Let the agent act without asking?"));
     gtk_alert_dialog_set_detail(
@@ -1382,7 +1395,7 @@ ask_to_always_accept(NsAgentPanel *p)
     GtkRoot *root = gtk_widget_get_root(p->root);
     gtk_alert_dialog_choose(dialog, GTK_IS_WINDOW(root) ? GTK_WINDOW(root)
                                                         : NULL,
-                            NULL, on_always_confirmed, p);
+                            p->alert_cancel, on_always_confirmed, p);
     g_object_unref(dialog);
 }
 
@@ -2260,6 +2273,10 @@ ns_agent_panel_free(NsAgentPanel *p)
         return;
     if (p->probe)
         p->probe->panel = NULL;
+    if (p->alert_cancel) {
+        g_cancellable_cancel(p->alert_cancel);
+        g_clear_object(&p->alert_cancel);
+    }
     setup_drop(p);
     g_clear_pointer(&p->chat, ns_agent_chat_free);
     ns_agent_session_free(p->session);
