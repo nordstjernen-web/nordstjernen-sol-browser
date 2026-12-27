@@ -141,8 +141,11 @@ motion_distance(const ns_style *s, double length)
 static double
 motion_angle(const char *text)
 {
+    if (!text) return 0;
     char *unit = NULL;
     double v = g_ascii_strtod(text, &unit);
+    if (!isfinite(v)) return 0;
+    if (!unit) return v * G_PI / 180;
     if (g_ascii_strncasecmp(unit, "rad", 3) == 0) return v;
     if (g_ascii_strncasecmp(unit, "grad", 4) == 0) return v * G_PI / 200;
     if (g_ascii_strncasecmp(unit, "turn", 4) == 0) return v * 2 * G_PI;
@@ -258,6 +261,7 @@ shape_path(cairo_t *cr, const ns_clip_shape *s)
         cairo_close_path(cr);
         return TRUE;
     case NS_CLIP_SHAPE_POLYGON:
+        if (!s->points) return FALSE;
         for (guint i = 0; i + 1 < s->points->len; i += 2) {
             double x = g_array_index(s->points, double, i);
             double y = g_array_index(s->points, double, i + 1);
@@ -267,6 +271,7 @@ shape_path(cairo_t *cr, const ns_clip_shape *s)
         cairo_close_path(cr);
         return TRUE;
     case NS_CLIP_SHAPE_PATH: {
+        if (!s->path_d) return FALSE;
         gsize n = strlen(s->path_d);
         cairo_translate(cr, s->x, s->y);
         ns_svg_path_append(cr, s->path_d);
@@ -317,18 +322,25 @@ static double
 path_walk(const cairo_path_t *path, double target, motion_point *point,
           double *along)
 {
+    if (!path || !path->data || path->num_data <= 0) return 0;
     motion_point at = { 0, 0 }, begin = at;
     double walked = 0;
     gboolean placed = FALSE;
-    for (int i = 0; i < path->num_data; i += path->data[i].header.length) {
+    for (int i = 0; i < path->num_data; ) {
         const cairo_path_data_t *d = &path->data[i];
+        int dlen = d->header.length;
+        if (dlen <= 0 || dlen > path->num_data - i) break;
+        i += dlen;
         if (d->header.type == CAIRO_PATH_MOVE_TO) {
+            if (dlen < 2) continue;
             at = begin = (motion_point){ d[1].point.x, d[1].point.y };
             if (!placed) *point = at;
             placed = TRUE;
             continue;
         }
         motion_segment g = { .p = { at }, .curve = d->header.type == CAIRO_PATH_CURVE_TO };
+        if (g.curve && dlen < 4) continue;
+        if (!g.curve && d->header.type != CAIRO_PATH_CLOSE_PATH && dlen < 2) continue;
         for (int k = 1; g.curve && k < 3; k++)
             g.p[k] = (motion_point){ d[k].point.x, d[k].point.y };
         g.p[3] = d->header.type == CAIRO_PATH_CLOSE_PATH ? begin
