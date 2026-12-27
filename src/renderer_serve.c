@@ -185,7 +185,7 @@ session_carry_load(ns_renderer_session *s, const char *text)
 {
     g_auto(GStrv) fields = g_strsplit(text ? text : "", "\n", 6);
     if (g_strv_length(fields) < 5) return;
-    ns_cookie_store_take_over(fields[5]);
+    if (fields[5]) ns_cookie_store_take_over(fields[5]);
     session_clear_post(s);
     free(s->carried_referrer);
     free(s->page_nav);
@@ -377,9 +377,12 @@ serve_write_raw_sheet(cairo_surface_t *img, const char *path)
     cairo_surface_flush(img);
     if (cairo_surface_status(img) != CAIRO_STATUS_SUCCESS) return 0;
     const unsigned char *data = cairo_image_surface_get_data(img);
-    size_t row = (size_t)cairo_image_surface_get_width(img) * 4u;
+    int width = cairo_image_surface_get_width(img);
     int rows = cairo_image_surface_get_height(img);
     int stride = cairo_image_surface_get_stride(img);
+    if (!data || width <= 0 || rows <= 0 || stride < 0) return 0;
+    size_t row = (size_t)width * 4u;
+    if ((size_t)stride < row) return 0;
     FILE *f = fopen(path, "wb");
     if (!f) return 0;
     int ok = 1;
@@ -489,6 +492,17 @@ render_apply_pending_scroll(ns_renderer_session *s, render_view *rv)
     }
 }
 
+static int
+clamp_scroll_add(long base, long delta, int max_scroll)
+{
+    if (max_scroll <= 0) return 0;
+    if (base < 0) base = 0;
+    else if (base > max_scroll) base = max_scroll;
+    if (delta >= (long)max_scroll - base) return max_scroll;
+    if (delta <= -base) return 0;
+    return (int)(base + delta);
+}
+
 static void
 render_apply_wheel(ns_renderer_session *s, const char *body, render_view *rv,
                    long wheel_dx, long wheel_dy)
@@ -507,8 +521,8 @@ render_apply_wheel(ns_renderer_session *s, const char *body, render_view *rv,
     }
     int max_x = render_max_scroll(rv->page_w, rv->vw, rv->scale);
     int max_y = render_max_scroll(rv->page_h, rv->vh, rv->scale);
-    long nx = clamp((int)(rv->sx + wheel_dx), 0, max_x);
-    long ny = clamp((int)(rv->sy + wheel_dy), 0, max_y);
+    long nx = clamp_scroll_add(rv->sx, wheel_dx, max_x);
+    long ny = clamp_scroll_add(rv->sy, wheel_dy, max_y);
     if (nx != rv->sx) rv->requested_x = (int)(rv->sx = nx);
     if (ny != rv->sy) rv->requested_y = (int)(rv->sy = ny);
 }
@@ -734,7 +748,8 @@ render_view_parse(ns_renderer_session *s, const char *body, render_view *rv)
     json_get_long(body, "scroll_y", &rv->sy);
     json_get_long(body, "caret", &caret);
     json_get_double(body, "scale", &rv->scale);
-    if (!(rv->scale > 0)) rv->scale = 1.0;
+    if (!isfinite(rv->scale) || rv->scale < NS_PROC_ZOOM_MIN || rv->scale > 40.0)
+        rv->scale = 1.0;
     rv->caret = caret != 0;
     rv->vw = clamp((int)w, 1, s->max_w);
     rv->vh = clamp((int)h, 1, s->max_h);
