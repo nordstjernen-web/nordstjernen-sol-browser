@@ -12,6 +12,7 @@
 static char *
 sizes_unescape(const char *s)
 {
+    if (!s) return g_strdup("");
     GString *out = g_string_new(NULL);
     for (const char *p = s; *p; )
         ns_css_append_unescaped(out, &p);
@@ -49,6 +50,7 @@ sizes_eval_length(const char *text, double *out_px)
     char *decl = g_strdup_printf("left:%s", text);
     GArray *decls = ns_css_parse_declarations(decl);
     g_free(decl);
+    if (!decls) return FALSE;
     gboolean ok = FALSE;
     const ns_css_value *v = decls->len == 1
         ? g_array_index(decls, ns_css_decl, 0).value : NULL;
@@ -67,12 +69,13 @@ sizes_eval_length(const char *text, double *out_px)
     for (guint i = 0; i < decls->len; i++)
         ns_css_value_free(g_array_index(decls, ns_css_decl, i).value);
     g_array_free(decls, TRUE);
-    return ok;
+    return ok && isfinite(*out_px);
 }
 
 static gboolean
 sizes_is_math_function(const char *name)
 {
+    if (!name) return FALSE;
     static const char *const fns[] = {
         "calc", "min", "max", "clamp", "round", "mod", "rem", "abs", "sign",
         "hypot",
@@ -91,10 +94,12 @@ sizes_source_size_value(const char *input, const ns_css_component *c,
         return c->number == 0;
     }
     if (c->type == NS_CSS_COMPONENT_DIMENSION) {
-        if (c->number < 0 || !isfinite(c->number)) return FALSE;
+        if (c->number < 0 || !isfinite(c->number) || !c->value) return FALSE;
+        char num[G_ASCII_DTOSTR_BUF_SIZE];
+        g_ascii_formatd(num, sizeof num, "%.17g", c->number);
         char *unit = sizes_unescape(c->value);
-        char *text = g_strdup_printf("%.17g%s", c->number, unit);
-        gboolean ok = sizes_eval_length(text, out_px);
+        char *text = g_strdup_printf("%s%s", num, unit);
+        gboolean ok = sizes_eval_length(text, out_px) && isfinite(*out_px);
         g_free(text);
         g_free(unit);
         return ok;
