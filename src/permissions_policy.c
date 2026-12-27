@@ -283,7 +283,7 @@ ns_pp_header_allowlist(const char *header, const char *feature,
     } else {
         if (list.self && self_origin && *self_origin)
             g_ptr_array_add(out, g_strdup(self_origin));
-        for (guint i = 0; i < list.origins->len; i++)
+        for (guint i = 0; list.origins && i < list.origins->len; i++)
             g_ptr_array_add(out, g_strdup(g_ptr_array_index(list.origins, i)));
     }
     g_ptr_array_add(out, NULL);
