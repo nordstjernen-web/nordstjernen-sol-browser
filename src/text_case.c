@@ -131,10 +131,12 @@ greek_take_mark(greek_letter *letter, gunichar mark)
 static const char *
 greek_letter_read(const char *p, greek_letter *letter)
 {
+    gunichar c = g_utf8_get_char(p);
     gunichar parts[G_UNICHAR_MAX_DECOMPOSITION_LENGTH];
-    gsize n = g_unichar_fully_decompose(g_utf8_get_char(p), FALSE, parts,
+    gsize n = g_unichar_fully_decompose(c, FALSE, parts,
                                         G_N_ELEMENTS(parts));
-    *letter = (greek_letter){ .base = g_unichar_toupper(parts[0]) };
+    if (n > G_N_ELEMENTS(parts)) n = G_N_ELEMENTS(parts);
+    *letter = (greek_letter){ .base = g_unichar_toupper(n > 0 ? parts[0] : c) };
     for (gsize i = 1; i < n; i++) greek_take_mark(letter, parts[i]);
     p = g_utf8_next_char(p);
     while (*p && greek_take_mark(letter, g_utf8_get_char(p)))
@@ -202,6 +204,7 @@ append_title_letter(GString *out, const char *p, case_language language)
         return next;
     }
     char *upper = g_utf8_strup(p, (gssize)(next - p));
+    if (!upper) return next;
     const char *rest = *upper ? g_utf8_next_char(upper) : upper;
     g_string_append_len(out, upper, (gssize)(rest - upper));
     append_lower(out, rest, language);
