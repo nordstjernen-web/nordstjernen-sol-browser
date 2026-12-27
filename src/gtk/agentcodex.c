@@ -1,5 +1,6 @@
 /* Nordstjernen: speaks the app-server protocol of Codex for the agent panel, with every tool of its own switched off. */
 
+#include <math.h>
 #include <string.h>
 
 #include "agentprogram.h"
@@ -83,6 +84,8 @@ codex_set_model(NsAgentLink *link, const char *model)
 static void
 codex_prompt(NsAgentLink *link, const char *context, const char *text)
 {
+    if (!link->thread_id)
+        return;
     RjValue *input = rj_new_arr();
     rj_arr_add(input, ns_agent_text_block(context));
     rj_arr_add(input, ns_agent_text_block(text));
@@ -98,7 +101,7 @@ codex_prompt(NsAgentLink *link, const char *context, const char *text)
 static void
 codex_cancel(NsAgentLink *link)
 {
-    if (!link->turn_id)
+    if (!link->turn_id || !link->thread_id)
         return;
     RjValue *params = rj_new_obj();
     rj_obj_set(params, "threadId", rj_new_str(link->thread_id));
@@ -139,6 +142,7 @@ codex_got_features(NsAgentLink *link, const RjValue *result)
         ns_agent_link_not_opened(link, FALSE);
         return;
     }
+    rj_free(link->thread_config);
     link->thread_config = rj_new_obj();
     for (guint i = 0; i < data->items->len; i++) {
         const RjValue *feature = g_ptr_array_index(data->items, i);
@@ -153,7 +157,7 @@ static void
 codex_got_config(NsAgentLink *link, const RjValue *result)
 {
     const RjValue *servers = rj_get(rj_get(result, "config"), "mcp_servers");
-    if (!servers || servers->type != RJ_OBJ) {
+    if (!servers || servers->type != RJ_OBJ || !link->thread_config) {
         ns_agent_link_not_opened(link, FALSE);
         return;
     }
@@ -181,6 +185,7 @@ codex_got_thread(NsAgentLink *link, const RjValue *result)
         ns_agent_link_not_opened(link, FALSE);
         return;
     }
+    g_free(link->thread_id);
     link->thread_id = g_strdup(id);
     if (!link->model)
         link->model = g_strdup(rj_get_str(result, "model"));
@@ -388,7 +393,8 @@ codex_line(NsAgentLink *link, const RjValue *msg)
         ns_agent_link_write(link, answer);
     } else if (method) {
         codex_noted(link, method, rj_get(msg, "params"));
-    } else if (id && id->type == RJ_NUM) {
+    } else if (id && id->type == RJ_NUM && isfinite(id->num) &&
+               id->num >= G_MININT && id->num <= G_MAXINT) {
         codex_answered(link, (int)id->num, msg);
     }
 }
