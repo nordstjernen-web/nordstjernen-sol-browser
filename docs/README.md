@@ -16,7 +16,7 @@ reporting in [SECURITY.md](../SECURITY.md), the threat model and defences in
 
 - [Controls.md](Controls.md) — keyboard, mouse, and touch controls.
 - [printing.md](printing.md) — printing to paper or PDF, and the CSS that paginates it (`@page`, `@media print`, `break-*`).
-- [media.md](media.md) — how `<video>`/`<audio>` play (MPEG-1, WebM via FFmpeg, H.264/AAC through the operating system's decoders, MSE, the audio helper process, WebVTT `<track>` captions).
+- [media.md](media.md) — how `<video>`/`<audio>` play (WebM via FFmpeg, H.264/AAC through the operating system's decoders, MSE, the audio helper process, WebVTT `<track>` captions).
 - [Proxy.md](Proxy.md) — proxies and VPNs.
 - [privacy-policy.md](privacy-policy.md) — what the browser does and does not collect.
 - [agent-panel.md](agent-panel.md): the agent panel, where you ask about a page or give a task and your own Claude Code or Codex answers.

@@ -7,7 +7,7 @@ Summary:        Small, hand-written GTK web browser
 # recipient's option. NSL-1.0 is not a Fedora-allowed licence, so the tag
 # carries the GPL operand only. The other terms are the statically linked
 # components listed as bundled() below:
-#   quickjs, pl_mpeg                MIT
+#   quickjs                         MIT
 #   Unicode CLDR and UCD tables     Unicode-3.0
 #   web-text-lib (Pango fork)       LGPL-2.0-or-later, with LGPL-2.1-or-later,
 #                                   Apache-2.0 and ICU parts
@@ -122,9 +122,6 @@ Provides:       bundled(wuffs) = 0.4.0~alpha.13
 %if %{with wasm}
 Provides:       bundled(wasm-micro-runtime) = 2.4.6
 %endif
-# pl_mpeg is a single-header decoder without releases or a library build;
-# the copy in subprojects/plmpeg was taken from upstream on 2026-06-17.
-Provides:       bundled(pl_mpeg) = 0^20260617
 
 %description
 Nordstjernen is a clean-room web browser written in C, with a GTK 4 user

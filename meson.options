@@ -21,7 +21,7 @@ option('gstreamer', type: 'feature', value: 'auto',
 option('glslang', type: 'feature', value: 'auto',
        description: 'Validate every WebGL shader with the Khronos glslang front end before it reaches the GPU driver (glslang-dev / glslang-devel / glslang). Auto: required on desktop, where WebGL is built only with it; -Dglslang=disabled drops WebGL entirely rather than building it without the validator.')
 option('audio', type: 'feature', value: 'auto',
-       description: 'Build the nordstjernen-audio playback helper (SDL3 output + minimp3/pl_mpeg decode). Auto: SDL3 3.2 or newer is required on desktop, optional on Android and with -Dprofile=claude. Disable for engine-only or JNI builds without SDL.')
+       description: 'Build the nordstjernen-audio playback helper (SDL3 output + minimp3 decode). Auto: SDL3 3.2 or newer is required on desktop, optional on Android and with -Dprofile=claude. Disable for engine-only or JNI builds without SDL.')
 option('minimp3', type: 'boolean', value: true,
        description: 'Decode MP3 audio in the playback helper with the vendored CC0 minimp3 decoder. Set to false for distributions that do not accept CC0 code: src/audio/minimp3.h may then be deleted, MP3 is decoded by FFmpeg, and libav is required.')
 option('libav', type: 'feature', value: 'auto',

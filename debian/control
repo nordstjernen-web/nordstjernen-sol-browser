@@ -64,7 +64,7 @@ Description: web browser
     Linux) behind an IPC and shared-memory framebuffer boundary.
   * No JIT, which keeps the JavaScript attack surface small.
   * WebGL 1/2 over OpenGL ES, switchable off in Settings.
-  * Inline MPEG-1, MP3 and WebM (VP8/VP9, Opus/Vorbis) playback; H.264 and
+  * Inline MP3 and WebM (VP8/VP9, Opus/Vorbis) playback; H.264 and
     AAC are decoded through the system GStreamer plugins.
   * No telemetry: it does not phone home and does not track the user.
  .

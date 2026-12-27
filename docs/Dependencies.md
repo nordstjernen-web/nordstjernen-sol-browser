@@ -14,8 +14,7 @@ with plain `rustc`, no Cargo.
 
 **Vendored in-tree**, with no submodules:
 [QuickJS](https://github.com/bellard/quickjs) (fork of
-Bellard's engine, no JIT), [pl_mpeg](https://github.com/phoboslab/pl_mpeg)
-(MPEG-1 video and MP2 audio), [minimp3](https://github.com/lieff/minimp3)
+Bellard's engine, no JIT), [minimp3](https://github.com/lieff/minimp3)
 (MP3) and web-text-lib (the Pango fork).
 
 **Downloaded by meson.** Unless they are installed, the first `meson setup`

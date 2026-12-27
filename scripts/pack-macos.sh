@@ -116,7 +116,7 @@ install -m755 "$BUILDDIR/src/gtk/nordstjernen" \
 # The GUI spawns one sandboxed renderer process per tab; ship it alongside.
 install -m755 "$BUILDDIR/src/nordstjernen-renderer" \
     "$STAGE/Contents/MacOS/nordstjernen-renderer"
-# The audio playback helper (MP2/MP3 + optional Opus/Vorbis decode, SDL3
+# The audio playback helper (MP3 + optional Opus/Vorbis decode, SDL3
 # output). Built only when SDL3 was present at configure time; ship it beside
 # the main binary so the shell can spawn it for <video>/<audio> sound.
 AUDIO_BIN="$BUILDDIR/src/nordstjernen-audio"

@@ -25,12 +25,11 @@ nothing imported.
   elsewhere. When built it is on at runtime by default, like WebGL;
   Settings can turn it off, and `--enable-webgpu` (which sets
   `NS_WEBGPU_ALLOW=1`) overrides that. See `docs/webgpu.md`.
-- The one vendored, in-tree video codec is MPEG-1, decoded by the
-  vendored pl_mpeg decoder (`subprojects/plmpeg/`, wrapped by
-  `src/video_decode.c`); such `<video>` plays inline (`src/video.c`).
+- There is no in-tree video codec: `<video>` plays inline through libav
+  and the operating system's decoders (`src/video_decode.c`, `src/video.c`).
   Audio plays via the unsandboxed `nordstjernen-audio` helper
-  (`src/audio/main.c`), which decodes MPEG-1/MP2 (pl_mpeg) and MP3
-  (vendored minimp3, `src/audio/minimp3.h`) and outputs through SDL3.
+  (`src/audio/main.c`), which decodes MP3 in-tree (vendored minimp3,
+  `src/audio/minimp3.h`) and outputs through SDL3.
   MSE video frames decode in the sandboxed renderer, which keeps the
   appended segments in memory and plays the buffered range around the
   playhead (see `docs/media.md`).

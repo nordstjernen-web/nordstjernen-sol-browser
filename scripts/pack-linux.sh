@@ -73,7 +73,7 @@ strip --strip-all "$BUILDDIR/src/gtk/nordstjernen"
 # The GUI is a thin shell that spawns one sandboxed nordstjernen-renderer
 # process per tab; it must ship alongside the main binary.
 strip --strip-all "$BUILDDIR/src/nordstjernen-renderer"
-# The audio playback helper (MP2/MP3 decode + SDL3 output). Built only when
+# The audio playback helper (MP3 decode + SDL3 output). Built only when
 # SDL3 was present at configure time (meson 'audio' feature is auto); ship it
 # beside the main binary so the shell can spawn it for <video>/<audio> sound.
 AUDIO_BIN="$BUILDDIR/src/nordstjernen-audio"

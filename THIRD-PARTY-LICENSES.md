@@ -79,17 +79,6 @@ Licensed under either the MIT License or the Apache License, Version
 2.0, at your option. See the QuickJS section above for the MIT license
 text and the Wuffs section above for the Apache License notice.
 
-### pl_mpeg — MIT License
-
-> Single-file MPEG-1 video and MP2 audio decoder and MPEG-PS demuxer.
-> Vendored at `subprojects/plmpeg/pl_mpeg.h`.
-> <https://github.com/phoboslab/pl_mpeg>
->
-> Copyright (c) 2019 Dominic Szablewski
-
-Licensed under the MIT License. See the QuickJS section above for the
-license text (same license).
-
 ### minimp3 — CC0 1.0 Universal (public domain dedication)
 
 > Single-file MP3 decoder, used by the `nordstjernen-audio` helper.

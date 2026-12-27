@@ -15714,8 +15714,7 @@ ns_media_container_supported(const char *container)
     gboolean libav = FALSE;
 #endif
     if (strcmp(container, "audio/mpeg") == 0 ||
-        strcmp(container, "audio/mp3")  == 0 ||
-        strcmp(container, "video/mpeg") == 0)
+        strcmp(container, "audio/mp3")  == 0)
         return TRUE;
 #ifdef NS_HAVE_OS_MP4
     if (strcmp(container, "video/mp4") == 0 ||

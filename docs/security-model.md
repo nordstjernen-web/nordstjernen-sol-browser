@@ -299,7 +299,7 @@ HTML and URLs are parsed by the in-tree parsers in safe Rust (`src/html5_rs/`,
 `src/url_rs/`), charsets detected by uchardet. Images
 are decoded by Wuffs, libwebp and (optionally) libavif and libjxl; SVG is
 in-engine; PDFs are rendered by PDF.js, as sandboxed script. Video is decoded in the
-renderer by pl_mpeg, FFmpeg (WebM, MP4, VP9/VP8, AV1 and others) or the
+renderer by FFmpeg (WebM, MP4, VP9/VP8, AV1 and others) or the
 operating system's decoders (H.264, AAC, hardware VP9/AV1/HEVC). Audio is
 decoded in the `nordstjernen-audio` helper, which runs under the same
 Linux sandbox and is split in two: the decoding process holds no socket

@@ -85,7 +85,7 @@ cp "$BIN_SRC" "$APP/$BROWSER_EXE"
 # The browser spawns one sandboxed renderer process per tab; ship it next to
 # the browser exe so it is discovered without NS_RENDERER.
 cp "$RENDERER_SRC" "$APP/nordstjernen-renderer.exe"
-# Audio playback helper (MP2/MP3 decode + SDL3 output). Built whenever SDL3
+# Audio playback helper (MP3 decode + SDL3 output). Built whenever SDL3
 # was present at configure time; ship it beside the browser exe so the shell
 # finds it (ns_proc_audio_helper_path) and seed the DLL chase below with it so
 # SDL3.dll and its transitive deps are bundled (nothing else links SDL3).

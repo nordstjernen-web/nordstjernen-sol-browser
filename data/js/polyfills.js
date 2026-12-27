@@ -768,8 +768,7 @@
         if (probe && typeof probe.canPlayType === 'function' &&
             probe.canPlayType(raw))
             return true;
-        return mime === 'audio/mpeg' || mime === 'audio/mp3' ||
-               mime === 'video/mpeg';
+        return mime === 'audio/mpeg' || mime === 'audio/mp3';
     }
 
     function ndSupportedMediaType(type) {

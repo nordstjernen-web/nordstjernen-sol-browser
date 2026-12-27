@@ -112,8 +112,7 @@ system.
   Android). PDFs open in a
   sandboxed PDF.js viewer.
   Web fonts load as TTF/OTF, WOFF and WOFF2.
-- **Media** — `<video>` plays inline: MPEG-1 decoded in-tree by
-  [pl_mpeg](https://github.com/phoboslab/pl_mpeg), WebM and Ogg (VP9, VP8,
+- **Media** — `<video>` plays inline: WebM and Ogg (VP9, VP8,
   Theora, Opus, Vorbis) through FFmpeg's libav, and MP4 with H.264/AAC through
   the operating system's decoders (Media Foundation, VideoToolbox, MediaCodec,
   GStreamer), never a bundled one, using the GPU where available; AV1 and

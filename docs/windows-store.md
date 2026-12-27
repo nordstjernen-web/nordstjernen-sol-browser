@@ -301,7 +301,7 @@ inside the package), and uninstall from Start removes it cleanly.
 >   with administrator rights, the browser drops them.
 > - **Modern web, no bloat.** HTML5, modern CSS and JavaScript,
 >   WebAssembly, WebCrypto, WebGL and experimental WebGPU — without
->   ad tech or AI surface area. WebM, MPEG-1 and MP3 media play
+>   ad tech or AI surface area. WebM and MP3 media play
 >   inline.
 > - **Yours.** Open source, with your history, cookies and settings
 >   stored only on your device. Search defaults to Google

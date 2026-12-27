@@ -128,7 +128,7 @@ packages are what GTK builds against; web-text-lib itself needs the cairo,
 HarfBuzz, FriBiDi and fontconfig development files.
 
 The in-tree engines (QuickJS, web-text-lib) build via meson `subdir()`,
-and WAMR, Wuffs and pl_mpeg as meson subprojects (the first two from the
+and WAMR and Wuffs as meson subprojects (from the
 `Source2`/`Source3` tarballs) — no `cmake`, no system copies. The in-tree Rust HTML and URL parsers are compiled with
 plain `rustc` (1.100 or newer) — no Cargo, no crates. `myspell-en_US` is a `Recommends` (a spell-check dictionary). The spec
 also still recommends `mpv`, which the browser does not launch.

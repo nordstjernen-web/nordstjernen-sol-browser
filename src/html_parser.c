@@ -817,9 +817,8 @@ media_url_is_direct_playable(const char *url)
         if (*p == '.') dot = p;
     if (!dot) return FALSE;
     g_autofree char *ext = g_ascii_strdown(dot, (gssize)(url + len - dot));
-    return strcmp(ext, ".webm") == 0 || strcmp(ext, ".mpg") == 0 ||
-           strcmp(ext, ".mpeg") == 0 || strcmp(ext, ".m1v") == 0 ||
-           strcmp(ext, ".ogv") == 0 || strcmp(ext, ".ogg") == 0;
+    return strcmp(ext, ".webm") == 0 || strcmp(ext, ".ogv") == 0 ||
+           strcmp(ext, ".ogg") == 0;
 }
 
 static char *
