@@ -94,6 +94,7 @@ on the active tab of the most recently focused window.
 | `screenshot` | PNG of the tab's viewport as MCP image content. One image pixel is one CSS pixel, so screenshot coordinates are what `click`, `hover` and `scroll` take. A viewport with a side above 1568 pixels is scaled down, and the text of the result gives the factor to multiply with. |
 | `javascript` | Evaluates `code` in the page's global scope and returns the last expression's value (objects as JSON, elements as HTML). A returned Promise is awaited for up to 30 s. |
 | `get_page_text` | Title, URL and the body's rendered text, at most `max_chars` (default 50000). A cut result names the `offset` to read on from. |
+| `highlight` | Marks `quotes` (passages copied from the page) in the page, replacing earlier marks. |
 | `wait` | Sleeps for `ms` milliseconds (at most 30000). |
 | `wait_for` | Waits until `text` or a CSS `selector` is visible in the page, or no longer there with `gone: true`. Gives up after `timeout_ms` (default 10000, at most 30000). |
 | `console` | The page's console output since the last call: `console.*` messages, uncaught errors, unhandled rejections and failed resources. |

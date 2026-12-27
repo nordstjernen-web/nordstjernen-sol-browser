@@ -20,6 +20,23 @@ nordstjernen_gtk_sources = files(
   '../threaddump.c',
 )
 
+if have_agent
+  nordstjernen_gtk_sources += files(
+    'agentactivity.c',
+    'agentanswer.c',
+    'agentchat.c',
+    'agentclaude.c',
+    'agentcodex.c',
+    'agentfx.c',
+    'agentlink.c',
+    'agentmarks.c',
+    'agentpanel.c',
+    'agentproc.c',
+    'agentsession.c',
+    'agentsteps.c',
+  )
+endif
+
 if gtk4_dep.version().version_compare('<4.22')
   nordstjernen_gtk_sources += files('icons.c')
 endif

@@ -14,6 +14,7 @@ typedef enum {
     NS_CAP_POPUPS,
     NS_CAP_POINTER_LOCK,
     NS_CAP_FULLSCREEN,
+    NS_CAP_AGENT,
     NS_CAP_COUNT
 } ns_capability;
 

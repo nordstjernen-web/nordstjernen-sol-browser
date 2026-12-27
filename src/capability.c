@@ -47,6 +47,13 @@ static const ns_capability_info capabilities[NS_CAP_COUNT] = {
         .default_state = NS_CAP_ALLOW,
         .reload_on_change = FALSE,
     },
+    [NS_CAP_AGENT] = {
+        .name = "agent",
+        .label = "Agent",
+        .prompt = "The agent wants to read and use this site",
+        .default_state = NS_CAP_ASK,
+        .reload_on_change = FALSE,
+    },
 };
 
 const ns_capability_info *
