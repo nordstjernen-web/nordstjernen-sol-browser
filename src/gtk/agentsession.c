@@ -4,6 +4,7 @@
 
 #include <gdk/gdk.h>
 #include <glib/gstdio.h>
+#include <math.h>
 #include <openssl/rand.h>
 #include <stdio.h>
 #include <string.h>
@@ -118,9 +119,10 @@ log_line(const char *what, const char *detail, const char *site)
     g_free(dir);
     log_trim(path);
     GDateTime *now = g_date_time_new_now_local();
-    char *stamp = g_date_time_format(now, "%Y-%m-%d %H:%M:%S");
-    g_date_time_unref(now);
-    char *line = g_strdup_printf("%s\t%s\t%s\t%s\n", stamp, what,
+    char *stamp = now ? g_date_time_format(now, "%Y-%m-%d %H:%M:%S") : NULL;
+    if (now)
+        g_date_time_unref(now);
+    char *line = g_strdup_printf("%s\t%s\t%s\t%s\n", stamp ? stamp : "", what,
                                  safe_detail, safe_site);
     FILE *f = g_fopen(path, "a");
     if (f) {
@@ -495,7 +497,7 @@ answer_same_question(NsAgentSession *s, NsAgentAskKind kind, const char *origin,
     g_hash_table_iter_init(&it, s->asks);
     while (g_hash_table_iter_next(&it, NULL, &value)) {
         const Ask *a = value;
-        if (a->kind == kind && !strcmp(a->origin, origin)) {
+        if (a->kind == kind && g_strcmp0(a->origin, origin) == 0) {
             ns_agent_session_answer(s, a->id, answer);
             return;
         }
@@ -663,6 +665,7 @@ ns_agent_session_call_done(NsAgentSession *s, const RjValue *req, int tab,
     const char *request = rj_get_str(req, "request");
     RjValue *call = request ? rj_parse(request, strlen(request)) : NULL;
     gboolean refused_field =
+        result &&
         g_strcmp0(rj_get_str(call, "fn"), "setValue") == 0 &&
         strstr(result, "is a password or payment field. The agent may not "
                        "fill it in");
@@ -772,7 +775,8 @@ session_check(NsAgentSession *s, RjValue *req, NsAgentPass *pass, char **error,
         return NS_AGENT_REFUSE;
     }
     double call = 0;
-    if (rj_get_num(req, "call", &call) && (guint)call != s->call) {
+    if (rj_get_num(req, "call", &call) && isfinite(call) && call >= 0 &&
+        call <= (double)G_MAXUINT && (guint)call != s->call) {
         s->call = (guint)call;
         s->call_turn = s->turn;
     }
