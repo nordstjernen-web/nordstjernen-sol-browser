@@ -5,6 +5,7 @@
 
 #include "video_mp4.h"
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -99,6 +100,11 @@ frame_texture(ns_os_frame *f)
     guint8 *bgra = NULL;
     int stride = 0;
     if (!ns_os_frame_to_bgra(f, &bgra, &stride)) return NULL;
+    if (stride <= 0 || f->width <= 0 || f->height <= 0 ||
+        (gsize)stride > G_MAXSIZE / (gsize)f->height) {
+        free(bgra);
+        return NULL;
+    }
     GBytes *gb = g_bytes_new_with_free_func(bgra, (gsize)stride * (gsize)f->height,
                                             free, bgra);
     ns_texture *tex = ns_texture_new(f->width, f->height,
@@ -132,8 +138,11 @@ ns_mp4_player_next(ns_mp4_player *p, ns_texture **out_tex, double *out_pts)
         if (p->next < v->count) {
             ns_mp4_sample *s = &v->samples[p->next];
             if (s->offset <= p->len && s->size <= p->len - s->offset) {
+                double ts = ns_mp4_sample_time(v, s) * 1e6;
+                gint64 pts_us = isfinite(ts)
+                    ? (gint64)CLAMP(ts, -9e18, 9e18) : 0;
                 int r = ns_os_vdec_send(p->dec, p->data + s->offset, s->size,
-                                        (gint64)(ns_mp4_sample_time(v, s) * 1e6));
+                                        pts_us);
                 if (r < 0) {
                     if (++refused > 64) return FALSE;
                     continue;
@@ -180,7 +189,7 @@ gboolean
 ns_mp4_player_extend(ns_mp4_player *p, const guint8 *bytes, gsize len,
                      double *out_end)
 {
-    if (len < p->len) return FALSE;
+    if (!p || !bytes || len < p->len) return FALSE;
     if (len == p->len) return TRUE;
     gsize head = MIN(p->len, (gsize)4096);
     if (memcmp(bytes, p->data, head) != 0) return FALSE;
@@ -209,6 +218,8 @@ ns_mp4_probe_chunk_range(const guint8 *init, gsize init_len,
                          double *out_start, double *out_end)
 {
     if (!chunk || !chunk_len) return FALSE;
+    if (init_len && !init) return FALSE;
+    if (init_len > G_MAXSIZE - chunk_len) return FALSE;
     guint8 *joined = g_try_malloc(init_len + chunk_len);
     if (!joined) return FALSE;
     if (init_len) memcpy(joined, init, init_len);
