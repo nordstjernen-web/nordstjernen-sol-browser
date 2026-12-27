@@ -1,4 +1,4 @@
-/* Nordstjernen — inline video decoding: MPEG-1 and libav-backed containers.
+/* Nordstjernen — inline video decoding through libav and the operating system.
  * Copyright 2026 Andreas Røsdal
  * SPDX-License-Identifier: LicenseRef-NSL-1.0 OR GPL-3.0-or-later
  */
@@ -10,7 +10,6 @@
 
 #include "debuglog.h"
 #include "media_os.h"
-#include "pl_mpeg.h"
 #ifdef NS_HAVE_OS_MP4
 #include "video_mp4.h"
 #endif
@@ -63,7 +62,6 @@ typedef struct {
 #endif
 
 struct ns_video_player {
-    plm_t      *plm;
 #ifdef NS_HAVE_LIBAV
     ns_lav     *lav;
 #endif
@@ -126,13 +124,6 @@ ns_video_player_take_ahead(ns_video_player *player)
     player->pending_time = f.pts;
     player->pending_serial = f.serial;
     return TRUE;
-}
-
-static gboolean
-bytes_are_mpeg1(const guint8 *bytes, gsize len)
-{
-    return bytes && len >= 4 && bytes[0] == 0x00 && bytes[1] == 0x00 &&
-           bytes[2] == 0x01 && (bytes[3] == 0xBA || bytes[3] == 0xB3);
 }
 
 #ifdef NS_HAVE_LIBAV
@@ -1095,35 +1086,6 @@ ns_video_player_new(const guint8 *bytes, gsize len)
 {
     if (!bytes || len < 8) return NULL;
 
-    if (bytes_are_mpeg1(bytes, len)) {
-        guint8 *copy = g_try_malloc(len);
-        if (!copy) return NULL;
-        memcpy(copy, bytes, len);
-        plm_t *plm = plm_create_with_memory(copy, len, TRUE);
-        if (!plm) { g_free(copy); return NULL; }
-
-        plm_set_audio_enabled(plm, FALSE);
-        plm_set_loop(plm, FALSE);
-
-        int w = plm_get_width(plm);
-        int h = plm_get_height(plm);
-        if (w <= 0 || h <= 0 || w > 16384 || h > 16384) {
-            plm_destroy(plm);
-            return NULL;
-        }
-
-        ns_video_player *player = g_new0(ns_video_player, 1);
-        player->plm = plm;
-        player->width = w;
-        player->height = h;
-        player->has_audio = plm_get_num_audio_streams(plm) > 0;
-        player->duration = plm_get_duration(plm);
-        player->demuxed_end = player->duration;
-        player->cur_time = -1.0;
-        player->pending_time = -1.0;
-        return player;
-    }
-
 #ifdef NS_HAVE_LIBAV
     if (bytes_are_matroska(bytes, len) || bytes_are_isobmff(bytes, len) ||
         bytes_are_ogg(bytes, len)) {
@@ -1177,7 +1139,6 @@ ns_video_player_free(ns_video_player *player)
     ns_texture_unref(player->cur_tex);
     ns_texture_unref(player->pending_tex);
     if (player->ahead) g_array_free(player->ahead, TRUE);
-    if (player->plm) plm_destroy(player->plm);
 #ifdef NS_HAVE_LIBAV
     if (player->lav) ns_lav_free(player->lav);
 #endif
@@ -1367,34 +1328,17 @@ ns_video_player_extend(ns_video_player *player, const guint8 *bytes, gsize len)
 #endif
 }
 
-static ns_texture *
-ns_plm_frame_to_texture(ns_video_player *player, plm_frame_t *frame)
-{
-    int w = player->width, h = player->height;
-    gsize stride = (gsize)w * 4;
-    gsize buf_len = stride * (gsize)h;
-    guint8 *bgra = g_try_malloc(buf_len);
-    if (!bgra)
-        return NULL;
-    memset(bgra, 0xFF, buf_len);
-    plm_frame_to_bgra(frame, bgra, (int)stride);
-
-    GBytes *bytes = g_bytes_new_take(bgra, buf_len);
-    ns_texture *tex = ns_texture_new(w, h, NS_TEXTURE_BGRA_PREMULTIPLIED,
-                                     bytes, stride);
-    g_bytes_unref(bytes);
-    return tex;
-}
-
 static void
 ns_video_backend_rewind(ns_video_player *player)
 {
-    if (player->plm) plm_rewind(player->plm);
 #ifdef NS_HAVE_LIBAV
-    else if (player->lav) ns_lav_rewind(player->lav);
+    if (player->lav) ns_lav_rewind(player->lav);
 #endif
 #ifdef NS_HAVE_OS_MP4
-    else if (player->mp4) ns_mp4_player_seek(player->mp4, 0.0);
+    if (player->mp4) ns_mp4_player_seek(player->mp4, 0.0);
+#endif
+#if !defined(NS_HAVE_LIBAV) && !defined(NS_HAVE_OS_MP4)
+    (void)player;
 #endif
 }
 
@@ -1403,16 +1347,9 @@ ns_video_backend_next(ns_video_player *player, ns_texture **out_tex,
                       double *out_pts, gboolean *out_eof)
 {
     *out_eof = FALSE;
-    if (player->plm) {
-        plm_frame_t *frame = plm_decode_video(player->plm);
-        if (!frame) {
-            *out_eof = plm_has_ended(player->plm);
-            return FALSE;
-        }
-        *out_tex = ns_plm_frame_to_texture(player, frame);
-        *out_pts = frame->time;
-        return TRUE;
-    }
+#if !defined(NS_HAVE_LIBAV) && !defined(NS_HAVE_OS_MP4)
+    (void)player; (void)out_tex; (void)out_pts;
+#endif
 #ifdef NS_HAVE_LIBAV
     if (player->lav) {
         if (ns_lav_next(player, out_tex, out_pts)) return TRUE;
@@ -1437,14 +1374,6 @@ ns_video_player_frame_at(ns_video_player *player, double seconds,
 {
     if (out_ended) *out_ended = FALSE;
     if (!player) return NULL;
-    if (!player->plm
-#ifdef NS_HAVE_LIBAV
-        && !player->lav
-#endif
-#ifdef NS_HAVE_OS_MP4
-        && !player->mp4
-#endif
-       ) return NULL;
     if (seconds < 0) seconds = 0;
 
     gboolean backward = seconds + 1e-4 < player->cur_time;

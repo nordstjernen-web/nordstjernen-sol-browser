@@ -2723,7 +2723,6 @@ url_is_inline_video(const char *url)
     if (g_str_has_prefix(url, "blob:")) return TRUE;
     gsize n = strcspn(url, "?#");
     static const char *const exts[] = {
-        ".mpg", ".mpeg", ".m1v", ".mpeg1", ".mpg1",
 #ifdef NS_HAVE_LIBAV
         ".mp4", ".m4v", ".webm", ".ogv",
 #elif defined(NS_HAVE_OS_MP4)

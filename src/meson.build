@@ -270,7 +270,6 @@ nordstjernen_deps = [
   libwebp,
   libwebpdemux,
   libwuffs,
-  libplmpeg,
   libuchardet,
   ns_parsers_rs_dep,
   libwamr,
@@ -454,7 +453,7 @@ if not is_mobile
       error('-Dminimp3=false needs libav to decode MP3 audio')
     endif
 
-    audio_deps = [libcurl, sdl3_dep, glib, libplmpeg, libm, ns_win_system_libs]
+    audio_deps = [libcurl, sdl3_dep, glib, libm, ns_win_system_libs]
     if have_libav
       audio_deps += [libavformat, libavcodec, libavutil, libswresample]
     endif

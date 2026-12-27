@@ -10,8 +10,8 @@ is resolved from Alpine system packages, and `abuild`'s `tracedeps` derives
 the `depends=` automatically from the linked shared objects, so the
 dependency list is always exactly what the binary needs.
 
-The build is fully offline: pl_mpeg and web-text-lib (the
-text-shaping Pango fork, `src/web-text-lib/`) are vendored in the source
+The build is fully offline: web-text-lib (the
+text-shaping Pango fork, `src/web-text-lib/`) is vendored in the source
 tarball, and the pinned PDF.js, Wuffs and WAMR tarballs that meson would
 otherwise download through its wraps are listed in `source=` and copied
 into `subprojects/packagecache/` by `prepare()`, so nothing is fetched

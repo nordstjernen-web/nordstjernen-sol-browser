@@ -42,7 +42,7 @@ In scope, less important: `src/webgl.c`, `src/webgpu.c`, extensions
 
 Out of scope:
 - third-party libraries used unmodified: everything fetched into
-  `subprojects/` by a wrap, `subprojects/plmpeg/`, `src/audio/minimp3.h`,
+  `subprojects/` by a wrap, `src/audio/minimp3.h`,
   and the system libraries (GTK, GLib, curl, FFmpeg, GStreamer, OpenSSL,
   SQLite and others). Our misuse of one of them is in scope;
 - the engine's host tools and tests: `qjs.c`, `qjsc.c`, `quickjs-libc.c`,

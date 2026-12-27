@@ -74,7 +74,6 @@ declared as a `bundled()` provide with the reason it is bundled:
 | web-text-lib, the Pango fork (`src/web-text-lib/`) | LGPL-2.0-or-later, with LGPL-2.1-or-later, Apache-2.0 and ICU parts |
 | Wuffs | Apache-2.0 OR MIT |
 | WebAssembly Micro Runtime | Apache-2.0 WITH LLVM-exception |
-| pl_mpeg | MIT |
 | CLDR locale data | Unicode-3.0 |
 
 Two parts of the upstream build are left out because Fedora does not
@@ -115,7 +114,7 @@ travels in the source RPM:
   patch.
 
 When a wrap file moves to a new release, change the `wuffs_dir` or
-`wamr_dir` macro and the `bundled()` version, and run the script again. web-text-lib, QuickJS, pl_mpeg and the Rust HTML and URL parsers
+`wamr_dir` macro and the `bundled()` version, and run the script again. web-text-lib, QuickJS and the Rust HTML and URL parsers
 are in the tarball and need nothing fetched. SIMDe comes from Fedora's
 `simde-devel`.
 

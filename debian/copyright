@@ -12,10 +12,10 @@ Comment:
  in Debian's main component. The NSL-1.0 alternative is documented below for
  completeness; it is not DFSG-free on its own.
  .
- The in-tree QuickJS fork, the vendored single-file libraries (pl_mpeg,
- minimp3), the wgpu-native headers, the Unicode-derived data tables, and the
- pinned upstream tarballs of Wuffs and WAMR that debian/vendor/ carries for
- the offline build carry their own free licenses, reproduced from
+ The in-tree QuickJS fork, the vendored single-file library minimp3, the
+ wgpu-native headers, the Unicode-derived data tables, and the pinned
+ upstream tarballs of Wuffs and WAMR that debian/vendor/ carries for the
+ offline build carry their own free licenses, reproduced from
  THIRD-PARTY-LICENSES.md below.
  .
  The prebuilt Gradle wrapper of the Android port is excluded from the source
@@ -50,10 +50,6 @@ Files: debian/vendor/wasm-micro-runtime-*
 Copyright: 2019 Intel Corporation
            The WebAssembly Micro Runtime contributors
 License: Apache-2.0 with LLVM exception
-
-Files: subprojects/plmpeg/*
-Copyright: 2019 Dominic Szablewski
-License: Expat
 
 Files: src/audio/minimp3.h
        src/audio/minimp3_impl.c

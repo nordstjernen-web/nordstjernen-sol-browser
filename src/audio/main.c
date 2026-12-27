@@ -1,4 +1,4 @@
-/* nordstjernen-audio: isolated MP3 / MPEG-1 audio playback helper driven over stdin/stdout. */
+/* nordstjernen-audio: isolated MP3, Opus, Vorbis and AAC audio playback helper driven over stdin/stdout. */
 #define _GNU_SOURCE 1
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL.h>
@@ -20,7 +20,6 @@
 #include <glib.h>
 #include <glib/gstdio.h>
 
-#include "pl_mpeg.h"
 
 #ifdef NS_HAVE_MINIMP3
 #ifndef MINIMP3_FLOAT_OUTPUT
@@ -433,61 +432,6 @@ read_file(const char *path, size_t *out_len)
     fclose(f);
     *out_len = (size_t)n;
     return bytes;
-}
-
-static int
-bytes_are_mpeg1(const unsigned char *b, size_t n)
-{
-    return n >= 4 && b[0] == 0x00 && b[1] == 0x00 && b[2] == 0x01 &&
-           (b[3] == 0xBA || b[3] == 0xB3);
-}
-
-static int
-decode_mpeg(const unsigned char *bytes, size_t n,
-            float **out_pcm, size_t *out_frames, int *out_rate, int *out_ch)
-{
-    plm_t *plm = plm_create_with_memory((uint8_t *)bytes, n, 0);
-    if (!plm) return 0;
-    plm_set_video_enabled(plm, 0);
-    plm_set_audio_enabled(plm, 1);
-    int rate = plm_get_samplerate(plm);
-    if (plm_get_num_audio_streams(plm) < 1 || rate <= 0 || rate > 48000) {
-        plm_destroy(plm);
-        return 0;
-    }
-
-    size_t cap = (size_t)rate * 2u * 8u;
-    size_t len = 0;
-    float *pcm = malloc(cap * sizeof(float));
-    if (!pcm) { plm_destroy(plm); return 0; }
-    size_t max_floats = (size_t)rate * 2u * NS_AUDIO_MAX_SECONDS;
-    if (max_floats > NS_AUDIO_MAX_FLOATS) max_floats = NS_AUDIO_MAX_FLOATS;
-    plm_samples_t *s;
-    while ((s = plm_decode_audio(plm)) != NULL) {
-        size_t add = (size_t)s->count * 2u;
-        if (len + add > cap) {
-            while (len + add > cap) {
-                if (cap > SIZE_MAX / (2u * sizeof(float))) {
-                    free(pcm); plm_destroy(plm); return 0;
-                }
-                cap *= 2;
-            }
-            float *grown = realloc(pcm, cap * sizeof(float));
-            if (!grown) { free(pcm); plm_destroy(plm); return 0; }
-            pcm = grown;
-        }
-        memcpy(pcm + len, s->interleaved, add * sizeof(float));
-        len += add;
-        if (len >= max_floats) break;
-    }
-    plm_destroy(plm);
-    if (len == 0) { free(pcm); return 0; }
-
-    *out_pcm = pcm;
-    *out_frames = len / 2;
-    *out_rate = rate;
-    *out_ch = 2;
-    return 1;
 }
 
 #ifdef NS_HAVE_MINIMP3
@@ -1163,10 +1107,8 @@ load_audio(ns_audio_player *p, const char *path)
     size_t src_frames = 0;
     int src_rate = 0, src_ch = 0;
     int ok = 0;
-    if (bytes_are_mpeg1(bytes, n))
-        ok = decode_mpeg(bytes, n, &src, &src_frames, &src_rate, &src_ch);
 #ifdef NS_HAVE_LIBAV
-    else if (bytes_are_container(bytes, n))
+    if (bytes_are_container(bytes, n))
         ok = decode_libav(bytes, n, &src, &src_frames, &src_rate, &src_ch);
 #endif
 #ifdef NS_HAVE_MINIMP3

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build a source RPM (.src.rpm) of Nordstjernen. Every subproject the build
-# needs (Wuffs, pl_mpeg, web-text-lib) is vendored in the tarball, so
+# needs (Wuffs, web-text-lib) is vendored in the tarball, so
 # `rpmbuild --rebuild` resolves offline.
 set -euo pipefail
 

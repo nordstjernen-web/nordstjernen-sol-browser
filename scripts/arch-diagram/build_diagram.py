@@ -230,7 +230,7 @@ SHELL = [
          "renderer"),
 ]
 MEDIA = [
-    Chip("nordstjernen-audio", "decodes MPEG-1/MP2 (pl_mpeg), MP3 (minimp3) and "
+    Chip("nordstjernen-audio", "decodes MP3 (minimp3) and "
          "Opus/Vorbis (libav); mixes and plays through SDL3"),
     Chip("nordstjernen-video", "operating-system H.264/AAC decode; frames handed "
          "back through a shared-memory ring"),
@@ -303,7 +303,7 @@ LAYERS = [
         Chip("webgl.c + glctx.c", "WebGL 1 and 2 on OpenGL ES, offscreen EGL"),
         Chip("webgpu.c", "experimental navigator.gpu over wgpu-native"),
         Chip("camera.c, mic.c", "getUserMedia behind the camera capability gate"),
-        Chip("video.c, video_decode.c", "inline MPEG-1 and WebM; MSE segments; OS "
+        Chip("video.c, video_decode.c", "inline WebM and MP4; MSE segments; OS "
              "decoders for H.264 and AAC")]),
     ("Network policy", "every request passes these gates inside the renderer",
      4, None, [
@@ -330,7 +330,7 @@ DEPENDENCIES = [
         Chip("web-text-lib (Pango fork)", "text shaping with a process-wide glyph "
              "cache; renamed symbols"),
         Chip("Wuffs", "memory-safe PNG, APNG, GIF, BMP and JPEG decoders"),
-        Chip("pl_mpeg + minimp3", "MPEG-1 video, MP2 and MP3 audio (single files)")]),
+        Chip("minimp3", "MP3 audio (single file)")]),
     ("System libraries", "never vendored; taken from the platform's packages", 6,
      "vendored", [
         Chip("GTK 4 + GLib/GIO", "the shell's windows and widgets; event loops, "

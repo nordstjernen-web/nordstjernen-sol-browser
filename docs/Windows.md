@@ -100,8 +100,7 @@ The QuickJS JS engine (forked from Fabrice Bellard's
 [QuickJS](https://github.com/bellard/quickjs)) is vendored in-tree at
 `src/quickjs-bellard/`; the HTML and WHATWG URL parsers are the project's own
 Rust crates at `src/html5_rs/` and `src/url_rs/`, compiled by meson with
-plain `rustc` (1.100 or newer, no Cargo); pl_mpeg is vendored under
-`subprojects/plmpeg/`; web-text-lib (the text-shaping Pango fork) is
+plain `rustc` (1.100 or newer, no Cargo); web-text-lib (the text-shaping Pango fork) is
 vendored in-tree at `src/web-text-lib/`. The first `meson setup` needs the
 network for the wraps in `subprojects/`: it downloads the pinned Wuffs,
 WAMR and PDF.js releases, SIMDe when no system copy is

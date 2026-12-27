@@ -128,7 +128,7 @@ meson setup builddir
 meson compile -C builddir
 ```
 
-QuickJS, pl_mpeg, minimp3 and the web-text-lib
+QuickJS, minimp3 and the web-text-lib
 text-layout fork (`src/web-text-lib/`) are vendored in-tree, so there are no
 submodules. The HTML and URL parsers (`src/html5_rs/`, `src/url_rs/`) are
 in-tree Rust, compiled by meson with plain `rustc` (1.100 or newer); no Cargo. The first `meson setup` downloads the pinned subprojects

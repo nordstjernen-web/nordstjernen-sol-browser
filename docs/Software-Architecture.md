@@ -640,8 +640,8 @@ renderer emits on the `X-Audio` side-channel (see [media.md](media.md)):
 - Video, MSE streams included, decodes inside the sandboxed renderer
   (`src/video.c`, `src/video_decode.c`) and is painted into the page like
   any other replaced element.
-- **`nordstjernen-audio`** (`src/audio/main.c`) decodes to PCM — pl_mpeg
-  (MPEG-1/MP2), minimp3 (MP3), libav (Opus/Vorbis) and the operating
+- **`nordstjernen-audio`** (`src/audio/main.c`) decodes to PCM —
+  minimp3 (MP3), libav (Opus/Vorbis) and the operating
   system's AAC decoder — and plays through SDL3. It speaks a
   one-command-per-line text protocol over stdin/stdout. Its `main` only
   initialises the output and then the decoder, through one
@@ -655,8 +655,7 @@ renderer emits on the `X-Audio` side-channel (see [media.md](media.md)):
   `audio_output_null.c`, which paces the mixer on a timer when no sound
   device opens.
 
-The always-on, in-tree codecs are **pl_mpeg** (MPEG-1) and **minimp3**
-(MP3). **WebM (VP9/VP8 + Opus/Vorbis)** is the one FFmpeg-backed
+The one in-tree codec is **minimp3** (MP3). **WebM (VP9/VP8 + Opus/Vorbis)** is the one FFmpeg-backed
 extension over the system `libav*` libraries — required on Linux/Windows,
 auto-detected on macOS. **H.264 and AAC** go to the operating system's
 decoders (Media Foundation, VideoToolbox/AudioToolbox, MediaCodec,

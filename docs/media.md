@@ -1,7 +1,7 @@
 # Media: video and audio
 
-How Nordstjernen plays `<video>` and `<audio>`. The engine ships a tiny,
-in-tree decoder set plus one FFmpeg-backed WebM extension, and hands H.264
+How Nordstjernen plays `<video>` and `<audio>`. The engine ships an
+in-tree MP3 decoder plus one FFmpeg-backed WebM extension, and hands H.264
 video and AAC audio to the operating system's own decoders; anything else
 renders a poster and a play overlay.
 
@@ -11,20 +11,11 @@ page and decodes every video frame, MSE streams included, and the
 
 ## Inline video
 
-### MPEG-1 (always on)
-
-`<video>` plays **inline** when the source is MPEG-1 (an `.mpg` / `.mpeg` /
-`.m1v` stream). The bytes are decoded entirely in-tree by
-[pl_mpeg](https://github.com/phoboslab/pl_mpeg) — a single-file, MIT-licensed
-MPEG-1 video decoder — inside the sandboxed renderer process; no external
-library, no GPU API, and no syscalls beyond memory are needed, so it runs
-comfortably under the seccomp filter. Decoded BGRA frames are advanced off the
-renderer's existing animation tick, honouring the `autoplay`, `loop`, `muted`,
-`width`/`height`, and `poster` attributes; a click toggles play/pause; and the
-`HTMLMediaElement` events (`loadedmetadata`, `durationchange`, `canplay`,
-`timeupdate`, `play`, `pause`, `ended`) fire on the element as it plays. MPEG-1
-is the one always-on codec, by design — small, patent-free, and decoded in pure
-portable C.
+`<video>` honours the `autoplay`, `loop`, `muted`, `width`/`height` and
+`poster` attributes; a click toggles play/pause; and the `HTMLMediaElement`
+events (`loadedmetadata`, `durationchange`, `canplay`, `timeupdate`, `play`,
+`pause`, `ended`) fire on the element as it plays. Frames are advanced off the
+renderer's animation tick.
 
 ### WebM — VP9/VP8 (required on Linux and Windows)
 
@@ -36,8 +27,7 @@ time (`-DNS_HAVE_LIBAV`). These are the component libraries of
 the defunct [Libav](https://github.com/libav/libav) fork (last release 2018),
 whose `libav.org` domain is unrelated despite the shared library-name prefix.
 libav demuxes the Matroska container
-and decodes **VP9/VP8** frames, which are served through the same off-tick
-frame loop as the MPEG-1 path — both royalty-free codecs. It is
+and decodes **VP9/VP8** frames, which are both royalty-free codecs. It is
 **required on Linux and Windows** (`meson setup` fails without it, or with a
 pre-6.0 FFmpeg) because YouTube and most modern sites serve VP9/WebM and the
 poster-and-overlay fallback there is unacceptable; on **macOS** it is
@@ -174,13 +164,13 @@ writes them to a file.
 
 ## Audio
 
-The MPEG-1 stream's **MP2 audio track** plays too (unless the element is
-`muted`), as does a WebM's **Opus/Vorbis** track when libav is built in. The
+A WebM's **Opus/Vorbis** track plays too (unless the element is `muted`) when
+libav is built in. The
 seccomp-sandboxed renderer can't open a sound device, so audio is handed to the
 `nordstjernen-audio` helper. On Linux the helper is two sandboxed processes: one
 decodes and mixes and holds no sound-server connection, the other owns the
-device and plays the PCM it reads from a pipe. The helper decodes to PCM — pl_mpeg for
-the MPEG-1/MP2 track, [minimp3](https://github.com/lieff/minimp3) (CC0, vendored)
+device and plays the PCM it reads from a pipe. The helper decodes to PCM —
+[minimp3](https://github.com/lieff/minimp3) (CC0, vendored)
 for standalone `.mp3` files, libav for Opus/Vorbis (WebM/Ogg), and the
 operating system's AAC decoder for MP4 audio — and plays it
 through [SDL3](https://www.libsdl.org/)'s audio device (WASAPI on Windows,
@@ -339,7 +329,7 @@ helper with the same play/pause/seek commands that drive the video clock.
 
 ## Other media
 
-Beyond MPEG-1/MP2, MP3, the WebM (VP9/VP8 + Opus/Vorbis) path and the
+Beyond MP3, the WebM (VP9/VP8 + Opus/Vorbis) path and the
 operating system's H.264/AAC decoders, Nordstjernen plays no media codecs.
 Other `<audio>` and other `<video>` codecs
 render a poster and a play overlay instead of playing. Clicking one resolves

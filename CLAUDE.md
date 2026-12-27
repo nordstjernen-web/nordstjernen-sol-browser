@@ -51,15 +51,13 @@ Update Changelog.md
   (`-Dwebrtc`, `-Ddatachannel_root`); the libraries are system
   dependencies that are never vendored or committed, and without them
   the inert placeholder stays. See `docs/webrtc.md`.
-- The **one vendored, in-tree** video codec is MPEG-1, decoded by the
-  vendored MIT-licensed [pl_mpeg](https://github.com/phoboslab/pl_mpeg)
-  single-file decoder (`subprojects/plmpeg/`, wrapped by
-  `src/video_decode.c`). A `<video>` whose source is an `.mpg`/`.mpeg`/`.m1v`
-  stream plays **inline** — frames are decoded in the sandboxed renderer
-  and advanced off the animation tick (`src/video.c`), honouring
-  `autoplay`/`loop`/`muted`/`poster` and click-to-play/pause. Audio plays
+- There is **no in-tree video codec**. `<video>` plays **inline** through
+  libav and the operating system's decoders (`src/video_decode.c`) — frames
+  are decoded in the sandboxed renderer and advanced off the animation tick
+  (`src/video.c`), honouring `autoplay`/`loop`/`muted`/`poster` and
+  click-to-play/pause. Audio plays
   via the unsandboxed `nordstjernen-audio` helper (`src/audio/main.c`),
-  which decodes in-tree — pl_mpeg for the MPEG-1/MP2 track, the vendored
+  which decodes in-tree with the vendored
   CC0 [minimp3](https://github.com/lieff/minimp3) (`src/audio/minimp3.h`)
   for standalone `.mp3` files — and outputs through SDL3's audio device
   (WASAPI/CoreAudio/ALSA), mixing and resampling the streams itself. The
@@ -71,7 +69,7 @@ Update Changelog.md
   feeds the decoder the contiguous buffered range around the playhead,
   so playback starts on the first media segment and a seek rebuilds the
   decoder at the segment holding the target (see `docs/media.md`). The
-  in-tree decoders stay pl_mpeg (MPEG-1 video + MP2) + minimp3 (MP3) — don't
+  only in-tree decoder is minimp3 (MP3) — don't
   vendor further single-file codecs. **WebM is the one FFmpeg-backed
   extension**, over `libav\*` (`libavformat`/`libavcodec`/`libavutil`/
   `libswscale`/`libswresample`, system packages — never vendored): the

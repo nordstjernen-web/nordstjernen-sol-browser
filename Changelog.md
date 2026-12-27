@@ -319,6 +319,9 @@ Changelog:
   AppImage GTK plug-in, the Maven source plug-in and the site benchmark's
   Playwright move to their newest versions. NDK r31 is still a beta, so the
   Android build stays on r30; the other pinned dependencies were current.
+* Media: MPEG-1 video (`.mpg`, `.mpeg`, `.m1v`) no longer plays, as in Chrome
+  and Firefox, and the vendored pl_mpeg decoder that played it is gone.
+  WebM, MP4, Ogg and MP3 play as before.
 
 1.0.60:
 ======
