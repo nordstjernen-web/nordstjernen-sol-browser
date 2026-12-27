@@ -32,6 +32,7 @@ static JSValue ns_idb_throw(JSContext *ctx, const char *name, const char *messag
 
 static GHashTable *g_idb_handles;
 static guint64     g_idb_clock;
+static guint64     g_idb_clears;
 static GMutex      g_idb_lock;
 
 static void
@@ -289,9 +290,19 @@ ns_idb_cache_key(JSContext *ctx, const char *name)
     return g_strdup_printf("%s\x1f%s", partition, name);
 }
 
-static ns_idb_db *
-ns_idb_open_db(JSContext *ctx, const char *name)
+static gboolean
+ns_idb_cleared_since(guint64 clears)
 {
+    g_mutex_lock(&g_idb_lock);
+    gboolean cleared = g_idb_clears != clears;
+    g_mutex_unlock(&g_idb_lock);
+    return cleared;
+}
+
+static ns_idb_db *
+ns_idb_open_db_once(JSContext *ctx, const char *name, gboolean *cleared)
+{
+    *cleared = FALSE;
     g_autofree char *key = ns_idb_cache_key(ctx, name);
     if (!key) return NULL;
     g_mutex_lock(&g_idb_lock);
@@ -304,13 +315,14 @@ ns_idb_open_db(JSContext *ctx, const char *name)
             return cached;
         }
     }
+    guint64 clears = g_idb_clears;
     g_mutex_unlock(&g_idb_lock);
     g_autofree char *path = ns_idb_path_for_name(ctx, name);
     if (!path) return NULL;
     sqlite3 *db = ns_db_open(path, NS_IDB_OPEN_FLAGS, "idb");
-    if (!db) return NULL;
-    if (!ns_idb_schema(db)) {
-        sqlite3_close(db);
+    if (!db || !ns_idb_schema(db)) {
+        if (db) sqlite3_close(db);
+        *cleared = ns_idb_cleared_since(clears);
         return NULL;
     }
     ns_idb_create_indexes(db);
@@ -319,6 +331,13 @@ ns_idb_open_db(JSContext *ctx, const char *name)
     h->path = g_strdup(path);
     h->refs = 2;
     g_mutex_lock(&g_idb_lock);
+    if (g_idb_clears != clears) {
+        g_mutex_unlock(&g_idb_lock);
+        h->refs = 1;
+        ns_idb_db_unref(h);
+        *cleared = TRUE;
+        return NULL;
+    }
     h->last_used = ++g_idb_clock;
     if (!g_idb_handles)
         g_idb_handles = g_hash_table_new_full(g_str_hash, g_str_equal,
@@ -327,6 +346,75 @@ ns_idb_open_db(JSContext *ctx, const char *name)
     ns_idb_cache_trim();
     g_mutex_unlock(&g_idb_lock);
     return h;
+}
+
+static ns_idb_db *
+ns_idb_open_db(JSContext *ctx, const char *name)
+{
+    gboolean cleared = FALSE;
+    ns_idb_db *h;
+    do {
+        h = ns_idb_open_db_once(ctx, name, &cleared);
+    } while (cleared);
+    return h;
+}
+
+static void
+ns_idb_empty_file(const char *path)
+{
+    sqlite3 *db = ns_db_open(path, NS_IDB_OPEN_FLAGS, "idb");
+    if (!db) return;
+    if (ns_idb_key_register_collation(db)) {
+        ns_idb_exec(db, "PRAGMA foreign_keys=ON");
+        ns_idb_exec(db, "DELETE FROM stores");
+        ns_idb_exec(db, "DELETE FROM meta");
+    }
+    sqlite3_close(db);
+}
+
+static void
+ns_idb_clear_dir(const char *dir)
+{
+    GDir *gd = g_dir_open(dir, 0, NULL);
+    if (!gd) return;
+    const char *entry = NULL;
+    while ((entry = g_dir_read_name(gd)) != NULL) {
+        if (!g_str_has_suffix(entry, ".sqlite")) continue;
+        g_autofree char *path = g_build_filename(dir, entry, NULL);
+        if (g_unlink(path) != 0) {
+            ns_idb_empty_file(path);
+            continue;
+        }
+        g_autofree char *wal = g_strconcat(path, "-wal", NULL);
+        g_autofree char *shm = g_strconcat(path, "-shm", NULL);
+        g_unlink(wal);
+        g_unlink(shm);
+    }
+    g_dir_close(gd);
+    g_rmdir(dir);
+}
+
+void
+ns_idb_clear_origin(const char *origin)
+{
+    if (!origin || !*origin) return;
+    g_autofree char *prefix = g_strconcat(origin, "\x1f", NULL);
+    g_autofree char *hash = ns_idb_hash_string(origin);
+    g_autofree char *dir = g_build_filename(g_get_user_data_dir(),
+                                            NS_APP_DIR_NAME, "indexeddb",
+                                            hash, NULL);
+    const ns_config *cfg = ns_config_get();
+    g_mutex_lock(&g_idb_lock);
+    g_idb_clears++;
+    if (g_idb_handles) {
+        GHashTableIter it;
+        gpointer key;
+        g_hash_table_iter_init(&it, g_idb_handles);
+        while (g_hash_table_iter_next(&it, &key, NULL))
+            if (g_str_has_prefix(key, prefix)) g_hash_table_iter_remove(&it);
+    }
+    if (!cfg || !cfg->private_mode) ns_idb_clear_dir(dir);
+    g_mutex_unlock(&g_idb_lock);
 }
 
 static gboolean
@@ -818,6 +906,7 @@ typedef struct ns_idb_sibling_pages {
     gint64 stamp_us;
 } ns_idb_sibling_pages;
 
+static GMutex      g_idb_sibling_lock;
 static GHashTable *g_idb_sibling_pages;
 
 static gint64
@@ -857,7 +946,7 @@ ns_idb_origin_pages(JSContext *ctx, sqlite3 *current, const char *current_path)
     g_autofree char *cache_key = g_strdup_printf(
         "%s\n%s", dir, current_path ? current_path : "");
     gint64 now = g_get_monotonic_time();
-    g_mutex_lock(&g_idb_lock);
+    g_mutex_lock(&g_idb_sibling_lock);
     if (!g_idb_sibling_pages)
         g_idb_sibling_pages = g_hash_table_new_full(g_str_hash, g_str_equal,
                                                     g_free, g_free);
@@ -873,7 +962,7 @@ ns_idb_origin_pages(JSContext *ctx, sqlite3 *current, const char *current_path)
         cached->stamp_us = now;
     }
     total += cached->pages;
-    g_mutex_unlock(&g_idb_lock);
+    g_mutex_unlock(&g_idb_sibling_lock);
     return total;
 }
 

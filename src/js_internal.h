@@ -311,7 +311,8 @@ struct ns_js {
     char         *cookie_value;
     char         *cookie_url;
     guint         cookie_generation;
-    GHashTable   *session_storage_buckets;
+    struct ns_js_session_area *session_area;
+    guint         storage_clears_seen;
     char         *partition_key;
     guint64       opaque_counter;
     char         *referrer;

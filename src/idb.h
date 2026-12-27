@@ -13,5 +13,6 @@
 void ns_idb_install(JSContext *ctx, JSValueConst global);
 gint64 ns_idb_origin_usage_bytes(JSContext *ctx);
 gint64 ns_idb_origin_quota_bytes(void);
+void ns_idb_clear_origin(const char *origin);
 
 #endif

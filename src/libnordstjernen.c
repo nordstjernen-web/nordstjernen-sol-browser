@@ -1747,13 +1747,13 @@ static gboolean g_pending_reload;
 ns_session_storage *
 ns_session_storage_new(void)
 {
-    return (ns_session_storage *)ns_js_session_storage_area_new();
+    return (ns_session_storage *)ns_js_session_area_new();
 }
 
 void
 ns_session_storage_free(ns_session_storage *storage)
 {
-    if (storage) g_hash_table_unref((GHashTable *)storage);
+    ns_js_session_area_unref((ns_js_session_area *)storage);
 }
 
 unsigned long
@@ -1769,7 +1769,8 @@ ns_session_storage_serialize(ns_session_storage *storage)
     GHashTableIter outer;
     gpointer origin, bucket;
     if (storage) {
-        g_hash_table_iter_init(&outer, (GHashTable *)storage);
+        g_hash_table_iter_init(&outer, ns_js_session_area_buckets(
+                                           (ns_js_session_area *)storage));
         while (g_hash_table_iter_next(&outer, &origin, &bucket)) {
             char *eo = g_strescape(origin, NULL);
             GHashTableIter inner;
@@ -1794,7 +1795,8 @@ int
 ns_session_storage_load(ns_session_storage *storage, const char *text)
 {
     if (!storage) return -1;
-    GHashTable *area = (GHashTable *)storage;
+    GHashTable *area =
+        ns_js_session_area_buckets((ns_js_session_area *)storage);
     g_hash_table_remove_all(area);
     char **lines = g_strsplit(text ? text : "", "\n", -1);
     for (int i = 0; lines[i]; i++) {
@@ -1820,7 +1822,7 @@ ns_session_storage_load(ns_session_storage *storage, const char *text)
 void
 ns_browser_set_next_session_storage(ns_session_storage *storage)
 {
-    ns_js_set_next_session_storage_area((GHashTable *)storage);
+    ns_js_set_next_session_storage_area((ns_js_session_area *)storage);
 }
 
 void

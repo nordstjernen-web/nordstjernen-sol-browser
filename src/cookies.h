@@ -21,6 +21,8 @@ guint    ns_cookie_store_generation(void);
 
 void     ns_cookie_store_clear(void);
 void     ns_cookie_store_clear_site(const char *partition);
+void     ns_cookie_store_clear_domain(const char *partition, const char *domain,
+                                      gboolean subdomains);
 char    *ns_cookie_store_sites_json(void);
 char    *ns_cookie_store_visible_json(const char *partition, const char *url);
 char    *ns_cookie_store_matching_json(const char *partition, const char *url,

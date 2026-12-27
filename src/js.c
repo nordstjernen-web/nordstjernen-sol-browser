@@ -4872,6 +4872,60 @@ ns_storage_file_value(const char *value)
 
 static __thread GSList *g_storage_unflushed;
 
+static GMutex g_storage_clear_lock;
+static GHashTable *g_storage_clears;
+static guint g_storage_clear_count;
+
+void
+ns_js_storage_clear_origin(const char *origin)
+{
+    if (!origin || !*origin) return;
+    g_autofree char *path = ns_storage_path_for_origin(origin);
+    g_mutex_lock(&g_storage_clear_lock);
+    if (path) g_unlink(path);
+    if (!g_storage_clears)
+        g_storage_clears = g_hash_table_new_full(g_str_hash, g_str_equal,
+                                                 g_free, NULL);
+    guint count = g_storage_clear_count + 1;
+    g_hash_table_replace(g_storage_clears, g_strdup(origin),
+                         GUINT_TO_POINTER(count));
+    g_atomic_int_set(&g_storage_clear_count, count);
+    g_mutex_unlock(&g_storage_clear_lock);
+}
+
+static gboolean
+ns_storage_cleared_since_locked(const char *origin, guint seen)
+{
+    if (!origin || !g_storage_clears) return FALSE;
+    return GPOINTER_TO_UINT(g_hash_table_lookup(g_storage_clears, origin)) > seen;
+}
+
+static void
+ns_storage_sync_cleared_locked(ns_js *js)
+{
+    if (js->storage_clears_seen == g_storage_clear_count) return;
+    if (ns_storage_cleared_since_locked(js->local_storage_origin,
+                                        js->storage_clears_seen)) {
+        g_hash_table_remove_all(js->local_storage);
+        js->local_storage_dirty = FALSE;
+    }
+    if (ns_storage_cleared_since_locked(js->partition_key,
+                                        js->storage_clears_seen))
+        g_hash_table_remove_all(js->session_storage);
+    js->storage_clears_seen = g_storage_clear_count;
+}
+
+static void
+ns_storage_sync_cleared(ns_js *js)
+{
+    if (!js || js->storage_clears_seen ==
+               (guint)g_atomic_int_get(&g_storage_clear_count))
+        return;
+    g_mutex_lock(&g_storage_clear_lock);
+    ns_storage_sync_cleared_locked(js);
+    g_mutex_unlock(&g_storage_clear_lock);
+}
+
 static void
 ns_storage_flush(ns_js *js)
 {
@@ -4883,6 +4937,10 @@ ns_storage_flush(ns_js *js)
     }
     if (!js->local_storage_dirty || !js->local_storage_path) return;
     if (js->local_storage_disabled) { js->local_storage_dirty = FALSE; return; }
+    G_GNUC_UNUSED g_autoptr(GMutexLocker) locker =
+        g_mutex_locker_new(&g_storage_clear_lock);
+    ns_storage_sync_cleared_locked(js);
+    if (!js->local_storage_dirty) return;
     GKeyFile *kf = g_key_file_new();
     if (js->local_storage_origin)
         g_key_file_set_string(kf, "meta", "origin", js->local_storage_origin);
@@ -4937,57 +4995,119 @@ ns_storage_flush_unflushed(void)
         ns_storage_flush(g_storage_unflushed->data);
 }
 
-static GHashTable *
-ns_session_bucket_lookup(ns_js *js, const char *key)
-{
-    if (!js->session_storage_buckets) return NULL;
-    return g_hash_table_lookup(js->session_storage_buckets, key);
-}
+struct ns_js_session_area {
+    gint        refs;
+    guint       clears_seen;
+    GHashTable *buckets;
+};
 
-static GHashTable *g_next_session_storage_area;
+static ns_js_session_area *g_next_session_storage_area;
 static guint64 g_session_storage_generation;
+
+static void
+ns_session_storage_generation_seed(void)
+{
+    if (!g_session_storage_generation)
+        g_session_storage_generation =
+            (guint64)((g_get_real_time() / 1000) & 0x3fffffff);
+}
 
 guint64
 ns_js_session_storage_generation(void)
 {
-    return g_session_storage_generation;
+    guint clears = (guint)g_atomic_int_get(&g_storage_clear_count);
+    if (clears) ns_session_storage_generation_seed();
+    return g_session_storage_generation + clears;
 }
 
-GHashTable *
-ns_js_session_storage_area_new(void)
+static void
+ns_session_storage_generation_bump(void)
 {
-    return g_hash_table_new_full(g_str_hash, g_str_equal, g_free,
-                                 (GDestroyNotify)g_hash_table_destroy);
+    ns_session_storage_generation_seed();
+    g_session_storage_generation++;
+}
+
+ns_js_session_area *
+ns_js_session_area_new(void)
+{
+    ns_js_session_area *area = g_new0(ns_js_session_area, 1);
+    area->refs = 1;
+    area->clears_seen = (guint)g_atomic_int_get(&g_storage_clear_count);
+    area->buckets = g_hash_table_new_full(g_str_hash, g_str_equal, g_free,
+                                          (GDestroyNotify)g_hash_table_destroy);
+    return area;
+}
+
+static ns_js_session_area *
+ns_js_session_area_ref(ns_js_session_area *area)
+{
+    if (area) g_atomic_int_inc(&area->refs);
+    return area;
 }
 
 void
-ns_js_set_next_session_storage_area(GHashTable *area)
+ns_js_session_area_unref(ns_js_session_area *area)
 {
-    if (area) g_hash_table_ref(area);
-    g_clear_pointer(&g_next_session_storage_area, g_hash_table_unref);
+    if (!area || !g_atomic_int_dec_and_test(&area->refs)) return;
+    g_hash_table_destroy(area->buckets);
+    g_free(area);
+}
+
+GHashTable *
+ns_js_session_area_buckets(ns_js_session_area *area)
+{
+    if (area->clears_seen == (guint)g_atomic_int_get(&g_storage_clear_count))
+        return area->buckets;
+    gboolean removed = FALSE;
+    GHashTableIter it;
+    gpointer origin;
+    g_mutex_lock(&g_storage_clear_lock);
+    g_hash_table_iter_init(&it, area->buckets);
+    while (g_hash_table_iter_next(&it, &origin, NULL)) {
+        if (!ns_storage_cleared_since_locked(origin, area->clears_seen))
+            continue;
+        g_hash_table_iter_remove(&it);
+        removed = TRUE;
+    }
+    area->clears_seen = g_storage_clear_count;
+    g_mutex_unlock(&g_storage_clear_lock);
+    if (removed) ns_session_storage_generation_bump();
+    return area->buckets;
+}
+
+static GHashTable *
+ns_session_bucket_lookup(ns_js *js, const char *key)
+{
+    if (!js->session_area) return NULL;
+    return g_hash_table_lookup(ns_js_session_area_buckets(js->session_area), key);
+}
+
+void
+ns_js_set_next_session_storage_area(ns_js_session_area *area)
+{
+    ns_js_session_area_ref(area);
+    ns_js_session_area_unref(g_next_session_storage_area);
     g_next_session_storage_area = area;
 }
 
 static void
 ns_session_bucket_save(ns_js *js)
 {
-    if (!js->partition_key || !js->session_storage_buckets) return;
-    GHashTable *bucket = ns_session_bucket_lookup(js, js->partition_key);
+    if (!js->partition_key || !js->session_area) return;
+    GHashTable *buckets = ns_js_session_area_buckets(js->session_area);
+    ns_storage_sync_cleared(js);
+    GHashTable *bucket = g_hash_table_lookup(buckets, js->partition_key);
     if (!bucket) {
         bucket = g_hash_table_new_full(g_str_hash, g_str_equal,
                                        g_free, g_free);
-        g_hash_table_replace(js->session_storage_buckets,
-                             g_strdup(js->partition_key), bucket);
+        g_hash_table_replace(buckets, g_strdup(js->partition_key), bucket);
     }
     g_hash_table_remove_all(bucket);
     GHashTableIter it; gpointer k, v;
     g_hash_table_iter_init(&it, js->session_storage);
     while (g_hash_table_iter_next(&it, &k, &v))
         g_hash_table_replace(bucket, g_strdup(k), g_strdup(v));
-    if (!g_session_storage_generation)
-        g_session_storage_generation =
-            (guint64)((g_get_real_time() / 1000) & 0x3fffffff);
-    g_session_storage_generation++;
+    ns_session_storage_generation_bump();
 }
 
 static void
@@ -5013,7 +5133,7 @@ ns_partition_apply(ns_js *js, const char *new_url)
         return;
     }
 
-    if (js->partition_key && js->session_storage_buckets)
+    if (js->partition_key && js->session_area)
         ns_session_bucket_save(js);
 
     g_hash_table_remove_all(js->session_storage);
@@ -5038,6 +5158,7 @@ static void
 ns_storage_load_for(ns_js *js, const char *new_url)
 {
     if (!js) return;
+    ns_storage_sync_cleared(js);
     ns_partition_apply(js, new_url);
     if (js->local_storage_disabled) {
         g_hash_table_remove_all(js->local_storage);
@@ -5191,7 +5312,9 @@ ns_throw_selector_syntax_error(JSContext *ctx, const char *sel)
 static GHashTable *
 ns_storage_area(JSContext *ctx, JSValueConst obj)
 {
-    if (ns_js_realm_is_retired(js_from_ctx(ctx), ctx)) return NULL;
+    ns_js *js = js_from_ctx(ctx);
+    if (ns_js_realm_is_retired(js, ctx)) return NULL;
+    ns_storage_sync_cleared(js);
     return JS_GetOpaque(obj, ns_storage_class_id);
 }
 
@@ -5218,7 +5341,7 @@ ns_storage_get_own(JSContext *ctx, JSPropertyDescriptor *desc,
         JS_FreeCString(ctx, name);
         return 0;
     }
-    const char *val = g_hash_table_lookup(store, name);
+    g_autofree char *val = g_strdup(g_hash_table_lookup(store, name));
     JS_FreeCString(ctx, name);
     if (!val) return 0;
     if (ns_storage_prop_shadowed_by_proto(ctx, obj, prop)) return 0;
@@ -5292,6 +5415,7 @@ ns_storage_define_own(JSContext *ctx, JSValueConst this_obj, JSAtom prop,
                       JSValueConst val, JSValueConst getter,
                       JSValueConst setter, int flags)
 {
+    ns_storage_sync_cleared(js_from_ctx(ctx));
     GHashTable *store = JS_GetOpaque(this_obj, ns_storage_class_id);
     JSValue key = JS_AtomToValue(ctx, prop);
     gboolean is_symbol = JS_IsSymbol(key);
@@ -70951,9 +71075,10 @@ ns_js_new(ns_js_log_cb log_cb, gpointer log_user_data,
     js->pending_aborts  = g_ptr_array_new();
     js->local_storage   = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
     js->session_storage = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
-    js->session_storage_buckets = g_next_session_storage_area
-        ? g_hash_table_ref(g_next_session_storage_area)
-        : ns_js_session_storage_area_new();
+    js->storage_clears_seen = (guint)g_atomic_int_get(&g_storage_clear_count);
+    js->session_area = g_next_session_storage_area
+        ? ns_js_session_area_ref(g_next_session_storage_area)
+        : ns_js_session_area_new();
     {
         const ns_config *c = ns_config_get();
         js->local_storage_disabled = c ? !c->local_storage_enabled : FALSE;
@@ -75409,8 +75534,7 @@ ns_js_free(ns_js *js)
     if (js->local_storage)   g_hash_table_destroy(js->local_storage);
     if (js->session_storage) g_hash_table_destroy(js->session_storage);
     if (js->frame_storages) g_ptr_array_free(js->frame_storages, TRUE);
-    if (js->session_storage_buckets)
-        g_hash_table_unref(js->session_storage_buckets);
+    ns_js_session_area_unref(js->session_area);
     g_free(js->partition_key);
     if (js->nodelist_decorator_set) {
         JS_FreeValue(js->ctx, js->nodelist_decorator);

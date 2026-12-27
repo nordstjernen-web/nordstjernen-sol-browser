@@ -1252,6 +1252,32 @@ ns_cookie_store_clear(void)
 }
 
 void
+ns_cookie_store_clear_domain(const char *partition, const char *domain,
+                             gboolean subdomains)
+{
+    if (!partition || !*partition || !domain || !*domain) return;
+    g_mutex_lock(&S.lock);
+    store_open_locked();
+    store_check_external_writes_locked();
+    ns_cookie_partition *p = partition_get_locked(partition);
+    GPtrArray *victims = g_ptr_array_new();
+    GHashTableIter it;
+    gpointer v;
+    g_hash_table_iter_init(&it, p->cookies);
+    while (g_hash_table_iter_next(&it, NULL, &v)) {
+        ns_cookie *c = v;
+        if (subdomains ? domain_matches(c->domain, domain)
+                       : g_ascii_strcasecmp(c->domain, domain) == 0)
+            g_ptr_array_add(victims, c);
+    }
+    for (guint i = 0; i < victims->len; i++)
+        partition_remove_locked(p, g_ptr_array_index(victims, i));
+    if (victims->len) g_atomic_int_inc(&S.generation);
+    g_ptr_array_free(victims, TRUE);
+    g_mutex_unlock(&S.lock);
+}
+
+void
 ns_cookie_store_clear_site(const char *partition)
 {
     if (!partition || !*partition) return;

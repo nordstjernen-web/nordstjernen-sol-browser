@@ -23,6 +23,7 @@ const char    *ns_dictionary_id(const ns_dictionary *dictionary);
 const guint8  *ns_dictionary_hash(const ns_dictionary *dictionary);
 const guint8  *ns_dictionary_data(const ns_dictionary *dictionary, gsize *len);
 void           ns_dictionary_clear_all(void);
+void           ns_dictionary_clear_host(const char *host);
 
 G_END_DECLS
 

@@ -27,6 +27,7 @@ typedef struct ns_cache_entry {
 void   ns_cache_init(void);
 void   ns_cache_shutdown(void);
 void   ns_cache_clear(void);
+void   ns_cache_clear_host(const char *host);
 
 ns_cache_entry *ns_cache_get(const char *url, const char *partition,
                              const char *const *request_headers);

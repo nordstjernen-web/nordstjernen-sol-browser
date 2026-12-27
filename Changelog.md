@@ -3,6 +3,9 @@ Changelog:
 
 1.0.61-dev:
 ======
+* The `Clear-Site-Data` response header is honoured for `"cookies"`,
+  `"storage"`, `"cache"` and `"*"`, so a site that asks for its data to be
+  removed, for example at sign-out, gets it removed. It was ignored before.
 * `Intl.PluralRules` follows the CLDR plural rules of every language it
   knows, for cardinals, ordinals and ranges, and takes the digit options into
   account. English 2nd and 3rd and most plurals in Polish, Arabic and others
