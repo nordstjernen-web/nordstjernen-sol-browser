@@ -394,5 +394,16 @@ Both bind loopback only.
 - On kernels without `LANDLOCK_RESTRICT_SELF_TSYNC`, threads that
   libraries started before the sandbox was applied are confined by
   seccomp only.
+- The renderer may change the mode and timestamps of any file its user
+  owns. Landlock has no access right for `chmod`/`chown`/`utimensat`, so it
+  cannot mediate them, and the renderer needs the path-based `chmod` and
+  `utimensat` syscalls to tighten its own profile files (cookies, storage,
+  cache) to `0600`/`0700`, so they stay in its seccomp allow-list. A
+  compromised renderer can therefore call `chmod` or `utimensat` on a path
+  outside its profile, for example to make a file world-writable or to clear
+  an executable bit. It still cannot read or write the contents of a file
+  outside the paths Landlock allows it to open. Moving storage behind the
+  shell (see the cookie/storage gap above) would remove the renderer's need
+  for these syscalls and let them be dropped.
 - Windows has no filesystem sandbox (no AppContainer or low-integrity
   token), and the macOS and Windows audio helper is not syscall-confined.
