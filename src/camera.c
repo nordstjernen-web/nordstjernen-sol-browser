@@ -320,7 +320,7 @@ ns_camera_open(const char *device)
         buf.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
         buf.memory = V4L2_MEMORY_MMAP;
         buf.index = i;
-        if (xioctl(fd, VIDIOC_QUERYBUF, &buf) != 0) break;
+        if (xioctl(fd, VIDIOC_QUERYBUF, &buf) != 0 || buf.length == 0) break;
         cam->bufs[i].length = buf.length;
         cam->bufs[i].start = mmap(NULL, buf.length, PROT_READ | PROT_WRITE,
                                   MAP_SHARED, fd, buf.m.offset);
@@ -366,7 +366,7 @@ ns_camera_next_frame(ns_camera *cam)
     buf.memory = V4L2_MEMORY_MMAP;
     if (xioctl(cam->fd, VIDIOC_DQBUF, &buf) != 0)
         return NULL;
-    if (buf.index >= cam->n_bufs) return NULL;
+    if (buf.index >= cam->n_bufs || !cam->bufs[buf.index].start) return NULL;
 
     const guint8 *data = cam->bufs[buf.index].start;
     gsize used = MIN((gsize)buf.bytesused, cam->bufs[buf.index].length);
@@ -380,7 +380,10 @@ ns_camera_next_frame(ns_camera *cam)
             cam->height = h;
         }
     } else if (cam->pixfmt == V4L2_PIX_FMT_YUYV &&
-               (gsize)cam->stride * (gsize)cam->height <= used) {
+               cam->width > 0 && cam->height > 0 &&
+               cam->width <= NS_CAMERA_MAX_SIDE &&
+               cam->height <= NS_CAMERA_MAX_SIDE &&
+               (gsize)cam->stride <= used / (gsize)cam->height) {
         gsize stride = (gsize)cam->width * 4;
         gsize buf_len = stride * (gsize)cam->height;
         guint8 *bgra = g_malloc0(buf_len);
@@ -423,7 +426,7 @@ ns_camera_label_for(const char *device)
     if (xioctl(fd, VIDIOC_QUERYCAP, &cap) == 0 &&
         (cap.capabilities & V4L2_CAP_VIDEO_CAPTURE) &&
         cap.card[0])
-        label = g_strdup((const char *)cap.card);
+        label = g_strndup((const char *)cap.card, sizeof cap.card);
     close(fd);
     return label;
 }
