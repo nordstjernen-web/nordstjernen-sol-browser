@@ -48,7 +48,8 @@ cycle_phase(GtkWidget *widget, gint64 period_us)
     GdkFrameClock *clock = gtk_widget_get_frame_clock(widget);
     gint64 now = clock ? gdk_frame_clock_get_frame_time(clock)
                        : g_get_monotonic_time();
-    return (double)(now % period_us) / (double)period_us;
+    double phase = (double)(now % period_us) / (double)period_us;
+    return phase < 0.0 ? phase + 1.0 : phase;
 }
 
 #define NS_TYPE_AGENT_SHIMMER (ns_agent_shimmer_get_type())
@@ -100,9 +101,13 @@ shimmer_snapshot(GtkWidget *widget, GtkSnapshot *snapshot)
     PangoLayout *layout = shimmer_layout(self);
     int width = gtk_widget_get_width(widget);
     int height = gtk_widget_get_height(widget);
+    if (width <= 0 || height <= 0)
+        return;
     GdkRGBA color;
     gtk_widget_get_color(widget, &color);
-    pango_layout_set_width(layout, width * PANGO_SCALE);
+    int pango_w = width > G_MAXINT / PANGO_SCALE ? G_MAXINT
+                                                 : width * PANGO_SCALE;
+    pango_layout_set_width(layout, pango_w);
     if (!self->tick) {
         gtk_snapshot_append_layout(snapshot, layout, &color);
         return;
@@ -277,6 +282,8 @@ mark_snapshot(GtkWidget *widget, GtkSnapshot *snapshot)
     NsAgentMark *self = NS_AGENT_MARK(widget);
     int width = gtk_widget_get_width(widget);
     int height = gtk_widget_get_height(widget);
+    if (width <= 0 || height <= 0)
+        return;
     GdkRGBA color;
     gtk_widget_get_color(widget, &color);
     cairo_t *cr = gtk_snapshot_append_cairo(
@@ -331,7 +338,7 @@ ns_agent_mark_new(NsAgentMarkKind kind, int size)
 {
     NsAgentMark *mark = g_object_new(NS_TYPE_AGENT_MARK, NULL);
     mark->kind = kind;
-    mark->size = size;
+    mark->size = MAX(1, size);
     gtk_widget_set_valign(GTK_WIDGET(mark), GTK_ALIGN_CENTER);
     return GTK_WIDGET(mark);
 }
