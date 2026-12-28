@@ -141,14 +141,22 @@ sbg_list_path(const char *name)
     return g_build_filename(dir, file, NULL);
 }
 
+typedef struct {
+    GByteArray *buf;
+    gsize       max_bytes;
+} sbg_collect_ctx;
+
 static size_t
 sbg_collect(char *data, size_t size, size_t nmemb, void *user)
 {
-    GByteArray *buf = user;
-    size_t n = size * nmemb;
-    if (buf->len + n > SBG_MAX_LIST_BYTES)
+    sbg_collect_ctx *ctx = user;
+    if (size != 0 && nmemb > G_MAXSIZE / size)
         return 0;
-    g_byte_array_append(buf, (const guint8 *)data, (guint)n);
+    size_t n = size * nmemb;
+    if (n > ctx->max_bytes || ctx->buf->len > ctx->max_bytes - n ||
+        n > G_MAXUINT)
+        return 0;
+    g_byte_array_append(ctx->buf, (const guint8 *)data, (guint)n);
     return n;
 }
 
@@ -159,9 +167,10 @@ sbg_http_get(const char *url, long timeout_s, gsize max_bytes)
     if (!curl)
         return NULL;
     GByteArray *buf = g_byte_array_new();
+    sbg_collect_ctx ctx = { buf, max_bytes };
     curl_easy_setopt(curl, CURLOPT_URL, url);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, sbg_collect);
-    curl_easy_setopt(curl, CURLOPT_WRITEDATA, buf);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &ctx);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeout_s);
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
@@ -277,7 +286,8 @@ sbg_rice_decode(const sbg_rice *rc, gsize *n_out)
     if (!rc->present)
         return g_new0(guint32, 1);
     if (rc->count >= SBG_MAX_ENTRIES ||
-        (rc->count > 0 && (rc->rice < 1 || rc->rice > 31)))
+        (rc->count > 0 && (!rc->data || rc->len > G_MAXSIZE / 8 ||
+                           rc->rice < 1 || rc->rice > 31)))
         return NULL;
     guint32 *values = g_new(guint32, (gsize)rc->count + 1);
     values[0] = rc->first;
@@ -518,6 +528,8 @@ static gboolean
 sbg_list_save(const char *name, const sbg_list *l)
 {
     gsize vlen = l->version ? g_bytes_get_size(l->version) : 0;
+    if (vlen > 4096 || l->count > SBG_MAX_ENTRIES)
+        return FALSE;
     gsize size = 4 + 4 + vlen + 8 + 4 + l->count * 4;
     guint8 *buf = g_malloc(size);
     guint8 *p = buf;
