@@ -12655,10 +12655,10 @@ sticky_viewport_enter(cairo_t *cr, const deferred_capture *cap)
 }
 
 static void
-sticky_viewport_extents(cairo_t *cr, const ns_box *b, double *x0, double *y0,
+sticky_viewport_extents(cairo_t *cr, double *x0, double *y0,
                         double *x1, double *y1)
 {
-    if (g_paint_sticky_vp.target != cairo_get_target(cr) || ns_box_in_frame(b)) {
+    if (g_paint_in_frame || g_paint_sticky_vp.target != cairo_get_target(cr)) {
         cairo_clip_extents(cr, x0, y0, x1, y1);
         return;
     }
@@ -12801,7 +12801,7 @@ compute_sticky_offset(const ns_box *b, cairo_t *cr,
     }
     if (!keyword_is(b->style->values[NS_CSS_POSITION], "sticky")) return;
     double clip_x1, clip_y1, clip_x2, clip_y2;
-    sticky_viewport_extents(cr, b, &clip_x1, &clip_y1, &clip_x2, &clip_y2);
+    sticky_viewport_extents(cr, &clip_x1, &clip_y1, &clip_x2, &clip_y2);
     ns_box_sticky_offset(b, clip_x1, clip_y1, clip_x2, clip_y2,
                          out_dx, out_dy);
 }
