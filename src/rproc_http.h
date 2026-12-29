@@ -118,6 +118,10 @@ int  ns_rproc_http_open(ns_rproc_http *r, const char *url, int viewport_width,
                         int viewport_height, int settle_ms,
                         ns_rproc_http_page *out);
 
+typedef int (*ns_rproc_open_wait_fn)(void *data);
+void ns_rproc_http_set_open_wait(ns_rproc_http *r, ns_rproc_open_wait_fn wait,
+                                 void *data);
+int  ns_rproc_http_open_timed_out(const ns_rproc_http *r);
 int  ns_rproc_http_open_ex(ns_rproc_http *r, const char *url,
                            int viewport_width, int viewport_height,
                            int settle_ms, int history, int user_activated,

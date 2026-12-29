@@ -52,6 +52,14 @@ it, keeping only the one-shot side-channel events below. A reply that breaks
 off in the middle leaves the connection unusable, and every later request
 fails.
 
+`/open` is the exception to the 30 seconds: its reply comes only when the
+page has loaded, so the shell keeps waiting for it for up to 120 seconds, as
+long as the page is still wanted. A page that takes longer fails to load and
+is not tried again. A renderer that went away while opening a page, or that
+still owed the reply to an earlier request, is replaced and asked once more.
+Neither limit applies on Windows or to a renderer that runs inside the shell
+process, because their sockets have no read timeout.
+
 | Area | Paths |
 |------|-------|
 | Lifecycle | `/hello`, `/quit`, `/viewport`, `/visibility`, `/colorscheme`, `/clear-cache`, `/policy`, `/carry` |

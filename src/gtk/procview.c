@@ -1390,11 +1390,28 @@ pv_note_busy(NsProcView *v, const Req *req)
     g_mutex_unlock(&v->proc_lock);
 }
 
+typedef struct {
+    NsProcView *view;
+    const Req  *req;
+} PvOpening;
+
 static int
-pv_open(NsProcView *v, const Req *req, int settle, ns_rproc_http_page *pg)
+pv_opening_wanted(void *data)
 {
-    if (!v->proc)
-        return -1;
+    const PvOpening *o = data;
+    return !o->view->closed && !pv_load_superseded(o->view, o->req);
+}
+
+static int
+pv_single_reply_wait(void *data)
+{
+    (void)data;
+    return 0;
+}
+
+static int
+pv_send_open(NsProcView *v, const Req *req, int settle, ns_rproc_http_page *pg)
+{
     char *origin = ns_proc_url_origin(req->url);
     char *entries = ns_perm_serialize_origin(origin);
     ns_rproc_http_set_permissions(v->proc, entries, 1);
@@ -1409,6 +1426,18 @@ pv_open(NsProcView *v, const Req *req, int settle, ns_rproc_http_page *pg)
                                        req->user_activated, pg);
     return ns_rproc_http_open_ex(v->proc, req->url, req->vw, req->vh, settle,
                                  req->history, req->user_activated, pg);
+}
+
+static int
+pv_open(NsProcView *v, const Req *req, int settle, ns_rproc_http_page *pg)
+{
+    if (!v->proc)
+        return -1;
+    PvOpening opening = { v, req };
+    ns_rproc_http_set_open_wait(v->proc, pv_opening_wanted, &opening);
+    int rc = pv_send_open(v, req, settle, pg);
+    ns_rproc_http_set_open_wait(v->proc, NULL, NULL);
+    return rc;
 }
 
 static ns_rproc_http *
@@ -1671,6 +1700,7 @@ pv_park_renderer(NsProcView *v, PvLeftRenderer *left, const Req *req)
     ns_rproc_http *proc = g_steal_pointer(&left->proc);
     char *site = g_steal_pointer(&left->site);
     ns_rproc_http_page pg;
+    ns_rproc_http_set_open_wait(proc, pv_single_reply_wait, NULL);
     if (v->closed || ns_proc_single_tab() || !site ||
         ns_rproc_http_open_ex(proc, "about:blank", req->vw, req->vh, 0, 0, 0,
                               &pg) != 0) {
@@ -1791,8 +1821,9 @@ worker_main(gpointer data)
             int settle = pv_settle_ms();
             int rc = carried ? pv_open(v, req, settle, &pg) : -1;
             if (rc != 0 && v->proc && !v->closed) {
+                gboolean timed_out = ns_rproc_http_open_timed_out(v->proc);
                 ns_rproc_http_close(pv_swap_proc(v, NULL));
-                if (!pv_load_superseded(v, req)) {
+                if (!timed_out && !pv_load_superseded(v, req)) {
                     pv_swap_proc(v, pv_spawn_renderer(v));
                     if (v->proc)
                         ns_rproc_http_set_device_pixel_ratio(v->proc,

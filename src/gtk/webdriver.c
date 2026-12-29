@@ -814,6 +814,16 @@ wd_window_new_document(wd_window *w)
     w->navigated = TRUE;
 }
 
+static gboolean
+wd_replace_renderer(wd_session *s, wd_window *w)
+{
+    if (w->proc) ns_rproc_http_close(w->proc);
+    w->proc = wd_spawn_renderer(s);
+    if (!w->proc) return FALSE;
+    if (g_wd_log) g_printerr("[webdriver] restarted the renderer of %s\n", w->handle);
+    return TRUE;
+}
+
 static int
 wd_proc_open(wd_session *s, wd_window *w, const char *url, gboolean history,
              gboolean user_activated, ns_rproc_http_page *pg)
@@ -825,10 +835,8 @@ wd_proc_open(wd_session *s, wd_window *w, const char *url, gboolean history,
                      : -1;
     if (rc == 0) return 0;
     ns_rproc_http_page_clear(pg);
-    if (w->proc) ns_rproc_http_close(w->proc);
-    w->proc = wd_spawn_renderer(s);
-    if (!w->proc) return -1;
-    if (g_wd_log) g_printerr("[webdriver] restarted the renderer of %s\n", w->handle);
+    gboolean timed_out = ns_rproc_http_open_timed_out(w->proc);
+    if (!wd_replace_renderer(s, w) || timed_out) return -1;
     return ns_rproc_http_open_ex(w->proc, url, s->vw, s->vh, s->settle_ms, 0,
                                  user_activated ? 1 : 0, pg);
 }
@@ -1867,7 +1875,12 @@ wd_window_reload(wd_session *s, wd_window *w, wd_call *c)
         if (!w->proc || ns_rproc_http_reload(w->proc, url, s->vw, s->vh,
                                              s->settle_ms, &pg) != 0) {
             ns_rproc_http_page_clear(&pg);
-            wd_window_open(s, w, url, FALSE, TRUE, FALSE);
+            if (ns_rproc_http_open_timed_out(w->proc)) {
+                wd_replace_renderer(s, w);
+                wd_window_new_document(w);
+            } else {
+                wd_window_open(s, w, url, FALSE, TRUE, FALSE);
+            }
         } else {
             char *nav = (pg.nav && wd_renderer_nav_allowed(url, pg.nav))
                 ? g_strdup(pg.nav) : NULL;
