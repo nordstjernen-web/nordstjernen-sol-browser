@@ -70,6 +70,8 @@ typedef struct ns_paint_vp_capture {
     const ns_box *box;
     int kind;
     cairo_matrix_t rel;
+    gboolean clipped;
+    double clip_x0, clip_y0, clip_x1, clip_y1;
 } ns_paint_vp_capture;
 
 typedef struct ns_paint_layer_plan {
