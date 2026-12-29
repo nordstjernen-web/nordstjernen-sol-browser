@@ -5587,7 +5587,7 @@ SETTINGS_AGENT_SECTION
 "{n:'Baidu',u:'https://www.baidu.com/s?wd=%s'},"
 "{n:'Yahoo! JAPAN',u:'https://search.yahoo.co.jp/search?p=%s'},"
 "{n:'Wikipedia',u:'https://en.wikipedia.org/w/index.php?search=%s'},"
-"{n:'GronnFalk',u:'https://liamprosser77.github.io/gronnfalk/results.html?q=%s'}];\n"
+"{n:'GronnFalk',u:'https://gronnfalk.segfault.eu.cc/results.html?q=%s'}];\n"
 "var toggles=['do_not_track','global_privacy_control','safe_browsing',"
 "'strip_tracking_params','https_first','remote_control','images_enabled',"
 "'javascript_enabled','webgl_enabled','webgpu_enabled','local_storage_enabled',"

@@ -3,6 +3,9 @@ Changelog:
 
 1.0.61-dev:
 ======
+* Settings: the GronnFalk search preset uses the engine's new address,
+  `gronnfalk.segfault.eu.cc`. A profile that saved the old address keeps
+  using it, shown as a custom engine; pick GronnFalk again to switch.
 * Profiling: the `NS_PROFILE` environment variable is gone. Its timing
   prints are now trace spans that cost nothing while no tracer listens:
   the relayout and its phases (`rule_index`, `cascade`, `style_pass`,

@@ -424,6 +424,7 @@ ns_search_engine_name(void)
         { "yandex.ru", "Yandex" },         { "yandex.com", "Yandex" },
         { "ya.ru", "Yandex" },             { "baidu.com", "Baidu" },
         { "yahoo.co.jp", "Yahoo! JAPAN" },
+        { "gronnfalk.segfault.eu.cc", "GronnFalk" },
         { "liamprosser77.github.io", "GronnFalk" },
     };
     const ns_config *cfg = ns_config_get();
@@ -442,7 +443,8 @@ ns_search_engine_name(void)
     const char *site = psl ? psl_registrable_domain(psl, lower) : NULL;
     char *out = g_strdup(site && *site ? site : lower);
     for (gsize i = 0; i < G_N_ELEMENTS(known); i++) {
-        if (g_str_equal(out, known[i].site)) {
+        if (g_str_equal(lower, known[i].site) ||
+            g_str_equal(out, known[i].site)) {
             g_free(out);
             out = g_strdup(known[i].name);
             break;
