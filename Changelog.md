@@ -3,6 +3,19 @@ Changelog:
 
 1.0.61-dev:
 ======
+* Pages built from nested wrapping flex rows lay out faster. Every item of a
+  `flex-wrap: wrap` row was laid out once to measure its line and again to
+  place it, so each level of nesting doubled the work for everything inside
+  it. An item whose width and definite height did not change is now moved
+  into place instead, as non-wrapping rows already did. The measuring pass
+  also uses the item's flexed width, so an item that shrinks below its
+  `width` makes its line as tall as its wrapped content needs. Items that
+  take free space through an automatic margin are still laid out twice.
+* A percentage height inside a box with a fixed `height` and a percentage or
+  `calc()` `min-height` or `max-height` follows the limited height, and
+  `cqh`, `cqb`, `cqmin` and `cqmax` units inside a `container-type: size`
+  box resolve against its height on the first layout, and no longer pick up
+  the size of a container laid out just before them.
 * Settings: the GronnFalk search preset uses the engine's new address,
   `gronnfalk.segfault.eu.cc`. A profile that saved the old address keeps
   using it, shown as a custom engine; pick GronnFalk again to switch.

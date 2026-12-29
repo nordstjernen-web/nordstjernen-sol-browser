@@ -328,9 +328,14 @@ flex_wrap_clamp_height(const ns_box *box, double h, double width_basis)
 static double
 height_limit_in(const ns_css_value *v, double basis)
 {
-    if (!v || v->kind != NS_CSS_V_LENGTH) return -1;
-    if (v->u.length.unit != NS_CSS_UNIT_PERCENT) return length_resolve(v, 0, -1);
-    return basis >= 0 ? v->u.length.v * basis / 100.0 : -1;
+    if (!v || (v->kind != NS_CSS_V_LENGTH && v->kind != NS_CSS_V_CALC))
+        return -1;
+    gboolean percent = value_is_percent(v);
+    if (percent && basis < 0) return -1;
+    if (v->kind == NS_CSS_V_CALC)
+        return MAX(percent ? ns_css_calc_used_px(v, basis)
+                           : length_resolve(v, 0, 0), 0);
+    return percent ? v->u.length.v * basis / 100.0 : length_resolve(v, 0, -1);
 }
 
 static double
@@ -429,17 +434,18 @@ box_ratio_height_within_limits(const ns_box *box)
 }
 
 static double
-containing_block_definite_height(const ns_box *box)
+percent_height_basis(const ns_box *box)
 {
-    double known = box_cb_height_known(box);
-    if (known != 0) return known;
-    const ns_box *p = box ? box->parent : NULL;
-    gboolean in_flow = box && box->style &&
-                       !style_is_absolute_or_fixed(box->style);
-    while (p && (!p->style || (in_flow && box_is_inline_flow(p))))
-        p = p->parent;
-    if (!p) return -1;
-    known = box_height_known_for_children(p);
+    return box_is_doc_root(box) ? box_viewport_height(box)
+                                : containing_block_definite_height(box);
+}
+
+static gboolean box_is_size_query_container(const ns_box *b);
+
+static double
+specified_definite_content_height(const ns_box *p)
+{
+    double known = box_height_known_for_children(p);
     if (known != 0) return known;
     const ns_css_value *h = p->style->values[NS_CSS_HEIGHT];
     if (height_keyword_stretches(h)) {
@@ -459,13 +465,10 @@ containing_block_definite_height(const ns_box *box)
             bottom && !length_is_auto(bottom) &&
             p->content_height > 0)
             return p->content_height;
-        double ratio_height = box_ratio_height_within_limits(p);
-        if (ratio_height >= 0) return ratio_height;
-        return quirks_auto_height_basis(p);
+        return box_ratio_height_within_limits(p);
     }
     if (value_is_percent(h)) {
-        double base = box_is_doc_root(p) ? box_viewport_height(p)
-                                         : containing_block_definite_height(p);
+        double base = percent_height_basis(p);
         if (base < 0) return box_ratio_height_within_limits(p);
         double ch = h->kind == NS_CSS_V_CALC
             ? ns_css_calc_used_px(h, base)
@@ -473,8 +476,44 @@ containing_block_definite_height(const ns_box *box)
         return specified_height_to_content(p, clamp_height_minmax_in(p->style, ch, base));
     }
     if (p->content_height > 0) return p->content_height;
+    double basis = value_is_percent(p->style->values[NS_CSS_MIN_HEIGHT]) ||
+                   value_is_percent(p->style->values[NS_CSS_MAX_HEIGHT])
+        ? percent_height_basis(p) : -1;
     return specified_height_to_content(
-        p, clamp_height_minmax_px(p->style, length_resolve(h, 0, -1)));
+        p, clamp_height_minmax_in(p->style, length_resolve(h, 0, -1), basis));
+}
+
+static double
+box_definite_content_height(const ns_box *p)
+{
+    if (!box_is_size_query_container(p))
+        return specified_definite_content_height(p);
+    double cq_w = ns_css_container_w();
+    double cq_h = ns_css_container_h();
+    ns_css_set_container_dims(p->cq_width, p->cq_height);
+    double height = specified_definite_content_height(p);
+    ns_css_set_container_dims(cq_w, cq_h);
+    return height;
+}
+
+static double
+containing_block_definite_height(const ns_box *box)
+{
+    double known = box_cb_height_known(box);
+    if (known != 0) return known;
+    const ns_box *p = box ? box->parent : NULL;
+    gboolean in_flow = box && box->style &&
+                       !style_is_absolute_or_fixed(box->style);
+    while (p && (!p->style || (in_flow && box_is_inline_flow(p))))
+        p = p->parent;
+    if (!p) return -1;
+    double height = box_definite_content_height(p);
+    const ns_css_value *h = p->style->values[NS_CSS_HEIGHT];
+    gboolean automatic = !h || (h->kind == NS_CSS_V_KEYWORD &&
+                                !height_keyword_stretches(h));
+    if (height < 0 && automatic && !p->block_size_indefinite)
+        return quirks_auto_height_basis(p);
+    return height;
 }
 
 static double
@@ -1852,6 +1891,9 @@ static void register_abs_pseudo(const ns_node *host, const ns_style *ps);
 static ns_box *build_blockified_inline_item(const ns_node *n, GHashTable *styles,
                                             ns_box **pending_before);
 static void layout_block(ns_box *box, double parent_content_width, const ns_style *inherited_style);
+static __thread gboolean g_cq_seen_container;
+static __thread const ns_box *g_cq_dims_box;
+static void cq_set_dims_from_ancestors(ns_box *box);
 static void append_display_contents_children(ns_box *block, const ns_node *n,
                                              GHashTable *styles,
                                              gboolean blockify_children,
@@ -14506,6 +14548,7 @@ layout_table(ns_box *box, double parent_content_width, const ns_style *inherited
                 - cell->margin.left - cell->margin.right;
             if (cell_inner_w < 0) cell_inner_w = 0;
             cell->content_width = cell_inner_w;
+            if (g_cq_seen_container) cq_set_dims_from_ancestors(cell);
             layout_block(cell, cell_outer_w, child_inherited);
             cell_inner_w = cell->content_width;
             double cell_h = cell->measured_content_height;
@@ -14676,7 +14719,6 @@ layout_table(ns_box *box, double parent_content_width, const ns_style *inherited
         box->padding.bottom - box->border.bottom;
 }
 
-static __thread gboolean g_cq_seen_container;
 
 static gboolean
 box_is_query_container(const ns_box *b)
@@ -14697,18 +14739,27 @@ box_is_size_query_container(const ns_box *b)
 }
 
 static void
-cq_set_dims_from_ancestors(const ns_box *box)
+cq_set_dims_from_ancestors(ns_box *box)
 {
     double inline_size = 0;
     double block_size = 0;
+    gboolean dims_inherited = FALSE;
+    gboolean block_found = FALSE;
     for (const ns_box *a = box->parent; a; a = a->parent) {
         if (inline_size <= 0 && box_is_query_container(a))
             inline_size = a->content_width;
-        if (block_size <= 0 && box_is_size_query_container(a))
-            block_size = a->content_height;
-        if (inline_size > 0 && block_size > 0) break;
+        if (!block_found && box_is_size_query_container(a)) {
+            if (a->content_height > 0) block_size = a->content_height;
+            else if (dims_inherited) block_size = g_cq_dims_box->cq_height;
+            else block_size = box_definite_content_height(a);
+            block_found = dims_inherited || block_size > 0;
+        }
+        if (inline_size > 0 && block_found) break;
+        if (a == g_cq_dims_box) dims_inherited = TRUE;
     }
-    ns_css_set_container_dims(inline_size, block_size);
+    box->cq_width = inline_size;
+    box->cq_height = MAX(block_size, 0);
+    ns_css_set_container_dims(box->cq_width, box->cq_height);
 }
 
 static void
@@ -14756,7 +14807,9 @@ layout_box(ns_box *box, double parent_content_width, const ns_style *inherited_s
     box->definite_height_read = FALSE;
     box->last_layout_width = parent_content_width;
     if (box_is_query_container(box)) g_cq_seen_container = TRUE;
+    const ns_box *outer_cq_box = g_cq_dims_box;
     if (g_cq_seen_container) cq_set_dims_from_ancestors(box);
+    g_cq_dims_box = box;
     box->text_box_trimmed = 0;
     column_flow outer_flow = g_column_flow;
     if (outer_flow.root && !box_fragments_in_columns(box))
@@ -14792,6 +14845,9 @@ layout_box(ns_box *box, double parent_content_width, const ns_style *inherited_s
     }
     g_column_flow = outer_flow;
     if (!shares_budget) g_line_budget = outer_budget;
+    if (g_cq_seen_container)
+        ns_css_set_container_dims(box->cq_width, box->cq_height);
+    g_cq_dims_box = outer_cq_box;
 }
 
 static gboolean
@@ -15570,6 +15626,22 @@ flex_row_first_pass_height(ns_box *c, const char *align, double cross,
     c->definite_height_before_flex = c->definite_height;
 }
 
+static gboolean
+flex_item_layout_is_current(const ns_box *c, double layout_width)
+{
+    return c->last_layout_width == layout_width &&
+           (c->definite_height == c->definite_height_before_flex ||
+            !c->definite_height_read);
+}
+
+static gboolean
+flex_item_takes_auto_margin(const ns_box *c, double share)
+{
+    return c->style && share > 0 &&
+           (keyword_is(c->style->values[NS_CSS_MARGIN_LEFT], "auto") ||
+            keyword_is(c->style->values[NS_CSS_MARGIN_RIGHT], "auto"));
+}
+
 static void
 flex_item_keep_auto_margins(ns_box *c, double share)
 {
@@ -15790,10 +15862,8 @@ layout_flex_row(ns_box *box, double cw,
                              flex_item_cross_size_auto(c);
         gboolean cross_preset = stretches &&
                                 flex_preset_cross_size(c, cross_size, cw);
-        gboolean same_input = c->last_layout_width == item_layout_width &&
-            (c->definite_height == c->definite_height_before_flex ||
-             !c->definite_height_read);
-        if (same_input && (!stretches || cross_preset || !c->first_child)) {
+        if (flex_item_layout_is_current(c, item_layout_width) &&
+            (!stretches || cross_preset || !c->first_child)) {
             c->x = c->flex_pass_x;
             c->y = c->flex_pass_y;
             shift_box_tree(c, cursor_x - inner_x, cy - inner_y);
@@ -15989,9 +16059,14 @@ layout_flex_row_wrap(ns_box *box, double cw,
             g_array_index(main_arr, double, gi) = a;
             c->x = inner_x;
             c->y = line_y;
+            c->flex_main_size = a;
+            c->has_flex_main = TRUE;
+            c->definite_height_before_flex = c->definite_height;
             layout_box(c, a + g_array_index(extras_arr, double, gi),
                        child_inherited);
             flex_item_keep_auto_margins(c, line_auto_share);
+            c->flex_pass_x = c->x;
+            c->flex_pass_y = c->y;
             double item_h = c->content_height +
                             c->padding.top + c->padding.bottom +
                             c->border.top + c->border.bottom +
@@ -16042,10 +16117,6 @@ layout_flex_row_wrap(ns_box *box, double cw,
             else if (flex_align_is_baseline(eff_align))
                 cy = line_y + line_baseline -
                      flex_item_baseline(c, item_h_full);
-            c->x = cursor_x;
-            c->y = cy;
-            c->flex_main_size = g_array_index(main_arr, double, idx);
-            c->has_flex_main = TRUE;
             double item_layout_width = g_array_index(main_arr, double, idx) +
                                        g_array_index(extras_arr, double, idx);
             gboolean stretches = !mt_auto && !mb_auto &&
@@ -16053,7 +16124,18 @@ layout_flex_row_wrap(ns_box *box, double cw,
                                  flex_align_stretches(eff_align);
             gboolean cross_preset = stretches &&
                                     flex_preset_cross_size(c, line_max_h, cw);
-            layout_box(c, item_layout_width, child_inherited);
+            if (flex_item_layout_is_current(c, item_layout_width) &&
+                !flex_item_takes_auto_margin(c, line_auto_share)) {
+                c->x = c->flex_pass_x;
+                c->y = c->flex_pass_y;
+                shift_box_tree(c, cursor_x - inner_x, cy - line_y);
+            } else {
+                c->x = cursor_x;
+                c->y = cy;
+                c->flex_main_size = g_array_index(main_arr, double, idx);
+                c->has_flex_main = TRUE;
+                layout_box(c, item_layout_width, child_inherited);
+            }
             double outer = c->content_width
                 + c->padding.left + c->padding.right
                 + c->border.left + c->border.right;
@@ -22064,6 +22146,8 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
     }
 
 flex_done: ;
+    if (g_cq_seen_container)
+        ns_css_set_container_dims(box->cq_width, box->cq_height);
     const ns_css_value *hv  = box->style ? box->style->values[NS_CSS_HEIGHT]     : NULL;
     const ns_css_value *mxh = box->style ? box->style->values[NS_CSS_MAX_HEIGHT] : NULL;
     const ns_css_value *mnh = box->style ? box->style->values[NS_CSS_MIN_HEIGHT] : NULL;
@@ -25135,6 +25219,7 @@ ns_layout_build_(const ns_node *doc, GHashTable *styles, double viewport_width)
     g_select_width_cache = g_hash_table_new_full(g_direct_hash, g_direct_equal,
                                                  NULL, g_free);
     g_cq_seen_container = FALSE;
+    g_cq_dims_box = NULL;
     ns_css_set_container_dims(0, 0);
     ns_box *root = build_block(doc, styles);
     if (!root) {
