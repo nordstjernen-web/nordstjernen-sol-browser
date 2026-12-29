@@ -32,6 +32,7 @@ JSClassID ns_new_class_id(JSClassID *pclass_id)
 #include "remote_page.h"
 #include "webdriver_page.h"
 #include "libnordstjernen.h"
+#include "ns_trace.h"
 #include "version.h"
 
 #include <math.h>
@@ -75694,15 +75695,6 @@ ns_js_set_editable_value(ns_js *js, ns_node *n, const char *value)
     js->mutated = TRUE;
 }
 
-static gboolean
-ns_js_profile_enabled(void)
-{
-    static gint cached = -1;
-    if (G_UNLIKELY(cached < 0))
-        cached = g_getenv("NS_PROFILE") ? 1 : 0;
-    return cached == 1;
-}
-
 static char *
 ns_js_classic_cache_key(const char *src, gsize len, const char *origin,
                         int line, int col, int flags, gsize *out_len)
@@ -76464,8 +76456,7 @@ ns_js_eval(ns_js *js, const char *src, gsize len, const char *origin)
         JS_FreeValue(js->ctx, fn);
     }
     char *copy = ns_js_source_dup(src, src ? len : 0);
-    gboolean profile = ns_js_profile_enabled();
-    gint64 t0 = profile ? g_get_monotonic_time() : 0;
+    NS_TRACE_JS_BEGIN(eval);
     js->eval_depth++;
 
     JSValue v = JS_UNDEFINED;
@@ -76511,11 +76502,8 @@ ns_js_eval(ns_js *js, const char *src, gsize len, const char *origin)
         ns_js_flush_document_write(js);
         ns_js_schedule_pending_script_drain(js);
     }
-    if (profile)
-        g_printerr("[profile] js eval     %6.1fms  %zub  %s%s\n",
-                   (g_get_monotonic_time() - t0) / 1000.0, (size_t)len,
-                   cache_hit ? "[bc] " : "",
-                   origin ? origin : "<inline>");
+    NS_TRACE_JS_END(eval, "bytes", len, "bytecode_cached", cache_hit,
+                    "frame", 0);
     if (JS_IsException(v)) {
         JSValue ex = JS_GetException(js->ctx);
         const char *msg = JS_ToCString(js->ctx, ex);
@@ -77804,8 +77792,7 @@ ns_js_eval_module(ns_js *js, const char *src, gsize len, const char *origin)
     ns_js_budget_push(js, &bg);
     JSContext *ctx = js->module_ctx ? js->module_ctx : js->ctx;
     char *copy = ns_js_source_dup(src, src ? len : 0);
-    gboolean profile = ns_js_profile_enabled();
-    gint64 t0 = profile ? g_get_monotonic_time() : 0;
+    NS_TRACE_JS_BEGIN(module);
     js->eval_depth++;
     int fetch_failures = js->module_fetch_failures;
     JSValue fn = ns_js_compile_module_cached(ctx, copy, len,
@@ -77825,10 +77812,7 @@ ns_js_eval_module(ns_js *js, const char *src, gsize len, const char *origin)
         ns_js_flush_document_write(js);
         ns_js_schedule_pending_script_drain(js);
     }
-    if (profile)
-        g_printerr("[profile] js module   %6.1fms  %zub  %s\n",
-                   (g_get_monotonic_time() - t0) / 1000.0, (size_t)len,
-                   origin ? origin : "module");
+    NS_TRACE_JS_END(module, "bytes", len);
     if (JS_IsException(v)) {
         JSValue ex = JS_GetException(ctx);
         ns_js_log_module_failure(js, ctx, "error", origin, ex);
@@ -78118,8 +78102,7 @@ ns_js_eval_realm_classic(JSContext *realm, const char *source, gsize length,
     g_autofree char *key = length >= 1024
         ? ns_js_classic_cache_key(source, length, origin, 1, 1, 0, &key_len)
         : NULL;
-    gboolean profile = ns_js_profile_enabled();
-    gint64 t0 = profile ? g_get_monotonic_time() : 0;
+    NS_TRACE_JS_BEGIN(eval);
     JSValue value = JS_UNDEFINED;
     gboolean cache_hit = key && ns_js_eval_bytecode_cached(realm, key, key_len,
                                                            &value);
@@ -78141,10 +78124,8 @@ ns_js_eval_realm_classic(JSContext *realm, const char *source, gsize length,
             value = JS_EvalFunction(realm, fn);
         }
     }
-    if (profile)
-        g_printerr("[profile] js eval     %6.1fms  %zub  %s[frame] %s\n",
-                   (g_get_monotonic_time() - t0) / 1000.0, (size_t)length,
-                   cache_hit ? "[bc] " : "", origin);
+    NS_TRACE_JS_END(eval, "bytes", length, "bytecode_cached", cache_hit,
+                    "frame", 1);
     return value;
 }
 
@@ -82603,9 +82584,8 @@ ns_js_lifecycle_tick(gpointer data)
     ns_js_fire_page_transition(js, "pageshow", FALSE);
     ns_ce_upgrade_subtree_all(js, doc);
     ns_js_run_content_scripts(js, js->lifecycle_origin, FALSE);
-    if (ns_js_profile_enabled())
-        g_printerr("[profile] js lifecycle total=%.1fms\n",
-                   (g_get_monotonic_time() - js->lifecycle_start_us) / 1000.0);
+    NS_TRACE_JS_MARK(lifecycle_done, "elapsed_us",
+                     g_get_monotonic_time() - js->lifecycle_start_us);
     ns_js_lifecycle_clear(js);
     return G_SOURCE_REMOVE;
 }
@@ -82634,10 +82614,8 @@ ns_js_run_scripts_in_doc(ns_js *js, ns_node *doc, const char *base_url_borrowed)
 {
     if (!js || !doc) return;
     g_autofree char *base_url = g_strdup(base_url_borrowed);
-    gboolean profile = ns_js_profile_enabled();
-    if (profile)
-        g_printerr("[profile] js run_scripts_in_doc start halted=%d in_pump=%d url=%s\n",
-                   js->halted, js->in_pump, base_url ? base_url : "(null)");
+    NS_TRACE_JS_MARK(run_scripts, "halted", js->halted, "in_pump",
+                     js->in_pump);
     if (js->halted || js->in_pump) return;
     ns_js_lifecycle_clear(js);
     js->ready_state = 0;

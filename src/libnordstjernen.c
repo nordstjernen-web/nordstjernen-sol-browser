@@ -33,6 +33,7 @@
 #include "layout.h"
 #include "mic.h"
 #include "net.h"
+#include "ns_trace.h"
 #include "spellcheck.h"
 #include "paint.h"
 #include "print.h"
@@ -3197,17 +3198,14 @@ ns_browser_render_argb32(ns_browser *browser, int scroll_x, int scroll_y,
     cairo_translate(cr, -(double)scroll_x, -(double)scroll_y);
 
     browser_paint_begin(browser);
-    gint64 paint_t0 = g_get_monotonic_time();
+    NS_TRACE_RENDER_BEGIN(paint);
     const ns_selection *sel = browser_paint_selection(browser);
     if (sel)
         ns_paint_with_selection(cr, browser->layout, browser->search_query,
                                 sel);
     else
         ns_paint(cr, browser->layout, browser->search_query);
-    if (g_getenv("NS_PROFILE"))
-        g_printerr("[profile] paint %6.1fms %dx%d\n",
-                   (double)(g_get_monotonic_time() - paint_t0) / 1000.0,
-                   width, height);
+    NS_TRACE_RENDER_END(paint, "width", width, "height", height);
     browser_paint_end();
     browser_paint_presented(browser);
 

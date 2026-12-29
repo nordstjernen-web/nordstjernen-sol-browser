@@ -76,6 +76,9 @@ tools need from the build.
 
 - Run the browser `--headless`: it needs no display, and exits on its own
   when the page has loaded, which ends the recording.
+- A headless run lays the page out but never paints it, so the painting
+  spans (`paint`, `tiles`) appear only when the browser runs in a window.
+  The platform page shows how to end such a recording.
 - Point the browser's profile at scratch directories, so the user's own
   profile is untouched, and write recordings there too, not into the
   repository.
@@ -94,20 +97,35 @@ tools need from the build.
 ### Spans
 
 Turn the recording into one line per span edge, as the platform page
-shows, and pair every start with the next end of the same span on the
-same thread; the difference of their times is the span's duration. Then
+shows, and pair each end with the most recent unpaired start of the same
+span on the same thread, so that a span which runs inside itself pairs
+correctly; the difference of their times is the span's duration. Then
 look at, per span:
 
 - the total and the count, to find the phase that costs the most;
 - the slowest instances, and what their fields say about the work they
   did, which tells a slow phase from one that was given a lot to do;
-- the time between spans, and the run's wall-clock time against the sum
-  of the spans.
+- the time between spans, and the time from the first span to the last
+  against the sum of the spans. Do not use the run's wall-clock time under
+  the profiler: the profiler's own start and shutdown lengthen it.
+
+Spans nest: a span can contain others, as a relayout contains its cascade
+and its layout. Add up spans of one level only, or the sum counts the inner
+ones twice.
+
+Points (`NS_TRACE_<CATEGORY>_MARK`) are single events with no start or end.
+Their fields record a state or a count at one moment, such as how much work
+a phase reused, and they often explain why a span took as long as it did:
+read them next to the spans around them. `incremental_style`, for one, says
+how many elements a cascade reused and recomputed; `reused=0` after the
+first cascade means that a change to the page restyled all of it.
 
 When the spans account for the time, the slow phase is found; measure a
 fix with spans alone too. When the time lies outside every span, or the
 question is why a phase is slow, the spans have done their part: record
-samples.
+samples. Script is the usual case: `eval` and `module` cover the evaluation
+of a script, not the timers, events, messages and promises it sets up,
+which have no span of their own.
 
 ### Spans with samples
 
@@ -127,6 +145,11 @@ Time in a GPU driver shows as kernel frames of the driver module under
 call stacks the profiler cannot walk, since driver libraries usually carry
 no frame pointers; it counts towards the renderer, but cannot be attributed
 to engine code.
+
+Other libraries built without frame pointers break stacks more quietly:
+a sample in one of their functions loses its immediate caller. A function
+the compiler inlined is never a frame of its own either. When the missing
+caller matters, the platform page says how to recover it.
 
 Hot code with no span around it is where a new span pays off: add one, as
 below, so the next investigation finds that phase in the first step.
@@ -156,9 +179,9 @@ NS_TRACE_RENDER_END(restyle, "viewport_px", viewport_width, "styles",
                     styles ? g_hash_table_size(styles) : 0u);
 ```
 
-That is `ns_engine_restyle` in `src/engine.c`, where the span replaced an
-`NS_PROFILE` timing print that read the clock on every restyle, traced or
-not.
+That is `ns_engine_restyle` in `src/engine.c`. The spans and points the
+engine carries are the `NS_TRACE_SPAN_` and `NS_TRACE_POINT_` declarations
+in `src/ns_trace.h`.
 
 The rules are the same whichever backend a build uses:
 
@@ -211,8 +234,11 @@ span's edges by thread, so the call sites need no handle beyond the one
 ## Writing a platform page
 
 A platform page, `Profiling-<Platform>.md`, is operational: commands to
-copy, in the order they run, tested on a real machine. Give it these
-sections, as [Profiling-Linux.md](Profiling-Linux.md) does:
+copy, in the order they run, tested on a real machine. It covers the two
+recordings an investigation needs and what is particular to this browser,
+and links to the tools' own documentation for everything else rather than
+repeating it. Give it these sections, as
+[Profiling-Linux.md](Profiling-Linux.md) does:
 
 1. **Who does what**: which steps need administrator rights, once or per
    recording, and which the agent runs as the user; how the agent checks
@@ -228,5 +254,7 @@ sections, as [Profiling-Linux.md](Profiling-Linux.md) does:
 5. **Analyse**: the same two subsections: the commands that turn the
    recording into text, what a span line and a sample look like, and how
    to filter to the renderer.
-6. **Function probes**, where the tools have them: how to probe a function
-   by name and record its arguments, and what that costs.
+6. **Going further**: a short table of the variants an investigation may
+   need, each with its command and a link to the tool's documentation:
+   recording a run in a window, for painting; recovering the callers that
+   stacks lose; and probing a function, where the tools can.

@@ -15,6 +15,7 @@
 #include "config.h"
 #include "image.h"
 #include "net.h"
+#include "ns_trace.h"
 
 #include <limits.h>
 #include <math.h>
@@ -44136,12 +44137,12 @@ ns_css_compute(ns_node *doc,
 
     const ns_css_stylesheet *cached_ua = ua_sheet_for(doc);
 
-    gboolean profile = g_getenv("NS_PROFILE") != NULL;
-    gint64 t0 = profile ? g_get_monotonic_time() : 0;
+    NS_TRACE_RENDER_BEGIN(rule_index);
     (void)ns_css_rule_index_ensure(cached_ua);
     for (gsize i = 0; i < n_sheets; i++)
         (void)ns_css_rule_index_ensure(author_sheets[i]);
-    gint64 t_idx = profile ? g_get_monotonic_time() : 0;
+    NS_TRACE_RENDER_END(rule_index, "sheets", n_sheets);
+    NS_TRACE_RENDER_BEGIN(cascade);
 
     GHashTable *layer_ranks = g_hash_table_new_full(g_str_hash, g_str_equal,
                                                     g_free, NULL);
@@ -44321,11 +44322,9 @@ ns_css_compute(ns_node *doc,
         g_incr_prev_hover_lost = FALSE;
         g_incr_prev_active = g_css_active_node;
         g_incr_prev_fullscreen = g_css_fullscreen_node;
-        if (g_getenv("NS_PROFILE"))
-            g_printerr("[incr] active=%d reused=%u recomputed=%u "
-                       "sheet_marked=%u\n",
-                       g_incr_pass_active, g_incr_reused, g_incr_recomputed,
-                       sheet_marked);
+        NS_TRACE_RENDER_MARK(incremental_style, "reused", g_incr_reused,
+                             "recomputed", g_incr_recomputed,
+                             "sheet_marked", sheet_marked);
     } else if (g_incr_prev_styles && !incr_usable) {
         g_hash_table_destroy(g_incr_prev_styles);
         g_incr_prev_styles = NULL;
@@ -44357,11 +44356,7 @@ ns_css_compute(ns_node *doc,
     g_hash_table_destroy(layer_ranks);
     g_hash_table_destroy(g_registered_props);
     g_registered_props = NULL;
-    gint64 t_cascade = profile ? g_get_monotonic_time() : 0;
-    if (profile)
-        g_printerr("[profile]   css.idx=%.1fms css.cascade=%.1fms\n",
-                   (t_idx - t0) / 1000.0,
-                   (t_cascade - t_idx) / 1000.0);
+    NS_TRACE_RENDER_END(cascade, "styles", g_hash_table_size(out));
     css_slot_lookup_end();
     return out;
 }
