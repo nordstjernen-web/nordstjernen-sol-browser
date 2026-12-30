@@ -166,6 +166,7 @@ calc_value(sh_cur *c, sh_sum *out, int depth)
         return TRUE;
     }
     if (t->type == NS_CSS_COMPONENT_DIMENSION) {
+        if (!t->value) return FALSE;
         double f = abs_unit_px(t->value);
         int ri = rel_index(t->value);
         if (f <= 0 && ri < 0) return FALSE;
@@ -246,7 +247,7 @@ parse_len(sh_cur *c, sh_len *out, gboolean allow_negative)
         out->v = t->number;
         strcpy(out->unit, "%");
     } else if (t->type == NS_CSS_COMPONENT_DIMENSION) {
-        if (!unit_known(t->value) || strlen(t->value) >= sizeof out->unit) return FALSE;
+        if (!t->value || !unit_known(t->value) || strlen(t->value) >= sizeof out->unit) return FALSE;
         c->pos++;
         out->v = t->number;
         for (int i = 0; t->value[i]; i++) out->unit[i] = g_ascii_tolower(t->value[i]);
@@ -670,6 +671,7 @@ path_number(const char **pp, double *out)
     char *tmp = g_strndup(start, p - start);
     *out = g_ascii_strtod(tmp, NULL);
     g_free(tmp);
+    if (!isfinite(*out)) return FALSE;
     *pp = p;
     return TRUE;
 }
@@ -686,6 +688,7 @@ path_flag(const char **pp, double *out)
 static GArray *
 path_parse(const char *d)
 {
+    if (!d) return NULL;
     GArray *cmds = g_array_new(FALSE, FALSE, sizeof(sh_pcmd));
     const char *p = path_skip_sep(d, FALSE);
     char prev = 0;
@@ -1712,16 +1715,19 @@ to_cshape(const sh_shape *sh, const ns_shape_ctx *cx, sh_cshape *o)
         break;
     }
     case SHAPE_PATH:
+        if (!sh->path) break;
         o->evenodd = sh->evenodd;
         o->ccmds = path_ccmds(sh->path, o->from);
         o->path = g_array_copy(sh->path);
         path_absolutize(o->path);
         break;
     case SHAPE_SHAPE:
+        if (!sh->scmds) break;
         o->evenodd = sh->evenodd;
         o->ccmds = shape_ccmds(sh, cx, o->from);
         break;
     case SHAPE_POLYGON:
+        if (!sh->points) break;
         o->evenodd = sh->evenodd;
         if (sh->poly_round) o->poly_radius = len_cv(&sh->poly_radius, cx);
         o->pts = g_array_new(FALSE, FALSE, sizeof(sh_cv));
@@ -2038,6 +2044,7 @@ shape_mix(const char *from, const char *to, const sh_mix *t, const ns_shape_ctx 
 char *
 ns_css_shape_interpolate(const char *from, const char *to, double t, const ns_shape_ctx *cx)
 {
+    if (!isfinite(t)) return NULL;
     sh_mix m = { 1 - t, t, FALSE };
     return shape_mix(from, to, &m, cx);
 }
@@ -2220,8 +2227,8 @@ shape_path_append(GString *d, char cmd, const double *v, int n)
     g_string_append_c(d, cmd);
     for (int i = 0; i < n; i++) {
         if (i) g_string_append_c(d, ' ');
-        g_string_append(d, g_ascii_formatd(num, sizeof num, "%.10g",
-                                           CLAMP(v[i], -1e7, 1e7)));
+        double val = isfinite(v[i]) ? CLAMP(v[i], -1e7, 1e7) : 0.0;
+        g_string_append(d, g_ascii_formatd(num, sizeof num, "%.10g", val));
     }
 }
 
@@ -2362,7 +2369,9 @@ gboolean
 ns_css_clip_shape_resolve(const char *text, const double boxes[NS_CLIP_BOX_COUNT][4],
                           ns_clip_shape *out)
 {
+    if (!out) return FALSE;
     memset(out, 0, sizeof *out);
+    if (!text || !boxes) return FALSE;
     sh_value v;
     gboolean ok = parse_value(text, &v, TRUE) && !v.none;
     if (ok) {
@@ -2392,6 +2401,7 @@ ns_css_clip_shape_resolve(const char *text, const double boxes[NS_CLIP_BOX_COUNT
 void
 ns_clip_shape_clear(ns_clip_shape *s)
 {
+    if (!s) return;
     if (s->points) g_array_free(s->points, TRUE);
     s->points = NULL;
     g_clear_pointer(&s->path_d, g_free);
