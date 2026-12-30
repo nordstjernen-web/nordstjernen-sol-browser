@@ -555,6 +555,7 @@ color_to_rgba8(const ns_color *col, guint8 rgba[4])
         rgba[i] = (guint8)CLAMP((int)floor(CLAMP(v, 0.0, 1.0) * 255.0 + 0.5 + 1e-7), 0, 255);
     }
     double a = (col->none & NONE_ALPHA) ? 0.0 : col->alpha;
+    if (!isfinite(a)) a = a > 0 ? 1.0 : 0.0;
     rgba[3] = (guint8)CLAMP((int)floor(CLAMP(a, 0.0, 1.0) * 255.0 + 0.5), 0, 255);
 }
 
@@ -1181,6 +1182,7 @@ round_channel(double v)
 static void
 fmt_alpha8(GString *s, double alpha)
 {
+    if (!isfinite(alpha)) alpha = alpha > 0 ? 1.0 : 0.0;
     guint8 a = (guint8)CLAMP((int)floor(CLAMP(alpha, 0.0, 1.0) * 255.0 + 0.5), 0, 255);
     char buf[16];
     double f = a / 255.0;
@@ -1726,9 +1728,9 @@ interpolate(const ns_color *x, const ns_color *y, double t, int space,
             continue;
         }
         double v = a.c[i] * aa * (1 - t) + b.c[i] * ba * t;
-        r.c[i] = ra != 0 ? v / ra : v;
+        r.c[i] = isfinite(ra) && ra != 0 ? v / ra : v;
     }
-    r.alpha = (r.none & NONE_ALPHA) ? 0.0 : ra;
+    r.alpha = (r.none & NONE_ALPHA) || !isfinite(ra) ? 0.0 : ra;
     return r;
 }
 
@@ -2085,8 +2087,10 @@ parse_light_dark(tks *ts, pctx *cx, cres *out)
     gboolean ok = parse_color_expr(ts, cx, &a);
     if (ok) {
         ok = next_nonws(ts)->type == TK_COMMA;
-        ts->pos++;
-        skip_ws(ts);
+        if (ok) {
+            ts->pos++;
+            skip_ws(ts);
+        }
     }
     if (ok) ok = parse_color_expr(ts, cx, &b) && expect_close(ts);
     if (ok) {
