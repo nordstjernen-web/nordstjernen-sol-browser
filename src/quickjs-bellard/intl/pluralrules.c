@@ -4,7 +4,6 @@
 
 #include <stdlib.h>
 #include <string.h>
-#include <math.h>
 
 #include "../quickjs.h"
 #include "../cutils.h"
@@ -466,10 +465,10 @@ static JSValue js_pluralrules_constructor(JSContext *ctx,
     return JS_EXCEPTION;
 }
 
-static const char *js_pluralrules_format(JSContext *ctx, JSPluralRulesData *s, double n)
+static const char *js_pluralrules_format(JSContext *ctx, JSPluralRulesData *s, JSValueConst value)
 {
     const char *str;
-    JSValue val = js_numberformat_format_value(ctx, s->formatter, n);
+    JSValue val = js_numberformat_format_value(ctx, s->formatter, value);
     if (JS_IsException(val))
         return NULL;
     str = JS_ToCString(ctx, val);
@@ -482,20 +481,15 @@ static JSValue js_pluralrules_select(JSContext *ctx, JSValueConst this_val,
 {
     JSPluralRulesData *s = JS_GetOpaque2(ctx, this_val, js_pluralrules_class_id);
     const char *str;
-    int category = PLURAL_OTHER;
-    double n;
+    int category;
 
     if (!s)
         return JS_EXCEPTION;
-    if (JS_ToFloat64(ctx, &n, argv[0]) < 0)
+    str = js_pluralrules_format(ctx, s, argv[0]);
+    if (!str)
         return JS_EXCEPTION;
-    if (isfinite(n)) {
-        str = js_pluralrules_format(ctx, s, n);
-        if (!str)
-            return JS_EXCEPTION;
-        category = plural_category(s, str);
-        JS_FreeCString(ctx, str);
-    }
+    category = plural_category(s, str);
+    JS_FreeCString(ctx, str);
     return JS_NewString(ctx, plural_category_names[category]);
 }
 
@@ -504,26 +498,24 @@ static JSValue js_pluralrules_selectRange(JSContext *ctx, JSValueConst this_val,
 {
     JSPluralRulesData *s = JS_GetOpaque2(ctx, this_val, js_pluralrules_class_id);
     const char *start_str, *end_str;
-    double start, end;
     int category;
 
     if (!s)
         return JS_EXCEPTION;
     if (JS_IsUndefined(argv[0]) || JS_IsUndefined(argv[1]))
         return JS_ThrowTypeError(ctx, "selectRange requires two arguments");
-    if (JS_ToFloat64(ctx, &start, argv[0]) < 0 ||
-        JS_ToFloat64(ctx, &end, argv[1]) < 0)
-        return JS_EXCEPTION;
-    if (isnan(start) || isnan(end))
-        return JS_ThrowRangeError(ctx, "selectRange argument is NaN");
-
-    start_str = js_pluralrules_format(ctx, s, start);
+    start_str = js_pluralrules_format(ctx, s, argv[0]);
     if (!start_str)
         return JS_EXCEPTION;
-    end_str = js_pluralrules_format(ctx, s, end);
+    end_str = js_pluralrules_format(ctx, s, argv[1]);
     if (!end_str) {
         JS_FreeCString(ctx, start_str);
         return JS_EXCEPTION;
+    }
+    if (!strcmp(start_str, "NaN") || !strcmp(end_str, "NaN")) {
+        JS_FreeCString(ctx, start_str);
+        JS_FreeCString(ctx, end_str);
+        return JS_ThrowRangeError(ctx, "selectRange argument is NaN");
     }
     category = plural_category(s, start_str);
     if (strcmp(start_str, end_str))

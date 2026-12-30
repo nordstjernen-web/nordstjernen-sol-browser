@@ -174,10 +174,8 @@ static int is_valid_time_zone(const char *str)
         }
         return hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59;
     }
-    /* allow UTC and GMT in any case */
-    if (!strcasecmp(str, "UTC") || !strcasecmp(str, "GMT"))
-        return 1;
-    return ti_tz_can_be_named(str);
+    /* an available named time zone identifier */
+    return ti_tz_get_identifier(str) != NULL;
 }
 
 static int is_supported_calendar(const char *str)
@@ -2541,11 +2539,10 @@ static JSValue js_datetimeformat_constructor(JSContext *ctx,
                     char *tz;
                     if (str[0] == '+' || str[0] == '-') {
                         tz = canonicalize_offset_time_zone(ctx, str);
-                    } else if (!strcasecmp(str, "UTC")) {
-                        tz = js_strdup(ctx, "UTC");
                     } else {
-                        const char *spelling = ti_tz_name_spelling(str);
-                        tz = js_strdup(ctx, spelling ? spelling : str);
+                        /* the case-normalized [[Identifier]] */
+                        const char *id = ti_tz_get_identifier(str);
+                        tz = js_strdup(ctx, id ? id : str);
                     }
                     js_free(ctx, s->timeZone);
                     s->timeZone = tz;

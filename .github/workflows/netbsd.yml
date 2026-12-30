@@ -30,12 +30,12 @@ jobs:
       - name: Build, smoke and pack in a NetBSD VM
         uses: vmactions/netbsd-vm@5957cf330aef2e6ddc63c604364c99ce2e02b91d # v1.5.3
         with:
-          release: '11.0'
+          release: '11.1'
           usesh: true
           copyback: true
           prepare: |
             if [ ! -f /usr/X11R7/lib/pkgconfig/x11.pc ]; then
-              base=https://cdn.netbsd.org/pub/NetBSD/NetBSD-11.0/amd64/binary/sets
+              base=https://cdn.netbsd.org/pub/NetBSD/NetBSD-11.1/amd64/binary/sets
               for s in xbase xcomp; do
                 ftp -o "/tmp/$s.tar.xz" "$base/$s.tar.xz"
                 tar -C / -xJpf "/tmp/$s.tar.xz"

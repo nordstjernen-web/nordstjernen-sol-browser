@@ -2249,31 +2249,29 @@ int ti_resolve_date_from_fields(JSContext *ctx, TIPreparedFields *fields, int ov
 
     *year = (int)fields->year;
 
-    if (fields->calendar != CAL_ISO8601) {
-        if (has_era || has_eraYear) {
+    if (fields->calendar != CAL_ISO8601 && (has_era || has_eraYear)) {
+        if (!ti_calendar_requires_era(fields->calendar)) {
+            if (!has_year) {
+                JS_ThrowTypeError(ctx, "era and eraYear cannot replace year for calendar not using eras");
+                return -1;
+            }
+            /* year is present: ignore era/eraYear */
+        } else {
+            int cal_year_from_era;
             if (!has_era || !has_eraYear) {
                 JS_ThrowTypeError(ctx, "era and eraYear must both be present");
                 return -1;
             }
-            if (!ti_calendar_requires_era(fields->calendar)) {
-                if (!has_year) {
-                    JS_ThrowTypeError(ctx, "era and eraYear cannot replace year for calendar not using eras");
-                    return -1;
-                }
-                /* year is present: ignore era/eraYear */
-            } else {
-                int cal_year_from_era;
-                if (ti_calendar_era_to_calendar_year(fields->calendar, fields->era, (int)fields->era_year, &cal_year_from_era) < 0) {
-                    JS_ThrowRangeError(ctx, "invalid era");
-                    return -1;
-                }
-                if (has_year && *year != cal_year_from_era) {
-                    JS_ThrowRangeError(ctx, "year and era/eraYear must agree");
-                    return -1;
-                }
-                *year = cal_year_from_era;
-                has_year = 1;
+            if (ti_calendar_era_to_calendar_year(fields->calendar, fields->era, (int)fields->era_year, &cal_year_from_era) < 0) {
+                JS_ThrowRangeError(ctx, "invalid era");
+                return -1;
             }
+            if (has_year && *year != cal_year_from_era) {
+                JS_ThrowRangeError(ctx, "year and era/eraYear must agree");
+                return -1;
+            }
+            *year = cal_year_from_era;
+            has_year = 1;
         }
     }
 
@@ -3985,19 +3983,6 @@ int ti_validate_timezone_identifier(JSContext *ctx, JSValueConst v, const char *
         JS_FreeCString(ctx, str);
         return JS_ThrowRangeError(ctx, "invalid time zone"), -1;
     }
-    /* Canonicalize UTC */
-    if (len == 3 &&
-        (str[0] == 'U' || str[0] == 'u') &&
-        (str[1] == 'T' || str[1] == 't') &&
-        (str[2] == 'C' || str[2] == 'c')) {
-        JS_FreeCString(ctx, str);
-        {
-            JSValue utc_val = JS_NewString(ctx, "UTC");
-            *out_str = JS_ToCString(ctx, utc_val);
-            JS_FreeValue(ctx, utc_val);
-        }
-        return 1;
-    }
     /* Reject strings that look like ISO date-time strings.
        ISO date-time strings start with a digit and contain 'T' with digits/colons.
        Plain IANA names like Etc/GMT+1 may contain 't' and digits but don't start with digits. */
@@ -4052,6 +4037,18 @@ int ti_validate_timezone_identifier(JSContext *ctx, JSValueConst v, const char *
             JS_FreeCString(ctx, str);
             return JS_ThrowRangeError(ctx, "invalid time zone"), -1;
         }
+    }
+    /* An offset time zone identifier or an available named time zone
+       identifier (GetAvailableNamedTimeZoneIdentifier is not empty) */
+    if (str[0] == '+' || str[0] == '-') {
+        int64_t offset_ns;
+        if (ti_parse_temporal_timezone_string(str, &offset_ns) < 0) {
+            JS_FreeCString(ctx, str);
+            return JS_ThrowRangeError(ctx, "invalid time zone"), -1;
+        }
+    } else if (!ti_tz_get_identifier(str)) {
+        JS_FreeCString(ctx, str);
+        return JS_ThrowRangeError(ctx, "invalid time zone"), -1;
     }
     *out_str = str;
     return 1;

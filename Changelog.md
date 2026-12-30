@@ -3,6 +3,23 @@ Changelog:
 
 1.0.61-dev:
 ======
+* Security (Android): the app's bundled list of trusted certificate
+  authorities is now Mozilla's list of 2026-12-03. The old file was a copy
+  of a build machine's own store: besides 50 authorities that Mozilla has
+  removed or that have expired, it trusted four private authorities used to
+  inspect traffic in that build environment, whose owner could have
+  impersonated any site to the app. Android 1.0.60 and earlier are affected;
+  the desktop versions use the system's list or their own bundle and are not.
+* JavaScript: the engine takes eight upstream QuickJS commits (base
+  `f0fd61a`). `new super()` is a syntax error instead of an internal one,
+  running out of memory while compiling a regular expression is reported,
+  and `JSON.stringify` accepts a concatenated string as indentation.
+  `Temporal` and `Intl` treat old and new names of a time zone, such as
+  `Asia/Calcutta` and `Asia/Kolkata`, as equal and report names in their
+  usual spelling, and `Intl.supportedValuesOf("timeZone")` lists each zone
+  once. `Intl.PluralRules` reads BigInts and long numbers exactly.
+* Build: the CI workflows for Alpine, FreeBSD and NetBSD run on the current
+  releases, 3.25, 15.2 and 11.1.
 * Animations: a CSS animation far outside the visible area no longer
   repaints the screen on every frame. An element that only moves, rotates,
   scales, fades or changes colour is left alone until it comes within two

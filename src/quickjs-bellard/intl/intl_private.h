@@ -19,7 +19,7 @@ extern JSClassID js_numberformat_class_id;
 JSValue js_numberformat_constructor(JSContext *ctx, JSValueConst func_obj,
                                      JSValueConst this_val, int argc, JSValueConst *argv, int flags);
 JSValue js_numberformat_format_number(JSContext *ctx, double d, int argc, JSValueConst *argv);
-JSValue js_numberformat_format_value(JSContext *ctx, JSValueConst obj, double d);
+JSValue js_numberformat_format_value(JSContext *ctx, JSValueConst obj, JSValueConst val);
 JSValue js_numberformat_resolvedOptions(JSContext *ctx, JSValueConst this_val,
                                          int argc, JSValueConst *argv);
 JSValue js_intl_number_toLocaleString(JSContext *ctx, JSValueConst this_val,
@@ -28,6 +28,35 @@ JSValue js_intl_bigint_toLocaleString(JSContext *ctx, JSValueConst this_val,
                                        int argc, JSValueConst *argv);
 int js_add_numberformat(JSContext *ctx, JSValue intl_obj);
 
+/* International mathematical value used by NumberFormat and
+   PluralRules (see numberformat.c). The represented value is
+   (-1)^sign * <digits as an integer> * 10^exponent. */
+typedef enum {
+    INTL_MV_NORMAL = 0,
+    INTL_MV_INFINITY,
+    INTL_MV_NAN,
+} IntlMVKind;
+
+typedef struct {
+    IntlMVKind kind;
+    int sign;        /* 1 = negative, 0 = positive (applies to normal and infinity) */
+    char *digits;    /* normalized digits: no leading zeros, no trailing zeros,
+                        "0" for zero values */
+    int num_digits;
+    int exponent;    /* decimal exponent: value = digits_as_int * 10^exponent */
+} IntlMV;
+
+/* ToIntlMathematicalValue: initialize mv from val. Returns 0 on
+   success, -1 if an exception was raised. */
+int intl_mv_init_from_value(JSContext *ctx, JSValueConst val, IntlMV *mv);
+void intl_mv_free(JSContext *ctx, IntlMV *mv);
+/* The roundingMode parameter is the index in the "roundingMode" option
+   values: 0 = "ceil" ... 8 = "halfEven" (same order for NumberFormat
+   and PluralRules). */
+int intl_mv_round_fraction(JSContext *ctx, IntlMV *mv, int maxFD, int minFD,
+                           int roundingIncrement, int roundingMode);
+int intl_mv_round_significant(JSContext *ctx, IntlMV *mv, int maxSD, int minSD,
+                              int roundingMode);
 
 int js_add_collator(JSContext *ctx, JSValue intl_obj);
 int js_add_datetimeformat(JSContext *ctx, JSValue intl_obj);
@@ -233,14 +262,14 @@ typedef struct {
 } NumberPatterns;
 
 typedef struct {
-    int scale_exp; /* e.g. 3 for 10^3, 6 for 10^6, 4 for 10^4 */
-    const char *shortPattern;
-    const char *longPattern;
+    uint16_t scale_exp;    /* e.g. 3 for 10^3, 6 for 10^6, 4 for 10^4 */
+    uint16_t shortPattern; /* offset in compact_str_tab, 0 if none */
+    uint16_t longPattern;  /* offset in compact_str_tab, 0 if none */
 } CompactDecimalPattern;
 
 typedef struct {
     const char *locale;
-    const CompactDecimalPattern *compactPatterns;
+    uint16_t compact_idx; /* first pattern in compact_tab */
     NumberSymbols symbols;
     NumberPatterns patterns;
     uint16_t month_long_idx;
@@ -274,6 +303,8 @@ typedef struct {
 
 extern const LocaleData locale_data_table[];
 extern const int locale_data_count;
+extern const CompactDecimalPattern compact_tab[];
+extern const char compact_str_tab[];
 extern const char *currency_code_tab[];
 extern const char *currency_sym_tab[];
 extern const uint8_t locale_currency_data[];
@@ -327,6 +358,12 @@ static inline const char *strpool_get(const char *pool, int n) {
     return p;
 }
 
+/* get a compact pattern string from its offset in compact_str_tab,
+   NULL if the offset is 0 */
+static inline const char *compact_str(uint16_t off) {
+    return off ? compact_str_tab + off : NULL;
+}
+
 #define LD_MONTH_LONG(ld, i) strpool_get(month_long_tab[(ld)->month_long_idx], (i))
 #define LD_MONTH_SHORT(ld, i) strpool_get(month_short_tab[(ld)->month_short_idx], (i))
 #define LD_MONTH_NARROW(ld, i) strpool_get(month_narrow_tab[(ld)->month_narrow_idx], (i))
@@ -349,7 +386,11 @@ typedef struct {
     const char *value; /* space separated list, most preferred first */
 } IntlPrefData;
 
-extern const char *const likely_subtags_tab[]; /* "key\000value" entries, sorted */
+extern const char *const intl_script_codes[]; /* ISO 15924 script codes */
+extern const int intl_script_codes_count;
+extern const char *const intl_region_codes[]; /* region subtags */
+extern const int intl_region_codes_count;
+extern const char likely_subtags_tab[]; /* "key\000language\000SR" entries, sorted */
 extern const int likely_subtags_count;
 extern const IntlPrefData cal_pref_tab[];
 extern const int cal_pref_count;

@@ -84,58 +84,7 @@ static const char * const tz_aliases[][2] = {
     {"W-SU", "Europe/Moscow"},
 };
 
-static const char *ti_tz_canonical_name(int tz_id) {
-    if (tz_id < 0 || tz_id >= ti_tz_zone_count)
-        return NULL;
-    return ti_tz_zone_data[tz_id].canonical_name;
-}
-
-const char *ti_canonicalize_timezone_alias(const char *tz)
-{
-    int i;
-    int n = (int)(sizeof(tz_aliases) / sizeof(tz_aliases[0]));
-    for (i = 0; i < n; i++) {
-        if (strcmp(tz, tz_aliases[i][0]) == 0)
-            return tz_aliases[i][1];
-        if (strcmp(tz, tz_aliases[i][1]) == 0)
-            return tz_aliases[i][1];
-    }
-    int id = ti_tz_find_id(tz);
-    if (id >= 0) {
-        const char *canon = ti_tz_canonical_name(id);
-        if (canon)
-            return canon;
-    }
-    return tz;
-}
-
-BOOL ti_timezones_are_equal(const char *tz1, const char *tz2)
-{
-    if (strcmp(tz1, tz2) == 0)
-        return TRUE;
-    if (strcasecmp(tz1, tz2) == 0)
-        return TRUE;
-    const char *c1 = ti_canonicalize_timezone_alias(tz1);
-    const char *c2 = ti_canonicalize_timezone_alias(tz2);
-    return strcmp(c1, c2) == 0;
-}
-
-int ti_tz_find_id(const char *name) {
-    int i;
-    for (i = 0; i < ti_tz_alias_count; i++) {
-        if (strcasecmp(name, ti_tz_aliases[i].alias) == 0)
-            return ti_tz_aliases[i].canonical_id;
-    }
-    for (i = 0; i < ti_tz_zone_count; i++) {
-        if (strcasecmp(name, ti_tz_zone_data[i].canonical_name) == 0)
-            return i;
-    }
-    return -1;
-}
-
-/* Return the database spelling of a named time zone identifier matched
-   without regard to case, or NULL if the database does not list it. */
-const char *ti_tz_name_spelling(const char *name)
+const char *ti_tz_get_identifier(const char *name)
 {
     int i;
 
@@ -144,6 +93,59 @@ const char *ti_tz_name_spelling(const char *name)
             return ti_tz_names[i];
     }
     return NULL;
+}
+
+const char *ti_tz_get_primary(const char *name)
+{
+    int i;
+
+    for (i = 0; i < ti_tz_name_count; i++) {
+        if (strcasecmp(name, ti_tz_names[i]) == 0)
+            return ti_tz_names[ti_tz_primary[i]];
+    }
+    return NULL;
+}
+
+/* TimeZoneEquals: the arguments are equal, or they are both available
+   named identifiers resolving to the same primary time zone identifier.
+   Offset identifiers are normalized by ToTemporalTimeZoneIdentifier, so
+   comparing them is just a string comparison. */
+BOOL ti_timezones_are_equal(const char *tz1, const char *tz2)
+{
+    const char *id1, *id2, *p1, *p2;
+
+    if (strcmp(tz1, tz2) == 0)
+        return TRUE;
+    id1 = ti_tz_get_identifier(tz1);
+    id2 = ti_tz_get_identifier(tz2);
+    if (id1 && id2 && strcmp(id1, id2) == 0)
+        return TRUE;
+    p1 = ti_tz_get_primary(tz1);
+    p2 = ti_tz_get_primary(tz2);
+    if (p1 && p2 && strcmp(p1, p2) == 0)
+        return TRUE;
+    return FALSE;
+}
+
+int ti_tz_find_id(const char *name) {
+    const char *primary;
+    int i;
+
+    /* Resolve every identifier through its primary identifier so that all
+       the identifiers sharing a zone behave identically. */
+    primary = ti_tz_get_primary(name);
+    if (!primary)
+        primary = name;
+    for (i = 0; i < ti_tz_zone_count; i++) {
+        if (strcasecmp(primary, ti_tz_zone_data[i].canonical_name) == 0)
+            return i;
+    }
+    /* the primary identifier may itself be a non-primary identifier */
+    for (i = 0; i < ti_tz_alias_count; i++) {
+        if (strcasecmp(primary, ti_tz_aliases[i].alias) == 0)
+            return ti_tz_aliases[i].canonical_id;
+    }
+    return -1;
 }
 
 /* Return TRUE if the named time zone identifier is available, i.e. it is a
