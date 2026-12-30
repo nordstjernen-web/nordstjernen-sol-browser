@@ -324,6 +324,7 @@ guint64  ns_js_session_storage_generation(void);
 void     ns_js_sync_window_metrics(ns_js *js);
 void     ns_js_dispatch_resize(ns_js *js);
 void     ns_js_reeval_media_queries(ns_js *js);
+gboolean ns_js_observes_intersection_within(ns_js *js, GHashTable *nodes);
 void     ns_js_note_viewport_scroll(ns_js *js, double x, double y);
 void     ns_js_note_paint(ns_js *js, gboolean painted, gboolean contentful);
 

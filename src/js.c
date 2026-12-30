@@ -37101,6 +37101,24 @@ ns_io_evaluate_one(JSContext *ctx, ns_io_observer *o,
     return changed;
 }
 
+gboolean
+ns_js_observes_intersection_within(ns_js *js, GHashTable *nodes)
+{
+    if (!js || !js->intersection_observers) return FALSE;
+    for (guint i = 0; i < js->intersection_observers->len; i++) {
+        const ns_io_observer *o =
+            g_ptr_array_index(js->intersection_observers, i);
+        if (!o || o->disconnected || !o->targets) continue;
+        for (guint k = 0; k < o->targets->len; k++) {
+            const ns_io_target *t = &g_array_index(o->targets, ns_io_target, k);
+            for (const ns_node *n = ns_unwrap_element(t->wrapper); n;
+                 n = ns_layout_flat_parent(n))
+                if (g_hash_table_contains(nodes, n)) return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 static void
 ns_intersection_observers_tick(ns_js *js)
 {

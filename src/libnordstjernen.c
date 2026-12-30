@@ -32,6 +32,7 @@
 #include "js.h"
 #include "layout.h"
 #include "mic.h"
+#include "motion_path.h"
 #include "net.h"
 #include "ns_trace.h"
 #include "spellcheck.h"
@@ -93,6 +94,12 @@ struct ns_browser {
     double          dppx;
     gboolean        cascade_dirty;
     gboolean        anim_paint_dirty;
+    GHashTable     *anim_deferred;
+    gboolean        anim_deferred_layout;
+    gboolean        anim_was_near;
+    guint           anim_checked_seq;
+    double          anim_checked_scroll_y;
+    gint64          anim_checked_us;
     gboolean        scroll_pass;
     gboolean        size_pass;
     gboolean        relaying;
@@ -1656,6 +1663,8 @@ browser_build_from_doc(ns_node *doc, char *base, int viewport_width,
     b->styles = ns_engine_compute_cascade(doc, base, b->css_cache, NULL);
 
     b->anim = ns_anim_new();
+    b->anim_deferred = g_hash_table_new(g_direct_hash, g_direct_equal);
+    b->anim_was_near = TRUE;
     ns_engine_anim_track_layout(b->anim, &b->layout);
     ns_engine_load_keyframes(b->anim, doc, base, b->css_cache);
     ns_engine_anim_observe(b->anim, b->styles, g_get_monotonic_time());
@@ -2678,6 +2687,274 @@ browser_advanced_images_onscreen(ns_browser *b, GHashTable *advanced)
     return visible;
 }
 
+typedef struct {
+    ns_browser *b;
+    GHashTable *found;
+    double      y0, y1;
+    gboolean    in_range;
+} anim_near_scan;
+
+#define NS_ANIM_NEAR_RECHECK_US (G_USEC_PER_SEC / 2)
+
+typedef struct {
+    ns_mat4  to_page;
+    double   reach;
+    gboolean moved;
+    gboolean uncertain;
+} anim_near_state;
+
+static void G_GNUC_NO_INLINE
+anim_near_apply_transform(const anim_near_scan *scan, const ns_box *b,
+                          double x, double y, double w, double h,
+                          anim_near_state *st)
+{
+    static const ns_css_prop longhands[] = {
+        NS_CSS_TRANSLATE, NS_CSS_ROTATE, NS_CSS_SCALE,
+    };
+    gconstpointer key = ns_anim_box_key(b);
+    const ns_css_transform *live = ns_anim_get_transform(scan->b->anim, key);
+    ns_style style;
+    ns_box shown;
+    const ns_box *source = b;
+    for (guint i = 0; b->style && i < G_N_ELEMENTS(longhands); i++) {
+        const ns_css_value *v =
+            ns_anim_live_value(scan->b->anim, key, longhands[i]);
+        if (!v) continue;
+        if (source == b) {
+            style = *b->style;
+            shown = *b;
+            shown.style = &style;
+            source = &shown;
+        }
+        style.values[longhands[i]] = (ns_css_value *)v;
+    }
+    if (!live && !ns_box_has_transform_values(source)) return;
+    if (b->style && b->style->values[NS_CSS_OFFSET_PATH]) st->uncertain = TRUE;
+    ns_css_transform eff;
+    eff.n_ops = 0;
+    ns_box_effective_transform(source, live, &eff);
+    if (eff.n_ops == 0) return;
+    ns_mat4 tm;
+    ns_css_transform_to_mat4(&eff, w, h, &tm);
+    if (!ns_mat4_is_affine2d(&tm)) {
+        st->uncertain = TRUE;
+        return;
+    }
+    double ox = x + w / 2.0, oy = y + h / 2.0;
+    const ns_css_value *origin =
+        b->style ? b->style->values[NS_CSS_TRANSFORM_ORIGIN] : NULL;
+    if (origin && origin->kind == NS_CSS_V_TRANSFORM &&
+        origin->u.transform->n_ops > 0) {
+        const ns_css_transform_op *o = &origin->u.transform->ops[0];
+        ox = x + (o->a_is_percent ? o->a / 100.0 * w : o->a);
+        oy = y + (o->b_is_percent ? o->b / 100.0 * h : o->b);
+    }
+    ns_mat4_translate(&st->to_page, ox, oy, 0);
+    ns_mat4_multiply(&st->to_page, &tm, &st->to_page);
+    ns_mat4_translate(&st->to_page, -ox, -oy, 0);
+}
+
+static gboolean
+anim_near_in_page_space(const anim_near_state *st)
+{
+    ns_mat4 identity;
+    ns_mat4_identity(&identity);
+    return memcmp(&identity, &st->to_page, sizeof(identity)) == 0;
+}
+
+static gboolean
+anim_near_rect(const anim_near_scan *scan, const anim_near_state *st,
+               double x, double y, double w, double h)
+{
+    double top = INFINITY, bottom = -INFINITY;
+    for (int i = 0; i < 4; i++) {
+        double px, py, pz, pw;
+        ns_mat4_apply(&st->to_page, i & 1 ? x + w : x, i & 2 ? y + h : y, 0,
+                      &px, &py, &pz, &pw);
+        if (!isfinite(py)) return TRUE;
+        top = MIN(top, py);
+        bottom = MAX(bottom, py);
+    }
+    return top - st->reach <= scan->y1 && bottom + st->reach >= scan->y0;
+}
+
+static double
+style_shadow_reach(const ns_style *style, int prop)
+{
+    const ns_css_value *v = style ? style->values[prop] : NULL;
+    if (!v || v->kind != NS_CSS_V_SHADOW || !v->u.shadow) return 0.0;
+    double reach = 0.0;
+    for (int i = 0; i < v->u.shadow->n; i++) {
+        const ns_css_shadow *s = &v->u.shadow->s[i];
+        for (int k = 0; k < 4; k++)
+            if (s->em[k] != 0.0 || s->rem[k] != 0.0) return INFINITY;
+        reach = MAX(reach, fabs(s->x) + fabs(s->y) + 2.0 * fabs(s->blur) +
+                           fabs(s->spread));
+    }
+    return reach;
+}
+
+static double
+style_filter_reach(const ns_style *style)
+{
+    const ns_css_value *v = style ? style->values[NS_CSS_FILTER] : NULL;
+    if (!v || v->kind != NS_CSS_V_KEYWORD || !v->u.keyword) return 0.0;
+    if (strstr(v->u.keyword, "url(")) return INFINITY;
+    double reach = 0.0;
+    for (const char *p = v->u.keyword; *p;) {
+        char *end;
+        double n = g_ascii_isdigit(*p) ? g_ascii_strtod(p, &end) : 0.0;
+        if (g_ascii_isdigit(*p)) {
+            if (g_ascii_strncasecmp(end, "em", 2) == 0 ||
+                g_ascii_strncasecmp(end, "rem", 3) == 0)
+                n *= 100.0;
+            reach += 3.0 * n;
+            p = end;
+        } else {
+            p++;
+        }
+    }
+    return reach;
+}
+
+static gboolean
+anim_near_escaped_parent_moves(const anim_near_scan *scan, const ns_box *b)
+{
+    if (!b->dom || !b->parent) return FALSE;
+    for (const ns_node *n = ns_layout_flat_parent(b->dom);
+         n && n != b->parent->dom; n = ns_layout_flat_parent(n))
+        if (g_hash_table_contains(scan->b->anim_deferred, n)) return TRUE;
+    return FALSE;
+}
+
+static void
+anim_near_walk(anim_near_scan *scan, const ns_box *b, anim_near_state st,
+               int depth)
+{
+    if (!b || scan->in_range) return;
+    if (depth > 4096) {
+        scan->in_range = TRUE;
+        return;
+    }
+    gconstpointer key = ns_anim_box_key(b);
+    if (key && g_hash_table_contains(scan->b->anim_deferred, key)) {
+        g_hash_table_add(scan->found, (gpointer)key);
+        st.moved = TRUE;
+        if (!b->parent || ns_node_is_tag(b->dom, NS_TAG_HTML) ||
+            ns_node_is_tag(b->dom, NS_TAG_BODY))
+            st.uncertain = TRUE;
+    }
+    const char *pos = b->style ? ns_style_keyword(b->style, NS_CSS_POSITION)
+                               : NULL;
+    if (pos && g_ascii_strcasecmp(pos, "sticky") == 0) st.uncertain = TRUE;
+    if (ns_box_is_fixed(b)) {
+        if (anim_near_in_page_space(&st) && !ns_box_in_frame(b))
+            ns_mat4_translate(&st.to_page, scan->b->cur_scroll_x,
+                              scan->b->cur_scroll_y, 0);
+        else
+            st.uncertain = TRUE;
+    }
+    if (!st.moved && pos &&
+        (ns_box_is_fixed(b) || g_ascii_strcasecmp(pos, "absolute") == 0))
+        st.moved = anim_near_escaped_parent_moves(scan, b);
+    double x = b->x + b->margin.left, y = b->y + b->margin.top;
+    double w = b->content_width + b->padding.left + b->padding.right +
+               b->border.left + b->border.right;
+    double h = b->content_height + b->padding.top + b->padding.bottom +
+               b->border.top + b->border.bottom;
+    anim_near_apply_transform(scan, b, x, y, w, h, &st);
+    double page_scale = fabs(st.to_page.m[4]) + fabs(st.to_page.m[5]);
+    double filter_reach = style_filter_reach(b->style);
+    if (isinf(filter_reach)) st.uncertain = TRUE;
+    else st.reach += page_scale * filter_reach;
+    double inherited_reach = st.reach;
+    double shadow_reach = MAX(style_shadow_reach(b->style, NS_CSS_BOX_SHADOW),
+                              style_shadow_reach(b->style, NS_CSS_TEXT_SHADOW));
+    if (isinf(shadow_reach)) st.uncertain = TRUE;
+    else st.reach += page_scale * shadow_reach;
+    if (st.moved &&
+        (st.uncertain || (b->text && fabs(st.to_page.m[4]) > 1e-9) ||
+         anim_near_rect(scan, &st, x, y, w, h))) {
+        scan->in_range = TRUE;
+        return;
+    }
+    st.reach = inherited_reach;
+    if (b->column_sets) st.uncertain = TRUE;
+    double scroll_x, scroll_y;
+    if (ns_paint_box_scroll_offset(b, &scroll_x, &scroll_y))
+        ns_mat4_translate(&st.to_page, -scroll_x, -scroll_y, 0);
+    for (const ns_box *c = b->first_child; c; c = c->next_sibling)
+        anim_near_walk(scan, c, st, depth + 1);
+    for (guint i = 0; b->inline_atomics && i < b->inline_atomics->len; i++) {
+        const ns_inline_atomic *at =
+            &g_array_index(b->inline_atomics, ns_inline_atomic, i);
+        if (!at->box) continue;
+        anim_near_state inner = st;
+        ns_mat4_translate(&inner.to_page,
+                          b->x + at->owner_offset_x + at->box->rel_dx - at->box->x,
+                          b->y + at->owner_offset_y + at->box->rel_dy - at->box->y,
+                          0);
+        anim_near_walk(scan, at->box, inner, depth + 1);
+    }
+}
+
+static gboolean
+browser_deferred_anims_near(ns_browser *b)
+{
+    if (!b->layout) return TRUE;
+    GHashTableIter it;
+    gpointer key;
+    g_hash_table_iter_init(&it, b->anim_deferred);
+    while (g_hash_table_iter_next(&it, &key, NULL))
+        if (!ns_anim_keeps_flow(b->anim, key)) return TRUE;
+    double view_h = b->cur_viewport_h > 0.0 ? b->cur_viewport_h : b->vh;
+    anim_near_scan scan = {
+        .b = b,
+        .found = g_hash_table_new(g_direct_hash, g_direct_equal),
+        .y0 = b->cur_scroll_y - 2.0 * view_h,
+        .y1 = b->cur_scroll_y + 3.0 * view_h,
+    };
+    anim_near_state st = { .moved = FALSE };
+    ns_mat4_identity(&st.to_page);
+    anim_near_walk(&scan, b->layout, st, 0);
+    gboolean in_range = scan.in_range || g_hash_table_size(scan.found) <
+                                     g_hash_table_size(b->anim_deferred);
+    g_hash_table_destroy(scan.found);
+    return in_range;
+}
+
+static gboolean
+browser_tick_anim(ns_browser *b, gint64 now)
+{
+    if (!b->anim) return FALSE;
+    if (ns_anim_tick_changed(b->anim, now, b->anim_deferred)) {
+        browser_note_anim_tick(b);
+        b->anim_deferred_layout |= ns_anim_needs_layout(b->anim);
+    } else if (g_hash_table_size(b->anim_deferred) == 0 ||
+               (!b->anim_deferred_layout &&
+                b->anim_checked_seq == b->layout_seq &&
+                b->anim_checked_scroll_y == b->cur_scroll_y)) {
+        return FALSE;
+    }
+    gboolean scrolled = b->anim_checked_scroll_y != b->cur_scroll_y;
+    gboolean still_near = b->anim_was_near && !scrolled &&
+                          b->anim_checked_seq == b->layout_seq &&
+                          now - b->anim_checked_us < NS_ANIM_NEAR_RECHECK_US;
+    if (!still_near) b->anim_checked_us = now;
+    gboolean in_range = still_near || browser_deferred_anims_near(b) ||
+        (b->anim_deferred_layout &&
+         ns_js_observes_intersection_within(b->js, b->anim_deferred));
+    gboolean show = in_range || b->anim_was_near || scrolled;
+    b->anim_was_near = in_range;
+    b->anim_checked_seq = b->layout_seq;
+    b->anim_checked_scroll_y = b->cur_scroll_y;
+    if (!show) return FALSE;
+    g_hash_table_remove_all(b->anim_deferred);
+    if (b->anim_deferred_layout) b->dirty = TRUE;
+    b->anim_deferred_layout = FALSE;
+    return TRUE;
+}
+
 static gboolean
 browser_tick_images(ns_browser *b, gint64 now)
 {
@@ -2746,11 +3023,9 @@ ns_browser_tick(ns_browser *browser, int budget_ms)
                 video_changed = TRUE;
             }
         }
-        if (browser->anim && ns_anim_tick(browser->anim, now)) {
+        if (browser_tick_anim(browser, now)) {
             changed = TRUE;
             other_changed = TRUE;
-            browser_note_anim_tick(browser);
-            if (ns_anim_needs_layout(browser->anim)) browser->dirty = TRUE;
         }
         if (browser_tick_smil(browser, now)) {
             changed = TRUE;
@@ -6755,6 +7030,7 @@ ns_browser_close(ns_browser *browser)
         ns_js_set_anim(browser->js, NULL);
     }
     if (browser->anim) ns_anim_free(browser->anim);
+    if (browser->anim_deferred) g_hash_table_destroy(browser->anim_deferred);
     ns_smil_free(browser->smil);
     if (browser->layout) { ns_paint_3d_invalidate(); ns_box_free(browser->layout); }
     if (browser->styles) g_hash_table_destroy(browser->styles);

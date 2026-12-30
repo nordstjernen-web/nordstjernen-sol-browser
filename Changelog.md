@@ -3,6 +3,11 @@ Changelog:
 
 1.0.61-dev:
 ======
+* Animations: a CSS animation far outside the visible area no longer
+  repaints the screen on every frame. An element that only moves, rotates,
+  scales, fades or changes colour is left alone until it comes within two
+  screen heights, and a page with such an animation running further down
+  then stays idle instead of painting identical pixels.
 * Scripts: a change made just before a script reads an element's size or
   position is now drawn at once. It used to stay invisible until something
   else on the page repainted.
