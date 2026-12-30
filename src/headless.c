@@ -1214,7 +1214,7 @@ settle_tick_media(headless_flush_ctx *fc, gint64 now)
     if (fc->video_cache) {
         if (*fc->layout)
             ns_video_cache_discover(fc->video_cache, *fc->layout, fc->doc, now);
-        ns_video_cache_tick(fc->video_cache, now);
+        ns_video_cache_tick(fc->video_cache, now, NULL);
     }
 }
 

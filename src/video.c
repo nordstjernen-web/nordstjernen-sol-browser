@@ -3234,7 +3234,7 @@ ns_video_preroll(ns_video_cache *cache, ns_video *v, gint64 now_us,
 }
 
 gboolean
-ns_video_cache_tick(ns_video_cache *cache, gint64 now_us)
+ns_video_cache_tick(ns_video_cache *cache, gint64 now_us, GHashTable *advanced)
 {
     if (!cache) return FALSE;
     gboolean changed = FALSE;
@@ -3286,6 +3286,7 @@ ns_video_cache_tick(ns_video_cache *cache, gint64 now_us)
                     ns_video_queue_emit(emits, v, "meta", (double)INFINITY);
                 }
                 changed = TRUE;
+                if (advanced) g_hash_table_add(advanced, v);
             }
             continue;
         }
@@ -3325,7 +3326,13 @@ ns_video_cache_tick(ns_video_cache *cache, gint64 now_us)
             continue;
         }
         ns_video_note_tick_gap(v, now_us);
-        if (!ns_video_preroll(cache, v, now_us, &changed)) continue;
+        gboolean preroll_frame = FALSE;
+        gboolean prerolled = ns_video_preroll(cache, v, now_us, &preroll_frame);
+        if (preroll_frame) {
+            changed = TRUE;
+            if (advanced) g_hash_table_add(advanced, v);
+        }
+        if (!prerolled) continue;
 
         if (!v->audio_opened && !v->muted &&
             (v->has_audio || v->audio_file)) {
@@ -3409,7 +3416,10 @@ ns_video_cache_tick(ns_video_cache *cache, gint64 now_us)
         if (frame) {
             ns_texture_unref(v->frame_texture);
             v->frame_texture = ns_texture_ref(frame);
-            if (!ns_video_is_layered(cache, v)) changed = TRUE;
+            if (!ns_video_is_layered(cache, v)) {
+                changed = TRUE;
+                if (advanced) g_hash_table_add(advanced, v);
+            }
             if (v->stalled) {
                 v->stalled = FALSE;
                 ns_video_queue_emit(emits, v, "resumed", t);
