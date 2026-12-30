@@ -3246,6 +3246,8 @@ ns_video_cache_tick(ns_video_cache *cache, gint64 now_us, GHashTable *advanced)
     g_hash_table_iter_init(&it, cache->by_url);
     while (g_hash_table_iter_next(&it, &key, &val)) {
         ns_video *c = val;
+        if (advanced && ns_video_is_layered(cache, c))
+            g_hash_table_remove(advanced, c);
         if (c->player || c->audio_opened) opened_count++;
         if (c->mse_id && c->playing && !c->muted && c->audio_opened &&
             (!newest_audible || c->seq > newest_audible->seq))
