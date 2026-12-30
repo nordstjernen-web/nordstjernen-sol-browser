@@ -3,6 +3,13 @@ Changelog:
 
 1.0.61-dev:
 ======
+* Security (Android): the app's bundled list of trusted certificate
+  authorities is now Mozilla's list of 2026-12-03. The old file was a copy
+  of a build machine's own store: besides 50 authorities that Mozilla has
+  removed or that have expired, it trusted four private authorities used to
+  inspect traffic in that build environment, whose owner could have
+  impersonated any site to the app. Android 1.0.60 and earlier are affected;
+  the desktop versions use the system's list or their own bundle and are not.
 * Animations: a CSS animation far outside the visible area no longer
   repaints the screen on every frame. An element that only moves, rotates,
   scales, fades or changes colour is left alone until it comes within two
