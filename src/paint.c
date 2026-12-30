@@ -14535,8 +14535,8 @@ box_overflow_clip_path(cairo_t *cr, const ns_box *b, double px, double py,
         cairo_rectangle(cr, px, py, pw, ph);
 }
 
-static gboolean
-box_scroll_offset(const ns_box *b, double *sx, double *sy)
+gboolean
+ns_paint_box_scroll_offset(const ns_box *b, double *sx, double *sy)
 {
     double px, py, pw, ph;
     if (!box_overflow_clip_rect(b, &px, &py, &pw, &ph)) return FALSE;
@@ -14637,7 +14637,7 @@ abs_box_escape(const ns_box *c, const ns_box *cb, abs_escape *out)
         if (!cur || box_moves_contents(cur)) break;
         escape_step step = { cur, dx, dy };
         double sx, sy;
-        if (box_scroll_offset(cur, &sx, &sy)) {
+        if (ns_paint_box_scroll_offset(cur, &sx, &sy)) {
             out->clips[n_clips++] = step;
             dx -= sx;
             dy -= sy;

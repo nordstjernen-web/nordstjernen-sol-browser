@@ -2290,6 +2290,12 @@ run_emit_progress(ns_anim *a, ns_anim_state *s, ns_anim_run *r, gint64 now_us)
 gboolean
 ns_anim_tick(ns_anim *a, gint64 now_us)
 {
+    return ns_anim_tick_changed(a, now_us, NULL);
+}
+
+gboolean
+ns_anim_tick_changed(ns_anim *a, gint64 now_us, GHashTable *changed)
+{
     if (!a) return FALSE;
     a->now_us = now_us;
     if (g_hash_table_size(a->active) == 0) return FALSE;
@@ -2300,6 +2306,7 @@ ns_anim_tick(ns_anim *a, gint64 now_us)
     while (g_hash_table_iter_next(&it, &key, &val)) {
         ns_anim_state *s = key;
         gboolean visible = !s->unrendered;
+        gboolean moved = FALSE;
         if (s->chans)
             for (guint i = 0; i < s->chans->len; i++) {
                 ns_anim_chan *ch = s->chans->pdata[i];
@@ -2308,7 +2315,7 @@ ns_anim_tick(ns_anim *a, gint64 now_us)
                     ch->pending = FALSE;
                     ch->start_us = now_us;
                 }
-                if (advance_chan(a, s, ch, now_us) && visible) any = TRUE;
+                if (advance_chan(a, s, ch, now_us) && visible) moved = TRUE;
             }
         for (int w = 0; w < 2; w++) {
             GPtrArray *runs = state_runs(s, w);
@@ -2320,10 +2327,16 @@ ns_anim_tick(ns_anim *a, gint64 now_us)
                     r->pending = FALSE;
                     r->start_us = now_us;
                 }
-                if (advance_run(a, r, now_us) && visible) any = TRUE;
+                if (advance_run(a, r, now_us) && visible) moved = TRUE;
                 run_resolve_partials(s, r, state_applied_style(s));
                 run_emit_progress(a, s, r, now_us);
             }
+        }
+        if (moved) {
+            any = TRUE;
+            if (changed)
+                g_hash_table_add(changed,
+                    (gpointer)ns_anim_part_key(s->node, s->part));
         }
         if (!state_is_active(s)) g_hash_table_iter_remove(&it);
     }
@@ -2430,6 +2443,53 @@ state_paints_from_layout(const ns_anim_state *s)
 }
 
 static gboolean
+anim_prop_changes_flow(int prop)
+{
+    return anim_prop_needs_relayout(prop) && prop != NS_CSS_TRANSLATE &&
+           prop != NS_CSS_ROTATE && prop != NS_CSS_SCALE;
+}
+
+static gboolean
+state_any_prop(const ns_anim_state *s, gboolean (*match)(int prop))
+{
+    gboolean anywhere = state_paints_from_layout(s);
+    if (s->chans)
+        for (guint i = 0; i < s->chans->len; i++) {
+            const ns_anim_chan *ch = s->chans->pdata[i];
+            if (ch->active && (anywhere || match(ch->prop)))
+                return TRUE;
+        }
+    for (int w = 0; w < 2; w++) {
+        GPtrArray *runs = state_runs(s, w);
+        if (!runs) continue;
+        for (guint i = 0; i < runs->len; i++) {
+            const ns_anim_run *r = runs->pdata[i];
+            GHashTableIter vit;
+            gpointer vk, vv;
+            if (r->partials) {
+                g_hash_table_iter_init(&vit, r->partials);
+                while (g_hash_table_iter_next(&vit, &vk, &vv))
+                    if (anywhere || match(GPOINTER_TO_INT(vk))) return TRUE;
+            }
+            if (!r->values) continue;
+            g_hash_table_iter_init(&vit, r->values);
+            while (g_hash_table_iter_next(&vit, &vk, &vv))
+                if (anywhere || match(GPOINTER_TO_INT(vk))) return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+gboolean
+ns_anim_keeps_flow(const ns_anim *a, gconstpointer key)
+{
+    ns_anim_state *s = a && key ? g_hash_table_lookup(a->states, key) : NULL;
+    return s && g_hash_table_contains(a->active, s) &&
+           !state_paints_from_layout(s) &&
+           !state_any_prop(s, anim_prop_changes_flow);
+}
+
+static gboolean
 anim_any_active_prop(const ns_anim *a, gboolean (*match)(int prop))
 {
     if (!a || !a->active) return FALSE;
@@ -2439,31 +2499,7 @@ anim_any_active_prop(const ns_anim *a, gboolean (*match)(int prop))
     while (g_hash_table_iter_next(&it, &key, &val)) {
         const ns_anim_state *s = key;
         if (s->unrendered) continue;
-        gboolean anywhere = state_paints_from_layout(s);
-        if (s->chans)
-            for (guint i = 0; i < s->chans->len; i++) {
-                const ns_anim_chan *ch = s->chans->pdata[i];
-                if (ch->active && (anywhere || match(ch->prop)))
-                    return TRUE;
-            }
-        for (int w = 0; w < 2; w++) {
-            GPtrArray *runs = state_runs(s, w);
-            if (!runs) continue;
-            for (guint i = 0; i < runs->len; i++) {
-                const ns_anim_run *r = runs->pdata[i];
-                GHashTableIter vit;
-                gpointer vk, vv;
-                if (r->partials) {
-                    g_hash_table_iter_init(&vit, r->partials);
-                    while (g_hash_table_iter_next(&vit, &vk, &vv))
-                        if (anywhere || match(GPOINTER_TO_INT(vk))) return TRUE;
-                }
-                if (!r->values) continue;
-                g_hash_table_iter_init(&vit, r->values);
-                while (g_hash_table_iter_next(&vit, &vk, &vv))
-                    if (anywhere || match(GPOINTER_TO_INT(vk))) return TRUE;
-            }
-        }
+        if (state_any_prop(s, match)) return TRUE;
     }
     return FALSE;
 }
@@ -3207,6 +3243,14 @@ ns_anim_get_opacity(ns_anim *a, gconstpointer key, double *out_opacity)
     if (v->u.length.unit == NS_CSS_UNIT_PERCENT) o /= 100.0;
     *out_opacity = CLAMP(o, 0.0, 1.0);
     return TRUE;
+}
+
+const ns_css_value *
+ns_anim_live_value(const ns_anim *a, gconstpointer key, int prop)
+{
+    const ns_anim_state *s = a && key ? g_hash_table_lookup(a->states, key)
+                                      : NULL;
+    return s ? state_prop_value(s, prop) : NULL;
 }
 
 const ns_css_transform *

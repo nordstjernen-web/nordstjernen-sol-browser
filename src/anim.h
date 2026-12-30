@@ -29,6 +29,10 @@ void     ns_anim_load_from_stylesheets(ns_anim *a,
                                        guint n_sheets);
 void     ns_anim_observe_all(ns_anim *a, GHashTable *styles, gint64 now_us);
 gboolean ns_anim_tick(ns_anim *a, gint64 now_us);
+gboolean ns_anim_tick_changed(ns_anim *a, gint64 now_us, GHashTable *changed);
+gboolean ns_anim_keeps_flow(const ns_anim *a, gconstpointer key);
+const ns_css_value *ns_anim_live_value(const ns_anim *a, gconstpointer key,
+                                       int prop);
 gboolean ns_anim_has_active(const ns_anim *a);
 gboolean ns_anim_needs_frames(const ns_anim *a);
 gint64   ns_anim_next_due_us(const ns_anim *a, gint64 now_us);
