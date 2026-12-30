@@ -182,10 +182,16 @@ struct ns_rproc_http {
     int            popups;
     int            webauthn;
     int            reply_owed;
+    int            open_timed_out;
+    ns_rproc_open_wait_fn open_wait;
+    void          *open_wait_data;
     int            out_of_step;
     int            frame_missed;
     http_head      late;
 };
+
+#define NS_RPROC_REPLY_TIMEOUT_S 30
+#define NS_RPROC_OPEN_TIMEOUT_S  120
 
 static ns_rproc_inproc_attach_fn g_inproc_attach;
 static ns_rproc_inproc_print_fn  g_inproc_print;
@@ -310,7 +316,7 @@ spawn_common(const char *renderer_path, int max_width, int max_height, int shm,
     size_t bufsz = size + 65536;
     if (bufsz > 0x7fffffff) bufsz = 0x7fffffff;
     http_set_bufsize(sv[0], (int)bufsz);
-    http_set_read_timeout(sv[0], 30);
+    http_set_read_timeout(sv[0], NS_RPROC_REPLY_TIMEOUT_S);
 
     ns_rproc_http *r = calloc(1, sizeof *r);
     if (!r) {
@@ -759,6 +765,40 @@ request_send(ns_rproc_http *r, const char *path, const char *json, size_t n)
                               n);
 }
 
+void
+ns_rproc_http_set_open_wait(ns_rproc_http *r, ns_rproc_open_wait_fn wait,
+                            void *data)
+{
+    if (!r)
+        return;
+    r->open_wait = wait;
+    r->open_wait_data = data;
+}
+
+int
+ns_rproc_http_open_timed_out(const ns_rproc_http *r)
+{
+    return r && r->open_timed_out;
+}
+
+static int
+open_read_head(ns_rproc_http *r, http_head *head)
+{
+    int waited_s = 0;
+    while (reply_read_head(r, head) != 0) {
+        if (!r->reply_owed)
+            return -1;
+        waited_s += NS_RPROC_REPLY_TIMEOUT_S;
+        if (waited_s >= NS_RPROC_OPEN_TIMEOUT_S ||
+            (r->open_wait && !r->open_wait(r->open_wait_data))) {
+            r->open_timed_out = 1;
+            return -1;
+        }
+        r->reply_owed = 0;
+    }
+    return 0;
+}
+
 static int
 rproc_open(ns_rproc_http *r, const char *url, const char *html,
            int viewport_width, int viewport_height, int settle_ms, int history,
@@ -767,6 +807,7 @@ rproc_open(ns_rproc_http *r, const char *url, const char *html,
     if (!r || !url || !out)
         return -1;
     memset(out, 0, sizeof *out);
+    r->open_timed_out = 0;
     char *ue = json_escape(url);
     if (!ue)
         return -1;
@@ -800,7 +841,7 @@ rproc_open(ns_rproc_http *r, const char *url, const char *html,
         return -1;
 
     http_head head;
-    if (reply_read_head(r, &head) != 0)
+    if (open_read_head(r, &head) != 0)
         return -1;
     if (head.content_length < 0 || head.content_length > NS_HTTP_MAX_REPLY) {
         reply_skip_body(r, &head);

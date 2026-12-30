@@ -109,6 +109,7 @@ Every blocking or unbounded operation has a bound:
 | HTTP redirects | `max_redirects` (default and cap 10) | `CURLOPT_MAXREDIRS`, `net.c` |
 | WebSocket connect | 15 s | `CURLOPT_CONNECTTIMEOUT`, `ws.c` |
 | WebSocket transfer | none (long-lived); 10 ms poll cadence | `ws.c` |
+| Renderer reply | 30 s; `/open` 120 s, checked every 30 s for a newer navigation (none on Windows or for an in-process renderer) | `NS_RPROC_REPLY_TIMEOUT_S`, `NS_RPROC_OPEN_TIMEOUT_S`, `rproc_http.c` |
 | Page JS eval slice | `js_eval_budget_ms` (default 60 s, max 1 h; `NS_JS_EVAL_BUDGET_MS` for one run) | `ns_js_budget_push`, `js.c` |
 | Page JS hard monitor | 60 s of wall-clock per top-level entry, or `js_eval_budget_ms` when that is larger; time spent executing WebAssembly is not counted (`ns_js_credit_wasm_time`) | `NS_JS_MONITOR_LIMIT_US`, `js.c` |
 | JS heap (page runtime) | `js_memory_cap_mb` (config default 2048; 2048 no-config fallback, no clamp) | `JS_SetMemoryLimit`, `js.c` |

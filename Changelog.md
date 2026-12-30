@@ -33,6 +33,11 @@ Changelog:
 * Settings: the GronnFalk search preset uses the engine's new address,
   `gronnfalk.segfault.eu.cc`. A profile that saved the old address keeps
   using it, shown as a custom engine; pick GronnFalk again to switch.
+* A page that needs more than 30 seconds to open, on a slow or busy computer,
+  is no longer stopped and started again from the beginning, which usually
+  ended in "Failed to load page". The browser now waits up to 120 seconds for
+  it, and restarts the page only when its renderer went away. This applies to
+  Linux, macOS and the BSDs; Windows had no such limit.
 * Profiling: the `NS_PROFILE` environment variable is gone. Its timing
   prints are now trace spans that cost nothing while no tracer listens:
   the relayout and its phases (`rule_index`, `cascade`, `style_pass`,
