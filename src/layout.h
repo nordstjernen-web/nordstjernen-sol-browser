@@ -194,6 +194,8 @@ typedef struct ns_box {
     double flex_pass_x, flex_pass_y;
     double last_layout_width;
     gboolean definite_height_read;
+    double cq_width;
+    double cq_height;
     double measured_content_height;
     double cb_height_override;
     gboolean block_size_indefinite;
