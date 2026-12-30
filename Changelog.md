@@ -56,6 +56,12 @@ Changelog:
   line from the renderer. The page scale is required to be finite and within
   a sane range, and tile indices are clamped, so a compromised renderer
   cannot hang the shell's main thread with a huge or non-finite scale.
+* CSS shapes: a `path()` with a number too large to represent is now rejected
+  as invalid. It used to be accepted and written back as `L inf 0`.
+* Hardening: Safe Browsing downloads stop at the size limit of each request,
+  so a search response can no longer buffer up to the much larger list limit.
+  The camera, CSS colour, CSS shape and XML code have further guards against
+  malformed input.
 * `CanvasRenderingContext2D.roundRect()` now reads all of its arguments
   before it touches the drawing context, so a page that resizes the canvas
   from an argument's `valueOf`/iterator no longer leaves `roundRect()`
