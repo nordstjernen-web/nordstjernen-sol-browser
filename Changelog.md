@@ -8,6 +8,12 @@ Changelog:
   scales, fades or changes colour is left alone until it comes within two
   screen heights, and a page with such an animation running further down
   then stays idle instead of painting identical pixels.
+* Video: a video playing far outside the visible area no longer repaints
+  the screen on every frame. It keeps playing, with its sound and events,
+  and its current picture is drawn when it comes within two screen heights.
+* WebGPU: a canvas now repaints the screen whenever it is drawn to. Its
+  picture used to stay invisible or frozen until something else on the page
+  repainted.
 * Scripts: a change made just before a script reads an element's size or
   position is now drawn at once. It used to stay invisible until something
   else on the page repainted.

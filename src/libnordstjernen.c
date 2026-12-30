@@ -53,6 +53,27 @@
 
 #define NS_IMAGE_RELAYOUT_BATCH 8
 
+typedef struct {
+    GHashTable *deferred;
+    gboolean    was_near;
+    guint       checked_seq;
+    double      checked_scroll_y;
+    gint64      checked_us;
+} near_gate;
+
+static void
+near_gate_init(near_gate *g)
+{
+    g->deferred = g_hash_table_new(g_direct_hash, g_direct_equal);
+    g->was_near = TRUE;
+}
+
+static void
+near_gate_clear(near_gate *g)
+{
+    g_clear_pointer(&g->deferred, g_hash_table_destroy);
+}
+
 struct ns_browser {
     ns_node        *doc;
     ns_box         *layout;
@@ -94,12 +115,9 @@ struct ns_browser {
     double          dppx;
     gboolean        cascade_dirty;
     gboolean        anim_paint_dirty;
-    GHashTable     *anim_deferred;
+    near_gate       anim_gate;
     gboolean        anim_deferred_layout;
-    gboolean        anim_was_near;
-    guint           anim_checked_seq;
-    double          anim_checked_scroll_y;
-    gint64          anim_checked_us;
+    near_gate       video_gate;
     gboolean        scroll_pass;
     gboolean        size_pass;
     gboolean        relaying;
@@ -991,7 +1009,7 @@ settle_tick_cb(gpointer user_data)
             ns_video_cache_note_layout(b->videos, b->layout);
             b->videos_noted_seq = b->layout_seq;
         }
-        ns_video_cache_tick(b->videos, now);
+        ns_video_cache_tick(b->videos, now, NULL);
     }
     browser_sync_scroll_timelines(b);
     if (b->anim && ns_anim_tick(b->anim, now)) {
@@ -1663,8 +1681,8 @@ browser_build_from_doc(ns_node *doc, char *base, int viewport_width,
     b->styles = ns_engine_compute_cascade(doc, base, b->css_cache, NULL);
 
     b->anim = ns_anim_new();
-    b->anim_deferred = g_hash_table_new(g_direct_hash, g_direct_equal);
-    b->anim_was_near = TRUE;
+    near_gate_init(&b->anim_gate);
+    near_gate_init(&b->video_gate);
     ns_engine_anim_track_layout(b->anim, &b->layout);
     ns_engine_load_keyframes(b->anim, doc, base, b->css_cache);
     ns_engine_anim_observe(b->anim, b->styles, g_get_monotonic_time());
@@ -2689,12 +2707,14 @@ browser_advanced_images_onscreen(ns_browser *b, GHashTable *advanced)
 
 typedef struct {
     ns_browser *b;
+    GHashTable *nodes;
+    GHashTable *videos;
     GHashTable *found;
     double      y0, y1;
     gboolean    in_range;
 } anim_near_scan;
 
-#define NS_ANIM_NEAR_RECHECK_US (G_USEC_PER_SEC / 2)
+#define NS_NEAR_RECHECK_US (G_USEC_PER_SEC / 2)
 
 typedef struct {
     ns_mat4  to_page;
@@ -2820,10 +2840,10 @@ style_filter_reach(const ns_style *style)
 static gboolean
 anim_near_escaped_parent_moves(const anim_near_scan *scan, const ns_box *b)
 {
-    if (!b->dom || !b->parent) return FALSE;
+    if (!scan->nodes || !b->dom || !b->parent) return FALSE;
     for (const ns_node *n = ns_layout_flat_parent(b->dom);
          n && n != b->parent->dom; n = ns_layout_flat_parent(n))
-        if (g_hash_table_contains(scan->b->anim_deferred, n)) return TRUE;
+        if (g_hash_table_contains(scan->nodes, n)) return TRUE;
     return FALSE;
 }
 
@@ -2837,7 +2857,12 @@ anim_near_walk(anim_near_scan *scan, const ns_box *b, anim_near_state st,
         return;
     }
     gconstpointer key = ns_anim_box_key(b);
-    if (key && g_hash_table_contains(scan->b->anim_deferred, key)) {
+    gpointer video = b->media ? b->media->video : NULL;
+    if (video && scan->videos && g_hash_table_contains(scan->videos, video)) {
+        g_hash_table_add(scan->found, video);
+        st.moved = TRUE;
+    }
+    if (key && scan->nodes && g_hash_table_contains(scan->nodes, key)) {
         g_hash_table_add(scan->found, (gpointer)key);
         st.moved = TRUE;
         if (!b->parent || ns_node_is_tag(b->dom, NS_TAG_HTML) ||
@@ -2899,17 +2924,14 @@ anim_near_walk(anim_near_scan *scan, const ns_box *b, anim_near_state st,
 }
 
 static gboolean
-browser_deferred_anims_near(ns_browser *b)
+browser_boxes_near(ns_browser *b, GHashTable *nodes, GHashTable *videos)
 {
     if (!b->layout) return TRUE;
-    GHashTableIter it;
-    gpointer key;
-    g_hash_table_iter_init(&it, b->anim_deferred);
-    while (g_hash_table_iter_next(&it, &key, NULL))
-        if (!ns_anim_keeps_flow(b->anim, key)) return TRUE;
     double view_h = b->cur_viewport_h > 0.0 ? b->cur_viewport_h : b->vh;
     anim_near_scan scan = {
         .b = b,
+        .nodes = nodes,
+        .videos = videos,
         .found = g_hash_table_new(g_direct_hash, g_direct_equal),
         .y0 = b->cur_scroll_y - 2.0 * view_h,
         .y1 = b->cur_scroll_y + 3.0 * view_h,
@@ -2918,41 +2940,83 @@ browser_deferred_anims_near(ns_browser *b)
     ns_mat4_identity(&st.to_page);
     anim_near_walk(&scan, b->layout, st, 0);
     gboolean in_range = scan.in_range || g_hash_table_size(scan.found) <
-                                     g_hash_table_size(b->anim_deferred);
+                                     g_hash_table_size(nodes ? nodes : videos);
     g_hash_table_destroy(scan.found);
     return in_range;
+}
+
+static gboolean
+browser_deferred_anims_near(ns_browser *b)
+{
+    GHashTableIter it;
+    gpointer key;
+    g_hash_table_iter_init(&it, b->anim_gate.deferred);
+    while (g_hash_table_iter_next(&it, &key, NULL))
+        if (!ns_anim_keeps_flow(b->anim, key)) return TRUE;
+    return browser_boxes_near(b, b->anim_gate.deferred, NULL) ||
+        (b->anim_deferred_layout &&
+         ns_js_observes_intersection_within(b->js, b->anim_gate.deferred));
+}
+
+static gboolean
+browser_deferred_videos_near(ns_browser *b)
+{
+    return browser_boxes_near(b, NULL, b->video_gate.deferred);
+}
+
+static gboolean
+near_gate_up_to_date(const near_gate *g, const ns_browser *b)
+{
+    return g_hash_table_size(g->deferred) == 0 ||
+           (g->checked_seq == b->layout_seq &&
+            g->checked_scroll_y == b->cur_scroll_y);
+}
+
+static gboolean
+near_gate_opens(near_gate *g, ns_browser *b, gint64 now,
+                gboolean (*deferred_near)(ns_browser *))
+{
+    gboolean scrolled = g->checked_scroll_y != b->cur_scroll_y;
+    gboolean still_near = g->was_near && !scrolled &&
+                          g->checked_seq == b->layout_seq &&
+                          now - g->checked_us < NS_NEAR_RECHECK_US;
+    if (!still_near) g->checked_us = now;
+    gboolean in_range = still_near || deferred_near(b);
+    gboolean opens = in_range || g->was_near || scrolled;
+    g->was_near = in_range;
+    g->checked_seq = b->layout_seq;
+    g->checked_scroll_y = b->cur_scroll_y;
+    if (opens) g_hash_table_remove_all(g->deferred);
+    return opens;
 }
 
 static gboolean
 browser_tick_anim(ns_browser *b, gint64 now)
 {
     if (!b->anim) return FALSE;
-    if (ns_anim_tick_changed(b->anim, now, b->anim_deferred)) {
+    if (ns_anim_tick_changed(b->anim, now, b->anim_gate.deferred)) {
         browser_note_anim_tick(b);
         b->anim_deferred_layout |= ns_anim_needs_layout(b->anim);
-    } else if (g_hash_table_size(b->anim_deferred) == 0 ||
+    } else if (g_hash_table_size(b->anim_gate.deferred) == 0 ||
                (!b->anim_deferred_layout &&
-                b->anim_checked_seq == b->layout_seq &&
-                b->anim_checked_scroll_y == b->cur_scroll_y)) {
+                near_gate_up_to_date(&b->anim_gate, b))) {
         return FALSE;
     }
-    gboolean scrolled = b->anim_checked_scroll_y != b->cur_scroll_y;
-    gboolean still_near = b->anim_was_near && !scrolled &&
-                          b->anim_checked_seq == b->layout_seq &&
-                          now - b->anim_checked_us < NS_ANIM_NEAR_RECHECK_US;
-    if (!still_near) b->anim_checked_us = now;
-    gboolean in_range = still_near || browser_deferred_anims_near(b) ||
-        (b->anim_deferred_layout &&
-         ns_js_observes_intersection_within(b->js, b->anim_deferred));
-    gboolean show = in_range || b->anim_was_near || scrolled;
-    b->anim_was_near = in_range;
-    b->anim_checked_seq = b->layout_seq;
-    b->anim_checked_scroll_y = b->cur_scroll_y;
-    if (!show) return FALSE;
-    g_hash_table_remove_all(b->anim_deferred);
+    if (!near_gate_opens(&b->anim_gate, b, now, browser_deferred_anims_near))
+        return FALSE;
     if (b->anim_deferred_layout) b->dirty = TRUE;
     b->anim_deferred_layout = FALSE;
     return TRUE;
+}
+
+static gboolean
+browser_tick_videos(ns_browser *b, gint64 now)
+{
+    if (!ns_video_cache_tick(b->videos, now, b->video_gate.deferred) &&
+        near_gate_up_to_date(&b->video_gate, b))
+        return FALSE;
+    return near_gate_opens(&b->video_gate, b, now,
+                           browser_deferred_videos_near);
 }
 
 static gboolean
@@ -3018,7 +3082,7 @@ ns_browser_tick(ns_browser *browser, int budget_ms)
                 ns_video_cache_note_layout(browser->videos, browser->layout);
                 browser->videos_noted_seq = browser->layout_seq;
             }
-            if (ns_video_cache_tick(browser->videos, now)) {
+            if (browser_tick_videos(browser, now)) {
                 changed = TRUE;
                 video_changed = TRUE;
             }
@@ -7030,7 +7094,8 @@ ns_browser_close(ns_browser *browser)
         ns_js_set_anim(browser->js, NULL);
     }
     if (browser->anim) ns_anim_free(browser->anim);
-    if (browser->anim_deferred) g_hash_table_destroy(browser->anim_deferred);
+    near_gate_clear(&browser->anim_gate);
+    near_gate_clear(&browser->video_gate);
     ns_smil_free(browser->smil);
     if (browser->layout) { ns_paint_3d_invalidate(); ns_box_free(browser->layout); }
     if (browser->styles) g_hash_table_destroy(browser->styles);

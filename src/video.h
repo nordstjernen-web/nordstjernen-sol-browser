@@ -150,7 +150,8 @@ void            ns_video_cache_set_audio_cb(ns_video_cache *cache,
 void     ns_video_cache_discover(ns_video_cache *cache, const ns_box *root,
                                  const ns_node *doc, gint64 now_us);
 void     ns_video_cache_note_layout(ns_video_cache *cache, const ns_box *root);
-gboolean ns_video_cache_tick(ns_video_cache *cache, gint64 now_us);
+gboolean ns_video_cache_tick(ns_video_cache *cache, gint64 now_us,
+                             GHashTable *advanced);
 gboolean ns_video_cache_audio_feedback(ns_video_cache *cache, const char *line,
                                        gint64 now_us);
 gboolean ns_video_cache_animating(const ns_video_cache *cache);
