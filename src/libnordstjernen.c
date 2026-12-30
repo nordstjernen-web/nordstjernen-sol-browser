@@ -674,6 +674,7 @@ browser_flush(gpointer user_data)
     if (!b->layout || b->dirty || b->cascade_dirty) {
         browser_relayout(b);
         b->dirty = FALSE;
+        b->repaint_requested = TRUE;
     }
 }
 

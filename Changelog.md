@@ -3,6 +3,9 @@ Changelog:
 
 1.0.61-dev:
 ======
+* Scripts: a change made just before a script reads an element's size or
+  position is now drawn at once. It used to stay invisible until something
+  else on the page repainted.
 * Pages built from nested wrapping flex rows lay out faster. Every item of a
   `flex-wrap: wrap` row was laid out once to measure its line and again to
   place it, so each level of nesting doubled the work for everything inside
