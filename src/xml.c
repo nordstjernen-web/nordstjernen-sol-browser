@@ -116,7 +116,8 @@ xml_first_illegal_char(const char *s, const char *end)
          p < (const unsigned char *)end; p++) {
         if (*p < 0x20 && *p != '\t' && *p != '\n' && *p != '\r')
             return (const char *)p;
-        if (*p == 0xEF && p[1] == 0xBF && (p[2] == 0xBE || p[2] == 0xBF))
+        if (*p == 0xEF && (gsize)((const unsigned char *)end - p) >= 3 &&
+            p[1] == 0xBF && (p[2] == 0xBE || p[2] == 0xBF))
             return (const char *)p;
     }
     return NULL;
@@ -236,7 +237,7 @@ xml_expand_entity(xml_parser *xp, GString *out, const char *name, gsize len,
                                    : NULL;
     g_free(key);
     if (!ent) {
-        if (!xp->named_entities) return FALSE;
+        if (!xp->named_entities || len == G_MAXSIZE) return FALSE;
         char *value = ns_html_named_char_ref(name, len + 1);
         if (!value) return FALSE;
         g_string_append(out, value);
@@ -765,6 +766,7 @@ xml_parse_start_tag(xml_parser *xp, ns_node *parent)
 static gboolean
 xml_parse_end_tag(xml_parser *xp)
 {
+    if (xp->open->len == 0) return xml_fail(xp);
     const xml_open *top = &g_array_index(xp->open, xml_open, xp->open->len - 1);
     gsize n = strlen(top->qname);
     xp->p += 2;
