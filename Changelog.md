@@ -10,6 +10,8 @@ Changelog:
   inspect traffic in that build environment, whose owner could have
   impersonated any site to the app. Android 1.0.60 and earlier are affected;
   the desktop versions use the system's list or their own bundle and are not.
+* Build: the CI workflows for Alpine, FreeBSD and NetBSD run on the current
+  releases, 3.25, 15.2 and 11.1.
 * Animations: a CSS animation far outside the visible area no longer
   repaints the screen on every frame. An element that only moves, rotates,
   scales, fades or changes colour is left alone until it comes within two
