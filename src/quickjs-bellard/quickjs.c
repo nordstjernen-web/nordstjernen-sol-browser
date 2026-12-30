@@ -15308,8 +15308,14 @@ static void js_print_regexp(JSPrintValueState *s, JSObject *p1)
             c2 = -1;
             switch (c = string_get(p, i++)) {
             case '\\':
-                if (i < n)
-                    c2 = string_get(p, i++);
+                if (i < n) {
+                    c2 = string_get(p, i);
+                    if (c2 == '\n' || c2 == '\r' || c2 == 0x2028 || c2 == 0x2029) {
+                        /* ignore the preceeding '\' */
+                        continue;
+                    }
+                    i++;
+                }
                 break;
             case ']':
                 bra = 0;
@@ -15335,6 +15341,11 @@ static void js_print_regexp(JSPrintValueState *s, JSObject *p1)
                     c2 = '/';
                 }
                 break;
+            default:
+                if (c == 0x2028 || c == 0x2029) {
+                    js_printf(s, "\\u%04x", c);
+                    continue;
+                }
             }
             js_putc(s, c);
             if (c2 >= 0)
@@ -15977,7 +15988,7 @@ JSValue JS_NewBigUint64(JSContext *ctx, uint64_t v)
 }
 
 /* return NaN if bad bigint literal */
-static JSValue JS_StringToBigInt(JSContext *ctx, JSValue val)
+JSValue JS_StringToBigIntFree(JSContext *ctx, JSValue val)
 {
     const char *str, *p;
     size_t len;
@@ -16008,7 +16019,7 @@ static JSValue JS_StringToBigInt(JSContext *ctx, JSValue val)
 
 static JSValue JS_StringToBigIntErr(JSContext *ctx, JSValue val)
 {
-    val = JS_StringToBigInt(ctx, val);
+    val = JS_StringToBigIntFree(ctx, val);
     if (JS_VALUE_IS_NAN(val))
         return JS_ThrowSyntaxError(ctx, "invalid bigint literal");
     return val;
@@ -16999,7 +17010,7 @@ static no_inline int js_relational_slow(JSContext *ctx, JSValue *sp,
              ((tag2 == JS_TAG_BIG_INT || tag2 == JS_TAG_SHORT_BIG_INT) &&
               tag_is_string(tag1)))) {
             if (tag_is_string(tag1)) {
-                op1 = JS_StringToBigInt(ctx, op1);
+                op1 = JS_StringToBigIntFree(ctx, op1);
                 if (JS_IsException(op1)) {
                     JS_FreeValue(ctx, op2);
                     goto exception;
@@ -17009,7 +17020,7 @@ static no_inline int js_relational_slow(JSContext *ctx, JSValue *sp,
                     goto invalid_bigint_string;
             }
             if (tag_is_string(tag2)) {
-                op2 = JS_StringToBigInt(ctx, op2);
+                op2 = JS_StringToBigIntFree(ctx, op2);
                 if (JS_IsException(op2)) {
                     JS_FreeValue(ctx, op1);
                     goto exception;
@@ -17142,7 +17153,7 @@ static no_inline __exception int js_eq_slow(JSContext *ctx, JSValue *sp,
         if (tag1 == JS_TAG_BIG_INT || tag1 == JS_TAG_SHORT_BIG_INT ||
             tag2 == JS_TAG_BIG_INT || tag2 == JS_TAG_SHORT_BIG_INT) {
             if (tag_is_string(tag1)) {
-                op1 = JS_StringToBigInt(ctx, op1);
+                op1 = JS_StringToBigIntFree(ctx, op1);
                 if (JS_IsException(op1)) {
                     JS_FreeValue(ctx, op2);
                     goto exception;
@@ -17152,7 +17163,7 @@ static no_inline __exception int js_eq_slow(JSContext *ctx, JSValue *sp,
                     goto invalid_bigint_string;
             }
             if (tag_is_string(tag2)) {
-                op2 = JS_StringToBigInt(ctx, op2);
+                op2 = JS_StringToBigIntFree(ctx, op2);
                 if (JS_IsException(op2)) {
                     JS_FreeValue(ctx, op1);
                     goto exception;
@@ -29028,6 +29039,10 @@ static __exception int js_parse_postfix_expr(JSParseState *s, int parse_flags)
         if (s->token.val == '(') {
             if (!s->cur_func->super_call_allowed)
                 return js_parse_error(s, "super() is only valid in a derived class constructor");
+            // `new super()`: the operand of `new` is parsed without the
+            // call, so nothing would be pushed for it
+            if (!accept_lparen)
+                return js_parse_error(s, "'super' keyword unexpected here");
             call_type = FUNC_CALL_SUPER_CTOR;
         } else if (s->token.val == '.' || s->token.val == '[') {
             if (!s->cur_func->super_allowed)
@@ -52610,8 +52625,14 @@ static JSValue js_regexp_get_source(JSContext *ctx, JSValueConst this_val)
         c2 = -1;
         switch (c = string_get(p, i++)) {
         case '\\':
-            if (i < n)
-                c2 = string_get(p, i++);
+            if (i < n) {
+                c2 = string_get(p, i);
+                if (c2 == '\n' || c2 == '\r' || c2 == 0x2028 || c2 == 0x2029) {
+                    /* ignore the preceeding '\' */
+                    continue;
+                }
+                i++;
+            }
             break;
         case ']':
             bra = 0;
@@ -52637,6 +52658,13 @@ static JSValue js_regexp_get_source(JSContext *ctx, JSValueConst this_val)
                 c2 = '/';
             }
             break;
+        default:
+            if (c == 0x2028 || c == 0x2029) {
+                char buf[16];
+                snprintf(buf, sizeof(buf), "\\u%04x", c);
+                string_buffer_puts8(b, buf);
+                continue;
+            }
         }
         string_buffer_putc16(b, c);
         if (c2 >= 0)
@@ -55275,7 +55303,12 @@ JSValue JS_JSONStringify(JSContext *ctx, JSValueConst obj,
             goto exception;
         jsc->gap = js_new_string8_len(ctx, "          ", n);
     } else if (JS_IsString(space)) {
-        JSString *p = JS_VALUE_GET_STRING(space);
+        JSString *p;
+        /* convert rope to string */
+        space = JS_ToStringFree(ctx, space);
+        if (JS_IsException(space))
+            goto exception;
+        p = JS_VALUE_GET_STRING(space);
         jsc->gap = js_sub_string(ctx, p, 0, min_int(p->len, 10));
     } else {
         jsc->gap = JS_DupValue(ctx, jsc->empty);

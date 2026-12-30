@@ -1621,10 +1621,14 @@ static JSValue js_intl_supportedValuesOf(JSContext *ctx, JSValueConst this_val,
                                          JS_PROP_C_W_E);
         }
     } else if (!strcmp(key, "timeZone")) {
-        int i;
-        for (i = 0; i < ti_tz_zone_count; i++) {
-            JS_DefinePropertyValueUint32(ctx, result, (uint32_t)i,
-                                         JS_NewString(ctx, ti_tz_zone_data[i].canonical_name),
+        int i, n = 0;
+        for (i = 0; i < ti_tz_name_count; i++) {
+            /* AvailablePrimaryTimeZoneIdentifiers: only the identifiers
+               that are their own primary identifier */
+            if (ti_tz_primary[i] != i)
+                continue;
+            JS_DefinePropertyValueUint32(ctx, result, (uint32_t)n++,
+                                         JS_NewString(ctx, ti_tz_names[i]),
                                          JS_PROP_C_W_E);
         }
     } else if (!strcmp(key, "unit")) {

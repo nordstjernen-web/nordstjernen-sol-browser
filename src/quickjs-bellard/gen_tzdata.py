@@ -265,6 +265,70 @@ def collect_region_zones():
     return regions
 
 
+def collect_zone_tab_names():
+    """Names listed in the "TZ" column of zone.tab."""
+    names = set()
+    with open('/usr/share/zoneinfo/zone.tab', encoding='utf-8') as fp:
+        for line in fp:
+            line = line.rstrip('\n')
+            if not line or line.startswith('#'):
+                continue
+            fields = line.split('\t')
+            if len(fields) < 3:
+                continue
+            names.add(fields[2])
+    return names
+
+
+# Links outside zone.tab for which the alias table and the shared files give a
+# zone of another country, or none.
+PRIMARY_OVERRIDES = {
+    "Africa/Timbuktu": "Africa/Bamako",
+    "America/Montreal": "America/Toronto",
+    "America/Thunder_Bay": "America/Toronto",
+    "America/Virgin": "America/St_Thomas",
+    "Antarctica/South_Pole": "Antarctica/McMurdo",
+    "Atlantic/Jan_Mayen": "Arctic/Longyearbyen",
+    "CET": "Europe/Brussels",
+    "CST6CDT": "America/Chicago",
+    "Etc/Greenwich": "UTC",
+    "MET": "Europe/Brussels",
+}
+
+
+def collect_primary_identifiers(zone_names):
+    """Return the primary identifier ([[PrimaryIdentifier]]) of every
+    available named time zone identifier.
+
+    A name listed in zone.tab is its own primary identifier, also when the
+    database makes it a link (Europe/Oslo).  Other links resolve through the
+    alias table, or else to the zone.tab name they share a file with.
+    Everything that means UTC resolves to "UTC", as ECMA-402 requires.
+    """
+    def file_key(name):
+        st = os.stat(os.path.join(ZONEINFO_DIR, name))
+        return (st.st_dev, st.st_ino)
+
+    zone_tab = collect_zone_tab_names()
+    zone_tab_by_file = {}
+    for name in sorted(zone_tab & set(zone_names)):
+        zone_tab_by_file.setdefault(file_key(name), name)
+
+    primary = {}
+    for name in zone_names:
+        p = name
+        seen = set()
+        while p not in zone_tab and p not in seen:
+            seen.add(p)
+            p = PRIMARY_OVERRIDES.get(p) or HARDCODED_ALIASES.get(p, p)
+        if p in ("UTC", "GMT"):
+            p = "UTC"
+        elif p not in zone_tab:
+            p = zone_tab_by_file.get(file_key(p), p)
+        primary[name] = p
+    return primary
+
+
 def collect_all_zones():
     """Return every zone with transition data, and the aliases that point
     at one of them."""
@@ -374,15 +438,35 @@ def main():
         f.write('};\n')
         f.write('const int ti_tz_name_count = countof(ti_tz_names);\n\n')
 
-        # Zones commonly used in each region (Intl.Locale.prototype.getTimeZones)
+        # Primary identifier of each available named time zone identifier,
+        # stored as an index into ti_tz_names[] to save memory
+        primary = collect_primary_identifiers(zone_names)
+        name_idx = {name: i for i, name in enumerate(zone_names)}
+        assert len(zone_names) <= 0xffff
+        f.write('/* Primary identifier ([[PrimaryIdentifier]]) of each entry of\n'
+                '   ti_tz_names[], as an index into ti_tz_names[] */\n')
+        f.write('const uint16_t ti_tz_primary[] = {\n')
+        for name in zone_names:
+            p = primary[name]
+            f.write(f'    {name_idx[p]}, /* {name} -> {p} */\n')
+        f.write('};\n\n')
+
+        # Zones commonly used in each region (Intl.Locale.prototype.getTimeZones),
+        # stored as the region of each name of ti_tz_names[] to save memory
         region_zones = collect_region_zones()
-        f.write('/* Zone identifiers commonly used in each region, sorted and zero separated */\n')
-        f.write('const TiTzRegion ti_tz_region_tab[] = {\n')
-        for region in sorted(region_zones):
-            zones = '\\000'.join(region_zones[region])
-            f.write(f'    {{ "{region}", "{zones}" }},\n')
+        region_of_name = {}
+        for region, zones in region_zones.items():
+            for z in zones:
+                region_of_name.setdefault(z, region)
+        f.write('/* Region (two letter ISO 3166 country code) of each entry of\n'
+                '   ti_tz_names[], packed as two characters in 16 bits, 0 if none */\n')
+        f.write('const uint16_t ti_tz_regions[] = {\n')
+        for name in zone_names:
+            region = region_of_name.get(name)
+            v = ((ord(region[0]) << 8) | ord(region[1])) if region else 0
+            comment = f'{name} = {region}' if region else name
+            f.write(f'    0x{v:04x}, /* {comment} */\n')
         f.write('};\n')
-        f.write('const int ti_tz_region_count = countof(ti_tz_region_tab);\n')
 
     print(f"Generated {out_path}: {len(canonical_list)} canonical zones, {len(alias_list)} aliases, {len(zone_names)} zone names, {len(region_zones)} regions", file=sys.stderr)
 

@@ -25693,254 +25693,1208 @@ const char * const ti_tz_names[] = {
 };
 const int ti_tz_name_count = countof(ti_tz_names);
 
-/* Zone identifiers commonly used in each region, sorted and zero separated */
-const TiTzRegion ti_tz_region_tab[] = {
-    { "AD", "Europe/Andorra" },
-    { "AE", "Asia/Dubai" },
-    { "AF", "Asia/Kabul" },
-    { "AG", "America/Antigua" },
-    { "AI", "America/Anguilla" },
-    { "AL", "Europe/Tirane" },
-    { "AM", "Asia/Yerevan" },
-    { "AO", "Africa/Luanda" },
-    { "AQ", "Antarctica/Casey\000Antarctica/Davis\000Antarctica/DumontDUrville\000Antarctica/Mawson\000Antarctica/McMurdo\000Antarctica/Palmer\000Antarctica/Rothera\000Antarctica/Syowa\000Antarctica/Troll\000Antarctica/Vostok" },
-    { "AR", "America/Argentina/Buenos_Aires\000America/Argentina/Catamarca\000America/Argentina/Cordoba\000America/Argentina/Jujuy\000America/Argentina/La_Rioja\000America/Argentina/Mendoza\000America/Argentina/Rio_Gallegos\000America/Argentina/Salta\000America/Argentina/San_Juan\000America/Argentina/San_Luis\000America/Argentina/Tucuman\000America/Argentina/Ushuaia" },
-    { "AS", "Pacific/Pago_Pago" },
-    { "AT", "Europe/Vienna" },
-    { "AU", "Antarctica/Macquarie\000Australia/Adelaide\000Australia/Brisbane\000Australia/Broken_Hill\000Australia/Darwin\000Australia/Eucla\000Australia/Hobart\000Australia/Lindeman\000Australia/Lord_Howe\000Australia/Melbourne\000Australia/Perth\000Australia/Sydney" },
-    { "AW", "America/Aruba" },
-    { "AX", "Europe/Mariehamn" },
-    { "AZ", "Asia/Baku" },
-    { "BA", "Europe/Sarajevo" },
-    { "BB", "America/Barbados" },
-    { "BD", "Asia/Dhaka" },
-    { "BE", "Europe/Brussels" },
-    { "BF", "Africa/Ouagadougou" },
-    { "BG", "Europe/Sofia" },
-    { "BH", "Asia/Bahrain" },
-    { "BI", "Africa/Bujumbura" },
-    { "BJ", "Africa/Porto-Novo" },
-    { "BL", "America/St_Barthelemy" },
-    { "BM", "Atlantic/Bermuda" },
-    { "BN", "Asia/Brunei" },
-    { "BO", "America/La_Paz" },
-    { "BQ", "America/Kralendijk" },
-    { "BR", "America/Araguaina\000America/Bahia\000America/Belem\000America/Boa_Vista\000America/Campo_Grande\000America/Cuiaba\000America/Eirunepe\000America/Fortaleza\000America/Maceio\000America/Manaus\000America/Noronha\000America/Porto_Velho\000America/Recife\000America/Rio_Branco\000America/Santarem\000America/Sao_Paulo" },
-    { "BS", "America/Nassau" },
-    { "BT", "Asia/Thimphu" },
-    { "BW", "Africa/Gaborone" },
-    { "BY", "Europe/Minsk" },
-    { "BZ", "America/Belize" },
-    { "CA", "America/Atikokan\000America/Blanc-Sablon\000America/Cambridge_Bay\000America/Creston\000America/Dawson\000America/Dawson_Creek\000America/Edmonton\000America/Fort_Nelson\000America/Glace_Bay\000America/Goose_Bay\000America/Halifax\000America/Inuvik\000America/Iqaluit\000America/Moncton\000America/Rankin_Inlet\000America/Regina\000America/Resolute\000America/St_Johns\000America/Swift_Current\000America/Toronto\000America/Vancouver\000America/Whitehorse\000America/Winnipeg" },
-    { "CC", "Indian/Cocos" },
-    { "CD", "Africa/Kinshasa\000Africa/Lubumbashi" },
-    { "CF", "Africa/Bangui" },
-    { "CG", "Africa/Brazzaville" },
-    { "CH", "Europe/Zurich" },
-    { "CI", "Africa/Abidjan" },
-    { "CK", "Pacific/Rarotonga" },
-    { "CL", "America/Coyhaique\000America/Punta_Arenas\000America/Santiago\000Pacific/Easter" },
-    { "CM", "Africa/Douala" },
-    { "CN", "Asia/Shanghai\000Asia/Urumqi" },
-    { "CO", "America/Bogota" },
-    { "CR", "America/Costa_Rica" },
-    { "CU", "America/Havana" },
-    { "CV", "Atlantic/Cape_Verde" },
-    { "CW", "America/Curacao" },
-    { "CX", "Indian/Christmas" },
-    { "CY", "Asia/Famagusta\000Asia/Nicosia" },
-    { "CZ", "Europe/Prague" },
-    { "DE", "Europe/Berlin\000Europe/Busingen" },
-    { "DJ", "Africa/Djibouti" },
-    { "DK", "Europe/Copenhagen" },
-    { "DM", "America/Dominica" },
-    { "DO", "America/Santo_Domingo" },
-    { "DZ", "Africa/Algiers" },
-    { "EC", "America/Guayaquil\000Pacific/Galapagos" },
-    { "EE", "Europe/Tallinn" },
-    { "EG", "Africa/Cairo" },
-    { "EH", "Africa/El_Aaiun" },
-    { "ER", "Africa/Asmara" },
-    { "ES", "Africa/Ceuta\000Atlantic/Canary\000Europe/Madrid" },
-    { "ET", "Africa/Addis_Ababa" },
-    { "FI", "Europe/Helsinki" },
-    { "FJ", "Pacific/Fiji" },
-    { "FK", "Atlantic/Stanley" },
-    { "FM", "Pacific/Chuuk\000Pacific/Kosrae\000Pacific/Pohnpei" },
-    { "FO", "Atlantic/Faroe" },
-    { "FR", "Europe/Paris" },
-    { "GA", "Africa/Libreville" },
-    { "GB", "Europe/London" },
-    { "GD", "America/Grenada" },
-    { "GE", "Asia/Tbilisi" },
-    { "GF", "America/Cayenne" },
-    { "GG", "Europe/Guernsey" },
-    { "GH", "Africa/Accra" },
-    { "GI", "Europe/Gibraltar" },
-    { "GL", "America/Danmarkshavn\000America/Nuuk\000America/Scoresbysund\000America/Thule" },
-    { "GM", "Africa/Banjul" },
-    { "GN", "Africa/Conakry" },
-    { "GP", "America/Guadeloupe" },
-    { "GQ", "Africa/Malabo" },
-    { "GR", "Europe/Athens" },
-    { "GS", "Atlantic/South_Georgia" },
-    { "GT", "America/Guatemala" },
-    { "GU", "Pacific/Guam" },
-    { "GW", "Africa/Bissau" },
-    { "GY", "America/Guyana" },
-    { "HK", "Asia/Hong_Kong" },
-    { "HN", "America/Tegucigalpa" },
-    { "HR", "Europe/Zagreb" },
-    { "HT", "America/Port-au-Prince" },
-    { "HU", "Europe/Budapest" },
-    { "ID", "Asia/Jakarta\000Asia/Jayapura\000Asia/Makassar\000Asia/Pontianak" },
-    { "IE", "Europe/Dublin" },
-    { "IL", "Asia/Jerusalem" },
-    { "IM", "Europe/Isle_of_Man" },
-    { "IN", "Asia/Kolkata" },
-    { "IO", "Indian/Chagos" },
-    { "IQ", "Asia/Baghdad" },
-    { "IR", "Asia/Tehran" },
-    { "IS", "Atlantic/Reykjavik" },
-    { "IT", "Europe/Rome" },
-    { "JE", "Europe/Jersey" },
-    { "JM", "America/Jamaica" },
-    { "JO", "Asia/Amman" },
-    { "JP", "Asia/Tokyo" },
-    { "KE", "Africa/Nairobi" },
-    { "KG", "Asia/Bishkek" },
-    { "KH", "Asia/Phnom_Penh" },
-    { "KI", "Pacific/Kanton\000Pacific/Kiritimati\000Pacific/Tarawa" },
-    { "KM", "Indian/Comoro" },
-    { "KN", "America/St_Kitts" },
-    { "KP", "Asia/Pyongyang" },
-    { "KR", "Asia/Seoul" },
-    { "KW", "Asia/Kuwait" },
-    { "KY", "America/Cayman" },
-    { "KZ", "Asia/Almaty\000Asia/Aqtau\000Asia/Aqtobe\000Asia/Atyrau\000Asia/Oral\000Asia/Qostanay\000Asia/Qyzylorda" },
-    { "LA", "Asia/Vientiane" },
-    { "LB", "Asia/Beirut" },
-    { "LC", "America/St_Lucia" },
-    { "LI", "Europe/Vaduz" },
-    { "LK", "Asia/Colombo" },
-    { "LR", "Africa/Monrovia" },
-    { "LS", "Africa/Maseru" },
-    { "LT", "Europe/Vilnius" },
-    { "LU", "Europe/Luxembourg" },
-    { "LV", "Europe/Riga" },
-    { "LY", "Africa/Tripoli" },
-    { "MA", "Africa/Casablanca" },
-    { "MC", "Europe/Monaco" },
-    { "MD", "Europe/Chisinau" },
-    { "ME", "Europe/Podgorica" },
-    { "MF", "America/Marigot" },
-    { "MG", "Indian/Antananarivo" },
-    { "MH", "Pacific/Kwajalein\000Pacific/Majuro" },
-    { "MK", "Europe/Skopje" },
-    { "ML", "Africa/Bamako" },
-    { "MM", "Asia/Yangon" },
-    { "MN", "Asia/Hovd\000Asia/Ulaanbaatar" },
-    { "MO", "Asia/Macau" },
-    { "MP", "Pacific/Saipan" },
-    { "MQ", "America/Martinique" },
-    { "MR", "Africa/Nouakchott" },
-    { "MS", "America/Montserrat" },
-    { "MT", "Europe/Malta" },
-    { "MU", "Indian/Mauritius" },
-    { "MV", "Indian/Maldives" },
-    { "MW", "Africa/Blantyre" },
-    { "MX", "America/Bahia_Banderas\000America/Cancun\000America/Chihuahua\000America/Ciudad_Juarez\000America/Hermosillo\000America/Matamoros\000America/Mazatlan\000America/Merida\000America/Mexico_City\000America/Monterrey\000America/Ojinaga\000America/Tijuana" },
-    { "MY", "Asia/Kuala_Lumpur\000Asia/Kuching" },
-    { "MZ", "Africa/Maputo" },
-    { "NA", "Africa/Windhoek" },
-    { "NC", "Pacific/Noumea" },
-    { "NE", "Africa/Niamey" },
-    { "NF", "Pacific/Norfolk" },
-    { "NG", "Africa/Lagos" },
-    { "NI", "America/Managua" },
-    { "NL", "Europe/Amsterdam" },
-    { "NO", "Europe/Oslo" },
-    { "NP", "Asia/Kathmandu" },
-    { "NR", "Pacific/Nauru" },
-    { "NU", "Pacific/Niue" },
-    { "NZ", "Pacific/Auckland\000Pacific/Chatham" },
-    { "OM", "Asia/Muscat" },
-    { "PA", "America/Panama" },
-    { "PE", "America/Lima" },
-    { "PF", "Pacific/Gambier\000Pacific/Marquesas\000Pacific/Tahiti" },
-    { "PG", "Pacific/Bougainville\000Pacific/Port_Moresby" },
-    { "PH", "Asia/Manila" },
-    { "PK", "Asia/Karachi" },
-    { "PL", "Europe/Warsaw" },
-    { "PM", "America/Miquelon" },
-    { "PN", "Pacific/Pitcairn" },
-    { "PR", "America/Puerto_Rico" },
-    { "PS", "Asia/Gaza\000Asia/Hebron" },
-    { "PT", "Atlantic/Azores\000Atlantic/Madeira\000Europe/Lisbon" },
-    { "PW", "Pacific/Palau" },
-    { "PY", "America/Asuncion" },
-    { "QA", "Asia/Qatar" },
-    { "RE", "Indian/Reunion" },
-    { "RO", "Europe/Bucharest" },
-    { "RS", "Europe/Belgrade" },
-    { "RU", "Asia/Anadyr\000Asia/Barnaul\000Asia/Chita\000Asia/Irkutsk\000Asia/Kamchatka\000Asia/Khandyga\000Asia/Krasnoyarsk\000Asia/Magadan\000Asia/Novokuznetsk\000Asia/Novosibirsk\000Asia/Omsk\000Asia/Sakhalin\000Asia/Srednekolymsk\000Asia/Tomsk\000Asia/Ust-Nera\000Asia/Vladivostok\000Asia/Yakutsk\000Asia/Yekaterinburg\000Europe/Astrakhan\000Europe/Kaliningrad\000Europe/Kirov\000Europe/Moscow\000Europe/Samara\000Europe/Saratov\000Europe/Ulyanovsk\000Europe/Volgograd" },
-    { "RW", "Africa/Kigali" },
-    { "SA", "Asia/Riyadh" },
-    { "SB", "Pacific/Guadalcanal" },
-    { "SC", "Indian/Mahe" },
-    { "SD", "Africa/Khartoum" },
-    { "SE", "Europe/Stockholm" },
-    { "SG", "Asia/Singapore" },
-    { "SH", "Atlantic/St_Helena" },
-    { "SI", "Europe/Ljubljana" },
-    { "SJ", "Arctic/Longyearbyen" },
-    { "SK", "Europe/Bratislava" },
-    { "SL", "Africa/Freetown" },
-    { "SM", "Europe/San_Marino" },
-    { "SN", "Africa/Dakar" },
-    { "SO", "Africa/Mogadishu" },
-    { "SR", "America/Paramaribo" },
-    { "SS", "Africa/Juba" },
-    { "ST", "Africa/Sao_Tome" },
-    { "SV", "America/El_Salvador" },
-    { "SX", "America/Lower_Princes" },
-    { "SY", "Asia/Damascus" },
-    { "SZ", "Africa/Mbabane" },
-    { "TC", "America/Grand_Turk" },
-    { "TD", "Africa/Ndjamena" },
-    { "TF", "Indian/Kerguelen" },
-    { "TG", "Africa/Lome" },
-    { "TH", "Asia/Bangkok" },
-    { "TJ", "Asia/Dushanbe" },
-    { "TK", "Pacific/Fakaofo" },
-    { "TL", "Asia/Dili" },
-    { "TM", "Asia/Ashgabat" },
-    { "TN", "Africa/Tunis" },
-    { "TO", "Pacific/Tongatapu" },
-    { "TR", "Europe/Istanbul" },
-    { "TT", "America/Port_of_Spain" },
-    { "TV", "Pacific/Funafuti" },
-    { "TW", "Asia/Taipei" },
-    { "TZ", "Africa/Dar_es_Salaam" },
-    { "UA", "Europe/Kyiv\000Europe/Simferopol" },
-    { "UG", "Africa/Kampala" },
-    { "UM", "Pacific/Midway\000Pacific/Wake" },
-    { "US", "America/Adak\000America/Anchorage\000America/Boise\000America/Chicago\000America/Denver\000America/Detroit\000America/Indiana/Indianapolis\000America/Indiana/Knox\000America/Indiana/Marengo\000America/Indiana/Petersburg\000America/Indiana/Tell_City\000America/Indiana/Vevay\000America/Indiana/Vincennes\000America/Indiana/Winamac\000America/Juneau\000America/Kentucky/Louisville\000America/Kentucky/Monticello\000America/Los_Angeles\000America/Menominee\000America/Metlakatla\000America/New_York\000America/Nome\000America/North_Dakota/Beulah\000America/North_Dakota/Center\000America/North_Dakota/New_Salem\000America/Phoenix\000America/Sitka\000America/Yakutat\000Pacific/Honolulu" },
-    { "UY", "America/Montevideo" },
-    { "UZ", "Asia/Samarkand\000Asia/Tashkent" },
-    { "VA", "Europe/Vatican" },
-    { "VC", "America/St_Vincent" },
-    { "VE", "America/Caracas" },
-    { "VG", "America/Tortola" },
-    { "VI", "America/St_Thomas" },
-    { "VN", "Asia/Ho_Chi_Minh" },
-    { "VU", "Pacific/Efate" },
-    { "WF", "Pacific/Wallis" },
-    { "WS", "Pacific/Apia" },
-    { "YE", "Asia/Aden" },
-    { "YT", "Indian/Mayotte" },
-    { "ZA", "Africa/Johannesburg" },
-    { "ZM", "Africa/Lusaka" },
-    { "ZW", "Africa/Harare" },
+/* Primary identifier ([[PrimaryIdentifier]]) of each entry of
+   ti_tz_names[], as an index into ti_tz_names[] */
+const uint16_t ti_tz_primary[] = {
+    0, /* Africa/Abidjan -> Africa/Abidjan */
+    1, /* Africa/Accra -> Africa/Accra */
+    2, /* Africa/Addis_Ababa -> Africa/Addis_Ababa */
+    3, /* Africa/Algiers -> Africa/Algiers */
+    4, /* Africa/Asmara -> Africa/Asmara */
+    4, /* Africa/Asmera -> Africa/Asmara */
+    6, /* Africa/Bamako -> Africa/Bamako */
+    7, /* Africa/Bangui -> Africa/Bangui */
+    8, /* Africa/Banjul -> Africa/Banjul */
+    9, /* Africa/Bissau -> Africa/Bissau */
+    10, /* Africa/Blantyre -> Africa/Blantyre */
+    11, /* Africa/Brazzaville -> Africa/Brazzaville */
+    12, /* Africa/Bujumbura -> Africa/Bujumbura */
+    13, /* Africa/Cairo -> Africa/Cairo */
+    14, /* Africa/Casablanca -> Africa/Casablanca */
+    15, /* Africa/Ceuta -> Africa/Ceuta */
+    16, /* Africa/Conakry -> Africa/Conakry */
+    17, /* Africa/Dakar -> Africa/Dakar */
+    18, /* Africa/Dar_es_Salaam -> Africa/Dar_es_Salaam */
+    19, /* Africa/Djibouti -> Africa/Djibouti */
+    20, /* Africa/Douala -> Africa/Douala */
+    21, /* Africa/El_Aaiun -> Africa/El_Aaiun */
+    22, /* Africa/Freetown -> Africa/Freetown */
+    23, /* Africa/Gaborone -> Africa/Gaborone */
+    24, /* Africa/Harare -> Africa/Harare */
+    25, /* Africa/Johannesburg -> Africa/Johannesburg */
+    26, /* Africa/Juba -> Africa/Juba */
+    27, /* Africa/Kampala -> Africa/Kampala */
+    28, /* Africa/Khartoum -> Africa/Khartoum */
+    29, /* Africa/Kigali -> Africa/Kigali */
+    30, /* Africa/Kinshasa -> Africa/Kinshasa */
+    31, /* Africa/Lagos -> Africa/Lagos */
+    32, /* Africa/Libreville -> Africa/Libreville */
+    33, /* Africa/Lome -> Africa/Lome */
+    34, /* Africa/Luanda -> Africa/Luanda */
+    35, /* Africa/Lubumbashi -> Africa/Lubumbashi */
+    36, /* Africa/Lusaka -> Africa/Lusaka */
+    37, /* Africa/Malabo -> Africa/Malabo */
+    38, /* Africa/Maputo -> Africa/Maputo */
+    39, /* Africa/Maseru -> Africa/Maseru */
+    40, /* Africa/Mbabane -> Africa/Mbabane */
+    41, /* Africa/Mogadishu -> Africa/Mogadishu */
+    42, /* Africa/Monrovia -> Africa/Monrovia */
+    43, /* Africa/Nairobi -> Africa/Nairobi */
+    44, /* Africa/Ndjamena -> Africa/Ndjamena */
+    45, /* Africa/Niamey -> Africa/Niamey */
+    46, /* Africa/Nouakchott -> Africa/Nouakchott */
+    47, /* Africa/Ouagadougou -> Africa/Ouagadougou */
+    48, /* Africa/Porto-Novo -> Africa/Porto-Novo */
+    49, /* Africa/Sao_Tome -> Africa/Sao_Tome */
+    6, /* Africa/Timbuktu -> Africa/Bamako */
+    51, /* Africa/Tripoli -> Africa/Tripoli */
+    52, /* Africa/Tunis -> Africa/Tunis */
+    53, /* Africa/Windhoek -> Africa/Windhoek */
+    54, /* America/Adak -> America/Adak */
+    55, /* America/Anchorage -> America/Anchorage */
+    56, /* America/Anguilla -> America/Anguilla */
+    57, /* America/Antigua -> America/Antigua */
+    58, /* America/Araguaina -> America/Araguaina */
+    59, /* America/Argentina/Buenos_Aires -> America/Argentina/Buenos_Aires */
+    60, /* America/Argentina/Catamarca -> America/Argentina/Catamarca */
+    60, /* America/Argentina/ComodRivadavia -> America/Argentina/Catamarca */
+    62, /* America/Argentina/Cordoba -> America/Argentina/Cordoba */
+    63, /* America/Argentina/Jujuy -> America/Argentina/Jujuy */
+    64, /* America/Argentina/La_Rioja -> America/Argentina/La_Rioja */
+    65, /* America/Argentina/Mendoza -> America/Argentina/Mendoza */
+    66, /* America/Argentina/Rio_Gallegos -> America/Argentina/Rio_Gallegos */
+    67, /* America/Argentina/Salta -> America/Argentina/Salta */
+    68, /* America/Argentina/San_Juan -> America/Argentina/San_Juan */
+    69, /* America/Argentina/San_Luis -> America/Argentina/San_Luis */
+    70, /* America/Argentina/Tucuman -> America/Argentina/Tucuman */
+    71, /* America/Argentina/Ushuaia -> America/Argentina/Ushuaia */
+    72, /* America/Aruba -> America/Aruba */
+    73, /* America/Asuncion -> America/Asuncion */
+    74, /* America/Atikokan -> America/Atikokan */
+    54, /* America/Atka -> America/Adak */
+    76, /* America/Bahia -> America/Bahia */
+    77, /* America/Bahia_Banderas -> America/Bahia_Banderas */
+    78, /* America/Barbados -> America/Barbados */
+    79, /* America/Belem -> America/Belem */
+    80, /* America/Belize -> America/Belize */
+    81, /* America/Blanc-Sablon -> America/Blanc-Sablon */
+    82, /* America/Boa_Vista -> America/Boa_Vista */
+    83, /* America/Bogota -> America/Bogota */
+    84, /* America/Boise -> America/Boise */
+    59, /* America/Buenos_Aires -> America/Argentina/Buenos_Aires */
+    86, /* America/Cambridge_Bay -> America/Cambridge_Bay */
+    87, /* America/Campo_Grande -> America/Campo_Grande */
+    88, /* America/Cancun -> America/Cancun */
+    89, /* America/Caracas -> America/Caracas */
+    60, /* America/Catamarca -> America/Argentina/Catamarca */
+    91, /* America/Cayenne -> America/Cayenne */
+    92, /* America/Cayman -> America/Cayman */
+    93, /* America/Chicago -> America/Chicago */
+    94, /* America/Chihuahua -> America/Chihuahua */
+    95, /* America/Ciudad_Juarez -> America/Ciudad_Juarez */
+    74, /* America/Coral_Harbour -> America/Atikokan */
+    62, /* America/Cordoba -> America/Argentina/Cordoba */
+    98, /* America/Costa_Rica -> America/Costa_Rica */
+    99, /* America/Coyhaique -> America/Coyhaique */
+    100, /* America/Creston -> America/Creston */
+    101, /* America/Cuiaba -> America/Cuiaba */
+    102, /* America/Curacao -> America/Curacao */
+    103, /* America/Danmarkshavn -> America/Danmarkshavn */
+    104, /* America/Dawson -> America/Dawson */
+    105, /* America/Dawson_Creek -> America/Dawson_Creek */
+    106, /* America/Denver -> America/Denver */
+    107, /* America/Detroit -> America/Detroit */
+    108, /* America/Dominica -> America/Dominica */
+    109, /* America/Edmonton -> America/Edmonton */
+    110, /* America/Eirunepe -> America/Eirunepe */
+    111, /* America/El_Salvador -> America/El_Salvador */
+    214, /* America/Ensenada -> America/Tijuana */
+    113, /* America/Fort_Nelson -> America/Fort_Nelson */
+    128, /* America/Fort_Wayne -> America/Indiana/Indianapolis */
+    115, /* America/Fortaleza -> America/Fortaleza */
+    116, /* America/Glace_Bay -> America/Glace_Bay */
+    177, /* America/Godthab -> America/Nuuk */
+    118, /* America/Goose_Bay -> America/Goose_Bay */
+    119, /* America/Grand_Turk -> America/Grand_Turk */
+    120, /* America/Grenada -> America/Grenada */
+    121, /* America/Guadeloupe -> America/Guadeloupe */
+    122, /* America/Guatemala -> America/Guatemala */
+    123, /* America/Guayaquil -> America/Guayaquil */
+    124, /* America/Guyana -> America/Guyana */
+    125, /* America/Halifax -> America/Halifax */
+    126, /* America/Havana -> America/Havana */
+    127, /* America/Hermosillo -> America/Hermosillo */
+    128, /* America/Indiana/Indianapolis -> America/Indiana/Indianapolis */
+    129, /* America/Indiana/Knox -> America/Indiana/Knox */
+    130, /* America/Indiana/Marengo -> America/Indiana/Marengo */
+    131, /* America/Indiana/Petersburg -> America/Indiana/Petersburg */
+    132, /* America/Indiana/Tell_City -> America/Indiana/Tell_City */
+    133, /* America/Indiana/Vevay -> America/Indiana/Vevay */
+    134, /* America/Indiana/Vincennes -> America/Indiana/Vincennes */
+    135, /* America/Indiana/Winamac -> America/Indiana/Winamac */
+    128, /* America/Indianapolis -> America/Indiana/Indianapolis */
+    137, /* America/Inuvik -> America/Inuvik */
+    138, /* America/Iqaluit -> America/Iqaluit */
+    139, /* America/Jamaica -> America/Jamaica */
+    63, /* America/Jujuy -> America/Argentina/Jujuy */
+    141, /* America/Juneau -> America/Juneau */
+    142, /* America/Kentucky/Louisville -> America/Kentucky/Louisville */
+    143, /* America/Kentucky/Monticello -> America/Kentucky/Monticello */
+    129, /* America/Knox_IN -> America/Indiana/Knox */
+    145, /* America/Kralendijk -> America/Kralendijk */
+    146, /* America/La_Paz -> America/La_Paz */
+    147, /* America/Lima -> America/Lima */
+    148, /* America/Los_Angeles -> America/Los_Angeles */
+    142, /* America/Louisville -> America/Kentucky/Louisville */
+    150, /* America/Lower_Princes -> America/Lower_Princes */
+    151, /* America/Maceio -> America/Maceio */
+    152, /* America/Managua -> America/Managua */
+    153, /* America/Manaus -> America/Manaus */
+    154, /* America/Marigot -> America/Marigot */
+    155, /* America/Martinique -> America/Martinique */
+    156, /* America/Matamoros -> America/Matamoros */
+    157, /* America/Mazatlan -> America/Mazatlan */
+    65, /* America/Mendoza -> America/Argentina/Mendoza */
+    159, /* America/Menominee -> America/Menominee */
+    160, /* America/Merida -> America/Merida */
+    161, /* America/Metlakatla -> America/Metlakatla */
+    162, /* America/Mexico_City -> America/Mexico_City */
+    163, /* America/Miquelon -> America/Miquelon */
+    164, /* America/Moncton -> America/Moncton */
+    165, /* America/Monterrey -> America/Monterrey */
+    166, /* America/Montevideo -> America/Montevideo */
+    215, /* America/Montreal -> America/Toronto */
+    168, /* America/Montserrat -> America/Montserrat */
+    169, /* America/Nassau -> America/Nassau */
+    170, /* America/New_York -> America/New_York */
+    215, /* America/Nipigon -> America/Toronto */
+    172, /* America/Nome -> America/Nome */
+    173, /* America/Noronha -> America/Noronha */
+    174, /* America/North_Dakota/Beulah -> America/North_Dakota/Beulah */
+    175, /* America/North_Dakota/Center -> America/North_Dakota/Center */
+    176, /* America/North_Dakota/New_Salem -> America/North_Dakota/New_Salem */
+    177, /* America/Nuuk -> America/Nuuk */
+    178, /* America/Ojinaga -> America/Ojinaga */
+    179, /* America/Panama -> America/Panama */
+    138, /* America/Pangnirtung -> America/Iqaluit */
+    181, /* America/Paramaribo -> America/Paramaribo */
+    182, /* America/Phoenix -> America/Phoenix */
+    183, /* America/Port-au-Prince -> America/Port-au-Prince */
+    184, /* America/Port_of_Spain -> America/Port_of_Spain */
+    194, /* America/Porto_Acre -> America/Rio_Branco */
+    186, /* America/Porto_Velho -> America/Porto_Velho */
+    187, /* America/Puerto_Rico -> America/Puerto_Rico */
+    188, /* America/Punta_Arenas -> America/Punta_Arenas */
+    220, /* America/Rainy_River -> America/Winnipeg */
+    190, /* America/Rankin_Inlet -> America/Rankin_Inlet */
+    191, /* America/Recife -> America/Recife */
+    192, /* America/Regina -> America/Regina */
+    193, /* America/Resolute -> America/Resolute */
+    194, /* America/Rio_Branco -> America/Rio_Branco */
+    62, /* America/Rosario -> America/Argentina/Cordoba */
+    214, /* America/Santa_Isabel -> America/Tijuana */
+    197, /* America/Santarem -> America/Santarem */
+    198, /* America/Santiago -> America/Santiago */
+    199, /* America/Santo_Domingo -> America/Santo_Domingo */
+    200, /* America/Sao_Paulo -> America/Sao_Paulo */
+    201, /* America/Scoresbysund -> America/Scoresbysund */
+    106, /* America/Shiprock -> America/Denver */
+    203, /* America/Sitka -> America/Sitka */
+    204, /* America/St_Barthelemy -> America/St_Barthelemy */
+    205, /* America/St_Johns -> America/St_Johns */
+    206, /* America/St_Kitts -> America/St_Kitts */
+    207, /* America/St_Lucia -> America/St_Lucia */
+    208, /* America/St_Thomas -> America/St_Thomas */
+    209, /* America/St_Vincent -> America/St_Vincent */
+    210, /* America/Swift_Current -> America/Swift_Current */
+    211, /* America/Tegucigalpa -> America/Tegucigalpa */
+    212, /* America/Thule -> America/Thule */
+    215, /* America/Thunder_Bay -> America/Toronto */
+    214, /* America/Tijuana -> America/Tijuana */
+    215, /* America/Toronto -> America/Toronto */
+    216, /* America/Tortola -> America/Tortola */
+    217, /* America/Vancouver -> America/Vancouver */
+    208, /* America/Virgin -> America/St_Thomas */
+    219, /* America/Whitehorse -> America/Whitehorse */
+    220, /* America/Winnipeg -> America/Winnipeg */
+    221, /* America/Yakutat -> America/Yakutat */
+    109, /* America/Yellowknife -> America/Edmonton */
+    223, /* Antarctica/Casey -> Antarctica/Casey */
+    224, /* Antarctica/Davis -> Antarctica/Davis */
+    225, /* Antarctica/DumontDUrville -> Antarctica/DumontDUrville */
+    226, /* Antarctica/Macquarie -> Antarctica/Macquarie */
+    227, /* Antarctica/Mawson -> Antarctica/Mawson */
+    228, /* Antarctica/McMurdo -> Antarctica/McMurdo */
+    229, /* Antarctica/Palmer -> Antarctica/Palmer */
+    230, /* Antarctica/Rothera -> Antarctica/Rothera */
+    228, /* Antarctica/South_Pole -> Antarctica/McMurdo */
+    232, /* Antarctica/Syowa -> Antarctica/Syowa */
+    233, /* Antarctica/Troll -> Antarctica/Troll */
+    234, /* Antarctica/Vostok -> Antarctica/Vostok */
+    235, /* Arctic/Longyearbyen -> Arctic/Longyearbyen */
+    236, /* Asia/Aden -> Asia/Aden */
+    237, /* Asia/Almaty -> Asia/Almaty */
+    238, /* Asia/Amman -> Asia/Amman */
+    239, /* Asia/Anadyr -> Asia/Anadyr */
+    240, /* Asia/Aqtau -> Asia/Aqtau */
+    241, /* Asia/Aqtobe -> Asia/Aqtobe */
+    242, /* Asia/Ashgabat -> Asia/Ashgabat */
+    242, /* Asia/Ashkhabad -> Asia/Ashgabat */
+    244, /* Asia/Atyrau -> Asia/Atyrau */
+    245, /* Asia/Baghdad -> Asia/Baghdad */
+    246, /* Asia/Bahrain -> Asia/Bahrain */
+    247, /* Asia/Baku -> Asia/Baku */
+    248, /* Asia/Bangkok -> Asia/Bangkok */
+    249, /* Asia/Barnaul -> Asia/Barnaul */
+    250, /* Asia/Beirut -> Asia/Beirut */
+    251, /* Asia/Bishkek -> Asia/Bishkek */
+    252, /* Asia/Brunei -> Asia/Brunei */
+    284, /* Asia/Calcutta -> Asia/Kolkata */
+    254, /* Asia/Chita -> Asia/Chita */
+    325, /* Asia/Choibalsan -> Asia/Ulaanbaatar */
+    312, /* Asia/Chongqing -> Asia/Shanghai */
+    312, /* Asia/Chungking -> Asia/Shanghai */
+    258, /* Asia/Colombo -> Asia/Colombo */
+    261, /* Asia/Dacca -> Asia/Dhaka */
+    260, /* Asia/Damascus -> Asia/Damascus */
+    261, /* Asia/Dhaka -> Asia/Dhaka */
+    262, /* Asia/Dili -> Asia/Dili */
+    263, /* Asia/Dubai -> Asia/Dubai */
+    264, /* Asia/Dushanbe -> Asia/Dushanbe */
+    265, /* Asia/Famagusta -> Asia/Famagusta */
+    266, /* Asia/Gaza -> Asia/Gaza */
+    312, /* Asia/Harbin -> Asia/Shanghai */
+    268, /* Asia/Hebron -> Asia/Hebron */
+    269, /* Asia/Ho_Chi_Minh -> Asia/Ho_Chi_Minh */
+    270, /* Asia/Hong_Kong -> Asia/Hong_Kong */
+    271, /* Asia/Hovd -> Asia/Hovd */
+    272, /* Asia/Irkutsk -> Asia/Irkutsk */
+    446, /* Asia/Istanbul -> Europe/Istanbul */
+    274, /* Asia/Jakarta -> Asia/Jakarta */
+    275, /* Asia/Jayapura -> Asia/Jayapura */
+    276, /* Asia/Jerusalem -> Asia/Jerusalem */
+    277, /* Asia/Kabul -> Asia/Kabul */
+    278, /* Asia/Kamchatka -> Asia/Kamchatka */
+    279, /* Asia/Karachi -> Asia/Karachi */
+    327, /* Asia/Kashgar -> Asia/Urumqi */
+    281, /* Asia/Kathmandu -> Asia/Kathmandu */
+    281, /* Asia/Katmandu -> Asia/Kathmandu */
+    283, /* Asia/Khandyga -> Asia/Khandyga */
+    284, /* Asia/Kolkata -> Asia/Kolkata */
+    285, /* Asia/Krasnoyarsk -> Asia/Krasnoyarsk */
+    286, /* Asia/Kuala_Lumpur -> Asia/Kuala_Lumpur */
+    287, /* Asia/Kuching -> Asia/Kuching */
+    288, /* Asia/Kuwait -> Asia/Kuwait */
+    290, /* Asia/Macao -> Asia/Macau */
+    290, /* Asia/Macau -> Asia/Macau */
+    291, /* Asia/Magadan -> Asia/Magadan */
+    292, /* Asia/Makassar -> Asia/Makassar */
+    293, /* Asia/Manila -> Asia/Manila */
+    294, /* Asia/Muscat -> Asia/Muscat */
+    295, /* Asia/Nicosia -> Asia/Nicosia */
+    296, /* Asia/Novokuznetsk -> Asia/Novokuznetsk */
+    297, /* Asia/Novosibirsk -> Asia/Novosibirsk */
+    298, /* Asia/Omsk -> Asia/Omsk */
+    299, /* Asia/Oral -> Asia/Oral */
+    300, /* Asia/Phnom_Penh -> Asia/Phnom_Penh */
+    301, /* Asia/Pontianak -> Asia/Pontianak */
+    302, /* Asia/Pyongyang -> Asia/Pyongyang */
+    303, /* Asia/Qatar -> Asia/Qatar */
+    304, /* Asia/Qostanay -> Asia/Qostanay */
+    305, /* Asia/Qyzylorda -> Asia/Qyzylorda */
+    332, /* Asia/Rangoon -> Asia/Yangon */
+    307, /* Asia/Riyadh -> Asia/Riyadh */
+    269, /* Asia/Saigon -> Asia/Ho_Chi_Minh */
+    309, /* Asia/Sakhalin -> Asia/Sakhalin */
+    310, /* Asia/Samarkand -> Asia/Samarkand */
+    311, /* Asia/Seoul -> Asia/Seoul */
+    312, /* Asia/Shanghai -> Asia/Shanghai */
+    313, /* Asia/Singapore -> Asia/Singapore */
+    314, /* Asia/Srednekolymsk -> Asia/Srednekolymsk */
+    315, /* Asia/Taipei -> Asia/Taipei */
+    316, /* Asia/Tashkent -> Asia/Tashkent */
+    317, /* Asia/Tbilisi -> Asia/Tbilisi */
+    318, /* Asia/Tehran -> Asia/Tehran */
+    276, /* Asia/Tel_Aviv -> Asia/Jerusalem */
+    321, /* Asia/Thimbu -> Asia/Thimphu */
+    321, /* Asia/Thimphu -> Asia/Thimphu */
+    322, /* Asia/Tokyo -> Asia/Tokyo */
+    323, /* Asia/Tomsk -> Asia/Tomsk */
+    292, /* Asia/Ujung_Pandang -> Asia/Makassar */
+    325, /* Asia/Ulaanbaatar -> Asia/Ulaanbaatar */
+    325, /* Asia/Ulan_Bator -> Asia/Ulaanbaatar */
+    327, /* Asia/Urumqi -> Asia/Urumqi */
+    328, /* Asia/Ust-Nera -> Asia/Ust-Nera */
+    329, /* Asia/Vientiane -> Asia/Vientiane */
+    330, /* Asia/Vladivostok -> Asia/Vladivostok */
+    331, /* Asia/Yakutsk -> Asia/Yakutsk */
+    332, /* Asia/Yangon -> Asia/Yangon */
+    333, /* Asia/Yekaterinburg -> Asia/Yekaterinburg */
+    334, /* Asia/Yerevan -> Asia/Yerevan */
+    335, /* Atlantic/Azores -> Atlantic/Azores */
+    336, /* Atlantic/Bermuda -> Atlantic/Bermuda */
+    337, /* Atlantic/Canary -> Atlantic/Canary */
+    338, /* Atlantic/Cape_Verde -> Atlantic/Cape_Verde */
+    340, /* Atlantic/Faeroe -> Atlantic/Faroe */
+    340, /* Atlantic/Faroe -> Atlantic/Faroe */
+    235, /* Atlantic/Jan_Mayen -> Arctic/Longyearbyen */
+    342, /* Atlantic/Madeira -> Atlantic/Madeira */
+    343, /* Atlantic/Reykjavik -> Atlantic/Reykjavik */
+    344, /* Atlantic/South_Georgia -> Atlantic/South_Georgia */
+    345, /* Atlantic/St_Helena -> Atlantic/St_Helena */
+    346, /* Atlantic/Stanley -> Atlantic/Stanley */
+    365, /* Australia/ACT -> Australia/Sydney */
+    348, /* Australia/Adelaide -> Australia/Adelaide */
+    349, /* Australia/Brisbane -> Australia/Brisbane */
+    350, /* Australia/Broken_Hill -> Australia/Broken_Hill */
+    365, /* Australia/Canberra -> Australia/Sydney */
+    355, /* Australia/Currie -> Australia/Hobart */
+    353, /* Australia/Darwin -> Australia/Darwin */
+    354, /* Australia/Eucla -> Australia/Eucla */
+    355, /* Australia/Hobart -> Australia/Hobart */
+    358, /* Australia/LHI -> Australia/Lord_Howe */
+    357, /* Australia/Lindeman -> Australia/Lindeman */
+    358, /* Australia/Lord_Howe -> Australia/Lord_Howe */
+    359, /* Australia/Melbourne -> Australia/Melbourne */
+    365, /* Australia/NSW -> Australia/Sydney */
+    353, /* Australia/North -> Australia/Darwin */
+    362, /* Australia/Perth -> Australia/Perth */
+    349, /* Australia/Queensland -> Australia/Brisbane */
+    348, /* Australia/South -> Australia/Adelaide */
+    365, /* Australia/Sydney -> Australia/Sydney */
+    355, /* Australia/Tasmania -> Australia/Hobart */
+    359, /* Australia/Victoria -> Australia/Melbourne */
+    362, /* Australia/West -> Australia/Perth */
+    350, /* Australia/Yancowinna -> Australia/Broken_Hill */
+    194, /* Brazil/Acre -> America/Rio_Branco */
+    173, /* Brazil/DeNoronha -> America/Noronha */
+    200, /* Brazil/East -> America/Sao_Paulo */
+    153, /* Brazil/West -> America/Manaus */
+    435, /* CET -> Europe/Brussels */
+    93, /* CST6CDT -> America/Chicago */
+    125, /* Canada/Atlantic -> America/Halifax */
+    220, /* Canada/Central -> America/Winnipeg */
+    215, /* Canada/Eastern -> America/Toronto */
+    109, /* Canada/Mountain -> America/Edmonton */
+    205, /* Canada/Newfoundland -> America/St_Johns */
+    217, /* Canada/Pacific -> America/Vancouver */
+    192, /* Canada/Saskatchewan -> America/Regina */
+    219, /* Canada/Yukon -> America/Whitehorse */
+    198, /* Chile/Continental -> America/Santiago */
+    535, /* Chile/EasterIsland -> Pacific/Easter */
+    126, /* Cuba -> America/Havana */
+    430, /* EET -> Europe/Athens */
+    179, /* EST -> America/Panama */
+    170, /* EST5EDT -> America/New_York */
+    13, /* Egypt -> Africa/Cairo */
+    441, /* Eire -> Europe/Dublin */
+    593, /* Etc/GMT -> UTC */
+    593, /* Etc/GMT+0 -> UTC */
+    394, /* Etc/GMT+1 -> Etc/GMT+1 */
+    395, /* Etc/GMT+10 -> Etc/GMT+10 */
+    396, /* Etc/GMT+11 -> Etc/GMT+11 */
+    397, /* Etc/GMT+12 -> Etc/GMT+12 */
+    398, /* Etc/GMT+2 -> Etc/GMT+2 */
+    399, /* Etc/GMT+3 -> Etc/GMT+3 */
+    400, /* Etc/GMT+4 -> Etc/GMT+4 */
+    401, /* Etc/GMT+5 -> Etc/GMT+5 */
+    402, /* Etc/GMT+6 -> Etc/GMT+6 */
+    403, /* Etc/GMT+7 -> Etc/GMT+7 */
+    404, /* Etc/GMT+8 -> Etc/GMT+8 */
+    405, /* Etc/GMT+9 -> Etc/GMT+9 */
+    593, /* Etc/GMT-0 -> UTC */
+    407, /* Etc/GMT-1 -> Etc/GMT-1 */
+    408, /* Etc/GMT-10 -> Etc/GMT-10 */
+    409, /* Etc/GMT-11 -> Etc/GMT-11 */
+    410, /* Etc/GMT-12 -> Etc/GMT-12 */
+    411, /* Etc/GMT-13 -> Etc/GMT-13 */
+    412, /* Etc/GMT-14 -> Etc/GMT-14 */
+    413, /* Etc/GMT-2 -> Etc/GMT-2 */
+    414, /* Etc/GMT-3 -> Etc/GMT-3 */
+    415, /* Etc/GMT-4 -> Etc/GMT-4 */
+    416, /* Etc/GMT-5 -> Etc/GMT-5 */
+    417, /* Etc/GMT-6 -> Etc/GMT-6 */
+    418, /* Etc/GMT-7 -> Etc/GMT-7 */
+    419, /* Etc/GMT-8 -> Etc/GMT-8 */
+    420, /* Etc/GMT-9 -> Etc/GMT-9 */
+    593, /* Etc/GMT0 -> UTC */
+    593, /* Etc/Greenwich -> UTC */
+    593, /* Etc/UCT -> UTC */
+    593, /* Etc/UTC -> UTC */
+    593, /* Etc/Universal -> UTC */
+    593, /* Etc/Zulu -> UTC */
+    427, /* Europe/Amsterdam -> Europe/Amsterdam */
+    428, /* Europe/Andorra -> Europe/Andorra */
+    429, /* Europe/Astrakhan -> Europe/Astrakhan */
+    430, /* Europe/Athens -> Europe/Athens */
+    454, /* Europe/Belfast -> Europe/London */
+    432, /* Europe/Belgrade -> Europe/Belgrade */
+    433, /* Europe/Berlin -> Europe/Berlin */
+    434, /* Europe/Bratislava -> Europe/Bratislava */
+    435, /* Europe/Brussels -> Europe/Brussels */
+    436, /* Europe/Bucharest -> Europe/Bucharest */
+    437, /* Europe/Budapest -> Europe/Budapest */
+    438, /* Europe/Busingen -> Europe/Busingen */
+    439, /* Europe/Chisinau -> Europe/Chisinau */
+    440, /* Europe/Copenhagen -> Europe/Copenhagen */
+    441, /* Europe/Dublin -> Europe/Dublin */
+    442, /* Europe/Gibraltar -> Europe/Gibraltar */
+    443, /* Europe/Guernsey -> Europe/Guernsey */
+    444, /* Europe/Helsinki -> Europe/Helsinki */
+    445, /* Europe/Isle_of_Man -> Europe/Isle_of_Man */
+    446, /* Europe/Istanbul -> Europe/Istanbul */
+    447, /* Europe/Jersey -> Europe/Jersey */
+    448, /* Europe/Kaliningrad -> Europe/Kaliningrad */
+    451, /* Europe/Kiev -> Europe/Kyiv */
+    450, /* Europe/Kirov -> Europe/Kirov */
+    451, /* Europe/Kyiv -> Europe/Kyiv */
+    452, /* Europe/Lisbon -> Europe/Lisbon */
+    453, /* Europe/Ljubljana -> Europe/Ljubljana */
+    454, /* Europe/London -> Europe/London */
+    455, /* Europe/Luxembourg -> Europe/Luxembourg */
+    456, /* Europe/Madrid -> Europe/Madrid */
+    457, /* Europe/Malta -> Europe/Malta */
+    458, /* Europe/Mariehamn -> Europe/Mariehamn */
+    459, /* Europe/Minsk -> Europe/Minsk */
+    460, /* Europe/Monaco -> Europe/Monaco */
+    461, /* Europe/Moscow -> Europe/Moscow */
+    295, /* Europe/Nicosia -> Asia/Nicosia */
+    463, /* Europe/Oslo -> Europe/Oslo */
+    464, /* Europe/Paris -> Europe/Paris */
+    465, /* Europe/Podgorica -> Europe/Podgorica */
+    466, /* Europe/Prague -> Europe/Prague */
+    467, /* Europe/Riga -> Europe/Riga */
+    468, /* Europe/Rome -> Europe/Rome */
+    469, /* Europe/Samara -> Europe/Samara */
+    470, /* Europe/San_Marino -> Europe/San_Marino */
+    471, /* Europe/Sarajevo -> Europe/Sarajevo */
+    472, /* Europe/Saratov -> Europe/Saratov */
+    473, /* Europe/Simferopol -> Europe/Simferopol */
+    474, /* Europe/Skopje -> Europe/Skopje */
+    475, /* Europe/Sofia -> Europe/Sofia */
+    476, /* Europe/Stockholm -> Europe/Stockholm */
+    477, /* Europe/Tallinn -> Europe/Tallinn */
+    478, /* Europe/Tirane -> Europe/Tirane */
+    439, /* Europe/Tiraspol -> Europe/Chisinau */
+    480, /* Europe/Ulyanovsk -> Europe/Ulyanovsk */
+    451, /* Europe/Uzhgorod -> Europe/Kyiv */
+    482, /* Europe/Vaduz -> Europe/Vaduz */
+    483, /* Europe/Vatican -> Europe/Vatican */
+    484, /* Europe/Vienna -> Europe/Vienna */
+    485, /* Europe/Vilnius -> Europe/Vilnius */
+    486, /* Europe/Volgograd -> Europe/Volgograd */
+    487, /* Europe/Warsaw -> Europe/Warsaw */
+    488, /* Europe/Zagreb -> Europe/Zagreb */
+    451, /* Europe/Zaporozhye -> Europe/Kyiv */
+    490, /* Europe/Zurich -> Europe/Zurich */
+    491, /* Factory -> Factory */
+    454, /* GB -> Europe/London */
+    454, /* GB-Eire -> Europe/London */
+    593, /* GMT -> UTC */
+    593, /* GMT+0 -> UTC */
+    593, /* GMT-0 -> UTC */
+    593, /* GMT0 -> UTC */
+    593, /* Greenwich -> UTC */
+    545, /* HST -> Pacific/Honolulu */
+    270, /* Hongkong -> Asia/Hong_Kong */
+    343, /* Iceland -> Atlantic/Reykjavik */
+    502, /* Indian/Antananarivo -> Indian/Antananarivo */
+    503, /* Indian/Chagos -> Indian/Chagos */
+    504, /* Indian/Christmas -> Indian/Christmas */
+    505, /* Indian/Cocos -> Indian/Cocos */
+    506, /* Indian/Comoro -> Indian/Comoro */
+    507, /* Indian/Kerguelen -> Indian/Kerguelen */
+    508, /* Indian/Mahe -> Indian/Mahe */
+    509, /* Indian/Maldives -> Indian/Maldives */
+    510, /* Indian/Mauritius -> Indian/Mauritius */
+    511, /* Indian/Mayotte -> Indian/Mayotte */
+    512, /* Indian/Reunion -> Indian/Reunion */
+    318, /* Iran -> Asia/Tehran */
+    276, /* Israel -> Asia/Jerusalem */
+    139, /* Jamaica -> America/Jamaica */
+    322, /* Japan -> Asia/Tokyo */
+    550, /* Kwajalein -> Pacific/Kwajalein */
+    51, /* Libya -> Africa/Tripoli */
+    435, /* MET -> Europe/Brussels */
+    182, /* MST -> America/Phoenix */
+    106, /* MST7MDT -> America/Denver */
+    214, /* Mexico/BajaNorte -> America/Tijuana */
+    157, /* Mexico/BajaSur -> America/Mazatlan */
+    162, /* Mexico/General -> America/Mexico_City */
+    531, /* NZ -> Pacific/Auckland */
+    533, /* NZ-CHAT -> Pacific/Chatham */
+    106, /* Navajo -> America/Denver */
+    312, /* PRC -> Asia/Shanghai */
+    148, /* PST8PDT -> America/Los_Angeles */
+    530, /* Pacific/Apia -> Pacific/Apia */
+    531, /* Pacific/Auckland -> Pacific/Auckland */
+    532, /* Pacific/Bougainville -> Pacific/Bougainville */
+    533, /* Pacific/Chatham -> Pacific/Chatham */
+    534, /* Pacific/Chuuk -> Pacific/Chuuk */
+    535, /* Pacific/Easter -> Pacific/Easter */
+    536, /* Pacific/Efate -> Pacific/Efate */
+    547, /* Pacific/Enderbury -> Pacific/Kanton */
+    538, /* Pacific/Fakaofo -> Pacific/Fakaofo */
+    539, /* Pacific/Fiji -> Pacific/Fiji */
+    540, /* Pacific/Funafuti -> Pacific/Funafuti */
+    541, /* Pacific/Galapagos -> Pacific/Galapagos */
+    542, /* Pacific/Gambier -> Pacific/Gambier */
+    543, /* Pacific/Guadalcanal -> Pacific/Guadalcanal */
+    544, /* Pacific/Guam -> Pacific/Guam */
+    545, /* Pacific/Honolulu -> Pacific/Honolulu */
+    545, /* Pacific/Johnston -> Pacific/Honolulu */
+    547, /* Pacific/Kanton -> Pacific/Kanton */
+    548, /* Pacific/Kiritimati -> Pacific/Kiritimati */
+    549, /* Pacific/Kosrae -> Pacific/Kosrae */
+    550, /* Pacific/Kwajalein -> Pacific/Kwajalein */
+    551, /* Pacific/Majuro -> Pacific/Majuro */
+    552, /* Pacific/Marquesas -> Pacific/Marquesas */
+    553, /* Pacific/Midway -> Pacific/Midway */
+    554, /* Pacific/Nauru -> Pacific/Nauru */
+    555, /* Pacific/Niue -> Pacific/Niue */
+    556, /* Pacific/Norfolk -> Pacific/Norfolk */
+    557, /* Pacific/Noumea -> Pacific/Noumea */
+    558, /* Pacific/Pago_Pago -> Pacific/Pago_Pago */
+    559, /* Pacific/Palau -> Pacific/Palau */
+    560, /* Pacific/Pitcairn -> Pacific/Pitcairn */
+    561, /* Pacific/Pohnpei -> Pacific/Pohnpei */
+    561, /* Pacific/Ponape -> Pacific/Pohnpei */
+    563, /* Pacific/Port_Moresby -> Pacific/Port_Moresby */
+    564, /* Pacific/Rarotonga -> Pacific/Rarotonga */
+    565, /* Pacific/Saipan -> Pacific/Saipan */
+    558, /* Pacific/Samoa -> Pacific/Pago_Pago */
+    567, /* Pacific/Tahiti -> Pacific/Tahiti */
+    568, /* Pacific/Tarawa -> Pacific/Tarawa */
+    569, /* Pacific/Tongatapu -> Pacific/Tongatapu */
+    534, /* Pacific/Truk -> Pacific/Chuuk */
+    571, /* Pacific/Wake -> Pacific/Wake */
+    572, /* Pacific/Wallis -> Pacific/Wallis */
+    534, /* Pacific/Yap -> Pacific/Chuuk */
+    487, /* Poland -> Europe/Warsaw */
+    452, /* Portugal -> Europe/Lisbon */
+    315, /* ROC -> Asia/Taipei */
+    311, /* ROK -> Asia/Seoul */
+    313, /* Singapore -> Asia/Singapore */
+    446, /* Turkey -> Europe/Istanbul */
+    593, /* UCT -> UTC */
+    55, /* US/Alaska -> America/Anchorage */
+    54, /* US/Aleutian -> America/Adak */
+    182, /* US/Arizona -> America/Phoenix */
+    93, /* US/Central -> America/Chicago */
+    128, /* US/East-Indiana -> America/Indiana/Indianapolis */
+    170, /* US/Eastern -> America/New_York */
+    545, /* US/Hawaii -> Pacific/Honolulu */
+    129, /* US/Indiana-Starke -> America/Indiana/Knox */
+    107, /* US/Michigan -> America/Detroit */
+    106, /* US/Mountain -> America/Denver */
+    148, /* US/Pacific -> America/Los_Angeles */
+    558, /* US/Samoa -> Pacific/Pago_Pago */
+    593, /* UTC -> UTC */
+    593, /* Universal -> UTC */
+    461, /* W-SU -> Europe/Moscow */
+    452, /* WET -> Europe/Lisbon */
+    593, /* Zulu -> UTC */
 };
-const int ti_tz_region_count = countof(ti_tz_region_tab);
+
+/* Region (two letter ISO 3166 country code) of each entry of
+   ti_tz_names[], packed as two characters in 16 bits, 0 if none */
+const uint16_t ti_tz_regions[] = {
+    0x4349, /* Africa/Abidjan = CI */
+    0x4748, /* Africa/Accra = GH */
+    0x4554, /* Africa/Addis_Ababa = ET */
+    0x445a, /* Africa/Algiers = DZ */
+    0x4552, /* Africa/Asmara = ER */
+    0x0000, /* Africa/Asmera */
+    0x4d4c, /* Africa/Bamako = ML */
+    0x4346, /* Africa/Bangui = CF */
+    0x474d, /* Africa/Banjul = GM */
+    0x4757, /* Africa/Bissau = GW */
+    0x4d57, /* Africa/Blantyre = MW */
+    0x4347, /* Africa/Brazzaville = CG */
+    0x4249, /* Africa/Bujumbura = BI */
+    0x4547, /* Africa/Cairo = EG */
+    0x4d41, /* Africa/Casablanca = MA */
+    0x4553, /* Africa/Ceuta = ES */
+    0x474e, /* Africa/Conakry = GN */
+    0x534e, /* Africa/Dakar = SN */
+    0x545a, /* Africa/Dar_es_Salaam = TZ */
+    0x444a, /* Africa/Djibouti = DJ */
+    0x434d, /* Africa/Douala = CM */
+    0x4548, /* Africa/El_Aaiun = EH */
+    0x534c, /* Africa/Freetown = SL */
+    0x4257, /* Africa/Gaborone = BW */
+    0x5a57, /* Africa/Harare = ZW */
+    0x5a41, /* Africa/Johannesburg = ZA */
+    0x5353, /* Africa/Juba = SS */
+    0x5547, /* Africa/Kampala = UG */
+    0x5344, /* Africa/Khartoum = SD */
+    0x5257, /* Africa/Kigali = RW */
+    0x4344, /* Africa/Kinshasa = CD */
+    0x4e47, /* Africa/Lagos = NG */
+    0x4741, /* Africa/Libreville = GA */
+    0x5447, /* Africa/Lome = TG */
+    0x414f, /* Africa/Luanda = AO */
+    0x4344, /* Africa/Lubumbashi = CD */
+    0x5a4d, /* Africa/Lusaka = ZM */
+    0x4751, /* Africa/Malabo = GQ */
+    0x4d5a, /* Africa/Maputo = MZ */
+    0x4c53, /* Africa/Maseru = LS */
+    0x535a, /* Africa/Mbabane = SZ */
+    0x534f, /* Africa/Mogadishu = SO */
+    0x4c52, /* Africa/Monrovia = LR */
+    0x4b45, /* Africa/Nairobi = KE */
+    0x5444, /* Africa/Ndjamena = TD */
+    0x4e45, /* Africa/Niamey = NE */
+    0x4d52, /* Africa/Nouakchott = MR */
+    0x4246, /* Africa/Ouagadougou = BF */
+    0x424a, /* Africa/Porto-Novo = BJ */
+    0x5354, /* Africa/Sao_Tome = ST */
+    0x0000, /* Africa/Timbuktu */
+    0x4c59, /* Africa/Tripoli = LY */
+    0x544e, /* Africa/Tunis = TN */
+    0x4e41, /* Africa/Windhoek = NA */
+    0x5553, /* America/Adak = US */
+    0x5553, /* America/Anchorage = US */
+    0x4149, /* America/Anguilla = AI */
+    0x4147, /* America/Antigua = AG */
+    0x4252, /* America/Araguaina = BR */
+    0x4152, /* America/Argentina/Buenos_Aires = AR */
+    0x4152, /* America/Argentina/Catamarca = AR */
+    0x0000, /* America/Argentina/ComodRivadavia */
+    0x4152, /* America/Argentina/Cordoba = AR */
+    0x4152, /* America/Argentina/Jujuy = AR */
+    0x4152, /* America/Argentina/La_Rioja = AR */
+    0x4152, /* America/Argentina/Mendoza = AR */
+    0x4152, /* America/Argentina/Rio_Gallegos = AR */
+    0x4152, /* America/Argentina/Salta = AR */
+    0x4152, /* America/Argentina/San_Juan = AR */
+    0x4152, /* America/Argentina/San_Luis = AR */
+    0x4152, /* America/Argentina/Tucuman = AR */
+    0x4152, /* America/Argentina/Ushuaia = AR */
+    0x4157, /* America/Aruba = AW */
+    0x5059, /* America/Asuncion = PY */
+    0x4341, /* America/Atikokan = CA */
+    0x0000, /* America/Atka */
+    0x4252, /* America/Bahia = BR */
+    0x4d58, /* America/Bahia_Banderas = MX */
+    0x4242, /* America/Barbados = BB */
+    0x4252, /* America/Belem = BR */
+    0x425a, /* America/Belize = BZ */
+    0x4341, /* America/Blanc-Sablon = CA */
+    0x4252, /* America/Boa_Vista = BR */
+    0x434f, /* America/Bogota = CO */
+    0x5553, /* America/Boise = US */
+    0x0000, /* America/Buenos_Aires */
+    0x4341, /* America/Cambridge_Bay = CA */
+    0x4252, /* America/Campo_Grande = BR */
+    0x4d58, /* America/Cancun = MX */
+    0x5645, /* America/Caracas = VE */
+    0x0000, /* America/Catamarca */
+    0x4746, /* America/Cayenne = GF */
+    0x4b59, /* America/Cayman = KY */
+    0x5553, /* America/Chicago = US */
+    0x4d58, /* America/Chihuahua = MX */
+    0x4d58, /* America/Ciudad_Juarez = MX */
+    0x0000, /* America/Coral_Harbour */
+    0x0000, /* America/Cordoba */
+    0x4352, /* America/Costa_Rica = CR */
+    0x434c, /* America/Coyhaique = CL */
+    0x4341, /* America/Creston = CA */
+    0x4252, /* America/Cuiaba = BR */
+    0x4357, /* America/Curacao = CW */
+    0x474c, /* America/Danmarkshavn = GL */
+    0x4341, /* America/Dawson = CA */
+    0x4341, /* America/Dawson_Creek = CA */
+    0x5553, /* America/Denver = US */
+    0x5553, /* America/Detroit = US */
+    0x444d, /* America/Dominica = DM */
+    0x4341, /* America/Edmonton = CA */
+    0x4252, /* America/Eirunepe = BR */
+    0x5356, /* America/El_Salvador = SV */
+    0x0000, /* America/Ensenada */
+    0x4341, /* America/Fort_Nelson = CA */
+    0x0000, /* America/Fort_Wayne */
+    0x4252, /* America/Fortaleza = BR */
+    0x4341, /* America/Glace_Bay = CA */
+    0x0000, /* America/Godthab */
+    0x4341, /* America/Goose_Bay = CA */
+    0x5443, /* America/Grand_Turk = TC */
+    0x4744, /* America/Grenada = GD */
+    0x4750, /* America/Guadeloupe = GP */
+    0x4754, /* America/Guatemala = GT */
+    0x4543, /* America/Guayaquil = EC */
+    0x4759, /* America/Guyana = GY */
+    0x4341, /* America/Halifax = CA */
+    0x4355, /* America/Havana = CU */
+    0x4d58, /* America/Hermosillo = MX */
+    0x5553, /* America/Indiana/Indianapolis = US */
+    0x5553, /* America/Indiana/Knox = US */
+    0x5553, /* America/Indiana/Marengo = US */
+    0x5553, /* America/Indiana/Petersburg = US */
+    0x5553, /* America/Indiana/Tell_City = US */
+    0x5553, /* America/Indiana/Vevay = US */
+    0x5553, /* America/Indiana/Vincennes = US */
+    0x5553, /* America/Indiana/Winamac = US */
+    0x0000, /* America/Indianapolis */
+    0x4341, /* America/Inuvik = CA */
+    0x4341, /* America/Iqaluit = CA */
+    0x4a4d, /* America/Jamaica = JM */
+    0x0000, /* America/Jujuy */
+    0x5553, /* America/Juneau = US */
+    0x5553, /* America/Kentucky/Louisville = US */
+    0x5553, /* America/Kentucky/Monticello = US */
+    0x0000, /* America/Knox_IN */
+    0x4251, /* America/Kralendijk = BQ */
+    0x424f, /* America/La_Paz = BO */
+    0x5045, /* America/Lima = PE */
+    0x5553, /* America/Los_Angeles = US */
+    0x0000, /* America/Louisville */
+    0x5358, /* America/Lower_Princes = SX */
+    0x4252, /* America/Maceio = BR */
+    0x4e49, /* America/Managua = NI */
+    0x4252, /* America/Manaus = BR */
+    0x4d46, /* America/Marigot = MF */
+    0x4d51, /* America/Martinique = MQ */
+    0x4d58, /* America/Matamoros = MX */
+    0x4d58, /* America/Mazatlan = MX */
+    0x0000, /* America/Mendoza */
+    0x5553, /* America/Menominee = US */
+    0x4d58, /* America/Merida = MX */
+    0x5553, /* America/Metlakatla = US */
+    0x4d58, /* America/Mexico_City = MX */
+    0x504d, /* America/Miquelon = PM */
+    0x4341, /* America/Moncton = CA */
+    0x4d58, /* America/Monterrey = MX */
+    0x5559, /* America/Montevideo = UY */
+    0x0000, /* America/Montreal */
+    0x4d53, /* America/Montserrat = MS */
+    0x4253, /* America/Nassau = BS */
+    0x5553, /* America/New_York = US */
+    0x0000, /* America/Nipigon */
+    0x5553, /* America/Nome = US */
+    0x4252, /* America/Noronha = BR */
+    0x5553, /* America/North_Dakota/Beulah = US */
+    0x5553, /* America/North_Dakota/Center = US */
+    0x5553, /* America/North_Dakota/New_Salem = US */
+    0x474c, /* America/Nuuk = GL */
+    0x4d58, /* America/Ojinaga = MX */
+    0x5041, /* America/Panama = PA */
+    0x0000, /* America/Pangnirtung */
+    0x5352, /* America/Paramaribo = SR */
+    0x5553, /* America/Phoenix = US */
+    0x4854, /* America/Port-au-Prince = HT */
+    0x5454, /* America/Port_of_Spain = TT */
+    0x0000, /* America/Porto_Acre */
+    0x4252, /* America/Porto_Velho = BR */
+    0x5052, /* America/Puerto_Rico = PR */
+    0x434c, /* America/Punta_Arenas = CL */
+    0x0000, /* America/Rainy_River */
+    0x4341, /* America/Rankin_Inlet = CA */
+    0x4252, /* America/Recife = BR */
+    0x4341, /* America/Regina = CA */
+    0x4341, /* America/Resolute = CA */
+    0x4252, /* America/Rio_Branco = BR */
+    0x0000, /* America/Rosario */
+    0x0000, /* America/Santa_Isabel */
+    0x4252, /* America/Santarem = BR */
+    0x434c, /* America/Santiago = CL */
+    0x444f, /* America/Santo_Domingo = DO */
+    0x4252, /* America/Sao_Paulo = BR */
+    0x474c, /* America/Scoresbysund = GL */
+    0x0000, /* America/Shiprock */
+    0x5553, /* America/Sitka = US */
+    0x424c, /* America/St_Barthelemy = BL */
+    0x4341, /* America/St_Johns = CA */
+    0x4b4e, /* America/St_Kitts = KN */
+    0x4c43, /* America/St_Lucia = LC */
+    0x5649, /* America/St_Thomas = VI */
+    0x5643, /* America/St_Vincent = VC */
+    0x4341, /* America/Swift_Current = CA */
+    0x484e, /* America/Tegucigalpa = HN */
+    0x474c, /* America/Thule = GL */
+    0x0000, /* America/Thunder_Bay */
+    0x4d58, /* America/Tijuana = MX */
+    0x4341, /* America/Toronto = CA */
+    0x5647, /* America/Tortola = VG */
+    0x4341, /* America/Vancouver = CA */
+    0x0000, /* America/Virgin */
+    0x4341, /* America/Whitehorse = CA */
+    0x4341, /* America/Winnipeg = CA */
+    0x5553, /* America/Yakutat = US */
+    0x0000, /* America/Yellowknife */
+    0x4151, /* Antarctica/Casey = AQ */
+    0x4151, /* Antarctica/Davis = AQ */
+    0x4151, /* Antarctica/DumontDUrville = AQ */
+    0x4155, /* Antarctica/Macquarie = AU */
+    0x4151, /* Antarctica/Mawson = AQ */
+    0x4151, /* Antarctica/McMurdo = AQ */
+    0x4151, /* Antarctica/Palmer = AQ */
+    0x4151, /* Antarctica/Rothera = AQ */
+    0x0000, /* Antarctica/South_Pole */
+    0x4151, /* Antarctica/Syowa = AQ */
+    0x4151, /* Antarctica/Troll = AQ */
+    0x4151, /* Antarctica/Vostok = AQ */
+    0x534a, /* Arctic/Longyearbyen = SJ */
+    0x5945, /* Asia/Aden = YE */
+    0x4b5a, /* Asia/Almaty = KZ */
+    0x4a4f, /* Asia/Amman = JO */
+    0x5255, /* Asia/Anadyr = RU */
+    0x4b5a, /* Asia/Aqtau = KZ */
+    0x4b5a, /* Asia/Aqtobe = KZ */
+    0x544d, /* Asia/Ashgabat = TM */
+    0x0000, /* Asia/Ashkhabad */
+    0x4b5a, /* Asia/Atyrau = KZ */
+    0x4951, /* Asia/Baghdad = IQ */
+    0x4248, /* Asia/Bahrain = BH */
+    0x415a, /* Asia/Baku = AZ */
+    0x5448, /* Asia/Bangkok = TH */
+    0x5255, /* Asia/Barnaul = RU */
+    0x4c42, /* Asia/Beirut = LB */
+    0x4b47, /* Asia/Bishkek = KG */
+    0x424e, /* Asia/Brunei = BN */
+    0x0000, /* Asia/Calcutta */
+    0x5255, /* Asia/Chita = RU */
+    0x0000, /* Asia/Choibalsan */
+    0x0000, /* Asia/Chongqing */
+    0x0000, /* Asia/Chungking */
+    0x4c4b, /* Asia/Colombo = LK */
+    0x0000, /* Asia/Dacca */
+    0x5359, /* Asia/Damascus = SY */
+    0x4244, /* Asia/Dhaka = BD */
+    0x544c, /* Asia/Dili = TL */
+    0x4145, /* Asia/Dubai = AE */
+    0x544a, /* Asia/Dushanbe = TJ */
+    0x4359, /* Asia/Famagusta = CY */
+    0x5053, /* Asia/Gaza = PS */
+    0x0000, /* Asia/Harbin */
+    0x5053, /* Asia/Hebron = PS */
+    0x564e, /* Asia/Ho_Chi_Minh = VN */
+    0x484b, /* Asia/Hong_Kong = HK */
+    0x4d4e, /* Asia/Hovd = MN */
+    0x5255, /* Asia/Irkutsk = RU */
+    0x0000, /* Asia/Istanbul */
+    0x4944, /* Asia/Jakarta = ID */
+    0x4944, /* Asia/Jayapura = ID */
+    0x494c, /* Asia/Jerusalem = IL */
+    0x4146, /* Asia/Kabul = AF */
+    0x5255, /* Asia/Kamchatka = RU */
+    0x504b, /* Asia/Karachi = PK */
+    0x0000, /* Asia/Kashgar */
+    0x4e50, /* Asia/Kathmandu = NP */
+    0x0000, /* Asia/Katmandu */
+    0x5255, /* Asia/Khandyga = RU */
+    0x494e, /* Asia/Kolkata = IN */
+    0x5255, /* Asia/Krasnoyarsk = RU */
+    0x4d59, /* Asia/Kuala_Lumpur = MY */
+    0x4d59, /* Asia/Kuching = MY */
+    0x4b57, /* Asia/Kuwait = KW */
+    0x0000, /* Asia/Macao */
+    0x4d4f, /* Asia/Macau = MO */
+    0x5255, /* Asia/Magadan = RU */
+    0x4944, /* Asia/Makassar = ID */
+    0x5048, /* Asia/Manila = PH */
+    0x4f4d, /* Asia/Muscat = OM */
+    0x4359, /* Asia/Nicosia = CY */
+    0x5255, /* Asia/Novokuznetsk = RU */
+    0x5255, /* Asia/Novosibirsk = RU */
+    0x5255, /* Asia/Omsk = RU */
+    0x4b5a, /* Asia/Oral = KZ */
+    0x4b48, /* Asia/Phnom_Penh = KH */
+    0x4944, /* Asia/Pontianak = ID */
+    0x4b50, /* Asia/Pyongyang = KP */
+    0x5141, /* Asia/Qatar = QA */
+    0x4b5a, /* Asia/Qostanay = KZ */
+    0x4b5a, /* Asia/Qyzylorda = KZ */
+    0x0000, /* Asia/Rangoon */
+    0x5341, /* Asia/Riyadh = SA */
+    0x0000, /* Asia/Saigon */
+    0x5255, /* Asia/Sakhalin = RU */
+    0x555a, /* Asia/Samarkand = UZ */
+    0x4b52, /* Asia/Seoul = KR */
+    0x434e, /* Asia/Shanghai = CN */
+    0x5347, /* Asia/Singapore = SG */
+    0x5255, /* Asia/Srednekolymsk = RU */
+    0x5457, /* Asia/Taipei = TW */
+    0x555a, /* Asia/Tashkent = UZ */
+    0x4745, /* Asia/Tbilisi = GE */
+    0x4952, /* Asia/Tehran = IR */
+    0x0000, /* Asia/Tel_Aviv */
+    0x0000, /* Asia/Thimbu */
+    0x4254, /* Asia/Thimphu = BT */
+    0x4a50, /* Asia/Tokyo = JP */
+    0x5255, /* Asia/Tomsk = RU */
+    0x0000, /* Asia/Ujung_Pandang */
+    0x4d4e, /* Asia/Ulaanbaatar = MN */
+    0x0000, /* Asia/Ulan_Bator */
+    0x434e, /* Asia/Urumqi = CN */
+    0x5255, /* Asia/Ust-Nera = RU */
+    0x4c41, /* Asia/Vientiane = LA */
+    0x5255, /* Asia/Vladivostok = RU */
+    0x5255, /* Asia/Yakutsk = RU */
+    0x4d4d, /* Asia/Yangon = MM */
+    0x5255, /* Asia/Yekaterinburg = RU */
+    0x414d, /* Asia/Yerevan = AM */
+    0x5054, /* Atlantic/Azores = PT */
+    0x424d, /* Atlantic/Bermuda = BM */
+    0x4553, /* Atlantic/Canary = ES */
+    0x4356, /* Atlantic/Cape_Verde = CV */
+    0x0000, /* Atlantic/Faeroe */
+    0x464f, /* Atlantic/Faroe = FO */
+    0x0000, /* Atlantic/Jan_Mayen */
+    0x5054, /* Atlantic/Madeira = PT */
+    0x4953, /* Atlantic/Reykjavik = IS */
+    0x4753, /* Atlantic/South_Georgia = GS */
+    0x5348, /* Atlantic/St_Helena = SH */
+    0x464b, /* Atlantic/Stanley = FK */
+    0x0000, /* Australia/ACT */
+    0x4155, /* Australia/Adelaide = AU */
+    0x4155, /* Australia/Brisbane = AU */
+    0x4155, /* Australia/Broken_Hill = AU */
+    0x0000, /* Australia/Canberra */
+    0x0000, /* Australia/Currie */
+    0x4155, /* Australia/Darwin = AU */
+    0x4155, /* Australia/Eucla = AU */
+    0x4155, /* Australia/Hobart = AU */
+    0x0000, /* Australia/LHI */
+    0x4155, /* Australia/Lindeman = AU */
+    0x4155, /* Australia/Lord_Howe = AU */
+    0x4155, /* Australia/Melbourne = AU */
+    0x0000, /* Australia/NSW */
+    0x0000, /* Australia/North */
+    0x4155, /* Australia/Perth = AU */
+    0x0000, /* Australia/Queensland */
+    0x0000, /* Australia/South */
+    0x4155, /* Australia/Sydney = AU */
+    0x0000, /* Australia/Tasmania */
+    0x0000, /* Australia/Victoria */
+    0x0000, /* Australia/West */
+    0x0000, /* Australia/Yancowinna */
+    0x0000, /* Brazil/Acre */
+    0x0000, /* Brazil/DeNoronha */
+    0x0000, /* Brazil/East */
+    0x0000, /* Brazil/West */
+    0x0000, /* CET */
+    0x0000, /* CST6CDT */
+    0x0000, /* Canada/Atlantic */
+    0x0000, /* Canada/Central */
+    0x0000, /* Canada/Eastern */
+    0x0000, /* Canada/Mountain */
+    0x0000, /* Canada/Newfoundland */
+    0x0000, /* Canada/Pacific */
+    0x0000, /* Canada/Saskatchewan */
+    0x0000, /* Canada/Yukon */
+    0x0000, /* Chile/Continental */
+    0x0000, /* Chile/EasterIsland */
+    0x0000, /* Cuba */
+    0x0000, /* EET */
+    0x0000, /* EST */
+    0x0000, /* EST5EDT */
+    0x0000, /* Egypt */
+    0x0000, /* Eire */
+    0x0000, /* Etc/GMT */
+    0x0000, /* Etc/GMT+0 */
+    0x0000, /* Etc/GMT+1 */
+    0x0000, /* Etc/GMT+10 */
+    0x0000, /* Etc/GMT+11 */
+    0x0000, /* Etc/GMT+12 */
+    0x0000, /* Etc/GMT+2 */
+    0x0000, /* Etc/GMT+3 */
+    0x0000, /* Etc/GMT+4 */
+    0x0000, /* Etc/GMT+5 */
+    0x0000, /* Etc/GMT+6 */
+    0x0000, /* Etc/GMT+7 */
+    0x0000, /* Etc/GMT+8 */
+    0x0000, /* Etc/GMT+9 */
+    0x0000, /* Etc/GMT-0 */
+    0x0000, /* Etc/GMT-1 */
+    0x0000, /* Etc/GMT-10 */
+    0x0000, /* Etc/GMT-11 */
+    0x0000, /* Etc/GMT-12 */
+    0x0000, /* Etc/GMT-13 */
+    0x0000, /* Etc/GMT-14 */
+    0x0000, /* Etc/GMT-2 */
+    0x0000, /* Etc/GMT-3 */
+    0x0000, /* Etc/GMT-4 */
+    0x0000, /* Etc/GMT-5 */
+    0x0000, /* Etc/GMT-6 */
+    0x0000, /* Etc/GMT-7 */
+    0x0000, /* Etc/GMT-8 */
+    0x0000, /* Etc/GMT-9 */
+    0x0000, /* Etc/GMT0 */
+    0x0000, /* Etc/Greenwich */
+    0x0000, /* Etc/UCT */
+    0x0000, /* Etc/UTC */
+    0x0000, /* Etc/Universal */
+    0x0000, /* Etc/Zulu */
+    0x4e4c, /* Europe/Amsterdam = NL */
+    0x4144, /* Europe/Andorra = AD */
+    0x5255, /* Europe/Astrakhan = RU */
+    0x4752, /* Europe/Athens = GR */
+    0x0000, /* Europe/Belfast */
+    0x5253, /* Europe/Belgrade = RS */
+    0x4445, /* Europe/Berlin = DE */
+    0x534b, /* Europe/Bratislava = SK */
+    0x4245, /* Europe/Brussels = BE */
+    0x524f, /* Europe/Bucharest = RO */
+    0x4855, /* Europe/Budapest = HU */
+    0x4445, /* Europe/Busingen = DE */
+    0x4d44, /* Europe/Chisinau = MD */
+    0x444b, /* Europe/Copenhagen = DK */
+    0x4945, /* Europe/Dublin = IE */
+    0x4749, /* Europe/Gibraltar = GI */
+    0x4747, /* Europe/Guernsey = GG */
+    0x4649, /* Europe/Helsinki = FI */
+    0x494d, /* Europe/Isle_of_Man = IM */
+    0x5452, /* Europe/Istanbul = TR */
+    0x4a45, /* Europe/Jersey = JE */
+    0x5255, /* Europe/Kaliningrad = RU */
+    0x0000, /* Europe/Kiev */
+    0x5255, /* Europe/Kirov = RU */
+    0x5541, /* Europe/Kyiv = UA */
+    0x5054, /* Europe/Lisbon = PT */
+    0x5349, /* Europe/Ljubljana = SI */
+    0x4742, /* Europe/London = GB */
+    0x4c55, /* Europe/Luxembourg = LU */
+    0x4553, /* Europe/Madrid = ES */
+    0x4d54, /* Europe/Malta = MT */
+    0x4158, /* Europe/Mariehamn = AX */
+    0x4259, /* Europe/Minsk = BY */
+    0x4d43, /* Europe/Monaco = MC */
+    0x5255, /* Europe/Moscow = RU */
+    0x0000, /* Europe/Nicosia */
+    0x4e4f, /* Europe/Oslo = NO */
+    0x4652, /* Europe/Paris = FR */
+    0x4d45, /* Europe/Podgorica = ME */
+    0x435a, /* Europe/Prague = CZ */
+    0x4c56, /* Europe/Riga = LV */
+    0x4954, /* Europe/Rome = IT */
+    0x5255, /* Europe/Samara = RU */
+    0x534d, /* Europe/San_Marino = SM */
+    0x4241, /* Europe/Sarajevo = BA */
+    0x5255, /* Europe/Saratov = RU */
+    0x5541, /* Europe/Simferopol = UA */
+    0x4d4b, /* Europe/Skopje = MK */
+    0x4247, /* Europe/Sofia = BG */
+    0x5345, /* Europe/Stockholm = SE */
+    0x4545, /* Europe/Tallinn = EE */
+    0x414c, /* Europe/Tirane = AL */
+    0x0000, /* Europe/Tiraspol */
+    0x5255, /* Europe/Ulyanovsk = RU */
+    0x0000, /* Europe/Uzhgorod */
+    0x4c49, /* Europe/Vaduz = LI */
+    0x5641, /* Europe/Vatican = VA */
+    0x4154, /* Europe/Vienna = AT */
+    0x4c54, /* Europe/Vilnius = LT */
+    0x5255, /* Europe/Volgograd = RU */
+    0x504c, /* Europe/Warsaw = PL */
+    0x4852, /* Europe/Zagreb = HR */
+    0x0000, /* Europe/Zaporozhye */
+    0x4348, /* Europe/Zurich = CH */
+    0x0000, /* Factory */
+    0x0000, /* GB */
+    0x0000, /* GB-Eire */
+    0x0000, /* GMT */
+    0x0000, /* GMT+0 */
+    0x0000, /* GMT-0 */
+    0x0000, /* GMT0 */
+    0x0000, /* Greenwich */
+    0x0000, /* HST */
+    0x0000, /* Hongkong */
+    0x0000, /* Iceland */
+    0x4d47, /* Indian/Antananarivo = MG */
+    0x494f, /* Indian/Chagos = IO */
+    0x4358, /* Indian/Christmas = CX */
+    0x4343, /* Indian/Cocos = CC */
+    0x4b4d, /* Indian/Comoro = KM */
+    0x5446, /* Indian/Kerguelen = TF */
+    0x5343, /* Indian/Mahe = SC */
+    0x4d56, /* Indian/Maldives = MV */
+    0x4d55, /* Indian/Mauritius = MU */
+    0x5954, /* Indian/Mayotte = YT */
+    0x5245, /* Indian/Reunion = RE */
+    0x0000, /* Iran */
+    0x0000, /* Israel */
+    0x0000, /* Jamaica */
+    0x0000, /* Japan */
+    0x0000, /* Kwajalein */
+    0x0000, /* Libya */
+    0x0000, /* MET */
+    0x0000, /* MST */
+    0x0000, /* MST7MDT */
+    0x0000, /* Mexico/BajaNorte */
+    0x0000, /* Mexico/BajaSur */
+    0x0000, /* Mexico/General */
+    0x0000, /* NZ */
+    0x0000, /* NZ-CHAT */
+    0x0000, /* Navajo */
+    0x0000, /* PRC */
+    0x0000, /* PST8PDT */
+    0x5753, /* Pacific/Apia = WS */
+    0x4e5a, /* Pacific/Auckland = NZ */
+    0x5047, /* Pacific/Bougainville = PG */
+    0x4e5a, /* Pacific/Chatham = NZ */
+    0x464d, /* Pacific/Chuuk = FM */
+    0x434c, /* Pacific/Easter = CL */
+    0x5655, /* Pacific/Efate = VU */
+    0x0000, /* Pacific/Enderbury */
+    0x544b, /* Pacific/Fakaofo = TK */
+    0x464a, /* Pacific/Fiji = FJ */
+    0x5456, /* Pacific/Funafuti = TV */
+    0x4543, /* Pacific/Galapagos = EC */
+    0x5046, /* Pacific/Gambier = PF */
+    0x5342, /* Pacific/Guadalcanal = SB */
+    0x4755, /* Pacific/Guam = GU */
+    0x5553, /* Pacific/Honolulu = US */
+    0x0000, /* Pacific/Johnston */
+    0x4b49, /* Pacific/Kanton = KI */
+    0x4b49, /* Pacific/Kiritimati = KI */
+    0x464d, /* Pacific/Kosrae = FM */
+    0x4d48, /* Pacific/Kwajalein = MH */
+    0x4d48, /* Pacific/Majuro = MH */
+    0x5046, /* Pacific/Marquesas = PF */
+    0x554d, /* Pacific/Midway = UM */
+    0x4e52, /* Pacific/Nauru = NR */
+    0x4e55, /* Pacific/Niue = NU */
+    0x4e46, /* Pacific/Norfolk = NF */
+    0x4e43, /* Pacific/Noumea = NC */
+    0x4153, /* Pacific/Pago_Pago = AS */
+    0x5057, /* Pacific/Palau = PW */
+    0x504e, /* Pacific/Pitcairn = PN */
+    0x464d, /* Pacific/Pohnpei = FM */
+    0x0000, /* Pacific/Ponape */
+    0x5047, /* Pacific/Port_Moresby = PG */
+    0x434b, /* Pacific/Rarotonga = CK */
+    0x4d50, /* Pacific/Saipan = MP */
+    0x0000, /* Pacific/Samoa */
+    0x5046, /* Pacific/Tahiti = PF */
+    0x4b49, /* Pacific/Tarawa = KI */
+    0x544f, /* Pacific/Tongatapu = TO */
+    0x0000, /* Pacific/Truk */
+    0x554d, /* Pacific/Wake = UM */
+    0x5746, /* Pacific/Wallis = WF */
+    0x0000, /* Pacific/Yap */
+    0x0000, /* Poland */
+    0x0000, /* Portugal */
+    0x0000, /* ROC */
+    0x0000, /* ROK */
+    0x0000, /* Singapore */
+    0x0000, /* Turkey */
+    0x0000, /* UCT */
+    0x0000, /* US/Alaska */
+    0x0000, /* US/Aleutian */
+    0x0000, /* US/Arizona */
+    0x0000, /* US/Central */
+    0x0000, /* US/East-Indiana */
+    0x0000, /* US/Eastern */
+    0x0000, /* US/Hawaii */
+    0x0000, /* US/Indiana-Starke */
+    0x0000, /* US/Michigan */
+    0x0000, /* US/Mountain */
+    0x0000, /* US/Pacific */
+    0x0000, /* US/Samoa */
+    0x0000, /* UTC */
+    0x0000, /* Universal */
+    0x0000, /* W-SU */
+    0x0000, /* WET */
+    0x0000, /* Zulu */
+};
