@@ -16,6 +16,7 @@
 #include "webgpu/webgpu.h"
 #include "webgpu/wgpu.h"
 #include "js.h"
+#include "js_internal.h"
 #include "webgl.h"
 #include "config.h"
 
@@ -175,7 +176,7 @@ static void wg_on_uncaptured_error(WGPUDevice const *device, WGPUErrorType type,
                                    WGPUStringView message, void *u1, void *u2);
 static gboolean wg_pop_internal_scope(WGPUDevice device, WGPUErrorType *type,
                                       char **message);
-static void wg_mark_canvases_pending(void);
+static gboolean wg_mark_canvases_pending(void);
 static void wg_report_error(ns_wg_error_sink *sink, WGPUErrorType type,
                             const char *message);
 
@@ -678,7 +679,8 @@ wg_queue_submit(JSContext *ctx, JSValueConst this_val,
                             "already submitted, or appears more than once");
     } else if (n > 0) {
         wgpuQueueSubmit(q->queue, n, cmds);
-        wg_mark_canvases_pending();
+        if (wg_mark_canvases_pending())
+            ns_js_request_repaint(js_from_ctx(ctx));
         for (guint i = 0; i < consumed->len; i++) {
             ns_wg_cmdbuf *cb = g_ptr_array_index(consumed, i);
             wgpuCommandBufferRelease(cb->cmd);
@@ -702,17 +704,21 @@ wg_queue_finalizer(JSRuntime *rt, JSValue val)
     g_free(q);
 }
 
-static void
+static gboolean
 wg_mark_canvases_pending(void)
 {
-    if (!g_webgpu_ctx_by_node) return;
+    gboolean marked = FALSE;
+    if (!g_webgpu_ctx_by_node) return FALSE;
     GHashTableIter it;
     gpointer key, value;
     g_hash_table_iter_init(&it, g_webgpu_ctx_by_node);
     while (g_hash_table_iter_next(&it, &key, &value)) {
         ns_wg_context *c = value;
-        if (c->configured && c->target) c->pending = TRUE;
+        if (!c->configured || !c->target) continue;
+        c->pending = TRUE;
+        marked = TRUE;
     }
+    return marked;
 }
 
 static void
@@ -2550,6 +2556,7 @@ wg_ctx_getCurrentTexture(JSContext *ctx, JSValueConst this_val,
     if (!wg_ctx_ensure_target(c))
         return JS_ThrowTypeError(ctx, "getCurrentTexture: no target");
     c->pending = TRUE;
+    ns_js_request_repaint(js_from_ctx(ctx));
     if (JS_IsObject(c->current)) return JS_DupValue(ctx, c->current);
     wgpuTextureAddRef(c->target);
     JSValue tex = wg_make_texture(ctx, c->target);
