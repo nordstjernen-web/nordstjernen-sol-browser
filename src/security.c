@@ -1453,6 +1453,38 @@ sb_append_own_dir(GString *prof, const char *base)
     g_free(dir);
 }
 
+static gboolean
+sb_same_dir(const char *a, const char *b)
+{
+    char ra[PATH_MAX], rb[PATH_MAX];
+    if (!a || !b) return FALSE;
+    return strcmp(realpath(a, ra) ? ra : a, realpath(b, rb) ? rb : b) == 0;
+}
+
+static void
+sb_append_runtime_dir(GString *prof)
+{
+    const char *runtime = g_getenv("XDG_RUNTIME_DIR");
+    if (runtime && g_path_is_absolute(runtime) &&
+        !sb_same_dir(runtime, g_get_user_cache_dir()) &&
+        !sb_same_dir(runtime, g_get_home_dir()))
+        sb_append_subpath(prof, runtime);
+}
+
+static gboolean
+sb_downloads_dir_ok(const char *dir)
+{
+    char home[PATH_MAX], real[PATH_MAX];
+    if (!dir || !g_get_home_dir() || !realpath(g_get_home_dir(), home))
+        return FALSE;
+    if (!realpath(dir, real)) return TRUE;
+    gsize n = strlen(home);
+    if (strncmp(real, home, n) != 0 || (real[n] && real[n] != '/'))
+        return TRUE;
+    return real[n] && real[n + 1] && !strstr(real + n, "/.") &&
+           g_ascii_strncasecmp(real + n, "/Library", 8) != 0;
+}
+
 int sandbox_check(pid_t pid, const char *operation, int type, ...);
 
 void
@@ -1475,7 +1507,7 @@ ns_security_sandbox_init(const char *self_exe)
         "  (subpath \"/dev\")\n");
 
     if (ns_runtime_dir_writable)
-        sb_append_subpath(prof, g_get_user_runtime_dir());
+        sb_append_runtime_dir(prof);
 
     if (ns_config_dir_writable) {
         sb_append_own_dir(prof, g_get_user_config_dir());
@@ -1494,7 +1526,11 @@ ns_security_sandbox_init(const char *self_exe)
     if (ns_runtime_dir_writable) {
         sb_append_own_dir(prof, g_get_user_state_dir());
         const char *dl = g_get_user_special_dir(G_USER_DIRECTORY_DOWNLOAD);
-        sb_append_subpath(prof, dl);
+        if (sb_downloads_dir_ok(dl))
+            sb_append_subpath(prof, dl);
+        else
+            g_info("sandbox: not granting the download directory %s",
+                   dl ? dl : "(none)");
     }
 
     if (ns_extra_writable_dirs) {
@@ -1518,11 +1554,26 @@ ns_security_sandbox_init(const char *self_exe)
         g_string_append(prof,
             "(deny process-exec*)\n"
             "(deny appleevent-send)\n");
+    gsize known_rules = prof->len;
+    if (ns_process_exec_denied)
+        g_string_append(prof,
+            "(deny process-fork)\n"
+            "(deny user-preference-write)\n");
 
     char *err = NULL;
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
     int rc = sandbox_init(prof->str, 0, &err);
+    if (rc != 0 && prof->len > known_rules &&
+        sandbox_check(getpid(), NULL, 0) != 1) {
+        g_warning("sandbox: macOS Seatbelt refused the process rules: %s",
+                  err ? err : "unknown error");
+        if (err)
+            sandbox_free_error(err);
+        err = NULL;
+        g_string_truncate(prof, known_rules);
+        rc = sandbox_init(prof->str, 0, &err);
+    }
 #pragma clang diagnostic pop
     if (rc != 0 && sandbox_check(getpid(), NULL, 0) == 1) {
         g_warning("sandbox: macOS Seatbelt init failed (%s); running under "

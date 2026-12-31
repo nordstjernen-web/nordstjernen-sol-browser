@@ -182,7 +182,10 @@ data directories, Downloads, the temp roots and `/dev`. A renderer gets
 less: of the profile directory only `cookies/` is writable, Downloads,
 the state directory and the runtime directory are not, and the state
 directory (which holds `remote-control.json`) cannot be read; renderers
-are also denied `exec` and AppleEvents. Other reads and network stay
+are also denied `exec`, `fork`, AppleEvents and changes to preferences.
+The shell gets a runtime directory only when `XDG_RUNTIME_DIR` names one,
+and no Downloads directory that is the home directory, inside `Library`
+or in a hidden directory. Other reads and network stay
 open, and there is no syscall filter. If the profile is rejected the
 process exits with status 78 rather than run unconfined. The App Sandbox is not used because it
 forbids spawning the renderer executables (`docs/macOS.md`).

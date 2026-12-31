@@ -3,6 +3,10 @@ Changelog:
 
 1.0.61-dev:
 ======
+* Security (macOS): the sandbox refuses renderers `fork` and changes to
+  preferences, and no longer opens the cache directory as the runtime
+  directory, or a Downloads directory that is the home directory itself,
+  inside `Library` or hidden.
 * Security (32-bit x86 Linux): where executable memory is refused, so is
   the old `mmap` call, whose arguments the system call filter cannot see.
 * Security (Windows): a frame from a Media Foundation decoder is copied
