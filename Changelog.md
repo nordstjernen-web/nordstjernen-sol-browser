@@ -3,6 +3,8 @@ Changelog:
 
 1.0.61-dev:
 ======
+* Security (32-bit x86 Linux): where executable memory is refused, so is
+  the old `mmap` call, whose arguments the system call filter cannot see.
 * Security (Windows): a frame from a Media Foundation decoder is copied
   only when the buffer holds the whole picture the decoder announced.
 * Security: stylesheets, fonts, images, media and scripts in a frame are

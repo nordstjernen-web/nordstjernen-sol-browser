@@ -1171,7 +1171,11 @@ ns_seccomp_is_memfd_call(const char *name)
 static void
 ns_seccomp_add_memory_rules(scmp_filter_ctx ctx)
 {
+#ifdef __i386__
+    static const char *const mmaps[] = { "mmap2" };
+#else
     static const char *const mmaps[] = { "mmap", "mmap2" };
+#endif
     for (gsize i = 0; i < G_N_ELEMENTS(mmaps); i++) {
         int nr = seccomp_syscall_resolve_name(mmaps[i]);
         if (nr == __NR_SCMP_ERROR) continue;
