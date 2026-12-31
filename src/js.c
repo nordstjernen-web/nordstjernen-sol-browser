@@ -32771,6 +32771,10 @@ ns_worker_fetch_script(ns_worker_host *host, const char *url,
         if (!ns_worker_script_url_allowed(host, final_url, allow_cross_origin,
                                           &redirect_error)) {
             if (out_error) *out_error = g_steal_pointer(&redirect_error);
+        } else if (host && host->is_service_worker && !allow_cross_origin &&
+                   resp->redirect_count > 0) {
+            if (out_error) *out_error =
+                g_strdup("the service worker script is behind a redirect");
         } else {
             body = ns_worker_script_text(resp->body->data, resp->body->len,
                                          NULL);
@@ -35292,7 +35296,14 @@ ns_sw_register(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *ar
                             "a document with an opaque origin cannot "
                             "register a service worker");
     }
-    const char *doc_url = ns_js_realm_url_or_current(js, ctx);
+    g_autofree char *doc_url = g_strdup(ns_js_realm_url_or_current(js, ctx));
+    if (ns_js_document_origin_is_opaque(js) ||
+        !ns_url_same_origin(doc_url, ns_js_top_url(js))) {
+        JS_FreeCString(ctx, raw);
+        return ns_sw_reject(ctx, "SecurityError",
+                            "service workers need a document of the page's "
+                            "origin");
+    }
     char *abs_url = ns_url_resolve(doc_url, raw);
     JS_FreeCString(ctx, raw);
     if (!abs_url)
@@ -35339,7 +35350,7 @@ ns_sw_register(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *ar
     }
 
     ns_worker_host policy = {0};
-    policy.base_url = (char *)doc_url;
+    policy.base_url = doc_url;
     char *policy_error = NULL;
     if (!ns_worker_script_url_allowed(&policy, abs_url, FALSE, &policy_error)) {
         JSValue ret = ns_sw_reject(ctx, "SecurityError",
@@ -35412,7 +35423,7 @@ ns_sw_register(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *ar
     host->owner_obj = JS_DupValue(ctx, sw);
     host->context = g_main_context_new();
     host->url = g_strdup(abs_url);
-    host->base_url = g_strdup(js->current_url ? js->current_url : abs_url);
+    host->base_url = g_strdup(doc_url ? doc_url : abs_url);
     host->name = g_strdup("");
     host->is_service_worker = TRUE;
     host->scope = g_strdup(scope);

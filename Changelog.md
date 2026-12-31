@@ -3,6 +3,8 @@ Changelog:
 
 1.0.61-dev:
 ======
+* Security: a service worker script that a redirect leads to is refused,
+  and only documents of the page's own origin can register one.
 * Security: a script admitted by its address can no longer `import()`
   `data:` or `blob:` modules a page's Content-Security-Policy leaves out,
   and a worker's imports are held to the policy too. Imports of a script
