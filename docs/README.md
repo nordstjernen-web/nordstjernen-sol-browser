@@ -8,8 +8,7 @@ the install and build notes; the development plan is
 [CLAUDE.md](../CLAUDE.md) (Claude) and [AGENTS.md](../AGENTS.md) (Codex).
 Release notes are in [Changelog.md](../Changelog.md), vulnerability
 reporting in [SECURITY.md](../SECURITY.md), the threat model and defences in
-[security-model.md](security-model.md), the December 2026 review in
-[security-review-2026-12.md](security-review-2026-12.md), and licensing in
+[security-model.md](security-model.md), and licensing in
 [License.md](../License.md) and
 [THIRD-PARTY-LICENSES.md](../THIRD-PARTY-LICENSES.md).
 
