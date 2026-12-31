@@ -18,7 +18,7 @@ Fix these two first. The three low issues were found by reading the code and wer
 
 The review does not cover every file. The areas most exposed to hostile input were read first, and large parts of the DOM, CSS, layout and script code were not read. The last section lists what was left out.
 
-The findings describe unfixed vulnerabilities as of commit `742945c7`.
+The findings describe unfixed vulnerabilities as of commit `742945c7`. Finding 1 has been fixed since; its section says how.
 
 ## Findings at a glance
 
@@ -64,6 +64,8 @@ Sec-Fetch-Site: same-origin
 The sandboxed frame had `allow-scripts allow-forms allow-top-navigation allow-popups`. A sandbox without `allow-forms` blocked the POST. The POST in the frame was also reproduced in the windowed browser from the plain frame, and the `target="_top"` POST from the sandboxed one.
 
 **Fix.** Carry the initiator's origin with the navigation. Store it when the frame navigation is scheduled and use it for the request's origin, cookies and `Referer`. For navigations of the whole tab, record the frame's origin next to `pending_nav` and pass it to `ns_browser_set_next_initiator`. An opaque origin should be passed as `null` and treated as cross-site.
+
+**Fixed.** Frame navigations keep the document that started them (`ns_js_set_frame_initiator` in `src/js.c`), and navigations of the tab carry a frame of another origin as their initiator to `/open`, also when the tab changes renderer. A link opened in a new tab with a modifier key or the middle button still counts as opened by the user, from a page as from a frame.
 
 ### 2. Stylesheets and images in a cross-site frame are requested as the embedding page (medium)
 

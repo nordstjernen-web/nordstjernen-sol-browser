@@ -209,6 +209,14 @@ gboolean ns_js_form_submit_into_frame(ns_js *js, const ns_node *form,
                                       char *body, gsize body_len,
                                       const char *content_type);
 ns_node *ns_js_named_frame(ns_js *js, const ns_node *from, const char *name);
+void   ns_js_note_nav_initiator(ns_js *js, const ns_node *frame,
+                                gboolean reload);
+char  *ns_js_take_nav_initiator(ns_js *js);
+const ns_node *ns_js_enclosing_frame(const ns_node *node);
+char  *ns_js_link_url(ns_js *js, const ns_node *link);
+gboolean ns_js_link_allows_downloads(ns_js *js, const ns_node *link);
+gboolean ns_js_follow_link_in_frame(ns_js *js, const ns_node *link,
+                                    gboolean user_activated, gboolean new_tab);
 gboolean ns_js_navigate_frame(ns_js *js, const ns_node *initiator,
                               ns_node *frame, const char *url);
 gboolean ns_js_post_frame(ns_js *js, const ns_node *initiator, ns_node *frame,

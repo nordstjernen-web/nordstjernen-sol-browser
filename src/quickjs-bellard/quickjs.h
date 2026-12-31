@@ -1289,6 +1289,7 @@ JSValue js_sub_string_val(JSContext *ctx, JSValueConst val, int start, int end);
 typedef bool JSCanCompileStrings(JSContext *ctx);
 void JS_SetCanCompileStrings(JSRuntime *rt, JSCanCompileStrings *fn);
 JSContext *JS_GetCallerRealm(JSContext *ctx);
+int JS_HasScriptCaller(JSContext *ctx);
 JSContext *JS_GetFunctionRealm(JSContext *ctx, JSValueConst func_obj);
 JSContext *JS_GetPendingJobRealm(JSRuntime *rt);
 void JS_SetImmutablePrototype(JSContext *ctx, JSValueConst obj);

@@ -233,6 +233,7 @@ void ns_browser_set_system_text_antialias(int follow);
 int ns_browser_security(ns_browser *browser, const char **out_ip);
 
 char *ns_browser_take_pending_nav(ns_browser *browser);
+char *ns_browser_take_nav_initiator(ns_browser *browser);
 int ns_browser_take_soft_nav_pushed(ns_browser *browser);
 int ns_browser_take_pending_scroll(ns_browser *browser, int *out_scroll_x,
                                    int *out_scroll_y);

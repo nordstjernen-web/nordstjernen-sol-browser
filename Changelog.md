@@ -3,6 +3,13 @@ Changelog:
 
 1.0.61-dev:
 ======
+* Security: a request that a frame's document starts by following a link,
+  sending a form or setting `location` is sent as that document, where it
+  was sent as the embedding page. A frame of another site could post a form
+  to the embedding site with its `SameSite` cookies and its `Origin`. A
+  link in a frame now loads in the frame, a sandboxed frame needs
+  `allow-downloads` for a download, and `target="_parent"` in a form needs
+  `allow-top-navigation` as `_top` does.
 * Security: what the browser hands to a `ResizeObserver`,
   `IntersectionObserver`, `MutationObserver` or `PerformanceObserver`
   callback in a frame of another origin is now made in that frame. It could

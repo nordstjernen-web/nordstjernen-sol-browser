@@ -92,6 +92,7 @@ struct ns_js {
     gboolean      sight_memo_result;
     GHashTable   *frame_csps;
     GHashTable   *frame_posts;
+    GHashTable   *frame_initiators;
     GHashTable   *frame_windows;
     GArray       *font_ready_resolvers;
     gboolean      fonts_loadingdone_armed;
@@ -102,6 +103,7 @@ struct ns_js {
     ns_js_mutated_cb mut_cb;
     gpointer      mut_user_data;
     ns_js_navigate_cb nav_cb;
+    char         *nav_initiator;
     gpointer      nav_user_data;
     ns_js_download_cb download_cb;
     gpointer      download_user_data;

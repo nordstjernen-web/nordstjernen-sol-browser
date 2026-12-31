@@ -122,6 +122,7 @@ struct ns_browser {
     gboolean        size_pass;
     gboolean        relaying;
     char           *pending_nav;
+    char           *pending_nav_initiator;
     gboolean        soft_nav_pushed;
     char           *pending_download;
     char           *pending_clipboard;
@@ -1172,13 +1173,21 @@ browser_resolve_navigation(ns_browser *b, const char *href)
     return abs;
 }
 
+static void
+browser_set_pending_nav(ns_browser *b, char *url)
+{
+    g_free(b->pending_nav);
+    b->pending_nav = url;
+    g_free(b->pending_nav_initiator);
+    b->pending_nav_initiator = ns_js_take_nav_initiator(b->js);
+}
+
 static void browser_js_navigate(const char *url, gboolean reload, gpointer ud)
 {
     (void)reload;
     ns_browser *b = ud;
     if (!b || !url || !*url) return;
-    g_free(b->pending_nav);
-    b->pending_nav = browser_resolve_navigation(b, url);
+    browser_set_pending_nav(b, browser_resolve_navigation(b, url));
 }
 
 static void browser_js_download(const char *url, const char *filename, gpointer ud)
@@ -3039,6 +3048,7 @@ ns_browser_tick(ns_browser *browser, int budget_ms)
         g_get_monotonic_time() >= browser->refresh_due_us) {
         browser->refresh_due_us = 0;
         browser->pending_nav = browser->refresh_url;
+        g_clear_pointer(&browser->pending_nav_initiator, g_free);
         browser->refresh_url = NULL;
     }
 
@@ -5317,8 +5327,8 @@ browser_perform_form_navigation(ns_browser *b, const ns_node *form,
         b->pending_post_len = sub.body_len;
         b->pending_post_body = g_steal_pointer(&sub.body);
         b->pending_post_ct = g_steal_pointer(&sub.content_type);
-        g_free(b->pending_nav);
-        b->pending_nav = abs_action;
+        ns_js_note_nav_initiator(b->js, ns_js_enclosing_frame(form), FALSE);
+        browser_set_pending_nav(b, abs_action);
         ns_js_form_submission_clear(&sub);
         return;
     }
@@ -5333,8 +5343,8 @@ browser_perform_form_navigation(ns_browser *b, const ns_node *form,
         return;
     }
     ns_js_form_submission_clear(&sub);
-    g_free(b->pending_nav);
-    b->pending_nav = full;
+    ns_js_note_nav_initiator(b->js, ns_js_enclosing_frame(form), FALSE);
+    browser_set_pending_nav(b, full);
 }
 
 static void
@@ -5798,6 +5808,33 @@ browser_link_href(ns_browser *browser, const ns_node *node, int x, int y,
         ? ns_box_hit_link(browser->layout, (double)x, (double)y) : NULL;
 }
 
+static gboolean
+browser_follow_link(ns_browser *browser, const ns_node *node, const char *href,
+                    gboolean save, const char *filename, gboolean new_tab)
+{
+    const ns_node *link = node;
+    while (link && !(browser_node_is_hyperlink(link) &&
+                     ns_element_get_attr(link, "href")))
+        link = link->parent;
+    const ns_node *frame = ns_js_enclosing_frame(link);
+    g_autofree char *framed_url = frame && browser->js
+        ? ns_js_link_url(browser->js, link) : NULL;
+    const char *url = framed_url ? framed_url : href;
+    if (save) {
+        if (ns_js_link_allows_downloads(browser->js, link))
+            browser_js_download(url, filename, browser);
+        return FALSE;
+    }
+    if (browser->js &&
+        ns_js_follow_link_in_frame(browser->js, link, TRUE, new_tab)) {
+        if (ns_js_consume_mutated(browser->js)) browser->dirty = TRUE;
+        return FALSE;
+    }
+    ns_js_note_nav_initiator(browser->js, frame, FALSE);
+    browser_set_pending_nav(browser, browser_resolve_navigation(browser, url));
+    return browser->pending_nav != NULL;
+}
+
 static char *
 browser_release_aux(ns_browser *browser, int x, int y, int button, int clicks,
                     int *out_changed, int *out_newtab)
@@ -5837,10 +5874,9 @@ browser_release_aux(ns_browser *browser, int x, int y, int button, int clicks,
         const char *download = NULL;
         const char *href = browser_link_href(browser, node, x, y, &download);
         if (href && *href && !download &&
-            ns_js_sandbox_allows_top_navigation(browser->js, node, TRUE)) {
-            browser->pending_nav = browser_resolve_navigation(browser, href);
-            if (out_newtab && browser->pending_nav) *out_newtab = 1;
-        }
+            browser_follow_link(browser, node, href, FALSE, NULL, TRUE) &&
+            out_newtab)
+            *out_newtab = 1;
     }
     return browser_finish_pointer_input(browser, out_changed);
 }
@@ -5953,13 +5989,11 @@ ns_browser_release_full(ns_browser *browser, int x, int y, int button,
     } else if (!prevented && !browser->pending_nav) {
         const char *download = NULL;
         const char *href = browser_link_href(browser, node, x, y, &download);
-        if (href && *href && download)
-            browser_js_download(href, download, browser);
-        else if (href && *href &&
-                 ns_js_sandbox_allows_top_navigation(browser->js, node, TRUE)) {
-            browser->pending_nav = browser_resolve_navigation(browser, href);
-            newtab = (mods & (2 | 8)) != 0;
-        }
+        gboolean wants_tab = (mods & (2 | 8)) != 0;
+        if (href && *href &&
+            browser_follow_link(browser, node, href, download != NULL,
+                                download, wants_tab))
+            newtab = wants_tab;
     }
     }
 
@@ -6745,6 +6779,15 @@ ns_browser_security(ns_browser *browser, const char **out_ip)
 }
 
 char *
+ns_browser_take_nav_initiator(ns_browser *browser)
+{
+    if (!browser || !browser->pending_nav_initiator) return NULL;
+    char *out = strdup(browser->pending_nav_initiator);
+    g_clear_pointer(&browser->pending_nav_initiator, g_free);
+    return out;
+}
+
+char *
 ns_browser_take_pending_nav(ns_browser *browser)
 {
     if (!browser || !browser->pending_nav) return NULL;
@@ -7109,6 +7152,7 @@ ns_browser_close(ns_browser *browser)
     g_free(browser->doc_charset);
     g_free(browser->doc_language);
     g_free(browser->pending_nav);
+    g_free(browser->pending_nav_initiator);
     g_free(browser->pending_download);
     g_free(browser->pending_clipboard);
     g_free(browser->pending_window_action);

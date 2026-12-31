@@ -219,7 +219,12 @@ cross-origin or opaque-origin frame's realm is built from scratch, so it
 shares no constructors or prototypes with its embedder, and it sees its
 parent only through a cross-origin proxy. The `sandbox` attribute is
 enforced (scripts, same-origin, forms, modals, popups, top navigation,
-downloads) and inherited by nested frames. `postMessage` checks the
+downloads) and inherited by nested frames. A link or form in a frame
+loads in that frame; leaving it (`_top`, `_parent`, `_blank`) asks the
+sandbox first. Whatever a frame's document navigates, itself, another
+frame or the page, is requested as that document: its origin decides the
+`Origin` header, `Sec-Fetch-Site` and `SameSite` cookies, and an opaque
+origin counts as cross-site. `postMessage` checks the
 target origin. A call made through a cross-origin window proxy
 (`postMessage`, `location.href`, `location.replace`, `close`, `focus`,
 `blur`) runs a native of the target document; an error it throws is
