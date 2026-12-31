@@ -24,7 +24,8 @@ typedef struct ns_js_drag_session ns_js_drag_session;
 typedef void (*ns_js_log_cb)(const char *line, gpointer user_data);
 typedef void (*ns_js_mutated_cb)(gpointer user_data);
 typedef void (*ns_js_navigate_cb)(const char *url, gboolean reload, gpointer user_data);
-typedef void (*ns_js_download_cb)(const char *url, const char *filename, gpointer user_data);
+typedef void (*ns_js_download_cb)(const char *url, const char *initiator,
+                                  const char *filename, gpointer user_data);
 typedef void (*ns_js_audio_cb)(const char *command, gpointer user_data);
 typedef gboolean (*ns_js_media_seek_cb)(const void *node, double seconds,
                                         gpointer user_data);
@@ -214,6 +215,9 @@ void   ns_js_note_nav_initiator(ns_js *js, const ns_node *frame,
 char  *ns_js_take_nav_initiator(ns_js *js);
 const ns_node *ns_js_enclosing_frame(const ns_node *node);
 char  *ns_js_link_url(ns_js *js, const ns_node *link);
+char *ns_js_node_requester(ns_js *js, const ns_node *node);
+const char *ns_js_link_download_name(ns_js *js, const ns_node *link,
+                                     const char *url);
 gboolean ns_js_link_allows_downloads(ns_js *js, const ns_node *link);
 gboolean ns_js_follow_link_in_frame(ns_js *js, const ns_node *link,
                                     gboolean user_activated, gboolean new_tab);

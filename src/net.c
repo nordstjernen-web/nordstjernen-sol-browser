@@ -9624,6 +9624,7 @@ ns_net_request_async_document(const char         *url,
 void
 ns_net_download_async(const char         *url,
                       const char         *top_url,
+                      const char *const  *extra_headers,
                       GCancellable       *cancellable,
                       ns_net_chunk_fn     on_chunk,
                       gpointer            chunk_data,
@@ -9631,7 +9632,7 @@ ns_net_download_async(const char         *url,
                       gpointer            user_data)
 {
     ns_net_request_async_streaming_full(url, top_url, "GET", NULL, 0, NULL,
-                                        NULL, cancellable, on_chunk,
+                                        extra_headers, cancellable, on_chunk,
                                         chunk_data, TRUE, FALSE, callback,
                                         user_data);
 }

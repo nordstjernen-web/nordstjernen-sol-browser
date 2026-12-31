@@ -322,7 +322,13 @@ The renderer streams a download to a `.part` file in its cache (capped at
 16 GiB); the shell only moves the finished file into Downloads and marks
 its origin (quarantine attribute, `user.xdg.origin.url` or
 `Zone.Identifier`). Executable and installer types need the user's
-confirmation.
+confirmation. A web download is fetched as a navigation started by the
+document that holds the link, so `SameSite` cookies are withheld as for a
+link, and Safe Browsing is asked about its address and every redirect. The
+`download` attribute names only files of that document's origin (and
+`data:` and `blob:` ones); after a redirect to another origin the window
+takes the name from the final address. The file in Downloads is created
+exclusively.
 
 ### Automation servers
 

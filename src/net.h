@@ -205,6 +205,7 @@ void ns_net_request_async_document(const char         *url,
 
 void ns_net_download_async(const char         *url,
                            const char         *top_url,
+                           const char *const  *extra_headers,
                            GCancellable       *cancellable,
                            ns_net_chunk_fn     on_chunk,
                            gpointer            chunk_data,

@@ -24,6 +24,7 @@
 #include "css.h"
 #include "datetime.h"
 #include "dom.h"
+#include "download.h"
 #include "engine.h"
 #include "font.h"
 #include "forms.h"
@@ -1190,7 +1191,8 @@ static void browser_js_navigate(const char *url, gboolean reload, gpointer ud)
     browser_set_pending_nav(b, browser_resolve_navigation(b, url));
 }
 
-static void browser_js_download(const char *url, const char *filename, gpointer ud)
+static void browser_js_download(const char *url, const char *initiator,
+                                const char *filename, gpointer ud)
 {
     ns_browser *b = ud;
     if (!b || !url || !*url) return;
@@ -1201,6 +1203,7 @@ static void browser_js_download(const char *url, const char *filename, gpointer 
         g_free(abs);
         return;
     }
+    ns_download_note_request(target, initiator);
     g_free(b->pending_download);
     b->pending_download = g_strdup_printf("%s\t%s", target,
                                           filename ? filename : "");
@@ -5821,8 +5824,21 @@ browser_follow_link(ns_browser *browser, const ns_node *node, const char *href,
         ? ns_js_link_url(browser->js, link) : NULL;
     const char *url = framed_url ? framed_url : href;
     if (save) {
-        if (ns_js_link_allows_downloads(browser->js, link))
-            browser_js_download(url, filename, browser);
+        if (!ns_js_link_allows_downloads(browser->js, link)) return FALSE;
+        if (!browser->js) {
+            g_autofree char *base = browser_document_base(browser);
+            g_autofree char *resolved = ns_url_resolve(base, url);
+            browser_js_download(url, NULL,
+                                ns_url_same_origin(browser->base_url, resolved)
+                                    ? filename : NULL, browser);
+            return FALSE;
+        }
+        g_autofree char *link_url = ns_js_link_url(browser->js, link);
+        g_autofree char *requester = ns_js_node_requester(browser->js, link);
+        const char *file_url = link_url ? link_url : url;
+        browser_js_download(file_url, requester,
+                            ns_js_link_download_name(browser->js, link,
+                                                     file_url), browser);
         return FALSE;
     }
     if (browser->js &&

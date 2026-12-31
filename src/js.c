@@ -56420,8 +56420,11 @@ ns_element_activation_behavior(JSContext *ctx, const ns_node *act,
         if (save) {
             if (!ns_js_link_allows_downloads(js, act)) return JS_UNDEFINED;
             g_autofree char *abs_url = ns_js_link_url(js, act);
-            const char *dl = ns_element_get_attr(act, "download");
-            js->download_cb(abs_url ? abs_url : href, dl, js->download_user_data);
+            const char *file_url = abs_url ? abs_url : href;
+            g_autofree char *requester = ns_js_node_requester(js, act);
+            js->download_cb(file_url, requester,
+                            ns_js_link_download_name(js, act, file_url),
+                            js->download_user_data);
             return JS_UNDEFINED;
         }
         if (href && *href) {
@@ -83652,7 +83655,7 @@ ns_form_target_leaves_frame(const char *target)
                       g_ascii_strcasecmp(target, "_parent") == 0);
 }
 
-static char *
+char *
 ns_js_node_requester(ns_js *js, const ns_node *node)
 {
     g_autofree char *origin = ns_js_holder_origin(js, node);
@@ -83747,6 +83750,21 @@ ns_js_link_allows_downloads(ns_js *js, const ns_node *link)
         js->log_cb("Blocked a download: sandboxed document without "
                    "allow-downloads", js->log_user_data);
     return FALSE;
+}
+
+const char *
+ns_js_link_download_name(ns_js *js, const ns_node *link, const char *url)
+{
+    const char *name = link ? ns_element_get_attr(link, "download") : NULL;
+    if (!js || !name || !*name || !url) return NULL;
+    if (g_ascii_strncasecmp(url, "data:", 5) == 0 ||
+        g_ascii_strncasecmp(url, "blob:", 5) == 0)
+        return name;
+    g_autofree char *requester = ns_js_node_requester(js, link);
+    if (g_ascii_strncasecmp(url, "file:", 5) == 0)
+        return requester && g_ascii_strncasecmp(requester, "file:", 5) == 0
+            ? name : NULL;
+    return ns_url_same_origin(requester, url) ? name : NULL;
 }
 
 static gboolean

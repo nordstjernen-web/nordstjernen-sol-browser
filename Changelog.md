@@ -3,6 +3,10 @@ Changelog:
 
 1.0.61-dev:
 ======
+* Security: a download is fetched as a navigation the page's document
+  started, is refused when Safe Browsing lists its address or one it is
+  redirected to, and takes the name in `download` only for files of the
+  page's own origin. Two downloads can no longer pick the same file.
 * Security: a service worker script that a redirect leads to is refused,
   and only documents of the page's own origin can register one.
 * Security: a script admitted by its address can no longer `import()`

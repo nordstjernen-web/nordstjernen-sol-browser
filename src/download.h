@@ -20,6 +20,7 @@ enum {
     NS_DOWNLOAD_FAILED = 2,
 };
 
+void     ns_download_note_request(const char *url, const char *initiator);
 long     ns_download_start(const char *url, const char *top_url);
 gboolean ns_download_poll(long id, ns_download_status *out);
 void     ns_download_cancel(long id);
