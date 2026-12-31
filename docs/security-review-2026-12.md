@@ -18,7 +18,7 @@ Fix these two first. The three low issues were found by reading the code and wer
 
 The review does not cover every file. The areas most exposed to hostile input were read first, and large parts of the DOM, CSS, layout and script code were not read. The last section lists what was left out.
 
-The findings describe unfixed vulnerabilities as of commit `742945c7`. Finding 1 has been fixed since; its section says how.
+The findings describe unfixed vulnerabilities as of commit `742945c7`. Findings 1 and 2 have been fixed since; their sections say how.
 
 ## Findings at a glance
 
@@ -89,6 +89,8 @@ SECRET-CSRF-TOKEN none=1; lax=1; strict=1
 It worked from a plain and a sandboxed frame. When the `b.localhost` page was opened on its own, the stylesheet was rejected and no cookies were sent. The credentialed request was also seen in the windowed browser. The frame could not read the image pixels or the stylesheet rules directly.
 
 **Fix.** Pass the frame's own document address as the requester for all of these loads, with the top page as the top-level site, as the script loaders already do. Judge the stylesheet type check against the frame's origin.
+
+**Fixed.** All of these loads, media, posters and detached images included, take their requester from `ns_js_node_request_headers` in `src/js.c`: the document they stand in, with the page as the top-level site, or an opaque origin for a sandboxed one. The stylesheet type is judged against that document, and always for an opaque one.
 
 ### 3. A compromised renderer can forge the sender of a popup message (low)
 

@@ -216,6 +216,11 @@ char  *ns_js_take_nav_initiator(ns_js *js);
 const ns_node *ns_js_enclosing_frame(const ns_node *node);
 char  *ns_js_link_url(ns_js *js, const ns_node *link);
 char *ns_js_node_requester(ns_js *js, const ns_node *node);
+unsigned ns_js_mark_document_sandbox(ns_node *doc, const char *csp_header,
+                                     gboolean untrusted_transport);
+char **ns_js_node_request_headers(const ns_node *node, const char *page_url,
+                                  const char *const *base,
+                                  const char **requester);
 const char *ns_js_link_download_name(ns_js *js, const ns_node *link,
                                      const char *url);
 gboolean ns_js_link_allows_downloads(ns_js *js, const ns_node *link);

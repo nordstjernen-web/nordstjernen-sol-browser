@@ -20,6 +20,7 @@
 #include "dom.h"
 #include "image.h"
 #include "layout.h"
+#include "js.h"
 #include "net.h"
 #include "ns_trace.h"
 #include "video_decode.h"
@@ -726,6 +727,18 @@ ns_video_url_audio_safe(const char *url)
 }
 
 static void
+ns_video_fetch_media(ns_video_cache *cache, const ns_node *dom,
+                     const char *url, GAsyncReadyCallback done,
+                     gpointer user_data)
+{
+    const char *requester = NULL;
+    g_auto(GStrv) client = ns_js_node_request_headers(dom, cache->base_url,
+                                                      NULL, &requester);
+    ns_net_fetch_media_async(url, requester, (const char *const *)client, NULL,
+                             done, user_data);
+}
+
+static void
 ns_video_audio_start(ns_video_cache *cache, ns_video *v)
 {
     if (v && g_getenv("NS_DBG_AUDIO"))
@@ -741,8 +754,8 @@ ns_video_audio_start(ns_video_cache *cache, ns_video *v)
         pa->video = v;
         pa->cache = cache;
         g_ptr_array_add(cache->pending, pa);
-        ns_net_fetch_media_async(v->url, cache->base_url, NULL,
-                                 on_msaudio_fetched, pa);
+        ns_video_fetch_media(cache, v->dom_node, v->url, on_msaudio_fetched,
+                             pa);
         return;
     }
     const char *src = v->audio_file;
@@ -1609,8 +1622,7 @@ ns_video_check_audio_attr(ns_video_cache *cache, ns_video *v,
     pa->video = v;
     pa->cache = cache;
     g_ptr_array_add(cache->pending, pa);
-    ns_net_fetch_media_async(asrc, cache->base_url, NULL, on_msaudio_fetched,
-                             pa);
+    ns_video_fetch_media(cache, dom, asrc, on_msaudio_fetched, pa);
 }
 
 static void
@@ -1626,8 +1638,7 @@ ns_video_refresh_growing_stream(ns_video_cache *cache, ns_video *v,
     pe->video = v;
     pe->cache = cache;
     g_ptr_array_add(cache->pending, pe);
-    ns_net_fetch_media_async(base, cache->base_url, NULL, on_extend_fetched,
-                             pe);
+    ns_video_fetch_media(cache, v->dom_node, base, on_extend_fetched, pe);
     g_free(base);
     ns_video_check_audio_attr(cache, v, v->dom_node);
 }
@@ -1646,8 +1657,7 @@ ns_video_note_stream_version(ns_video_cache *cache, ns_video *v,
     pe->video = v;
     pe->cache = cache;
     g_ptr_array_add(cache->pending, pe);
-    ns_net_fetch_media_async(abs_url, cache->base_url, NULL,
-                             on_extend_fetched, pe);
+    ns_video_fetch_media(cache, dom, abs_url, on_extend_fetched, pe);
     ns_video_check_audio_attr(cache, v, dom);
 }
 
@@ -2694,8 +2704,7 @@ ns_video_discover_track(ns_video_cache *cache, ns_video *v, const ns_node *dom)
     pt->video = v;
     pt->cache = cache;
     g_ptr_array_add(cache->pending, pt);
-    ns_net_fetch_media_async(abs, cache->base_url, NULL, on_track_fetched,
-                             pt);
+    ns_video_fetch_media(cache, dom, abs, on_track_fetched, pt);
     g_free(abs);
 }
 
@@ -2795,13 +2804,25 @@ ns_video_cache_start(ns_video_cache *cache, const ns_node *dom, ns_box *box,
     pv->video = v;
     pv->cache = cache;
     g_ptr_array_add(cache->pending, pv);
-    const char *media_headers[3] = { "X-ND-Resource-Type: media", NULL, NULL };
-    if (anonymous)
-        media_headers[1] = ns_url_same_origin(abs_url, cache->base_url)
-            ? "X-ND-Credentials: same-origin"
-            : "X-ND-Credentials: omit";
-    ns_net_request_async(abs_url, cache->base_url, "GET", NULL, 0, NULL,
-                         media_headers, NULL, on_video_fetched, pv);
+    const char *requester = NULL;
+    static const char *const media_headers[] = {
+        "X-ND-Resource-Type: media", NULL
+    };
+    g_auto(GStrv) headers = ns_js_node_request_headers(
+        dom, cache->base_url, media_headers, &requester);
+    gboolean opaque = g_strv_contains((const char *const *)headers,
+                                      "X-ND-Opaque-Origin: 1");
+    if (anonymous) {
+        guint n = g_strv_length(headers);
+        headers = g_renew(char *, headers, n + 2);
+        headers[n] = g_strdup(
+            !opaque && ns_url_same_origin(abs_url, requester)
+                ? "X-ND-Credentials: same-origin" : "X-ND-Credentials: omit");
+        headers[n + 1] = NULL;
+    }
+    ns_net_request_async(abs_url, requester, "GET", NULL, 0, NULL,
+                         (const char *const *)headers, NULL, on_video_fetched,
+                         pv);
 
     const char *asrc = ns_element_get_attr(dom, "data-audio-src");
     if (asrc && *asrc &&
@@ -2814,8 +2835,7 @@ ns_video_cache_start(ns_video_cache *cache, const ns_node *dom, ns_box *box,
         pa->video = v;
         pa->cache = cache;
         g_ptr_array_add(cache->pending, pa);
-        ns_net_fetch_media_async(asrc, cache->base_url, NULL,
-                                 on_msaudio_fetched, pa);
+        ns_video_fetch_media(cache, dom, asrc, on_msaudio_fetched, pa);
     }
 
     if (poster_abs && *poster_abs) {
@@ -2825,9 +2845,12 @@ ns_video_cache_start(ns_video_cache *cache, const ns_node *dom, ns_box *box,
         pp->video = v;
         pp->cache = cache;
         g_ptr_array_add(cache->pending, pp);
+        g_auto(GStrv) poster_client = ns_js_node_request_headers(
+            dom, cache->base_url, NULL, &requester);
         g_auto(GStrv) pheaders = ns_net_image_request_headers(
-            poster_abs, cache->base_url, NULL, anonymous);
-        ns_net_request_async(poster_abs, cache->base_url, "GET", NULL, 0, NULL,
+            poster_abs, requester, (const char *const *)poster_client, NULL,
+            anonymous);
+        ns_net_request_async(poster_abs, requester, "GET", NULL, 0, NULL,
                              (const char *const *)pheaders,
                              NULL, on_poster_fetched, pp);
     }

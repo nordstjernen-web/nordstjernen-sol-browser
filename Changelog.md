@@ -3,6 +3,11 @@ Changelog:
 
 1.0.61-dev:
 ======
+* Security: stylesheets, fonts, images, media and scripts in a frame are
+  requested as the frame's document, where most were requested as the page
+  around it, with that page's cookies. A frame of another site could load
+  a page of the embedding site as a stylesheet and read text from it. A
+  sandboxed document's requests carry no `SameSite` cookies.
 * Security: a download is fetched as a navigation the page's document
   started, is refused when Safe Browsing lists its address or one it is
   redirected to, and takes the name in `download` only for files of the

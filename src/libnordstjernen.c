@@ -1670,6 +1670,8 @@ browser_build_from_doc(ns_node *doc, char *base, int viewport_width,
     g_pending_cross_origin_isolated = FALSE;
     if (cross_origin_isolated)
         ns_net_coep_register(doc, url);
+    ns_js_mark_document_sandbox(doc, csp_header,
+                                g_pending_untrusted_transport);
     if (ns_config_get()->speculative_preload)
         ns_engine_speculative_preload(doc, base, FALSE);
 

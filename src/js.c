@@ -587,6 +587,8 @@ static JSContext *ns_js_node_realm_context(ns_js *js, const ns_node *node);
 static JSContext *ns_js_detached_tree_realm(ns_js *js, const ns_node *node,
                                             gboolean search_tree);
 static JSContext *ns_js_node_script_realm(ns_js *js, const ns_node *node);
+static char **ns_js_realm_request_headers(ns_js *js, JSContext *realm,
+                                          const char *const *base);
 static JSValue ns_realm_proto_for(ns_js *js, JSContext *realm, JSValueConst proto);
 static JSValue ns_js_ctx_proto(ns_js *js, JSContext *ctx, JSValueConst proto);
 static void ns_realm_adopt_engine_event(ns_js *js, JSContext *realm,
@@ -13451,7 +13453,9 @@ ns_fontface_load(JSContext *ctx, JSValueConst this_val,
         return loaded;
     }
     g_autofree char *base = ns_js_doc_base_url(js);
+    g_auto(GStrv) client = ns_js_realm_request_headers(js, ctx, NULL);
     ns_font_request(family, url, base, ns_js_realm_url_or_current(js, ctx),
+                    (const char *const *)client,
                     ns_fontface_descriptors(ctx, this_val));
     JSValue data[1] = { (JSValue)this_val };
     JSValue idle = JS_NewCFunctionData(ctx, ns_fontface_fonts_idle, 1, 0, 1,
@@ -29945,7 +29949,9 @@ ns_worker_font_request_on_owner(gpointer data)
 {
     ns_worker_font_req *r = data;
     ns_worker_owner_received(r->host);
+    static const char *const opaque[] = { "X-ND-Opaque-Origin: 1", NULL };
     ns_font_request(r->family, r->url, r->host->url, r->host->url,
+                    r->host->opaque_origin ? opaque : NULL,
                     r->descriptors);
     if (ns_font_pending_count() > 0)
         ns_font_add_idle_cb(ns_worker_font_idle, r);
@@ -32745,8 +32751,9 @@ ns_worker_fetch_script(ns_worker_host *host, const char *url,
     }
 
     GError *err = NULL;
-    static const char *const import_headers[] = {
-        "X-ND-Fetch-Dest: script", NULL };
+    const char *import_headers[] = {
+        "X-ND-Fetch-Dest: script",
+        host && host->opaque_origin ? "X-ND-Opaque-Origin: 1" : NULL, NULL };
     static const char *const worker_headers[] = {
         "X-ND-Fetch-Dest: worker", NULL };
     static const char *const service_headers[] = {
@@ -57379,8 +57386,18 @@ ns_js_start_image_load(ns_js *js, ns_node *el, const char *src)
     const ns_node *owner_doc = el;
     while (owner_doc && owner_doc->kind != NS_NODE_DOCUMENT)
         owner_doc = owner_doc->parent;
-    r->img = ns_image_cache_get_for_doc(js->image_cache, abs_url,
-                                        base ? base : abs_url, owner_doc,
+    JSContext *maker = NULL;
+    if (!owner_doc) {
+        maker = ns_js_detached_tree_realm(js, el, TRUE);
+        if (!maker) maker = js->ctx;
+    }
+    const char *requester = maker ? ns_js_realm_url_or_current(js, maker)
+                                  : NULL;
+    g_auto(GStrv) client = maker
+        ? ns_js_realm_request_headers(js, maker, NULL)
+        : ns_js_node_request_headers(el, ns_js_top_url(js), NULL, &requester);
+    r->img = ns_image_cache_get_for_doc(js->image_cache, abs_url, requester,
+                                        (const char *const *)client, owner_doc,
                                         ns_net_fetch_priority_hint(
                                             ns_element_get_attr(el, "fetchpriority")),
                                         ns_net_crossorigin_is_anonymous(
@@ -58900,8 +58917,10 @@ ns_media_audio_open(JSContext *ctx, JSValueConst this_val, ns_node *el,
             f->token = g_strdup(token);
             f->url = g_strdup(target);
             g_ptr_array_add(js->media_helper_fetches, f);
+            g_auto(GStrv) client = ns_js_realm_request_headers(js, ctx, NULL);
             ns_net_fetch_media_async(target, ns_js_realm_url_or_current(js, ctx),
-                                     NULL, ns_media_helper_fetched, f);
+                                     (const char *const *)client, NULL,
+                                     ns_media_helper_fetched, f);
         }
     }
     g_free(token);
@@ -77635,10 +77654,12 @@ ns_js_module_prefetch_release(const ns_js *js)
 }
 
 static void
-ns_js_module_prefetch_begin(ns_js *js, const char *module_url,
+ns_js_module_prefetch_begin(ns_js *js, JSContext *ctx, const char *module_url,
                             const char *src, gsize len)
 {
-    if (!js || js->worker_host || !js->current_url) return;
+    if (!js || js->worker_host || !js->current_url ||
+        !ns_js_realm_is_main(js, ctx) || ns_js_document_origin_is_opaque(js))
+        return;
     ns_js_module_prefetch_owner(js);
     if (module_url && ns_url_is_http_or_https(module_url) &&
         g_module_prefetch_seen)
@@ -77650,7 +77671,7 @@ static JSValue
 ns_js_compile_module_cached(JSContext *ctx, const char *src, gsize len,
                             const char *module_name)
 {
-    ns_js_module_prefetch_begin(js_from_ctx(ctx), module_name, src, len);
+    ns_js_module_prefetch_begin(js_from_ctx(ctx), ctx, module_name, src, len);
     GString *key_buf = g_string_new("module");
     g_string_append_c(key_buf, '\0');
     g_string_append(key_buf, module_name ? module_name : "");
@@ -77927,6 +77948,10 @@ ns_js_module_loader(JSContext *ctx, const char *module_name, void *opaque,
         g_ptr_array_add(headers, (gpointer)"X-ND-Opaque-Origin: 1");
     if (cross_origin)
         g_ptr_array_add(headers, (gpointer)"X-ND-Credentials: omit");
+    g_autofree char *top_marker = js && !js->worker_host &&
+        (opaque_origin || g_strcmp0(top_url, ns_js_top_url(js)) != 0)
+            ? ns_js_top_level_marker(js) : NULL;
+    if (top_marker) g_ptr_array_add(headers, top_marker);
     g_ptr_array_add(headers, NULL);
     ns_response *resp = ns_js_fetch_subresource(js, module_name, top_url,
         (const char *const *)headers->pdata, &err, "script", &info);
@@ -78610,8 +78635,12 @@ ns_js_run_script_element(ns_js *js, ns_node *n, const char *origin)
         gboolean loaded = FALSE;
         ns_perf_resource_info info = { 0 };
         ns_js_element_perf_info(js, n, &info);
+        const char *requester = NULL;
+        g_auto(GStrv) headers = ns_js_node_request_headers(
+            n, ns_js_top_url(js),
+            ns_net_accept_headers_for(NS_FETCH_DEST_SCRIPT), &requester);
         ns_response *resp = ns_js_fetch_subresource(js, abs_url, origin,
-            ns_net_accept_headers_for(NS_FETCH_DEST_SCRIPT), &err, "script",
+            (const char *const *)headers, &err, "script",
             &info);
         if (resp && resp->final_url && strcmp(resp->final_url, abs_url) != 0 &&
             ((g_str_has_prefix(origin, "https://") &&
@@ -78915,12 +78944,16 @@ static void
 ns_js_module_prefetch_scripts(ns_js *js, GArray *tasks, const char *origin)
 {
     if (!js || js->worker_host || !js->current_url || !tasks) return;
+    if (ns_js_document_origin_is_opaque(js) ||
+        g_strcmp0(js->current_url, ns_js_top_url(js)) != 0)
+        return;
     ns_js_module_prefetch_owner(js);
     for (guint i = 0; i < tasks->len; i++) {
         const ns_node *n = g_array_index(tasks, ns_script_task, i).node;
         const char *src = n ? ns_element_get_attr(n, "src") : NULL;
         if (!src || !*src || !ns_script_type_is_module(n) ||
-            ns_element_get_attr(n, NS_SCRIPT_ALREADY_STARTED))
+            ns_element_get_attr(n, NS_SCRIPT_ALREADY_STARTED) ||
+            ns_js_node_frame(n->parent))
             continue;
         char *abs_url = ns_js_resolve_against_base(js, n, origin, src);
         if (abs_url && ns_js_module_script_fetch_allowed(js, n, abs_url, origin))
@@ -79344,7 +79377,7 @@ ns_link_result_reusable(const ns_link_fetch *st, long status)
 
 static void
 ns_link_fetch_start(ns_js *js, ns_link_fetch *st, const ns_node *n,
-                    const char *abs_url, const char *origin)
+                    const char *abs_url)
 {
     gpointer seen = js->link_results
         ? g_hash_table_lookup(js->link_results, abs_url) : NULL;
@@ -79368,8 +79401,11 @@ ns_link_fetch_start(ns_js *js, ns_link_fetch *st, const ns_node *n,
         : NS_FETCH_DEST_STYLE;
     st->url = g_strdup(abs_url);
     st->start_us = g_get_monotonic_time();
-    ns_net_request_async(abs_url, origin, "GET", NULL, 0, NULL,
-                         ns_net_accept_headers_for(dest), NULL,
+    const char *requester = NULL;
+    g_auto(GStrv) headers = ns_js_node_request_headers(
+        n, ns_js_top_url(js), ns_net_accept_headers_for(dest), &requester);
+    ns_net_request_async(abs_url, requester, "GET", NULL, 0, NULL,
+                         (const char *const *)headers, NULL,
                          ns_link_fetch_done, st);
 }
 
@@ -79394,7 +79430,7 @@ ns_js_load_link_element(ns_js *js, ns_node *n, const char *origin)
     if (g_str_has_prefix(abs_url, "data:"))
         ns_link_fetch_settle(st, 200);
     else
-        ns_link_fetch_start(js, st, n, abs_url, origin);
+        ns_link_fetch_start(js, st, n, abs_url);
 }
 
 static gboolean
@@ -79633,7 +79669,11 @@ ns_js_preload_inserted_script(ns_js *js, const ns_node *script,
                                   ns_element_get_attr(script, "nonce"),
                                   FALSE))
         return;
-    ns_engine_preload_script(abs_url, origin);
+    const char *requester = NULL;
+    g_auto(GStrv) headers = ns_js_node_request_headers(
+        script, ns_js_top_url(js),
+        ns_net_accept_headers_for(NS_FETCH_DEST_SCRIPT), &requester);
+    ns_engine_preload_script(abs_url, origin, (const char *const *)headers);
 }
 
 static void
@@ -81569,8 +81609,14 @@ ns_js_run_iframe_scripts(ns_js *js, ns_node *content_root,
                 GError *err = NULL;
                 ns_perf_resource_info info = { 0 };
                 ns_js_element_perf_info(js, n, &info);
+                const char *requester = NULL;
+                g_auto(GStrv) headers = ns_js_node_request_headers(
+                    n, ns_js_top_url(js),
+                    ns_net_accept_headers_for(NS_FETCH_DEST_SCRIPT),
+                    &requester);
                 ns_response *r = ns_js_fetch_subresource(js, abs_url, origin,
-                                                         NULL, &err, "script",
+                                                         (const char *const *)
+                                                         headers, &err, "script",
                                                          &info);
                 gboolean nosniff_blocked = r &&
                     ns_net_header_is_nosniff(r->x_content_type_options) &&
@@ -83563,21 +83609,29 @@ ns_js_add_csp_header(ns_js *js, const char *header_value)
     }
 }
 
+unsigned
+ns_js_mark_document_sandbox(ns_node *doc, const char *csp_header,
+                            gboolean untrusted_transport)
+{
+    g_autofree char *tokens = ns_csp_header_sandbox_tokens(csp_header);
+    unsigned sandbox = tokens ? ns_sandbox_from_policy_lines(tokens) : 0;
+    if (untrusted_transport) {
+        unsigned granted = tokens ? sandbox : ~0u;
+        sandbox = (granted | NS_SANDBOX_ACTIVE) & ~NS_SANDBOX_ALLOW_SAME_ORIGIN;
+    }
+    if (doc && (sandbox & NS_SANDBOX_ACTIVE))
+        ns_node_extra_get(doc)->sandbox_flags = sandbox;
+    return sandbox;
+}
+
 void
 ns_js_set_document_sandbox(ns_js *js, ns_node *doc, const char *csp_header,
                            gboolean untrusted_transport)
 {
     if (!js) return;
-    g_autofree char *tokens = ns_csp_header_sandbox_tokens(csp_header);
     ns_js_frame_origins_changed(js);
-    js->document_sandbox = tokens ? ns_sandbox_from_policy_lines(tokens) : 0;
-    if (untrusted_transport) {
-        unsigned granted = tokens ? js->document_sandbox : ~0u;
-        js->document_sandbox =
-            (granted | NS_SANDBOX_ACTIVE) & ~NS_SANDBOX_ALLOW_SAME_ORIGIN;
-    }
-    if (doc && (js->document_sandbox & NS_SANDBOX_ACTIVE))
-        ns_node_extra_get(doc)->sandbox_flags = js->document_sandbox;
+    js->document_sandbox = ns_js_mark_document_sandbox(doc, csp_header,
+                                                       untrusted_transport);
     if (!ns_js_document_origin_is_opaque(js)) return;
     if (doc) doc->flags |= NS_NODE_SANDBOX_OPAQUE;
     ns_storage_load_for(js, js->current_url);
@@ -83653,6 +83707,60 @@ ns_form_target_leaves_frame(const char *target)
     return target && (g_ascii_strcasecmp(target, "_top") == 0 ||
                       g_ascii_strcasecmp(target, "_blank") == 0 ||
                       g_ascii_strcasecmp(target, "_parent") == 0);
+}
+
+char **
+ns_js_node_request_headers(const ns_node *node, const char *page_url,
+                           const char *const *base, const char **requester)
+{
+    const char *url = NULL;
+    gboolean opaque = FALSE;
+    const ns_node *holder = node && node->kind != NS_NODE_DOCUMENT
+        ? node->parent : node;
+    for (const ns_node *frame = ns_js_node_frame(holder); frame && !url;
+         frame = ns_js_node_frame(frame->parent)) {
+        const char *own = ns_element_get_attr(frame, "data-nd-frame-url");
+        if (!own || !*own || g_ascii_strncasecmp(own, "about:", 6) == 0 ||
+            g_ascii_strncasecmp(own, "blob:", 5) == 0)
+            continue;
+        opaque = g_ascii_strncasecmp(own, "data:", 5) == 0;
+        url = opaque ? page_url : own;
+    }
+    unsigned sandbox = ns_iframe_effective_sandbox(holder);
+    if ((sandbox & NS_SANDBOX_ACTIVE) &&
+        !(sandbox & NS_SANDBOX_ALLOW_SAME_ORIGIN))
+        opaque = TRUE;
+    if (!url) url = page_url;
+    *requester = url;
+    GPtrArray *out = g_ptr_array_new();
+    for (int i = 0; base && base[i]; i++)
+        g_ptr_array_add(out, g_strdup(base[i]));
+    if (opaque)
+        g_ptr_array_add(out, g_strdup("X-ND-Opaque-Origin: 1"));
+    if (page_url && *page_url && !strpbrk(page_url, "\r\n") &&
+        (opaque || g_strcmp0(url, page_url) != 0))
+        g_ptr_array_add(out, g_strdup_printf("X-ND-Top-Level: %s", page_url));
+    g_ptr_array_add(out, NULL);
+    return (char **)g_ptr_array_free(out, FALSE);
+}
+
+static char **
+ns_js_realm_request_headers(ns_js *js, JSContext *realm,
+                            const char *const *base)
+{
+    GPtrArray *out = g_ptr_array_new();
+    for (int i = 0; base && base[i]; i++)
+        g_ptr_array_add(out, g_strdup(base[i]));
+    gboolean opaque = ns_js_realm_origin_is_opaque(js, realm);
+    if (opaque)
+        g_ptr_array_add(out, g_strdup("X-ND-Opaque-Origin: 1"));
+    if (opaque ||
+        g_strcmp0(ns_js_realm_url_or_current(js, realm), ns_js_top_url(js))) {
+        char *marker = ns_js_top_level_marker(js);
+        if (marker) g_ptr_array_add(out, marker);
+    }
+    g_ptr_array_add(out, NULL);
+    return (char **)g_ptr_array_free(out, FALSE);
 }
 
 char *

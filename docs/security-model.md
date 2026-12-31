@@ -271,6 +271,13 @@ hash sent to Google, never the address itself.
   Cookies live in a browser-owned SQLite store (`src/cookies.c`); the
   engine builds every `Cookie` header itself and keeps `HttpOnly`
   cookies out of `document.cookie`.
+- Every request a document causes, its stylesheets, fonts, images, media
+  and scripts included, is made as that document and not as the page
+  around it (`ns_js_node_request_headers`, `src/js.c`). A document with an
+  opaque origin, such as a sandboxed frame or a page whose policy says
+  `sandbox`, is cross-site to everything: its requests carry
+  `SameSite=None` cookies at most, and none while third-party cookies are
+  blocked.
 - `file:` documents are opaque origins: a local page cannot read other
   local files.
 - Only `https:` and real loopback hosts are trustworthy origins.
