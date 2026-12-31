@@ -3,6 +3,9 @@ Changelog:
 
 1.0.61-dev:
 ======
+* Security: a `blob:` address answers only the document origin that made it.
+  A sandboxed frame carries the address of its site, so it could read the
+  site's blobs, and the site the frame's, when it learned the address.
 * Security: a request that a frame's document starts by following a link,
   sending a form or setting `location` is sent as that document, where it
   was sent as the embedding page. A frame of another site could post a form

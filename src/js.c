@@ -155,6 +155,7 @@ struct ns_worker_host {
     char         *base_url;
     char         *name;
     char         *origin;
+    char         *blob_owner;
     char         *inline_script;
     gsize         inline_script_len;
     gboolean      is_module;
@@ -419,7 +420,10 @@ static void ns_js_process_pending_iframes(ns_js *js);
 static void ns_js_schedule_iframe_src_change(ns_js *js, ns_node *iframe);
 static void ns_js_mark_frame_navigated(ns_node *frame);
 static void ns_js_lazy_frame_loading_changed(ns_js *js, ns_node *iframe);
-static GBytes *ns_js_blob_url_lookup(ns_js *js, const char *url, char **out_type);
+static GBytes *ns_js_blob_url_lookup(ns_js *js, JSContext *ctx, const char *url,
+                                     char **out_type);
+static gboolean ns_js_blob_url_owned_by_realm(ns_js *js, JSContext *ctx,
+                                              const char *url);
 static void ns_slot_note_child_change(ns_js *js, ns_node *parent);
 static void ns_slot_note_attr_change(ns_js *js, ns_node *target,
                                      const char *name);
@@ -12457,8 +12461,7 @@ ns_js_fetch(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
     }
     if (g_str_has_prefix(url, "blob:")) {
         char *btype = NULL;
-        GBytes *b = ns_net_blob_url_visible_to(url, top)
-            ? ns_js_blob_url_lookup(st->js, url, &btype) : NULL;
+        GBytes *b = ns_js_blob_url_lookup(st->js, ctx, url, &btype);
         ns_response *resp = g_new0(ns_response, 1);
         if (b) {
             gsize blen = 0;
@@ -12469,9 +12472,11 @@ ns_js_fetch(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
                                           : "application/octet-stream");
             resp->body = g_byte_array_sized_new(blen);
             g_byte_array_append(resp->body, data, blen);
+            g_bytes_unref(b);
         } else {
             resp->error = g_strdup("blob URL not found");
         }
+        g_free(btype);
         ns_js_fetch_delivery *d = g_new0(ns_js_fetch_delivery, 1);
         d->st = st;
         d->resp = resp;
@@ -25616,6 +25621,11 @@ ns_xhr_send(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
         g_free(st->url);
         st->url = secure_url;
     }
+    if (g_str_has_prefix(st->url, "blob:") &&
+        !ns_js_blob_url_owned_by_realm(_js, ctx, st->url)) {
+        g_free(st->url);
+        st->url = g_strdup("blob:null/unavailable");
+    }
     st->origin_url = g_strdup(xhr_doc_url);
     st->opaque_origin = ns_js_realm_origin_is_opaque(_js, ctx);
     st->start_ms = ns_perf_now_ms(_js);
@@ -27312,6 +27322,7 @@ ns_text_decoder_decode(JSContext *ctx, JSValueConst this_val,
 typedef struct {
     GBytes *bytes;
     char   *type;
+    char   *owner;
 } ns_blob_entry;
 
 static void
@@ -27321,11 +27332,31 @@ ns_blob_entry_free(gpointer p)
     if (!e) return;
     if (e->bytes) g_bytes_unref(e->bytes);
     g_free(e->type);
+    g_free(e->owner);
     g_free(e);
 }
 
 static GPtrArray *g_blob_js_registry = NULL;
 static GMutex     g_blob_js_registry_lock;
+
+static char *
+ns_js_realm_blob_owner(ns_js *js, JSContext *ctx)
+{
+    ns_worker_host *host = js->worker_host;
+    if (host)
+        return host->blob_owner ? g_strdup(host->blob_owner)
+             : host->opaque_origin || !host->origin || !*host->origin
+                 ? g_strdup_printf("null:%p", (void *)host)
+                 : g_strdup(host->origin);
+    ns_node *frame = ns_js_frame_of_realm(js, ctx);
+    ns_origin_identity id = { 0 };
+    if ((!frame && !ns_js_realm_is_main(js, ctx)) ||
+        !ns_js_frame_origin_identity(js, frame, &id))
+        return g_strdup_printf("null:%p", (void *)ctx);
+    return id.opaque || !id.origin
+        ? g_strdup_printf("null:%p", (const void *)id.opaque)
+        : g_strdup(id.origin);
+}
 
 static ns_blob_entry *
 ns_blob_entry_new_for_object(JSContext *ctx, JSValueConst obj)
@@ -27343,6 +27374,8 @@ ns_blob_entry_new_for_object(JSContext *ctx, JSValueConst obj)
     ns_blob_entry *e = g_new0(ns_blob_entry, 1);
     e->bytes = g_bytes_new_take(bytes, len);
     e->type = type;
+    ns_js *js = js_from_ctx(ctx);
+    if (js) e->owner = ns_js_realm_blob_owner(js, ctx);
     return e;
 }
 
@@ -27443,8 +27476,10 @@ ns_js_blob_url_owned_by_realm(ns_js *js, JSContext *ctx, const char *url)
     if (!js || !url || !g_str_has_prefix(url, "blob:") ||
         ns_js_realm_is_retired(js, ctx))
         return FALSE;
-    const char *doc_url = ns_js_realm_url_or_current(js, ctx);
-    return ns_net_blob_url_visible_to(url, doc_url);
+    GBytes *bytes = ns_js_blob_url_lookup(js, ctx, url, NULL);
+    if (!bytes) return FALSE;
+    g_bytes_unref(bytes);
+    return TRUE;
 }
 
 static JSValue
@@ -27494,16 +27529,27 @@ ns_window_url_revoke_object(JSContext *ctx, JSValueConst this_val,
 }
 
 static GBytes *
-ns_js_blob_url_lookup(ns_js *js, const char *url, char **out_type)
+ns_js_blob_url_lookup(ns_js *js, JSContext *ctx, const char *url,
+                      char **out_type)
 {
     if (out_type) *out_type = NULL;
-    if (!js || !js->blob_urls || !url) return NULL;
-    const char *doc_url = ns_js_current_url(js);
-    if (*doc_url && !ns_net_blob_url_visible_to(url, doc_url)) return NULL;
-    ns_blob_entry *e = g_hash_table_lookup(js->blob_urls, url);
-    if (!e) return NULL;
-    if (out_type) *out_type = e->type;
-    return e->bytes;
+    if (!js || !url) return NULL;
+    g_autofree char *owner = ns_js_realm_blob_owner(js, ctx);
+    GBytes *found = NULL;
+    g_mutex_lock(&g_blob_js_registry_lock);
+    for (guint i = 0; g_blob_js_registry && i < g_blob_js_registry->len; i++) {
+        ns_js *holder = g_ptr_array_index(g_blob_js_registry, i);
+        ns_blob_entry *e = holder && holder->blob_urls
+            ? g_hash_table_lookup(holder->blob_urls, url) : NULL;
+        if (!e) continue;
+        if (g_strcmp0(e->owner, owner) == 0 && e->bytes) {
+            if (out_type) *out_type = g_strdup(e->type);
+            found = g_bytes_ref(e->bytes);
+        }
+        break;
+    }
+    g_mutex_unlock(&g_blob_js_registry_lock);
+    return found;
 }
 
 typedef struct ns_filereader_idle {
@@ -29817,6 +29863,7 @@ ns_worker_host_unref(ns_worker_host *host)
     g_strfreev(host->csp_headers);
     g_free(host->name);
     g_free(host->origin);
+    g_free(host->blob_owner);
     g_free(host->inline_script);
     g_free(host->scope);
     g_free(host->ext_id);
@@ -34824,13 +34871,13 @@ ns_worker_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *ar
     gboolean owner_opaque = ns_js_realm_origin_is_opaque(js, ctx);
     const char *owner_url = ns_js_calling_document_url(js, ctx);
     if (g_str_has_prefix(raw, "blob:")) {
-        GBytes *blob = ns_net_blob_url_visible_to(raw, owner_url)
-            ? ns_js_blob_url_lookup(js, raw, NULL) : NULL;
+        GBytes *blob = ns_js_blob_url_lookup(js, ctx, raw, NULL);
         if (blob) {
             gsize blob_len = 0;
             const guint8 *blob_data = g_bytes_get_data(blob, &blob_len);
             inline_script = ns_worker_script_text(blob_data, blob_len,
                                                   &inline_script_len);
+            g_bytes_unref(blob);
         } else {
             fails = TRUE;
         }
@@ -34939,6 +34986,7 @@ ns_worker_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *ar
     host->origin = opaque || owner_opaque ? g_strdup("null")
                                           : ns_url_origin_from(host->base_url);
     if (!host->origin) host->origin = g_strdup("");
+    if (!opaque) host->blob_owner = ns_js_realm_blob_owner(js, ctx);
     host->log_cb = js->log_cb;
     host->log_user_data = js->log_user_data;
     ns_worker_object_start(ctx, js, obj, host, "nd-js-worker");
@@ -57418,7 +57466,7 @@ ns_js_resource_origin_clean(ns_js *js, JSContext *ctx, const char *url,
     if (g_str_has_prefix(url, "data:")) return TRUE;
     const char *doc_url = ns_js_caller_document_url(js, ctx);
     if (g_str_has_prefix(url, "blob:"))
-        return ns_net_blob_url_visible_to(url, doc_url);
+        return ns_js_blob_url_owned_by_realm(js, ctx, url);
     gboolean opaque = ns_js_realm_origin_is_opaque(js, ctx);
     if (!opaque && ns_js_urls_same_origin(url, doc_url)) return TRUE;
     if (!cors_allow_origin ||
@@ -77645,16 +77693,6 @@ module_mime_acceptable(const char *content_type, ns_module_kind kind)
     return ok;
 }
 
-static GBytes *
-ns_js_module_blob(ns_js *js, const char *url)
-{
-    GBytes *own = ns_js_blob_url_lookup(js, url, NULL);
-    if (own) return g_bytes_ref(own);
-    const char *doc_url = js ? ns_js_current_url(js) : NULL;
-    if (!ns_net_blob_url_visible_to(url, doc_url)) return NULL;
-    return ns_js_net_blob_resolver(url, NULL, NULL);
-}
-
 static JSModuleDef *
 ns_js_load_module_bytes(ns_js *js, JSContext *ctx, const char *module_name,
                        GBytes *blob, ns_module_kind kind)
@@ -77744,7 +77782,7 @@ ns_js_module_loader(JSContext *ctx, const char *module_name, void *opaque,
         return m;
     }
     if (g_str_has_prefix(module_name, "blob:")) {
-        GBytes *blob = ns_js_module_blob(js, module_name);
+        GBytes *blob = ns_js_blob_url_lookup(js, ctx, module_name, NULL);
         if (!blob) {
             JS_ThrowReferenceError(ctx, "blob module URL not found: %s",
                                    module_name);
@@ -78435,11 +78473,14 @@ ns_js_run_script_element(ns_js *js, ns_node *n, const char *origin)
             return;
         }
         if (g_str_has_prefix(src, "blob:")) {
-            GBytes *b = ns_js_blob_url_lookup(js, src, NULL);
+            JSContext *realm = ns_js_node_script_realm(js, n);
+            GBytes *b = ns_js_blob_url_lookup(js, realm ? realm : js->ctx, src,
+                                              NULL);
             if (b) {
                 gsize blen = 0;
                 const char *data = g_bytes_get_data(b, &blen);
                 ns_js_eval_script_source(js, n, data, blen, src, is_module);
+                g_bytes_unref(b);
                 ns_js_dispatch_resource_event(js, n, "load");
             } else {
                 ns_js_dispatch_resource_event(js, n, "error");
