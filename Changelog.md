@@ -3,6 +3,8 @@ Changelog:
 
 1.0.61-dev:
 ======
+* Security (Windows): a frame from a Media Foundation decoder is copied
+  only when the buffer holds the whole picture the decoder announced.
 * Security: stylesheets, fonts, images, media and scripts in a frame are
   requested as the frame's document, where most were requested as the page
   around it, with that page's cookies. A frame of another site could load

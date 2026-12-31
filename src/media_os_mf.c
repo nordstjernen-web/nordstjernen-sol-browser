@@ -20,6 +20,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define NS_MF_MAX_DIM 16384
+
 typedef HRESULT (WINAPI *ns_mf_startup_fn)(ULONG, DWORD);
 typedef HRESULT (WINAPI *ns_mf_enum_fn)(GUID, UINT32, const MFT_REGISTER_TYPE_INFO *,
                                         const MFT_REGISTER_TYPE_INFO *,
@@ -600,6 +602,20 @@ mf_output_sample(DWORD size)
 }
 
 static int
+vdec_picture_fits(const ns_os_vdec *d, LONG pitch, DWORD held)
+{
+    if (d->out_width <= 0 || d->out_width > NS_MF_MAX_DIM ||
+        d->out_height <= 0 || d->out_height > NS_MF_MAX_DIM ||
+        d->vis_width <= 0 || d->vis_width > d->out_width ||
+        d->vis_height <= 0 || d->vis_height > d->out_height)
+        return 0;
+    LONG row = (LONG)((d->vis_width + 1) & ~1);
+    size_t rows = (size_t)d->out_height + ((size_t)d->out_height + 1) / 2;
+    return row <= pitch && d->out_width <= pitch &&
+           held >= (size_t)d->out_width * rows;
+}
+
+static int
 vdec_convert(ns_os_vdec *d, IMFSample *s, ns_os_frame *out)
 {
     IMFMediaBuffer *buf = NULL;
@@ -608,19 +624,26 @@ vdec_convert(ns_os_vdec *d, IMFSample *s, ns_os_frame *out)
     IMF2DBuffer *b2 = NULL;
     BYTE *base = NULL;
     LONG pitch = 0;
+    int locked2d = 0;
     if (SUCCEEDED(IMFMediaBuffer_QueryInterface(buf, &IID_IMF2DBuffer,
                                                 (void **)&b2)) &&
-        SUCCEEDED(IMF2DBuffer_Lock2D(b2, &base, &pitch)) && pitch > 0) {
-        ok = ns_os_frame_copy_nv12(out, base, (int)pitch,
-                                   base + (size_t)pitch * (size_t)d->out_height,
-                                   (int)pitch, d->vis_width, d->vis_height);
+        SUCCEEDED(IMF2DBuffer_Lock2D(b2, &base, &pitch))) {
+        locked2d = pitch > 0;
+        DWORD held = 0;
+        if (locked2d &&
+            SUCCEEDED(IMF2DBuffer_GetContiguousLength(b2, &held)) &&
+            vdec_picture_fits(d, pitch, held))
+            ok = ns_os_frame_copy_nv12(
+                out, base, (int)pitch,
+                base + (size_t)pitch * (size_t)d->out_height,
+                (int)pitch, d->vis_width, d->vis_height);
         IMF2DBuffer_Unlock2D(b2);
-    } else {
+    }
+    if (!locked2d) {
         DWORD cur = 0;
         if (SUCCEEDED(IMFMediaBuffer_Lock(buf, &base, NULL, &cur))) {
             int stride = d->out_width;
-            size_t need = (size_t)stride * (size_t)d->out_height * 3 / 2;
-            if (cur >= need)
+            if (vdec_picture_fits(d, stride, cur))
                 ok = ns_os_frame_copy_nv12(out, base, stride,
                                            base + (size_t)stride * (size_t)d->out_height,
                                            stride, d->vis_width, d->vis_height);
