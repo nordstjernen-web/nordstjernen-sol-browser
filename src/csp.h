@@ -44,6 +44,12 @@ gboolean ns_csp_allows_with_nonce(const ns_csp *csp, ns_csp_kind kind,
                                   const char *nonce,
                                   gboolean parser_inserted);
 
+gboolean ns_csp_allows_import(const ns_csp *csp, const char *resource_url,
+                              const char *document_url,
+                              gboolean importer_nonced);
+
+gboolean ns_csp_script_nonce_valid(const ns_csp *csp, const char *nonce);
+
 gboolean ns_csp_inline_script_allowed(const ns_csp *csp,
                                       const char *body, gsize body_len,
                                       const char *nonce);

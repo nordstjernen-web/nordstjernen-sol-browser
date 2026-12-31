@@ -93,6 +93,8 @@ struct ns_js {
     GHashTable   *frame_csps;
     GHashTable   *frame_posts;
     GHashTable   *frame_initiators;
+    GHashTable   *nonced_scripts;
+    gboolean      importer_nonced;
     GHashTable   *frame_windows;
     GArray       *font_ready_resolvers;
     gboolean      fonts_loadingdone_armed;

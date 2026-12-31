@@ -74665,6 +74665,7 @@ ns_js_reset_runtime_state(ns_js *js)
         g_hash_table_remove_all(js->frame_posts);
     if (js->frame_initiators)
         g_hash_table_remove_all(js->frame_initiators);
+    if (js->nonced_scripts) g_hash_table_remove_all(js->nonced_scripts);
     if (js->frame_urls)
         g_hash_table_remove_all(js->frame_urls);
     if (js->realm_doc_origins)
@@ -75788,6 +75789,7 @@ ns_js_free(ns_js *js)
     }
     g_clear_pointer(&js->forms_constructing_entries, g_hash_table_destroy);
     g_clear_pointer(&js->frame_initiators, g_hash_table_destroy);
+    g_clear_pointer(&js->nonced_scripts, g_hash_table_destroy);
     g_clear_pointer(&js->nav_initiator, g_free);
     if (js->frame_posts) {
         g_hash_table_destroy(js->frame_posts);
@@ -77056,11 +77058,64 @@ ns_js_module_fallback_base(ns_js *js, JSContext *ctx)
 }
 
 static char *
+ns_js_nonced_script_key(JSContext *realm, const char *name)
+{
+    return g_strdup_printf("%p %s", (void *)realm, name ? name : "");
+}
+
+static void
+ns_js_nonced_script_add(ns_js *js, JSContext *realm, const char *name)
+{
+    if (!js->nonced_scripts)
+        js->nonced_scripts = g_hash_table_new_full(g_str_hash, g_str_equal,
+                                                   g_free, NULL);
+    g_hash_table_add(js->nonced_scripts, ns_js_nonced_script_key(realm, name));
+}
+
+static void
+ns_js_note_nonced_script(ns_js *js, JSContext *realm, const ns_node *script,
+                         const char *name)
+{
+    if (!js || !realm || !script) return;
+    if (ns_csp_script_nonce_valid(ns_js_node_csp(js, script),
+                                  ns_element_get_attr(script, "nonce")))
+        ns_js_nonced_script_add(js, realm, name);
+}
+
+static gboolean
+ns_js_nonced_script_in_realm(gpointer key, gpointer value, gpointer realm)
+{
+    (void)value;
+    g_autofree char *prefix = ns_js_nonced_script_key(realm, "");
+    return g_str_has_prefix(key, prefix);
+}
+
+static void
+ns_js_forget_nonced_scripts(ns_js *js, JSContext *realm)
+{
+    if (js->nonced_scripts)
+        g_hash_table_foreach_remove(js->nonced_scripts,
+                                    ns_js_nonced_script_in_realm, realm);
+}
+
+static gboolean
+ns_js_script_is_nonced(ns_js *js, JSContext *realm, const char *name)
+{
+    if (!js->nonced_scripts || !name) return FALSE;
+    g_autofree char *timer = NULL;
+    if (g_str_has_prefix(name, "<timer:") && g_str_has_suffix(name, ">"))
+        name = timer = g_strndup(name + 7, strlen(name) - 8);
+    g_autofree char *key = ns_js_nonced_script_key(realm, name);
+    return g_hash_table_contains(js->nonced_scripts, key);
+}
+
+static char *
 ns_js_module_normalize(JSContext *ctx, const char *base_name,
                        const char *name, void *opaque)
 {
     ns_js *js = opaque;
     if (!name) return NULL;
+    if (js) js->importer_nonced = ns_js_script_is_nonced(js, ctx, base_name);
     char *mapped = ns_js_import_map_resolve(js, ns_js_frame_of_realm(js, ctx),
                                             name);
     if (mapped) {
@@ -77755,6 +77810,20 @@ ns_js_module_loader(JSContext *ctx, const char *module_name, void *opaque,
         JS_ThrowRangeError(ctx, "module load limit exceeded");
         return NULL;
     }
+    g_autofree char *top_url = !js ? NULL
+        : g_strdup(js->worker_host ? js->worker_host->base_url
+                                   : ns_js_realm_url_or_current(js, ctx));
+    gboolean nonced = js && js->importer_nonced;
+    if (js) js->importer_nonced = FALSE;
+    if (!g_str_has_prefix(module_name, NS_PDFJS_URL_PREFIX) &&
+        !ns_csp_allows_import(ns_js_realm_csp(js, ctx), module_name, top_url,
+                              nonced)) {
+        JS_ThrowTypeError(ctx, "module blocked by the document's policy: %s",
+                          module_name);
+        if (js) js->module_fetch_failures++;
+        return NULL;
+    }
+    if (nonced) ns_js_nonced_script_add(js, ctx, module_name);
     if (g_str_has_prefix(module_name, "data:")) {
         gsize body_len = 0;
         char *body = ns_js_decode_data_url(module_name, &body_len);
@@ -77819,17 +77888,11 @@ ns_js_module_loader(JSContext *ctx, const char *module_name, void *opaque,
     }
     if (js) js->module_load_count++;
     GError *err = NULL;
-    g_autofree char *top_url = !js ? NULL
-        : g_strdup(js->worker_host ? js->worker_host->base_url
-                                   : ns_js_realm_url_or_current(js, ctx));
     g_autofree char *document_url = g_strdup(ns_js_realm_document_url(js, ctx));
     gboolean opaque_origin = js && ns_js_realm_origin_is_opaque(js, ctx);
     gboolean cross_origin = !ns_origin_matches(opaque_origin, top_url, module_name);
-    const ns_csp *csp = js && !js->worker_host ? ns_js_realm_csp(js, ctx) : NULL;
-    if ((csp && !ns_csp_allows_with_nonce(csp, NS_CSP_SCRIPT, module_name,
-                                          top_url, NULL, FALSE)) ||
-        (top_url && g_str_has_prefix(top_url, "https://") &&
-         g_str_has_prefix(module_name, "http://"))) {
+    if (top_url && g_str_has_prefix(top_url, "https://") &&
+        g_str_has_prefix(module_name, "http://")) {
         JS_ThrowTypeError(ctx, "module blocked by the document's policy: %s",
                           module_name);
         if (js) js->module_fetch_failures++;
@@ -77874,9 +77937,8 @@ ns_js_module_loader(JSContext *ctx, const char *module_name, void *opaque,
     }
     const char *final_url = resp->final_url && *resp->final_url
         ? resp->final_url : module_name;
-    csp = js && !js->worker_host ? ns_js_realm_csp(js, ctx) : NULL;
-    if ((csp && !ns_csp_allows_with_nonce(csp, NS_CSP_SCRIPT, final_url,
-                                          top_url, NULL, FALSE)) ||
+    if (!ns_csp_allows_import(ns_js_realm_csp(js, ctx), final_url, top_url,
+                              nonced) ||
         (top_url && g_str_has_prefix(top_url, "https://") &&
          g_str_has_prefix(final_url, "http://"))) {
         JS_ThrowTypeError(ctx, "module blocked by the document's policy: %s",
@@ -78335,6 +78397,10 @@ ns_js_eval_script_source(ns_js *js, ns_node *script, const char *source,
 {
     gboolean graph_fetched = TRUE;
     JSContext *realm = ns_js_script_realm(js, script);
+    ns_js_note_nonced_script(js, realm ? realm
+                             : is_module && js->module_ctx ? js->module_ctx
+                                                           : js->ctx,
+                             script, origin);
     if (!realm || realm == js->ctx) {
         if (is_module) {
             graph_fetched = ns_js_eval_module(js, source, length, origin);
@@ -80417,6 +80483,7 @@ ns_js_realm_trial_start(ns_js *js, GArray *trials, JSContext *realm,
     g_ptr_array_remove(js->frame_ctxs, realm);
     ns_realm_trial trial = { .realm = realm, .frame = frame };
     g_array_append_val(trials, trial);
+    ns_js_forget_nonced_scripts(js, realm);
     JS_FreeContext(realm);
 }
 
@@ -81607,6 +81674,7 @@ ns_js_run_iframe_scripts(ns_js *js, ns_node *content_root,
                 g_ptr_array_index(classic_sources, i);
             ns_node *previous_script = js->current_script;
             js->current_script = source->script;
+            ns_js_note_nonced_script(js, fctx, source->script, source->url);
             js->eval_deadline_us = iframe_deadline_us;
             js->eval_depth++;
             JSValue v = JS_Eval(fctx, source->text, source->len, source->url,

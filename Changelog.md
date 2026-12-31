@@ -3,6 +3,10 @@ Changelog:
 
 1.0.61-dev:
 ======
+* Security: a script admitted by its address can no longer `import()`
+  `data:` or `blob:` modules a page's Content-Security-Policy leaves out,
+  and a worker's imports are held to the policy too. Imports of a script
+  admitted by a nonce now load from anywhere, as the standard says.
 * Security: a `blob:` address answers only the document origin that made it.
   A sandboxed frame carries the address of its site, so it could read the
   site's blobs, and the site the frame's, when it learned the address.

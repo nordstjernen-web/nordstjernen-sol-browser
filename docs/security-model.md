@@ -290,6 +290,9 @@ hash sent to Google, never the address itself.
 - CSP is enforced for fetch directives, `base-uri`, `form-action`,
   `frame-ancestors`, `worker-src` and `upgrade-insecure-requests`,
   including nonces, hashes and `'unsafe-eval'` / `'wasm-unsafe-eval'`.
+  A module import inherits a nonce only from a script that a valid nonce
+  admitted; any other import, `data:` and `blob:` included, must match
+  `script-src` itself.
   Subresource Integrity is checked before scripts and stylesheets apply.
 - A document's `Referrer-Policy` header and `<meta name="referrer">`
   limit the `Referer` its requests carry; the stricter of that policy and
