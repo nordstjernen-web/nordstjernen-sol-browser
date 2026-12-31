@@ -983,9 +983,10 @@ ns_perf_observer_queue(ns_js *js, const ns_perf_entry *entry)
 }
 
 static JSValue
-ns_perf_drain_job(JSContext *ctx, int argc, JSValueConst *argv)
+ns_perf_drain_job(JSContext *job_ctx, int argc, JSValueConst *argv)
 {
     (void)argc; (void)argv;
+    JSContext *ctx = job_ctx;
     ns_js *js = js_from_ctx(ctx);
     if (!js || !js->perf_observers) return JS_UNDEFINED;
     js->perf_drain_scheduled = FALSE;
@@ -999,6 +1000,7 @@ ns_perf_drain_job(JSContext *ctx, int argc, JSValueConst *argv)
         g_array_append_val(held, w);
     }
     for (guint i = 0; i < held->len; i++) {
+        ctx = job_ctx;
         JSValue wrapper = g_array_index(held, JSValue, i);
         ns_perf_observer *o = ns_unwrap_perf_observer(wrapper);
         if (!o || o->disconnected || !o->records || o->records->len == 0 ||
@@ -1008,6 +1010,7 @@ ns_perf_drain_job(JSContext *ctx, int argc, JSValueConst *argv)
         }
         GPtrArray *records = o->records;
         o->records = g_ptr_array_new_with_free_func(ns_perf_entry_free);
+        ctx = JS_DupContext(ns_js_live_realm(js, (JSContext *)o->realm));
         JSValue arr = ns_perf_records_to_array(ctx, records);
         JSValue list = ns_perf_entry_list_from_array(ctx, arr);
         JSValueConst call_args[2] = { list, wrapper };
@@ -1029,6 +1032,7 @@ ns_perf_drain_job(JSContext *ctx, int argc, JSValueConst *argv)
         JS_FreeValue(ctx, wrapper);
         JS_FreeValue(ctx, list);
         JS_FreeValue(ctx, arr);
+        JS_FreeContext(ctx);
         g_ptr_array_free(records, TRUE);
     }
     g_array_free(held, TRUE);
@@ -1194,11 +1198,8 @@ ns_perf_observer_ctor(JSContext *ctx, JSValueConst this_val,
     }
     JS_FreeValue(ctx, proto);
     ns_perf_observer *o = g_new0(ns_perf_observer, 1);
-    JSContext *cb_realm = argc >= 1 && JS_IsFunction(ctx, argv[0])
-        ? JS_GetFunctionRealm(ctx, argv[0]) : NULL;
-    if (!cb_realm && JS_HasException(ctx))
-        JS_FreeValue(ctx, JS_GetException(ctx));
-    o->realm = ns_perf_realm_key(js, cb_realm);
+    o->realm = ns_perf_realm_key(js, argc >= 1
+        ? ns_js_callback_realm(ctx, argv[0]) : ctx);
     o->entry_types = g_ptr_array_new_with_free_func(g_free);
     o->records = g_ptr_array_new_with_free_func(ns_perf_entry_free);
     o->cb = (argc >= 1 && JS_IsFunction(ctx, argv[0]))

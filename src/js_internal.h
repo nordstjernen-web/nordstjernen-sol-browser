@@ -518,6 +518,8 @@ typedef struct ns_draw_path_ud {
 double ns_arg_d(JSContext *ctx, JSValueConst v);
 void ns_bind_fn(JSContext *ctx, JSValueConst obj, const char *name, JSCFunction *fn, int argc);
 void ns_js_microtask_checkpoint(ns_js *js);
+JSContext *ns_js_callback_realm(JSContext *ctx, JSValueConst cb);
+JSContext *ns_js_live_realm(ns_js *js, JSContext *realm);
 gboolean ns_js_mic_granted(ns_js *js, JSContext *ctx);
 gboolean ns_js_camera_granted(ns_js *js, JSContext *ctx);
 gboolean ns_js_call_task(ns_js *js, JSValueConst fn, int argc, JSValueConst *argv,

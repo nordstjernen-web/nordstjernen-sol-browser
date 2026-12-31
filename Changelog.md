@@ -3,6 +3,15 @@ Changelog:
 
 1.0.61-dev:
 ======
+* Security: what the browser hands to a `ResizeObserver`,
+  `IntersectionObserver`, `MutationObserver` or `PerformanceObserver`
+  callback in a frame of another origin is now made in that frame. It could
+  be made in the embedding page, and from such an object a script reaches
+  the page's constructors. A `PerformanceObserver` made without a callback
+  in a frame no longer reads the page's entries.
+* Security: WebGL removes `#extension` lines from a shader after checking
+  it, and the compressed size taken from a pixel buffer must be exact.
+* Security: WebGL `getParameter` answers only the names WebGL defines.
 * Documentation: `docs/security-review-2026-12.md` reports a security review
   of the source, with five findings and what was not covered.
 * Security (Android): the app's bundled list of trusted certificate

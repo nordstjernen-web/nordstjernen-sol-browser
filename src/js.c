@@ -186,6 +186,7 @@ typedef struct ns_mut_target {
 } ns_mut_target;
 
 typedef struct ns_mut_observer {
+    JSContext *realm;
     JSValue   cb;
     JSValue   wrapper;
     gboolean  disconnected;
@@ -17353,6 +17354,26 @@ ns_window_frame_node(ns_js *js, JSValueConst win)
 
 static JSContext *ns_window_owning_realm(ns_js *js, JSValueConst win);
 static const char *ns_realm_recorded_origin(ns_js *js, JSContext *realm);
+static gboolean ns_realms_same_origin(ns_js *js, JSContext *a, JSContext *b);
+static JSContext *ns_js_main_realm(ns_js *js);
+
+JSContext *
+ns_js_callback_realm(JSContext *ctx, JSValueConst cb)
+{
+    ns_js *js = js_from_ctx(ctx);
+    JSContext *realm = ns_function_realm(ctx, cb);
+    return realm == ctx || (js && ns_realms_same_origin(js, realm, ctx))
+        ? realm : ctx;
+}
+
+JSContext *
+ns_js_live_realm(ns_js *js, JSContext *realm)
+{
+    JSContext *page = ns_js_main_realm(js);
+    if (!realm || realm == page) return page;
+    return js->frame_ctxs && g_ptr_array_find(js->frame_ctxs, realm, NULL)
+        ? realm : js->ctx;
+}
 
 static char *
 ns_window_origin_of(JSContext *ctx, JSValueConst win)
@@ -35577,9 +35598,10 @@ ns_mut_record_to_jsvalue(JSContext *ctx, const ns_mut_record_data *rd)
 }
 
 static JSValue
-ns_mut_drain_job(JSContext *ctx, int argc, JSValueConst *argv)
+ns_mut_drain_job(JSContext *job_ctx, int argc, JSValueConst *argv)
 {
     (void)argc; (void)argv;
+    JSContext *ctx = job_ctx;
     ns_js *js = js_from_ctx(ctx);
     if (!js || !js->mutation_observers) return JS_UNDEFINED;
     js->mutation_drain_scheduled = FALSE;
@@ -35597,6 +35619,7 @@ ns_mut_drain_job(JSContext *ctx, int argc, JSValueConst *argv)
         if (!o || o->disconnected || !o->records || o->records->len == 0) continue;
         GPtrArray *recs = o->records;
         o->records = g_ptr_array_new_with_free_func(ns_mut_record_free);
+        ctx = JS_DupContext(ns_js_live_realm(js, o->realm));
         JSValue arr = JS_NewArray(ctx);
         for (guint i = 0; i < recs->len; i++) {
             ns_mut_record_data *rd = g_ptr_array_index(recs, i);
@@ -35628,7 +35651,9 @@ ns_mut_drain_job(JSContext *ctx, int argc, JSValueConst *argv)
         JS_FreeValue(ctx, cb);
         JS_FreeValue(ctx, arr);
         JS_FreeValue(ctx, self);
+        JS_FreeContext(ctx);
     }
+    ctx = job_ctx;
     for (guint oi = 0; oi < pending_observers->len; oi++)
         JS_FreeValue(ctx, g_array_index(pending_observers, JSValue, oi));
     g_array_free(pending_observers, TRUE);
@@ -36386,7 +36411,8 @@ ns_mut_observers_release(ns_js *js, JSContext *realm)
     GArray *held = g_array_new(FALSE, FALSE, sizeof(JSValue));
     for (guint i = 0; i < js->mutation_observers->len; i++) {
         ns_mut_observer *o = g_ptr_array_index(js->mutation_observers, i);
-        if (!o || (realm && !ns_js_callback_of_realm(js, o->cb, realm)))
+        if (!o || (realm && o->realm != realm &&
+                   !ns_js_callback_of_realm(js, o->cb, realm)))
             continue;
         JSValue w = JS_DupValue(js->ctx, o->wrapper);
         g_array_append_val(held, w);
@@ -36462,6 +36488,7 @@ ns_window_observer_ctor(JSContext *ctx, JSValueConst this_val,
     }
     JS_FreeValue(ctx, proto);
     ns_mut_observer *o = g_new0(ns_mut_observer, 1);
+    o->realm = ns_js_callback_realm(ctx, argv[0]);
     o->targets = g_array_new(FALSE, FALSE, sizeof(ns_mut_target));
     o->records = g_ptr_array_new_with_free_func(ns_mut_record_free);
     o->cb = JS_DupValue(ctx, argv[0]);
@@ -36567,6 +36594,7 @@ typedef struct ns_io_margin {
 } ns_io_margin;
 
 typedef struct ns_io_observer {
+    JSContext *realm;
     JSValue   cb;
     JSValue   wrapper;
     JSValue   root_wrapper;
@@ -36657,7 +36685,8 @@ ns_io_observers_release(ns_js *js, JSContext *realm)
     GArray *held = g_array_new(FALSE, FALSE, sizeof(JSValue));
     for (guint i = 0; i < js->intersection_observers->len; i++) {
         ns_io_observer *o = g_ptr_array_index(js->intersection_observers, i);
-        if (!o || (realm && !ns_js_callback_of_realm(js, o->cb, realm)))
+        if (!o || (realm && o->realm != realm &&
+                   !ns_js_callback_of_realm(js, o->cb, realm)))
             continue;
         JSValue w = JS_DupValue(js->ctx, o->wrapper);
         g_array_append_val(held, w);
@@ -37129,6 +37158,7 @@ ns_intersection_observers_tick(ns_js *js)
     for (guint oi = 0; oi < js->intersection_observers->len; oi++) {
         ns_io_observer *o = g_ptr_array_index(js->intersection_observers, oi);
         if (!o || o->disconnected || !o->targets) continue;
+        ctx = JS_DupContext(ns_js_live_realm(js, o->realm));
         JSValue self = JS_DupValue(ctx, o->wrapper);
         JSValue entries = JS_UNDEFINED;
         guint n_entries = 0;
@@ -37161,6 +37191,7 @@ ns_intersection_observers_tick(ns_js *js)
             JS_FreeValue(ctx, entries);
         }
         JS_FreeValue(ctx, self);
+        JS_FreeContext(ctx);
     }
     js->observer_ticking = FALSE;
 }
@@ -37331,6 +37362,7 @@ ns_intersection_observer_ctor(JSContext *ctx, JSValueConst this_val,
     }
     JS_FreeValue(ctx, proto);
     ns_io_observer *o = g_new0(ns_io_observer, 1);
+    o->realm = ns_js_callback_realm(ctx, argv[0]);
     o->cb = JS_DupValue(ctx, argv[0]);
     o->wrapper = obj;
     o->root_wrapper = root_option;
@@ -37376,6 +37408,11 @@ ns_intersection_observer_ctor(JSContext *ctx, JSValueConst this_val,
     return obj;
 }
 
+typedef struct {
+    JSContext *realm;
+    JSValue    obj;
+} ns_resize_observer;
+
 static void
 ns_resize_observer_register(ns_js *js, JSContext *ctx, JSValueConst observer,
                             JSValueConst target, const char *box_name)
@@ -37390,8 +37427,12 @@ ns_resize_observer_register(ns_js *js, JSContext *ctx, JSValueConst observer,
         JS_FreeValue(ctx, targets);
         targets = JS_NewArray(ctx);
         JS_SetPropertyStr(ctx, observer, "__targets", JS_DupValue(ctx, targets));
-        JSValue dup = JS_DupValue(ctx, observer);
-        g_ptr_array_add(js->resize_observers, JS_VALUE_GET_PTR(dup));
+        JSValue cb = JS_GetPropertyStr(ctx, observer, "__cb");
+        ns_resize_observer *ro = g_new(ns_resize_observer, 1);
+        ro->realm = ns_js_callback_realm(ctx, cb);
+        ro->obj = JS_DupValue(ctx, observer);
+        g_ptr_array_add(js->resize_observers, ro);
+        JS_FreeValue(ctx, cb);
     }
     if (!JS_IsArray(widths)) {
         JS_FreeValue(ctx, widths);
@@ -37492,8 +37533,10 @@ ns_resize_observers_tick(ns_js *js)
     js->observer_ticking = TRUE;
     JSContext *ctx = js->ctx;
     for (guint oi = 0; oi < js->resize_observers->len; oi++) {
-        JSValue observer = JS_DupValue(ctx, JS_MKPTR(JS_TAG_OBJECT,
-                                    g_ptr_array_index(js->resize_observers, oi)));
+        const ns_resize_observer *ro =
+            g_ptr_array_index(js->resize_observers, oi);
+        ctx = JS_DupContext(ns_js_live_realm(js, ro->realm));
+        JSValue observer = JS_DupValue(ctx, ro->obj);
         JSValue cb = JS_GetPropertyStr(ctx, observer, "__cb");
         JSValue targets = JS_GetPropertyStr(ctx, observer, "__targets");
         JSValue widths = JS_GetPropertyStr(ctx, observer, "__lastWidths");
@@ -37507,6 +37550,7 @@ ns_resize_observers_tick(ns_js *js)
             JS_FreeValue(ctx, heights);
             JS_FreeValue(ctx, boxes);
             JS_FreeValue(ctx, observer);
+            JS_FreeContext(ctx);
             continue;
         }
         uint32_t len = 0;
@@ -37559,6 +37603,7 @@ ns_resize_observers_tick(ns_js *js)
         JS_FreeValue(ctx, heights);
         JS_FreeValue(ctx, boxes);
         JS_FreeValue(ctx, observer);
+        JS_FreeContext(ctx);
     }
     js->observer_ticking = FALSE;
 }
@@ -37659,9 +37704,16 @@ ns_resize_observer_disconnect(JSContext *ctx, JSValueConst this_val,
     JS_SetPropertyStr(ctx, this_val, "__boxes", JS_UNDEFINED);
     ns_js *js = js_from_ctx(ctx);
     if (js && js->resize_observers) {
-        void *ptr = JS_VALUE_GET_PTR(this_val);
-        if (g_ptr_array_remove(js->resize_observers, ptr))
-            JS_FreeValue(ctx, JS_MKPTR(JS_TAG_OBJECT, ptr));
+        for (guint i = 0; JS_IsObject(this_val) &&
+                          i < js->resize_observers->len; i++) {
+            ns_resize_observer *ro = g_ptr_array_index(js->resize_observers, i);
+            if (JS_VALUE_GET_PTR(ro->obj) != JS_VALUE_GET_PTR(this_val))
+                continue;
+            g_ptr_array_remove_index(js->resize_observers, i);
+            JS_FreeValue(ctx, ro->obj);
+            g_free(ro);
+            break;
+        }
     }
     return JS_UNDEFINED;
 }
@@ -75530,9 +75582,9 @@ ns_js_free(ns_js *js)
     g_clear_pointer(&js->intersection_observers, g_ptr_array_unref);
     if (js->resize_observers) {
         for (guint i = 0; i < js->resize_observers->len; i++) {
-            JSValue o = JS_MKPTR(JS_TAG_OBJECT,
-                                 g_ptr_array_index(js->resize_observers, i));
-            JS_FreeValue(js->ctx, o);
+            ns_resize_observer *ro = g_ptr_array_index(js->resize_observers, i);
+            JS_FreeValue(js->ctx, ro->obj);
+            g_free(ro);
         }
         g_ptr_array_free(js->resize_observers, TRUE);
         js->resize_observers = NULL;
@@ -80215,14 +80267,16 @@ ns_js_realm_drop_observers(ns_js *js, JSContext *realm)
     ns_perf_observers_release(js, realm);
     for (guint i = js->resize_observers ? js->resize_observers->len : 0; i > 0;
          i--) {
-        JSValue o = JS_MKPTR(JS_TAG_OBJECT,
-                             g_ptr_array_index(js->resize_observers, i - 1));
-        JSValue cb = JS_GetPropertyStr(js->ctx, o, "__cb");
-        gboolean ours = ns_js_callback_of_realm(js, cb, realm);
+        ns_resize_observer *ro =
+            g_ptr_array_index(js->resize_observers, i - 1);
+        JSValue cb = JS_GetPropertyStr(js->ctx, ro->obj, "__cb");
+        gboolean ours = ro->realm == realm ||
+                        ns_js_callback_of_realm(js, cb, realm);
         JS_FreeValue(js->ctx, cb);
         if (!ours) continue;
         g_ptr_array_remove_index(js->resize_observers, i - 1);
-        JS_FreeValue(js->ctx, o);
+        JS_FreeValue(js->ctx, ro->obj);
+        g_free(ro);
     }
 }
 
