@@ -3,6 +3,8 @@ Changelog:
 
 1.0.61-dev:
 ======
+* Documentation: `docs/security-review-2026-12.md` reports a security review
+  of the source, with five findings and what was not covered.
 * Security (Android): the app's bundled list of trusted certificate
   authorities is now Mozilla's list of 2026-12-03. The old file was a copy
   of a build machine's own store: besides 50 authorities that Mozilla has
