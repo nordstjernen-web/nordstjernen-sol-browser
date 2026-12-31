@@ -2563,8 +2563,15 @@ wgl_shaderSource(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *
                 p = rewritten;
             }
             ns_glsl_empty_unused_suffixed_macros(rewritten, (size_t)plen);
+            char *cleaned = NULL;
             char *rejection = ns_glsl_validate(p, (size_t)plen, g->version,
-                                               wgl_shader_is_fragment(name));
+                                               wgl_shader_is_fragment(name),
+                                               &cleaned);
+            if (cleaned) {
+                g_free(rewritten);
+                rewritten = cleaned;
+                p = rewritten;
+            }
             wgl_shader_remember(g, name, src, slen, rejection);
             char *prefixed = NULL;
             if (rejection) {
@@ -5696,6 +5703,10 @@ wgl_compressed_upload(JSContext *ctx, JSValueConst this_val, int argc,
             !wgl_buffer_range_ok(g, GL_PIXEL_UNPACK_BUFFER,
                                  (GLintptr)pbo_off, (size_t)image_size)) {
             g->injected_error = GL_INVALID_OPERATION;
+            return JS_UNDEFINED;
+        }
+        if ((size_t)image_size != need) {
+            g->injected_error = GL_INVALID_VALUE;
             return JS_UNDEFINED;
         }
         const void *ptr = (const void *)(intptr_t)pbo_off;
