@@ -55,6 +55,7 @@ struct ns_renderer_session {
     size_t         post_len;
     char          *post_ct;
     char          *page_nav;
+    char          *nav_initiator;
     char          *carried_referrer;
     ns_tiles      *tiles;
 };
@@ -141,6 +142,8 @@ session_stash_post(ns_renderer_session *s, const char *href)
     if (href && *href) {
         free(s->page_nav);
         s->page_nav = strdup(href);
+        free(s->nav_initiator);
+        s->nav_initiator = ns_browser_take_nav_initiator(s->cur);
     }
     size_t len = 0;
     char *ct = NULL;
@@ -163,12 +166,13 @@ session_carry_serialize(ns_renderer_session *s)
     g_autofree char *body = s->post_body
         ? g_base64_encode((const guchar *)s->post_body, s->post_len) : NULL;
     g_autofree char *cookie_jar = ns_cookie_store_hand_over();
-    return g_strdup_printf("%s\n%s\n%s\n%s\n%s\n%s",
+    return g_strdup_printf("%s\n%s\n%s\n%s\n%s\n%s\n%s",
                            referrer ? referrer : "",
                            s->page_nav ? s->page_nav : "",
                            s->post_url ? s->post_url : "",
                            s->post_ct ? s->post_ct : "",
                            body ? body : "",
+                           s->nav_initiator ? s->nav_initiator : "",
                            cookie_jar ? cookie_jar : "");
 }
 
@@ -183,14 +187,16 @@ static void session_clear_post(ns_renderer_session *s);
 static void
 session_carry_load(ns_renderer_session *s, const char *text)
 {
-    g_auto(GStrv) fields = g_strsplit(text ? text : "", "\n", 6);
-    if (g_strv_length(fields) < 5) return;
-    ns_cookie_store_take_over(fields[5]);
+    g_auto(GStrv) fields = g_strsplit(text ? text : "", "\n", 7);
+    if (g_strv_length(fields) < 7) return;
+    ns_cookie_store_take_over(fields[6]);
     session_clear_post(s);
     free(s->carried_referrer);
     free(s->page_nav);
     s->carried_referrer = session_carry_field(fields[0]);
     s->page_nav = session_carry_field(fields[1]);
+    free(s->nav_initiator);
+    s->nav_initiator = session_carry_field(fields[5]);
     if (!*fields[2] || !*fields[4]) return;
     gsize len = 0;
     guchar *body = g_base64_decode(fields[4], &len);
@@ -363,6 +369,7 @@ ns_renderer_session_free(ns_renderer_session *s)
         return;
     session_clear_post(s);
     free(s->carried_referrer);
+    free(s->nav_initiator);
     session_bfcache_clear(s);
     if (s->cur)
         ns_browser_close(s->cur);
@@ -982,17 +989,19 @@ ns_renderer_session_handle(ns_renderer_session *s, const http_head *head,
         else if (s->cur)
             session_bfcache_park_or_close(s, s->cur);
         s->cur = NULL;
-        gboolean page_initiated = !user_activated ||
-            (s->page_nav && url && strcmp(s->page_nav, url) == 0);
+        gboolean page_nav = s->page_nav && url && strcmp(s->page_nav, url) == 0;
+        gboolean page_initiated = !user_activated || page_nav;
         g_clear_pointer(&s->page_nav, free);
-        if (referrer && !restored && url && ns_url_same_origin(referrer, url))
+        if (referrer && !restored && page_nav && s->nav_initiator)
+            ns_browser_set_next_initiator(s->nav_initiator);
+        else if (referrer && !restored && url && ns_url_same_origin(referrer, url))
             ns_browser_set_next_referrer(referrer);
         else if (referrer && !restored && url && page_initiated)
             ns_browser_set_next_initiator(referrer);
-        else if (!referrer && !restored && opener_origin && *opener_origin &&
-                 strcmp(opener_origin, "null") != 0)
+        else if (!referrer && !restored && opener_origin && *opener_origin)
             ns_browser_set_next_initiator(opener_origin);
         free(opener_origin);
+        g_clear_pointer(&s->nav_initiator, free);
         ns_browser_set_next_user_activated(user_activated != 0);
         ns_browser_set_next_reload(reload != 0 && url && *url);
         if (!s->session_storage) s->session_storage = ns_session_storage_new();

@@ -73,6 +73,7 @@ void            ns_image_cache_free(ns_image_cache *cache);
 ns_image       *ns_image_cache_get_for_doc(ns_image_cache *cache,
                                            const char     *url,
                                            const char     *top_url,
+                                           const char *const *client_headers,
                                            const void     *doc,
                                            const char     *priority_hint,
                                            gboolean        anonymous,

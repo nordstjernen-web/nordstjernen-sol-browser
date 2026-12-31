@@ -7013,17 +7013,24 @@ ns_net_headers_with_fetch_priority(const char *const *headers, const char *hint)
 
 char **
 ns_net_image_request_headers(const char *url, const char *doc_url,
+                             const char *const *client_headers,
                              const char *priority_hint, gboolean anonymous)
 {
     const char *const *headers = ns_net_accept_headers_for(NS_FETCH_DEST_IMAGE);
     GPtrArray *out = g_ptr_array_new();
     for (int i = 0; headers && headers[i]; i++)
         g_ptr_array_add(out, g_strdup(headers[i]));
+    gboolean opaque = FALSE;
+    for (int i = 0; client_headers && client_headers[i]; i++) {
+        if (g_str_has_prefix(client_headers[i], "X-ND-Opaque-Origin:"))
+            opaque = TRUE;
+        g_ptr_array_add(out, g_strdup(client_headers[i]));
+    }
     if (priority_hint)
         g_ptr_array_add(out, g_strdup_printf("X-ND-Fetch-Priority: %s",
                                              priority_hint));
     if (anonymous)
-        g_ptr_array_add(out, g_strdup(ns_url_same_origin(url, doc_url)
+        g_ptr_array_add(out, g_strdup(!opaque && ns_url_same_origin(url, doc_url)
                                           ? "X-ND-Credentials: same-origin"
                                           : "X-ND-Credentials: omit"));
     g_ptr_array_add(out, NULL);
@@ -9481,13 +9488,14 @@ ns_net_fetch_async(const char        *url,
 void
 ns_net_fetch_media_async(const char        *url,
                          const char        *top_url,
+                         const char *const *client_headers,
                          GCancellable      *cancellable,
                          GAsyncReadyCallback callback,
                          gpointer            user_data)
 {
-    static const char *const media_headers[] = {
-        "X-ND-Resource-Type: media", NULL
-    };
+    const char *media_headers[4] = { "X-ND-Resource-Type: media" };
+    for (int i = 0; client_headers && client_headers[i] && i < 2; i++)
+        media_headers[i + 1] = client_headers[i];
     ns_net_request_async(url, top_url, "GET", NULL, 0, NULL, media_headers,
                          cancellable, callback, user_data);
 }
@@ -9624,6 +9632,7 @@ ns_net_request_async_document(const char         *url,
 void
 ns_net_download_async(const char         *url,
                       const char         *top_url,
+                      const char *const  *extra_headers,
                       GCancellable       *cancellable,
                       ns_net_chunk_fn     on_chunk,
                       gpointer            chunk_data,
@@ -9631,7 +9640,7 @@ ns_net_download_async(const char         *url,
                       gpointer            user_data)
 {
     ns_net_request_async_streaming_full(url, top_url, "GET", NULL, 0, NULL,
-                                        NULL, cancellable, on_chunk,
+                                        extra_headers, cancellable, on_chunk,
                                         chunk_data, TRUE, FALSE, callback,
                                         user_data);
 }

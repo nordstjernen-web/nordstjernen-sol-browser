@@ -92,6 +92,9 @@ struct ns_js {
     gboolean      sight_memo_result;
     GHashTable   *frame_csps;
     GHashTable   *frame_posts;
+    GHashTable   *frame_initiators;
+    GHashTable   *nonced_scripts;
+    gboolean      importer_nonced;
     GHashTable   *frame_windows;
     GArray       *font_ready_resolvers;
     gboolean      fonts_loadingdone_armed;
@@ -102,6 +105,7 @@ struct ns_js {
     ns_js_mutated_cb mut_cb;
     gpointer      mut_user_data;
     ns_js_navigate_cb nav_cb;
+    char         *nav_initiator;
     gpointer      nav_user_data;
     ns_js_download_cb download_cb;
     gpointer      download_user_data;
@@ -518,6 +522,8 @@ typedef struct ns_draw_path_ud {
 double ns_arg_d(JSContext *ctx, JSValueConst v);
 void ns_bind_fn(JSContext *ctx, JSValueConst obj, const char *name, JSCFunction *fn, int argc);
 void ns_js_microtask_checkpoint(ns_js *js);
+JSContext *ns_js_callback_realm(JSContext *ctx, JSValueConst cb);
+JSContext *ns_js_live_realm(ns_js *js, JSContext *realm);
 gboolean ns_js_mic_granted(ns_js *js, JSContext *ctx);
 gboolean ns_js_camera_granted(ns_js *js, JSContext *ctx);
 gboolean ns_js_call_task(ns_js *js, JSValueConst fn, int argc, JSValueConst *argv,

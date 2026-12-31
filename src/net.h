@@ -157,6 +157,7 @@ void ns_net_fetch_async(const char        *url,
 
 void ns_net_fetch_media_async(const char        *url,
                               const char        *top_url,
+                              const char *const *client_headers,
                               GCancellable      *cancellable,
                               GAsyncReadyCallback callback,
                               gpointer            user_data);
@@ -205,6 +206,7 @@ void ns_net_request_async_document(const char         *url,
 
 void ns_net_download_async(const char         *url,
                            const char         *top_url,
+                           const char *const  *extra_headers,
                            GCancellable       *cancellable,
                            ns_net_chunk_fn     on_chunk,
                            gpointer            chunk_data,
@@ -226,6 +228,7 @@ const char *ns_net_fetch_priority_hint(const char *fetchpriority);
 char **ns_net_headers_with_fetch_priority(const char *const *headers,
                                         const char *hint);
 char **ns_net_image_request_headers(const char *url, const char *doc_url,
+                                    const char *const *client_headers,
                                     const char *priority_hint,
                                     gboolean anonymous);
 gboolean ns_net_crossorigin_is_anonymous(const char *crossorigin);

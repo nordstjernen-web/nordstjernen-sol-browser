@@ -460,6 +460,50 @@ list_has_token(const GPtrArray *list, const char *tok)
 }
 
 static gboolean
+list_has_nonce(const GPtrArray *list)
+{
+    if (!list) return FALSE;
+    for (guint i = 0; i < list->len; i++)
+        if (g_str_has_prefix(g_ptr_array_index(list, i), "'nonce-"))
+            return TRUE;
+    return FALSE;
+}
+
+gboolean
+ns_csp_script_nonce_valid(const ns_csp *csp, const char *nonce)
+{
+    if (!csp || !nonce || !*nonce) return FALSE;
+    g_autofree char *want = g_strdup_printf("'nonce-%s'", nonce);
+    gboolean any = FALSE;
+    for (guint i = 0; i < csp->policies->len; i++) {
+        const ns_csp_policy *p = g_ptr_array_index(csp->policies, i);
+        ns_csp_kind k = inline_script_kind(p);
+        if (k == NS_CSP_KIND_COUNT || !list_has_nonce(p->sources[k])) continue;
+        if (!list_has_token(p->sources[k], want)) return FALSE;
+        any = TRUE;
+    }
+    return any;
+}
+
+gboolean
+ns_csp_allows_import(const ns_csp *csp, const char *resource_url,
+                     const char *document_url, gboolean importer_nonced)
+{
+    if (!csp || !resource_url) return TRUE;
+    for (guint i = 0; i < csp->policies->len; i++) {
+        const ns_csp_policy *p = g_ptr_array_index(csp->policies, i);
+        ns_csp_kind k = inline_script_kind(p);
+        if (importer_nonced && k != NS_CSP_KIND_COUNT &&
+            list_has_nonce(p->sources[k]))
+            continue;
+        if (!policy_allows_with_nonce(p, NS_CSP_SCRIPT, resource_url,
+                                      document_url, NULL, FALSE))
+            return FALSE;
+    }
+    return TRUE;
+}
+
+static gboolean
 list_has_nonce_or_hash(const GPtrArray *list)
 {
     if (!list) return FALSE;

@@ -3,6 +3,48 @@ Changelog:
 
 1.0.61-dev:
 ======
+* Security (macOS): the sandbox refuses renderers `fork` and changes to
+  preferences, and no longer opens the cache directory as the runtime
+  directory, or a Downloads directory that is the home directory itself,
+  inside `Library` or hidden.
+* Security (32-bit x86 Linux): where executable memory is refused, so is
+  the old `mmap` call, whose arguments the system call filter cannot see.
+* Security (Windows): a frame from a Media Foundation decoder is copied
+  only when the buffer holds the whole picture the decoder announced.
+* Security: stylesheets, fonts, images, media and scripts in a frame are
+  requested as the frame's document, where most were requested as the page
+  around it, with that page's cookies. A frame of another site could load
+  a page of the embedding site as a stylesheet and read text from it. A
+  sandboxed document's requests carry no `SameSite` cookies.
+* Security: a download is fetched as a navigation the page's document
+  started, is refused when Safe Browsing lists its address or one it is
+  redirected to, and takes the name in `download` only for files of the
+  page's own origin. Two downloads can no longer pick the same file.
+* Security: a service worker script that a redirect leads to is refused,
+  and only documents of the page's own origin can register one.
+* Security: a script admitted by its address can no longer `import()`
+  `data:` or `blob:` modules a page's Content-Security-Policy leaves out,
+  and a worker's imports are held to the policy too. Imports of a script
+  admitted by a nonce now load from anywhere, as the standard says.
+* Security: a `blob:` address answers only the document origin that made it.
+  A sandboxed frame carries the address of its site, so it could read the
+  site's blobs, and the site the frame's, when it learned the address.
+* Security: a request that a frame's document starts by following a link,
+  sending a form or setting `location` is sent as that document, where it
+  was sent as the embedding page. A frame of another site could post a form
+  to the embedding site with its `SameSite` cookies and its `Origin`. A
+  link in a frame now loads in the frame, a sandboxed frame needs
+  `allow-downloads` for a download, and `target="_parent"` in a form needs
+  `allow-top-navigation` as `_top` does.
+* Security: what the browser hands to a `ResizeObserver`,
+  `IntersectionObserver`, `MutationObserver` or `PerformanceObserver`
+  callback in a frame of another origin is now made in that frame. It could
+  be made in the embedding page, and from such an object a script reaches
+  the page's constructors. A `PerformanceObserver` made without a callback
+  in a frame no longer reads the page's entries.
+* Security: WebGL removes `#extension` lines from a shader after checking
+  it, and the compressed size taken from a pixel buffer must be exact.
+* Security: WebGL `getParameter` answers only the names WebGL defines.
 * Documentation: `docs/security-review-2026-12.md` reports a security review
   of the source, with five findings and what was not covered.
 * Security (Android): the app's bundled list of trusted certificate

@@ -10,6 +10,7 @@
 
 #include "engine.h"
 #include "font.h"
+#include "js.h"
 #include "net.h"
 #include "ns_trace.h"
 #include "paint.h"
@@ -379,9 +380,13 @@ render_request_fonts(const ns_render_ctx *c, GHashTable *styles)
                 g_free(abs);
                 continue;
             }
-            ns_font_request(ff->family, abs, c->base_url,
-                            c->document_url ? c->document_url : c->base_url,
-                            ff->descriptors);
+            const char *requester = NULL;
+            g_auto(GStrv) client = ns_js_node_request_headers(
+                sheet_doc ? sheet_doc : c->doc,
+                c->document_url ? c->document_url : c->base_url, NULL,
+                &requester);
+            ns_font_request(ff->family, abs, c->base_url, requester,
+                            (const char *const *)client, ff->descriptors);
             g_free(abs);
         }
     }

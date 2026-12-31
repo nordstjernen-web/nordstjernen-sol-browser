@@ -182,7 +182,10 @@ data directories, Downloads, the temp roots and `/dev`. A renderer gets
 less: of the profile directory only `cookies/` is writable, Downloads,
 the state directory and the runtime directory are not, and the state
 directory (which holds `remote-control.json`) cannot be read; renderers
-are also denied `exec` and AppleEvents. Other reads and network stay
+are also denied `exec`, `fork`, AppleEvents and changes to preferences.
+The shell gets a runtime directory only when `XDG_RUNTIME_DIR` names one,
+and no Downloads directory that is the home directory, inside `Library`
+or in a hidden directory. Other reads and network stay
 open, and there is no syscall filter. If the profile is rejected the
 process exits with status 78 rather than run unconfined. The App Sandbox is not used because it
 forbids spawning the renderer executables (`docs/macOS.md`).
@@ -219,7 +222,12 @@ cross-origin or opaque-origin frame's realm is built from scratch, so it
 shares no constructors or prototypes with its embedder, and it sees its
 parent only through a cross-origin proxy. The `sandbox` attribute is
 enforced (scripts, same-origin, forms, modals, popups, top navigation,
-downloads) and inherited by nested frames. `postMessage` checks the
+downloads) and inherited by nested frames. A link or form in a frame
+loads in that frame; leaving it (`_top`, `_parent`, `_blank`) asks the
+sandbox first. Whatever a frame's document navigates, itself, another
+frame or the page, is requested as that document: its origin decides the
+`Origin` header, `Sec-Fetch-Site` and `SameSite` cookies, and an opaque
+origin counts as cross-site. `postMessage` checks the
 target origin. A call made through a cross-origin window proxy
 (`postMessage`, `location.href`, `location.replace`, `close`, `focus`,
 `blur`) runs a native of the target document; an error it throws is
@@ -266,6 +274,13 @@ hash sent to Google, never the address itself.
   Cookies live in a browser-owned SQLite store (`src/cookies.c`); the
   engine builds every `Cookie` header itself and keeps `HttpOnly`
   cookies out of `document.cookie`.
+- Every request a document causes, its stylesheets, fonts, images, media
+  and scripts included, is made as that document and not as the page
+  around it (`ns_js_node_request_headers`, `src/js.c`). A document with an
+  opaque origin, such as a sandboxed frame or a page whose policy says
+  `sandbox`, is cross-site to everything: its requests carry
+  `SameSite=None` cookies at most, and none while third-party cookies are
+  blocked.
 - `file:` documents are opaque origins: a local page cannot read other
   local files.
 - Only `https:` and real loopback hosts are trustworthy origins.
@@ -285,6 +300,9 @@ hash sent to Google, never the address itself.
 - CSP is enforced for fetch directives, `base-uri`, `form-action`,
   `frame-ancestors`, `worker-src` and `upgrade-insecure-requests`,
   including nonces, hashes and `'unsafe-eval'` / `'wasm-unsafe-eval'`.
+  A module import inherits a nonce only from a script that a valid nonce
+  admitted; any other import, `data:` and `blob:` included, must match
+  `script-src` itself.
   Subresource Integrity is checked before scripts and stylesheets apply.
 - A document's `Referrer-Policy` header and `<meta name="referrer">`
   limit the `Referer` its requests carry; the stricter of that policy and
@@ -314,7 +332,13 @@ The renderer streams a download to a `.part` file in its cache (capped at
 16 GiB); the shell only moves the finished file into Downloads and marks
 its origin (quarantine attribute, `user.xdg.origin.url` or
 `Zone.Identifier`). Executable and installer types need the user's
-confirmation.
+confirmation. A web download is fetched as a navigation started by the
+document that holds the link, so `SameSite` cookies are withheld as for a
+link, and Safe Browsing is asked about its address and every redirect. The
+`download` attribute names only files of that document's origin (and
+`data:` and `blob:` ones); after a redirect to another origin the window
+takes the name from the final address. The file in Downloads is created
+exclusively.
 
 ### Automation servers
 

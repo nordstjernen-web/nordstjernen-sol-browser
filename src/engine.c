@@ -448,24 +448,40 @@ css_cached_header_encoding(GHashTable *cache, const char *url)
 }
 
 static GBytes *
-fetch_css_bytes(const char *url, const char *top_url, const char *doc_url,
-                GHashTable *cache,
+fetch_css_bytes(const char *url, const char *top_url, const ns_node *owner,
+                GHashTable *cache, char **cache_name,
                 gboolean strict_mime, const char *initiator,
                 gboolean render_blocking, gboolean in_frame,
                 const char **header_enc)
 {
     if (header_enc) *header_enc = NULL;
+    *cache_name = NULL;
     if (!url || !*url) return NULL;
+    const char *requester = NULL;
+    g_auto(GStrv) headers = ns_js_node_request_headers(
+        owner, top_url, ns_net_accept_headers_for(NS_FETCH_DEST_STYLE),
+        &requester);
+    gboolean opaque = FALSE;
+    for (char **h = headers; *h; h++)
+        if (g_str_has_prefix(*h, "X-ND-Opaque-Origin:")) opaque = TRUE;
+    g_autofree char *requester_origin =
+        !opaque && requester ? ns_url_origin_from(requester) : NULL;
+    const char *name = *cache_name =
+        !opaque && g_strcmp0(requester, top_url) == 0
+            ? g_strdup(url)
+            : g_strdup_printf("%s\x1f%s",
+                              requester_origin ? requester_origin : "null",
+                              url);
     guint8 attempts = 0;
     if (cache) {
-        GBytes *hit = g_hash_table_lookup(cache, url);
+        GBytes *hit = g_hash_table_lookup(cache, name);
         if (hit) {
             gsize hsize = 0;
             const guint8 *hdata = g_bytes_get_data(hit, &hsize);
             gboolean fail_marker = hsize == 0 ||
                 (hsize == 1 && hdata && hdata[0] <= 8);
             if (!fail_marker) {
-                const char *cached = css_cached_header_encoding(cache, url);
+                const char *cached = css_cached_header_encoding(cache, name);
                 if (header_enc) *header_enc = cached;
                 return g_bytes_ref(hit);
             }
@@ -474,30 +490,14 @@ fetch_css_bytes(const char *url, const char *top_url, const char *doc_url,
         }
     }
     gint64 start_us = g_get_monotonic_time();
-    const char *const *accept = ns_net_accept_headers_for(NS_FETCH_DEST_STYLE);
-    g_autofree char *doc_origin =
-        doc_url && top_url && !ns_url_same_origin(doc_url, top_url)
-            ? ns_url_origin_from(doc_url) : NULL;
-    g_autofree char *doc_header =
-        doc_origin && *doc_origin && !strpbrk(doc_origin, "\r\n")
-            ? g_strdup_printf("X-ND-Initiator: %s", doc_origin) : NULL;
-    g_autoptr(GPtrArray) framed = NULL;
-    if (doc_header) {
-        framed = g_ptr_array_new();
-        for (int i = 0; accept && accept[i]; i++)
-            g_ptr_array_add(framed, (gpointer)accept[i]);
-        g_ptr_array_add(framed, doc_header);
-        g_ptr_array_add(framed, NULL);
-        accept = (const char *const *)framed->pdata;
-    }
     ns_response *resp = engine_fetch_blocking_with_headers(
-        url, top_url, accept, NULL);
+        url, requester, (const char *const *)headers, NULL);
     GBytes *bytes = NULL;
     const char *landed = resp && resp->final_url && *resp->final_url
         ? resp->final_url : url;
     if (resp) engine_note_css_landing(url, landed);
-    gboolean enforce_mime = strict_mime ||
-        (top_url && !ns_url_same_origin(landed, top_url)) ||
+    gboolean enforce_mime = strict_mime || opaque ||
+        (requester && !ns_url_same_origin(landed, requester)) ||
         (resp && ns_net_header_is_nosniff(resp->x_content_type_options));
     gboolean mime_ok = !enforce_mime || !resp ||
                        content_type_is_css(resp->content_type);
@@ -506,12 +506,12 @@ fetch_css_bytes(const char *url, const char *top_url, const char *doc_url,
         bytes = g_bytes_new(resp->body->data, resp->body->len);
         const char *header = ns_html_content_type_encoding(resp->content_type);
         if (header_enc) *header_enc = header;
-        css_cache_header_encoding(cache, url, header);
+        css_cache_header_encoding(cache, name, header);
         if (cache)
-            g_hash_table_insert(cache, g_strdup(url), g_bytes_ref(bytes));
+            g_hash_table_insert(cache, g_strdup(name), g_bytes_ref(bytes));
     } else if (cache) {
         guint8 marker = attempts + 1;
-        g_hash_table_insert(cache, g_strdup(url),
+        g_hash_table_insert(cache, g_strdup(name),
                             g_bytes_new(&marker, 1));
     }
     if (resp) engine_record_timing(top_url, url, initiator, start_us, resp,
@@ -813,10 +813,10 @@ early_hints_adopt(const char *document_url, GHashTable *seen)
 }
 
 void
-ns_engine_preload_script(const char *url, const char *top_url)
+ns_engine_preload_script(const char *url, const char *top_url,
+                         const char *const *headers)
 {
     if (!url || !top_url || !ns_url_is_http_or_https(url)) return;
-    const char *const *headers = ns_net_accept_headers_for(NS_FETCH_DEST_SCRIPT);
     char *key = ns_net_request_key(url, top_url, "GET", headers);
     if (!key) return;
     ns_net_preload_expect(key);
@@ -868,6 +868,10 @@ ns_engine_speculative_preload(ns_node *doc, const char *base_url,
 {
     if (!doc || !base_url || !ns_url_is_http_or_https(base_url))
         return;
+    const char *requester = NULL;
+    g_auto(GStrv) client = ns_js_node_request_headers(doc, base_url, NULL,
+                                                      &requester);
+    if (client[0]) return;
     GPtrArray *urls = g_ptr_array_new_with_free_func(preload_target_free);
     GPtrArray *connects = g_ptr_array_new_with_free_func(g_free);
     GHashTable *seen = g_hash_table_new_full(g_str_hash, g_str_equal,
@@ -907,8 +911,8 @@ ns_engine_speculative_preload(ns_node *doc, const char *base_url,
 static void
 append_stylesheet_expanded(GPtrArray *out, ns_css_stylesheet *sh,
                            const char *base_url, const char *top_url,
-                           const char *csp_url, GHashTable *seen,
-                           GHashTable *cache, int depth,
+                           const char *csp_url, const ns_node *owner,
+                           GHashTable *seen, GHashTable *cache, int depth,
                            gboolean render_blocking, gboolean in_frame)
 {
     if (!out || !sh) return;
@@ -931,12 +935,13 @@ append_stylesheet_expanded(GPtrArray *out, ns_css_stylesheet *sh,
             }
             if (seen) g_hash_table_add(seen, g_strdup(abs));
             const char *header = NULL;
-            GBytes *raw = fetch_css_bytes(abs, top_url, csp_url, cache, TRUE,
-                                          "css",
+            g_autofree char *cache_name = NULL;
+            GBytes *raw = fetch_css_bytes(abs, top_url, owner, cache,
+                                          &cache_name, TRUE, "css",
                                           render_blocking, in_frame, &header);
             if (raw) {
                 const char *enc = NULL;
-                GBytes *bytes = css_sheet_text(abs, raw, cache, header,
+                GBytes *bytes = css_sheet_text(cache_name, raw, cache, header,
                                                sh->encoding, &enc);
                 ns_css_stylesheet *child =
                     ns_css_stylesheet_parse_import_cached(abs, im->layer_name,
@@ -944,7 +949,7 @@ append_stylesheet_expanded(GPtrArray *out, ns_css_stylesheet *sh,
                 if (child) {
                     child->encoding = enc;
                     append_stylesheet_expanded(out, child, abs, top_url, csp_url,
-                                               seen, cache, depth + 1,
+                                               owner, seen, cache, depth + 1,
                                                render_blocking, in_frame);
                 }
                 g_bytes_unref(bytes);
@@ -964,6 +969,7 @@ typedef struct {
     const char *run_base;
     const char *top_url;
     const char *csp_url;
+    const ns_node *owner;
     gboolean    strict_css_mime;
     gboolean    media_seen;
     int         frame_depth;
@@ -1087,7 +1093,7 @@ sheet_run_emit(sheet_collect_ctx *cc, const sheet_run_chunk *chunks,
     GHashTable *seen = g_hash_table_new_full(g_str_hash, g_str_equal,
                                              g_free, NULL);
     append_stylesheet_expanded(cc->out, sh, cc->run_base, cc->top_url,
-                               cc->csp_url, seen, cc->cache, 0, FALSE,
+                               cc->csp_url, cc->owner, seen, cc->cache, 0, FALSE,
                                cc->frame_depth > 0);
     g_hash_table_destroy(seen);
 }
@@ -1686,7 +1692,7 @@ collect_large_style(ns_node *style, const char *base_url, sheet_collect_ctx *cc,
     GHashTable *seen = g_hash_table_new_full(g_str_hash, g_str_equal,
                                              g_free, NULL);
     append_stylesheet_expanded(cc->out, e->sheet, base_url, cc->top_url,
-                               cc->csp_url, seen, cc->cache, 0,
+                               cc->csp_url, cc->owner, seen, cc->cache, 0,
                                engine_node_in_head(style), FALSE);
     g_hash_table_destroy(seen);
     return TRUE;
@@ -1754,7 +1760,7 @@ collect_adopted_css(ns_node *root, const char *base_url, sheet_collect_ctx *cc)
     GHashTable *seen = g_hash_table_new_full(g_str_hash, g_str_equal,
                                              g_free, NULL);
     append_stylesheet_expanded(cc->out, sh, base_url, cc->top_url,
-                               cc->csp_url, seen, cc->cache, 0, FALSE,
+                               cc->csp_url, cc->owner, seen, cc->cache, 0, FALSE,
                                cc->frame_depth > 0);
     g_hash_table_destroy(seen);
 }
@@ -1803,22 +1809,25 @@ collect_stylesheets_walk(ns_node *n, const char *base_url,
         sheet_run_flush(cc);
         const char *furl = ns_element_get_attr(n, "data-nd-frame-url");
         if (furl && *furl) base_url = furl;
-        gboolean has_doc = FALSE;
-        for (const ns_node *c = n->first_child; c; c = c->next_sibling)
-            if (c->kind == NS_NODE_DOCUMENT) { has_doc = TRUE; break; }
-        if (has_doc) {
+        const ns_node *frame_doc = n->first_child;
+        while (frame_doc && frame_doc->kind != NS_NODE_DOCUMENT)
+            frame_doc = frame_doc->next_sibling;
+        if (frame_doc) {
             double fw, fh;
             frame_viewport_px(n, &fw, &fh);
             gboolean outer_media = cc->media_seen;
             cc->media_seen = FALSE;
             ns_css_media_viewport_push(fw, fh);
             const char *outer_csp_url = cc->csp_url;
+            const ns_node *outer_owner = cc->owner;
             if (furl && *furl) cc->csp_url = furl;
+            cc->owner = frame_doc;
             cc->frame_depth++;
             collect_frame_children(n, base_url, cc, depth);
             sheet_run_flush(cc);
             cc->frame_depth--;
             cc->csp_url = outer_csp_url;
+            cc->owner = outer_owner;
             gboolean frame_media = cc->media_seen;
             ns_css_media_viewport_pop();
             cc->media_seen = outer_media || frame_media;
@@ -1850,7 +1859,7 @@ collect_stylesheets_walk(ns_node *n, const char *base_url,
                         g_hash_table_new_full(g_str_hash, g_str_equal,
                                               g_free, NULL);
                     append_stylesheet_expanded(out, sh, base_url, cc->top_url,
-                                               cc->csp_url,
+                                               cc->csp_url, cc->owner,
                                                seen, cache, 0,
                                                engine_node_in_head(n),
                                                cc->frame_depth > 0);
@@ -1878,7 +1887,9 @@ collect_stylesheets_walk(ns_node *n, const char *base_url,
                 g_clear_pointer(&abs, g_free);
             gboolean blocking = engine_node_in_head(n);
             const char *header = NULL;
-            GBytes *raw = fetch_css_bytes(abs, cc->top_url, cc->csp_url, cache,
+            g_autofree char *cache_name = NULL;
+            GBytes *raw = fetch_css_bytes(abs, cc->top_url, cc->owner, cache,
+                                          &cache_name,
                                           cc->strict_css_mime, "link",
                                           blocking, cc->frame_depth > 0,
                                           &header);
@@ -1892,7 +1903,7 @@ collect_stylesheets_walk(ns_node *n, const char *base_url,
             }
             if (raw) {
                 const char *enc = NULL;
-                GBytes *bytes = css_sheet_text(abs, raw, cache, header,
+                GBytes *bytes = css_sheet_text(cache_name, raw, cache, header,
                                                link_environment_encoding(n),
                                                &enc);
                 g_bytes_unref(raw);
@@ -1909,7 +1920,7 @@ collect_stylesheets_walk(ns_node *n, const char *base_url,
                                               g_free, NULL);
                     if (abs) g_hash_table_add(seen, g_strdup(abs));
                     append_stylesheet_expanded(out, sh, abs, cc->top_url,
-                                               cc->csp_url, seen, cache, 0,
+                                               cc->csp_url, cc->owner, seen, cache, 0,
                                                blocking,
                                                cc->frame_depth > 0);
                     g_hash_table_destroy(seen);
@@ -1981,6 +1992,7 @@ engine_collect_stylesheets(ns_node *doc, const char *page_url, ns_js *js,
         .run_base = NULL,
         .top_url = page_url,
         .csp_url = page_url,
+        .owner = doc,
         .strict_css_mime = doc && !(doc->flags & NS_NODE_QUIRKS),
         .docs = out_docs, .doc = doc,
     };
@@ -2449,16 +2461,26 @@ engine_image_is_lazy(const ns_box *box)
 
 static void
 engine_request_image(const char *url, const char *document_url,
+                     const ns_node *owner,
                      const char *priority_hint, gboolean anonymous,
                      GAsyncReadyCallback done, gpointer user_data)
 {
+    const char *requester = NULL;
+    g_auto(GStrv) client = ns_js_node_request_headers(owner, document_url,
+                                                      NULL, &requester);
     g_auto(GStrv) headers =
-        ns_net_image_request_headers(url, document_url, priority_hint,
-                                     anonymous);
-    ns_net_request_async(url, document_url, "GET", NULL, 0, NULL,
+        ns_net_image_request_headers(url, requester,
+                                     (const char *const *)client,
+                                     priority_hint, anonymous);
+    ns_net_request_async(url, requester, "GET", NULL, 0, NULL,
                          (const char *const *)headers, NULL,
                          done, user_data);
 }
+
+typedef struct {
+    const ns_node *owner;
+    const char    *hint;
+} engine_wanted_image;
 
 static GHashTable *
 engine_collect_wanted_images(ns_box *root, const char *base_url,
@@ -2471,7 +2493,7 @@ engine_collect_wanted_images(ns_box *root, const char *base_url,
     if (!cfg || cfg->images_enabled)
         ns_layout_collect_images(root, imgs);
     GHashTable *wanted = g_hash_table_new_full(g_str_hash, g_str_equal,
-                                               g_free, NULL);
+                                               g_free, g_free);
     double lazy_limit = (viewport_h > 0.0)
         ? scroll_y + viewport_h + NS_LAZY_IMAGE_MARGIN_PX : G_MAXDOUBLE;
     for (guint i = 0; i < imgs->len; i++) {
@@ -2527,11 +2549,13 @@ engine_collect_wanted_images(ns_box *root, const char *base_url,
                 g_free(abs);
                 continue;
             }
-            const char *hint = src == box->media->image_src && box->dom
+            engine_wanted_image *want = g_new0(engine_wanted_image, 1);
+            want->owner = box->dom;
+            want->hint = src == box->media->image_src && box->dom
                 ? ns_net_fetch_priority_hint(
                       ns_element_get_attr(box->dom, "fetchpriority"))
                 : NULL;
-            g_hash_table_insert(wanted, abs, (gpointer)hint);
+            g_hash_table_insert(wanted, abs, want);
             if (src == box->media->image_src && box->dom &&
                 ns_net_crossorigin_is_anonymous(
                     ns_element_get_attr(box->dom, "crossorigin")))
@@ -2639,15 +2663,16 @@ ns_engine_fetch_images_start(ns_box *root, const char *base_url,
     GHashTableIter it;
     gpointer key;
     g_hash_table_iter_init(&it, wanted);
-    gpointer hint;
-    while (g_hash_table_iter_next(&it, &key, &hint)) {
+    gpointer value;
+    while (g_hash_table_iter_next(&it, &key, &value)) {
+        const engine_wanted_image *want = value;
         img_async_item *item = g_new0(img_async_item, 1);
         item->session = s;
         item->abs = g_strdup(key);
         item->anonymous = g_hash_table_contains(anonymous, key);
         s->refs++;
-        engine_request_image(item->abs, document_url, hint, item->anonymous,
-                             on_image_fetch_async_done, item);
+        engine_request_image(item->abs, document_url, want->owner, want->hint,
+                             item->anonymous, on_image_fetch_async_done, item);
     }
     g_hash_table_destroy(wanted);
     g_hash_table_destroy(anonymous);
@@ -2695,14 +2720,15 @@ ns_engine_fetch_images(ns_box *root, const char *base_url,
     GHashTableIter it;
     gpointer key;
     g_hash_table_iter_init(&it, wanted);
-    gpointer hint;
-    while (g_hash_table_iter_next(&it, &key, &hint)) {
+    gpointer value;
+    while (g_hash_table_iter_next(&it, &key, &value)) {
+        const engine_wanted_image *want = value;
         img_fetch_item *item = g_new0(img_fetch_item, 1);
         item->st = &st;
         item->abs = g_strdup(key);
         item->anonymous = g_hash_table_contains(anonymous, key);
-        engine_request_image(item->abs, base_url, hint, item->anonymous,
-                             on_image_fetch_done, item);
+        engine_request_image(item->abs, base_url, want->owner, want->hint,
+                             item->anonymous, on_image_fetch_done, item);
     }
     engine_blocking_wait(st.loop);
     g_main_loop_unref(st.loop);

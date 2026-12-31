@@ -744,6 +744,7 @@ ns_image_cache_start_request(ns_image_cache *cache,
                              ns_image *img,
                              const char *url,
                              const char *top_url,
+                             const char *const *client_headers,
                              const char *priority_hint,
                              gboolean anonymous,
                              ns_image_ready_cb cb,
@@ -760,7 +761,8 @@ ns_image_cache_start_request(ns_image_cache *cache,
     img->response_us = 0;
     img->anonymous_fetch = anonymous;
     g_auto(GStrv) headers =
-        ns_net_image_request_headers(url, top_url, priority_hint, anonymous);
+        ns_net_image_request_headers(url, top_url, client_headers,
+                                     priority_hint, anonymous);
     ns_net_request_async(
         url, top_url, "GET", NULL, 0, NULL,
         (const char *const *)headers, NULL,
@@ -790,6 +792,7 @@ ns_image *
 ns_image_cache_get_for_doc(ns_image_cache *cache,
                            const char *url,
                            const char *top_url,
+                           const char *const *client_headers,
                            const void *doc,
                            const char *priority_hint,
                            gboolean anonymous,
@@ -816,14 +819,16 @@ ns_image_cache_get_for_doc(ns_image_cache *cache,
             cached->failed_at_us = 0;
             g_clear_pointer(&cached->error, g_free);
             ns_image_cache_start_request(cache, cached, url, top_url,
-                                         priority_hint, anonymous, cb,
+                                         client_headers, priority_hint,
+                                         anonymous, cb,
                                          user_data);
             return cached;
         }
         if (cached->purged && !ns_image_has_pending(cache, cached)) {
             cached->purged = FALSE;
             ns_image_cache_start_request(cache, cached, url, top_url,
-                                         priority_hint, anonymous, cb,
+                                         client_headers, priority_hint,
+                                         anonymous, cb,
                                          user_data);
             return cached;
         }
@@ -833,7 +838,8 @@ ns_image_cache_get_for_doc(ns_image_cache *cache,
             cached->failed_at_us = 0;
             g_clear_pointer(&cached->error, g_free);
             ns_image_cache_start_request(cache, cached, url, top_url,
-                                         priority_hint, anonymous, cb,
+                                         client_headers, priority_hint,
+                                         anonymous, cb,
                                          user_data);
             return cached;
         }
@@ -872,8 +878,8 @@ ns_image_cache_get_for_doc(ns_image_cache *cache,
         return img;
     }
 
-    ns_image_cache_start_request(cache, img, url, top_url, priority_hint,
-                                 anonymous, cb, user_data);
+    ns_image_cache_start_request(cache, img, url, top_url, client_headers,
+                                 priority_hint, anonymous, cb, user_data);
     return img;
 }
 

@@ -9,8 +9,11 @@
 #include <unistd.h>
 
 #include "net.h"
+#include "netutil.h"
+#include "safebrowsing.h"
 
 #define NS_DOWNLOAD_MAX_BYTES (16ULL << 30)
+#define NS_DOWNLOAD_MAX_REQUESTS 64
 
 typedef struct {
     grefcount     rc;
@@ -21,6 +24,7 @@ typedef struct {
     guint64       bytes;
     guint64       total;
     int           state;
+    gboolean      secure;
     char         *final_url;
     char         *content_type;
     char         *error;
@@ -28,6 +32,7 @@ typedef struct {
 
 static GHashTable *g_downloads;
 static long        g_next_download_id;
+static GHashTable *g_download_requests;
 
 static ns_download *
 download_ref(ns_download *d)
@@ -127,6 +132,9 @@ download_finished(GObject *source, GAsyncResult *result, gpointer user_data)
                                                        : "download failed");
         else if (resp->status < 200 || resp->status >= 300)
             download_fail(d, "the server refused the download");
+        else if (d->secure && resp->final_url &&
+                 g_ascii_strncasecmp(resp->final_url, "http://", 7) == 0)
+            download_fail(d, "the download was redirected to an insecure site");
         else if (!flushed)
             download_fail(d, "cannot write the download file");
         else {
@@ -150,10 +158,55 @@ download_dir(void)
     return dir;
 }
 
+void
+ns_download_note_request(const char *url, const char *initiator)
+{
+    if (!url || !*url || !initiator || !*initiator) return;
+    if (!g_download_requests)
+        g_download_requests = g_hash_table_new_full(g_str_hash, g_str_equal,
+                                                    g_free, g_free);
+    if (g_hash_table_size(g_download_requests) >= NS_DOWNLOAD_MAX_REQUESTS)
+        g_hash_table_remove_all(g_download_requests);
+    g_hash_table_replace(g_download_requests, g_strdup(url),
+                         g_strdup(initiator));
+}
+
+static void
+download_fetch_page_file(ns_download *d, const char *url,
+                         const char *initiator)
+{
+    g_autofree char *secure_url = NULL;
+    if (initiator && g_ascii_strncasecmp(initiator, "https://", 8) == 0 &&
+        g_ascii_strncasecmp(url, "http://", 7) == 0)
+        url = secure_url = g_strconcat("https://", url + 7, NULL);
+    d->secure = g_ascii_strncasecmp(url, "https://", 8) == 0;
+    if (ns_safebrowsing_check_url(url) != NS_SB_SAFE) {
+        download_fail(d, "download from a blocked site stopped");
+        return;
+    }
+    g_autofree char *origin = initiator ? ns_url_origin_from(initiator) : NULL;
+    g_autofree char *initiator_header =
+        g_strdup_printf("X-ND-Initiator: %s",
+                        origin && *origin && !strpbrk(origin, "\r\n")
+                            ? origin : "null");
+    const char *headers[] = { "X-ND-Navigate: 1", initiator_header, NULL };
+    ns_net_download_async(url, ns_url_is_http_or_https(initiator)
+                                   ? initiator : NULL,
+                          headers, d->cancel, download_chunk, d,
+                          download_finished, download_ref(d));
+}
+
 long
 ns_download_start(const char *url, const char *top_url)
 {
     if (!url || !*url) return 0;
+    g_autofree char *initiator = NULL;
+    if (g_download_requests) {
+        g_autofree char *key = NULL;
+        g_hash_table_steal_extended(g_download_requests, url,
+                                    (gpointer *)&key, (gpointer *)&initiator);
+    }
+    if (!initiator) initiator = g_strdup(top_url);
     if (!g_downloads)
         g_downloads = g_hash_table_new_full(g_direct_hash, g_direct_equal,
                                             NULL,
@@ -162,7 +215,8 @@ ns_download_start(const char *url, const char *top_url)
     long id = ++g_next_download_id;
     char *path = g_strdup_printf("%s%c%d-%ld.part", dir, G_DIR_SEPARATOR,
                                  (int)getpid(), id);
-    FILE *file = g_fopen(path, "wb");
+    g_unlink(path);
+    FILE *file = g_fopen(path, "wbx");
     if (!file) {
         g_free(path);
         return 0;
@@ -175,8 +229,11 @@ ns_download_start(const char *url, const char *top_url)
     d->file = file;
     d->cancel = g_cancellable_new();
     g_hash_table_insert(g_downloads, GINT_TO_POINTER(id), d);
-    ns_net_download_async(url, top_url, d->cancel, download_chunk, d,
-                          download_finished, download_ref(d));
+    if (ns_url_is_http_or_https(url))
+        download_fetch_page_file(d, url, initiator);
+    else
+        ns_net_download_async(url, top_url, NULL, d->cancel, download_chunk, d,
+                              download_finished, download_ref(d));
     return id;
 }
 

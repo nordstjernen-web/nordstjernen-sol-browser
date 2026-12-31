@@ -68191,6 +68191,19 @@ JSContext *JS_GetCallerRealm(JSContext *ctx)
     return caller ? caller : ctx;
 }
 
+/* TRUE when a script function is on the stack below the running C function */
+int JS_HasScriptCaller(JSContext *ctx)
+{
+    JSStackFrame *sf;
+
+    for (sf = ctx->rt->current_stack_frame; sf; sf = sf->prev_frame) {
+        if (JS_VALUE_GET_TAG(sf->cur_func) == JS_TAG_OBJECT &&
+            js_class_has_bytecode(JS_VALUE_GET_OBJ(sf->cur_func)->class_id))
+            return TRUE;
+    }
+    return FALSE;
+}
+
 /* The realm the next pending job runs in: for a promise reaction, the
    realm of its handler. */
 JSContext *JS_GetPendingJobRealm(JSRuntime *rt)

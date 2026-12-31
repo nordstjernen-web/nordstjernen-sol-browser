@@ -24,7 +24,8 @@ typedef struct ns_js_drag_session ns_js_drag_session;
 typedef void (*ns_js_log_cb)(const char *line, gpointer user_data);
 typedef void (*ns_js_mutated_cb)(gpointer user_data);
 typedef void (*ns_js_navigate_cb)(const char *url, gboolean reload, gpointer user_data);
-typedef void (*ns_js_download_cb)(const char *url, const char *filename, gpointer user_data);
+typedef void (*ns_js_download_cb)(const char *url, const char *initiator,
+                                  const char *filename, gpointer user_data);
 typedef void (*ns_js_audio_cb)(const char *command, gpointer user_data);
 typedef gboolean (*ns_js_media_seek_cb)(const void *node, double seconds,
                                         gpointer user_data);
@@ -209,6 +210,22 @@ gboolean ns_js_form_submit_into_frame(ns_js *js, const ns_node *form,
                                       char *body, gsize body_len,
                                       const char *content_type);
 ns_node *ns_js_named_frame(ns_js *js, const ns_node *from, const char *name);
+void   ns_js_note_nav_initiator(ns_js *js, const ns_node *frame,
+                                gboolean reload);
+char  *ns_js_take_nav_initiator(ns_js *js);
+const ns_node *ns_js_enclosing_frame(const ns_node *node);
+char  *ns_js_link_url(ns_js *js, const ns_node *link);
+char *ns_js_node_requester(ns_js *js, const ns_node *node);
+unsigned ns_js_mark_document_sandbox(ns_node *doc, const char *csp_header,
+                                     gboolean untrusted_transport);
+char **ns_js_node_request_headers(const ns_node *node, const char *page_url,
+                                  const char *const *base,
+                                  const char **requester);
+const char *ns_js_link_download_name(ns_js *js, const ns_node *link,
+                                     const char *url);
+gboolean ns_js_link_allows_downloads(ns_js *js, const ns_node *link);
+gboolean ns_js_follow_link_in_frame(ns_js *js, const ns_node *link,
+                                    gboolean user_activated, gboolean new_tab);
 gboolean ns_js_navigate_frame(ns_js *js, const ns_node *initiator,
                               ns_node *frame, const char *url);
 gboolean ns_js_post_frame(ns_js *js, const ns_node *initiator, ns_node *frame,

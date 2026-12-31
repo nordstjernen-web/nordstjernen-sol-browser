@@ -25,13 +25,14 @@
 #include "macos_dock.h"
 #endif
 
+#include <errno.h>
+#include <fcntl.h>
 #include <locale.h>
 #include <stdlib.h>
 #include <string.h>
 
 #ifndef _WIN32
 #include <dirent.h>
-#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -1546,7 +1547,11 @@ typedef struct {
     char       *url;
     char       *path;
     char       *name;
+    char       *staged;
+    char       *final_url;
     long        id;
+    gboolean    page_named;
+    GtkWidget  *title;
     GtkWidget  *progress;
     GtkWidget  *status;
     GtkWidget  *open;
@@ -1669,6 +1674,9 @@ download_finish(NsDownload *d, const char *why)
     if (d->ok) {
         char *sz = g_format_size((guint64)d->size);
         gtk_label_set_text(GTK_LABEL(d->status), sz);
+        g_signal_connect_data(d->open, "clicked",
+                              G_CALLBACK(on_download_open), g_strdup(d->path),
+                              download_free_str, 0);
         gtk_widget_set_sensitive(d->open, TRUE);
         g_free(sz);
     } else {
@@ -1679,6 +1687,8 @@ download_finish(NsDownload *d, const char *why)
     g_free(d->url);
     g_free(d->path);
     g_free(d->name);
+    g_free(d->staged);
+    g_free(d->final_url);
     g_free(d);
 }
 
@@ -1760,8 +1770,8 @@ download_move_into_place(NsDownload *d, const char *tmp_path,
     GFile *src = g_file_new_for_path(tmp_path);
     GFile *dst = g_file_new_for_path(d->path);
     GError *err = NULL;
-    gboolean ok = g_file_move(src, dst, G_FILE_COPY_NOFOLLOW_SYMLINKS, NULL,
-                              NULL, NULL, &err);
+    gboolean ok = g_file_move(src, dst, G_FILE_COPY_NOFOLLOW_SYMLINKS |
+                              G_FILE_COPY_OVERWRITE, NULL, NULL, NULL, &err);
     if (!ok) {
         g_warning("download: cannot move %s to %s: %s", tmp_path, d->path,
                   err ? err->message : "?");
@@ -1777,7 +1787,76 @@ download_move_into_place(NsDownload *d, const char *tmp_path,
 #endif
 }
 
+static char *download_name_for(const char *url, const char *suggested);
+static gboolean download_name_is_executable(const char *name);
+static void download_ask_program(NsDownload *d, GtkWindow *parent,
+                                 const char *url, GAsyncReadyCallback answered);
 static gboolean download_poll_tick(gpointer ud);
+
+static char *
+download_reserve_file(const char *name)
+{
+    for (int n = 0; n < 1000; n++) {
+        g_autofree char *alt = n ? g_strdup_printf("%s.%d", name, n)
+                                 : g_strdup(name);
+        g_autofree char *path = g_build_filename(downloads_dir(), alt, NULL);
+        int fd = g_open(path, O_CREAT | O_EXCL | O_WRONLY, 0600);
+        if (fd >= 0) {
+            g_close(fd, NULL);
+            return g_steal_pointer(&path);
+        }
+        if (errno != EEXIST) return NULL;
+    }
+    return NULL;
+}
+
+static void
+download_save_staged(NsDownload *d)
+{
+    d->path = download_reserve_file(d->name);
+    d->ok = d->path && download_move_into_place(d, d->staged, d->final_url);
+    if (d->path && !d->ok) g_unlink(d->path);
+    download_finish(d, NULL);
+}
+
+static void
+download_discard_staged(NsDownload *d)
+{
+    if (download_staging_path_ok(d->staged)) g_unlink(d->staged);
+    download_finish(d, ns_i18n("Cancelled"));
+}
+
+static void
+download_save_confirmed(GObject *src, GAsyncResult *res, gpointer ud)
+{
+    if (gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(src), res, NULL) == 1)
+        download_save_staged(ud);
+    else
+        download_discard_staged(ud);
+}
+
+static void
+download_fetched(NsDownload *d, const char *path, const char *final_url)
+{
+    d->staged = g_strdup(path);
+    d->final_url = g_strdup(final_url);
+    g_autofree char *asked = ns_proc_url_origin(d->url);
+    g_autofree char *landed = ns_proc_url_origin(final_url);
+    if (d->page_named && landed && *landed && g_strcmp0(asked, landed) != 0) {
+        gboolean was_program = download_name_is_executable(d->name);
+        g_free(d->name);
+        d->name = download_name_for(final_url, NULL);
+        gtk_label_set_text(GTK_LABEL(d->title), d->name);
+        if (!was_program && download_name_is_executable(d->name)) {
+            GtkRoot *root = gtk_widget_get_root(d->progress);
+            download_ask_program(d, GTK_IS_WINDOW(root) ? GTK_WINDOW(root)
+                                                        : NULL,
+                                 final_url, download_save_confirmed);
+            return;
+        }
+    }
+    download_save_staged(d);
+}
 
 static void
 on_download_polled(const char *text, gpointer ud)
@@ -1811,8 +1890,7 @@ on_download_polled(const char *text, gpointer ud)
         d->poll = g_timeout_add(NS_DOWNLOAD_POLL_MS, download_poll_tick, d);
     } else if (state == 1 && path && *path) {
         d->size = (gint64)bytes;
-        d->ok = download_move_into_place(d, path, final_url);
-        download_finish(d, NULL);
+        download_fetched(d, path, final_url);
     } else {
         download_finish(d, error);
     }
@@ -1984,9 +2062,11 @@ download_row_new(const char *name, const char *status, const char *open_path,
     GtkWidget *open = gtk_button_new_with_label(ns_i18n("Open"));
     gtk_widget_set_valign(open, GTK_ALIGN_CENTER);
     gtk_widget_set_sensitive(open, d == NULL);
-    g_signal_connect_data(open, "clicked", G_CALLBACK(on_download_open),
-                          g_strdup(open_path), download_free_str, 0);
+    if (open_path)
+        g_signal_connect_data(open, "clicked", G_CALLBACK(on_download_open),
+                              g_strdup(open_path), download_free_str, 0);
     if (d) {
+        d->title = title;
         d->progress = gtk_progress_bar_new();
         gtk_widget_set_margin_top(d->progress, 4);
         gtk_box_append(GTK_BOX(text), d->progress);
@@ -2126,11 +2206,9 @@ show_downloads_window(ProcWindow *pw)
     gtk_window_present(GTK_WINDOW(win));
 }
 
-static void
-pw_start_download(ProcWindow *pw, NsProcView *view, const char *url,
-                  const char *suggested)
+static char *
+download_name_for(const char *url, const char *suggested)
 {
-    if (!url || !*url || !view) return;
     char *name = download_sanitize_name(suggested);
     if (!name) {
         g_autofree char *base = g_strdup(url);
@@ -2140,35 +2218,18 @@ pw_start_download(ProcWindow *pw, NsProcView *view, const char *url,
         if (frag) *frag = '\0';
         name = download_sanitize_name(base);
     }
-    if (!name) name = g_strdup("download");
-    const char *dir = downloads_dir();
-    char *path = g_build_filename(dir, name, NULL);
-    for (int n = 1; g_file_test(path, G_FILE_TEST_EXISTS) && n < 1000; n++) {
-        g_free(path);
-        char *alt = g_strdup_printf("%s.%d", name, n);
-        path = g_build_filename(dir, alt, NULL);
-        g_free(alt);
-    }
+    return name ? name : g_strdup("download");
+}
 
-    show_downloads_window(pw);
-
-    NsDownload *d = g_new0(NsDownload, 1);
-    d->view = ns_proc_view_ref(view);
-    d->url = g_strdup(url);
-    d->path = path;
-    d->name = name;
-    GtkWidget *row = download_row_new(name, "", path, d);
-    gtk_list_box_prepend(GTK_LIST_BOX(pw->downloads_list), row);
-    d->pulse = g_timeout_add(120, download_pulse, d);
-    if (!download_name_is_executable(name)) {
-        download_begin(d);
-        return;
-    }
-    char *host = ns_proc_url_host(url);
+static void
+download_ask_program(NsDownload *d, GtkWindow *parent, const char *url,
+                     GAsyncReadyCallback answered)
+{
+    g_autofree char *host = ns_proc_url_host(url);
     GtkAlertDialog *dialog = gtk_alert_dialog_new(
         "%s", ns_i18n("Save this program file?"));
-    char *detail = g_strdup_printf(
-        "\u201c%s\u201d \u2014 %s\n%s", name, host && *host ? host : url,
+    g_autofree char *detail = g_strdup_printf(
+        "\u201c%s\u201d \u2014 %s\n%s", d->name, host && *host ? host : url,
         ns_i18n("This file can run programs on this computer when opened. "
                 "Only save it if you trust the site."));
     gtk_alert_dialog_set_detail(dialog, detail);
@@ -2177,11 +2238,30 @@ pw_start_download(ProcWindow *pw, NsProcView *view, const char *url,
     gtk_alert_dialog_set_cancel_button(dialog, 0);
     gtk_alert_dialog_set_default_button(dialog, 0);
     gtk_alert_dialog_set_modal(dialog, TRUE);
-    gtk_alert_dialog_choose(dialog, GTK_WINDOW(pw->window), NULL,
-                            download_confirmed, d);
+    gtk_alert_dialog_choose(dialog, parent, NULL, answered, d);
     g_object_unref(dialog);
-    g_free(detail);
-    g_free(host);
+}
+
+static void
+pw_start_download(ProcWindow *pw, NsProcView *view, const char *url,
+                  const char *suggested)
+{
+    if (!url || !*url || !view) return;
+    show_downloads_window(pw);
+
+    NsDownload *d = g_new0(NsDownload, 1);
+    d->view = ns_proc_view_ref(view);
+    d->url = g_strdup(url);
+    d->name = download_name_for(url, suggested);
+    d->page_named = suggested && *suggested;
+    GtkWidget *row = download_row_new(d->name, "", NULL, d);
+    gtk_list_box_prepend(GTK_LIST_BOX(pw->downloads_list), row);
+    d->pulse = g_timeout_add(120, download_pulse, d);
+    if (!download_name_is_executable(d->name))
+        download_begin(d);
+    else
+        download_ask_program(d, GTK_WINDOW(pw->window), url,
+                             download_confirmed);
 }
 
 static void

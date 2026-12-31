@@ -1196,7 +1196,8 @@ ns_font_on_fetched(GObject *src, GAsyncResult *res, gpointer user_data)
 
 void
 ns_font_request(const char *family, const char *src_url, const char *base_url,
-                const char *document_url, ns_font_descriptors descriptors)
+                const char *document_url, const char *const *client_headers,
+                ns_font_descriptors descriptors)
 {
     if (!ns_font_available()) return;
     if (!g_entries) ns_font_init();
@@ -1248,9 +1249,16 @@ ns_font_request(const char *family, const char *src_url, const char *base_url,
 
     ns_font_fetch_ctx *ctx = g_new0(ns_font_fetch_ctx, 1);
     ctx->url = g_strdup(existing->url);
+    const char *const *accept = ns_net_accept_headers_for(NS_FETCH_DEST_FONT);
+    GPtrArray *headers = g_ptr_array_new();
+    for (int i = 0; accept && accept[i]; i++)
+        g_ptr_array_add(headers, (gpointer)accept[i]);
+    for (int i = 0; client_headers && client_headers[i]; i++)
+        g_ptr_array_add(headers, (gpointer)client_headers[i]);
+    g_ptr_array_add(headers, NULL);
     ns_net_request_async(
         existing->url, document_url ? document_url : base_url, "GET", NULL, 0,
-        NULL,
-        ns_net_accept_headers_for(NS_FETCH_DEST_FONT), existing->cancel,
+        NULL, (const char *const *)headers->pdata, existing->cancel,
         ns_font_on_fetched, ctx);
+    g_ptr_array_free(headers, TRUE);
 }
