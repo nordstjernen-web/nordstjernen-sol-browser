@@ -1257,7 +1257,20 @@ browser_js_selection_cmd(const char *command, gpointer ud)
     return ok;
 }
 
-#define NS_PENDING_AUDIO_MAX 15000
+#define NS_PENDING_AUDIO_MAX 16000
+
+static void
+browser_drop_pending_pcm(GString *pending)
+{
+    for (gsize at = 0; at < pending->len; ) {
+        const char *line = pending->str + at;
+        gsize len = strcspn(line, "\n") + 1;
+        if (g_str_has_prefix(line, "pcm "))
+            g_string_erase(pending, (gssize)at, (gssize)len);
+        else
+            at += len;
+    }
+}
 
 static void
 browser_js_audio(const char *command, gpointer ud)
@@ -1267,7 +1280,12 @@ browser_js_audio(const char *command, gpointer ud)
     if (g_getenv("NS_DBG_AUDIO"))
         g_printerr("[audio-cmd] %s\n", command);
     if (!b->pending_audio) b->pending_audio = g_string_new(NULL);
-    if (b->pending_audio->len >= NS_PENDING_AUDIO_MAX) return;
+    gsize need = strlen(command) + 1;
+    if (b->pending_audio->len + need > NS_PENDING_AUDIO_MAX) {
+        if (g_str_has_prefix(command, "pcm ")) return;
+        browser_drop_pending_pcm(b->pending_audio);
+        if (b->pending_audio->len + need > NS_PENDING_AUDIO_MAX) return;
+    }
     g_string_append(b->pending_audio, command);
     g_string_append_c(b->pending_audio, '\n');
 }
