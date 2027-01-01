@@ -1276,7 +1276,8 @@ ns_rproc_http_map_size(const ns_rproc_http *r)
 }
 
 static char *
-request(ns_rproc_http *r, const char *path, const char *json_body)
+request_capped(ns_rproc_http *r, const char *path, const char *json_body,
+               long max_reply)
 {
     if (request_send(r, path, json_body,
                      json_body ? strlen(json_body) : 0) != 0)
@@ -1284,7 +1285,7 @@ request(ns_rproc_http *r, const char *path, const char *json_body)
     http_head head;
     if (reply_read_head(r, &head) != 0)
         return NULL;
-    if (head.content_length < 0 || head.content_length > NS_HTTP_MAX_REPLY) {
+    if (head.content_length < 0 || head.content_length > max_reply) {
         reply_skip_body(r, &head);
         return NULL;
     }
@@ -1300,6 +1301,12 @@ request(ns_rproc_http *r, const char *path, const char *json_body)
     }
     body[head.content_length] = '\0';
     return body;
+}
+
+static char *
+request(ns_rproc_http *r, const char *path, const char *json_body)
+{
+    return request_capped(r, path, json_body, NS_HTTP_MAX_REPLY);
 }
 
 static int
@@ -1581,8 +1588,10 @@ ns_rproc_http_release_full(ns_rproc_http *r, int *out_changed)
 
 char *
 ns_rproc_http_release_button(ns_rproc_http *r, int x, int y, int button,
-                             int clicks, int *out_changed, int *out_newtab)
+                             int clicks, int *out_changed, int *out_newtab,
+                             char **out_initiator)
 {
+    if (out_initiator) *out_initiator = NULL;
     if (out_changed) *out_changed = 0;
     if (out_newtab) *out_newtab = 0;
     if (!r)
@@ -1598,6 +1607,7 @@ ns_rproc_http_release_button(ns_rproc_http *r, int x, int y, int button,
     json_get_long(body, "changed", &changed);
     json_get_long(body, "newtab", &newtab);
     char *href = json_get_str(body, "href");
+    if (out_initiator && newtab) *out_initiator = json_get_str(body, "initiator");
     free(body);
     if (out_changed) *out_changed = changed != 0 ? 1 : 0;
     if (out_newtab) *out_newtab = newtab != 0 ? 1 : 0;
@@ -2047,7 +2057,7 @@ ns_rproc_http_carry_get(ns_rproc_http *r)
 {
     if (!r)
         return NULL;
-    return request(r, "/carry", "{\"op\":\"get\"}");
+    return request_capped(r, "/carry", "{\"op\":\"get\"}", NS_HTTP_MAX_BODY);
 }
 
 int
@@ -2061,6 +2071,21 @@ ns_rproc_http_carry_set(ns_rproc_http *r, const char *data)
         json = NULL;
     free(de);
     return request_ok(r, "/carry", json);
+}
+
+int
+ns_rproc_http_set_initiator(ns_rproc_http *r, const char *url,
+                            const char *initiator)
+{
+    if (!r || !url || !initiator || !*initiator || strpbrk(url, "\r\n") ||
+        strpbrk(initiator, "\r\n"))
+        return -1;
+    char *carry = NULL;
+    if (asprintf(&carry, "%s\n%s\n\n\n\n%s\n", initiator, url, initiator) < 0)
+        return -1;
+    int rc = ns_rproc_http_carry_set(r, carry);
+    free(carry);
+    return rc;
 }
 
 char *

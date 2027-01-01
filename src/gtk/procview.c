@@ -40,7 +40,7 @@
 #define NS_PROC_ANIM_FRAME_SLACK_US (NS_PROC_ANIM_FRAME_US / 4)
 #define NS_PROC_RELOAD_RESTART_US (1000 * 1000)
 #define NS_PROC_USER_ACTIVATION_US (5 * G_USEC_PER_SEC)
-#define NS_PROC_OPAQUE_INITIATOR_CARRY "null\n\n\n\n"
+#define NS_PROC_OPAQUE_INITIATOR_CARRY "null\n\n\n\n\n\n"
 #define NS_PV_WHEEL_STEP_PX    100.0
 #define NS_PV_TOUCH_POINTS     10
 #define NS_PV_TOUCH_SLOP_PX    8.0
@@ -100,6 +100,8 @@ typedef struct {
     int     seq;
     char   *url;
     char   *html;
+    char   *initiator;
+    gboolean from_page;
     int     vw;
     int     vh;
     int     w, h, sx, sy;
@@ -194,6 +196,7 @@ typedef struct {
     int              kind;
     int              prevented;
     int              newtab;
+    char            *initiator;
     int              edit;
     int              fallback_scroll;
     double           fallback_x;
@@ -225,6 +228,9 @@ struct NsProcView {
     char            *opener_token;
     int              popup_windows;
     char            *opener_origin;
+    char            *load_initiator;
+    char            *newtab_initiator;
+    gboolean         load_from_page;
     gboolean         popup_poll_pending;
     gboolean         webauthn_poll_pending;
     NsWebAuthn      *webauthn;
@@ -725,6 +731,8 @@ pv_free(NsProcView *v)
     g_free(v->parked_site);
     if (v->proc_downloads)
         g_array_unref(v->proc_downloads);
+    g_free(v->load_initiator);
+    g_free(v->newtab_initiator);
     g_free(v->opener_token);
     g_free(v->opener_origin);
     g_free(v->current_url);
@@ -1321,6 +1329,21 @@ post_emit(NsProcView *v, NsProcEvent evt, const char *text)
 }
 
 static void
+pv_emit_newtab(NsProcView *v, const char *url, const char *initiator)
+{
+    g_free(v->newtab_initiator);
+    v->newtab_initiator =
+        g_strdup(initiator && *initiator ? initiator : "null");
+    post_emit(v, NS_PROC_EVT_NEWTAB, url);
+}
+
+const char *
+ns_proc_view_newtab_initiator(NsProcView *v)
+{
+    return v->newtab_initiator;
+}
+
+static void
 clear_busy_cursor(NsProcView *v)
 {
     if (!v->busy_cursor)
@@ -1372,6 +1395,7 @@ req_free(Req *req)
     g_free(req->have);
     g_free(req->hold);
     g_free(req->vheld);
+    g_free(req->initiator);
     g_free(req);
 }
 
@@ -1476,11 +1500,12 @@ pv_retire_renderer(NsProcView *v)
 static gboolean
 pv_load_page_initiated(const Req *req)
 {
-    return !req->user_activated && !req->history && !req->reload;
+    return (!req->user_activated || req->from_page) && !req->history &&
+           !req->reload;
 }
 
 static gboolean
-pv_hand_over_carry(NsProcView *v, const Req *req, const char *carry)
+pv_send_carry(NsProcView *v, const Req *req, const char *carry)
 {
     if (!v->proc)
         return TRUE;
@@ -1490,6 +1515,16 @@ pv_hand_over_carry(NsProcView *v, const Req *req, const char *carry)
         return TRUE;
     return ns_rproc_http_carry_set(v->proc,
                                    NS_PROC_OPAQUE_INITIATOR_CARRY) == 0;
+}
+
+static gboolean
+pv_hand_over_carry(NsProcView *v, const Req *req, const char *carry,
+                   gboolean switched)
+{
+    if (switched && !pv_send_carry(v, req, carry))
+        return FALSE;
+    return !v->proc || !req->initiator ||
+           ns_rproc_http_set_initiator(v->proc, req->url, req->initiator) == 0;
 }
 
 typedef struct {
@@ -1596,6 +1631,12 @@ pv_note_reported_site(NsProcView *v, const char *requested,
     g_autofree char *got = ns_url_process_site(reported);
     if (g_strcmp0(asked, got) != 0)
         g_atomic_int_set(&v->proc_site_reported, TRUE);
+}
+
+gboolean
+ns_proc_view_site_verified(NsProcView *v)
+{
+    return v && !pv_site_is_reported(v);
 }
 
 static gboolean
@@ -1751,6 +1792,57 @@ pv_download_poll_running(const char *text)
     return running;
 }
 
+#ifdef __APPLE__
+static const gboolean g_stage_drops = TRUE;
+#else
+static const gboolean g_stage_drops = FALSE;
+#endif
+
+static char *
+pv_stage_drops(char **paths)
+{
+    g_autofree char *root = g_build_filename(g_get_user_cache_dir(),
+                                             "nordstjernen", NULL);
+    g_mkdir_with_parents(root, 0700);
+    char *dir = g_build_filename(root, "drop-XXXXXX", NULL);
+    if (!g_mkdtemp(dir)) {
+        g_free(dir);
+        return NULL;
+    }
+    for (guint i = 0; paths[i]; i++) {
+        g_autofree char *slot = g_strdup_printf("%u", i);
+        g_autofree char *sub = g_build_filename(dir, slot, NULL);
+        g_autofree char *name = g_path_get_basename(paths[i]);
+        char *copy = g_build_filename(sub, name, NULL);
+        g_autoptr(GFile) from = g_file_new_for_path(paths[i]);
+        g_autoptr(GFile) to = g_file_new_for_path(copy);
+        if (g_mkdir(sub, 0700) == 0 &&
+            g_file_test(paths[i], G_FILE_TEST_IS_REGULAR) &&
+            g_file_copy(from, to, G_FILE_COPY_TARGET_DEFAULT_PERMS, NULL, NULL,
+                        NULL, NULL)) {
+            g_free(paths[i]);
+            paths[i] = copy;
+        } else {
+            g_free(copy);
+        }
+    }
+    return dir;
+}
+
+static void
+pv_unstage_drops(char *dir, char **paths)
+{
+    if (!dir) return;
+    for (guint i = 0; paths[i]; i++) {
+        g_autofree char *slot = g_strdup_printf("%u", i);
+        g_autofree char *sub = g_build_filename(dir, slot, NULL);
+        if (g_str_has_prefix(paths[i], sub)) g_unlink(paths[i]);
+        g_rmdir(sub);
+    }
+    g_rmdir(dir);
+    g_free(dir);
+}
+
 static gpointer
 worker_main(gpointer data)
 {
@@ -1778,6 +1870,7 @@ worker_main(gpointer data)
         PvLeftRenderer left = { 0 };
         gboolean had_renderer = v->proc != NULL;
         gboolean handed_over = FALSE;
+        gboolean keeps_foreign = FALSE;
         if (req->type == REQ_LOAD) {
             char *site = ns_url_process_site(req->url);
             if (v->proc && !v->closed &&
@@ -1786,16 +1879,13 @@ worker_main(gpointer data)
                 carry = pv_retire_renderer(v);
                 handed_over = TRUE;
             } else if (pv_needs_site_switch(v, site)) {
-                gboolean must_switch = !pv_url_is_web(req->url) ||
-                                       pv_url_is_settings(site) ||
-                                       pv_url_is_settings(v->proc_site);
                 carry = pv_leave_site(v, &left);
-                if (!carry && must_switch) {
+                if (!carry)
                     ns_rproc_http_close(pv_swap_proc(v, NULL));
-                    handed_over = TRUE;
-                } else {
-                    handed_over = carry != NULL;
-                }
+                handed_over = TRUE;
+            } else if (v->proc && site && v->proc_site &&
+                       strcmp(site, v->proc_site) != 0) {
+                keeps_foreign = TRUE;
             }
             v->spawn_capture = req->capture;
             if (!v->proc && !v->closed)
@@ -1808,7 +1898,7 @@ worker_main(gpointer data)
                 g_printerr("nordstjernen: could not start renderer %s\n",
                            v->renderer_path);
         }
-        gboolean carried = !handed_over || pv_hand_over_carry(v, req, carry);
+        gboolean carried = pv_hand_over_carry(v, req, carry, handed_over);
         if (v->proc && req->dpr > 0)
             ns_rproc_http_set_device_pixel_ratio(v->proc, req->dpr);
 
@@ -1828,12 +1918,13 @@ worker_main(gpointer data)
                     if (v->proc)
                         ns_rproc_http_set_device_pixel_ratio(v->proc,
                                                              req->dpr);
-                    carried = !had_renderer ||
-                              pv_hand_over_carry(v, req, carry);
+                    carried = pv_hand_over_carry(v, req, carry, had_renderer);
                     rc = carried ? pv_open(v, req, settle, &pg) : -1;
                 }
             }
             pv_lock_site(v, req->url);
+            if (keeps_foreign && v->proc)
+                g_atomic_int_set(&v->proc_site_reported, TRUE);
             if (rc == 0 && pg.ok) {
                 res->ok = TRUE;
                 res->pw = pg.page_width;
@@ -2100,10 +2191,13 @@ worker_main(gpointer data)
             if (v->proc && req->paths && *req->paths) {
                 char **list = g_strsplit(req->paths, "\n", -1);
                 guint count = list ? g_strv_length(list) : 0;
+                char *staged = count > 0 && g_stage_drops
+                    ? pv_stage_drops(list) : NULL;
                 if (count > 0)
                     res->ok = ns_rproc_http_drop_files(
                         v->proc, req->x, req->y,
                         (const char *const *)list, (int)count) == 1;
+                pv_unstage_drops(staged, list);
                 g_strfreev(list);
             }
             post(res);
@@ -2116,7 +2210,8 @@ worker_main(gpointer data)
             res->href = v->proc
                 ? ns_rproc_http_release_button(v->proc, req->x, req->y,
                                                req->button, req->clicks,
-                                               &res->ok, &res->newtab)
+                                               &res->ok, &res->newtab,
+                                               &res->initiator)
                 : NULL;
             ns_rproc_http_set_touch_source(v->proc, FALSE);
             if (v->proc && req->button == 0 && (!res->href || !*res->href))
@@ -3934,6 +4029,9 @@ do_load_full(NsProcView *v, const char *url, gboolean record,
     req->type = REQ_LOAD;
     req->seq = seq;
     req->url = g_strdup(url);
+    req->initiator = g_steal_pointer(&v->load_initiator);
+    req->from_page = v->load_from_page;
+    v->load_from_page = FALSE;
     if (pv_url_is_history(url))
         req->html = ns_history_html_page();
     else if (pv_url_is_start(url))
@@ -3963,6 +4061,13 @@ do_load(NsProcView *v, const char *url, gboolean record, gboolean history,
 
 
 
+
+static void
+pv_follow_page_link(NsProcView *v, const char *url)
+{
+    v->load_from_page = TRUE;
+    ns_proc_view_load(v, url);
+}
 
 void
 ns_proc_view_load(NsProcView *v, const char *url)
@@ -4644,6 +4749,14 @@ ns_proc_view_popup_window_closed(NsProcView *v)
 }
 
 void
+ns_proc_view_set_initiator(NsProcView *v, const char *initiator)
+{
+    if (!v) return;
+    g_free(v->load_initiator);
+    v->load_initiator = g_strdup(initiator && *initiator ? initiator : "null");
+}
+
+void
 ns_proc_view_set_opener(NsProcView *v, const char *token, const char *origin)
 {
     if (!v) return;
@@ -4958,7 +5071,7 @@ on_result(gpointer data)
         if (res->kind == 0 && res->href && *res->href &&
             pv_activated_nav_allowed(v, res->href)) {
             post_emit(v, NS_PROC_EVT_STATUS, res->href);
-            ns_proc_view_load(v, res->href);
+            pv_follow_page_link(v, res->href);
         } else {
             if (res->fallback_scroll && !res->prevented)
                 scroll_view_to(v, res->fallback_x, res->fallback_y);
@@ -4970,7 +5083,7 @@ on_result(gpointer data)
         if (res->href && *res->href &&
             pv_activated_nav_allowed(v, res->href)) {
             post_emit(v, NS_PROC_EVT_STATUS, res->href);
-            ns_proc_view_load(v, res->href);
+            pv_follow_page_link(v, res->href);
         } else {
             request_render(v);
         }
@@ -5000,7 +5113,7 @@ on_result(gpointer data)
             if (res->action == ACT_NAVIGATE &&
                 pv_activated_nav_allowed(v, res->href)) {
                 navigated = TRUE;
-                ns_proc_view_load(v, res->href);
+                pv_follow_page_link(v, res->href);
             }
         } else {
             post_emit(v, NS_PROC_EVT_STATUS, "");
@@ -5078,13 +5191,13 @@ on_result(gpointer data)
     } else if (res->type == RES_RELEASE) {
         if (res->href && *res->href && res->newtab &&
             pv_renderer_nav_allowed(v->current_url, res->href)) {
-            post_emit(v, NS_PROC_EVT_NEWTAB, res->href);
+            pv_emit_newtab(v, res->href, res->initiator);
             if (res->ok)
                 request_render(v);
         } else if (res->href && *res->href &&
                    pv_activated_nav_allowed(v, res->href)) {
             post_emit(v, NS_PROC_EVT_STATUS, res->href);
-            ns_proc_view_load(v, res->href);
+            pv_follow_page_link(v, res->href);
         } else if (res->ok) {
             request_render(v);
         }
@@ -5200,6 +5313,7 @@ done:
     g_free(res->plugin);
     free(res->href);
     free(res->cursor);
+    free(res->initiator);
     free(res->media_url);
     free(res->favicon_data);
     pv_unref(res->view);
@@ -5589,7 +5703,7 @@ on_ctx_open_newtab(GSimpleAction *a, GVariant *p, gpointer ud)
     NsProcView *v = ud;
     if (v->ctx_link && *v->ctx_link &&
         pv_renderer_nav_allowed(v->current_url, v->ctx_link))
-        post_emit(v, NS_PROC_EVT_NEWTAB, v->ctx_link);
+        pv_emit_newtab(v, v->ctx_link, v->current_url);
 }
 
 static void
@@ -5598,8 +5712,10 @@ on_ctx_open_link(GSimpleAction *a, GVariant *p, gpointer ud)
     (void)a; (void)p;
     NsProcView *v = ud;
     if (v->ctx_link && *v->ctx_link &&
-        pv_renderer_nav_allowed(v->current_url, v->ctx_link))
+        pv_renderer_nav_allowed(v->current_url, v->ctx_link)) {
+        ns_proc_view_set_initiator(v, v->current_url);
         ns_proc_view_load(v, v->ctx_link);
+    }
 }
 
 static void

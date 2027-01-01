@@ -53235,6 +53235,51 @@ static JSValue JS_RegExpExec(JSContext *ctx, JSValueConst r, JSValueConst s)
     return js_regexp_exec(ctx, r, 1, &s);
 }
 
+int JS_TestPattern(JSContext *ctx, const char *pattern, const char *flags,
+                   const char *input)
+{
+    JSValue source = JS_NewString(ctx, pattern);
+    JSValue flag_str = JS_NewString(ctx, flags);
+    JSValue code = JS_EXCEPTION, subject = JS_UNDEFINED;
+    uint8_t **capture = NULL;
+    int matched = -1;
+
+    if (!JS_IsException(source) && !JS_IsException(flag_str))
+        code = js_compile_regexp(ctx, source, flag_str);
+    if (JS_IsException(code))
+        goto done;
+    if (!input) {
+        matched = 0;
+        goto done;
+    }
+    subject = JS_NewString(ctx, input);
+    if (JS_IsException(subject))
+        goto done;
+    uint8_t *re_bytecode = JS_VALUE_GET_STRING(code)->u.str8;
+    JSString *str = JS_VALUE_GET_STRING(subject);
+    int alloc_count = lre_get_alloc_count(re_bytecode);
+    if (alloc_count > 0) {
+        capture = js_malloc_array(ctx, alloc_count, sizeof(capture[0]));
+        if (!capture)
+            goto done;
+    }
+    int rc = lre_exec(capture, re_bytecode, str->u.str8, 0, str->len,
+                      str->is_wide_char, ctx);
+    if (rc >= 0)
+        matched = rc == 1;
+    else if (rc == LRE_RET_TIMEOUT)
+        JS_ThrowInterrupted(ctx);
+    else
+        JS_ThrowInternalError(ctx, "out of memory in regexp execution");
+ done:
+    js_free(ctx, capture);
+    JS_FreeValue(ctx, subject);
+    JS_FreeValue(ctx, code);
+    JS_FreeValue(ctx, flag_str);
+    JS_FreeValue(ctx, source);
+    return matched;
+}
+
 static JSValue js_regexp_test(JSContext *ctx, JSValueConst this_val,
                               int argc, JSValueConst *argv)
 {

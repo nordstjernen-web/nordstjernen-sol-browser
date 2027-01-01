@@ -117,7 +117,9 @@ engine_request_blocking(const char *url, const char *top_url,
     g_autofree char *initiator_origin =
         navigation && initiator ? ns_url_origin_from(initiator) : NULL;
     if (navigation && initiator && *initiator && !initiator_origin &&
-        g_ascii_strncasecmp(initiator, "about:", 6) != 0)
+        (g_ascii_strncasecmp(initiator, "about:", 6) != 0 ||
+         g_ascii_strncasecmp(initiator, "about:blank", 11) == 0 ||
+         g_ascii_strncasecmp(initiator, "about:srcdoc", 12) == 0))
         initiator_origin = g_strdup("null");
     g_autofree char *initiator_header =
         initiator_origin && *initiator_origin &&
@@ -1720,8 +1722,11 @@ adopted_sheet_parse(ns_node *root, const char *css, adopted_sheet_key *key,
     *viewport_media = media;
     key->host_id = ns_element_get_attr(root->parent, NS_HOST_SCOPE_ATTR);
     if (!key->host_id) return sheet;
-    adopted_sheet_entry *e = adopted_sheet_entry_new(
-        adopted_sheet_hash(css, key->len, key->host_id), key, media, sheet);
+    guint64 hash = adopted_sheet_hash(css, key->len, key->host_id);
+    const adopted_sheet_entry *used = g_hash_table_lookup(g_adopted_sheets,
+                                                          &hash);
+    if (used && used->pass == g_adopted_pass) return sheet;
+    adopted_sheet_entry *e = adopted_sheet_entry_new(hash, key, media, sheet);
     g_hash_table_replace(g_adopted_sheets, &e->hash, e);
     return sheet;
 }

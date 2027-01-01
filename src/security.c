@@ -1485,12 +1485,101 @@ sb_downloads_dir_ok(const char *dir)
            g_ascii_strncasecmp(real + n, "/Library", 8) != 0;
 }
 
+static gboolean
+sb_dir_holds_home(const char *dir)
+{
+    char home[PATH_MAX], real[PATH_MAX];
+    if (!g_get_home_dir() || !realpath(g_get_home_dir(), home) ||
+        !realpath(dir, real))
+        return TRUE;
+    gsize n = strlen(real);
+    while (n > 1 && real[n - 1] == '/') n--;
+    return n == 1 || (strncmp(home, real, n) == 0 &&
+                      (home[n] == '\0' || home[n] == '/'));
+}
+
+static void
+sb_append_program_dir(GString *prof, const char *self_exe)
+{
+    if (!self_exe || !g_path_is_absolute(self_exe)) return;
+    g_autofree char *dir = g_path_get_dirname(self_exe);
+    g_autofree char *root = g_path_get_dirname(dir);
+    if (!sb_dir_holds_home(root))
+        sb_append_subpath(prof, root);
+    else if (!sb_dir_holds_home(dir))
+        sb_append_subpath(prof, dir);
+}
+
+static void
+sb_append_home_reads(GString *prof, const char *self_exe)
+{
+    static const char *const home_dirs[] = {
+        "Library/Fonts", "Library/Spelling", "Library/Keyboard Layouts",
+        ".fonts", ".fontconfig",
+    };
+    static const char *const config_dirs[] = { "fontconfig", "enchant" };
+    const char *home = g_get_home_dir();
+
+    g_string_append(prof,
+        "(deny file-read-data\n"
+        "  (subpath \"/Users\")\n"
+        "  (subpath \"/Volumes\")\n"
+        "  (subpath \"/Network\")\n");
+    sb_append_subpath(prof, home);
+    g_string_append(prof, ")\n(allow file-read-data\n");
+    sb_append_own_dir(prof, g_get_user_config_dir());
+    sb_append_own_dir(prof, g_get_user_data_dir());
+    sb_append_own_dir(prof, g_get_user_cache_dir());
+    sb_append_program_dir(prof, self_exe);
+    for (gsize i = 0; home && i < G_N_ELEMENTS(home_dirs); i++) {
+        g_autofree char *dir = g_build_filename(home, home_dirs[i], NULL);
+        sb_append_subpath(prof, dir);
+    }
+    for (gsize i = 0; i < G_N_ELEMENTS(config_dirs); i++) {
+        g_autofree char *dir = g_build_filename(g_get_user_config_dir(),
+                                                config_dirs[i], NULL);
+        sb_append_subpath(prof, dir);
+    }
+    g_autofree char *fonts = g_build_filename(g_get_user_data_dir(), "fonts",
+                                              NULL);
+    sb_append_subpath(prof, fonts);
+    g_autofree char *font_cache = g_build_filename(g_get_user_cache_dir(),
+                                                   "fontconfig", NULL);
+    sb_append_subpath(prof, font_cache);
+    for (guint i = 0; ns_extra_writable_dirs &&
+                      i < ns_extra_writable_dirs->len; i++)
+        sb_append_subpath(prof, g_ptr_array_index(ns_extra_writable_dirs, i));
+    g_string_append(prof, ")\n");
+}
+
+static void
+sb_append_service_denials(GString *prof)
+{
+    static const char *const services[] = {
+        "com.apple.SecurityServer",
+        "com.apple.securityd.xpc",
+        "com.apple.pasteboard.1",
+        "com.apple.lsd.open",
+        "com.apple.lsd.openurl",
+        "com.apple.lsd.modifydb",
+        "com.apple.coreservices.launchservicesd",
+        "com.apple.coreservices.appleevents",
+        "com.apple.usernoted.client",
+        "com.apple.nsurlsessiond",
+        "com.apple.AddressBook.ContactsAccountsService",
+        "com.apple.CalendarAgent.database",
+    };
+    g_string_append(prof, "(deny mach-lookup\n");
+    for (gsize i = 0; i < G_N_ELEMENTS(services); i++)
+        g_string_append_printf(prof, "  (global-name \"%s\")\n", services[i]);
+    g_string_append(prof, ")\n");
+}
+
 int sandbox_check(pid_t pid, const char *operation, int type, ...);
 
 void
 ns_security_sandbox_init(const char *self_exe)
 {
-    (void)self_exe;
     if (ns_security_env_flag("NS_NO_SANDBOX")) {
         ns_status.sandbox_disabled = TRUE;
         return;
@@ -1540,6 +1629,11 @@ ns_security_sandbox_init(const char *self_exe)
     }
 
     g_string_append(prof, ")\n");
+
+    if (ns_process_exec_denied) {
+        sb_append_home_reads(prof, self_exe);
+        sb_append_service_denials(prof);
+    }
 
     if (!ns_runtime_dir_writable) {
         const char *state_root = g_get_user_state_dir();
@@ -1597,7 +1691,7 @@ ns_security_sandbox_init(const char *self_exe)
         _exit(78);
     } else {
         ns_status.seatbelt_enforced = TRUE;
-        g_info("sandbox: macOS Seatbelt filesystem write-confinement active");
+        g_info("sandbox: macOS Seatbelt confinement active");
     }
     g_string_free(prof, TRUE);
 }

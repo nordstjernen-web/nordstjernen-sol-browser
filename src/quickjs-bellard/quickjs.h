@@ -1300,6 +1300,8 @@ void JS_SetImmutablePrototype(JSContext *ctx, JSValueConst obj);
 JS_BOOL JS_AtomIsArrayIndex(JSContext *ctx, uint32_t *pval, JSAtom atom);
 JS_BOOL JS_IsDate(JSValueConst val);
 JS_BOOL JS_IsRegExp(JSValueConst val);
+int JS_TestPattern(JSContext *ctx, const char *pattern, const char *flags,
+                   const char *input);
 JS_BOOL JS_IsMap(JSValueConst val);
 JS_BOOL JS_IsSet(JSValueConst val);
 JS_BOOL JS_IsProxy(JSValueConst val);

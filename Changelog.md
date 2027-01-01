@@ -16,6 +16,48 @@ Changelog:
   `document.referrer`, `fetchLater()`, workers, SVG files named in `<use>`,
   `fetch()` with a stream body, `contentWindow.fetch()` on a frame without
   scripts, and the `referrerpolicy` option and attribute.
+* Security: a worker, shared worker, `ResizeObserver` or message port no
+  longer keeps its state where a page can reach it. A page could change the
+  address or remove the document while the `Worker` constructor read its
+  options, and could replace the callback and target lists the engine
+  reads, which led to use of freed memory. The `error` event of a shared
+  worker is now created in the page that receives it.
+* Security: `XMLHttpRequest.overrideMimeType()` converts its argument when
+  it is called, not while the response arrives, where the page's script
+  could free the body being read. Changing `withCredentials` during a
+  request no longer affects that request's checks.
+* Security: a document without an origin of its own, such as a sandboxed
+  frame, can no longer call functions of the page that opened it. Two such
+  documents counted as the same origin.
+* Security: `insertAdjacentElement()` removes the element from its old
+  place like every other move does, so `getElementById()` and other lookups
+  no longer find a node that has left the document and may be freed.
+  `before()`, `after()` and `replaceWith()` refuse a `Document` with
+  `HierarchyRequestError` instead of emptying it.
+* Security: the `pattern` attribute of a form field is matched by the
+  engine itself. It went through the page's `RegExp`, which a page could
+  replace with a function that ran while the field was being checked.
+* Security: a constructed stylesheet used by several frames at different
+  addresses is no longer freed while one of them is still being styled.
+* Security: WebRTC events are always delivered on the page's own thread,
+  and a connection is freed only after a network callback that is using it
+  has returned.
+* Security (macOS): a page's renderer can no longer read files in the home
+  folder, in other users' folders or on other volumes, nor look up the
+  keychain, pasteboard, Launch Services, notification, contacts and
+  calendar services. As on Linux, a local page kept there does not open;
+  serve its folder with a local web server. A file dropped on a page still
+  works: the page gets a copy.
+* Security: a link opened in a new tab, or a pop-up, is sent as coming from
+  the page that opened it. It went out like an address the user had typed,
+  with `SameSite=Strict` cookies, `Sec-Fetch-Site: none` and the target's
+  own `Origin`. A renderer that will not hand over its state on the way to
+  another site is closed; it used to keep the tab. A form of more than about
+  45 MB sent to another site therefore arrives empty.
+* Security: a pop-up can call functions of the page that opened it only when
+  the browser itself loaded the pop-up from that origin, not on the word of
+  its renderer. A pop-up that came there through a redirect from another
+  site has to use `postMessage()`.
 * Security: a page could make a built-in function act with the engine's own
   rights by handing it over as a promise reaction, a timer or a listener:
   with no page script running, the call counted as the engine's. That way a
