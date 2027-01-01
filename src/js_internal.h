@@ -113,6 +113,7 @@ struct ns_js {
     gpointer      audio_user_data;
     GPtrArray    *webaudio_rt;
     guint         webaudio_source;
+    guint64       webaudio_scratch;
     ns_js_media_seek_cb media_seek_cb;
     gpointer      media_seek_user_data;
     ns_js_media_play_cb media_play_cb;
@@ -548,6 +549,9 @@ gboolean ns_js_locks_undelivered(void);
 void ns_js_worker_note_work(ns_js *js);
 const ns_box *ns_box_find_by_dom(const ns_box *root, const ns_node *target);
 uint32_t ns_js_array_length(JSContext *ctx, JSValueConst arr);
+gboolean ns_js_interrupt_due(ns_js *js);
+float   *ns_webaudio_scratch_new(ns_js *js, uint32_t frames);
+void     ns_webaudio_scratch_free(ns_js *js, float *buf, uint32_t frames);
 gboolean ns_webaudio_render_offline(JSContext *ctx, JSValueConst destination,
                                     uint32_t frames, double rate, float *out);
 void     ns_webaudio_rt_add(ns_js *js, JSContext *ctx, JSValueConst obj,

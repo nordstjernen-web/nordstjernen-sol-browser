@@ -958,6 +958,12 @@ ns_js_interrupt_cb(ns_js_interrupt_arg *arg, void *opaque)
 }
 
 gboolean
+ns_js_interrupt_due(ns_js *js)
+{
+    return ns_js_interrupt_cb(NULL, js) != 0;
+}
+
+gboolean
 ns_js_in_pump(const ns_js *js)
 {
     return js && js->in_pump;
@@ -16658,17 +16664,20 @@ ns_offline_audio_startRendering(JSContext *ctx, JSValueConst this_val,
     if (!ns_audio_buffer_shape_ok(channels, length, sample_rate))
         return ns_promise_reject_dom(ctx, "NotSupportedError",
             "OfflineAudioContext channel count, length or sample rate out of range");
-    float *mix = g_try_new0(float, (gsize)length);
+    ns_js *js = js_from_ctx(ctx);
+    float *mix = ns_webaudio_scratch_new(js, (uint32_t)length);
     if (!mix)
         return ns_promise_reject_dom(ctx, "NotSupportedError",
             "OfflineAudioContext rendering buffer could not be allocated");
     JSValue buf = ns_audio_make_buffer(ctx, (uint32_t)channels,
                                        (uint32_t)length, sample_rate);
     ns_bind_fn(ctx, buf, "getChannelData", ns_audio_buffer_getChannelData, 1);
+    gboolean rendered;
     {
         JSValue dest = JS_GetPropertyStr(ctx, this_val, "destination");
-        if (ns_webaudio_render_offline(ctx, dest, (uint32_t)length,
-                                       sample_rate, mix)) {
+        rendered = ns_webaudio_render_offline(ctx, dest, (uint32_t)length,
+                                              sample_rate, mix);
+        if (rendered) {
             JSValue chans = JS_GetPropertyStr(ctx, buf, "_chans");
             for (int32_t c = 0; c < channels; c++) {
                 JSValue arr = JS_GetPropertyUint32(ctx, chans, (uint32_t)c);
@@ -16687,8 +16696,13 @@ ns_offline_audio_startRendering(JSContext *ctx, JSValueConst this_val,
             }
             JS_FreeValue(ctx, chans);
         }
-        g_free(mix);
+        ns_webaudio_scratch_free(js, mix, (uint32_t)length);
         JS_FreeValue(ctx, dest);
+    }
+    if (!rendered) {
+        JS_FreeValue(ctx, buf);
+        return ns_promise_reject_dom(ctx, "NotSupportedError",
+            "OfflineAudioContext rendering needs too much memory or time");
     }
     JS_SetPropertyStr(ctx, this_val, "state", JS_NewString(ctx, "closed"));
     JSValue oncomplete = JS_GetPropertyStr(ctx, this_val, "oncomplete");

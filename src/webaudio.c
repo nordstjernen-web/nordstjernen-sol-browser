@@ -11,6 +11,7 @@
 
 #define NS_WA_MAX_DEPTH 32
 #define NS_WA_MAX_NODE_RENDERS 4096
+#define NS_WA_MAX_SCRATCH_FRAMES (G_GUINT64_CONSTANT(1) << 28)
 
 typedef struct ns_wa_walk {
     int      depth;
@@ -19,6 +20,7 @@ typedef struct ns_wa_walk {
     double   t0;
     int      channel;
     double   chunk;
+    gboolean failed;
 } ns_wa_walk;
 
 static void ns_wa_render(JSContext *ctx, JSValueConst node, uint32_t frames,
@@ -590,6 +592,24 @@ ns_wa_buffer_source(JSContext *ctx, JSValueConst node, uint32_t frames,
     JS_FreeValue(ctx, buf);
 }
 
+float *
+ns_webaudio_scratch_new(ns_js *js, uint32_t frames)
+{
+    if (!js || js->webaudio_scratch + frames > NS_WA_MAX_SCRATCH_FRAMES)
+        return NULL;
+    float *buf = g_try_new0(float, frames);
+    if (buf) js->webaudio_scratch += frames;
+    return buf;
+}
+
+void
+ns_webaudio_scratch_free(ns_js *js, float *buf, uint32_t frames)
+{
+    if (!buf) return;
+    js->webaudio_scratch -= frames;
+    g_free(buf);
+}
+
 static void
 ns_wa_sum_inputs(JSContext *ctx, JSValueConst node, uint32_t frames,
                  double rate, float *out, ns_wa_walk *walk)
@@ -598,10 +618,15 @@ ns_wa_sum_inputs(JSContext *ctx, JSValueConst node, uint32_t frames,
     if (!JS_IsObject(ins)) { JS_FreeValue(ctx, ins); return; }
     uint32_t n = ns_js_array_length(ctx, ins);
     if (!n) { JS_FreeValue(ctx, ins); return; }
-    float *tmp = g_try_new0(float, frames);
-    if (!tmp) { JS_FreeValue(ctx, ins); return; }
+    ns_js *js = js_from_ctx(ctx);
+    float *tmp = ns_webaudio_scratch_new(js, frames);
+    if (!tmp) {
+        walk->failed = TRUE;
+        JS_FreeValue(ctx, ins);
+        return;
+    }
     walk->depth++;
-    for (uint32_t i = 0; i < n && walk->renders_left > 0; i++) {
+    for (uint32_t i = 0; i < n && walk->renders_left > 0 && !walk->failed; i++) {
         JSValue src = JS_GetPropertyUint32(ctx, ins, i);
         if (JS_IsObject(src)) {
             memset(tmp, 0, frames * sizeof(float));
@@ -611,7 +636,7 @@ ns_wa_sum_inputs(JSContext *ctx, JSValueConst node, uint32_t frames,
         JS_FreeValue(ctx, src);
     }
     walk->depth--;
-    g_free(tmp);
+    ns_webaudio_scratch_free(js, tmp, frames);
     JS_FreeValue(ctx, ins);
 }
 
@@ -801,8 +826,12 @@ ns_wa_render(JSContext *ctx, JSValueConst node, uint32_t frames,
              double rate, float *out, ns_wa_walk *walk)
 {
     if (walk->depth > NS_WA_MAX_DEPTH || walk->renders_left == 0 ||
-        !JS_IsObject(node))
+        walk->failed || !JS_IsObject(node))
         return;
+    if (ns_js_interrupt_due(js_from_ctx(ctx))) {
+        walk->failed = TRUE;
+        return;
+    }
     walk->renders_left--;
     char *kind = ns_wa_str(ctx, node, "_kind");
 
@@ -846,13 +875,13 @@ ns_webaudio_render_offline(JSContext *ctx, JSValueConst destination,
     if (!ctx || !out || !frames || !(rate > 0)) return FALSE;
     memset(out, 0, frames * sizeof(float));
     if (!JS_IsObject(destination)) return FALSE;
-    ns_wa_walk walk = { 0, NS_WA_MAX_NODE_RENDERS, FALSE, 0.0, 0, 0.0 };
+    ns_wa_walk walk = { .renders_left = NS_WA_MAX_NODE_RENDERS };
     ns_wa_render(ctx, destination, frames, rate, out, &walk);
     for (uint32_t i = 0; i < frames; i++) {
         if (out[i] > 1.0f) out[i] = 1.0f;
         else if (out[i] < -1.0f) out[i] = -1.0f;
     }
-    return TRUE;
+    return !walk.failed;
 }
 
 #define NS_WA_RT_CHUNK      256u
@@ -1022,16 +1051,16 @@ ns_wa_rt_render(ns_js *js, ns_wa_rt *rt, gint64 now)
     JSValue dest = JS_GetPropertyStr(ctx, rt->obj, "destination");
     for (guint c = 0; c < chunks && !rt->closed; c++) {
         ns_wa_walk walk = { 0, NS_WA_MAX_NODE_RENDERS, TRUE,
-                            rt->frames_done / rt->rate, 0, rt->chunks };
+                            rt->frames_done / rt->rate, 0, rt->chunks, FALSE };
         memset(left, 0, sizeof left);
         ns_wa_render(ctx, dest, NS_WA_RT_CHUNK, rt->rate, left, &walk);
-        if (rt->closed) break;
+        if (rt->closed || walk.failed) break;
         walk.depth = 0;
         walk.renders_left = NS_WA_MAX_NODE_RENDERS;
         walk.channel = 1;
         memset(right, 0, sizeof right);
         ns_wa_render(ctx, dest, NS_WA_RT_CHUNK, rt->rate, right, &walk);
-        if (rt->closed) break;
+        if (rt->closed || walk.failed) break;
         rt->chunks += 1;
         rt->frames_done += NS_WA_RT_CHUNK;
         guint step = halve ? 2 : 1;
