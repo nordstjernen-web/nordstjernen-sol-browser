@@ -445,22 +445,6 @@ anim_state_retire(ns_anim *a, ns_anim_state *s)
     if (s->part != NS_ANIM_ELEMENT) a->part_states--;
 }
 
-static void
-ns_anim_prune(ns_anim *a, GHashTable *live)
-{
-    if (!a || !live) return;
-    GHashTableIter it;
-    gpointer key, val;
-    g_hash_table_iter_init(&it, a->states);
-    while (g_hash_table_iter_next(&it, &key, &val)) {
-        ns_anim_state *s = val;
-        const ns_style *host = g_hash_table_lookup(live, s->node);
-        if (style_part(host, s->part)) continue;
-        anim_state_retire(a, s);
-        g_hash_table_iter_remove(&it);
-    }
-}
-
 void
 ns_anim_forget_node(ns_anim *a, const ns_node *node)
 {
@@ -1231,7 +1215,8 @@ run_cancel(ns_anim *a, ns_anim_state *s, ns_anim_run *r)
     }
     if (r->name) {
         if (r->is_script) run_emit_script(a, s, r, "__nscancel");
-        else if (r->phase != NS_ANIM_PHASE_IDLE)
+        else if (r->phase != NS_ANIM_PHASE_IDLE &&
+                 r->phase != NS_ANIM_PHASE_AFTER)
             anim_emit(a, s, "animationcancel", r->name, at);
         g_free(r->name);
         r->name = NULL;
@@ -1543,6 +1528,54 @@ part_needs_observing(ns_anim *a, const ns_node *node, ns_anim_part part,
 }
 
 static void anim_scroll_bind(ns_anim *a, GHashTable *styles);
+
+static gboolean
+node_is_in_hidden_subtree(const ns_node *node, GHashTable *styles)
+{
+    for (const ns_node *p = node->parent; p; p = p->parent) {
+        const ns_style *style = g_hash_table_lookup(styles, p);
+        if (style) return ns_display_is_none(ns_css_display_of(style));
+    }
+    return FALSE;
+}
+
+static gboolean
+anim_state_hide(ns_anim *a, ns_anim_state *s)
+{
+    const ns_css_anim_list none = { 0 };
+    s->unrendered = TRUE;
+    if (s->chans) {
+        for (guint i = 0; i < s->chans->len; i++) {
+            ns_anim_chan *ch = s->chans->pdata[i];
+            if (ch->active) chan_cancel(a, s, ch, anim_now(a));
+        }
+        g_ptr_array_set_size(s->chans, 0);
+    }
+    observe_animation(a, s, NULL, &none, anim_now(a));
+    style_ref_set(&s->prev_style, NULL);
+    style_ref_set(&s->cascaded_style, NULL);
+    anim_track(a, s);
+    return s->scripts && s->scripts->len > 0;
+}
+
+static void
+ns_anim_prune(ns_anim *a, GHashTable *live)
+{
+    if (!a || !live) return;
+    GHashTableIter it;
+    gpointer key, val;
+    g_hash_table_iter_init(&it, a->states);
+    while (g_hash_table_iter_next(&it, &key, &val)) {
+        ns_anim_state *s = val;
+        const ns_style *host = g_hash_table_lookup(live, s->node);
+        if (style_part(host, s->part)) continue;
+        if (!host && node_is_in_hidden_subtree(s->node, live) &&
+            anim_state_hide(a, s))
+            continue;
+        anim_state_retire(a, s);
+        g_hash_table_iter_remove(&it);
+    }
+}
 
 void
 ns_anim_observe_all(ns_anim *a, GHashTable *styles, gint64 now_us)

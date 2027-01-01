@@ -15,6 +15,13 @@ Changelog:
 * Animations: the page is laid out once more when an animation that moves or
   resizes boxes ends. A background image that only shows after the animation
   could stay unloaded until something else changed the page.
+* Animations: hiding an element with `display: none` keeps the
+  `element.animate()` animations of the elements inside it. They were
+  dropped with the styles of the hidden part, so `finish` never fired and
+  `finished` never resolved. CSS animations and transitions in there send
+  `animationcancel` and `transitioncancel` again.
+* Animations: a CSS animation that has already ended sends no
+  `animationcancel` when it is removed or its element is hidden.
 
 1.0.61:
 ======
