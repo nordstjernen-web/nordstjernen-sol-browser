@@ -224,7 +224,7 @@ text_result(char *text, char **error)
         return NULL;
     }
     RjValue *out = rj_new_obj();
-    rj_obj_set(out, "text", rj_new_str(text));
+    rj_obj_set(out, "text", rj_new_str_take(g_utf8_make_valid(text, -1)));
     free(text);
     return out;
 }
