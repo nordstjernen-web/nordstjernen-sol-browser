@@ -60,6 +60,18 @@
   </branding>
 
   <releases>
+    <release version="1.0.62" date="2027-01-01">
+      <description>
+        <p>Downloads, editing and compatibility release.</p>
+        <ul>
+          <li>Downloads are saved also when the Downloads folder is on another partition or drive, and when the browser runs as a Flatpak.</li>
+          <li>Long articles on Wikipedia and other pages with endless animations finish loading sooner.</li>
+          <li>Toolbars and comment boxes that insert or delete text work on more sites.</li>
+          <li>SVG files open as documents, and pages can decode text in every standard encoding.</li>
+          <li>Frames follow their own referrer policy, and a fault in the headless MCP server that a page could use to read past the end of a text is fixed.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.61" date="2027-01-01">
       <description>
         <p>Security, video and performance release.</p>

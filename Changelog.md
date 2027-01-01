@@ -1,7 +1,7 @@
 Changelog:
 ==Significant changes in each release:
 
-1.0.62-dev:
+1.0.62:
 ======
 * Downloads: a file is saved also when the Downloads folder is on another
   file system than the cache, such as a separate partition or drive, and in
