@@ -3,6 +3,12 @@ Changelog:
 
 1.0.63-dev:
 ======
+* Editing: with the caret or the start of a selection inside a `<br>`, an
+  image, a form field or other embedded content, `insertText` and
+  `insertLineBreak` insert next to it, where the result vanished inside the
+  element, and `forwardDelete` in a `<br>` or an image deletes it. Inside a
+  comment, `insertText` and `insertLineBreak` work instead of returning
+  `false`.
 
 1.0.62:
 ======
