@@ -14,7 +14,7 @@ focused on modern HTML, CSS and JavaScript standards.
 
 ![Nordstjernen 1.0.61 showing nordstjernen.org](docs/screenshot.png)
 
-**Current release:** **1.0.61** (January 2027) — see [Changelog.md](Changelog.md).
+**Current release:** **1.0.62** (January 2027) — see [Changelog.md](Changelog.md).
 
 ## Download
 
