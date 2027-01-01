@@ -11223,6 +11223,7 @@
                             'object', 'embed', 'textarea', 'select'];
         var replacedSelector = replacedTags.join(',');
         var voidLeaf = new RegExp('^(br|' + replacedTags.join('|') + ')$');
+        var unseenVoid = /^(area|base|link|meta|param|source|track|wbr)$/;
         var joinableBlock = /^(address|div|h[1-6]|listing|p|pre|li|dt|dd)$/;
         var tablePart = /^(caption|col|colgroup|tbody|thead|tfoot|tr|td|th)$/;
         var nonTextInput = /^(button|checkbox|radio|submit|reset|image|file|range|color|hidden)$/;
@@ -11706,6 +11707,14 @@
             catch (e) { ev = new global.Event('input', init); }
             host.dispatchEvent(ev);
         }
+        function caretOutsideLeaf(node, offset, host) {
+            var leaf = node.nodeType === 1 ? voidLeaf.test(node.localName) ||
+                                             unseenVoid.test(node.localName)
+                                           : node.nodeType === 7 || node.nodeType === 8;
+            if (node === host || !leaf) return [node, offset];
+            var after = node.nodeType === 1 && offset > 0 ? 1 : 0;
+            return caretOutsideLeaf(node.parentNode, indexOfNode(node) + after, host);
+        }
         function performEdit(cmd, value, range, host) {
             var deleting = cmd === 'delete' || cmd === 'forwarddelete';
             if (cmd === 'insertlinebreak' && elementOf(range.startContainer).closest('xmp,script'))
@@ -11716,6 +11725,7 @@
                 pt = deleteRange(range, host);
                 if (deleting) return settleDeletion(pt, host);
             }
+            pt = caretOutsideLeaf(pt[0], pt[1], host);
             if (deleting) return deleteAdjacent(pt, cmd === 'delete' ? -1 : 1, host);
             if (cmd === 'insertlinebreak') return insertBreak(pt, host);
             var parts = value.split(/\r\n|\r|\n/);
