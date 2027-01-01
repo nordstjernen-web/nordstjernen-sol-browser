@@ -53,6 +53,7 @@
     }
 
     var idl = global.__ndIdl;
+    var hostDefine = global.__ndDefineProperty;
     var idlBrand = idl.idlBrand;
     var idlAsync = idl.idlAsync;
     var idlIllegalConstructor = idl.idlIllegalConstructor;
@@ -586,8 +587,8 @@
         var ev;
         try { ev = new Event(type); } catch (e) { ev = { type: String(type) }; }
         try {
-            Object.defineProperty(ev, 'target', { configurable: true, value: target });
-            Object.defineProperty(ev, 'currentTarget', { configurable: true, value: target });
+            hostDefine(ev, 'target', { configurable: true, value: target });
+            hostDefine(ev, 'currentTarget', { configurable: true, value: target });
         } catch (e) {
             ev.target = target;
             ev.currentTarget = target;
@@ -4057,15 +4058,13 @@
         idlExpose(entry[0], entry[1]);
     });
 
-    Object.defineProperty(ReadableStream.prototype, '__ndDisturbed', {
-        get: function () {
-            var s = rsSlots.get(this);
-            return !!s && s.disturbed;
-        }
-    });
-    Object.defineProperty(ReadableStream.prototype, '__ndCloneTee', {
-        value: function () { return rsTee(rsBrand(this), true); }
-    });
+    ReadableStream.prototype.__ndDisturbed = function () {
+        var s = rsSlots.get(this);
+        return !!s && s.disturbed;
+    };
+    ReadableStream.prototype.__ndCloneTee = function () {
+        return rsTee(rsBrand(this), true);
+    };
 
     function TextEncoderStream() {
         if (new.target === undefined) return new TextEncoderStream();
@@ -11877,7 +11876,7 @@
             obj.dispatchEvent = function (ev) {
                 try {
                     if (ev && ev.target == null)
-                        Object.defineProperty(ev, 'target',
+                        hostDefine(ev, 'target',
                             { value: obj, configurable: true });
                 } catch (e) {}
                 var prev;

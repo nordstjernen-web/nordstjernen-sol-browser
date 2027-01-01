@@ -799,7 +799,7 @@ static JSValue js_collator_get_compare(JSContext *ctx, JSValueConst this_val)
     if (!JS_IsUndefined(s->bound_compare))
         return JS_DupValue(ctx, s->bound_compare);
 
-    ret = JS_NewCFunctionData(ctx, js_collator_bound_compare,
+    ret = JS_NewBuiltinCFunctionData(ctx, js_collator_bound_compare,
                               2, 0, 1, data);
     if (!JS_IsException(ret))
         s->bound_compare = JS_DupValue(ctx, ret);

@@ -6,6 +6,7 @@
     if (!native || typeof native.create !== 'function') return;
 
     var Promise = global.Promise;
+    var hostDefine = global.__ndDefineProperty;
     var MediaStream = global.MediaStream;
     var MediaStreamTrack = global.MediaStreamTrack;
 
@@ -89,8 +90,8 @@
         proto.dispatchEvent = function (ev) {
             var self = this;
             try {
-                Object.defineProperty(ev, 'target', { value: self, configurable: true });
-                Object.defineProperty(ev, 'currentTarget', { value: self, configurable: true });
+                hostDefine(ev, 'target', { value: self, configurable: true });
+                hostDefine(ev, 'currentTarget', { value: self, configurable: true });
             } catch (e) {}
             var handler = self['on' + ev.type];
             if (typeof handler === 'function') {

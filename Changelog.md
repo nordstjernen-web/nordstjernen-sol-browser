@@ -16,6 +16,17 @@ Changelog:
   `document.referrer`, `fetchLater()`, workers, SVG files named in `<use>`,
   `fetch()` with a stream body, `contentWindow.fetch()` on a frame without
   scripts, and the `referrerpolicy` option and attribute.
+* Security: a page could make a built-in function act with the engine's own
+  rights by handing it over as a promise reaction, a timer or a listener:
+  with no page script running, the call counted as the engine's. That way a
+  page could read the document of a cross-origin frame and the engine's
+  state on events and requests, and run `eval` and `Function` against its
+  Content Security Policy. A built-in never has these rights now. The link from a frame
+  element to the frame's document is also out of reach of property names a
+  page can define itself.
+* Security: a page's `Proxy` no longer sees the private names the engine
+  keeps its state under. Its traps received them as ordinary symbols, which
+  the page could then use to read and change that state on other objects.
 
 1.0.62:
 ======

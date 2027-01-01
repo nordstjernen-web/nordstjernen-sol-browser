@@ -3026,7 +3026,7 @@ static JSValue js_datetimeformat_get_format(JSContext *ctx, JSValueConst this_va
     }
 
     func_data[0] = unwrapped;
-    JSValue ret = JS_NewCFunctionData(ctx, (JSCFunctionData *)js_datetimeformat_bound_format,
+    JSValue ret = JS_NewBuiltinCFunctionData(ctx, (JSCFunctionData *)js_datetimeformat_bound_format,
                                 1, 0, 1, func_data);
     if (!JS_IsException(ret))
         s->bound_format = JS_DupValue(ctx, ret);
