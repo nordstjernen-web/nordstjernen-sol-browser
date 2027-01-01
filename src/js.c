@@ -66860,18 +66860,24 @@ ns_js_unload_removed_frames_job(JSContext *ctx, int argc, JSValueConst *argv)
 }
 
 static void
+ns_js_queue_removed_frames_unload(ns_js *js)
+{
+    if (js->lock_clients || js->frame_indexeddb_used ||
+        (js->workers && js->workers->len) ||
+        (js->webaudio_rt && js->webaudio_rt->len))
+        ns_js_queue_message_task(js->ctx, ns_js_unload_removed_frames_job, 0,
+                                 NULL);
+}
+
+static void
 ns_ce_disconnect_subtree_rec(ns_js *js, ns_node *root, int depth)
 {
     if (!js || !root || !js->ctx || depth >= 512) return;
     if (js->popover_info && root->kind == NS_NODE_ELEMENT)
         ns_popover_removing_steps(js, root);
     ns_js_link_disconnected(js, root);
-    if (ns_node_is_tag(root, NS_TAG_IFRAME) &&
-        (js->lock_clients || js->frame_indexeddb_used ||
-         (js->workers && js->workers->len) ||
-         (js->webaudio_rt && js->webaudio_rt->len)))
-        ns_js_queue_message_task(js->ctx, ns_js_unload_removed_frames_job, 0,
-                                 NULL);
+    if (ns_node_is_tag(root, NS_TAG_IFRAME))
+        ns_js_queue_removed_frames_unload(js);
     if (root->kind == NS_NODE_ELEMENT && root->js_wrapper) {
         JSContext *ctx = js->ctx;
         JSValue elem = JS_MKPTR(JS_TAG_OBJECT, root->js_wrapper);
@@ -81100,6 +81106,7 @@ ns_js_iframe_clear_content(ns_js *js, ns_node *iframe)
             ns_node_remove(c);
             ns_js_unpin_subtree(js, c);
             if (js->orphan_nodes) ns_js_park_orphan(js, c);
+            ns_js_queue_removed_frames_unload(js);
         }
         c = next;
     }
