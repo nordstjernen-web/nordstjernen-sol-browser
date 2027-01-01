@@ -365,9 +365,7 @@ css_charset_rule_encoding(const guint8 *data, gsize len)
     if (end + 1 >= lim || data[end] != '"' || data[end + 1] != ';')
         return NULL;
     g_autofree char *label = g_strndup((const char *)data + plen, end - plen);
-    const char *enc = ns_html_encoding_for_label_utf16(label);
-    if (enc && g_ascii_strncasecmp(enc, "UTF-16", 6) == 0) return "UTF-8";
-    return enc;
+    return ns_html_encoding_for_label(label);
 }
 
 static const char *

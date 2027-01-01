@@ -69,6 +69,17 @@ Changelog:
 * Security: a page's `Proxy` no longer sees the private names the engine
   keeps its state under. Its traps received them as ordinary symbols, which
   the page could then use to read and change that state on other objects.
+* Encodings: pages, stylesheets, classic scripts and `responseText` in a
+  legacy encoding use the decoders of `TextDecoder`. On macOS a broken
+  Shift_JIS character in a page also swallowed the `<` after it, and longer
+  ISO-2022-JP pages were garbled in places. `responseText` follows the
+  charset of the response or of `overrideMimeType()`, and a script without
+  a charset uses that of its page or frame; both were read as UTF-8. UTF-16
+  named in the `Content-Type` works without a byte order mark. Links in a
+  frame encode their query in the frame's encoding, not in that of the top
+  page. A UTF-8 page that declares `iso-8859-1` is always decoded as
+  `windows-1252`. JSON opened as a page is read as UTF-8. An encoding named
+  only in an XML declaration is used, and XML that names none is UTF-8.
 
 1.0.62:
 ======
