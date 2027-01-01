@@ -148,6 +148,12 @@ Changelog:
   ended in "Failed to load page". The browser now waits up to 120 seconds for
   it, and restarts the page only when its renderer went away. This applies to
   Linux, macOS and the BSDs; Windows had no such limit.
+* Pages with a sticky box inside an `overflow: clip` box scroll from the tile
+  cache again. Such a box could not get its own compositor layer, which
+  turned the cache off for the whole page and repainted it on every scroll
+  step. The clip now travels with the layer and the shell applies it. A sticky
+  box that fills the sticky box around it, as in many site headers, is painted
+  as part of the outer layer instead of turning the cache off.
 * Profiling: the `NS_PROFILE` environment variable is gone. Its timing
   prints are now trace spans that cost nothing while no tracer listens:
   the relayout and its phases (`rule_index`, `cascade`, `style_pass`,

@@ -31,9 +31,9 @@ typedef struct {
     int         origin;
     int         x, y;
     gboolean    keep;
-    double      x_offset;
     gboolean    has_top, has_bottom;
     double      top_start, top_cap, bottom_start, bottom_cap;
+    double      clip_x0, clip_y0, clip_x1, clip_y1;
     GdkTexture *tex;
 } PlViewLayer;
 
@@ -219,10 +219,12 @@ pl_parse_vp(NsLayerUpdate *u, const char *line, const unsigned char *map,
     PlViewLayer l = { 0 };
     int j = 0, w = 0, h = 0, has_top = 0, has_bottom = 0;
     long long at = 0;
-    if (sscanf(line, "vp %d %d %d %d %d %d %d %lld %lf %d %lf %lf %d %lf %lf",
-               &j, &l.kind, &l.origin, &l.x, &l.y, &w, &h, &at, &l.x_offset,
+    if (sscanf(line, "vp %d %d %d %d %d %d %d %lld %d %lf %lf %d %lf %lf"
+                     " %lf %lf %lf %lf",
+               &j, &l.kind, &l.origin, &l.x, &l.y, &w, &h, &at,
                &has_top, &l.top_start, &l.top_cap, &has_bottom,
-               &l.bottom_start, &l.bottom_cap) != 15)
+               &l.bottom_start, &l.bottom_cap, &l.clip_x0, &l.clip_y0,
+               &l.clip_x1, &l.clip_y1) != 18)
         return;
     l.has_top = has_top != 0;
     l.has_bottom = has_bottom != 0;
@@ -842,20 +844,43 @@ pl_append(GtkSnapshot *snapshot, GdkTexture *tex, double x, double y,
     gtk_snapshot_append_texture(snapshot, tex, &r);
 }
 
+static gboolean
+pl_sticky_clip(const NsPageLayers *pl, const PlViewLayer *l, double raster,
+               double ox, double oy, const graphene_rect_t *area,
+               graphene_rect_t *out)
+{
+    double x0 = ((l->clip_x0 - pl->sx) * pl->scale - ox) / raster;
+    double x1 = ((l->clip_x1 - pl->sx) * pl->scale - ox) / raster;
+    double y0 = (l->clip_y0 * pl->scale - oy) / raster;
+    double y1 = (l->clip_y1 * pl->scale - oy) / raster;
+    x0 = MAX(x0, area->origin.x);
+    y0 = MAX(y0, area->origin.y);
+    x1 = MIN(x1, area->origin.x + area->size.width);
+    y1 = MIN(y1, area->origin.y + area->size.height);
+    if (!(x1 > x0) || !(y1 > y0)) return FALSE;
+    *out = GRAPHENE_RECT_INIT((float)x0, (float)y0, (float)(x1 - x0),
+                              (float)(y1 - y0));
+    return TRUE;
+}
+
 static void
 pl_snapshot_view_layer(const NsPageLayers *pl, const PlViewLayer *l,
                        GtkSnapshot *snapshot, double raster, double ox,
-                       double oy, double scroll_y)
+                       double oy, double scroll_y,
+                       const graphene_rect_t *area)
 {
     if (!l->tex) return;
     if (l->kind != PL_STICKY) {
         pl_append(snapshot, l->tex, l->x, l->origin + l->y, raster);
         return;
     }
+    graphene_rect_t clip;
+    if (!pl_sticky_clip(pl, l, raster, ox, oy, area, &clip)) return;
     double dy = round(pl_sticky_offset(l, scroll_y) * pl->scale);
-    double dx = round(l->x_offset * pl->scale);
-    pl_append(snapshot, l->tex, l->x + dx - ox, l->origin + l->y + dy - oy,
+    gtk_snapshot_push_clip(snapshot, &clip);
+    pl_append(snapshot, l->tex, l->x - ox, l->origin + l->y + dy - oy,
               raster);
+    gtk_snapshot_pop(snapshot);
 }
 
 static void
@@ -908,7 +933,8 @@ ns_page_layers_snapshot(const NsPageLayers *pl, GtkSnapshot *snapshot,
     for (int layer = 0; layer <= pl->n_vp; layer++) {
         if (layer > 0 && (guint)layer <= pl->vp->len)
             pl_snapshot_view_layer(pl, g_ptr_array_index(pl->vp, layer - 1),
-                                   snapshot, raster, ox, oy, scroll_y);
+                                   snapshot, raster, ox, oy, scroll_y,
+                                   &area);
         pl_snapshot_videos(pl, layer, snapshot, raster, ox, oy);
         pl_snapshot_doc_layer(pl, layer, snapshot, raster, ox, oy, k0, k1);
     }

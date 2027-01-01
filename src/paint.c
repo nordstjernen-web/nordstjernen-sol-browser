@@ -12412,28 +12412,85 @@ deferred_capture_isolates(const deferred_capture *cap)
     return s->layout ? s->isolates : ns_box_is_stacking_context(s->box);
 }
 
-static void
-layers_record(cairo_t *cr, const ns_box *box, int kind, double dx, double dy)
+static gboolean box_overflow_clip_rect(const ns_box *b, double *px, double *py,
+                                       double *pw, double *ph);
+static void box_overflow_clip_axes(const ns_box *b, gboolean *clip_x,
+                                   gboolean *clip_y);
+
+static gboolean
+layers_add_clip(const cairo_matrix_t *m, const cairo_matrix_t *inv,
+                const deferred_clip *clip, ns_paint_vp_capture *layer)
 {
-    ns_paint_vp_capture layer = { .box = box, .kind = kind };
+    double px, py, pw, ph;
+    if (!box_overflow_clip_rect(clip->box, &px, &py, &pw, &ph)) return TRUE;
+    gboolean clip_x, clip_y;
+    box_overflow_clip_axes(clip->box, &clip_x, &clip_y);
+    if (clip_x && clip_y && !corner_radii_zero(box_border_radii(clip->box)))
+        return FALSE;
+    cairo_matrix_t at;
+    cairo_matrix_init(&at, m->xx, m->yx, m->xy, m->yy, clip->dev_x,
+                      clip->dev_y);
+    cairo_matrix_multiply(&at, &at, inv);
+    if (at.xy != 0 || at.yx != 0 || !(at.xx > 0) || !(at.yy > 0) ||
+        !isfinite(at.x0) || !isfinite(at.y0))
+        return FALSE;
+    double x1 = px + pw, y1 = py + ph;
+    cairo_matrix_transform_point(&at, &px, &py);
+    cairo_matrix_transform_point(&at, &x1, &y1);
+    if (clip_x) {
+        layer->clip_x0 = MAX(layer->clip_x0, px);
+        layer->clip_x1 = MIN(layer->clip_x1, x1);
+    }
+    if (clip_y) {
+        layer->clip_y0 = MAX(layer->clip_y0, py);
+        layer->clip_y1 = MIN(layer->clip_y1, y1);
+    }
+    layer->clipped = TRUE;
+    return TRUE;
+}
+
+static gboolean
+layers_add_clips(const cairo_matrix_t *m, const cairo_matrix_t *inv,
+                 const deferred_capture *cap, ns_paint_vp_capture *layer)
+{
+    if (!cap->clips) return TRUE;
+    if (layer->kind != NS_PAINT_VP_STICKY) return FALSE;
+    for (guint i = 0; i < cap->clips->len; i++)
+        if (!layers_add_clip(m, inv,
+                             &g_array_index(cap->clips, deferred_clip, i),
+                             layer))
+            return FALSE;
+    return TRUE;
+}
+
+static void
+layers_record(cairo_t *cr, const deferred_capture *cap, int kind, double dx,
+              double dy)
+{
+    ns_paint_vp_capture layer = {
+        .box = cap->spec.box, .kind = kind,
+        .clip_x0 = -INFINITY, .clip_y0 = -INFINITY,
+        .clip_x1 = INFINITY, .clip_y1 = INFINITY,
+    };
     cairo_matrix_t m, inv = g_layers.base;
     cairo_get_matrix(cr, &m);
     cairo_matrix_translate(&m, dx, dy);
     if (cairo_matrix_invert(&inv) != CAIRO_STATUS_SUCCESS)
         cairo_matrix_init_identity(&inv);
     cairo_matrix_multiply(&layer.rel, &m, &inv);
-    g_array_append_val(g_layers.found, layer);
+    if (layers_add_clips(&m, &inv, cap, &layer))
+        g_array_append_val(g_layers.found, layer);
 }
 
 static cairo_t *
 layers_target(cairo_t *cr, const deferred_capture *cap, double dx, double dy)
 {
     const ns_box *box = cap->spec.box;
-    int kind = cap->clips || cap->scrollbars_only
+    int kind = cap->scrollbars_only
         ? 0 : GPOINTER_TO_INT(g_hash_table_lookup(g_layers.kinds, box));
     if (kind) {
         if (g_layers.mode == PAINT_LAYERS_PLAN)
-            layers_record(cr, box, kind, dx, dy);
+            layers_record(cr, cap, kind, dx, dy);
         g_layers.vp_seen++;
         return NULL;
     }
@@ -12476,8 +12533,6 @@ deferred_queue_insert(GPtrArray *queue, guint from, GPtrArray *found)
 
 static double g_paint_anchor_dx, g_paint_anchor_dy;
 
-static gboolean box_overflow_clip_rect(const ns_box *b, double *px, double *py,
-                                       double *pw, double *ph);
 static void box_overflow_clip_path(cairo_t *cr, const ns_box *b, double px,
                                    double py, double pw, double ph);
 
@@ -15518,6 +15573,14 @@ layers_vp_kind(const ns_box *b)
     return 0;
 }
 
+static gboolean
+layers_sticky_never_moves(const ns_box *b)
+{
+    ns_sticky_y range;
+    return ns_box_sticky_y_model(b, 0, &range) && range.top_cap < 0.01 &&
+           range.bottom_cap > -0.01;
+}
+
 static int
 layers_scan_kind(const ns_box *b, int under, gboolean in_atomic)
 {
@@ -15526,6 +15589,9 @@ layers_scan_kind(const ns_box *b, int under, gboolean in_atomic)
     if (!kind) return 0;
     gboolean nested_sticky = under == NS_PAINT_VP_STICKY ||
                              (under && kind == NS_PAINT_VP_STICKY);
+    if (nested_sticky && kind == NS_PAINT_VP_STICKY &&
+        layers_sticky_never_moves(b))
+        nested_sticky = FALSE;
     if (in_atomic || nested_sticky || box_z_index(b) < 0) return -1;
     return under ? 0 : kind;
 }

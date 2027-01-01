@@ -293,10 +293,12 @@ static void
 tiles_sticky_desc(GString *out, const ns_vp_layer_info *info)
 {
     const ns_sticky_y *m = &info->sticky;
-    g_string_append_printf(out, " %.3f %d %.3f %.3f %d %.3f %.3f\n",
-                           info->x_offset, m->has_top ? 1 : 0, m->top_start,
+    g_string_append_printf(out, " %d %.3f %.3f %d %.3f %.3f"
+                                " %.3f %.3f %.3f %.3f\n",
+                           m->has_top ? 1 : 0, m->top_start,
                            m->top_cap, m->has_bottom ? 1 : 0,
-                           m->bottom_start, m->bottom_cap);
+                           m->bottom_start, m->bottom_cap, info->clip_x0,
+                           info->clip_y0, info->clip_x1, info->clip_y1);
 }
 
 static void

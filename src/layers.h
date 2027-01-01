@@ -13,12 +13,13 @@
 G_BEGIN_DECLS
 
 #define NS_VP_LAYER_PAD 24
+#define NS_VP_LAYER_UNCLIPPED 1e9
 
 typedef struct ns_vp_layer_info {
     int kind;
     double top, bottom;
-    double x_offset;
     ns_sticky_y sticky;
+    double clip_x0, clip_y0, clip_x1, clip_y1;
 } ns_vp_layer_info;
 
 void ns_browser_note_viewport(ns_browser *browser, int scroll_x, int scroll_y,

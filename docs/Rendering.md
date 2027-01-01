@@ -58,17 +58,19 @@ shell picks the tile height (`NS_PV_TILE_H`, 256 device rows):
 - **fixed layers** hold one `position: fixed` subtree each, in viewport
   coordinates;
 - **sticky layers** hold one `position: sticky` subtree each (scrollport is
-  the viewport), painted at its static position, plus the clamp that moves it
-  (`ns_box_sticky_y_model`).
+  the viewport), painted at its static vertical position, plus the clamp that
+  moves it (`ns_box_sticky_y_model`) and the document rectangle its clipping
+  ancestors leave visible, which the shell applies while it draws the layer.
 
 `ns_paint_plan_layers` finds the fixed and sticky subtrees, checks that each
 one is painted at the root or inside a stacking context that only orders
 paint (no opacity, transform, clip or filter), and records them in paint
-order. Content painted after the n-th of them goes to document layer n, so
+order. Square clips of boxes in between that are not stacking contexts are
+allowed for sticky layers only. Content painted after the n-th of them goes to document layer n, so
 drawing the layers in order gives the same picture as one full paint. A page
 that cannot be split this way, for example one with `background-attachment:
-fixed`, a modal dialog in the top layer or sticky inside sticky, is painted
-as full frames.
+fixed`, a modal dialog in the top layer or a sticky box that moves inside
+another sticky box, is painted as full frames.
 
 The reply body lists the layers and tiles; the pixels are in the shared
 mapping. Tiles carry a generation number that changes whenever the page's

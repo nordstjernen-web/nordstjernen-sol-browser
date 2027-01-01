@@ -3750,16 +3750,10 @@ fixed_layer_info(const ns_box *box, double vh, ns_vp_layer_info *out)
 }
 
 static int
-sticky_layer_info(const ns_browser *browser, const ns_box *box, double vh,
-                  ns_vp_layer_info *out)
+sticky_layer_info(const ns_box *box, double vh, ns_vp_layer_info *out)
 {
     gboolean exact = ns_box_subtree_extent_y(box, &out->top, &out->bottom);
     if (!ns_box_sticky_y_model(box, vh, &out->sticky)) return -1;
-    double dx = 0, dy = 0;
-    ns_box_sticky_offset(box, browser->cur_scroll_x, browser->cur_scroll_y,
-                         browser->cur_scroll_x + browser->vw,
-                         browser->cur_scroll_y + vh, &dx, &dy);
-    out->x_offset = dx;
     double pad = exact ? NS_VP_LAYER_PAD : vh / 2;
     out->top -= pad;
     out->bottom += pad;
@@ -3774,10 +3768,29 @@ ns_browser_vp_layer_info(ns_browser *browser, const ns_paint_layer_plan *plan,
     const ns_paint_vp_capture *cap = plan_capture(plan, index);
     if (!browser || !browser->layout || !cap) return -1;
     out->kind = cap->kind;
+    out->clip_x0 = out->clip_y0 = -NS_VP_LAYER_UNCLIPPED;
+    out->clip_x1 = out->clip_y1 = NS_VP_LAYER_UNCLIPPED;
+    if (cap->clipped) {
+        out->clip_x0 = MAX(cap->clip_x0, out->clip_x0);
+        out->clip_y0 = MAX(cap->clip_y0, out->clip_y0);
+        out->clip_x1 = MIN(cap->clip_x1, out->clip_x1);
+        out->clip_y1 = MIN(cap->clip_y1, out->clip_y1);
+    }
     double vh = browser_viewport_css_h(browser);
     return cap->kind == NS_PAINT_VP_STICKY
-        ? sticky_layer_info(browser, cap->box, vh, out)
+        ? sticky_layer_info(cap->box, vh, out)
         : fixed_layer_info(cap->box, vh, out);
+}
+
+static double
+sticky_layer_x_offset(const ns_browser *browser, const ns_box *box,
+                      double scroll_x, double scroll_y)
+{
+    double dx = 0, dy = 0;
+    ns_box_sticky_offset(box, scroll_x, scroll_y, scroll_x + browser->vw,
+                         scroll_y + browser_viewport_css_h(browser),
+                         &dx, &dy);
+    return dx;
 }
 
 int
@@ -3797,7 +3810,8 @@ ns_browser_render_vp_layer(ns_browser *browser,
     cairo_translate(cr, 0, -(double)origin_y);
     cairo_scale(cr, scale, scale);
     if (cap->kind == NS_PAINT_VP_STICKY)
-        cairo_translate(cr, -(double)scroll_x, 0);
+        cairo_translate(cr, sticky_layer_x_offset(browser, cap->box, scroll_x,
+                                                  scroll_y) - scroll_x, 0);
     else
         cairo_translate(cr, -(double)scroll_x, -(double)scroll_y);
     browser_paint_begin(browser);
