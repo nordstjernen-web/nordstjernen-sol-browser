@@ -162,6 +162,10 @@ Changelog:
   or to the very end, seeking to another position shows the picture there.
   After a seek to the very end, `play()` starts from the beginning; the video
   ended again at once.
+* Video: a file whose first pictures have times before zero, which an edit
+  list allows, plays with GStreamer. Such a time turned into a huge one, and
+  playback jumped back again and again or stood still. Seek targets and
+  picture times too large for the decoders are limited as well.
 
 1.0.62:
 ======

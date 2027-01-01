@@ -5,6 +5,7 @@
 
 #include "video_decode.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -640,10 +641,16 @@ ns_lav_rewind(ns_lav *L)
     ns_lav_forget_position(L);
 }
 
+static int64_t
+ns_lav_to_int64(double value, double limit)
+{
+    return isfinite(value) ? (int64_t)CLAMP(value, -limit, limit) : 0;
+}
+
 static gboolean
 ns_lav_seek_to(ns_lav *L, double seconds)
 {
-    int64_t ts = (int64_t)(seconds / av_q2d(L->time_base));
+    int64_t ts = ns_lav_to_int64(seconds / av_q2d(L->time_base), 9e18);
     if (av_seek_frame(L->fmt, L->vstream, ts, AVSEEK_FLAG_BACKWARD) < 0)
         return FALSE;
     ns_lav_forget_position(L);
@@ -818,7 +825,7 @@ ns_lav_frame_to_texture(ns_lav *L, AVFrame *frame)
     int w = frame->width, h = frame->height;
     AVRational sar = frame->sample_aspect_ratio;
     if (sar.num > 0 && sar.den > 0 && sar.num != sar.den)
-        w = (int)((double)w * sar.num / sar.den + 0.5);
+        w = (int)MIN((double)w * sar.num / sar.den + 0.5, 16385.0);
     if (w <= 0 || h <= 0 || w > 16384 || h > 16384) return NULL;
     if (w == frame->width) {
         ns_lav_picture p = {
@@ -1023,7 +1030,7 @@ ns_lav_send(ns_lav *L, AVPacket *pkt)
                                                : (double)pkt->dts) *
                    av_q2d(L->time_base);
         return ns_os_vdec_send(L->osdec, pkt->data, (size_t)pkt->size,
-                               (int64_t)(t * 1e6)) >= 0;
+                               ns_lav_to_int64(t * 1e6, NS_OS_MAX_PTS_US)) >= 0;
     }
     int r = avcodec_send_packet(L->vdec, pkt);
     if (L->gpu && r < 0 && r != AVERROR(EAGAIN) && r != AVERROR_EOF)

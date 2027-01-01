@@ -44,6 +44,7 @@ static gboolean ns_video_is_layered(const ns_video_cache *cache,
 
 #define NS_VIDEO_MAX_BYTES (256u * 1024u * 1024u)
 #define NS_VIDEO_FIRST_STALL_S 0.25
+#define NS_VIDEO_MAX_SEEK_S 1e9
 
 typedef struct ns_vtt_cue {
     double start;
@@ -674,7 +675,8 @@ static gint64
 ns_video_deadline(const ns_video *v, double t)
 {
     if (v->speed <= 0.0) return v->clock_us;
-    return v->clock_us + (gint64)((t - v->clock_time) / v->speed * 1e6);
+    double wait_us = (t - v->clock_time) / v->speed * 1e6;
+    return v->clock_us + (gint64)CLAMP(wait_us, -9e15, 9e15);
 }
 
 static ns_video *
@@ -1272,6 +1274,7 @@ ns_video_cache_seek_node(ns_video_cache *cache, const void *dom_node,
                          double seconds, gint64 now_us)
 {
     if (!cache || !dom_node) return FALSE;
+    seconds = MIN(seconds, NS_VIDEO_MAX_SEEK_S);
     ns_video *v = ns_video_cache_find_by_node(cache, dom_node);
     if (v && v->is_live) return FALSE;
     if (!v || !v->player) {
@@ -3100,7 +3103,7 @@ ns_video_missed_frames(const ns_video *v, double pts, guint passed_over)
     if (v->speed <= 1.0) return passed_over;
     double refreshes = (pts - v->presented_pts) * NS_VIDEO_REFRESH_HZ / v->speed;
     double missed = floor(refreshes + 0.5) - 1.0;
-    return missed > 0.0 ? MIN(passed_over, (guint)missed) : 0;
+    return missed > 0.0 ? (guint)MIN(missed, (double)passed_over) : 0;
 }
 
 static void

@@ -149,7 +149,7 @@ ns_mp4_player_next(ns_mp4_player *p, ns_texture **out_tex, double *out_pts)
             if (s->offset <= p->len && s->size <= p->len - s->offset) {
                 double ts = ns_mp4_sample_time(v, s) * 1e6;
                 gint64 pts_us = isfinite(ts)
-                    ? (gint64)CLAMP(ts, -9e18, 9e18) : 0;
+                    ? (gint64)CLAMP(ts, -NS_OS_MAX_PTS_US, NS_OS_MAX_PTS_US) : 0;
                 int r = ns_os_vdec_send(p->dec, p->data + s->offset, s->size,
                                         pts_us);
                 if (r < 0) {
