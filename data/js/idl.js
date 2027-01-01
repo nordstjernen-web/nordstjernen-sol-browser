@@ -5,6 +5,7 @@
     var arrayBufferByteLength =
         Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength').get;
     var dateGetTime = Date.prototype.getTime;
+    var hostDefine = global.__ndDefineProperty;
 
     function idlBrand(map) {
         return function (obj) {
@@ -113,7 +114,7 @@
     }
 
     function idlPinTarget(event, target) {
-        Object.defineProperty(event, 'target', {
+        hostDefine(event, 'target', {
             get: function () { return target; },
             set: function () {},
             configurable: true
@@ -141,7 +142,7 @@
         catch (e) { return false; }
     }
 
-    Object.defineProperty(global, '__ndIdl', { value: {
+    global.__ndIdl = {
         idlBrand: idlBrand,
         idlAsync: idlAsync,
         idlIllegalConstructor: idlIllegalConstructor,
@@ -158,5 +159,5 @@
         idlDispatchPath: idlDispatchPath,
         isArrayBuffer: isArrayBuffer,
         isDate: isDate
-    } });
+    };
 })(globalThis);

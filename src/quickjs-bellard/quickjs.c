@@ -1521,6 +1521,7 @@ typedef struct JSEnginePrivateName {
 } JSEnginePrivateName;
 
 static JSAtom js_access_atom(JSContext *ctx, JSAtom prop);
+static BOOL js_builtin_serves_host(JSContext *ctx);
 static void js_regexp_record_match(JSContext *ctx, JSString *str,
                                    uint8_t **capture, int capture_count,
                                    uint8_t *str_buf, int shift);
@@ -6649,9 +6650,9 @@ static JSValue js_c_function_data_call(JSContext *ctx, JSValueConst func_obj,
     return ret_val;
 }
 
-JSValue JS_NewCFunctionData(JSContext *ctx, JSCFunctionData *func,
-                            int length, int magic, int data_len,
-                            JSValueConst *data)
+static JSValue js_new_c_function_data(JSContext *ctx, JSCFunctionData *func,
+                                      int length, int magic, int data_len,
+                                      JSValueConst *data, BOOL is_host)
 {
     JSCFunctionDataRecord *s;
     JSValue func_obj;
@@ -6677,10 +6678,26 @@ JSValue JS_NewCFunctionData(JSContext *ctx, JSCFunctionData *func,
     for(i = 0; i < data_len; i++)
         s->data[i] = JS_DupValue(ctx, data[i]);
     JS_SetOpaque(func_obj, s);
-    JS_VALUE_GET_OBJ(func_obj)->is_host_function = ctx->host_functions;
+    JS_VALUE_GET_OBJ(func_obj)->is_host_function = is_host;
     js_function_set_properties(ctx, func_obj,
                                JS_ATOM_empty_string, length);
     return func_obj;
+}
+
+JSValue JS_NewCFunctionData(JSContext *ctx, JSCFunctionData *func,
+                            int length, int magic, int data_len,
+                            JSValueConst *data)
+{
+    return js_new_c_function_data(ctx, func, length, magic, data_len, data,
+                                  ctx->host_functions);
+}
+
+JSValue JS_NewBuiltinCFunctionData(JSContext *ctx, JSCFunctionData *func,
+                                   int length, int magic, int data_len,
+                                   JSValueConst *data)
+{
+    return js_new_c_function_data(ctx, func, length, magic, data_len, data,
+                                  FALSE);
 }
 
 static JSContext *js_autoinit_get_realm(JSRuntime *rt, JSProperty *pr)
@@ -18313,7 +18330,7 @@ static __exception int js_op_using_check(JSContext *ctx, JSValueConst val,
         JSValueConst data[1];
         JSValue wrapped;
         data[0] = method;
-        wrapped = JS_NewCFunctionData(ctx, js_sync_dispose_wrapper, 0, 0,
+        wrapped = JS_NewBuiltinCFunctionData(ctx, js_sync_dispose_wrapper, 0, 0,
                                       1, data);
         JS_FreeValue(ctx, method);
         if (JS_IsException(wrapped))
@@ -23252,7 +23269,7 @@ static int js_async_generator_resolve_function_create(JSContext *ctx,
     JSValue func;
 
     for(i = 0; i < 2; i++) {
-        func = JS_NewCFunctionData(ctx, js_async_generator_resolve_function, 1,
+        func = JS_NewBuiltinCFunctionData(ctx, js_async_generator_resolve_function, 1,
                                    i + is_resume_next * 2, 1, &generator);
         if (JS_IsException(func)) {
             if (i == 1)
@@ -33444,8 +33461,8 @@ static void JS_LoadModuleInternal(JSContext *ctx, const char *basename,
     func_data[0] = resolving_funcs[0];
     func_data[1] = resolving_funcs[1];
     func_data[2] = func_obj;
-    evaluate_resolving_funcs[0] = JS_NewCFunctionData(ctx, js_load_module_fulfilled, 0, 0, 3, func_data);
-    evaluate_resolving_funcs[1] = JS_NewCFunctionData(ctx, js_load_module_rejected, 0, 0, 3, func_data);
+    evaluate_resolving_funcs[0] = JS_NewBuiltinCFunctionData(ctx, js_load_module_fulfilled, 0, 0, 3, func_data);
+    evaluate_resolving_funcs[1] = JS_NewBuiltinCFunctionData(ctx, js_load_module_rejected, 0, 0, 3, func_data);
     JS_FreeValue(ctx, func_obj);
     ret = js_promise_then(ctx, evaluate_promise, 2, (JSValueConst *)evaluate_resolving_funcs);
     JS_FreeValue(ctx, ret);
@@ -33808,8 +33825,8 @@ static int js_execute_async_module(JSContext *ctx, JSModuleDef *m)
     if (JS_IsException(promise))
         return -1;
     m_obj = JS_NewModuleValue(ctx, m);
-    resolve_funcs[0] = JS_NewCFunctionData(ctx, js_async_module_execution_fulfilled, 0, 0, 1, (JSValueConst *)&m_obj);
-    resolve_funcs[1] = JS_NewCFunctionData(ctx, js_async_module_execution_rejected, 0, 0, 1, (JSValueConst *)&m_obj);
+    resolve_funcs[0] = JS_NewBuiltinCFunctionData(ctx, js_async_module_execution_fulfilled, 0, 0, 1, (JSValueConst *)&m_obj);
+    resolve_funcs[1] = JS_NewBuiltinCFunctionData(ctx, js_async_module_execution_rejected, 0, 0, 1, (JSValueConst *)&m_obj);
     ret_val = js_promise_then(ctx, promise, 2, (JSValueConst *)resolve_funcs);
     JS_FreeValue(ctx, ret_val);
     JS_FreeValue(ctx, m_obj);
@@ -45083,7 +45100,7 @@ static int array_from_async_await(JSContext *ctx, JSValueConst obj,
         return -1;
     for (i = 0; i < 2; i++) {
         if (JS_IsUndefined(s->handlers[i])) {
-            func = JS_NewCFunctionData(ctx, array_from_async_handler, 1,
+            func = JS_NewBuiltinCFunctionData(ctx, array_from_async_handler, 1,
                                        i, 1, (JSValueConst *)&obj);
             if (JS_IsException(func)) {
                 JS_FreeValue(ctx, promise);
@@ -48933,7 +48950,7 @@ static JSValue js_async_iterator_proto_dispose(JSContext *ctx,
     JS_FreeValue(ctx, ret);
     if (JS_IsException(promise))
         return promise;
-    undef_fn = JS_NewCFunctionData(ctx, js_async_dispose_to_undef, 0, 0, 0,
+    undef_fn = JS_NewBuiltinCFunctionData(ctx, js_async_dispose_to_undef, 0, 0, 0,
                                    NULL);
     if (JS_IsException(undef_fn)) {
         JS_FreeValue(ctx, promise);
@@ -54181,7 +54198,7 @@ static void js_regexp_record_match(JSContext *ctx, JSString *str,
                                    uint8_t **capture, int capture_count,
                                    uint8_t *str_buf, int shift)
 {
-    if (JS_IsHostAccess(ctx))
+    if (js_builtin_serves_host(ctx))
         return;
     js_regexp_update_static_captures(ctx, str, capture, capture_count,
                                      str_buf, shift);
@@ -56542,7 +56559,7 @@ static JSValue js_proxy_revoke(JSContext *ctx, JSValueConst this_val,
 static JSValue js_proxy_revoke_constructor(JSContext *ctx,
                                            JSValueConst proxy_obj)
 {
-    return JS_NewCFunctionData(ctx, js_proxy_revoke, 0, 0, 1, &proxy_obj);
+    return JS_NewBuiltinCFunctionData(ctx, js_proxy_revoke, 0, 0, 1, &proxy_obj);
 }
 
 static JSValue js_proxy_revocable(JSContext *ctx, JSValueConst this_val,
@@ -58719,7 +58736,7 @@ static JSValue js_get_dispose_method(JSContext *ctx, JSValueConst value, int hin
         {
             JSValue data[1], wrapped;
             data[0] = method;
-            wrapped = JS_NewCFunctionData(ctx, js_sync_dispose_wrapper, 0, 0,
+            wrapped = JS_NewBuiltinCFunctionData(ctx, js_sync_dispose_wrapper, 0, 0,
                                           1, vc(data));
             JS_FreeValue(ctx, method);
             return wrapped;
@@ -58955,9 +58972,9 @@ static JSValue js_async_dispose_step(JSContext *ctx, JSValueConst this_val,
         JS_FreeValue(ctx, ret);
         if (JS_IsException(ret_promise))
             return JS_EXCEPTION;
-        resolve_fn = JS_NewCFunctionData(ctx, js_async_dispose_rethrow, 0, 0,
+        resolve_fn = JS_NewBuiltinCFunctionData(ctx, js_async_dispose_rethrow, 0, 0,
                                          1, &prev_err);
-        reject_fn = JS_NewCFunctionData(ctx, js_async_dispose_rethrow, 1, 1,
+        reject_fn = JS_NewBuiltinCFunctionData(ctx, js_async_dispose_rethrow, 1, 1,
                                         1, &prev_err);
         then_args[0] = resolve_fn;
         then_args[1] = reject_fn;
@@ -59066,9 +59083,9 @@ static JSValue js_disposable_stack_dispose(JSContext *ctx,
             data[0] = res->value;
             data[1] = res->method;
             data[2] = hint_val;
-            resolve_fn = JS_NewCFunctionData(ctx, js_async_dispose_step, 0, 0,
+            resolve_fn = JS_NewBuiltinCFunctionData(ctx, js_async_dispose_step, 0, 0,
                                              3, data);
-            reject_fn = JS_NewCFunctionData(ctx, js_async_dispose_step, 1, 1,
+            reject_fn = JS_NewBuiltinCFunctionData(ctx, js_async_dispose_step, 1, 1,
                                             3, data);
             JS_FreeValue(ctx, hint_val);
             JS_FreeValue(ctx, res->value);
@@ -59098,7 +59115,7 @@ static JSValue js_disposable_stack_dispose(JSContext *ctx,
 
         if (count > 0) {
             JSValue undef_fn, then_args[1], new_chain;
-            undef_fn = JS_NewCFunctionData(ctx, js_async_dispose_to_undef,
+            undef_fn = JS_NewBuiltinCFunctionData(ctx, js_async_dispose_to_undef,
                                            0, 0, 0, NULL);
             if (JS_IsException(undef_fn)) {
                 JS_FreeValue(ctx, chain);
@@ -59630,7 +59647,7 @@ static JSValue js_promise_executor_new(JSContext *ctx)
 
     func_data[0] = JS_UNDEFINED;
     func_data[1] = JS_UNDEFINED;
-    return JS_NewCFunctionData(ctx, js_promise_executor, 2,
+    return JS_NewBuiltinCFunctionData(ctx, js_promise_executor, 2,
                                0, 2, func_data);
 }
 
@@ -59913,7 +59930,7 @@ static JSValue js_promise_all(JSContext *ctx, JSValueConst this_val,
         resolve_element_data[3] = resolving_funcs[is_promise_any];
         resolve_element_data[4] = resolve_element_env;
         resolve_element =
-            JS_NewCFunctionData(ctx, js_promise_all_resolve_element, 1,
+            JS_NewBuiltinCFunctionData(ctx, js_promise_all_resolve_element, 1,
                                 magic, 5, resolve_element_data);
         if (JS_IsException(resolve_element)) {
             JS_FreeValue(ctx, next_promise);
@@ -59922,7 +59939,7 @@ static JSValue js_promise_all(JSContext *ctx, JSValueConst this_val,
 
         if (magic == PROMISE_MAGIC_allSettled) {
             reject_element =
-                JS_NewCFunctionData(ctx, js_promise_all_resolve_element, 1,
+                JS_NewBuiltinCFunctionData(ctx, js_promise_all_resolve_element, 1,
                                     magic | 4, 5, resolve_element_data);
             if (JS_IsException(reject_element)) {
                 JS_FreeValue(ctx, next_promise);
@@ -60230,7 +60247,7 @@ static JSValue js_promise_allKeyed(JSContext *ctx, JSValueConst this_val,
         data[4] = resolving_funcs[0];
         data[5] = env;
         resolve_element =
-            JS_NewCFunctionData(ctx, js_promise_allKeyed_resolve_element, 1,
+            JS_NewBuiltinCFunctionData(ctx, js_promise_allKeyed_resolve_element, 1,
                                 magic, 6, data);
         if (JS_IsException(resolve_element)) {
             JS_FreeValue(ctx, next_promise);
@@ -60238,7 +60255,7 @@ static JSValue js_promise_allKeyed(JSContext *ctx, JSValueConst this_val,
         }
         if (magic & PROMISE_KEYED_MAGIC_allSettled) {
             reject_element =
-                JS_NewCFunctionData(ctx, js_promise_allKeyed_resolve_element,
+                JS_NewBuiltinCFunctionData(ctx, js_promise_allKeyed_resolve_element,
                                     1, magic | PROMISE_KEYED_MAGIC_reject,
                                     6, data);
             if (JS_IsException(reject_element)) {
@@ -60502,10 +60519,10 @@ static JSValue js_promise_then_finally_func(JSContext *ctx, JSValueConst this_va
     if (JS_IsException(promise))
         return promise;
     if (magic == 0) {
-        then_func = JS_NewCFunctionData(ctx, js_promise_finally_value_thunk, 0,
+        then_func = JS_NewBuiltinCFunctionData(ctx, js_promise_finally_value_thunk, 0,
                                         0, 1, argv);
     } else {
-        then_func = JS_NewCFunctionData(ctx, js_promise_finally_thrower, 0,
+        then_func = JS_NewBuiltinCFunctionData(ctx, js_promise_finally_thrower, 0,
                                         0, 1, argv);
     }
     if (JS_IsException(then_func)) {
@@ -60536,7 +60553,7 @@ static JSValue js_promise_finally(JSContext *ctx, JSValueConst this_val,
         func_data[0] = ctor;
         func_data[1] = onFinally;
         for(i = 0; i < 2; i++) {
-            then_funcs[i] = JS_NewCFunctionData(ctx, js_promise_then_finally_func, 1, i, 2, func_data);
+            then_funcs[i] = JS_NewBuiltinCFunctionData(ctx, js_promise_then_finally_func, 1, i, 2, func_data);
             if (JS_IsException(then_funcs[i])) {
                 if (i == 1)
                     JS_FreeValue(ctx, then_funcs[0]);
@@ -60655,7 +60672,7 @@ static JSValue js_async_from_sync_iterator_unwrap_func_create(JSContext *ctx,
     JSValueConst func_data[1];
 
     func_data[0] = (JSValueConst)JS_NewBool(ctx, done);
-    return JS_NewCFunctionData(ctx, js_async_from_sync_iterator_unwrap,
+    return JS_NewBuiltinCFunctionData(ctx, js_async_from_sync_iterator_unwrap,
                                1, 0, 1, func_data);
 }
 
@@ -60671,7 +60688,7 @@ static JSValue js_async_from_sync_iterator_close_wrap(JSContext *ctx,
 
 static JSValue js_async_from_sync_iterator_close_wrap_func_create(JSContext *ctx, JSValueConst sync_iter)
 {
-    return JS_NewCFunctionData(ctx, js_async_from_sync_iterator_close_wrap,
+    return JS_NewBuiltinCFunctionData(ctx, js_async_from_sync_iterator_close_wrap,
                                1, 0, 1, &sync_iter);
 }
 
@@ -68370,66 +68387,88 @@ int JS_RepointArrayBuffer(JSContext *ctx, JSValueConst obj, uint8_t *data,
     return 0;
 }
 
-/* Whether the property access now running is the embedder's: made from C
-   outside any script, by one of the embedder's C functions, or by engine
-   code compiled from hidden source. Page scripts and the built-ins they
-   call are not. */
-static BOOL js_frames_are_host(JSStackFrame *sf)
+static BOOL js_function_is_host(const JSObject *f)
 {
-    for (; sf; sf = sf->prev_frame) {
-        JSObject *f;
-        if (JS_VALUE_GET_TAG(sf->cur_func) != JS_TAG_OBJECT)
-            continue;
-        f = JS_VALUE_GET_OBJ(sf->cur_func);
-        if (js_class_has_bytecode(f->class_id))
-            return js_cload(struct JSFunctionBytecode *, f->u.func.function_bytecode)->is_engine_code;
-        if (f->is_host_function)
-            return TRUE;
-    }
-    return TRUE;
+    if (js_class_has_bytecode(f->class_id))
+        return js_cload(struct JSFunctionBytecode *, f->u.func.function_bytecode)->is_engine_code;
+    return f->is_host_function;
 }
 
+static JSStackFrame *js_function_frame(JSStackFrame *sf)
+{
+    while (sf && JS_VALUE_GET_TAG(sf->cur_func) != JS_TAG_OBJECT)
+        sf = sf->prev_frame;
+    return sf;
+}
+
+/* Whether the property access now running is the embedder's: made from C
+   outside any function, by one of the embedder's C functions, or by engine
+   code compiled from hidden source. A built-in never is, whoever called
+   it: a page can hand the embedder any built-in, bound to arguments of its
+   choice, as a listener, a timer or a promise reaction, and then no page
+   script is on the stack. */
 bool JS_IsHostAccess(JSContext *ctx)
 {
-    return js_frames_are_host(ctx->rt->current_stack_frame);
+    JSStackFrame *sf = js_function_frame(ctx->rt->current_stack_frame);
+    return !sf || js_function_is_host(JS_VALUE_GET_OBJ(sf->cur_func));
 }
 
-/* Whether the C function now running was called by the embedder rather
-   than by a page script (or a built-in acting for one). */
+/* Whether engine code compiled from hidden source itself called the C
+   function now running. A call from C does not count, because that is also
+   how a page's listeners, timers and promise reactions are called. */
 bool JS_IsHostCaller(JSContext *ctx)
 {
+    JSStackFrame *sf = js_function_frame(ctx->rt->current_stack_frame);
+    JSObject *f;
+    sf = sf ? js_function_frame(sf->prev_frame) : NULL;
+    if (!sf)
+        return false;
+    f = JS_VALUE_GET_OBJ(sf->cur_func);
+    return js_class_has_bytecode(f->class_id) && js_function_is_host(f);
+}
+
+/* Whether the built-in now running works for the embedder's own code as far
+   as the stack tells. Only for bookkeeping that grants nothing. */
+static BOOL js_builtin_serves_host(JSContext *ctx)
+{
     JSStackFrame *sf = ctx->rt->current_stack_frame;
-    return js_frames_are_host(sf ? sf->prev_frame : NULL);
+    for (sf = js_function_frame(sf); sf; sf = js_function_frame(sf->prev_frame)) {
+        JSObject *f = JS_VALUE_GET_OBJ(sf->cur_func);
+        if (js_class_has_bytecode(f->class_id) || f->is_host_function)
+            return js_function_is_host(f);
+    }
+    return TRUE;
 }
 
 /* Whether a page script runs anywhere on the stack, however deep under the
    embedder's own code. */
 bool JS_IsPageCodeOnStack(JSContext *ctx)
 {
-    JSStackFrame *sf;
-    for (sf = ctx->rt->current_stack_frame; sf; sf = sf->prev_frame) {
-        JSObject *f;
-        if (JS_VALUE_GET_TAG(sf->cur_func) != JS_TAG_OBJECT)
-            continue;
-        f = JS_VALUE_GET_OBJ(sf->cur_func);
-        if (js_class_has_bytecode(f->class_id) &&
-            !js_cload(struct JSFunctionBytecode *, f->u.func.function_bytecode)->is_engine_code)
+    JSStackFrame *sf = ctx->rt->current_stack_frame;
+    for (sf = js_function_frame(sf); sf; sf = js_function_frame(sf->prev_frame)) {
+        JSObject *f = JS_VALUE_GET_OBJ(sf->cur_func);
+        if (js_class_has_bytecode(f->class_id) && !js_function_is_host(f))
             return true;
     }
     return false;
+}
+
+/* A copy of a built-in that acts as the embedder. Engine code calls it where
+   it must reach engine-private state; never hand it to a page. */
+JSValue JS_NewHostBuiltin(JSContext *ctx, JSValueConst func)
+{
+    JSValue copy = JS_CloneCFunction(ctx, func);
+    if (JS_VALUE_GET_TAG(copy) == JS_TAG_OBJECT)
+        JS_VALUE_GET_OBJ(copy)->is_host_function = TRUE;
+    return copy;
 }
 
 /* Whether fn is the embedder's: one of its C functions or a function
    compiled from hidden-source engine code. */
 bool JS_IsEngineFunction(JSValueConst fn)
 {
-    JSObject *f;
-    if (JS_VALUE_GET_TAG(fn) != JS_TAG_OBJECT)
-        return false;
-    f = JS_VALUE_GET_OBJ(fn);
-    if (js_class_has_bytecode(f->class_id))
-        return js_cload(struct JSFunctionBytecode *, f->u.func.function_bytecode)->is_engine_code;
-    return f->is_host_function;
+    return JS_VALUE_GET_TAG(fn) == JS_TAG_OBJECT &&
+        js_function_is_host(JS_VALUE_GET_OBJ(fn));
 }
 
 /* The atom an access to prop really uses: when the embedder makes it, an

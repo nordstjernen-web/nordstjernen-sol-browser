@@ -2231,6 +2231,30 @@ ns_js_engine_private_get(JSContext *ctx, JSValueConst obj, const char *name)
 }
 
 static void
+ns_js_engine_private_set(JSContext *ctx, JSValueConst obj, const char *name,
+                         JSValue value)
+{
+    JSAtom key = JS_GetEnginePrivateAtom(ctx, name);
+    if (key == JS_ATOM_NULL) {
+        JS_FreeValue(ctx, value);
+        return;
+    }
+    if (JS_DefinePropertyValue(ctx, obj, key, value,
+                               JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) < 0)
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    JS_FreeAtom(ctx, key);
+}
+
+static void
+ns_js_engine_private_delete(JSContext *ctx, JSValueConst obj, const char *name)
+{
+    JSAtom key = JS_GetEnginePrivateAtom(ctx, name);
+    if (key != JS_ATOM_NULL && JS_DeleteProperty(ctx, obj, key, 0) < 0)
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    JS_FreeAtom(ctx, key);
+}
+
+static void
 ns_js_map_frame_realm(ns_js *js, ns_node *frame, JSContext *realm)
 {
     if (!js->realm_frames)
@@ -24570,6 +24594,24 @@ ns_event_dispatch_guard(JSContext *ctx, JSValueConst event)
 
 static __thread void *ns_engine_dispatch_event;
 
+static gboolean
+ns_event_from_engine(JSContext *ctx, JSValueConst event)
+{
+    return JS_VALUE_GET_PTR(event) == ns_engine_dispatch_event ||
+           JS_IsHostCaller(ctx);
+}
+
+static JSValue
+ns_engine_dispatch(JSContext *ctx, JSValueConst dispatch, JSValueConst target,
+                   JSValueConst event)
+{
+    void *outer = ns_engine_dispatch_event;
+    ns_engine_dispatch_event = JS_VALUE_GET_PTR(event);
+    JSValue result = JS_Call(ctx, dispatch, target, 1, &event);
+    ns_engine_dispatch_event = outer;
+    return result;
+}
+
 static JSValue
 ns_target_dispatchEvent(JSContext *ctx, JSValueConst this_val,
                         int argc, JSValueConst *argv)
@@ -24589,8 +24631,7 @@ ns_target_dispatchEvent(JSContext *ctx, JSValueConst this_val,
     const char *type = JS_ToCString(ctx, tv);
     JS_FreeValue(ctx, tv);
     if (!type) return JS_FALSE;
-    if (JS_VALUE_GET_PTR(argv[0]) != ns_engine_dispatch_event &&
-        !JS_IsHostCaller(ctx))
+    if (!ns_event_from_engine(ctx, argv[0]))
         JS_SetPropertyStr(ctx, argv[0], "_is_trusted", JS_FALSE);
     JS_SetPropertyStr(ctx, argv[0], "target", JS_DupValue(ctx, this_val));
     JS_SetPropertyStr(ctx, argv[0], "currentTarget", JS_DupValue(ctx, this_val));
@@ -26960,10 +27001,9 @@ ns_close_watcher_fire(JSContext *ctx, JSValueConst this_val,
     JSValue evt = ns_event_new(ctx);
     JS_SetPropertyStr(ctx, evt, "type", JS_NewString(ctx, "close"));
     JS_SetPropertyStr(ctx, evt, "target", JS_DupValue(ctx, this_val));
-    JSValueConst args[1] = { evt };
     JSValue disp = JS_GetPropertyStr(ctx, this_val, "dispatchEvent");
     if (JS_IsFunction(ctx, disp)) {
-        JSValue r = JS_Call(ctx, disp, this_val, 1, args);
+        JSValue r = ns_engine_dispatch(ctx, disp, this_val, evt);
         JS_FreeValue(ctx, r);
     }
     JS_FreeValue(ctx, disp);
@@ -28145,7 +28185,7 @@ ns_attach_body_consumers(JSContext *ctx, JSValueConst obj)
             " }"
             " var streamCache = new WeakMap();"
             " function streamUnusable(s){"
-            "  try { return !!s && (s.locked || !!s.__ndDisturbed); } catch(e){ return false; }"
+            "  try { return !!s && (s.locked || !!(s.__ndDisturbed && s.__ndDisturbed())); } catch(e){ return false; }"
             " }"
             " function lockStream(s){ try { if (s) s.getReader(); } catch(e){} }"
             " function consume(r){"
@@ -32410,11 +32450,7 @@ ns_worker_dispatch(JSContext *ctx, JSValueConst target, const char *type,
     (void)type;
     JSValue dispatch = JS_GetPropertyStr(ctx, target, "dispatchEvent");
     if (JS_IsFunction(ctx, dispatch)) {
-        JSValueConst args[1] = { ev };
-        void *outer = ns_engine_dispatch_event;
-        ns_engine_dispatch_event = JS_VALUE_GET_PTR(ev);
-        JSValue r = JS_Call(ctx, dispatch, target, 1, args);
-        ns_engine_dispatch_event = outer;
+        JSValue r = ns_engine_dispatch(ctx, dispatch, target, ev);
         if (JS_IsException(r)) {
             JSValue ex = JS_GetException(ctx);
             ns_js_report_uncaught(js_from_ctx(ctx), ex, "worker");
@@ -32989,8 +33025,7 @@ ns_worker_report_exception(ns_js *js, JSValueConst ex)
                                             ex);
     if (!JS_IsException(ev)) {
         JSValue dispatch = JS_GetPropertyStr(ctx, g, "dispatchEvent");
-        JSValueConst dargs[1] = { ev };
-        JSValue r = JS_Call(ctx, dispatch, g, 1, dargs);
+        JSValue r = ns_engine_dispatch(ctx, dispatch, g, ev);
         if (JS_IsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
         else handled = JS_IsBool(r) && !JS_ToBool(ctx, r);
         JS_FreeValue(ctx, r);
@@ -33921,7 +33956,7 @@ ns_sw_install_scope(JSContext *ctx, JSValueConst global, ns_worker_host *host)
         "var responded=false,captured=null;"
         "var ev;try{ev=new FetchEvent('fetch',{request:req});}catch(e){"
         "try{ev=new Event('fetch');}catch(e2){ev={type:'fetch'};}}"
-        "var def=function(k,v){try{Object.defineProperty(ev,k,{value:v,writable:true,"
+        "var def=function(k,v){try{globalThis.__ndDefineProperty(ev,k,{value:v,writable:true,"
         "configurable:true,enumerable:true});}catch(e){try{ev[k]=v;}catch(e2){}}};"
         "def('request',req);def('clientId','');def('resultingClientId','');"
         "def('replacesClientId','');def('preloadResponse',Promise.resolve(undefined));"
@@ -34104,6 +34139,25 @@ ns_worker_stack_limit(const ns_worker_host *host)
 }
 
 static void
+ns_js_install_host_builtins(JSContext *ctx)
+{
+    static const char *const names[][2] = {
+        { "defineProperty", "__ndDefineProperty" },
+        { "setPrototypeOf", "__ndSetPrototypeOf" },
+    };
+    JSValue global = JS_GetGlobalObject(ctx);
+    JSValue object = JS_GetPropertyStr(ctx, global, "Object");
+    for (gsize i = 0; i < G_N_ELEMENTS(names); i++) {
+        JSValue builtin = JS_GetPropertyStr(ctx, object, names[i][0]);
+        ns_js_engine_private_set(ctx, global, names[i][1],
+                                 JS_NewHostBuiltin(ctx, builtin));
+        JS_FreeValue(ctx, builtin);
+    }
+    JS_FreeValue(ctx, object);
+    JS_FreeValue(ctx, global);
+}
+
+static void
 ns_js_add_engine_private_names(JSContext *ctx)
 {
     static const char *const names[] = { "_listeners",
@@ -34136,10 +34190,15 @@ ns_js_add_engine_private_names(JSContext *ctx)
                                          "_is_port",
                                          "_started",
                                          "__ndPopupPorts",
-                                         "__ndPopups" };
+                                         "__ndPopups",
+                                         "__ndDefineProperty",
+                                         "__ndSetPrototypeOf",
+                                         "__ndRealmDoc",
+                                         "__ndRealmWindow" };
     for (gsize i = 0; i < G_N_ELEMENTS(names); i++)
         JS_AddEnginePrivateName(ctx, names[i]);
     ns_net_add_private_names(ctx);
+    ns_js_install_host_builtins(ctx);
 }
 
 static void ns_event_define_legacy_accessors(JSContext *ctx, JSValueConst obj);
@@ -34250,7 +34309,7 @@ ns_js_shape_window_global(JSContext *ctx)
 
 static const char ns_frame_window_chain_src[] =
     "(function(G){"
-    "  var gp = Object.getPrototypeOf, sp = Object.setPrototypeOf;"
+    "  var gp = Object.getPrototypeOf, sp = G.__ndSetPrototypeOf;"
     "  var W = G.Window && G.Window.prototype, ET = G.EventTarget && G.EventTarget.prototype;"
     "  if (!W || !ET) return;"
     "  var named = gp(W);"
@@ -39587,13 +39646,14 @@ ns_install_drag_event_support(JSContext *ctx)
         "global.DataTransferItemList=DataTransferItemList;"
         "global.DataTransferItem=DataTransferItem;"
         "var Mouse=global.MouseEvent||global.Event;"
+        "var hostDefine=global.__ndDefineProperty;"
         "function DragEvent(type,init){"
         "init=init||{};"
         "var ev;"
         "try{ev=new Mouse(type,init);}catch(e){ev=new global.Event(type,init);}"
         "try{Object.setPrototypeOf(ev,DragEvent.prototype);}catch(e){}"
         "var dt=Object.prototype.hasOwnProperty.call(init,'dataTransfer')?init.dataTransfer:null;"
-        "Object.defineProperty(ev,'dataTransfer',{value:dt,enumerable:true,configurable:true});"
+        "hostDefine(ev,'dataTransfer',{value:dt,enumerable:true,configurable:true});"
         "return ev;"
         "}"
         "DragEvent.prototype=Object.create(Mouse&&Mouse.prototype?Mouse.prototype:{});"
@@ -49450,7 +49510,7 @@ ns_element_get_ownerDocument(JSContext *ctx, JSValueConst this_val)
                      (ns_node_is_tag(host, NS_TAG_OBJECT) ||
                       ns_node_is_pdf_embed(host)))) {
                     JSValue hw = JS_MKPTR(JS_TAG_OBJECT, host->js_wrapper);
-                    JSValue realm = JS_GetPropertyStr(ctx, hw, "__ndRealmDoc");
+                    JSValue realm = ns_js_engine_private_get(ctx, hw, "__ndRealmDoc");
                     if (JS_IsObject(realm)) return realm;
                     JS_FreeValue(ctx, realm);
                 }
@@ -56278,7 +56338,7 @@ ns_iframe_follow_href(JSContext *ctx, const ns_node *el, const char *href)
     const ns_node *iframe = ns_node_owner_iframe(el);
     if (!iframe || !iframe->js_wrapper || !href || !*href) return FALSE;
     JSValue iw = JS_MKPTR(JS_TAG_OBJECT, iframe->js_wrapper);
-    JSValue win = JS_GetPropertyStr(ctx, iw, "__ndRealmWindow");
+    JSValue win = ns_js_engine_private_get(ctx, iw, "__ndRealmWindow");
     gboolean followed = FALSE;
     if (JS_IsObject(win)) {
         JSValue loc = JS_GetPropertyStr(ctx, win, "location");
@@ -60969,7 +61029,7 @@ static const char ns_iframe_global_bootstrap[] =
     "  def('onhashchange', { get: function(){ return onhash; }, set: function(v){ onhash=v; } });"
     "  def('onpopstate',   { get: function(){ return onpop; }, set: function(v){ onpop=v; } });"
     "  def('onmessage',    { get: function(){ return onmsg; }, set: function(v){ onmsg=v; } });"
-    "  def('__nsDeliverMessage', { value: function(ev){ fire(msgL, onmsg, ev); } });"
+    "  G.__nsDeliverMessage = function(ev){ fire(msgL, onmsg, ev); };"
     "  def('postMessage',  { writable: true, value: framePostMessage });"
     "  def('addEventListener', { writable: true, value: function(type, fn, o){"
     "      if (type==='hashchange'){ listen(hashL, fn, o); return; }"
@@ -61088,7 +61148,7 @@ static const char ns_iframe_global_bootstrap[] =
     "    try { Object.setPrototypeOf(FrameRange, OrigRange); } catch (e) {}"
     "    def('Range', { value: FrameRange, writable: true });"
     "  }"
-    "  try { Object.setPrototypeOf(G, nativeRealm ? G.Window.prototype"
+    "  try { G.__ndSetPrototypeOf(G, nativeRealm ? G.Window.prototype"
     "    : realmClone(Object.getPrototypeOf(realWin))); } catch (e) {}"
     "  tagAs(loc, 'Location');"
     "  tagAs(hist, 'History');"
@@ -62365,6 +62425,7 @@ ns_iframe_make_realm_context(ns_js *js, ns_node *iframe,
         JSValue fglobal = JS_GetGlobalObject(fctx);
         ns_hide_shared_array_buffer(fctx, fglobal);
         JS_FreeValue(fctx, fglobal);
+        ns_js_install_host_builtins(fctx);
         g_ptr_array_add(js->frame_ctxs, fctx);
         if (iframe) {
             JSContext *replaced = g_hash_table_lookup(js->frame_contexts, iframe);
@@ -62686,7 +62747,7 @@ ns_iframe_is_cross_origin(ns_js *js, const ns_node *iframe)
 static JSValue
 ns_iframe_content_document(JSContext *ctx, JSValueConst this_val, ns_node *n)
 {
-    JSValue realm = JS_GetPropertyStr(ctx, this_val, "__ndRealmDoc");
+    JSValue realm = ns_js_engine_private_get(ctx, this_val, "__ndRealmDoc");
     if (JS_IsObject(realm)) return realm;
     JS_FreeValue(ctx, realm);
     ns_node *doc = ns_iframe_document_node(n);
@@ -62969,9 +63030,9 @@ ns_iframe_build_lite_window(JSContext *ctx, JSValueConst iframe_el,
     JS_FreeValue(ctx, fhist);
     JS_SetPropertyStr(ctx, doc, "defaultView", JS_DupValue(ctx, fwin));
     ns_iframe_store_realm_window(js, iframe, fwin);
-    JS_SetPropertyStr(ctx, iframe_el, "__ndRealmWindow",
-                      JS_DupValue(ctx, fwin));
-    JS_SetPropertyStr(ctx, iframe_el, "__ndRealmDoc", doc);
+    ns_js_engine_private_set(ctx, iframe_el, "__ndRealmWindow",
+                             JS_DupValue(ctx, fwin));
+    ns_js_engine_private_set(ctx, iframe_el, "__ndRealmDoc", doc);
     if (!js->initial_blank_realms)
         js->initial_blank_realms = g_hash_table_new(g_direct_hash, g_direct_equal);
     g_hash_table_insert(js->initial_blank_realms, iframe, fctx);
@@ -62981,7 +63042,7 @@ ns_iframe_build_lite_window(JSContext *ctx, JSValueConst iframe_el,
 static JSValue
 ns_iframe_realm_window(JSContext *ctx, JSValueConst this_val, ns_node *n)
 {
-    JSValue realm = JS_GetPropertyStr(ctx, this_val, "__ndRealmWindow");
+    JSValue realm = ns_js_engine_private_get(ctx, this_val, "__ndRealmWindow");
     if (JS_IsObject(realm)) return realm;
     JS_FreeValue(ctx, realm);
     ns_js *js = js_from_ctx(ctx);
@@ -63061,6 +63122,25 @@ ns_window_find_indexed_iframe(const ns_node *doc, uint32_t index,
 }
 
 static JSValue
+ns_iframe_hide_scope_window(JSContext *ctx, JSValueConst iframe_el,
+                            const ns_node *iframe)
+{
+    ns_js *js = js_from_ctx(ctx);
+    JSValue scope = ns_js_engine_private_get(ctx, iframe_el, "__ndRealmWindow");
+    if (!js || !JS_IsObject(scope)) return scope;
+    JSValue own = ns_iframe_lookup_realm_window(js, (ns_node *)iframe);
+    gboolean is_own = JS_IsObject(own) &&
+        JS_VALUE_GET_PTR(own) == JS_VALUE_GET_PTR(scope);
+    JS_FreeValue(ctx, own);
+    if (is_own || ns_iframe_is_cross_origin(js, iframe)) {
+        JS_FreeValue(ctx, scope);
+        return JS_UNDEFINED;
+    }
+    ns_js_engine_private_delete(ctx, iframe_el, "__ndRealmWindow");
+    return scope;
+}
+
+static JSValue
 ns_window_child_frame_window(JSContext *ctx, ns_node *doc, uint32_t index,
                              const char *name, gboolean raw)
 {
@@ -63072,12 +63152,15 @@ ns_window_child_frame_window(JSContext *ctx, ns_node *doc, uint32_t index,
         frame = ns_window_find_child_frame(doc, &index, name, 0);
     if (!frame) return JS_UNDEFINED;
     JSValue el = ns_make_element(ctx, frame);
+    JSValue scope = ns_iframe_hide_scope_window(ctx, el, frame);
     JSValue win = JS_UNDEFINED;
     if (!raw)
         win = ns_element_get_contentWindow(ctx, el);
     else if (ns_node_is_tag(frame, NS_TAG_IFRAME) &&
              ns_iframe_ensure_content_root((ns_node *)frame))
         win = ns_iframe_realm_window(ctx, el, (ns_node *)frame);
+    if (JS_IsObject(scope))
+        ns_js_engine_private_set(ctx, el, "__ndRealmWindow", scope);
     JS_FreeValue(ctx, el);
     return win;
 }
@@ -70865,14 +70948,15 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
             "  function isNode(o){ return o && typeof o.nodeType === 'number'; }"
             "  var K = '__nd_et_listeners';"
             "  var G = globalThis, WINDOW_OPS = new WeakMap();"
-            "  Object.defineProperty(G, '__ndAdoptWindowEventOps', { value: function(w){"
+            "  var hostDefine = G.__ndDefineProperty;"
+            "  G.__ndAdoptWindowEventOps = function(w){"
             "    var gopd = Object.getOwnPropertyDescriptor;"
             "    var a = gopd(w, 'addEventListener'), r = gopd(w, 'removeEventListener'),"
             "        d = gopd(w, 'dispatchEvent');"
             "    if (!a || typeof a.value !== 'function') return;"
             "    WINDOW_OPS.set(w, { add: a.value, remove: r && r.value, dispatch: d && d.value });"
             "    delete w.addEventListener; delete w.removeEventListener; delete w.dispatchEvent;"
-            "  } });"
+            "  };"
             "  function windowOps(o){ return WINDOW_OPS.get(o === undefined || o === null ? G : o); }"
             "  var isEngineFn = G.__ndIsEngineFunction;"
             "  function handlerOf(o, type){"
@@ -70919,7 +71003,7 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
             "    var list = m[String(type)]; if(!list) return;"
             "    for(var i=0;i<list.length;i++){ if(list[i].cb===cb && list[i].capture===capture){ list[i].removed = true; list.splice(i,1); return; } }"
             "  };"
-            "  function define(ev, k, v){ try { Object.defineProperty(ev, k, {value:v, configurable:true, writable:true}); } catch(e){} }"
+            "  function define(ev, k, v){ try { hostDefine(ev, k, {value:v, configurable:true, writable:true}); } catch(e){} }"
             "  function invoke(obj, ev, phase, capture){"
             "    define(ev, 'currentTarget', obj); define(ev, 'eventPhase', phase);"
             "    var type = String(ev.type);"
@@ -70951,14 +71035,14 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
             "    define(ev, 'currentTarget', null); define(ev, 'eventPhase', 0);"
             "    return !ev.defaultPrevented;"
             "  }"
-            "  Object.defineProperty(G, '__ndDispatchPath', { value: function(ev, path){"
+            "  G.__ndDispatchPath = function(ev, path){"
             "    for(var i = 0; i < path.length; i++)"
             "      if(isNode(path[i]) || windowOps(path[i])) {"
             "        for(var j = 0; j < path.length && !ev.cancelBubble; j++) path[j].dispatchEvent(ev);"
             "        return !ev.defaultPrevented;"
             "      }"
             "    return dispatchPath(ev, path);"
-            "  } });"
+            "  };"
             "  ET.dispatchEvent = function(ev){"
             "    var wo = windowOps(this);"
             "    if(wo && wo.dispatch) return wo.dispatch.apply(this == null ? G : this, arguments);"
@@ -70966,8 +71050,8 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
             "    if(!ev) return true;"
             "    return dispatchPath(ev, [this]);"
             "  };"
-            "  Object.defineProperty(G, '__ndEventTargetMethods', { value: {"
-            "    add: ET.addEventListener, remove: ET.removeEventListener, dispatch: ET.dispatchEvent } });"
+            "  G.__ndEventTargetMethods = {"
+            "    add: ET.addEventListener, remove: ET.removeEventListener, dispatch: ET.dispatchEvent };"
             "  var W = typeof Window !== 'undefined' && Window.prototype;"
             "  if(W){"
 
@@ -71322,8 +71406,6 @@ ns_js_new(ns_js_log_cb log_cb, gpointer log_user_data,
     js->ctx = JS_NewContext(js->rt);
     if (js->ctx) ns_js_add_engine_private_names(js->ctx);
     if (!js->ctx) { ns_js_runtime_free(js->rt); g_free(js); return NULL; }
-    JS_AddEnginePrivateName(js->ctx, "__ndRealmDoc");
-    JS_AddEnginePrivateName(js->ctx, "__ndRealmWindow");
     js->main_realm_ctx = js->ctx;
     JS_SetContextOpaque(js->ctx, js);
     JS_SetRuntimeOpaque(js->rt, js);
@@ -72988,7 +73070,7 @@ ns_window_dispatchEvent(JSContext *ctx, JSValueConst this_val,
     JS_FreeValue(ctx, type_v);
     if (!type) return JS_FALSE;
     JSValue ev = JS_DupValue(ctx, argv[0]);
-    if (!JS_IsHostCaller(ctx))
+    if (!ns_event_from_engine(ctx, argv[0]))
         JS_SetPropertyStr(ctx, ev, "_is_trusted", JS_FALSE);
     JSValue event_window = JS_IsObject(this_val)
         ? JS_DupValue(ctx, this_val) : JS_GetGlobalObject(ctx);
@@ -78522,13 +78604,12 @@ ns_js_script_realm(ns_js *js, const ns_node *script)
     JSContext *owner = ns_js_node_realm_context(js, frame);
     if (!owner) owner = ns_js_main_realm(js);
     JSValue element = ns_make_element(owner, frame);
-    JSAtom link = JS_NewAtom(owner, "__ndRealmWindow");
-    JSValue scope_window = JS_GetProperty(owner, element, link);
+    JSValue scope_window = ns_js_engine_private_get(owner, element,
+                                                    "__ndRealmWindow");
     gboolean loaded_without_realm = JS_IsObject(scope_window);
     JS_FreeValue(owner, scope_window);
-    if (loaded_without_realm && JS_DeleteProperty(owner, element, link, 0) < 0)
-        JS_FreeValue(owner, JS_GetException(owner));
-    JS_FreeAtom(owner, link);
+    if (loaded_without_realm)
+        ns_js_engine_private_delete(owner, element, "__ndRealmWindow");
     JSValue window = ns_iframe_realm_window(owner, element, frame);
     if (loaded_without_realm && js->initial_blank_realms)
         g_hash_table_remove(js->initial_blank_realms, frame);
@@ -80323,13 +80404,8 @@ ns_js_frame_drop_realm_links(ns_js *js, ns_node *frame)
 {
     if (frame->js_wrapper) {
         JSValue wrapper = JS_MKPTR(JS_TAG_OBJECT, frame->js_wrapper);
-        static const char *const links[] = { "__ndRealmWindow", "__ndRealmDoc" };
-        for (guint i = 0; i < G_N_ELEMENTS(links); i++) {
-            JSAtom atom = JS_NewAtom(js->ctx, links[i]);
-            if (JS_DeleteProperty(js->ctx, wrapper, atom, 0) < 0)
-                JS_FreeValue(js->ctx, JS_GetException(js->ctx));
-            JS_FreeAtom(js->ctx, atom);
-        }
+        ns_js_engine_private_delete(js->ctx, wrapper, "__ndRealmWindow");
+        ns_js_engine_private_delete(js->ctx, wrapper, "__ndRealmDoc");
     }
     gpointer window = g_hash_table_lookup(js->frame_windows, frame);
     if (window) {
@@ -81820,7 +81896,8 @@ ns_js_run_iframe_scripts(ns_js *js, ns_node *content_root,
             if (!JS_IsObject(outward_window) && iframe->js_wrapper) {
                 JS_FreeValue(js->ctx, outward_window);
                 JSValue iw = JS_MKPTR(JS_TAG_OBJECT, iframe->js_wrapper);
-                outward_window = JS_GetPropertyStr(js->ctx, iw, "__ndRealmWindow");
+                outward_window = ns_js_engine_private_get(
+                    js->ctx, iw, "__ndRealmWindow");
             }
         }
         gboolean preserve_outward = JS_IsObject(outward_window) &&
@@ -81834,9 +81911,8 @@ ns_js_run_iframe_scripts(ns_js *js, ns_node *content_root,
             preserve_outward ? outward_window : fwin);
         if (iframe && iframe->js_wrapper) {
             JSValue iw = JS_MKPTR(JS_TAG_OBJECT, iframe->js_wrapper);
-            JS_SetPropertyStr(js->ctx, iw, "__ndRealmWindow",
-                              JS_DupValue(js->ctx,
-                                  preserve_outward ? outward_window : fwin));
+            ns_js_engine_private_set(js->ctx, iw, "__ndRealmWindow",
+                JS_DupValue(js->ctx, preserve_outward ? outward_window : fwin));
         }
         JS_FreeValue(js->ctx, outward_window);
         gint64 iframe_deadline_us =
@@ -82725,13 +82801,13 @@ ns_js_load_iframe_in_embedder(ns_js *js, ns_node *iframe)
         }
         if (JS_IsObject(realm_doc)) {
             JSValue iw = ns_make_node_wrapper(js->ctx, iframe);
-            JS_SetPropertyStr(js->ctx, iw, "__ndRealmDoc",
-                              JS_DupValue(js->ctx, realm_doc));
+            ns_js_engine_private_set(js->ctx, iw, "__ndRealmDoc",
+                                     JS_DupValue(js->ctx, realm_doc));
             if (JS_IsObject(realm_scope)) {
                 JSValue win = JS_GetPropertyStr(js->ctx, realm_scope, "window");
                 if (JS_IsObject(win))
-                    JS_SetPropertyStr(js->ctx, iw, "__ndRealmWindow",
-                                      JS_DupValue(js->ctx, win));
+                    ns_js_engine_private_set(js->ctx, iw, "__ndRealmWindow",
+                                             JS_DupValue(js->ctx, win));
                 JS_FreeValue(js->ctx, win);
             }
             JS_FreeValue(js->ctx, iw);

@@ -3229,7 +3229,7 @@ static JSValue js_numberformat_get_format(JSContext *ctx, JSValueConst this_val)
         JSValue data[1];
         JSValue ret;
         data[0] = unwrapped;
-        bound = JS_NewCFunctionData(ctx, js_numberformat_bound_format, 1, 0, 1, data);
+        bound = JS_NewBuiltinCFunctionData(ctx, js_numberformat_bound_format, 1, 0, 1, data);
         if (JS_IsException(bound)) {
             JS_FreeValue(ctx, unwrapped);
             return bound;

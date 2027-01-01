@@ -1169,6 +1169,10 @@ JSValue JS_NewCFunction2(JSContext *ctx, JSCFunction *func,
 JSValue JS_NewCFunctionData(JSContext *ctx, JSCFunctionData *func,
                             int length, int magic, int data_len,
                             JSValueConst *data);
+/* for functions the engine's own built-ins make: never the embedder's */
+JSValue JS_NewBuiltinCFunctionData(JSContext *ctx, JSCFunctionData *func,
+                                   int length, int magic, int data_len,
+                                   JSValueConst *data);
 
 static inline JSValue JS_NewCFunction(JSContext *ctx, JSCFunction *func, const char *name,
                                       int length)
@@ -1308,6 +1312,7 @@ enum {
 };
 int JS_GetBoxedPrimitiveKind(JSValueConst val);
 JSValue JS_CloneCFunction(JSContext *ctx, JSValueConst func);
+JSValue JS_NewHostBuiltin(JSContext *ctx, JSValueConst func);
 int JS_RepointArrayBuffer(JSContext *ctx, JSValueConst obj, uint8_t *data,
                           size_t byte_length);
 typedef enum JSBrandMode {

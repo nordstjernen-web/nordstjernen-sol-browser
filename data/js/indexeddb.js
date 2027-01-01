@@ -1522,7 +1522,7 @@
     idlExpose(IDBFactory, 'IDBFactory', null);
 
     factoryOf = idlSingletonBrand(IDBFactory.prototype, {});
-    Object.defineProperty(global, '__ndIdbClose', { value: closeRealm });
+    global.__ndIdbClose = closeRealm;
     if (Object.getOwnPropertyDescriptor(global, 'indexedDB')) return;
     Object.defineProperty(global, 'indexedDB', {
         value: Object.create(IDBFactory.prototype), writable: true, configurable: true, enumerable: false

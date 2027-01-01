@@ -141,7 +141,9 @@ Declared in `src/quickjs-bellard/quickjs.h`:
 | Hook | Purpose |
 |---|---|
 | `JS_EVAL_FLAG_HIDE_SOURCE` | compiles a script as the embedder's own code: its functions keep no source, so `Function.prototype.toString` reports them as native, and they are left out of a page's stack traces |
-| `JS_IsHostAccess`, `JS_IsHostCaller`, `JS_IsEngineFunction` | tell the embedder's property accesses and callers from a page's: C functions made after the built-ins and hidden-source code are the embedder's |
+| `JS_IsHostAccess`, `JS_IsHostCaller`, `JS_IsEngineFunction` | tell the embedder's property accesses and callers from a page's: C functions made after the built-ins and hidden-source code are the embedder's. Only the innermost function counts, and a built-in is never the embedder's, whoever called it: a page can hand the embedder a bound built-in as a listener, a timer or a promise reaction. `JS_IsHostCaller` is true only for a direct call from hidden-source code |
+| `JS_NewHostBuiltin` | a copy of a built-in that does act as the embedder, for engine scripts that must reach private state through `Object.defineProperty` or `Object.setPrototypeOf` (`__ndDefineProperty`, `__ndSetPrototypeOf`); never hand one to a page |
+| `JS_NewBuiltinCFunctionData` | `JS_NewCFunctionData` for the engine's own closures, which are never the embedder's even when they are made after the built-ins |
 | `JS_AddEnginePrivateName`, `JS_GetEnginePrivateAtom` | a name that stands for a private symbol when the embedder uses it, so the state kept on platform objects is neither visible nor writable from page script. No `Proxy` trap sees such a symbol: the access goes to the target as if the trap were missing |
 | `get_own_property_receiver` in `JSClassExoticMethods`, `JS_SetPropertyReceiver` | `[[Get]]` and `[[Set]]` with the receiver, for named access on a frame's window |
 | `JS_NewCFunctionBrand`, `JS_SetCFunctionBrand` | a native function checks that `this` belongs to its interface before it runs |
