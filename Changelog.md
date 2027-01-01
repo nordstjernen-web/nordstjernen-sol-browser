@@ -140,6 +140,11 @@ Changelog:
   Streams now have random numbers, and only the document that created one
   can add to it, query it or remove from it. `buffered` of a media element
   tells nothing about a stream from another origin.
+* Security: the time to append many small media segments to a `SourceBuffer`
+  at once no longer grows with the square of their number, which could
+  freeze the page. The segments are taken out of the buffer in one step and
+  the player is updated once per append. A `SourceBuffer` holds at most
+  131072 segments.
 
 1.0.62:
 ======

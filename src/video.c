@@ -230,6 +230,7 @@ typedef struct ns_node_media_state {
 #define NS_MSE_OPEN_NEXT_S 1.0
 #define NS_MSE_NEXT_FRAMES_PER_TICK 2
 #define NS_MSE_MAX_INITS 64
+#define NS_MSE_MAX_CHUNKS 131072
 #define NS_MSE_WINDOW_TRIM_BYTES (96u * 1024u * 1024u)
 
 typedef struct ns_mse_chunk {
@@ -462,10 +463,8 @@ ns_mse_webm_unit(const guint8 *d, gsize n)
 }
 
 static gsize
-ns_mse_next_unit(const GByteArray *pending, const GByteArray *init)
+ns_mse_next_unit(const guint8 *d, gsize n, const GByteArray *init)
 {
-    const guint8 *d = pending->data;
-    gsize n = pending->len;
     if (n == 0) return 0;
     const guint8 *kind = init && init->len >= 4 ? init->data : d;
     gsize kind_len = init && init->len >= 4 ? init->len : n;
@@ -2238,19 +2237,21 @@ ns_video_cache_mse_append(ns_video_cache *cache, guint stream_id, char kind,
     }
     g_byte_array_append(*pending, data, (guint)len);
     gboolean ok = TRUE;
-    for (;;) {
-        gsize unit = ns_mse_next_unit(*pending, init);
+    guint used = 0;
+    while (ok) {
+        const guint8 *next = (*pending)->data + used;
+        gsize unit = ns_mse_next_unit(next, (*pending)->len - used, init);
         if (unit == 0) break;
-        guint8 *bytes = g_memdup2((*pending)->data, unit);
-        g_byte_array_remove_range(*pending, 0, (guint)unit);
-        ok = ns_video_mse_append_unit(cache, s, stream_id, kind, bytes, unit);
-        g_free(bytes);
+        ok = ns_video_mse_append_unit(cache, s, stream_id, kind, next, unit);
+        if (ok) used += (guint)unit;
         init = kind == 'a' ? s->audio_init : s->video_init;
-        if (!ok) {
-            g_byte_array_set_size(*pending, 0);
-            break;
-        }
     }
+    if (used > 0)
+        ns_video_mse_sync(cache, s, ns_video_for_mse_id(cache, stream_id));
+    if (!ok)
+        g_byte_array_set_size(*pending, 0);
+    else if (used > 0)
+        g_byte_array_remove_range(*pending, 0, used);
     return ok;
 }
 
@@ -2334,6 +2335,7 @@ ns_video_mse_append_unit(ns_video_cache *cache, ns_mse_stream *s,
     guint *generation = kind == 'a' ? &s->audio_gen : &s->video_gen;
     gboolean separate = kind != 'a' && s->audio_init;
     if (new_generation && !separate) {
+        ns_video_mse_sync(cache, s, sv);
         g_byte_array_set_size(*dst, 0);
         g_array_set_size(*chunks, 0);
         (*generation)++;
@@ -2352,7 +2354,9 @@ ns_video_mse_append_unit(ns_video_cache *cache, ns_mse_stream *s,
         g_byte_array_append(*init, data, (guint)len);
         if (new_generation && separate) return TRUE;
     }
-    if ((*dst)->len + len > NS_VIDEO_MAX_BYTES) return FALSE;
+    if ((*dst)->len + len > NS_VIDEO_MAX_BYTES ||
+        (*chunks)->len >= NS_MSE_MAX_CHUNKS)
+        return FALSE;
     guint chunk_offset = (*dst)->len;
     g_byte_array_append(*dst, data, len);
     if (kind == 'a') s->audio_dirty = TRUE;
@@ -2391,7 +2395,6 @@ ns_video_mse_append_unit(ns_video_cache *cache, ns_mse_stream *s,
                    "aend=%.1f%s\n",
                    stream_id, kind, len, (*dst)->len, s->video_end,
                    s->audio_end, new_generation ? " NEW-GEN" : "");
-    ns_video_mse_sync(cache, s, sv);
     return TRUE;
 }
 
