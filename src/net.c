@@ -4023,7 +4023,7 @@ classify_error(long status, const char *transport_error, gboolean is_file_url)
         ERROR_ICON_LOCK,
         "Cannot read that file",
         "Cannot read that file",
-#ifdef __linux__
+#if defined(__linux__) || defined(__APPLE__)
         "The file exists but the browser may not read it. Its sandbox keeps "
         "pages away from your personal files, so a file in your home folder "
         "cannot be opened directly. To view a local page, serve its folder "

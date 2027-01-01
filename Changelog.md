@@ -42,6 +42,12 @@ Changelog:
 * Security: WebRTC events are always delivered on the page's own thread,
   and a connection is freed only after a network callback that is using it
   has returned.
+* Security (macOS): a page's renderer can no longer read files in the home
+  folder, in other users' folders or on other volumes, nor look up the
+  keychain, pasteboard, Launch Services, notification, contacts and
+  calendar services. As on Linux, a local page kept there does not open;
+  serve its folder with a local web server. A file dropped on a page still
+  works: the page gets a copy.
 * Security: a page could make a built-in function act with the engine's own
   rights by handing it over as a promise reaction, a timer or a listener:
   with no page script running, the call counted as the engine's. That way a

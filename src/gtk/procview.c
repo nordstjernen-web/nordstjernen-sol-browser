@@ -1792,6 +1792,57 @@ worker_main(gpointer data)
                 carry = pv_leave_site(v, &left);
                 if (!carry && must_switch) {
                     ns_rproc_http_close(pv_swap_proc(v, NULL));
+#ifdef __APPLE__
+static const gboolean g_stage_drops = TRUE;
+#else
+static const gboolean g_stage_drops = FALSE;
+#endif
+
+static char *
+pv_stage_drops(char **paths)
+{
+    g_autofree char *root = g_build_filename(g_get_user_cache_dir(),
+                                             "nordstjernen", NULL);
+    g_mkdir_with_parents(root, 0700);
+    char *dir = g_build_filename(root, "drop-XXXXXX", NULL);
+    if (!g_mkdtemp(dir)) {
+        g_free(dir);
+        return NULL;
+    }
+    for (guint i = 0; paths[i]; i++) {
+        g_autofree char *slot = g_strdup_printf("%u", i);
+        g_autofree char *sub = g_build_filename(dir, slot, NULL);
+        g_autofree char *name = g_path_get_basename(paths[i]);
+        char *copy = g_build_filename(sub, name, NULL);
+        g_autoptr(GFile) from = g_file_new_for_path(paths[i]);
+        g_autoptr(GFile) to = g_file_new_for_path(copy);
+        if (g_mkdir(sub, 0700) == 0 &&
+            g_file_test(paths[i], G_FILE_TEST_IS_REGULAR) &&
+            g_file_copy(from, to, G_FILE_COPY_TARGET_DEFAULT_PERMS, NULL, NULL,
+                        NULL, NULL)) {
+            g_free(paths[i]);
+            paths[i] = copy;
+        } else {
+            g_free(copy);
+        }
+    }
+    return dir;
+}
+
+static void
+pv_unstage_drops(char *dir, char **paths)
+{
+    if (!dir) return;
+    for (guint i = 0; paths[i]; i++) {
+        g_autofree char *slot = g_strdup_printf("%u", i);
+        g_autofree char *sub = g_build_filename(dir, slot, NULL);
+        if (g_str_has_prefix(paths[i], sub)) g_unlink(paths[i]);
+        g_rmdir(sub);
+    }
+    g_rmdir(dir);
+    g_free(dir);
+}
+
                     handed_over = TRUE;
                 } else {
                     handed_over = carry != NULL;
@@ -2140,10 +2191,13 @@ worker_main(gpointer data)
             res->view = pv_ref(v);
             res->type = RES_EXPORT;
             res->seq = req->seq;
+                char *staged = count > 0 && g_stage_drops
+                    ? pv_stage_drops(list) : NULL;
             gboolean ok = FALSE;
             if (v->proc && req->url && req->export_dest &&
                 ns_rproc_http_export(v->proc, req->url) == 0) {
                 GFile *src = g_file_new_for_path(req->url);
+                pv_unstage_drops(staged, list);
                 GFile *dst = g_file_new_for_path(req->export_dest);
                 if (g_file_query_file_type(src,
                                            G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS,

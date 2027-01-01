@@ -369,8 +369,9 @@ Updates ship only through the store.
   and the renderer to the per-user nordstjernen config/data/cache dirs,
   Downloads, and the system temp roots — the same write set the Linux
   Landlock layer allows; a renderer may write only the `cookies/` part of
-  the config dir and cannot read the state dir. It is a filesystem-integrity
-  boundary only (no syscall/network confinement) and fails closed: a
+  the config dir, cannot read the state dir or other files in the user's home
+  folder, and cannot look up the keychain or pasteboard services. It does not
+  confine syscalls or network and fails closed: a
   rejected profile exits with status 78. Disable with
   `NS_NO_SANDBOX=1`. See [`security-model.md`](security-model.md#macos-sandbox). The
   refuse-root check also applies — `nordstjernen` exits with status 77 if
@@ -508,8 +509,9 @@ entry after bundling; if you rework the packaging, keep that step (and re-sign
   the embedded SVG and calls `[NSApp setApplicationIconImage:]`
   (`src/gtk/macos_dock.m`). The icon is otherwise generic.
 - **Sandbox is a Seatbelt write-confinement** (`sandbox_init`,
-  `security.c` `__APPLE__` arm), not Landlock+seccomp — filesystem writes
-  only, no syscall/network filter, fails closed. If a new feature needs to
+  `security.c` `__APPLE__` arm), not Landlock+seccomp — filesystem writes,
+  plus a renderer's reads of personal files and lookups of sensitive
+  services; no syscall/network filter, fails closed. If a new feature needs to
   write outside the nordstjernen config/data/cache dirs or the system temp
   roots, extend the SBPL profile (or call `ns_security_add_writable_dir`)
   or it will be silently denied on macOS. The refuse-root check also applies

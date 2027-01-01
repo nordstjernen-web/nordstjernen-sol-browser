@@ -185,9 +185,16 @@ directory (which holds `remote-control.json`) cannot be read; renderers
 are also denied `exec`, `fork`, AppleEvents and changes to preferences.
 The shell gets a runtime directory only when `XDG_RUNTIME_DIR` names one,
 and no Downloads directory that is the home directory, inside `Library`
-or in a hidden directory. Other reads and network stay
-open, and there is no syscall filter. If the profile is rejected the
+or in a hidden directory. The profile still starts from `allow default`:
+file names and attributes, reads elsewhere, other Mach services and
+network stay open, and there is no syscall filter. If the profile is rejected the
 process exits with status 78 rather than run unconfined. The App Sandbox is not used because it
+A renderer cannot read the contents of files under `/Users`, `/Volumes`,
+`/Network` or the home directory, apart from the browser's own
+directories, its program directory, and font and spelling folders. So a
+`file://` page there does not load, and a file dropped on a page is first
+copied to the cache directory. It cannot look up the keychain, pasteboard,
+Launch Services, notification, contacts and calendar services either.
 forbids spawning the renderer executables (`docs/macOS.md`).
 
 ### Windows process mitigations
