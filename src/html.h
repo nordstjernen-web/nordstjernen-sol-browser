@@ -56,6 +56,8 @@ char *ns_html_escape_text(const char *s);
 
 const char *ns_html_encoding_for_label(const char *label);
 const char *ns_html_encoding_for_label_utf16(const char *label);
+gboolean ns_html_text_decode(const char *label, GByteArray *buf, gboolean fatal,
+                             gboolean stream, GByteArray *out);
 const char *ns_html_content_type_encoding(const char *content_type);
 char *ns_html_decode_with_encoding(const char *body, gsize len,
                                    const char *encoding, gsize *len_out);

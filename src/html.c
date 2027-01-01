@@ -402,9 +402,10 @@ charset_normalize(const char *name)
         { "x-cp1251",        "WINDOWS-1251" },
         { "koi8_r",          "KOI8-R" },
         { "koi",             "KOI8-R" },
-        { "x-mac-cyrillic",  "MAC-CYRILLIC" },
-        { "x-mac-ukrainian", "MAC-CYRILLIC" },
-        { "maccyrillic",     "MAC-CYRILLIC" },
+        { "iso-8859-8-i",    "ISO-8859-8" },
+        { "x-mac-cyrillic",  "MACCYRILLIC" },
+        { "x-mac-ukrainian", "MACCYRILLIC" },
+        { "maccyrillic",     "MACCYRILLIC" },
         { "x-cp1252",        "WINDOWS-1252" },
         { "x-cp1250",        "WINDOWS-1250" },
         { "shift_jis",       "CP932" },
@@ -637,6 +638,8 @@ static const struct {
     { "sun_eu_greek", "ISO-8859-7" },
     { "tis-620", "windows-874" },
     { "unicode-1-1-utf-8", "UTF-8" },
+    { "unicode11utf8", "UTF-8" },
+    { "unicode20utf8", "UTF-8" },
     { "us-ascii", "windows-1252" },
     { "utf-16", "UTF-8" },
     { "utf-16be", "UTF-8" },
@@ -671,6 +674,7 @@ static const struct {
     { "x-mac-roman", "macintosh" },
     { "x-mac-ukrainian", "x-mac-cyrillic" },
     { "x-sjis", "Shift_JIS" },
+    { "x-unicode20utf8", "UTF-8" },
     { "x-user-defined", "windows-1252" },
     { "x-x-big5", "Big5" },
 };
@@ -1002,6 +1006,229 @@ ns_html_decode_with_encoding(const char *body, gsize len,
              !charset_is_dangerous(encoding))
         out = charset_decode_declared(body, len, encoding, len_out);
     return out ? out : utf8_make_valid_keeping_nul(body, len, len_out);
+}
+
+static gunichar
+single_byte_code_point(const char *name, guint8 byte)
+{
+    static const struct { const char *name; guint8 from, to; gunichar cp; } map[] = {
+        { "KOI8-U",       0xAE, 0xAE, 0x045E },
+        { "KOI8-U",       0xBE, 0xBE, 0x040E },
+        { "windows-1255", 0xCA, 0xCA, 0x05BA },
+        { "windows-874",  0xDB, 0xDE, 0 },
+        { "windows-874",  0xFC, 0xFF, 0 },
+        { "macintosh",    0xBD, 0xBD, 0x03A9 },
+        { "macintosh",    0xC6, 0xC6, 0x2206 },
+        { "macintosh",    0xDB, 0xDB, 0x20AC },
+        { "macintosh",    0xF0, 0xF0, 0xF8FF },
+        { "x-mac-cyrillic", 0xA2, 0xA2, 0x0490 },
+        { "x-mac-cyrillic", 0xB6, 0xB6, 0x0491 },
+        { "x-mac-cyrillic", 0xFF, 0xFF, 0x20AC },
+    };
+    for (gsize i = 0; i < G_N_ELEMENTS(map); i++)
+        if (byte >= map[i].from && byte <= map[i].to &&
+            strcmp(name, map[i].name) == 0)
+            return map[i].cp;
+    g_autofree char *codec = charset_normalize(name);
+    g_autofree char *utf8 = g_convert((const char *)&byte, 1, "UTF-8", codec,
+                                      NULL, NULL, NULL);
+    if (utf8 && *utf8) return g_utf8_get_char(utf8);
+    return byte < 0xA0 ? byte : 0;
+}
+
+static gboolean
+text_decode_single_byte(const char *name, const guint8 *data, gsize len,
+                        gboolean fatal, GByteArray *out)
+{
+    gunichar high[128];
+    guint8 known[128] = { 0 };
+    for (gsize i = 0; i < len; i++) {
+        gunichar cp = data[i];
+        if (cp >= 0x80) {
+            guint at = cp - 0x80;
+            if (!known[at]) {
+                high[at] = single_byte_code_point(name, data[i]);
+                known[at] = 1;
+            }
+            cp = high[at];
+            if (!cp && fatal) return FALSE;
+            if (!cp) cp = 0xFFFD;
+        }
+        char utf8[6];
+        g_byte_array_append(out, (const guint8 *)utf8,
+                            (guint)g_unichar_to_utf8(cp, utf8));
+    }
+    return TRUE;
+}
+
+static gunichar
+jis_pair_code_point(GIConv shift_jis, guint8 lead, guint8 trail)
+{
+    guint row = lead - 0x21u, cell = trail - 0x21u;
+    char pair[2] = {
+        (char)(row / 2 + (row < 62 ? 0x81 : 0xC1)),
+        (char)(row % 2 ? cell + 0x9F : cell + (cell < 63 ? 0x40 : 0x41)),
+    };
+    char utf8[8];
+    char *in = pair, *to = utf8;
+    gsize in_left = sizeof pair, to_left = sizeof utf8;
+    g_iconv(shift_jis, NULL, NULL, NULL, NULL);
+    if (g_iconv(shift_jis, &in, &in_left, &to, &to_left) == (gsize)-1 ||
+        to == utf8)
+        return 0xFFFD;
+    return g_utf8_get_char(utf8);
+}
+
+static char
+iso2022jp_escape_set(const guint8 *at, gsize left)
+{
+    if (left < 3 || at[0] != 0x1B) return 0;
+    if (at[1] == '$' && (at[2] == '@' || at[2] == 'B')) return '$';
+    return at[1] == '(' && (at[2] == 'B' || at[2] == 'J' || at[2] == 'I')
+        ? (char)at[2] : 0;
+}
+
+static guint
+iso2022jp_next(GIConv shift_jis, char set, const guint8 *at, gsize left,
+               gunichar *cp)
+{
+    guint8 b = at[0];
+    *cp = 0xFFFD;
+    if (b == 0x1B) return 1;
+    if (set == '$') {
+        if (b < 0x21 || b > 0x7E || left < 2 || at[1] == 0x1B) return 1;
+        if (at[1] >= 0x21 && at[1] <= 0x7E)
+            *cp = jis_pair_code_point(shift_jis, b, at[1]);
+        return 2;
+    }
+    if (set == 'I') {
+        if (b >= 0x21 && b <= 0x5F) *cp = 0xFF61 + b - 0x21;
+    } else if (b < 0x80 && b != 0x0E && b != 0x0F) {
+        *cp = set == 'J' && b == 0x5C ? 0xA5
+            : set == 'J' && b == 0x7E ? 0x203E : b;
+    }
+    return 1;
+}
+
+static gboolean
+text_decode_iso2022jp(GByteArray *buf, gboolean fatal, gboolean stream,
+                      GByteArray *out)
+{
+    GIConv shift_jis = charset_open_decoder("Shift_JIS");
+    if (shift_jis == (GIConv)-1) return FALSE;
+    gboolean ok = TRUE;
+    char set = 'B';
+    guint escape = 0, at = 0;
+    while (at < buf->len) {
+        const guint8 *next = buf->data + at;
+        guint left = buf->len - at;
+        if (stream && left < (next[0] == 0x1B ? 3u : set == '$' ? 2u : 1u))
+            break;
+        char new_set = iso2022jp_escape_set(next, left);
+        if (new_set) {
+            set = new_set;
+            escape = at;
+            at += 3;
+            continue;
+        }
+        gunichar cp;
+        at += iso2022jp_next(shift_jis, set, next, left, &cp);
+        if (cp == 0xFFFD) ok = FALSE;
+        if (!ok && fatal) break;
+        char utf8[6];
+        g_byte_array_append(out, (const guint8 *)utf8,
+                            (guint)g_unichar_to_utf8(cp, utf8));
+    }
+    g_iconv_close(shift_jis);
+    if (set == 'B') {
+        g_byte_array_remove_range(buf, 0, at);
+    } else {
+        g_byte_array_remove_range(buf, escape + 3, at - escape - 3);
+        g_byte_array_remove_range(buf, 0, escape);
+    }
+    return ok || !fatal;
+}
+
+static gboolean
+is_lead_byte(const char *name, guint8 b)
+{
+    if (strcmp(name, "Shift_JIS") == 0)
+        return (b >= 0x81 && b <= 0x9F) || (b >= 0xE0 && b <= 0xFC);
+    if (strcmp(name, "EUC-JP") == 0)
+        return b == 0x8E || b == 0x8F || (b >= 0xA1 && b <= 0xFE);
+    return b >= 0x81 && b <= 0xFE;
+}
+
+static gsize
+text_decode_error(const char *name, const guint8 *at, gsize left,
+                  GByteArray *out, gboolean *ok)
+{
+    const char *lone = at[0] != 0x80 ? NULL
+        : strcmp(name, "Shift_JIS") == 0 ? "\xc2\x80"
+        : g_ascii_strncasecmp(name, "GB", 2) == 0 ? "\xe2\x82\xac" : NULL;
+    if (!lone) *ok = FALSE;
+    const char *text = lone ? lone : "\xef\xbf\xbd";
+    g_byte_array_append(out, (const guint8 *)text, (guint)strlen(text));
+    return left > 1 && at[1] >= 0x80 && is_lead_byte(name, at[0]) ? 2 : 1;
+}
+
+static gboolean
+text_decode_multi_byte(const char *name, GByteArray *buf, gboolean fatal,
+                       gboolean stream, GByteArray *out)
+{
+    GIConv cd = charset_open_decoder(name);
+    if (cd == (GIConv)-1) return FALSE;
+    char *in = (char *)buf->data;
+    gsize in_left = buf->len;
+    gboolean one_by_one = strcmp(name, "Shift_JIS") == 0;
+    gboolean ok = TRUE;
+    char chunk[4096];
+    while ((ok || !fatal) && in_left > 0) {
+        char *to = chunk;
+        gsize to_left = sizeof chunk;
+        gsize unit = !one_by_one ? in_left
+            : in_left > 1 && is_lead_byte(name, (guint8)*in) ? 2 : 1;
+        gsize unit_left = unit;
+        gsize converted = g_iconv(cd, &in, &unit_left, &to, &to_left);
+        int reason = errno;
+        in_left -= unit - unit_left;
+        g_byte_array_append(out, (const guint8 *)chunk, (guint)(to - chunk));
+        if (converted != (gsize)-1 || reason == E2BIG) continue;
+        if (one_by_one && !is_lead_byte(name, (guint8)*in)) reason = EILSEQ;
+        if (stream && (reason == EINVAL ||
+                       (in_left == 1 && is_lead_byte(name, (guint8)*in))))
+            break;
+        gsize skip = text_decode_error(name, (const guint8 *)in, in_left, out,
+                                       &ok);
+        if (reason != EILSEQ) skip = in_left;
+        in += skip;
+        in_left -= skip;
+    }
+    char *to = chunk;
+    gsize to_left = sizeof chunk;
+    if (g_iconv(cd, NULL, NULL, &to, &to_left) != (gsize)-1)
+        g_byte_array_append(out, (const guint8 *)chunk, (guint)(to - chunk));
+    g_iconv_close(cd);
+    g_byte_array_remove_range(buf, 0, buf->len - (guint)in_left);
+    return ok || !fatal;
+}
+
+gboolean
+ns_html_text_decode(const char *label, GByteArray *buf, gboolean fatal,
+                    gboolean stream, GByteArray *out)
+{
+    static const char *const multi_byte[] = {
+        "Big5", "EUC-JP", "EUC-KR", "GBK", "gb18030", "Shift_JIS", NULL,
+    };
+    const char *name = ns_encoding_label_to_name(label);
+    if (!name) name = "windows-1252";
+    if (strcmp(name, "ISO-2022-JP") == 0)
+        return text_decode_iso2022jp(buf, fatal, stream, out);
+    if (g_strv_contains(multi_byte, name))
+        return text_decode_multi_byte(name, buf, fatal, stream, out);
+    gboolean ok = text_decode_single_byte(name, buf->data, buf->len, fatal, out);
+    g_byte_array_set_size(buf, 0);
+    return ok;
 }
 
 static gboolean

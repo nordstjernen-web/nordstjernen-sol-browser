@@ -27298,6 +27298,32 @@ ns_decode_utf16(const guint8 *data, gsize len, GByteArray *out, gboolean fatal,
     return TRUE;
 }
 
+enum { NS_TEXT_DECODER_USER_DEFINED = 4, NS_TEXT_DECODER_LEGACY };
+
+static void
+ns_decode_user_defined(const guint8 *data, guint n, GByteArray *out)
+{
+    for (guint i = 0; i < n; i++) {
+        char utf8[6];
+        int len = g_unichar_to_utf8(data[i] < 0x80 ? data[i]
+                                                   : 0xF700u + data[i], utf8);
+        g_byte_array_append(out, (const guint8 *)utf8, (guint)len);
+    }
+}
+
+static gboolean
+ns_decode_legacy(JSContext *ctx, JSValueConst decoder, GByteArray *buf,
+                 GByteArray *out, gboolean fatal, gboolean stream)
+{
+    JSValue v = JS_GetPropertyStr(ctx, decoder, "encoding");
+    const char *name = JS_ToCString(ctx, v);
+    JS_FreeValue(ctx, v);
+    if (!name) JS_FreeValue(ctx, JS_GetException(ctx));
+    gboolean ok = ns_html_text_decode(name, buf, fatal, stream, out);
+    if (name) JS_FreeCString(ctx, name);
+    return ok;
+}
+
 static void
 ns_decode_windows1252(const guint8 *data, guint n, GByteArray *out)
 {
@@ -27380,6 +27406,13 @@ ns_text_decoder_decode(JSContext *ctx, JSValueConst this_val,
         ns_decode_windows1252(buf->data, n, out);
         ok = TRUE;
         pending = 0;
+    } else if (mode == NS_TEXT_DECODER_USER_DEFINED) {
+        ns_decode_user_defined(buf->data, n, out);
+        ok = TRUE;
+    } else if (mode == NS_TEXT_DECODER_LEGACY) {
+        ok = ns_decode_legacy(ctx, this_val, buf, out, fatal, stream);
+        n = buf->len;
+        pending = n;
     } else {
         ok = ns_decode_utf8(buf->data, n, out, fatal, stream, &pending);
     }
@@ -27387,7 +27420,8 @@ ns_text_decoder_decode(JSContext *ctx, JSValueConst this_val,
     if (!ok) {
         g_byte_array_free(out, TRUE);
         g_byte_array_free(buf, TRUE);
-        if (stream) JS_SetPropertyStr(ctx, this_val, "_tail", JS_UNDEFINED);
+        JS_SetPropertyStr(ctx, this_val, "_tail", JS_UNDEFINED);
+        if (!stream) JS_SetPropertyStr(ctx, this_val, "_bomChecked", JS_FALSE);
         return JS_ThrowTypeError(ctx, "The encoded data was not valid");
     }
     guint hold = (guint)pending;
@@ -27395,7 +27429,7 @@ ns_text_decoder_decode(JSContext *ctx, JSValueConst this_val,
     JSValue bom_checked_v = JS_GetPropertyStr(ctx, this_val, "_bomChecked");
     gboolean bom_checked = JS_ToBool(ctx, bom_checked_v);
     JS_FreeValue(ctx, bom_checked_v);
-    if (!bom_checked && out->len > 0) {
+    if (!bom_checked && out->len > 0 && mode < NS_TEXT_DECODER_USER_DEFINED) {
         JSValue ib = JS_GetPropertyStr(ctx, this_val, "ignoreBOM");
         gboolean ignore_bom = JS_ToBool(ctx, ib);
         JS_FreeValue(ctx, ib);
@@ -27996,6 +28030,27 @@ ns_net_install_file_reader(JSContext *ctx, JSValueConst global)
                                G_N_ELEMENTS(constants));
 }
 
+static const char *
+ns_text_decoder_encoding(const char *label)
+{
+    g_autofree char *trimmed = g_strstrip(g_strdup(label));
+    if (g_ascii_strcasecmp(trimmed, "x-user-defined") == 0)
+        return "x-user-defined";
+    const char *name = ns_html_encoding_for_label_utf16(trimmed);
+    return name && strcmp(name, "replacement") != 0 ? name : NULL;
+}
+
+static int
+ns_text_decoder_mode(const char *encoding)
+{
+    static const char *const modes[] = {
+        "UTF-8", "UTF-16LE", "UTF-16BE", "windows-1252", "x-user-defined",
+    };
+    for (gsize i = 0; i < G_N_ELEMENTS(modes); i++)
+        if (strcmp(encoding, modes[i]) == 0) return (int)i;
+    return NS_TEXT_DECODER_LEGACY;
+}
+
 static JSValue
 ns_window_text_decoder_ctor(JSContext *ctx, JSValueConst this_val,
                             int argc, JSValueConst *argv)
@@ -28003,51 +28058,22 @@ ns_window_text_decoder_ctor(JSContext *ctx, JSValueConst this_val,
     JSValue obj = ns_ho_construct(ctx, this_val, NS_HO_TEXT_DECODER);
     if (JS_IsException(obj)) return obj;
     gboolean fatal = FALSE, ignore_bom = FALSE;
-    int mode = 0;
-    const char *encoding = "utf-8";
-    char *label = NULL;
+    const char *encoding = "UTF-8";
     if (argc >= 1 && !JS_IsUndefined(argv[0])) {
-        const char *l = JS_ToCString(ctx, argv[0]);
-        if (l) {
-            label = g_ascii_strdown(l, -1);
-            JS_FreeCString(ctx, l);
-            g_strstrip(label);
+        size_t len = 0;
+        const char *label = JS_ToCStringLen(ctx, &len, argv[0]);
+        if (!label) {
+            JS_FreeValue(ctx, obj);
+            return JS_EXCEPTION;
         }
-    }
-    if (label) {
-        static const char *const utf8_labels[] = {
-            "unicode-1-1-utf-8", "unicode11utf8", "unicode20utf8",
-            "utf-8", "utf8", "x-unicode20utf8", NULL,
-        };
-        static const char *const utf16le_labels[] = {
-            "csunicode", "iso-10646-ucs-2", "ucs-2", "unicode",
-            "unicodefeff", "utf-16", "utf-16le", NULL,
-        };
-        static const char *const utf16be_labels[] = {
-            "unicodefffe", "utf-16be", NULL,
-        };
-        static const char *const win1252_labels[] = {
-            "ansi_x3.4-1968", "ascii", "cp1252", "cp819", "csisolatin1",
-            "ibm819", "iso-8859-1", "iso-ir-100", "iso8859-1", "iso88591",
-            "iso_8859-1", "iso_8859-1:1987", "l1", "latin1", "us-ascii",
-            "windows-1252", "x-cp1252", NULL,
-        };
-        if (g_strv_contains(utf8_labels, label)) {
-            mode = 0;
-        } else if (g_strv_contains(utf16le_labels, label)) {
-            mode = 1; encoding = "utf-16le";
-        } else if (g_strv_contains(utf16be_labels, label)) {
-            mode = 2; encoding = "utf-16be";
-        } else if (g_strv_contains(win1252_labels, label)) {
-            mode = 3; encoding = "windows-1252";
-        } else {
-            g_free(label);
+        encoding = strlen(label) == len ? ns_text_decoder_encoding(label) : NULL;
+        JS_FreeCString(ctx, label);
+        if (!encoding) {
             JS_FreeValue(ctx, obj);
             return JS_ThrowRangeError(ctx,
                 "TextDecoder: the encoding label is not supported");
         }
     }
-    g_free(label);
     if (argc >= 2 && JS_IsObject(argv[1])) {
         JSValue f = JS_GetPropertyStr(ctx, argv[1], "fatal");
         fatal = JS_ToBool(ctx, f);
@@ -28056,8 +28082,10 @@ ns_window_text_decoder_ctor(JSContext *ctx, JSValueConst this_val,
         ignore_bom = JS_ToBool(ctx, ib);
         JS_FreeValue(ctx, ib);
     }
-    JS_SetPropertyStr(ctx, obj, "encoding", JS_NewString(ctx, encoding));
-    JS_SetPropertyStr(ctx, obj, "_mode", JS_NewInt32(ctx, mode));
+    g_autofree char *name = g_ascii_strdown(encoding, -1);
+    JS_SetPropertyStr(ctx, obj, "encoding", JS_NewString(ctx, name));
+    JS_SetPropertyStr(ctx, obj, "_mode",
+                      JS_NewInt32(ctx, ns_text_decoder_mode(encoding)));
     JS_SetPropertyStr(ctx, obj, "fatal", JS_NewBool(ctx, fatal));
     JS_SetPropertyStr(ctx, obj, "ignoreBOM", JS_NewBool(ctx, ignore_bom));
     return obj;
