@@ -604,7 +604,8 @@ browser_load_waits_for_images(gpointer user_data)
 {
     ns_browser *b = user_data;
     if (g_get_monotonic_time() >= b->load_delay_deadline_us) return FALSE;
-    if (!b->relaying) browser_flush(b);
+    if (ns_js_consume_mutated(b->js)) b->dirty = TRUE;
+    if (!b->relaying && (!b->layout || b->dirty)) browser_flush(b);
     return b->media_events_source != 0 || b->images_arrived_since_layout ||
            browser_images_outstanding(b) > 0;
 }
