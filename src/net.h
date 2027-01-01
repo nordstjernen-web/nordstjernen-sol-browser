@@ -102,6 +102,7 @@ typedef struct ns_response {
     double response_end_ms;
     int   security;
     int   redirect_count;
+    char *handoff_url;
     gboolean cors_tainted;
     gpointer       document;
     gsize          document_bytes;

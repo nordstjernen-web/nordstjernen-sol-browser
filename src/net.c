@@ -2539,6 +2539,7 @@ ns_response_free(ns_response *resp)
     g_free(resp->tls_warning);
     g_free(resp->remote_ip);
     g_free(resp->next_hop_protocol);
+    g_free(resp->handoff_url);
     g_free(resp);
 }
 
@@ -2565,6 +2566,7 @@ ns_response_copy(const ns_response *src)
     r->tls_warning = g_strdup(src->tls_warning);
     r->remote_ip = g_strdup(src->remote_ip);
     r->next_hop_protocol = g_strdup(src->next_hop_protocol);
+    r->handoff_url = g_strdup(src->handoff_url);
     r->body = g_byte_array_new();
     if (src->body && src->body->len)
         g_byte_array_append(r->body, src->body->data, src->body->len);
@@ -8682,6 +8684,20 @@ ns_fetch_ext_check(const char *url, const ns_fetch_rules *rules,
     }
 }
 
+static gboolean
+ns_fetch_redirect_hands_off(const char *url, const char *next,
+                            GPtrArray *extra_headers)
+{
+    const char *origin = ns_fetch_marker_value(extra_headers,
+                                               "X-ND-Handoff-Origin:");
+    if (!origin) return FALSE;
+    g_autofree char *next_origin = ns_url_origin_from(next);
+    if (g_strcmp0(next_origin, origin) != 0) return FALSE;
+    g_autofree char *site = ns_url_process_site(url);
+    g_autofree char *next_site = ns_url_process_site(next);
+    return g_strcmp0(site, next_site) != 0;
+}
+
 static ns_response *
 ns_fetch_sync_checked(const char *url, const char *top_url, const char *method,
                       const void *body, gsize body_len, const char *content_type,
@@ -8853,6 +8869,10 @@ ns_fetch_sync_checked(const char *url, const char *top_url, const char *method,
                 if (drop) g_ptr_array_remove_index(hop_headers, i);
                 else i++;
             }
+        }
+        if (!cur_body && ns_fetch_redirect_hands_off(url, next, extra_headers)) {
+            resp->handoff_url = next;
+            break;
         }
         if (navigation && chain_initiator && *chain_initiator && hop_headers) {
             if (!ns_url_is_same_site(cur_url, chain_initiator) ||

@@ -22,6 +22,7 @@ typedef struct {
     char *nav;
     int   security;
     char *remote_ip;
+    char *handoff;
 } ns_rproc_http_page;
 
 typedef struct {

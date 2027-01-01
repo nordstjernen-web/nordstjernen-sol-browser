@@ -22,6 +22,8 @@ struct ns_print_setup;
 ns_response *ns_engine_fetch_blocking(const char *url, const char *top_url,
                                       GError **error);
 
+void ns_engine_set_redirect_handoff(const char *origin);
+
 ns_response *ns_engine_navigate_blocking(const char *url, const char *top_url,
                                          const char *initiator,
                                          gboolean user_activated,

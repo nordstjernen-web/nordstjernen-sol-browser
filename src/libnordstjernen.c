@@ -1213,6 +1213,7 @@ static void browser_js_download(const char *url, const char *initiator,
 
 static char *g_opener_token;
 static char *g_opener_origin;
+static char *g_redirect_handoff;
 
 static void
 browser_js_window_action(const char *action, gpointer ud)
@@ -1910,6 +1911,15 @@ ns_browser_set_opener(const char *token, const char *origin)
     g_free(g_opener_origin);
     g_opener_token = g_strdup(token);
     g_opener_origin = g_strdup(origin ? origin : "");
+    ns_engine_set_redirect_handoff(g_opener_origin);
+}
+
+char *
+ns_browser_take_redirect_handoff(void)
+{
+    char *out = g_redirect_handoff ? strdup(g_redirect_handoff) : NULL;
+    g_clear_pointer(&g_redirect_handoff, g_free);
+    return out;
 }
 
 int
@@ -2104,6 +2114,16 @@ browser_open_common(const char *url, int viewport_width, double viewport_height,
         return b;
     }
     g_free(landed_host);
+    if (resp && resp->handoff_url) {
+        g_free(g_redirect_handoff);
+        g_redirect_handoff = g_steal_pointer(&resp->handoff_url);
+        ns_response_free(resp);
+        g_clear_error(&err);
+        g_free(file_url);
+        g_free(stripped_url);
+        g_free(https_url);
+        return NULL;
+    }
     if (resp && !body && (resp->error || resp->status >= 400) &&
         (!resp->body || resp->body->len == 0)) {
         gboolean tls_failure = resp->error &&
