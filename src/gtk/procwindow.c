@@ -1713,6 +1713,38 @@ download_staging_path_ok(const char *tmp_path)
 }
 
 #ifndef _WIN32
+#define NS_DOWNLOAD_COPY_CHUNK (1024 * 1024)
+
+static gboolean
+download_write_all(int fd, const char *data, size_t len)
+{
+    while (len > 0) {
+        ssize_t n = write(fd, data, len);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) return FALSE;
+        data += n;
+        len -= (size_t)n;
+    }
+    return TRUE;
+}
+
+static gboolean
+download_copy_across_filesystems(int from, const char *path)
+{
+    int to = open(path, O_WRONLY | O_TRUNC | O_NOFOLLOW | O_CLOEXEC);
+    if (to < 0) return FALSE;
+    g_autofree char *chunk = g_malloc(NS_DOWNLOAD_COPY_CHUNK);
+    gboolean ok = TRUE;
+    for (;;) {
+        ssize_t n = read(from, chunk, NS_DOWNLOAD_COPY_CHUNK);
+        if (n < 0 && errno == EINTR) continue;
+        if (n == 0) break;
+        ok = n > 0 && download_write_all(to, chunk, (size_t)n);
+        if (!ok) break;
+    }
+    return close(to) == 0 && ok;
+}
+
 static gboolean
 download_move_posix(NsDownload *d, const char *tmp_path, const char *final_url)
 {
@@ -1731,9 +1763,11 @@ download_move_posix(NsDownload *d, const char *tmp_path, const char *final_url)
         return FALSE;
     struct stat st, moved;
     int fd = openat(dfd, leaf, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
-    gboolean ok = fd >= 0 && fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
-                  renameat(dfd, leaf, AT_FDCWD, d->path) == 0;
+    gboolean regular = fd >= 0 && fstat(fd, &st) == 0 && S_ISREG(st.st_mode);
+    gboolean ok = regular && renameat(dfd, leaf, AT_FDCWD, d->path) == 0;
     if (!ok) {
+        ok = regular && errno == EXDEV &&
+             download_copy_across_filesystems(fd, d->path);
         unlinkat(dfd, leaf, 0);
     } else if (g_lstat(d->path, &moved) != 0 || moved.st_dev != st.st_dev ||
                moved.st_ino != st.st_ino) {
@@ -1761,8 +1795,7 @@ download_move_into_place(NsDownload *d, const char *tmp_path,
     }
 #ifndef _WIN32
     if (!download_move_posix(d, tmp_path, final_url)) {
-        g_warning("download: refusing to move %s (not a regular file in the "
-                  "staging directory)", tmp_path);
+        g_warning("download: cannot move %s to %s", tmp_path, d->path);
         return FALSE;
     }
     return TRUE;
@@ -1811,12 +1844,39 @@ download_reserve_file(const char *name)
 }
 
 static void
+download_move_thread(GTask *task, gpointer src, gpointer data,
+                     GCancellable *cancel)
+{
+    (void)src; (void)cancel;
+    NsDownload *d = data;
+    g_task_return_boolean(task,
+                          download_move_into_place(d, d->staged, d->final_url));
+}
+
+static void
+on_download_moved(GObject *src, GAsyncResult *res, gpointer ud)
+{
+    (void)src;
+    NsDownload *d = ud;
+    d->ok = g_task_propagate_boolean(G_TASK(res), NULL);
+    if (!d->ok) g_unlink(d->path);
+    download_finish(d, NULL);
+    g_application_release(G_APPLICATION(g_procapp));
+}
+
+static void
 download_save_staged(NsDownload *d)
 {
     d->path = download_reserve_file(d->name);
-    d->ok = d->path && download_move_into_place(d, d->staged, d->final_url);
-    if (d->path && !d->ok) g_unlink(d->path);
-    download_finish(d, NULL);
+    if (!d->path) {
+        download_finish(d, NULL);
+        return;
+    }
+    g_application_hold(G_APPLICATION(g_procapp));
+    GTask *task = g_task_new(NULL, NULL, on_download_moved, d);
+    g_task_set_task_data(task, d, NULL);
+    g_task_run_in_thread(task, download_move_thread);
+    g_object_unref(task);
 }
 
 static void

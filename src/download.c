@@ -213,9 +213,9 @@ ns_download_start(const char *url, const char *top_url)
                                             (GDestroyNotify)download_unref);
     g_autofree char *dir = download_dir();
     long id = ++g_next_download_id;
-    char *path = g_strdup_printf("%s%c%d-%ld.part", dir, G_DIR_SEPARATOR,
-                                 (int)getpid(), id);
-    g_unlink(path);
+    char *path = g_strdup_printf("%s%c%08x%08x-%ld.part", dir,
+                                 G_DIR_SEPARATOR, g_random_int(),
+                                 g_random_int(), id);
     FILE *file = g_fopen(path, "wbx");
     if (!file) {
         g_free(path);
