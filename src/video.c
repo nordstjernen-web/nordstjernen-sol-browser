@@ -1019,7 +1019,13 @@ ns_video_play(ns_video *v, gint64 now_us)
 {
     if (!v || !v->player) return;
     if (v->playing) return;
-    if (v->ended) { v->cur_time = 0.0; v->ended = FALSE; }
+    if (v->ended) {
+        v->cur_time = 0.0;
+        v->prev_tick_time = 0.0;
+        v->last_emit_time = 0.0;
+        v->ended = FALSE;
+        ns_video_player_request_seek(v->player);
+    }
     ns_video_set_clock(v, now_us, v->cur_time);
     v->playing = TRUE;
 }
@@ -1092,6 +1098,7 @@ ns_video_apply_node_state(ns_video_cache *cache, ns_video *v,
         v->cur_time = st->seek_time;
         v->prev_tick_time = st->seek_time;
         v->last_emit_time = st->seek_time;
+        ns_video_player_request_seek(v->player);
         if (v->playing)
             ns_video_set_clock(v, g_get_monotonic_time(), st->seek_time);
     }
@@ -1302,6 +1309,7 @@ ns_video_cache_seek_node(ns_video_cache *cache, const void *dom_node,
     if (v->playing)
         ns_video_set_clock(v, now_us, t);
 
+    ns_video_player_request_seek(v->player);
     if (v->mse_id)
         ns_video_mse_seek(cache, v, from, t);
     else
@@ -1678,6 +1686,7 @@ ns_video_build_player(ns_pending *pending, ns_response *resp)
     if (v->natural_width <= 0)  v->natural_width  = ns_video_player_width(player);
     if (v->natural_height <= 0) v->natural_height = ns_video_player_height(player);
 
+    if (v->cur_time > 0.0) ns_video_player_request_seek(player);
     {
         gboolean ended = FALSE;
         ns_texture *frame = ns_video_player_frame_at(player, v->cur_time,

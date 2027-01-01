@@ -34,6 +34,8 @@ typedef struct {
     ns_os_vdec        *osdec;
     enum AVCodecID     codec_id;
     gboolean           pkt_pending;
+    int                silent;
+    int                silent_limit;
     struct SwsContext *sws;
     AVPacket          *pkt;
     AVFrame           *frame;
@@ -81,6 +83,7 @@ struct ns_video_player {
     guint       pending_serial;
     GArray     *ahead;
     guint       dropped;
+    gboolean    seek_wanted;
 };
 
 #define NS_VIDEO_SOON_FRAMES 8
@@ -449,6 +452,15 @@ ns_lav_open_memory(AVIOContext *avio)
     return rc < 0 ? NULL : fmt;
 }
 
+static gboolean
+ns_lav_renew_silence(ns_lav *L)
+{
+    gboolean used_up = L->silent >= L->silent_limit;
+    L->silent = 0;
+    L->silent_limit = NS_OS_MAX_SILENT_PACKETS;
+    return used_up;
+}
+
 static ns_lav *
 ns_lav_open(const guint8 *bytes, gsize len, int *out_w, int *out_h,
             double *out_dur, double *out_end, int *out_has_audio)
@@ -468,6 +480,7 @@ ns_lav_open(const guint8 *bytes, gsize len, int *out_w, int *out_h,
     L->last_out_pts = -1.0;
     L->skip_until_pts = -1.0;
     L->skip_before_pts = -1.0;
+    ns_lav_renew_silence(L);
 
     size_t bufsz = 32768;
     unsigned char *iobuf = av_malloc(bufsz);
@@ -611,6 +624,7 @@ static void
 ns_lav_forget_position(ns_lav *L)
 {
     ns_lav_flush_decoder(L);
+    L->silent = 0;
     L->draining = FALSE;
     L->last_dts = AV_NOPTS_VALUE;
     L->resume_after_dts = AV_NOPTS_VALUE;
@@ -955,6 +969,7 @@ ns_lav_software_fallback(ns_lav *L)
     double resume = L->skip_before_pts;
     if (resume <= 0.0 || !ns_lav_seek_to(L, resume))
         ns_lav_rewind(L);
+    ns_lav_renew_silence(L);
     L->skip_before_pts = resume;
     return TRUE;
 }
@@ -1020,6 +1035,7 @@ static gboolean
 ns_lav_next(ns_video_player *player, ns_texture **out_tex, double *out_pts)
 {
     ns_lav *L = player->lav;
+    if (L->silent >= L->silent_limit) return FALSE;
     int refused = 0;
     for (;;) {
         double t = 0.0;
@@ -1030,6 +1046,7 @@ ns_lav_next(ns_video_player *player, ns_texture **out_tex, double *out_pts)
                             t <= L->skip_until_pts + 1e-6;
             gboolean before_target = L->skip_before_pts >= 0.0 &&
                                      t < L->skip_before_pts - 0.05;
+            L->silent = 0;
             if (seen || before_target) {
                 ns_os_frame_clear(&L->osframe);
                 if (!L->osdec) av_frame_unref(L->frame);
@@ -1065,6 +1082,10 @@ ns_lav_next(ns_video_player *player, ns_texture **out_tex, double *out_pts)
             continue;
         }
 
+        if (L->silent >= L->silent_limit) {
+            L->silent_limit = NS_OS_RETRY_SILENT_PACKETS;
+            return FALSE;
+        }
         int rr;
         while ((rr = av_read_frame(L->fmt, L->pkt)) >= 0 &&
                !ns_lav_packet_wanted(L, L->pkt))
@@ -1073,6 +1094,7 @@ ns_lav_next(ns_video_player *player, ns_texture **out_tex, double *out_pts)
         if (rr < 0 && !L->draining && ns_lav_follow_growth(L))
             continue;
         if (rr >= 0) {
+            L->silent++;
             if (L->pkt->dts != AV_NOPTS_VALUE) L->last_dts = L->pkt->dts;
             if (ns_lav_send(L, L->pkt)) av_packet_unref(L->pkt);
             else L->pkt_pending = TRUE;
@@ -1314,6 +1336,7 @@ ns_video_player_extend(ns_video_player *player, const guint8 *bytes, gsize len)
     }
     memcpy(L->data + L->len, bytes + L->len, len - L->len);
     L->len = len;
+    ns_lav_renew_silence(L);
     L->avio->eof_reached = 0;
     L->avio->error = 0;
     if (L->draining && !L->reopen_on_growth) {
@@ -1373,6 +1396,20 @@ ns_video_backend_next(ns_video_player *player, ns_texture **out_tex,
     return FALSE;
 }
 
+void
+ns_video_player_request_seek(ns_video_player *player)
+{
+    if (!player) return;
+    gboolean used_up = FALSE;
+#ifdef NS_HAVE_LIBAV
+    if (player->lav) used_up = ns_lav_renew_silence(player->lav);
+#endif
+#ifdef NS_HAVE_OS_MP4
+    if (player->mp4) used_up = ns_mp4_player_renew_silence(player->mp4);
+#endif
+    player->seek_wanted = used_up || player->cur_time < 0.0;
+}
+
 ns_texture *
 ns_video_player_frame_at(ns_video_player *player, double seconds,
                          gboolean loop, gboolean *out_ended)
@@ -1384,7 +1421,9 @@ ns_video_player_frame_at(ns_video_player *player, double seconds,
     gboolean backward = seconds + 1e-4 < player->cur_time;
     gboolean far_forward = player->cur_time >= 0.0 &&
                            seconds > player->cur_time + 2.0;
-    if (backward || far_forward) {
+    gboolean wanted = player->seek_wanted;
+    player->seek_wanted = FALSE;
+    if (backward || far_forward || wanted) {
         gboolean sought = FALSE;
 #ifdef NS_HAVE_LIBAV
         if (player->lav)
@@ -1394,16 +1433,12 @@ ns_video_player_frame_at(ns_video_player *player, double seconds,
         if (player->mp4)
             sought = ns_mp4_player_seek(player->mp4, seconds);
 #endif
-        if (!sought) {
-            if (!backward) sought = TRUE;
-            else ns_video_backend_rewind(player);
-        }
-        if (backward || !sought || far_forward) {
-            player->cur_time = -1.0;
-            ns_texture_clear(&player->pending_tex);
-            player->pending_time = -1.0;
-            ns_video_player_drop_ahead(player);
-        }
+        if (!sought && (backward || wanted))
+            ns_video_backend_rewind(player);
+        player->cur_time = -1.0;
+        ns_texture_clear(&player->pending_tex);
+        player->pending_time = -1.0;
+        ns_video_player_drop_ahead(player);
     }
 #ifdef NS_HAVE_LIBAV
     if (player->lav && player->cur_time < 0.0 && player->pending_time < 0.0 &&

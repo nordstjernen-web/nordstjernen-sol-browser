@@ -152,6 +152,16 @@ Changelog:
 * Security (builds without FFmpeg): the limit of two million samples for an
   MP4 file now covers all its tracks together for fragmented files too. A
   small file could make the parser reserve more than a gigabyte.
+* Security: a video counts as ended where the decoder takes 256 packets in a
+  row without giving a picture. The page was busy until the whole file had
+  gone through the decoder, which with GStreamer could take about 20 ms for
+  each packet. A looping video or an unfinished `MediaSource` stream can
+  stand still from there until the page or the user seeks or new data
+  arrives.
+* Video: after a seek that found no picture, such as one to a damaged part
+  or to the very end, seeking to another position shows the picture there.
+  After a seek to the very end, `play()` starts from the beginning; the video
+  ended again at once.
 
 1.0.62:
 ======

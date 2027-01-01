@@ -22,6 +22,7 @@ gboolean ns_mp4_player_next(ns_mp4_player *p, ns_texture **out_tex,
                             double *out_pts);
 gboolean ns_mp4_player_seek(ns_mp4_player *p, double seconds);
 void     ns_mp4_player_skip_before(ns_mp4_player *p, double seconds);
+gboolean ns_mp4_player_renew_silence(ns_mp4_player *p);
 gboolean ns_mp4_player_extend(ns_mp4_player *p, const guint8 *bytes, gsize len,
                               double *out_end);
 gboolean ns_mp4_probe_chunk_range(const guint8 *init, gsize init_len,
