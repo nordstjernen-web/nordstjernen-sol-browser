@@ -11304,7 +11304,7 @@
             }
             var t = el;
             while (t.lastChild && t.lastChild.nodeType === 1) t = t.lastChild;
-            t.appendChild(editDoc.createElement('br'));
+            t.appendChild(createHtmlElement(editDoc, 'br'));
         }
         function padAt(pt, host) {
             var block = blockOf(pt[0], host);
@@ -11469,7 +11469,7 @@
             var res = insertTextAt(pt, '\n', true, host);
             var node = res[0];
             if (!leafInBlock(blockOf(node, host), host, node, res[1], 1))
-                node.parentNode.insertBefore(editDoc.createElement('br'), node.nextSibling);
+                node.parentNode.insertBefore(createHtmlElement(editDoc, 'br'), node.nextSibling);
             return res;
         }
         function insertBreak(pt, host) {
@@ -11484,9 +11484,9 @@
                     idx = indexOfNode(c) + 1;
                 }
             }
-            parent.insertBefore(editDoc.createElement('br'), parent.childNodes[idx] || null);
+            parent.insertBefore(createHtmlElement(editDoc, 'br'), parent.childNodes[idx] || null);
             if (!leafInBlock(blockOf(parent, host), host, parent, idx + 1, 1))
-                parent.insertBefore(editDoc.createElement('br'), parent.childNodes[idx + 1] || null);
+                parent.insertBefore(createHtmlElement(editDoc, 'br'), parent.childNodes[idx + 1] || null);
             return [parent, idx + 1];
         }
         function hasBlockChild(el) {
@@ -11510,7 +11510,7 @@
             var next = last && !isBr(last) &&
                 adjacentLeaf(line, line, after ? indexOfNode(after) : line.childNodes.length, 1);
             if (next && !isBr(next) && !isBlockNode(next) && lineBlock(next, activeHost) === line)
-                line.insertBefore(editDoc.createElement('br'), after);
+                line.insertBefore(createHtmlElement(editDoc, 'br'), after);
             return [line, at];
         }
         function pullLine(block) {
@@ -11614,7 +11614,7 @@
                 detach(text);
             }
             if (!isBr(next) || lineBlock(next, host) !== block)
-                pt[0].insertBefore(editDoc.createElement('br'), pt[0].childNodes[pt[1]] || null);
+                pt[0].insertBefore(createHtmlElement(editDoc, 'br'), pt[0].childNodes[pt[1]] || null);
             return pt;
         }
         function showCutSpaces(pt) {
