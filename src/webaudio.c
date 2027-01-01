@@ -897,6 +897,7 @@ typedef struct ns_wa_rt {
     char       token[32];
     gboolean   running;
     gboolean   closed;
+    gboolean   has_inputs;
     gint64     start_us;
     double     base_frames;
     double     frames_done;
@@ -946,6 +947,7 @@ ns_webaudio_rt_add(ns_js *js, JSContext *ctx, JSValueConst obj, double rate,
     rt->rate = rate;
     g_snprintf(rt->token, sizeof rt->token, "wa%u", ++serial);
     rt->running = running;
+    rt->has_inputs = TRUE;
     rt->start_us = g_get_monotonic_time();
     g_ptr_array_add(js->webaudio_rt, rt);
 }
@@ -959,6 +961,7 @@ ns_webaudio_rt_set_state(ns_js *js, JSValueConst obj, const char *state)
     gboolean run = strcmp(state, "running") == 0;
     if (run && !rt->running) {
         rt->running = TRUE;
+        rt->has_inputs = TRUE;
         rt->start_us = now;
         if (rt->frames_done < rt->base_frames) rt->frames_done = rt->base_frames;
     } else if (!run && rt->running) {
@@ -976,8 +979,17 @@ ns_webaudio_rt_set_state(ns_js *js, JSValueConst obj, const char *state)
     JS_SetPropertyStr(rt->ctx, rt->obj, "state", JS_NewString(rt->ctx, state));
 }
 
+void
+ns_webaudio_rt_touch(ns_js *js)
+{
+    for (guint i = 0; js && js->webaudio_rt && i < js->webaudio_rt->len; i++) {
+        ns_wa_rt *rt = g_ptr_array_index(js->webaudio_rt, i);
+        rt->has_inputs = TRUE;
+    }
+}
+
 static gboolean
-ns_wa_rt_has_inputs(const ns_wa_rt *rt)
+ns_wa_rt_read_inputs(const ns_wa_rt *rt)
 {
     JSValue dest = JS_GetPropertyStr(rt->ctx, rt->obj, "destination");
     JSValue ins = JS_GetPropertyStr(rt->ctx, dest, "_inputs");
@@ -988,11 +1000,12 @@ ns_wa_rt_has_inputs(const ns_wa_rt *rt)
 }
 
 gboolean
-ns_webaudio_rt_busy(ns_js *js)
+ns_webaudio_rt_busy(const ns_js *js)
 {
-    for (guint i = 0; js && js->webaudio_rt && i < js->webaudio_rt->len; i++) {
-        ns_wa_rt *rt = g_ptr_array_index(js->webaudio_rt, i);
-        if (rt->running && !rt->closed && ns_wa_rt_has_inputs(rt)) return TRUE;
+    if (!js || js->halted) return FALSE;
+    for (guint i = 0; js->webaudio_rt && i < js->webaudio_rt->len; i++) {
+        const ns_wa_rt *rt = g_ptr_array_index(js->webaudio_rt, i);
+        if (rt->running && !rt->closed && rt->has_inputs) return TRUE;
     }
     return FALSE;
 }
@@ -1033,7 +1046,8 @@ ns_wa_rt_render(ns_js *js, ns_wa_rt *rt, gint64 now)
         rt->frames_done = floor(elapsed);
     double target = elapsed + NS_WA_RT_LEAD_S * rt->rate;
     if (rt->frames_done >= target) return;
-    if (!ns_wa_rt_has_inputs(rt)) {
+    rt->has_inputs = ns_wa_rt_read_inputs(rt);
+    if (!rt->has_inputs) {
         rt->frames_done = target;
         return;
     }

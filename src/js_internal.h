@@ -557,7 +557,8 @@ gboolean ns_webaudio_render_offline(JSContext *ctx, JSValueConst destination,
 void     ns_webaudio_rt_add(ns_js *js, JSContext *ctx, JSValueConst obj,
                             double rate, gboolean running);
 void     ns_webaudio_rt_set_state(ns_js *js, JSValueConst obj, const char *state);
-gboolean ns_webaudio_rt_busy(ns_js *js);
+void     ns_webaudio_rt_touch(ns_js *js);
+gboolean ns_webaudio_rt_busy(const ns_js *js);
 gboolean ns_webaudio_rt_pump(ns_js *js);
 void     ns_js_run_in_realm(ns_js *js, JSContext *realm, void (*fn)(gpointer),
                             gpointer data);

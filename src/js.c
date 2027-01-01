@@ -16045,6 +16045,7 @@ ns_audio_node_connect(JSContext *ctx, JSValueConst this_val,
             if (JS_IsObject(ins)) {
                 uint32_t n = ns_js_array_length(ctx, ins);
                 JS_SetPropertyUint32(ctx, ins, n, JS_DupValue(ctx, this_val));
+                ns_webaudio_rt_touch(js_from_ctx(ctx));
             }
             JS_FreeValue(ctx, ins);
         }
@@ -41094,7 +41095,7 @@ ns_js_needs_frame_tick(const ns_js *js)
     if (!js->worker_host && ns_js_locks_undelivered()) return TRUE;
     if (ns_js_subresource_loads_pending(js))
         return TRUE;
-    if (ns_webaudio_rt_busy((ns_js *)js))
+    if (ns_webaudio_rt_busy(js))
         return TRUE;
     return FALSE;
 }
