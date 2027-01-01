@@ -1230,14 +1230,23 @@ ns_net_corp_blocks(const char *url, const char *top_url, const char *raw_headers
     return ns_net_coep_requires_corp(top_url);
 }
 
+static const char *ns_fetch_marker_value(GPtrArray *extra_headers,
+                                         const char *marker);
+
 static char *
 ns_net_referer_for_request(const char *url, const char *top_url,
-                           ns_referer_policy configured)
+                           ns_referer_policy configured,
+                           GPtrArray *extra_headers)
 {
     char *referer = ns_net_referer_for(url, top_url, configured);
     if (!referer) return NULL;
     gboolean same_origin = ns_url_same_origin(top_url, url);
-    switch (ns_net_referrer_policy_of(top_url)) {
+    const char *document_policy =
+        ns_fetch_marker_value(extra_headers, "X-ND-Referrer-Policy:");
+    ns_page_referrer policy = ns_page_referrer_parse(document_policy);
+    if (policy == NS_PAGE_REFERRER_UNSET)
+        policy = ns_net_referrer_policy_of(top_url);
+    switch (policy) {
     case NS_PAGE_REFERRER_UNSET:
     case NS_PAGE_REFERRER_FULL:
         return referer;
@@ -7791,7 +7800,8 @@ ns_fetch_sync_hop(const char *url, const char *top_url, const char *method,
     }
 
     char *referer = ns_net_referer_for_request(url, top_url,
-        cfg ? cfg->referer_policy : NS_REFERER_STRICT_ORIGIN_WHEN_CROSS);
+        cfg ? cfg->referer_policy : NS_REFERER_STRICT_ORIGIN_WHEN_CROSS,
+        extra_headers);
     char *origin_slot = ns_url_origin_from(url);
     gboolean origin_held = FALSE;
     if (origin_slot) {
@@ -8521,10 +8531,15 @@ ns_fetch_cors_preflight(const char *url, const char *top_url,
     g_autofree char *headers_h = unsafe_headers
         ? g_strdup_printf("Access-Control-Request-Headers: %s", unsafe_headers)
         : NULL;
+    const char *referrer_policy =
+        ns_fetch_marker_value(extra_headers, "X-ND-Referrer-Policy:");
+    g_autofree char *referrer_h = referrer_policy
+        ? g_strdup_printf("X-ND-Referrer-Policy: %s", referrer_policy) : NULL;
     GPtrArray *pre = g_ptr_array_new();
     g_ptr_array_add(pre, method_h);
     if (headers_h) g_ptr_array_add(pre, headers_h);
     g_ptr_array_add(pre, (gpointer)"X-ND-Credentials: omit");
+    if (referrer_h) g_ptr_array_add(pre, referrer_h);
     if (opaque_origin) g_ptr_array_add(pre, (gpointer)"X-ND-Opaque-Origin: 1");
     struct ns_net_stream *stream = g_hop_stream;
     g_hop_stream = NULL;
