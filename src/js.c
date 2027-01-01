@@ -2864,6 +2864,8 @@ ns_js_run_in_realm(ns_js *js, JSContext *realm, void (*fn)(gpointer),
                    gpointer data)
 {
     if (!js || !realm) return;
+    const ns_node *frame = ns_js_frame_of_realm(js, realm);
+    if (frame && !ns_js_node_in_page(js, frame)) return;
     ns_realm_scope scope;
     ns_js_realm_scope_enter(js, realm, &scope);
     if (scope.active || realm == js->ctx) fn(data);
