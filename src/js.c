@@ -60671,7 +60671,6 @@ static const char ns_iframe_scope_bootstrap[] =
     "    get onhashchange(){ return onhash; }, set onhashchange(v){ onhash=v; },"
     "    get onpopstate(){ return onpop; }, set onpopstate(v){ onpop=v; },"
     "    get onmessage(){ return onmsg; }, set onmessage(v){ onmsg=v; },"
-    "    __nsDeliverMessage: function(ev){ fire(msgL, onmsg, ev); },"
     "    postMessage: realWin.__nsPostMessageThis,"
     "    addEventListener: function(type, fn, o){"
     "      if (type==='hashchange'){ listen(hashL, fn, o); return; }"
@@ -60742,8 +60741,24 @@ static const char ns_iframe_scope_bootstrap[] =
     "      return out; },"
     "    has: function(t, p){ return Object.prototype.hasOwnProperty.call(ov, p) || (p in t); }"
     "  });"
-    "  return { window: win, location: loc, history: hist };"
+    "  return { window: win, location: loc, history: hist,"
+    "    deliver: function(ev){ fire(msgL, onmsg, ev); } };"
     "})";
+
+static void
+ns_iframe_scope_keep_deliver(JSContext *ctx, JSValueConst scope)
+{
+    JSValue window = JS_GetPropertyStr(ctx, scope, "window");
+    JSValue deliver = JS_GetPropertyStr(ctx, scope, "deliver");
+    JSAtom key = JS_GetEnginePrivateAtom(ctx, "__nsDeliverMessage");
+    if (JS_IsObject(window) && key != JS_ATOM_NULL &&
+        JS_DefineProperty(ctx, window, key, deliver, JS_UNDEFINED, JS_UNDEFINED,
+                          JS_PROP_HAS_VALUE | JS_PROP_NO_EXOTIC) < 0)
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    JS_FreeAtom(ctx, key);
+    JS_FreeValue(ctx, deliver);
+    JS_FreeValue(ctx, window);
+}
 
 static JSValue
 ns_js_dom_string_list(ns_js *js, JSContext *ctx, JSValueConst items)
@@ -60868,6 +60883,7 @@ ns_iframe_make_scope(JSContext *ctx, JSValue iframe_doc, const char *initial_url
         JS_FreeValue(ctx, frame_el);
         JS_FreeValue(ctx, frame_storage);
         if (JS_IsException(scope)) { JS_FreeValue(ctx, JS_GetException(ctx)); scope = JS_NULL; }
+        else ns_iframe_scope_keep_deliver(ctx, scope);
         JS_FreeValue(ctx, urlv);
         JS_FreeValue(ctx, docv);
     } else if (JS_IsException(maker)) {

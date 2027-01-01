@@ -55570,8 +55570,22 @@ static JSValue JS_ThrowTypeErrorRevokedProxy(JSContext *ctx)
     return JS_ThrowTypeError(ctx, "revoked proxy");
 }
 
+static JSProxyData *get_proxy_prop_method(JSContext *ctx, JSValue *pmethod,
+                                          JSValueConst obj, JSAtom name,
+                                          JSAtom prop);
+
 static JSProxyData *get_proxy_method(JSContext *ctx, JSValue *pmethod,
                                      JSValueConst obj, JSAtom name)
+{
+    return get_proxy_prop_method(ctx, pmethod, obj, name, JS_ATOM_NULL);
+}
+
+/* The trap 'name' for an access to 'prop'. No trap sees a private name:
+   its symbol would be an ordinary property key in the handler's hands, so
+   the access goes to the target as if the trap were missing. */
+static JSProxyData *get_proxy_prop_method(JSContext *ctx, JSValue *pmethod,
+                                          JSValueConst obj, JSAtom name,
+                                          JSAtom prop)
 {
     JSProxyData *s = JS_GetOpaque(obj, JS_CLASS_PROXY);
     JSValue method;
@@ -55586,6 +55600,11 @@ static JSProxyData *get_proxy_method(JSContext *ctx, JSValue *pmethod,
     if (s->is_revoked) {
         JS_ThrowTypeErrorRevokedProxy(ctx);
         return NULL;
+    }
+    if (prop != JS_ATOM_NULL &&
+        JS_AtomGetKind(ctx, prop) == JS_ATOM_KIND_PRIVATE) {
+        *pmethod = JS_UNDEFINED;
+        return s;
     }
     method = JS_GetProperty(ctx, s->handler, name);
     if (JS_IsException(method))
@@ -55739,7 +55758,7 @@ static int js_proxy_has(JSContext *ctx, JSValueConst obj, JSAtom atom)
     JSValueConst args[2];
     BOOL res2;
 
-    s = get_proxy_method(ctx, &method, obj, JS_ATOM_has);
+    s = get_proxy_prop_method(ctx, &method, obj, JS_ATOM_has, atom);
     if (!s)
         return -1;
     if (JS_IsUndefined(method))
@@ -55789,7 +55808,7 @@ static JSValue js_proxy_get(JSContext *ctx, JSValueConst obj, JSAtom atom,
     JSValueConst args[3];
     JSPropertyDescriptor desc;
 
-    s = get_proxy_method(ctx, &method, obj, JS_ATOM_get);
+    s = get_proxy_prop_method(ctx, &method, obj, JS_ATOM_get, atom);
     if (!s)
         return JS_EXCEPTION;
     /* Note: recursion is possible thru the prototype of s->target */
@@ -55838,7 +55857,7 @@ static int js_proxy_set(JSContext *ctx, JSValueConst obj, JSAtom atom,
     int ret, res;
     JSValueConst args[4];
 
-    s = get_proxy_method(ctx, &method, obj, JS_ATOM_set);
+    s = get_proxy_prop_method(ctx, &method, obj, JS_ATOM_set, atom);
     if (!s)
         return -1;
     if (JS_IsUndefined(method)) {
@@ -55974,7 +55993,7 @@ static int js_proxy_get_own_property(JSContext *ctx, JSPropertyDescriptor *pdesc
     JSValueConst args[2];
     JSPropertyDescriptor result_desc, target_desc;
 
-    s = get_proxy_method(ctx, &method, obj, JS_ATOM_getOwnPropertyDescriptor);
+    s = get_proxy_prop_method(ctx, &method, obj, JS_ATOM_getOwnPropertyDescriptor, prop);
     if (!s)
         return -1;
     p = JS_VALUE_GET_OBJ(s->target);
@@ -56097,7 +56116,7 @@ static int js_proxy_define_own_property(JSContext *ctx, JSValueConst obj,
     JSPropertyDescriptor desc;
     BOOL setting_not_configurable;
 
-    s = get_proxy_method(ctx, &method, obj, JS_ATOM_defineProperty);
+    s = get_proxy_prop_method(ctx, &method, obj, JS_ATOM_defineProperty, prop);
     if (!s)
         return -1;
     if (JS_IsUndefined(method)) {
@@ -56177,7 +56196,7 @@ static int js_proxy_delete_property(JSContext *ctx, JSValueConst obj,
     int res, res2, is_extensible;
     JSValueConst args[2];
 
-    s = get_proxy_method(ctx, &method, obj, JS_ATOM_deleteProperty);
+    s = get_proxy_prop_method(ctx, &method, obj, JS_ATOM_deleteProperty, atom);
     if (!s)
         return -1;
     if (JS_IsUndefined(method)) {

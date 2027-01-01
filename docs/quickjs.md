@@ -142,7 +142,7 @@ Declared in `src/quickjs-bellard/quickjs.h`:
 |---|---|
 | `JS_EVAL_FLAG_HIDE_SOURCE` | compiles a script as the embedder's own code: its functions keep no source, so `Function.prototype.toString` reports them as native, and they are left out of a page's stack traces |
 | `JS_IsHostAccess`, `JS_IsHostCaller`, `JS_IsEngineFunction` | tell the embedder's property accesses and callers from a page's: C functions made after the built-ins and hidden-source code are the embedder's |
-| `JS_AddEnginePrivateName`, `JS_GetEnginePrivateAtom` | a name that stands for a private symbol when the embedder uses it, so the state kept on platform objects is neither visible nor writable from page script |
+| `JS_AddEnginePrivateName`, `JS_GetEnginePrivateAtom` | a name that stands for a private symbol when the embedder uses it, so the state kept on platform objects is neither visible nor writable from page script. No `Proxy` trap sees such a symbol: the access goes to the target as if the trap were missing |
 | `get_own_property_receiver` in `JSClassExoticMethods`, `JS_SetPropertyReceiver` | `[[Get]]` and `[[Set]]` with the receiver, for named access on a frame's window |
 | `JS_NewCFunctionBrand`, `JS_SetCFunctionBrand` | a native function checks that `this` belongs to its interface before it runs |
 | `JS_SetCanCompileStrings` | `eval()` and the `Function` constructors ask the browser first; a Content Security Policy without `'unsafe-eval'` refuses them with an `EvalError` |

@@ -16,6 +16,9 @@ Changelog:
   `document.referrer`, `fetchLater()`, workers, SVG files named in `<use>`,
   `fetch()` with a stream body, `contentWindow.fetch()` on a frame without
   scripts, and the `referrerpolicy` option and attribute.
+* Security: a page's `Proxy` no longer sees the private names the engine
+  keeps its state under. Its traps received them as ordinary symbols, which
+  the page could then use to read and change that state on other objects.
 
 1.0.62:
 ======
