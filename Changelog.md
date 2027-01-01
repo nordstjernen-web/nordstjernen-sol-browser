@@ -133,6 +133,13 @@ Changelog:
   audio and video formats the browser plays. On a system with a full FFmpeg
   a file could name any other format and have its decoder run, in the page's
   renderer for video and in the sound helper for audio.
+* Security: a `MediaSource` belongs to the document that created it. Streams
+  were numbered from 1 in every document, so the first one of a page and the
+  first one of a cross-origin frame shared their buffer: their data mixed,
+  and each could read the other's buffered ranges and remove its data.
+  Streams now have random numbers, and only the document that created one
+  can add to it, query it or remove from it. `buffered` of a media element
+  tells nothing about a stream from another origin.
 
 1.0.62:
 ======
