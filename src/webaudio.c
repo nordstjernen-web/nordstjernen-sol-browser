@@ -1049,7 +1049,7 @@ ns_wa_rt_render(ns_js *js, ns_wa_rt *rt, gint64 now)
     gboolean audible = FALSE;
     float left[NS_WA_RT_CHUNK], right[NS_WA_RT_CHUNK];
     JSValue dest = JS_GetPropertyStr(ctx, rt->obj, "destination");
-    for (guint c = 0; c < chunks && !rt->closed; c++) {
+    for (guint c = 0; c < chunks && !rt->closed && !js->halted; c++) {
         ns_wa_walk walk = { 0, NS_WA_MAX_NODE_RENDERS, TRUE,
                             rt->frames_done / rt->rate, 0, rt->chunks, FALSE };
         memset(left, 0, sizeof left);
@@ -1108,7 +1108,8 @@ ns_webaudio_rt_pump(ns_js *js)
 {
     if (!js || !js->webaudio_rt) return FALSE;
     gint64 now = g_get_monotonic_time();
-    for (guint i = 0; js->webaudio_rt && i < js->webaudio_rt->len; ) {
+    for (guint i = 0; !js->halted && js->webaudio_rt &&
+                      i < js->webaudio_rt->len; ) {
         ns_wa_rt *rt = g_ptr_array_index(js->webaudio_rt, i);
         if (rt->closed) {
             g_ptr_array_remove_index(js->webaudio_rt, i);

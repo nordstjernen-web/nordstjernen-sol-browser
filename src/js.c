@@ -16569,7 +16569,12 @@ ns_webaudio_pump_cb(gpointer data)
         return G_SOURCE_REMOVE;
     }
     if (js->in_pump || ns_engine_in_blocking_fetch()) return G_SOURCE_CONTINUE;
+    ns_budget_guard bg = {0};
+    ns_js_budget_push(js, &bg);
+    js->callback_depth++;
     gboolean keep = ns_webaudio_rt_pump(js);
+    js->callback_depth--;
+    ns_js_budget_pop(js, &bg);
     ns_drain_microtasks(js);
     if (!keep) {
         js->webaudio_source = 0;
