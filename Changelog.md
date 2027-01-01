@@ -1,7 +1,7 @@
 Changelog:
 ==Significant changes in each release:
 
-1.0.61-dev:
+1.0.61:
 ======
 * Security (macOS): the sandbox refuses renderers `fork` and changes to
   preferences, and no longer opens the cache directory as the runtime

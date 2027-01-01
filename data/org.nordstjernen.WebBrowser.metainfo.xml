@@ -60,6 +60,18 @@
   </branding>
 
   <releases>
+    <release version="1.0.61" date="2027-01-01">
+      <description>
+        <p>Security, video and performance release.</p>
+        <ul>
+          <li>Security fixes in frames, downloads, service workers, Content Security Policy, WebGL, video decoding and the Linux, macOS and Windows sandboxes.</li>
+          <li>Video has the right colours and a steady rhythm, stays in step with its sound, and plays on through quality and speed changes.</li>
+          <li>Pages with large scripts, many event listeners, CSS transitions or hidden content load and respond faster.</li>
+          <li>Chinese, Japanese and other input methods work in web pages.</li>
+          <li>The window and the built-in pages share one design, and tabs can be a list on the left of the window.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.60" date="2026-12-22">
       <description>
         <p>Security and Mac App Store release.</p>
