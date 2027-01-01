@@ -9510,10 +9510,13 @@ ns_net_fetch_media_async(const char        *url,
                          GAsyncReadyCallback callback,
                          gpointer            user_data)
 {
-    const char *media_headers[4] = { "X-ND-Resource-Type: media" };
-    for (int i = 0; client_headers && client_headers[i] && i < 2; i++)
-        media_headers[i + 1] = client_headers[i];
-    ns_net_request_async(url, top_url, "GET", NULL, 0, NULL, media_headers,
+    g_autoptr(GPtrArray) headers = g_ptr_array_new();
+    g_ptr_array_add(headers, (gpointer)"X-ND-Resource-Type: media");
+    for (int i = 0; client_headers && client_headers[i]; i++)
+        g_ptr_array_add(headers, (gpointer)client_headers[i]);
+    g_ptr_array_add(headers, NULL);
+    ns_net_request_async(url, top_url, "GET", NULL, 0, NULL,
+                         (const char *const *)headers->pdata,
                          cancellable, callback, user_data);
 }
 
