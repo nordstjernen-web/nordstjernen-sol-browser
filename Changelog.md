@@ -3,6 +3,8 @@ Changelog:
 
 1.0.63-dev:
 ======
+* The build file, threat model and guidelines for OSS Scanner (`.oss-scanner/`)
+  are removed: the project is not part of that program.
 * Documentation: the outdated development plan, `NORDSTJERNEN.md`, is removed.
 * A frame that removes itself from the page no longer unloads the other
   frames. They lost their Web Locks, workers and database connections.
