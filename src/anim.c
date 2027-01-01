@@ -176,6 +176,7 @@ struct ns_anim {
     guint       size_pending;
     guint       part_states;
     GHashTable *parent_hidden;
+    gboolean    boxes_settled;
 };
 
 enum { NS_ANIM_PARENT_SHOWN = 1, NS_ANIM_PARENT_HIDDEN };
@@ -442,22 +443,6 @@ anim_state_retire(ns_anim *a, ns_anim_state *s)
     g_hash_table_remove(a->active, s);
     ns_css_incremental_exclude(s->node, FALSE);
     if (s->part != NS_ANIM_ELEMENT) a->part_states--;
-}
-
-static void
-ns_anim_prune(ns_anim *a, GHashTable *live)
-{
-    if (!a || !live) return;
-    GHashTableIter it;
-    gpointer key, val;
-    g_hash_table_iter_init(&it, a->states);
-    while (g_hash_table_iter_next(&it, &key, &val)) {
-        ns_anim_state *s = val;
-        const ns_style *host = g_hash_table_lookup(live, s->node);
-        if (style_part(host, s->part)) continue;
-        anim_state_retire(a, s);
-        g_hash_table_iter_remove(&it);
-    }
 }
 
 void
@@ -1230,7 +1215,8 @@ run_cancel(ns_anim *a, ns_anim_state *s, ns_anim_run *r)
     }
     if (r->name) {
         if (r->is_script) run_emit_script(a, s, r, "__nscancel");
-        else if (r->phase != NS_ANIM_PHASE_IDLE)
+        else if (r->phase != NS_ANIM_PHASE_IDLE &&
+                 r->phase != NS_ANIM_PHASE_AFTER)
             anim_emit(a, s, "animationcancel", r->name, at);
         g_free(r->name);
         r->name = NULL;
@@ -1542,6 +1528,54 @@ part_needs_observing(ns_anim *a, const ns_node *node, ns_anim_part part,
 }
 
 static void anim_scroll_bind(ns_anim *a, GHashTable *styles);
+
+static gboolean
+node_is_in_hidden_subtree(const ns_node *node, GHashTable *styles)
+{
+    for (const ns_node *p = node->parent; p; p = p->parent) {
+        const ns_style *style = g_hash_table_lookup(styles, p);
+        if (style) return ns_display_is_none(ns_css_display_of(style));
+    }
+    return FALSE;
+}
+
+static gboolean
+anim_state_hide(ns_anim *a, ns_anim_state *s)
+{
+    const ns_css_anim_list none = { 0 };
+    s->unrendered = TRUE;
+    if (s->chans) {
+        for (guint i = 0; i < s->chans->len; i++) {
+            ns_anim_chan *ch = s->chans->pdata[i];
+            if (ch->active) chan_cancel(a, s, ch, anim_now(a));
+        }
+        g_ptr_array_set_size(s->chans, 0);
+    }
+    observe_animation(a, s, NULL, &none, anim_now(a));
+    style_ref_set(&s->prev_style, NULL);
+    style_ref_set(&s->cascaded_style, NULL);
+    anim_track(a, s);
+    return s->scripts && s->scripts->len > 0;
+}
+
+static void
+ns_anim_prune(ns_anim *a, GHashTable *live)
+{
+    if (!a || !live) return;
+    GHashTableIter it;
+    gpointer key, val;
+    g_hash_table_iter_init(&it, a->states);
+    while (g_hash_table_iter_next(&it, &key, &val)) {
+        ns_anim_state *s = val;
+        const ns_style *host = g_hash_table_lookup(live, s->node);
+        if (style_part(host, s->part)) continue;
+        if (!host && node_is_in_hidden_subtree(s->node, live) &&
+            anim_state_hide(a, s))
+            continue;
+        anim_state_retire(a, s);
+        g_hash_table_iter_remove(&it);
+    }
+}
 
 void
 ns_anim_observe_all(ns_anim *a, GHashTable *styles, gint64 now_us)
@@ -2287,6 +2321,9 @@ run_emit_progress(ns_anim *a, ns_anim_state *s, ns_anim_run *r, gint64 now_us)
     }
 }
 
+static gboolean anim_prop_moves_boxes(int prop);
+static gboolean state_any_prop(const ns_anim_state *s, gboolean (*match)(int prop));
+
 gboolean
 ns_anim_tick(ns_anim *a, gint64 now_us)
 {
@@ -2298,6 +2335,7 @@ ns_anim_tick_changed(ns_anim *a, gint64 now_us, GHashTable *changed)
 {
     if (!a) return FALSE;
     a->now_us = now_us;
+    a->boxes_settled = FALSE;
     if (g_hash_table_size(a->active) == 0) return FALSE;
     gboolean any = FALSE;
     GHashTableIter it;
@@ -2307,6 +2345,8 @@ ns_anim_tick_changed(ns_anim *a, gint64 now_us, GHashTable *changed)
         ns_anim_state *s = key;
         gboolean visible = !s->unrendered;
         gboolean moved = FALSE;
+        int running = state_active_count(s);
+        gboolean boxes = visible && state_any_prop(s, anim_prop_moves_boxes);
         if (s->chans)
             for (guint i = 0; i < s->chans->len; i++) {
                 ns_anim_chan *ch = s->chans->pdata[i];
@@ -2338,6 +2378,9 @@ ns_anim_tick_changed(ns_anim *a, gint64 now_us, GHashTable *changed)
                 g_hash_table_add(changed,
                     (gpointer)ns_anim_part_key(s->node, s->part));
         }
+        if (visible && state_active_count(s) < running &&
+            (boxes || state_any_prop(s, anim_prop_moves_boxes)))
+            a->boxes_settled = TRUE;
         if (!state_is_active(s)) g_hash_table_iter_remove(&it);
     }
     return any;
@@ -2507,7 +2550,8 @@ anim_any_active_prop(const ns_anim *a, gboolean (*match)(int prop))
 gboolean
 ns_anim_needs_layout(const ns_anim *a)
 {
-    return anim_any_active_prop(a, anim_prop_needs_relayout);
+    return a && (a->boxes_settled ||
+                 anim_any_active_prop(a, anim_prop_needs_relayout));
 }
 
 gboolean

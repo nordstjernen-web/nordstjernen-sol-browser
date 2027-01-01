@@ -11220,6 +11220,566 @@
         global.getSelection = getSelectionImpl;
         if (doc) { try { doc.getSelection = getSelectionImpl; } catch (e) {} }
 
+        var editCommandTypes = {
+            inserttext: 'insertText', insertlinebreak: 'insertLineBreak',
+            'delete': 'deleteContentBackward', forwarddelete: 'deleteContentForward'
+        };
+        var replacedTags = ['img', 'hr', 'input', 'video', 'audio', 'canvas', 'svg', 'iframe',
+                            'object', 'embed', 'textarea', 'select'];
+        var replacedSelector = replacedTags.join(',');
+        var voidLeaf = new RegExp('^(br|' + replacedTags.join('|') + ')$');
+        var joinableBlock = /^(address|div|h[1-6]|listing|p|pre|li|dt|dd)$/;
+        var tablePart = /^(caption|col|colgroup|tbody|thead|tfoot|tr|td|th)$/;
+        var nonTextInput = /^(button|checkbox|radio|submit|reset|image|file|range|color|hidden)$/;
+        var activeHost = null;
+        var editing = false;
+        var editDoc = doc;
+
+        function editHostOf(node) {
+            var host = null, sealed = false;
+            for (var n = node; n; n = n.parentNode) {
+                if (n.nodeType !== 1) continue;
+                if (n.hasAttribute('inert')) return null;
+                var v = n.getAttribute('contenteditable');
+                if (v === null) continue;
+                v = v.toLowerCase();
+                if (v === 'false') sealed = true;
+                else if (!sealed && (v === '' || v === 'true' || v === 'plaintext-only')) host = n;
+            }
+            return host;
+        }
+        function isLocked(el) {
+            return editHostOf(el) !== activeHost;
+        }
+        function editRange() {
+            if (theSelection._range) return theSelection._range;
+            var n = selNative();
+            if (n && (n.rangeCount | 0) > 0) { try { return n.getRangeAt(0); } catch (e) {} }
+            return null;
+        }
+        function elementOf(node) {
+            return node.nodeType === 1 ? node : node.parentNode;
+        }
+        function detach(node) {
+            node.parentNode.removeChild(node);
+        }
+        function isBlockEl(el) {
+            var d = global.getComputedStyle(el).display;
+            return !!d && d.indexOf('inline') !== 0 && d !== 'contents' &&
+                   d !== 'none' && d.indexOf('ruby') !== 0;
+        }
+        function isBlockNode(n) {
+            return !!n && n.nodeType === 1 && isBlockEl(n);
+        }
+        function blockOf(node, host) {
+            for (var el = elementOf(node); el && el !== host; el = el.parentNode)
+                if (isBlockEl(el)) return el;
+            return host;
+        }
+        function lineBlock(leaf, host) {
+            return blockOf(leaf.parentNode, host);
+        }
+        function whiteSpaceOf(node) {
+            return String(global.getComputedStyle(elementOf(node)).whiteSpace);
+        }
+        function keepsNewlines(node) {
+            return /^(pre|pre-wrap|pre-line|break-spaces)$/.test(whiteSpaceOf(node));
+        }
+        function collapsesSpaces(node) {
+            return /^(normal|nowrap|pre-line)$/.test(whiteSpaceOf(node));
+        }
+        function isBr(n) {
+            return !!n && n.nodeType === 1 && n.localName === 'br';
+        }
+        function isEmptyBlock(el) {
+            return el.textContent === '' && !el.querySelector(
+                'br,[contenteditable="false" i],[inert],' + replacedSelector);
+        }
+        function padEmptyBlock(el) {
+            if (!isEmptyBlock(el)) return;
+            for (var k = el.firstChild; k;) {
+                var nx = k.nextSibling;
+                if (k.nodeType === 3) el.removeChild(k);
+                k = nx;
+            }
+            var t = el;
+            while (t.lastChild && t.lastChild.nodeType === 1) t = t.lastChild;
+            t.appendChild(editDoc.createElement('br'));
+        }
+        function padAt(pt, host) {
+            var block = blockOf(pt[0], host);
+            padEmptyBlock(block);
+            if (!block.contains(pt[0])) return [block, 0];
+            var length = pt[0].nodeType === 3 ? pt[0].length : pt[0].childNodes.length;
+            return [pt[0], Math.min(pt[1], length)];
+        }
+        function leafIn(n, dir, solid) {
+            if (n.nodeType === 3) {
+                if (solid === 'raw') return n.length ? n : null;
+                if (solid) return hasSolid(n, n.data) ? n : null;
+                var span = visibleSpan(n);
+                return span[1] > span[0] ? n : null;
+            }
+            if (n.nodeType !== 1) return null;
+            if (!/^(iframe|embed)$/.test(n.localName) &&
+                global.getComputedStyle(n).display === 'none') return null;
+            if (voidLeaf.test(n.localName) || isLocked(n)) return n;
+            for (var k = dir < 0 ? n.lastChild : n.firstChild; k;
+                 k = dir < 0 ? k.previousSibling : k.nextSibling) {
+                var l = leafIn(k, dir, solid);
+                if (l) return l;
+            }
+            return null;
+        }
+        function leafBeside(limit, node, dir, solid) {
+            for (; node && node !== limit; node = node.parentNode) {
+                for (var s = dir < 0 ? node.previousSibling : node.nextSibling; s;
+                     s = dir < 0 ? s.previousSibling : s.nextSibling) {
+                    var l = leafIn(s, dir, solid);
+                    if (l) return l;
+                }
+            }
+            return null;
+        }
+        function endsLine(leaf, block) {
+            return !leaf || isBr(leaf) || isBlockNode(leaf) ||
+                   lineBlock(leaf, activeHost) !== block;
+        }
+        function atBlockEdge(t, dir) {
+            return endsLine(leafBeside(activeHost, t, dir, true), lineBlock(t, activeHost));
+        }
+        function softSpaces(t) {
+            var ws = whiteSpaceOf(t);
+            return ws === 'pre-line' ? ' \t' : /^(normal|nowrap)$/.test(ws) ? ' \t\n\r\f' : '';
+        }
+        function hasSolid(t, data) {
+            var soft = softSpaces(t);
+            for (var i = 0; i < data.length; i++)
+                if (soft.indexOf(data.charAt(i)) < 0) return true;
+            return false;
+        }
+        function visibleSpan(t) {
+            var from = 0, to = t.length;
+            if (collapsesSpaces(t)) {
+                var space = softSpaces(t);
+                var data = t.data;
+                var isSpace = function (i) { return space.indexOf(data.charAt(i)) >= 0; };
+                if (isSpace(from) && atBlockEdge(t, -1))
+                    while (from < to && isSpace(from)) from++;
+                if (to > from && isSpace(to - 1) && atBlockEdge(t, 1))
+                    while (to > from && isSpace(to - 1)) to--;
+            }
+            return [from, to];
+        }
+        function adjacentLeaf(limit, c, o, dir) {
+            if (c.nodeType === 3) {
+                var span = visibleSpan(c);
+                if (dir < 0 ? Math.min(o, span[1]) > span[0] : Math.max(o, span[0]) < span[1])
+                    return c;
+            } else if (c.nodeType === 1) {
+                for (var i = dir < 0 ? o - 1 : o; i >= 0 && i < c.childNodes.length; i += dir) {
+                    var l = leafIn(c.childNodes[i], dir);
+                    if (l) return l;
+                }
+            }
+            return leafBeside(limit, c, dir);
+        }
+        function isPaddingBr(br) {
+            if (!isBr(br)) return false;
+            var block = lineBlock(br, activeHost);
+            var prev = leafBeside(activeHost, br, -1);
+            if (!prev || isBr(prev) || isBlockNode(prev) || lineBlock(prev, activeHost) !== block)
+                return false;
+            var next = leafBeside(activeHost, br, 1);
+            return !next || isBlockNode(next) || lineBlock(next, activeHost) !== block;
+        }
+        function visibleLeaf(host, c, o, dir) {
+            var l = adjacentLeaf(host, c, o, dir);
+            while (l && isPaddingBr(l)) l = leafBeside(host, l, dir);
+            return l;
+        }
+        function leafInBlock(block, host, c, o, dir) {
+            var l = adjacentLeaf(block, c, o, dir);
+            return l && blockOf(l, host) === block ? l : null;
+        }
+        function lineEdges(t, data) {
+            var soft = softSpaces(t), first = 0, end = data.length;
+            while (first < end && soft.indexOf(data.charAt(first)) >= 0) first++;
+            while (end > 0 && soft.indexOf(data.charAt(end - 1)) >= 0) end--;
+            return [atBlockEdge(t, -1) ? first : 0, atBlockEdge(t, 1) ? end : data.length];
+        }
+        function softSpaceBeside(pt, dir) {
+            var t = nodeBeside(pt, dir, 'raw');
+            if (!t || t.nodeType !== 3 ||
+                lineBlock(t, activeHost) !== blockOf(pt[0], activeHost)) return null;
+            var i = t === pt[0] ? (dir < 0 ? pt[1] - 1 : pt[1]) : (dir < 0 ? t.length - 1 : 0);
+            return softSpaces(t).indexOf(t.data.charAt(i)) < 0 ? null : [t, i];
+        }
+        function relaxSpaceBefore(node, at) {
+            var data = node.data, solid = /[^ \t\n\r\f\u00a0]/;
+            if (at > 1 && data.charAt(at - 1) === '\u00a0' && solid.test(data.charAt(at - 2)) &&
+                solid.test(data.charAt(at)))
+                node.replaceData(at - 1, 1, ' ');
+        }
+        function protectSpaces(node, from, to) {
+            if (!collapsesSpaces(node)) return;
+            relaxSpaceBefore(node, from);
+            var data = node.data, edges = lineEdges(node, data), out = data.slice(from, to).split('');
+            for (var i = 0; i < out.length; i++) {
+                if (out[i] !== ' ') continue;
+                var at = from + i;
+                if (at < edges[0] || at >= edges[1] ||
+                    (i ? out[i - 1] === ' ' : softSpaceBeside([node, from], -1)) ||
+                    (at === to - 1 && softSpaceBeside([node, to], 1))) out[i] = '\u00a0';
+            }
+            node.replaceData(from, to - from, out.join(''));
+        }
+        function placeholderAt(pt, block, host) {
+            var next = leafInBlock(block, host, pt[0], pt[1], 1);
+            if (!isBr(next) || leafInBlock(block, host, next.parentNode, indexOfNode(next) + 1, 1))
+                return null;
+            var prev = leafInBlock(block, host, pt[0], pt[1], -1);
+            if (prev && !isBr(prev) &&
+                !(prev.nodeType === 3 && keepsNewlines(prev) && /\n$/.test(prev.data)))
+                return null;
+            return next;
+        }
+        function insertTextAt(pt, text, keepSpaces, host) {
+            var c = pt[0], o = pt[1], node, pos;
+            var limit = blockOf(c, host);
+            var placeholder = placeholderAt(pt, limit, host);
+            if (c.nodeType === 3) { c.insertData(o, text); node = c; pos = o + text.length; }
+            else {
+                var prev = c.childNodes[o - 1], next = c.childNodes[o];
+                if (prev && prev.nodeType === 3) {
+                    pos = prev.length; prev.appendData(text); node = prev; pos += text.length;
+                } else if (next && next.nodeType === 3) {
+                    next.insertData(0, text); node = next; pos = text.length;
+                } else {
+                    node = editDoc.createTextNode(text);
+                    c.insertBefore(node, next || null);
+                    pos = text.length;
+                }
+            }
+            if (placeholder && placeholder.parentNode) detach(placeholder);
+            if (!keepSpaces) protectSpaces(node, pos - text.length, pos);
+            return [node, pos];
+        }
+        function insertLinefeed(pt, host) {
+            var res = insertTextAt(pt, '\n', true, host);
+            var node = res[0];
+            if (!leafInBlock(blockOf(node, host), host, node, res[1], 1))
+                node.parentNode.insertBefore(editDoc.createElement('br'), node.nextSibling);
+            return res;
+        }
+        function insertBreak(pt, host) {
+            if (keepsNewlines(pt[0])) return insertLinefeed(pt, host);
+            var c = pt[0], o = pt[1], parent, idx;
+            if (c.nodeType !== 3) { parent = c; idx = o; }
+            else {
+                parent = c.parentNode;
+                if (o === 0) idx = indexOfNode(c);
+                else {
+                    if (o < c.length) c.splitText(o);
+                    idx = indexOfNode(c) + 1;
+                }
+            }
+            parent.insertBefore(editDoc.createElement('br'), parent.childNodes[idx] || null);
+            if (!leafInBlock(blockOf(parent, host), host, parent, idx + 1, 1))
+                parent.insertBefore(editDoc.createElement('br'), parent.childNodes[idx + 1] || null);
+            return [parent, idx + 1];
+        }
+        function hasBlockChild(el) {
+            for (var k = el.firstElementChild; k; k = k.nextElementSibling)
+                if (!isBr(k) && isBlockEl(k)) return true;
+            return false;
+        }
+        function canJoin(upper, lower) {
+            if (upper.parentNode === lower) return joinableBlock.test(upper.localName);
+            if (!joinableBlock.test(lower.localName) || hasBlockChild(lower)) return false;
+            if (lower.parentNode === upper) {
+                var before = adjacentLeaf(upper, upper, indexOfNode(lower), -1);
+                return !!before && lineBlock(before, activeHost) === upper;
+            }
+            return lower.parentNode === upper.parentNode && joinableBlock.test(upper.localName);
+        }
+        function dissolveIntoLine(line, block) {
+            var at = indexOfNode(block), after = block.nextSibling, last = block.lastChild;
+            while (block.firstChild) line.insertBefore(block.firstChild, block);
+            line.removeChild(block);
+            var next = last && !isBr(last) &&
+                adjacentLeaf(line, line, after ? indexOfNode(after) : line.childNodes.length, 1);
+            if (next && !isBr(next) && !isBlockNode(next) && lineBlock(next, activeHost) === line)
+                line.insertBefore(editDoc.createElement('br'), after);
+            return [line, at];
+        }
+        function pullLine(block) {
+            for (var n = block.nextSibling; n && !isBlockNode(n);) {
+                var next = n.nextSibling;
+                if (isBr(n)) { detach(n); break; }
+                block.appendChild(n);
+                n = next;
+            }
+        }
+        function joinBlocks(upper, lower) {
+            var dissolve = lower.parentNode === upper;
+            var last = dissolve ? adjacentLeaf(upper, upper, indexOfNode(lower), -1) : leafIn(upper, -1);
+            if (isPaddingBr(last)) detach(last);
+            if (lower.childNodes.length === 1 && isBr(lower.firstChild)) detach(lower.firstChild);
+            if (dissolve) return dissolveIntoLine(upper, lower);
+            var at = upper.childNodes.length;
+            if (upper.parentNode === lower) pullLine(upper);
+            else {
+                while (lower.firstChild) upper.appendChild(lower.firstChild);
+                detach(lower);
+            }
+            padEmptyBlock(upper);
+            return [upper, Math.min(at, upper.childNodes.length)];
+        }
+        function nextOutside(n, root) {
+            for (; n && n !== root; n = n.parentNode)
+                if (n.nextSibling) return n.nextSibling;
+            return null;
+        }
+        function containedNodes(range) {
+            var sc = range.startContainer, ec = range.endContainer;
+            var root = range.commonAncestorContainer, out = [];
+            var n = sc.nodeType !== 1 ? sc : sc.childNodes[range.startOffset] || nextOutside(sc, root);
+            var stop = ec.nodeType !== 1 ? ec : ec.childNodes[range.endOffset] || nextOutside(ec, root);
+            while (n && n !== stop) {
+                var part = tablePart.test(n.localName);
+                if (part && isLocked(n)) n = nextOutside(n, root);
+                else if (part || n.contains(ec)) n = n.firstChild || nextOutside(n, root);
+                else {
+                    if (n !== sc) out.push(n);
+                    n = nextOutside(n, root);
+                }
+            }
+            return out;
+        }
+        function dropEmptied(node, offset) {
+            if (node.nodeType !== 3 || node.length) return [node, offset];
+            var pt = [node.parentNode, indexOfNode(node)];
+            detach(node);
+            return pt;
+        }
+        function deleteRange(range, host) {
+            var sc = range.startContainer, so = range.startOffset;
+            var ec = range.endContainer, eo = range.endOffset;
+            var upper = blockOf(sc, host), lower = blockOf(ec, host);
+            var doomed = containedNodes(range);
+            if (sc === ec && sc.nodeType === 3) sc.deleteData(so, eo - so);
+            else {
+                if (sc.nodeType === 3) sc.deleteData(so, sc.length - so);
+                if (ec.nodeType === 3) ec.deleteData(0, eo);
+            }
+            doomed.forEach(detach);
+            var start = dropEmptied(sc, so);
+            if (ec !== sc) dropEmptied(ec, 0);
+            var apart = upper !== lower && host.contains(lower);
+            if (apart && lower.parentNode === upper && joinableBlock.test(lower.localName) &&
+                isEmptyBlock(lower)) {
+                detach(lower);
+                apart = false;
+            }
+            if (apart && canJoin(upper, lower)) return padAt(joinBlocks(upper, lower), host);
+            var pt = padAt(start, host);
+            if (apart && lower !== host) padEmptyBlock(lower);
+            return pt;
+        }
+        function nodeBeside(pt, dir, mode) {
+            var c = pt[0], o = pt[1];
+            if (c.nodeType === 3) {
+                if (dir < 0 ? o > 0 : o < c.length) return c;
+            } else {
+                for (var i = dir < 0 ? o - 1 : o; i >= 0 && i < c.childNodes.length; i += dir) {
+                    var l = leafIn(c.childNodes[i], dir, mode);
+                    if (l) return l;
+                }
+            }
+            return leafBeside(activeHost, c, dir, mode);
+        }
+        function solidBeside(pt, dir) {
+            var c = pt[0], o = pt[1];
+            if (c.nodeType !== 3) return nodeBeside(pt, dir, true);
+            return hasSolid(c, dir < 0 ? c.data.slice(0, o) : c.data.slice(o))
+                ? c : leafBeside(activeHost, c, dir, true);
+        }
+        function keepBlankLine(pt, host) {
+            var block = blockOf(pt[0], host), next = solidBeside(pt, 1);
+            if (!endsLine(solidBeside(pt, -1), block) || !endsLine(next, block)) return null;
+            if (pt[0].nodeType === 3) {
+                var text = pt[0];
+                pt = [text.parentNode, indexOfNode(text)];
+                detach(text);
+            }
+            if (!isBr(next) || lineBlock(next, host) !== block)
+                pt[0].insertBefore(editDoc.createElement('br'), pt[0].childNodes[pt[1]] || null);
+            return pt;
+        }
+        function showCutSpaces(pt) {
+            var before = softSpaceBeside(pt, -1), after = softSpaceBeside(pt, 1);
+            if (before) {
+                var end = lineEdges(before[0], before[0].data)[1];
+                if (before[1] >= end) {
+                    before[0].replaceData(before[1], 1, '\u00a0');
+                    before = null;
+                }
+            }
+            if (after && (before || after[1] < lineEdges(after[0], after[0].data)[0]))
+                after[0].replaceData(after[1], 1, '\u00a0');
+        }
+        function settleDeletion(pt, host) {
+            if (typeof pt === 'boolean') return pt;
+            var blank = keepBlankLine(pt, host);
+            if (blank) return blank;
+            showCutSpaces(pt);
+            return pt;
+        }
+        function codePointLength(data, pos, dir) {
+            if (dir > 0) return data.slice(pos).match(/^[\s\S]\p{M}*/u)[0].length;
+            var hi = data.charCodeAt(pos - 2);
+            var lo = data.charCodeAt(pos - 1);
+            return hi >= 0xd800 && hi < 0xdc00 && lo >= 0xdc00 && lo < 0xe000 ? 2 : 1;
+        }
+        function removeLeaf(leaf, pt, dir, host) {
+            var parent = leaf.parentNode, index = indexOfNode(leaf);
+            if (leaf.nodeType === 3) {
+                var span = visibleSpan(leaf);
+                var at = leaf !== pt[0] ? span[dir < 0 ? 1 : 0]
+                                        : Math.max(span[0], Math.min(pt[1], span[1]));
+                var n = codePointLength(leaf.data, at, dir);
+                var from = dir < 0 ? at - n : at;
+                leaf.deleteData(from, n);
+                if (leaf.length) return settleDeletion(padAt([leaf, from], host), host);
+            }
+            parent.removeChild(leaf);
+            return settleDeletion(padAt([parent, index], host), host);
+        }
+        function isBlankLine(leaf, host) {
+            if (!isBr(leaf)) return false;
+            var block = lineBlock(leaf, host);
+            return block !== host && joinableBlock.test(block.localName) &&
+                   leafIn(block, 1) === leaf && leafIn(block, -1) === leaf;
+        }
+        function removeLine(block, pt) {
+            if (pt[0] === block.parentNode && pt[1] > indexOfNode(block)) pt = [pt[0], pt[1] - 1];
+            detach(block);
+            return pt;
+        }
+        function deleteOwnBlankLine(block, dir, host) {
+            if (dir < 0) return deleteAdjacent([block, 0], dir, host);
+            var next = visibleLeaf(host, block.parentNode, indexOfNode(block) + 1, 1);
+            if (!next) return true;
+            detach(block);
+            return next.nodeType === 3 ? [next, 0] : [next.parentNode, indexOfNode(next)];
+        }
+        function cellOf(node) {
+            return elementOf(node).closest('td,th,caption,table');
+        }
+        function deleteAcrossEdge(leaf, pt, dir, host) {
+            var own = blockOf(pt[0], host);
+            var besides = leaf.parentNode === (own === host ? host : own.parentNode);
+            if (besides && leaf.nodeType === 1 &&
+                (leaf.localName === 'hr' || leaf.getAttribute('contenteditable') === 'false'))
+                return removeLine(leaf, pt);
+            var other = visibleLeaf(host, pt[0], pt[1], -dir);
+            if (other && own !== host && !own.contains(other)) other = null;
+            if (!other && own.contains(lineBlock(leaf, host)))
+                return removeLeaf(leaf, pt, dir, host);
+            if (cellOf(leaf) !== cellOf(other || pt[0])) return true;
+            var near = other ? lineBlock(other, host) : own, far = lineBlock(leaf, host);
+            var upper = dir < 0 ? far : near, lower = dir < 0 ? near : far;
+            return canJoin(upper, lower) ? joinBlocks(upper, lower) : false;
+        }
+        function deleteAdjacent(pt, dir, host) {
+            var leaf = visibleLeaf(host, pt[0], pt[1], dir);
+            if (!leaf) return true;
+            var own = blockOf(pt[0], host), block = lineBlock(leaf, host);
+            if (isBlankLine(leaf, host)) {
+                if (block === own) return deleteOwnBlankLine(own, dir, host);
+                if (block.parentNode === (own === host ? host : own.parentNode))
+                    return removeLine(block, pt);
+            }
+            if (block === own) return removeLeaf(leaf, pt, dir, host);
+            return deleteAcrossEdge(leaf, pt, dir, host);
+        }
+        function fireInput(host, inputType, data) {
+            var init = { bubbles: true, composed: true, inputType: inputType, data: data };
+            var ev;
+            try { ev = new global.InputEvent('input', init); }
+            catch (e) { ev = new global.Event('input', init); }
+            host.dispatchEvent(ev);
+        }
+        function performEdit(cmd, value, range, host) {
+            var deleting = cmd === 'delete' || cmd === 'forwarddelete';
+            if (cmd === 'insertlinebreak' && elementOf(range.startContainer).closest('xmp,script'))
+                return false;
+            if (cmd === 'inserttext' && !value && range.collapsed) return true;
+            var pt = [range.startContainer, range.startOffset];
+            if (!range.collapsed) {
+                pt = deleteRange(range, host);
+                if (deleting) return settleDeletion(pt, host);
+            }
+            if (deleting) return deleteAdjacent(pt, cmd === 'delete' ? -1 : 1, host);
+            if (cmd === 'insertlinebreak') return insertBreak(pt, host);
+            var parts = value.split(/\r\n|\r|\n/);
+            for (var i = 0; i < parts.length; i++) {
+                if (i > 0) pt = insertBreak(pt, host);
+                if (parts[i]) pt = insertTextAt(pt, parts[i], false, host);
+            }
+            return pt;
+        }
+        function focusedElement(target) {
+            var a = target.activeElement;
+            while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;
+            return a;
+        }
+        function isTextControl(el) {
+            return !!el && (el.localName === 'textarea' ||
+                            (el.localName === 'input' && !nonTextInput.test(el.type)));
+        }
+        function queueSelectionChange(target) {
+            global.setTimeout(function () {
+                try { target.dispatchEvent(new global.Event('selectionchange')); } catch (e) {}
+            }, 0);
+        }
+        function selectHost(target) {
+            var active = focusedElement(target);
+            if (isTextControl(active)) return false;
+            var range = editRange();
+            var node = range ? range.startContainer : active;
+            var host = node && target.contains(node) && editHostOf(node);
+            if (!host) return false;
+            theSelection.selectAllChildren(host);
+            queueSelectionChange(target);
+            return true;
+        }
+        function runEdit(cmd, value, range, host, target) {
+            activeHost = host;
+            var pt = performEdit(cmd, value, range, host);
+            if (typeof pt === 'boolean') return pt;
+            theSelection.collapse(pt[0], pt[1]);
+            fireInput(host, editCommandTypes[cmd], cmd === 'inserttext' ? value : null);
+            queueSelectionChange(target);
+            return true;
+        }
+        Object.defineProperty(global, '__ndEditingCommand', { value: function (cmd, value, probe, target) {
+            if (!target || target.nodeType !== 9) return false;
+            if (cmd === 'selectall') return selectHost(target);
+            if (!editCommandTypes.hasOwnProperty(cmd) || (editing && !probe)) return false;
+            var range = editRange();
+            if (!range || !target.contains(range.startContainer) ||
+                isTextControl(focusedElement(target))) return false;
+            editDoc = target;
+            var host = editHostOf(range.startContainer);
+            if (!host || editHostOf(range.endContainer) !== host) return false;
+            if (probe) return true;
+            editing = true;
+            try { return runEdit(cmd, String(value), range, host, target); }
+            finally { editing = false; }
+        } });
+
         var caretEventPending = false;
         Object.defineProperty(global, '__ndCaretToSelection', { value: function (node, anchor, focus, silent) {
             var s = theSelection;

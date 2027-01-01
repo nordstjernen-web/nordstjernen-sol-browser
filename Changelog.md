@@ -8,6 +8,52 @@ Changelog:
   still do.
 * `document.contentType` of a page served as `application/xml`, `text/xml`
   or `image/svg+xml` is that type, where it was `application/xhtml+xml`.
+* MCP server: with `--mcp --headless`, text from a page's renderer is
+  repaired when it is not valid UTF-8. The `console` tool counted
+  characters in it as it came, so a renderer taken over by a page could
+  make the browser process read past the end of the text.
+* Loading: an endless `transform` animation no longer holds back a page's
+  `load` event for up to ten seconds. Every step of it laid the whole page
+  out again while the browser checked for missing images, and each layout
+  restarted that check. The pulsing dot in Wikipedia's menu made a long
+  article take about 10.5 seconds to load instead of 3.
+* Animations: the page is laid out once more when an animation that moves or
+  resizes boxes ends. A background image that only shows after the animation
+  could stay unloaded until something else changed the page.
+* Animations: hiding an element with `display: none` keeps the
+  `element.animate()` animations of the elements inside it. They were
+  dropped with the styles of the hidden part, so `finish` never fired and
+  `finished` never resolved. CSS animations and transitions in there send
+  `animationcancel` and `transitioncancel` again.
+* Animations: a CSS animation that has already ended sends no
+  `animationcancel` when it is removed or its element is hidden.
+* `fetch()`, `XMLHttpRequest` and script elements in a frame now follow
+  the referrer policy of the frame's own document, from its
+  `Referrer-Policy` header or `<meta name=referrer>`; `srcdoc` and
+  `about:blank` frames inherit their parent frame's policy. The policy
+  was looked up by origin and recorded for the top page only, so a frame
+  marked `no-referrer` still sent a `Referer`. A frame's meta tag counts
+  as present when the page loads or is rewritten after loading; one
+  written during parsing or changed later by script is not followed. Not
+  covered in frames: stylesheets, images, imported modules, navigations,
+  `document.referrer`, `sendBeacon()`, `fetchLater()`, preloads other
+  than scripts, workers, `fetch()` with a stream body,
+  `contentWindow.fetch()` on a frame without scripts, and the
+  `referrerpolicy` option and attribute.
+* `document.execCommand()` now runs `insertText`, `insertLineBreak`,
+  `delete` and `forwardDelete` in `contenteditable` and `plaintext-only`
+  elements. They used to return `false` and leave the page untouched, so
+  toolbars and comment boxes that call them did nothing. The commands
+  replace a selection, delete a code point, a line break or an object,
+  join paragraphs, headings, divs and list items that are siblings or
+  meet a bare line, fire an `input` event and move the caret.
+  `selectAll` inside an editing host sets the script selection to its
+  contents; `copy` still takes the whole page. Table cells are not
+  merged, and read-only and inert content is never edited.
+  A delete from the caret that would need another join, such as into a
+  list or a quote, returns `false`, and
+  `insertParagraph`, `designMode` and hosts inside shadow roots are
+  still not supported.
 
 1.0.61:
 ======
