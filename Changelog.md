@@ -35,6 +35,20 @@ Changelog:
   than scripts, workers, `fetch()` with a stream body,
   `contentWindow.fetch()` on a frame without scripts, and the
   `referrerpolicy` option and attribute.
+* `document.execCommand()` now runs `insertText`, `insertLineBreak`,
+  `delete` and `forwardDelete` in `contenteditable` and `plaintext-only`
+  elements. They used to return `false` and leave the page untouched, so
+  toolbars and comment boxes that call them did nothing. The commands
+  replace a selection, delete a code point, a line break or an object,
+  join paragraphs, headings, divs and list items that are siblings or
+  meet a bare line, fire an `input` event and move the caret.
+  `selectAll` inside an editing host sets the script selection to its
+  contents; `copy` still takes the whole page. Table cells are not
+  merged, and read-only and inert content is never edited.
+  A delete from the caret that would need another join, such as into a
+  list or a quote, returns `false`, and
+  `insertParagraph`, `designMode` and hosts inside shadow roots are
+  still not supported.
 
 1.0.61:
 ======

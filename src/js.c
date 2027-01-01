@@ -15555,10 +15555,53 @@ ns_document_has_editing_host(const ns_js *js, const ns_node *doc)
 }
 
 static gboolean
+ns_document_command_is_editing(const char *cmd)
+{
+    return cmd && (g_ascii_strcasecmp(cmd, "insertText") == 0 ||
+                   g_ascii_strcasecmp(cmd, "insertLineBreak") == 0 ||
+                   g_ascii_strcasecmp(cmd, "delete") == 0 ||
+                   g_ascii_strcasecmp(cmd, "forwardDelete") == 0);
+}
+
+static gboolean
+ns_document_editing_command(ns_js *js, ns_node *doc, const char *cmd,
+                            const char *value, size_t value_len, gboolean probe)
+{
+    if (!doc || !js->ctx || js->halted) return FALSE;
+    JSContext *ctx = ns_js_node_realm_context(js, doc);
+    if (!ctx) ctx = js->main_realm_ctx ? js->main_realm_ctx : js->ctx;
+    JSValue global = JS_GetGlobalObject(ctx);
+    JSValue fn = JS_GetPropertyStr(ctx, global, "__ndEditingCommand");
+    gboolean ok = FALSE;
+    if (JS_IsFunction(ctx, fn)) {
+        gchar *name = g_ascii_strdown(cmd, -1);
+        JSValue args[4] = {
+            JS_NewString(ctx, name),
+            JS_NewStringLen(ctx, value ? value : "", value ? value_len : 0),
+            JS_NewBool(ctx, probe),
+            ns_make_node_wrapper(ctx, doc),
+        };
+        JSValue ret = JS_Call(ctx, fn, global, 4, args);
+        if (JS_IsException(ret)) JS_FreeValue(ctx, JS_GetException(ctx));
+        else ok = JS_ToBool(ctx, ret) > 0;
+        JS_FreeValue(ctx, ret);
+        JS_FreeValue(ctx, args[0]);
+        JS_FreeValue(ctx, args[1]);
+        JS_FreeValue(ctx, args[3]);
+        g_free(name);
+    }
+    JS_FreeValue(ctx, fn);
+    JS_FreeValue(ctx, global);
+    return ok;
+}
+
+static gboolean
 ns_document_command_run(ns_js *js, ns_node *doc, const char *cmd,
                         const char *value, size_t value_len)
 {
     if (!js || !cmd) return FALSE;
+    if (ns_document_command_is_editing(cmd))
+        return ns_document_editing_command(js, doc, cmd, value, value_len, FALSE);
     if (g_ascii_strcasecmp(cmd, "copy") == 0 ||
         g_ascii_strcasecmp(cmd, "cut") == 0) {
         if (!js->selection_has_range || !js->clipboard_write_cb ||
@@ -15568,9 +15611,12 @@ ns_document_command_run(ns_js *js, ns_node *doc, const char *cmd,
             js->selection_text ? js->selection_text : "",
             js->clipboard_write_user_data);
     }
-    if (g_ascii_strcasecmp(cmd, "selectall") == 0)
-        return js->selection_cmd_cb &&
-               js->selection_cmd_cb("selectAll", js->selection_cmd_user_data);
+    if (g_ascii_strcasecmp(cmd, "selectall") == 0) {
+        gboolean shell = js->selection_cmd_cb &&
+            js->selection_cmd_cb("selectAll", js->selection_cmd_user_data);
+        return ns_document_editing_command(js, doc, cmd, value, value_len,
+                                           FALSE) || shell;
+    }
     if (g_ascii_strcasecmp(cmd, "unselect") == 0)
         return js->selection_cmd_cb &&
                js->selection_cmd_cb("unselect", js->selection_cmd_user_data);
@@ -15604,6 +15650,7 @@ ns_document_command_known(const char *cmd)
                    g_ascii_strcasecmp(cmd, "cut") == 0 ||
                    g_ascii_strcasecmp(cmd, "selectall") == 0 ||
                    g_ascii_strcasecmp(cmd, "unselect") == 0 ||
+                   ns_document_command_is_editing(cmd) ||
                    ns_document_command_is_setting(cmd));
 }
 
@@ -15617,7 +15664,7 @@ ns_document_execCommand(JSContext *ctx, JSValueConst this_val,
         cmd = JS_ToCString(ctx, argv[0]);
         if (!cmd) return JS_EXCEPTION;
     }
-    if (argc > 2) {
+    if (argc > 2 && !JS_IsUndefined(argv[2])) {
         value = JS_ToCStringLen(ctx, &value_len, argv[2]);
         if (!value) {
             if (cmd) JS_FreeCString(ctx, cmd);
@@ -15652,7 +15699,9 @@ ns_document_queryCommandEnabled(JSContext *ctx, JSValueConst this_val,
     const char *cmd = argc > 0 ? JS_ToCString(ctx, argv[0]) : NULL;
     gboolean ok = FALSE;
     if (ns_document_command_known(cmd) && js && doc) {
-        if (ns_document_command_is_setting(cmd))
+        if (ns_document_command_is_editing(cmd))
+            ok = ns_document_editing_command(js, doc, cmd, NULL, 0, TRUE);
+        else if (ns_document_command_is_setting(cmd))
             ok = ns_document_has_editing_host(js, doc);
         else if (g_ascii_strcasecmp(cmd, "copy") == 0 ||
                  g_ascii_strcasecmp(cmd, "cut") == 0)
