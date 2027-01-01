@@ -1731,8 +1731,9 @@ ns_video_stream_file_create(ns_video_cache *cache, const char *subdir,
     char *dir = g_build_filename(g_get_user_cache_dir(),
                                  "nordstjernen", subdir, NULL);
     g_mkdir_with_parents(dir, 0700);
-    char *path = g_strdup_printf("%s/%c%d-%u.dat", dir, prefix,
-                                 (int)getpid(), ++cache->next_token);
+    char *path = g_strdup_printf("%s/%c%08x%08x-%u.dat", dir, prefix,
+                                 g_random_int(), g_random_int(),
+                                 ++cache->next_token);
     char *file_url = NULL;
     if (g_file_set_contents_full(path, (const char *)data, (gssize)len,
                                  G_FILE_SET_CONTENTS_CONSISTENT |

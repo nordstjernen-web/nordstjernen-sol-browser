@@ -58945,8 +58945,8 @@ ns_media_helper_store(const guint8 *data, gsize len)
     char *dir = g_build_filename(g_get_user_cache_dir(), "nordstjernen",
                                  "msaudio", NULL);
     g_mkdir_with_parents(dir, 0700);
-    char *path = g_strdup_printf("%s/j%d-%u.dat", dir, (int)getpid(),
-                                 ++counter);
+    char *path = g_strdup_printf("%s/j%08x%08x-%u.dat", dir,
+                                 g_random_int(), g_random_int(), ++counter);
     char *file_url = NULL;
     if (g_file_set_contents_full(path, (const char *)data, (gssize)len,
                                  G_FILE_SET_CONTENTS_CONSISTENT |

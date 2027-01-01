@@ -33,9 +33,12 @@
 #define FONTSET_CACHE_SIZE 256
 
 #include "config.h"
+#include <errno.h>
 #include <math.h>
+#include <unistd.h>
 
 #include <gio/gio.h>
+#include <glib/gstdio.h>
 
 #include "pango-context.h"
 #include "pango-font-private.h"
@@ -1976,6 +1979,16 @@ ns_pango_fc_apple_emoji_scale (FcPattern *request, FcPattern *font)
   return size <= 16 ? 1.25 : (12 + size / 2) / size;
 }
 
+static gboolean
+ns_pango_fc_font_file_is_missing (FcPattern *font_pattern)
+{
+  const char *file;
+
+  return FcPatternGetString (font_pattern, FC_FILE, 0, (FcChar8 **)(void*)&file) == FcResultMatch &&
+         g_access (file, F_OK) != 0 &&
+         errno == ENOENT;
+}
+
 static NsPangoFont *
 ns_pango_fc_fontset_load_next_font (NsPangoFcFontset *fontset)
 {
@@ -1986,11 +1999,15 @@ ns_pango_fc_fontset_load_next_font (NsPangoFcFontset *fontset)
   gboolean adjust, embolden;
 
   pattern = ns_pango_fc_patterns_get_pattern (fontset->patterns);
-  font_pattern = ns_pango_fc_patterns_get_font_pattern (fontset->patterns,
-						     fontset->patterns_i++,
-						     &prepare);
-  if (G_UNLIKELY (!font_pattern))
-    return NULL;
+  do
+    {
+      font_pattern = ns_pango_fc_patterns_get_font_pattern (fontset->patterns,
+                                                            fontset->patterns_i++,
+                                                            &prepare);
+      if (G_UNLIKELY (!font_pattern))
+        return NULL;
+    }
+  while (G_UNLIKELY (ns_pango_fc_font_file_is_missing (font_pattern)));
 
   if (prepare)
     {

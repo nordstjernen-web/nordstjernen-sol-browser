@@ -13,7 +13,7 @@
 Name:           nordstjernen
 Version:        1.0.61
 Release:        0
-Summary:        Small, hand-written GTK web browser
+Summary:        Small, independent GTK web browser
 License:        (LicenseRef-NSL-1.0 OR GPL-3.0-or-later) AND Apache-2.0
 URL:            https://nordstjernen.org
 Source0:        https://github.com/nordstjernen-web/nordstjernen-sol-browser/archive/refs/tags/%{version}.tar.gz#/%{name}-%{version}.tar.gz

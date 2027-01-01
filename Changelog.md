@@ -3,6 +3,19 @@ Changelog:
 
 1.0.62-dev:
 ======
+* Downloads: a file is saved also when the Downloads folder is on another
+  file system than the cache, such as a separate partition or drive, and in
+  every Flatpak. The finished file was only renamed into place, which cannot
+  cross file systems, so the download ended as "Failed". It is now copied
+  there, and large files do not block the window meanwhile.
+* Downloads and streamed audio: two browsers that share a cache folder but
+  not their process numbers, as two Flatpak windows do, no longer pick the
+  same temporary file name.
+* Fonts: a font whose file is gone is skipped and the next one is used. A
+  Flatpak on Debian or Ubuntu lists the host's `fonts-japanese-gothic.ttf`,
+  a link it cannot follow, and Japanese text showed as boxes.
+* AppStream: the screenshot link names a commit, as Flathub asks, and
+  the one-line description says "independent" in place of "hand-written".
 * SVG: a `.svg` address opens as a document, so its inline scripts run. It
   used to open as a picture on a dark page. Files that are not well-formed
   still do.
