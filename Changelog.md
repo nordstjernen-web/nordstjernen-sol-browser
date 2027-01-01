@@ -149,6 +149,9 @@ Changelog:
   grows without limit when a page keeps adding media and removing it again
   while the video is paused. Past 512 MB it is built anew from what is
   buffered around the playback position.
+* Security (builds without FFmpeg): the limit of two million samples for an
+  MP4 file now covers all its tracks together for fragmented files too. A
+  small file could make the parser reserve more than a gigabyte.
 
 1.0.62:
 ======

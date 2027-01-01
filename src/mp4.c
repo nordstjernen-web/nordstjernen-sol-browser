@@ -114,6 +114,15 @@ ns_mp4_track_of(ns_mp4 *m, char kind)
     return NULL;
 }
 
+static uint32_t
+samples_left(const ns_mp4 *m)
+{
+    uint32_t left = NS_MP4_MAX_SAMPLES;
+    for (int i = 0; i < m->ntracks; i++)
+        left -= m->tracks[i].count < left ? (uint32_t)m->tracks[i].count : left;
+    return left;
+}
+
 static ns_mp4_sample *
 track_push(ns_mp4_track *t)
 {
@@ -380,11 +389,7 @@ parse_trak(ns_mp4 *m, ns_span trak)
         free(t.config);
         return;
     }
-    uint32_t budget = NS_MP4_MAX_SAMPLES;
-    for (int i = 0; i < m->ntracks; i++)
-        budget -= m->tracks[i].count < budget
-            ? (uint32_t)m->tracks[i].count : budget;
-    build_samples(&t, &tab, budget);
+    build_samples(&t, &tab, samples_left(m));
     ns_mp4_track *grown = realloc(m->tracks, (size_t)(m->ntracks + 1) * sizeof *grown);
     if (!grown) {
         free(t.config);
@@ -432,9 +437,9 @@ parse_moov(ns_mp4 *m, ns_span moov)
 }
 
 static void
-parse_trun(ns_mp4_track *t, ns_span b, uint64_t base, uint64_t *cursor,
-           int64_t *dts, uint32_t def_dur, uint32_t def_size, uint32_t def_flags,
-           int have_def_flags)
+parse_trun(const ns_mp4 *m, ns_mp4_track *t, ns_span b, uint64_t base,
+           uint64_t *cursor, int64_t *dts, uint32_t def_dur, uint32_t def_size,
+           uint32_t def_flags, int have_def_flags)
 {
     if (b.len < 8) return;
     uint32_t flags = rd32(b.p) & 0xffffff;
@@ -459,6 +464,8 @@ parse_trun(ns_mp4_track *t, ns_span b, uint64_t base, uint64_t *cursor,
     if (per && n > (b.len - pos) / per) n = (uint32_t)((b.len - pos) / per);
     if (!(flags & 0x200) && def_size == 0) return;
     if (!per && n > NS_MP4_MAX_RUN_SAMPLES) n = NS_MP4_MAX_RUN_SAMPLES;
+    uint32_t left = samples_left(m);
+    if (n > left) n = left;
     for (uint32_t i = 0; i < n; i++) {
         uint32_t dur = def_dur, size = def_size, sflags = def_flags;
         int have_flags = have_def_flags;
@@ -524,7 +531,7 @@ parse_moof(ns_mp4 *m, ns_span moof, uint64_t moof_start)
                                                    : (int64_t)rd32(tb.p + 4);
                 have_tfdt = 1;
             } else if (tt == FOURCC('t', 'r', 'u', 'n') && t) {
-                parse_trun(t, tb, base, &cursor, &dts, def_dur, def_size,
+                parse_trun(m, t, tb, base, &cursor, &dts, def_dur, def_size,
                            def_flags, have_def_flags);
             }
         }
