@@ -421,6 +421,10 @@ ns_lav_open_decoder(ns_lav *L, AVStream *vs)
 }
 
 #define NS_LAV_FORMAT_ALLOWLIST "matroska,webm,ogg,mov,mp4,m4a"
+#define NS_LAV_DECODER_ALLOWLIST \
+    "vp9,libvpx-vp9,vp8,libvpx,h264,libopenh264,hevc,av1,libdav1d," \
+    "libaom-av1,mpeg4,theora,aac,libfdk_aac,opus,libopus,vorbis,libvorbis," \
+    "mp3float,mp3,flac"
 
 static int
 ns_lav_refuse_io_open(AVFormatContext *s, AVIOContext **pb, const char *url,
@@ -439,6 +443,7 @@ ns_lav_open_memory(AVIOContext *avio)
     fmt->io_open = ns_lav_refuse_io_open;
     AVDictionary *opts = NULL;
     av_dict_set(&opts, "format_whitelist", NS_LAV_FORMAT_ALLOWLIST, 0);
+    av_dict_set(&opts, "codec_whitelist", NS_LAV_DECODER_ALLOWLIST, 0);
     int rc = avformat_open_input(&fmt, NULL, NULL, &opts);
     av_dict_free(&opts);
     return rc < 0 ? NULL : fmt;

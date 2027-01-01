@@ -129,6 +129,10 @@ Changelog:
   page. A UTF-8 page that declares `iso-8859-1` is always decoded as
   `windows-1252`. JSON opened as a page is read as UTF-8. An encoding named
   only in an XML declaration is used, and XML that names none is UTF-8.
+* Security: reading the streams of a media file starts only decoders for the
+  audio and video formats the browser plays. On a system with a full FFmpeg
+  a file could name any other format and have its decoder run, in the page's
+  renderer for video and in the sound helper for audio.
 
 1.0.62:
 ======
