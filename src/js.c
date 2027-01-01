@@ -24095,6 +24095,7 @@ typedef struct ns_xhr_state {
     gint64        last_signal_us;
     gboolean      headers_signalled;
     gboolean      sync;
+    gboolean      with_credentials;
     gboolean      in_chunk;
 } ns_xhr_state;
 
@@ -24735,9 +24736,11 @@ ns_xhr_overrideMimeType(JSContext *ctx, JSValueConst this_val,
                         int argc, JSValueConst *argv)
 {
     NS_HO_THIS(ctx, this_val, NS_HO_XHR);
-    if (argc > 0)
-        JS_SetPropertyStr(ctx, this_val, "_mimeOverride",
-                          JS_DupValue(ctx, argv[0]));
+    if (argc > 0) {
+        JSValue mime = JS_ToString(ctx, argv[0]);
+        if (JS_IsException(mime)) return mime;
+        JS_SetPropertyStr(ctx, this_val, "_mimeOverride", mime);
+    }
     return JS_UNDEFINED;
 }
 
@@ -24922,7 +24925,7 @@ ns_xhr_deliver_events(ns_xhr_state *st, ns_response *resp, GError *err)
                                                   resp->final_url,
                                                   resp->cors_allow_origin,
                                                   resp->raw_headers,
-                                                  ns_xhr_with_credentials(ctx, st->obj))
+                                                  st->with_credentials)
                          && !ns_final_url_connect_blocked(js_from_ctx(ctx), ctx,
                                                           resp->final_url);
         response_allowed = allow;
@@ -24948,7 +24951,7 @@ ns_xhr_deliver_events(ns_xhr_state *st, ns_response *resp, GError *err)
             hdrs = ns_xhr_serialize_headers(resp);
         } else {
             hdrs = ns_cors_exposed_raw_headers(resp->raw_headers,
-                                               ns_xhr_with_credentials(ctx, st->obj));
+                                               st->with_credentials);
             if (!hdrs || !*hdrs) {
                 g_free(hdrs);
                 hdrs = resp->content_type && *resp->content_type
@@ -25134,7 +25137,7 @@ ns_xhr_on_chunk(gpointer user_data, const char *hop_url, long status,
     gboolean allowed = cors_allows_credentialed(st->opaque_origin,
                                                 st->origin_url, hop_url,
                                                 allow_origin, raw_headers,
-                                                ns_xhr_with_credentials(ctx, st->obj));
+                                                st->with_credentials);
     g_free(allow_origin);
     if (!allowed || ns_final_url_connect_blocked(st->js, ctx, hop_url)) return;
     st->last_signal_us = now;
@@ -25154,7 +25157,7 @@ ns_xhr_on_chunk(gpointer user_data, const char *hop_url, long status,
                               JS_NewString(ctx, raw_headers));
         } else {
             char *exposed = ns_cors_exposed_raw_headers(
-                raw_headers, ns_xhr_with_credentials(ctx, st->obj));
+                raw_headers, st->with_credentials);
             JS_SetPropertyStr(ctx, st->obj, "_responseHeaders",
                               JS_NewString(ctx, exposed ? exposed : ""));
             g_free(exposed);
@@ -25724,6 +25727,7 @@ ns_xhr_send(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
     st->js  = _js;
     st->obj = JS_DupValue(ctx, this_val);
     st->gen = ns_xhr_gen(ctx, this_val);
+    st->with_credentials = ns_xhr_with_credentials(ctx, this_val);
     const char *xhr_doc_url = ns_js_calling_document_url(_js, ctx);
     char *resolved = xhr_doc_url ? ns_url_resolve(xhr_doc_url, url) : NULL;
     st->url = resolved ? resolved : g_strdup(url);
@@ -25789,7 +25793,7 @@ ns_xhr_send(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
     g_ptr_array_add(hdr_terminated, (gpointer)"X-ND-CORS: 1");
     if (st->opaque_origin)
         g_ptr_array_add(hdr_terminated, (gpointer)"X-ND-Opaque-Origin: 1");
-    if (!ns_xhr_with_credentials(ctx, this_val))
+    if (!st->with_credentials)
         g_ptr_array_add(hdr_terminated,
                         ns_origin_matches(st->opaque_origin, st->origin_url,
                                           st->url)
