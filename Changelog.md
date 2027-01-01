@@ -7,6 +7,14 @@ Changelog:
   repaired when it is not valid UTF-8. The `console` tool counted
   characters in it as it came, so a renderer taken over by a page could
   make the browser process read past the end of the text.
+* Loading: an endless `transform` animation no longer holds back a page's
+  `load` event for up to ten seconds. Every step of it laid the whole page
+  out again while the browser checked for missing images, and each layout
+  restarted that check. The pulsing dot in Wikipedia's menu made a long
+  article take about 10.5 seconds to load instead of 3.
+* Animations: the page is laid out once more when an animation that moves or
+  resizes boxes ends. A background image that only shows after the animation
+  could stay unloaded until something else changed the page.
 
 1.0.61:
 ======

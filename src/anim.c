@@ -176,6 +176,7 @@ struct ns_anim {
     guint       size_pending;
     guint       part_states;
     GHashTable *parent_hidden;
+    gboolean    boxes_settled;
 };
 
 enum { NS_ANIM_PARENT_SHOWN = 1, NS_ANIM_PARENT_HIDDEN };
@@ -2287,6 +2288,9 @@ run_emit_progress(ns_anim *a, ns_anim_state *s, ns_anim_run *r, gint64 now_us)
     }
 }
 
+static gboolean anim_prop_moves_boxes(int prop);
+static gboolean state_any_prop(const ns_anim_state *s, gboolean (*match)(int prop));
+
 gboolean
 ns_anim_tick(ns_anim *a, gint64 now_us)
 {
@@ -2298,6 +2302,7 @@ ns_anim_tick_changed(ns_anim *a, gint64 now_us, GHashTable *changed)
 {
     if (!a) return FALSE;
     a->now_us = now_us;
+    a->boxes_settled = FALSE;
     if (g_hash_table_size(a->active) == 0) return FALSE;
     gboolean any = FALSE;
     GHashTableIter it;
@@ -2307,6 +2312,8 @@ ns_anim_tick_changed(ns_anim *a, gint64 now_us, GHashTable *changed)
         ns_anim_state *s = key;
         gboolean visible = !s->unrendered;
         gboolean moved = FALSE;
+        int running = state_active_count(s);
+        gboolean boxes = visible && state_any_prop(s, anim_prop_moves_boxes);
         if (s->chans)
             for (guint i = 0; i < s->chans->len; i++) {
                 ns_anim_chan *ch = s->chans->pdata[i];
@@ -2338,6 +2345,9 @@ ns_anim_tick_changed(ns_anim *a, gint64 now_us, GHashTable *changed)
                 g_hash_table_add(changed,
                     (gpointer)ns_anim_part_key(s->node, s->part));
         }
+        if (visible && state_active_count(s) < running &&
+            (boxes || state_any_prop(s, anim_prop_moves_boxes)))
+            a->boxes_settled = TRUE;
         if (!state_is_active(s)) g_hash_table_iter_remove(&it);
     }
     return any;
@@ -2507,7 +2517,8 @@ anim_any_active_prop(const ns_anim *a, gboolean (*match)(int prop))
 gboolean
 ns_anim_needs_layout(const ns_anim *a)
 {
-    return anim_any_active_prop(a, anim_prop_needs_relayout);
+    return a && (a->boxes_settled ||
+                 anim_any_active_prop(a, anim_prop_needs_relayout));
 }
 
 gboolean
