@@ -632,6 +632,8 @@ ns_wa_sum_inputs(JSContext *ctx, JSValueConst node, uint32_t frames,
             memset(tmp, 0, frames * sizeof(float));
             ns_wa_render(ctx, src, frames, rate, tmp, walk);
             for (uint32_t j = 0; j < frames; j++) out[j] += tmp[j];
+        } else {
+            walk->renders_left--;
         }
         JS_FreeValue(ctx, src);
     }
@@ -771,6 +773,7 @@ ns_wa_script_processor(JSContext *ctx, JSValueConst node, uint32_t frames,
             JSValue outbuf = JS_GetPropertyStr(ctx, node, "_rtOut");
             JSValue chans = JS_GetPropertyStr(ctx, outbuf, "_chans");
             uint32_t nch = JS_IsObject(chans) ? ns_js_array_length(ctx, chans) : 0;
+            nch = MIN(nch, NS_WEBAUDIO_MAX_CHANNELS);
             for (uint32_t c = 0; c < nch; c++) {
                 JSValue arr = JS_GetPropertyUint32(ctx, chans, c);
                 uint32_t n = 0;

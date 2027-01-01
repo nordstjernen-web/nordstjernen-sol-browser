@@ -550,6 +550,9 @@ void ns_js_worker_note_work(ns_js *js);
 const ns_box *ns_box_find_by_dom(const ns_box *root, const ns_node *target);
 uint32_t ns_js_array_length(JSContext *ctx, JSValueConst arr);
 gboolean ns_js_interrupt_due(ns_js *js);
+
+#define NS_WEBAUDIO_MAX_CHANNELS 32
+
 float   *ns_webaudio_scratch_new(ns_js *js, uint32_t frames);
 void     ns_webaudio_scratch_free(ns_js *js, float *buf, uint32_t frames);
 gboolean ns_webaudio_render_offline(JSContext *ctx, JSValueConst destination,

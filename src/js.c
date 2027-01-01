@@ -16095,16 +16095,18 @@ ns_audio_node_disconnect(JSContext *ctx, JSValueConst this_val,
     if (argc >= 1 && JS_IsObject(argv[0])) {
         JSValue ins = JS_GetPropertyStr(ctx, argv[0], "_inputs");
         if (JS_IsObject(ins)) {
+            ns_js *js = js_from_ctx(ctx);
             uint32_t n = ns_js_array_length(ctx, ins);
             JSValue kept = JS_NewArray(ctx);
-            uint32_t k = 0;
-            for (uint32_t i = 0; i < n; i++) {
+            uint32_t k = 0, i = 0;
+            for (; i < n && !ns_js_interrupt_due(js); i++) {
                 JSValue src = JS_GetPropertyUint32(ctx, ins, i);
-                if (!JS_IsStrictEqual(ctx, src, this_val))
+                if (JS_IsObject(src) && !JS_IsStrictEqual(ctx, src, this_val))
                     JS_SetPropertyUint32(ctx, kept, k++, JS_DupValue(ctx, src));
                 JS_FreeValue(ctx, src);
             }
-            JS_SetPropertyStr(ctx, argv[0], "_inputs", kept);
+            if (i == n) JS_SetPropertyStr(ctx, argv[0], "_inputs", kept);
+            else        JS_FreeValue(ctx, kept);
         }
         JS_FreeValue(ctx, ins);
     }
@@ -16455,7 +16457,6 @@ ns_audio_buffer_getChannelData(JSContext *ctx, JSValueConst this_val,
     return arr;
 }
 
-#define NS_WEBAUDIO_MAX_CHANNELS 32
 #define NS_WEBAUDIO_MAX_SAMPLES  (UINT64_C(1) << 26)
 
 static gboolean
