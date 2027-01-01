@@ -1646,6 +1646,21 @@ pv_reported_site_expires(NsProcView *v)
 }
 
 static char *
+pv_redirect_handoff(NsProcView *v, const Req *req, const ns_rproc_http_page *pg)
+{
+    if (pg->ok || !pg->handoff || !pv_url_is_web(pg->handoff)) return NULL;
+    g_autofree char *origin = ns_proc_url_origin(pg->handoff);
+    g_autofree char *asked = ns_url_process_site(req->url);
+    g_autofree char *target = ns_url_process_site(pg->handoff);
+    g_mutex_lock(&v->proc_lock);
+    gboolean to_opener = origin && v->opener_origin &&
+                         strcmp(origin, v->opener_origin) == 0;
+    g_mutex_unlock(&v->proc_lock);
+    return to_opener && g_strcmp0(asked, target) != 0
+        ? g_strdup(pg->handoff) : NULL;
+}
+
+static char *
 pv_opaque_site(const char *url)
 {
     static guint64 seq;
@@ -1843,6 +1858,32 @@ pv_unstage_drops(char *dir, char **paths)
     g_free(dir);
 }
 
+static int
+pv_follow_redirect(NsProcView *v, Req *req, char *target, int settle,
+                   gboolean fresh_renderer, ns_rproc_http_page *pg)
+{
+    char *site = ns_url_process_site(target);
+    g_free(req->initiator);
+    req->initiator = ns_proc_url_origin(req->url);
+    if (!req->initiator) req->initiator = g_strdup("null");
+    g_free(req->url);
+    req->url = target;
+    char *carry = NULL;
+    if (fresh_renderer) {
+        carry = pv_retire_renderer(v);
+        if (!v->closed) pv_resume_parked(v, site, req->capture);
+        if (!v->proc && !v->closed) pv_swap_proc(v, pv_spawn_renderer(v));
+        if (v->proc && req->dpr > 0)
+            ns_rproc_http_set_device_pixel_ratio(v->proc, req->dpr);
+    }
+    gboolean carried = pv_hand_over_carry(v, req, carry, fresh_renderer);
+    int rc = carried ? pv_open(v, req, settle, pg) : -1;
+    if (rc != 0 && v->proc) ns_rproc_http_close(pv_swap_proc(v, NULL));
+    free(carry);
+    g_free(site);
+    return rc;
+}
+
 static gpointer
 worker_main(gpointer data)
 {
@@ -1921,6 +1962,13 @@ worker_main(gpointer data)
                     carried = pv_hand_over_carry(v, req, carry, had_renderer);
                     rc = carried ? pv_open(v, req, settle, &pg) : -1;
                 }
+            }
+            char *redirected = rc == 0 ? pv_redirect_handoff(v, req, &pg) : NULL;
+            if (redirected) {
+                ns_rproc_http_page_clear(&pg);
+                keeps_foreign = pv_downloads_running(v) || !pv_site_isolation();
+                rc = pv_follow_redirect(v, req, redirected, settle,
+                                        !keeps_foreign, &pg);
             }
             pv_lock_site(v, req->url);
             if (keeps_foreign && v->proc)

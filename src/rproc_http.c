@@ -881,6 +881,11 @@ rproc_open(ns_rproc_http *r, const char *url, const char *html,
         free(out->remote_ip);
         out->remote_ip = NULL;
     }
+    out->handoff = json_get_str(body, "handoff");
+    if (out->handoff && !*out->handoff) {
+        free(out->handoff);
+        out->handoff = NULL;
+    }
     free(body);
     return 0;
 }
@@ -2545,10 +2550,12 @@ ns_rproc_http_page_clear(ns_rproc_http_page *out)
     free(out->url);
     free(out->nav);
     free(out->remote_ip);
+    free(out->handoff);
     out->title = NULL;
     out->url = NULL;
     out->nav = NULL;
     out->remote_ip = NULL;
+    out->handoff = NULL;
 }
 
 void

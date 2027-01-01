@@ -53,11 +53,12 @@ Changelog:
   with `SameSite=Strict` cookies, `Sec-Fetch-Site: none` and the target's
   own `Origin`. A renderer that will not hand over its state on the way to
   another site is closed; it used to keep the tab. A form of more than about
-  45 MB sent to another site therefore arrives empty.
+  50 MB sent to another site therefore arrives empty.
 * Security: a pop-up can call functions of the page that opened it only when
   the browser itself loaded the pop-up from that origin, not on the word of
-  its renderer. A pop-up that came there through a redirect from another
-  site has to use `postMessage()`.
+  its renderer. When another site redirects the pop-up there, as login pages
+  do, the browser loads that address itself in a fresh renderer, so such a
+  pop-up can still call its opener.
 * Security: a page could make a built-in function act with the engine's own
   rights by handing it over as a promise reaction, a timer or a listener:
   with no page script running, the call counted as the engine's. That way a

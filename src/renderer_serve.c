@@ -1036,6 +1036,9 @@ ns_renderer_session_handle(ns_renderer_session *s, const http_head *head,
         char *title = NULL, *final_url = NULL, *nav = NULL;
         char *title_escaped = NULL, *url_escaped = NULL, *nav_escaped = NULL;
         char *ip_escaped = NULL;
+        char *handoff = ns_browser_take_redirect_handoff();
+        char *handoff_escaped = json_escape(handoff ? handoff : "");
+        free(handoff);
         if (s->cur) {
             ns_browser_set_page_hidden(s->cur, s->page_hidden);
             ns_browser_page_size(s->cur, &pw, &ph);
@@ -1053,16 +1056,18 @@ ns_renderer_session_handle(ns_renderer_session *s, const http_head *head,
         int n = asprintf(&json,
                          "{\"ok\":%d,\"page_width\":%d,\"page_height\":%d,"
                          "\"title\":\"%s\",\"url\":\"%s\",\"nav\":\"%s\","
-                         "\"security\":%d,\"ip\":\"%s\"}",
+                         "\"security\":%d,\"ip\":\"%s\",\"handoff\":\"%s\"}",
                          ok, pw, ph,
                          title_escaped ? title_escaped : "",
                          url_escaped ? url_escaped : "",
                          nav_escaped ? nav_escaped : "",
-                         security, ip_escaped ? ip_escaped : "");
+                         security, ip_escaped ? ip_escaped : "",
+                         handoff_escaped ? handoff_escaped : "");
         if (n >= 0)
             http_write_response(ctrl_w, 200, "application/json", NULL, json,
                                 (size_t)n);
         free(json);
+        free(handoff_escaped);
         free(title_escaped);
         free(url_escaped);
         free(nav_escaped);

@@ -400,10 +400,13 @@ Both bind loopback only.
   navigation starts a fresh renderer (unless a download is running in it),
   and a stored "allow" for a capability that is not granted by default
   (the camera) is neither sent to that renderer nor applied, but asked
-  again meanwhile. A pop-up in such a renderer cannot call functions of
-  its opener (`window.opener.fn()`) either, also when it really ended on
-  the opener's origin; `postMessage` works. The address bar and passkey
-  requests still use the reported address.
+  again meanwhile. The address bar and passkey requests still use the
+  reported address. A pop-up whose load is redirected to its opener's
+  origin is the exception: its renderer stops at the redirect and the
+  shell loads that address in a fresh renderer, so the pop-up can call
+  functions of its opener (`window.opener.fn()`). It cannot when the
+  redirect repeats a request body (status 307 or 308) or when a download
+  is running in the renderer; `postMessage` works then too.
 - The shell has no seccomp filter (see "Linux sandbox" above).
 - The agent program is not confined by the browser. It is started with its
   own tools off and the broker checks what it reports about them, but that

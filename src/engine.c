@@ -104,6 +104,18 @@ on_document_chunk(gpointer user_data, const char *url, long status,
     ns_html_load_chunk(user_data, url, raw_headers, data, len);
 }
 
+static char *g_redirect_handoff_header;
+
+void
+ns_engine_set_redirect_handoff(const char *origin)
+{
+    g_free(g_redirect_handoff_header);
+    g_redirect_handoff_header =
+        origin && *origin && strcmp(origin, "null") != 0 &&
+        !strpbrk(origin, "\r\n")
+            ? g_strdup_printf("X-ND-Handoff-Origin: %s", origin) : NULL;
+}
+
 static ns_response *
 engine_request_blocking(const char *url, const char *top_url,
                         const char *method, const void *body, gsize body_len,
@@ -125,12 +137,22 @@ engine_request_blocking(const char *url, const char *top_url,
         initiator_origin && *initiator_origin &&
         !strpbrk(initiator_origin, "\r\n")
             ? g_strdup_printf("X-ND-Initiator: %s", initiator_origin) : NULL;
-    const char *navigation_headers[4] = { "X-ND-Navigate: 1" };
-    int nh = 1;
-    if (user_activated) navigation_headers[nh++] = "X-ND-User-Activated: 1";
-    if (initiator_header) navigation_headers[nh++] = initiator_header;
-    const char *const *headers = navigation ? navigation_headers
-                                            : resource_headers;
+    g_autoptr(GPtrArray) request_headers = g_ptr_array_new();
+    if (navigation) {
+        g_ptr_array_add(request_headers, (gpointer)"X-ND-Navigate: 1");
+        if (user_activated)
+            g_ptr_array_add(request_headers,
+                            (gpointer)"X-ND-User-Activated: 1");
+        if (initiator_header)
+            g_ptr_array_add(request_headers, initiator_header);
+    }
+    for (int i = 0; !navigation && resource_headers && resource_headers[i]; i++)
+        g_ptr_array_add(request_headers, (gpointer)resource_headers[i]);
+    if (document && g_redirect_handoff_header)
+        g_ptr_array_add(request_headers, g_redirect_handoff_header);
+    g_ptr_array_add(request_headers, NULL);
+    const char *const *headers = request_headers->len > 1
+        ? (const char *const *)request_headers->pdata : NULL;
     ns_html_load *load = NULL;
     if (document) {
         const ns_config *cfg = ns_config_get();
