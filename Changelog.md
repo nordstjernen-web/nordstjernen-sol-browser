@@ -3,6 +3,8 @@ Changelog:
 
 1.0.63-dev:
 ======
+* A frame that removes itself from the page no longer unloads the other
+  frames. They lost their Web Locks, workers and database connections.
 * Security: an `OfflineAudioContext` graph at the depth limit no longer
   hangs its tab. Inputs too deep to be rendered were still mixed in, one
   full-length buffer each, without counting against the work limit or the
@@ -24,14 +26,14 @@ Changelog:
   object no longer leaves an internal error mark in the copy, where script
   could read it as a value. Web Audio takes such a property as missing and
   no longer calls `onaudioprocess` with that error still pending.
-* Web Audio: a source whose start time is not a number stays silent, and a
-  damaged automation event counts as a plain value change. Both were
-  converted to whole numbers unchecked, which C leaves undefined.
-* Security: a list of audio inputs, sound channels or event listeners whose
-  `length` a page sets to billions no longer hangs its tab. Walking the
-  empty places counts against the audio work limit or stops when the
-  script's time is up, and `disconnect()` and `removeEventListener()` no
-  longer copy them.
+* Web Audio: a source in a live `AudioContext` whose start time is not a
+  number stays silent, and a damaged automation event counts as a plain value
+  change. Both were converted to whole numbers unchecked, which C leaves
+  undefined.
+* Security: a list of audio inputs or sound channels whose `length` a page
+  sets to billions no longer hangs its tab. Empty inputs count against the
+  audio work limit, at most 32 channels are cleared, and `disconnect()`
+  stops when the script's time is up and no longer copies empty places.
 * Security: asking whether a page still needs updates no longer runs the
   page's own code. The browser looked through the page's audio objects with
   plain property reads each time, and a getter placed there ran without a

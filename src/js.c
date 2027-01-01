@@ -66867,8 +66867,9 @@ ns_js_queue_removed_frames_unload(ns_js *js)
     if (js->lock_clients || js->frame_indexeddb_used ||
         (js->workers && js->workers->len) ||
         (js->webaudio_rt && js->webaudio_rt->len))
-        ns_js_queue_message_task(js->ctx, ns_js_unload_removed_frames_job, 0,
-                                 NULL);
+        ns_js_queue_message_task(
+            js->main_realm_ctx ? js->main_realm_ctx : js->ctx,
+            ns_js_unload_removed_frames_job, 0, NULL);
 }
 
 static void
