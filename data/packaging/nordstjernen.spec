@@ -1,7 +1,7 @@
 Name:           nordstjernen
 Version:        1.0.59
 Release:        6%{?dist}
-Summary:        Small, hand-written GTK web browser
+Summary:        Small, independent GTK web browser
 
 # The browser itself is offered under NSL-1.0 or GPL-3.0-or-later at the
 # recipient's option. NSL-1.0 is not a Fedora-allowed licence, so the tag

@@ -183,7 +183,7 @@ Depends: ${RUNTIME_DEPS}
 Section: web
 Priority: optional
 Homepage: https://nordstjernen.org
-Description: Nordstjernen Web Browser — a small, hand-written web browser
+Description: Nordstjernen Web Browser — a small, independent web browser
  Nordstjernen is a small, free software web browser written in C with
  GTK 4 and libcurl. The HTML parser, CSS engine, layout, paint and
  JavaScript glue are the project's own — no third-party browser engine

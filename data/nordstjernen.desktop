@@ -2,7 +2,7 @@
 Type=Application
 Name=Nordstjernen Web Browser
 GenericName=Web Browser
-Comment=A small, hand-written web browser
+Comment=A small, independent web browser
 Exec=nordstjernen %U
 Icon=nordstjernen
 Terminal=false
