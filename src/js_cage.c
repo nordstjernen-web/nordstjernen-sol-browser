@@ -15,90 +15,86 @@ ns_js_cage_log_once(void)
     g_once_init_leave(&logged, 1);
 }
 
-typedef union {
-    gint   refs;
-    guint8 pad[16];
-} ns_sab_header;
-
 typedef struct {
     void (*dup)(void *opaque);
     void (*release)(void *opaque);
     void *opaque;
-} ns_sab_foreign;
+    guint refs;
+} ns_sab_entry;
 
-static GMutex      g_sab_foreign_lock;
-static GHashTable *g_sab_foreign;
+static GMutex      g_sab_lock;
+static GHashTable *g_sab_entries;
 
-static gboolean
-ns_sab_foreign_lookup(void *ptr, ns_sab_foreign *out)
+static void
+ns_sab_entry_add(void *data, ns_sab_entry entry)
 {
-    g_mutex_lock(&g_sab_foreign_lock);
-    ns_sab_foreign *f = g_sab_foreign ? g_hash_table_lookup(g_sab_foreign, ptr)
-                                      : NULL;
-    if (f) *out = *f;
-    g_mutex_unlock(&g_sab_foreign_lock);
-    return f != NULL;
+    ns_sab_entry *e = g_new(ns_sab_entry, 1);
+    *e = entry;
+    g_mutex_lock(&g_sab_lock);
+    if (!g_sab_entries)
+        g_sab_entries = g_hash_table_new_full(g_direct_hash, g_direct_equal,
+                                              NULL, g_free);
+    g_hash_table_replace(g_sab_entries, data, e);
+    g_mutex_unlock(&g_sab_lock);
 }
 
 void
 ns_js_sab_register_foreign(void *data, void (*dup)(void *opaque),
                            void (*release)(void *opaque), void *opaque)
 {
-    ns_sab_foreign *f = g_new(ns_sab_foreign, 1);
-    f->dup = dup;
-    f->release = release;
-    f->opaque = opaque;
-    g_mutex_lock(&g_sab_foreign_lock);
-    if (!g_sab_foreign)
-        g_sab_foreign = g_hash_table_new_full(g_direct_hash, g_direct_equal,
-                                              NULL, g_free);
-    g_hash_table_replace(g_sab_foreign, data, f);
-    g_mutex_unlock(&g_sab_foreign_lock);
+    ns_sab_entry_add(data, (ns_sab_entry){ .dup = dup, .release = release,
+                                           .opaque = opaque });
 }
 
 void
 ns_js_sab_unregister_foreign(void *data)
 {
-    g_mutex_lock(&g_sab_foreign_lock);
-    if (g_sab_foreign) g_hash_table_remove(g_sab_foreign, data);
-    g_mutex_unlock(&g_sab_foreign_lock);
+    g_mutex_lock(&g_sab_lock);
+    if (g_sab_entries) g_hash_table_remove(g_sab_entries, data);
+    g_mutex_unlock(&g_sab_lock);
 }
 
 static void *
 ns_sab_alloc(void *opaque, size_t size)
 {
     (void)opaque;
-    if (size > G_MAXSIZE - sizeof(ns_sab_header)) return NULL;
-    ns_sab_header *block = JS_CageMalloc(size + sizeof(ns_sab_header));
-    if (!block) return NULL;
-    g_atomic_int_set(&block->refs, 1);
-    return block + 1;
+    void *data = JS_CageMalloc(size);
+    if (data) ns_sab_entry_add(data, (ns_sab_entry){ .refs = 1 });
+    return data;
 }
 
 void
 ns_js_sab_dup(void *ptr)
 {
     if (!ptr) return;
-    ns_sab_foreign f;
-    if (ns_sab_foreign_lookup(ptr, &f)) {
-        f.dup(f.opaque);
-        return;
-    }
-    g_atomic_int_inc(&((ns_sab_header *)ptr - 1)->refs);
+    ns_sab_entry foreign = { 0 };
+    g_mutex_lock(&g_sab_lock);
+    ns_sab_entry *e = g_sab_entries ? g_hash_table_lookup(g_sab_entries, ptr)
+                                    : NULL;
+    if (e && e->dup) foreign = *e;
+    else if (e) e->refs++;
+    g_mutex_unlock(&g_sab_lock);
+    if (foreign.dup) foreign.dup(foreign.opaque);
 }
 
 void
 ns_js_sab_free(void *ptr)
 {
     if (!ptr) return;
-    ns_sab_foreign f;
-    if (ns_sab_foreign_lookup(ptr, &f)) {
-        f.release(f.opaque);
-        return;
+    ns_sab_entry foreign = { 0 };
+    gboolean last = FALSE;
+    g_mutex_lock(&g_sab_lock);
+    ns_sab_entry *e = g_sab_entries ? g_hash_table_lookup(g_sab_entries, ptr)
+                                    : NULL;
+    if (e && e->release) {
+        foreign = *e;
+    } else if (e && --e->refs == 0) {
+        g_hash_table_remove(g_sab_entries, ptr);
+        last = TRUE;
     }
-    ns_sab_header *block = (ns_sab_header *)ptr - 1;
-    if (g_atomic_int_dec_and_test(&block->refs))
-        JS_CageFree(block);
+    g_mutex_unlock(&g_sab_lock);
+    if (foreign.release) foreign.release(foreign.opaque);
+    else if (last) JS_CageFree(ptr);
 }
 
 static void

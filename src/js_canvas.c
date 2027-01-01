@@ -586,26 +586,10 @@ ns_image_bitmap_from_blob(JSContext *ctx, JSValueConst src, int *out_w, int *out
 static void
 ns_reject_image_decode(JSContext *ctx, JSValue resolvers[2])
 {
-    JSValue g = JS_GetGlobalObject(ctx);
-    JSValue ctor = JS_GetPropertyStr(ctx, g, "DOMException");
-    JSValue args[2] = {
-        JS_NewString(ctx, "The source image could not be decoded."),
-        JS_NewString(ctx, "InvalidStateError"),
-    };
-    JSValue exc = JS_CallConstructor(ctx, ctor, 2, args);
-    JS_FreeValue(ctx, args[0]);
-    JS_FreeValue(ctx, args[1]);
-    if (JS_IsException(exc) || !JS_IsObject(exc)) {
-        if (JS_IsException(exc)) JS_FreeValue(ctx, JS_GetException(ctx));
-        JS_FreeValue(ctx, exc);
-        exc = JS_NewError(ctx);
-        JS_SetPropertyStr(ctx, exc, "name",
-                          JS_NewString(ctx, "InvalidStateError"));
-    }
+    JSValue exc = ns_make_dom_exception(ctx, "InvalidStateError",
+        "The source image could not be decoded.");
     JS_Call(ctx, resolvers[1], JS_UNDEFINED, 1, &exc);
     JS_FreeValue(ctx, exc);
-    JS_FreeValue(ctx, ctor);
-    JS_FreeValue(ctx, g);
     JS_FreeValue(ctx, resolvers[0]);
     JS_FreeValue(ctx, resolvers[1]);
 }
@@ -613,22 +597,7 @@ ns_reject_image_decode(JSContext *ctx, JSValue resolvers[2])
 JSValue
 ns_canvas_throw_dom(JSContext *ctx, const char *name, const char *msg)
 {
-    JSValue g = JS_GetGlobalObject(ctx);
-    JSValue ctor = JS_GetPropertyStr(ctx, g, "DOMException");
-    JS_FreeValue(ctx, g);
-    JSValue args[2] = { JS_NewString(ctx, msg), JS_NewString(ctx, name) };
-    JSValue exc = JS_CallConstructor(ctx, ctor, 2, args);
-    JS_FreeValue(ctx, args[0]);
-    JS_FreeValue(ctx, args[1]);
-    JS_FreeValue(ctx, ctor);
-    if (JS_IsException(exc) || !JS_IsObject(exc)) {
-        if (JS_IsException(exc)) JS_FreeValue(ctx, JS_GetException(ctx));
-        JS_FreeValue(ctx, exc);
-        exc = JS_NewError(ctx);
-        JS_SetPropertyStr(ctx, exc, "name", JS_NewString(ctx, name));
-        JS_SetPropertyStr(ctx, exc, "message", JS_NewString(ctx, msg));
-    }
-    return JS_Throw(ctx, exc);
+    return JS_Throw(ctx, ns_make_dom_exception(ctx, name, msg));
 }
 
 gboolean

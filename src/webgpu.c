@@ -1160,15 +1160,12 @@ wg_dispatch_sink(JSContext *ctx, ns_wg_error_sink *sink)
             JSValue ev = JS_CallConstructor(ctx, ctor, 2, args);
             gboolean handled = FALSE;
             if (!JS_IsException(ev)) {
-                JSValue dispatch = JS_GetPropertyStr(ctx, dev, "dispatchEvent");
-                JSValue r = JS_IsFunction(ctx, dispatch)
-                    ? JS_Call(ctx, dispatch, dev, 1, (JSValueConst *)&ev) : JS_TRUE;
+                JSValue r = ns_js_dispatch_engine_event(ctx, dev, ev);
                 handled = JS_IsBool(r) && !JS_ToBool(ctx, r);
                 JSValue dp = JS_GetPropertyStr(ctx, ev, "defaultPrevented");
                 handled |= JS_ToBool(ctx, dp);
                 JS_FreeValue(ctx, dp);
                 JS_FreeValue(ctx, r);
-                JS_FreeValue(ctx, dispatch);
             }
             if (JS_IsException(ev) || JS_HasException(ctx))
                 JS_FreeValue(ctx, JS_GetException(ctx));
@@ -2648,7 +2645,7 @@ wg_read_constants(JSContext *ctx, JSValueConst stage, wg_constants *out)
         for (uint32_t i = 0; i < n; i++) {
             if (out->count < NS_WG_MAX_CONSTANTS) {
                 const char *key = JS_AtomToCString(ctx, props[i].atom);
-                JSValue jv = JS_GetProperty(ctx, jc, props[i].atom);
+                JSValue jv = JS_GetPageProperty(ctx, jc, props[i].atom);
                 double d = 0;
                 JS_ToFloat64(ctx, &d, jv);
                 JS_FreeValue(ctx, jv);

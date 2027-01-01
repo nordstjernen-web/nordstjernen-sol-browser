@@ -436,6 +436,7 @@ void *JS_GetRuntimeOpaque(JSRuntime *rt);
 void JS_SetRuntimeOpaque(JSRuntime *rt, void *opaque);
 typedef void JS_MarkFunc(JSRuntime *rt, JSGCObjectHeader *gp);
 void JS_MarkValue(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func);
+void JS_MarkContextRef(JSRuntime *rt, JSContext *ctx, JS_MarkFunc *mark_func);
 void JS_RunGC(JSRuntime *rt);
 JS_BOOL JS_IsLiveObject(JSRuntime *rt, JSValueConst obj);
 
@@ -1314,7 +1315,6 @@ enum {
 };
 int JS_GetBoxedPrimitiveKind(JSValueConst val);
 JSValue JS_CloneCFunction(JSContext *ctx, JSValueConst func);
-JSValue JS_NewHostBuiltin(JSContext *ctx, JSValueConst func);
 int JS_RepointArrayBuffer(JSContext *ctx, JSValueConst obj, uint8_t *data,
                           size_t byte_length);
 typedef enum JSBrandMode {
@@ -1326,14 +1326,36 @@ int JS_NewCFunctionBrand(JSContext *ctx, const JSClassID *class_ids, int count);
 void JS_SetCFunctionBrand(JSContext *ctx, JSValueConst func, int brand,
                           JSBrandMode mode);
 JSValue JS_GetErrorFrames(JSContext *ctx, JSValueConst val);
+void JS_CaptureErrorStack(JSContext *ctx, JSValueConst error);
 int JS_SetDefaultLocale(JSRuntime *rt, const char *tag);
 const char *JS_GetDefaultLocale(JSRuntime *rt);
+typedef struct JSHostScope {
+    void *host_frame;
+    void *page_key_frame;
+    JSAtom page_key_prop;
+} JSHostScope;
+JSHostScope JS_EnterHostScope(JSContext *ctx);
+void JS_LeaveHostScope(JSContext *ctx, JSHostScope saved);
 bool JS_IsHostAccess(JSContext *ctx);
 bool JS_IsHostCaller(JSContext *ctx);
 bool JS_IsPageCodeOnStack(JSContext *ctx);
 bool JS_IsEngineFunction(JSValueConst fn);
 int JS_AddEnginePrivateName(JSContext *ctx, const char *name);
 JSAtom JS_GetEnginePrivateAtom(JSContext *ctx, const char *name);
+JSValue JS_GetPageProperty(JSContext *ctx, JSValueConst obj, JSAtom prop);
+JSValue JS_GetPagePropertyStr(JSContext *ctx, JSValueConst obj,
+                              const char *prop);
+int JS_GetOwnPageProperty(JSContext *ctx, JSPropertyDescriptor *desc,
+                          JSValueConst obj, JSAtom prop);
+int JS_DefinePageProperty(JSContext *ctx, JSValueConst obj, JSAtom prop,
+                          JSValueConst val, JSValueConst getter,
+                          JSValueConst setter, int flags);
+int JS_DefinePagePropertyValue(JSContext *ctx, JSValueConst obj, JSAtom prop,
+                               JSValue val, int flags);
+int JS_DefinePagePropertyValueStr(JSContext *ctx, JSValueConst obj,
+                                  const char *prop, JSValue val, int flags);
+int JS_DeletePageProperty(JSContext *ctx, JSValueConst obj, JSAtom prop,
+                          int flags);
 int JS_SetPropertyReceiver(JSContext *ctx, JSValueConst obj, JSAtom prop,
                            JSValue val, JSValueConst receiver, int flags);
 

@@ -7,7 +7,6 @@
 #include "js_classid.h"
 
 #include <glib.h>
-#include <stdarg.h>
 #include <string.h>
 
 typedef struct ns_quickjs_array_buffer_owner {
@@ -166,37 +165,6 @@ JS_NewStringUTF16(JSContext *ctx, const uint16_t *buf, size_t len)
     JSValue str = JS_NewStringLen(ctx, wtf8, n);
     g_free(wtf8);
     return str;
-}
-
-JSValue
-JS_ThrowDOMException(JSContext *ctx, const char *name, const char *fmt, ...)
-{
-    va_list ap;
-    va_start(ap, fmt);
-    char *message = g_strdup_vprintf(fmt, ap);
-    va_end(ap);
-
-    JSValue global = JS_GetGlobalObject(ctx);
-    JSValue ctor = JS_GetPropertyStr(ctx, global, "DOMException");
-    JS_FreeValue(ctx, global);
-    JSValue error;
-    if (JS_IsConstructor(ctx, ctor)) {
-        JSValue args[2] = { JS_NewString(ctx, message), JS_NewString(ctx, name) };
-        error = JS_CallConstructor(ctx, ctor, 2, args);
-        JS_FreeValue(ctx, args[0]);
-        JS_FreeValue(ctx, args[1]);
-    } else {
-        error = JS_NewError(ctx);
-        if (!JS_IsException(error)) {
-            JS_SetPropertyStr(ctx, error, "name", JS_NewString(ctx, name));
-            JS_SetPropertyStr(ctx, error, "message", JS_NewString(ctx, message));
-        }
-    }
-    JS_FreeValue(ctx, ctor);
-    g_free(message);
-    if (JS_IsException(error))
-        return JS_EXCEPTION;
-    return JS_Throw(ctx, error);
 }
 
 bool

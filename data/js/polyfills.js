@@ -53,7 +53,6 @@
     }
 
     var idl = global.__ndIdl;
-    var hostDefine = global.__ndDefineProperty;
     var idlBrand = idl.idlBrand;
     var idlAsync = idl.idlAsync;
     var idlIllegalConstructor = idl.idlIllegalConstructor;
@@ -67,6 +66,7 @@
     var idlFireEvent = idl.idlFireEvent;
     var idlEventTarget = idl.idlEventTarget;
     var idlPinTarget = idl.idlPinTarget;
+    var idlDefineState = idl.idlDefineState;
     var idlDispatchPath = idl.idlDispatchPath;
     var isArrayBuffer = idl.isArrayBuffer;
     var isDate = idl.isDate;
@@ -587,8 +587,8 @@
         var ev;
         try { ev = new Event(type); } catch (e) { ev = { type: String(type) }; }
         try {
-            hostDefine(ev, 'target', { configurable: true, value: target });
-            hostDefine(ev, 'currentTarget', { configurable: true, value: target });
+            idlDefineState(ev, 'target', target);
+            idlDefineState(ev, 'currentTarget', target);
         } catch (e) {
             ev.target = target;
             ev.currentTarget = target;
@@ -4757,6 +4757,8 @@
             throw new TypeError('The value cannot be converted to an Observable.');
         }
 
+        var reflectApply = Reflect.apply;
+
         function promiseOperator(source, options, run) {
             var outer;
             try { outer = optionsSignal(options); }
@@ -4783,8 +4785,8 @@
             subscribeTo(source, observer, subscriber.signal);
         }
 
-        function callUser(subscriber, fn) {
-            try { return { value: fn.apply(undefined, Array.prototype.slice.call(arguments, 2)) }; }
+        function callUser(subscriber, fn, ...args) {
+            try { return { value: reflectApply(fn, undefined, args) }; }
             catch (e) { subscriberError(subscriber, e); return null; }
         }
 
@@ -11768,7 +11770,7 @@
             queueSelectionChange(target);
             return true;
         }
-        Object.defineProperty(global, '__ndEditingCommand', { value: function (cmd, value, probe, target) {
+        global.__ndEditingCommand = function (cmd, value, probe, target) {
             if (!target || target.nodeType !== 9) return false;
             if (cmd === 'selectall') return selectHost(target);
             if (!editCommandTypes.hasOwnProperty(cmd) || (editing && !probe)) return false;
@@ -11782,10 +11784,10 @@
             editing = true;
             try { return runEdit(cmd, String(value), range, host, target); }
             finally { editing = false; }
-        } });
+        };
 
         var caretEventPending = false;
-        Object.defineProperty(global, '__ndCaretToSelection', { value: function (node, anchor, focus, silent) {
+        global.__ndCaretToSelection = function (node, anchor, focus, silent) {
             var s = theSelection;
             if (!(s._range && s.anchorNode === node && s.focusNode === node &&
                   s.anchorOffset === anchor && s.focusOffset === focus)) {
@@ -11795,12 +11797,12 @@
             if (silent || !caretEventPending) return;
             caretEventPending = false;
             if (doc) { try { doc.dispatchEvent(new Event('selectionchange')); } catch (e) {} }
-        } });
-        Object.defineProperty(global, '__ndSelectionToCaret', { value: function (node) {
+        };
+        global.__ndSelectionToCaret = function (node) {
             var s = theSelection;
             if (!s._range || s.focusNode !== node) return null;
             return [s.anchorNode === node ? s.anchorOffset : s.focusOffset, s.focusOffset];
-        } });
+        };
     })();
 
     (function () {
@@ -11876,8 +11878,7 @@
             obj.dispatchEvent = function (ev) {
                 try {
                     if (ev && ev.target == null)
-                        hostDefine(ev, 'target',
-                            { value: obj, configurable: true });
+                        idlDefineState(ev, 'target', obj);
                 } catch (e) {}
                 var prev;
                 try { prev = global.event; global.event = ev; } catch (e) {}
@@ -13083,7 +13084,7 @@
             return out;
         }
 
-        global.__ns_anim_script_event = function (el, run, kind) {
+        global.__ndAnimationEvent = function (el, run, kind) {
             var map = registry.get(el);
             if (!map) return;
             var prefix = '@' + run + ':';

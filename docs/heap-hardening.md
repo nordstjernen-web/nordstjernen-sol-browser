@@ -58,9 +58,11 @@ worth; the stages here limit how a bug becomes a compromise.
 The invariants below are what the engine and the bindings must keep.
 
 **The cage** (`src/quickjs-bellard/quickjs-cage.c`). `JS_NewRuntime()` reserves
-one 4 GB range per process on first use (halving to 1 GB when address
-space is short), aligned to its size, with 32 GB inaccessible guard
-regions on both sides. Each runtime (page, worker, extension host) gets
+one 4 GB range per process on first use, aligned to its size, with 32 GB
+inaccessible guard regions on both sides: 68 GB of address space, of which
+only the used part takes memory. The size is fixed, because a 32-bit offset
+or a masked pointer plus a scaled 32-bit index would reach past a smaller
+reservation. Each runtime (page, worker, extension host) gets
 its own lock-free heap inside it. Allocations up to 32 KB come from
 size-classed 64 KB slabs, larger ones from runs of slabs or 1 MB chunks;
 freed chunks beyond a small cache are decommitted, so a stale pointer
@@ -86,8 +88,9 @@ compile the classic layouts and use the process heap.
 engine refuses a foreign store (`JS_NewArrayBuffer` with an external
 buffer, `JS_RepointArrayBuffer`, a SharedArrayBuffer allocation hook
 returning out-of-cage memory). A `SharedArrayBuffer` posted to a worker
-is shared, not copied: its backing store is reference-counted cage memory
-(`ns_js_sab_dup` / `ns_js_sab_free` in `src/js_cage.c`). WebAssembly linear memory comes from a
+is shared, not copied: its backing store is cage memory whose reference
+count lives in a table outside the cage (`ns_js_sab_dup` /
+`ns_js_sab_free` in `src/js_cage.c`). WebAssembly linear memory comes from a
 locked shared heap inside the cage (`src/wasm.c`); WAMR's own runtime
 structures (module and memory instances, import tables, the execution
 stack) come from libc, outside it, because they hold raw pointers, bounds
@@ -221,6 +224,7 @@ the table keeps the ones still open.
 | `JSVarRef` | `pvalue`, `stack_frame` of an open reference | points at a live native stack frame or a saved frame | **3b**, with the frames |
 | in-cage indexes scaled by large elements | `req_module_idx` into the 24-byte requested-module entries, and any other index read from the heap and multiplied by an element over 8 bytes | can step past the 32 GB trailing guard; the module paths only read through such an index, and what they read is decoded back into the cage | bound the index by its count when a write turns up |
 | auto-init host bit | bit 2 of `realm_and_id` marks an embedder-defined builtin (`JS_IsHostAccess`) | a forged bit makes a builtin look embedder-defined | low value |
+| unbranded entries of branded C functions | `JS_SetCFunctionBrand` adds a second code-table entry after the function exists; the first one, without the `this` check, stays registered | a forged index skips the engine's brand check; host functions still look up their receiver by class id | low value; needs the brand at creation in every binding |
 | `JSAtomicsWaiter.async_rt`, `JSRegExp.realm` | trusted pointers compared, never dereferenced | none today | low value |
 
 Two items from the previous pass are closed:

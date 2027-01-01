@@ -3,6 +3,158 @@ Changelog:
 
 1.0.63-dev:
 ======
+* `rejectionhandled` events have `isTrusted` set, and the browser's own notes
+  on the event are no longer properties that a page can see and change.
+* `localStorage.key = value` and `delete localStorage.key`, and the same on
+  `sessionStorage`, send a `storage` event to the other frames of the same
+  site. Only `setItem()`, `removeItem()` and `clear()` did.
+* Security: `window[0]` and `frames[0]` give the window of a frame from
+  another site, which is the same restricted object that `contentWindow`
+  gives. They were `undefined`, and a function the page defined under an
+  internal name was called with the frame's own window, also when the frame
+  was looked up by its name. By name such a frame is not found, as the HTML
+  standard says.
+* `Reflect.setPrototypeOf()` on the window of a frame from another site
+  returns `false`, or `true` for `null`. It threw a `SecurityError`.
+* Security: the former names of the controls of a form are kept under a name
+  of the browser. Script of the page could run in the middle of an insertion
+  through it and take out nodes that were still being added. The page could
+  then find a node by its id after the node had been freed.
+* Security: names the browser uses for its own data are ordinary names when a
+  page supplies them. The window of a frame without a script looked such a
+  name up as the browser, so the page could call internal functions there,
+  mark its own events as trusted and replace the function that delivers
+  messages to the frame. The import names of a WebAssembly module were looked
+  up in the same way.
+* Security: the document and the window of a frame are kept in a table of the
+  browser and no longer on the frame element. The browser no longer uses
+  script code that runs in the surrounding page to build the window of a
+  frame from another site, or looks there for the event handlers of a frame
+  from another site that has no script.
+* `document.location = url` loads the new page again in a frame from another
+  site and in a sandboxed frame. It only replaced the property.
+* WebDriver: scripts of an automation client see `window`, `innerWidth` and
+  `getComputedStyle()` in a frame from another site that has no script. The
+  page around the frame gets nothing more than before.
+* When a frame of the same site has put a property that cannot be deleted on
+  the page around it, loading another document in the frame clears only that
+  property. If the browser used the same name internally, drag events and
+  messages failed in the page afterwards.
+* Security: the browser no longer hands an element, text or document of a
+  frame from another site to the page around it. Clicking or typing in
+  editable text of such a frame put the frame's text into the selection of
+  the surrounding page, a script animation event called a function the page
+  could replace, and a finger on the frame was listed in the touch events of
+  the page. Elements of a frame from another site without a script also took
+  their methods from the surrounding page, so the page's own accessors ran
+  with them when a video played, an animation ended or text was selected.
+* Security: a frame inside a frame from another site can get its window only
+  after it has loaded, when a script is added to it. Documents framed in it
+  that are from another site or have a window of their own now stay as they
+  were. Their elements were given the methods of the frame around them.
+* A frame from another site uses its own functions for the selection, editing
+  commands and the end of script animations. `selectionchange`,
+  `execCommand()` and `Animation.onfinish` work there.
+  For a frame of the same site inside it that has no script, the browser now
+  calls the functions of the nearest frame around it that may see its content,
+  so `Animation.onfinish` works there too. It called none.
+* `structuredClone()`, `postMessage()`, `fetch()` headers and clipboard items
+  keep entries whose names the browser also uses internally, such as
+  `_queue`. They were lost.
+* A frame from another site that has no script reports the right `closed` and
+  `length`. It was always `closed`.
+* Security: the internal functions that change private event data refuse
+  callers that are not the browser's own scripts.
+* The script heap asks for its bookkeeping memory before it makes a block
+  group usable. When that request failed, the block group stayed usable and
+  was counted a second time the next time it was handed out.
+* When memory runs out while the script engine records the stack of an error
+  for `Error.prepareStackTrace`, the list of call sites is freed. It stayed
+  in memory until the page was closed.
+* The cache of compiled scripts counts what each entry costs besides the
+  compiled code, so many tiny scripts can no longer take it past its limit.
+* `event.source` of a message, and the page a navigation counts for, are
+  right when a script calls `postMessage()` or `location` through a built-in
+  function of another frame of the same site, such as its `Reflect.apply`.
+  The frame that owned the built-in function was taken for the caller.
+* Security: errors that IndexedDB, canvas, `fetch()`, security keys and the
+  document functions report are made by the browser itself. They went through
+  the page's `DOMException`, so a page that replaced it ran its own code in
+  the middle of a browser function, for IndexedDB inside an open transaction,
+  and got its own object instead of the error.
+* Security: the count of users of a `SharedArrayBuffer` is kept outside the
+  script heap. It stood directly in front of the buffer's data, where damage
+  to the heap could change it and free the buffer too early.
+* Security: the script engine stops the process when it has no room left to
+  record another of the browser's pointers. It went on without the pointer,
+  and the object it belonged to was later used as if it were there.
+* Security: an event of the browser that a page sends again with
+  `dispatchEvent()` no longer keeps `isTrusted` on windows, frames, message
+  ports and plain `EventTarget` objects.
+* A message listener of a frame, or a callback of an `Observable`, that has
+  its own property named `call` or `apply` is called like any other function.
+* Security: creating a frame or a `ShadowRealm` when the page has used up its
+  script memory no longer leaves a freed object in the engine's lists.
+* Security: a script object can only release its own kind of entry in the
+  table that holds the browser's pointers.
+* Security: the script heap also stops the process when memory is freed at
+  the end of a block group where no block ever was.
+* Security: the script heap is surrounded by 32 GB of inaccessible address
+  space on each side, as documented, and not only 4 GB. The browser needs
+  about 70 GB of address space per process for it (not memory); under a
+  tighter limit, such as `ulimit -v`, scripts do not run.
+* Security: when a site refuses to be shown in a frame (`X-Frame-Options`,
+  `frame-ancestors`), the empty frame that is left no longer takes over the
+  content security policy, permissions and referrer policy of the refused
+  page.
+* `document.referrer` in a frame follows every value of the `referrerpolicy`
+  attribute. `origin`, `strict-origin` and the "when" values were ignored, so
+  a frame of the same site saw the full address although the page asked for
+  the origin only. A stricter Referer choice in Settings now always wins.
+* An import map that is not valid JSON, or a `null` in the lists of the
+  speculation rules, no longer leaves an error behind that script run later
+  could trip over.
+* Security: a page can no longer replace itself with, or open in a new tab,
+  a `data:` page through script, a link, a form or a refresh. Such a page
+  has no address that tells who made it. `data:` in frames, downloads, the
+  address bar and "open link in new tab" work as before.
+* A `ShadowRealm` that holds a function of the page which in turn refers to
+  the realm is freed once nothing else uses it. It stayed in memory until
+  the page was closed.
+* Security: `<script type=module src>` from another site now needs that
+  site's permission (CORS), as `import` already did, and is requested without
+  cookies unless the element says `crossorigin=use-credentials`. Another
+  module of the page could read the exports of such a script. Modules that
+  are fetched ahead of time follow the same rules, so they are no longer
+  requested twice.
+* Security: speculation rules of a page only look at the page's own links.
+  They also went through the links inside its frames, and the page's script
+  could get hold of a link in a frame from another site that way.
+* Security: a page can no longer read the browser's own marks on an element,
+  such as the final address of a frame from another site, with CSS attribute
+  selectors, `querySelector()` or `attr()`. They were only hidden from
+  `getAttribute()` and its relatives.
+* Security: a content security policy now also decides about inline import
+  maps and speculation rules, by nonce, hash or `'unsafe-inline'` as for
+  other inline scripts. An injected import map could point the modules of a
+  trusted script to another address. `'inline-speculation-rules'` allows
+  speculation rules alone.
+* Security: a script that a page inserts while one of its frames is loading
+  no longer sees the document of that frame as `document`. The frame could
+  be from another site.
+* Security: module scripts of a frame no longer replace `window`, `self`,
+  `parent`, `frames`, `document` and `location` of the page around it while
+  they run. Script of that page could meanwhile use the window of a frame
+  from another site. `location = url` also keeps working in a page after a
+  frame with a module script has loaded.
+* Security: when the browser cannot set up a script environment for a frame,
+  for example because memory ran out, the frame's module scripts are not run.
+  They ran in the page around the frame, also when the frame came from
+  another site.
+* Security: code in a `ShadowRealm` now counts as code of the document that
+  created it. An `import()` there ran with the address, origin and content
+  security policy of the top page, also when a sandboxed or cross-origin
+  frame had created the realm.
 * The build file, threat model and guidelines for OSS Scanner (`.oss-scanner/`)
   are removed: the project is not part of that program.
 * Documentation: the outdated development plan, `NORDSTJERNEN.md`, is removed.
@@ -33,6 +185,11 @@ Changelog:
   number stays silent, and a damaged automation event counts as a plain value
   change. Both were converted to whole numbers unchecked, which C leaves
   undefined.
+* Security: a page can no longer find out where its objects lie in the
+  script memory by passing numbers to `AudioContext.close()`,
+  `removeEventListener()`, `isSameNode()`, `Range.setEnd()` or a
+  `BroadcastChannel`'s list. They compared the number with the object's
+  address.
 * Security: a list of audio inputs or sound channels whose `length` a page
   sets to billions no longer hangs its tab. Empty inputs count against the
   audio work limit, at most 32 channels are cleared, and `disconnect()`
@@ -112,9 +269,7 @@ Changelog:
   with no page script running, the call counted as the engine's. That way a
   page could read the document of a cross-origin frame and the engine's
   state on events and requests, and run `eval` and `Function` against its
-  Content Security Policy. A built-in never has these rights now. The link from a frame
-  element to the frame's document is also out of reach of property names a
-  page can define itself.
+  Content Security Policy. A built-in never has these rights now.
 * Security: a page's `Proxy` no longer sees the private names the engine
   keeps its state under. Its traps received them as ordinary symbols, which
   the page could then use to read and change that state on other objects.

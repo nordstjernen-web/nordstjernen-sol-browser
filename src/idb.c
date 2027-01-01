@@ -17,6 +17,7 @@
 #include "db.h"
 #include "idb_key.h"
 #include "js.h"
+#include "js_internal.h"
 
 typedef struct ns_idb_db {
     sqlite3 *db;
@@ -90,8 +91,7 @@ ns_idb_cache_trim(void)
 static JSValue
 ns_idb_throw(JSContext *ctx, const char *name, const char *message)
 {
-    return JS_ThrowDOMException(ctx, name ? name : "UnknownError",
-                                "%s", message ? message : "");
+    return JS_Throw(ctx, ns_make_dom_exception(ctx, name, message));
 }
 
 static JSValue
@@ -1072,15 +1072,17 @@ ns_idb_backend_put(JSContext *ctx, JSValueConst this_val,
         ok = sqlite3_step(st) == SQLITE_DONE;
     }
     if (st) sqlite3_finalize(st);
-    if (ok && ns_idb_origin_pages(ctx, h->db, h->path) > ns_idb_max_origin_pages()) {
-        ns_idb_throw(ctx, "QuotaExceededError",
-                     "IndexedDB origin storage limit reached");
-        ok = FALSE;
-    }
+    gboolean over_quota = ok &&
+        ns_idb_origin_pages(ctx, h->db, h->path) > ns_idb_max_origin_pages();
+    if (over_quota) ok = FALSE;
     sqlite3_exec(h->db, ok ? "COMMIT" : "ROLLBACK", NULL, NULL, NULL);
-    JSValue out = ok ? JS_TRUE
-                     : (JS_HasException(ctx) ? JS_EXCEPTION
-                                             : ns_idb_throw_sql(ctx, h->db));
+    JSValue out = JS_TRUE;
+    if (over_quota)
+        out = ns_idb_throw(ctx, "QuotaExceededError",
+                           "IndexedDB origin storage limit reached");
+    else if (!ok)
+        out = JS_HasException(ctx) ? JS_EXCEPTION
+                                   : ns_idb_throw_sql(ctx, h->db);
     ns_idb_db_close(h);
     ns_idb_free_cstrings(ctx, 2, store, key);
     return out;

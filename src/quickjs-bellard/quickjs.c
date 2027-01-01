@@ -329,6 +329,11 @@ typedef struct {
 
 /* end JS Malloc */
 
+typedef struct JSPageKey {
+    struct JSStackFrame *frame;
+    JSAtom prop;
+} JSPageKey;
+
 struct JSRuntime {
     JSMallocContext malloc_ctx;
     JSCageHeap *cage_heap;
@@ -405,6 +410,12 @@ struct JSRuntime {
     int engine_private_count;
     uint32_t *engine_private_bits; /* bitmap over the names' atom indices */
     uint32_t engine_private_words;
+    /* the key an operation of this frame took from a run-time value: it
+       never stands for an engine-private name (js_page_key_begin) */
+    JSPageKey page_key;
+    /* the frame the embedder's C code runs on top of without one of its own
+       (JS_EnterHostScope) */
+    struct JSStackFrame *host_frame;
     /* asked before eval() or Function() compiles a string */
     JSCanCompileStrings *can_compile_strings;
     /* see JS_SetStripInfo() */
@@ -431,6 +442,11 @@ struct JSClass {
 #define JS_MODE_STRICT (1 << 0)
 #define JS_MODE_ASYNC  (1 << 2) /* async function */
 #define JS_MODE_BACKTRACE_BARRIER (1 << 3) /* stop backtrace before this frame */
+#define JS_MODE_INDIRECT (1 << 4) /* C function reached through a bound function or a proxy */
+
+#define JS_CALL_FLAG_COPY_ARGV   (1 << 1)
+#define JS_CALL_FLAG_GENERATOR   (1 << 2)
+#define JS_CALL_FLAG_INDIRECT    (1 << 3)
 
 typedef struct JSStackFrame {
     struct JSStackFrame *prev_frame; /* NULL if first stack frame */
@@ -1254,6 +1270,7 @@ static JSValue JS_CallConstructorInternal(JSContext *ctx,
                                           int argc, JSValue *argv, int flags);
 static JSValue JS_CallFree(JSContext *ctx, JSValue func_obj, JSValueConst this_obj,
                            int argc, JSValueConst *argv);
+static BOOL js_frame_is_builtin(JSStackFrame *sf);
 static JSValue JS_InvokeFree(JSContext *ctx, JSValue this_val, JSAtom atom,
                              int argc, JSValueConst *argv);
 static __exception int JS_ToArrayLengthFree(JSContext *ctx, uint32_t *plen,
@@ -1521,6 +1538,8 @@ typedef struct JSEnginePrivateName {
 } JSEnginePrivateName;
 
 static JSAtom js_access_atom(JSContext *ctx, JSAtom prop);
+static JSPageKey js_page_key_begin(JSContext *ctx, JSAtom prop);
+static void js_page_key_end(JSContext *ctx, JSPageKey saved);
 static BOOL js_builtin_serves_host(JSContext *ctx);
 static void js_regexp_record_match(JSContext *ctx, JSString *str,
                                    uint8_t **capture, int capture_count,
@@ -3057,8 +3076,15 @@ JSContext *JS_NewContextRaw(JSRuntime *rt)
     ctx = js_trusted_mallocz(sizeof(JSContext));
     if (!ctx)
         return NULL;
+    ctx->class_proto = js_malloc_rt(rt, sizeof(ctx->class_proto[0]) *
+                                    rt->class_count);
+    if (!ctx->class_proto) {
+        js_free_rt(rt, ctx);
+        return NULL;
+    }
     ctx->table_index = js_ctx_table_add(ctx);
     if (!ctx->table_index) {
+        js_free_rt(rt, ctx->class_proto);
         js_free_rt(rt, ctx);
         return NULL;
     }
@@ -3066,13 +3092,6 @@ JSContext *JS_NewContextRaw(JSRuntime *rt)
     js_rc(ctx)->ref_count = 1;
     add_gc_object(rt, &ctx->header, JS_GC_OBJ_TYPE_JS_CONTEXT);
 
-    ctx->class_proto = js_malloc_rt(rt, sizeof(ctx->class_proto[0]) *
-                                    rt->class_count);
-    if (!ctx->class_proto) {
-        js_free_rt(rt, ctx);
-        return NULL;
-    }
-    ctx->rt = rt;
     list_add_tail(&ctx->link, &rt->context_list);
     for(i = 0; i < rt->class_count; i++)
         ctx->class_proto[i] = JS_NULL;
@@ -6637,6 +6656,7 @@ static JSValue js_c_function_data_call(JSContext *ctx, JSValueConst func_obj,
        code (JS_IsHostAccess) and shows in backtraces like any C function */
     memset(sf, 0, sizeof(*sf));
     sf->prev_frame = rt->current_stack_frame;
+    sf->js_mode = (flags & JS_CALL_FLAG_INDIRECT) ? JS_MODE_INDIRECT : 0;
     sf->cur_func = (JSValue)func_obj;
     sf->arg_count = max_int(argc, length);
     sf->arg_buf = (JSValue *)arg_buf;
@@ -7000,7 +7020,7 @@ static void free_object(JSRuntime *rt, JSObject *p)
     if (finalizer)
         (*finalizer)(rt, JS_MKPTR(JS_TAG_OBJECT, p));
     if (p->class_id >= JS_CLASS_INIT_COUNT && (uintptr_t)p->u.opaque)
-        js_ept_release((uint32_t)(uintptr_t)p->u.opaque);
+        js_ept_release((uint32_t)(uintptr_t)p->u.opaque, p->class_id);
 
     /* fail safe */
     p->class_id = 0;
@@ -7199,6 +7219,11 @@ void JS_MarkValue(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
             break;
         }
     }
+}
+
+void JS_MarkContextRef(JSRuntime *rt, JSContext *ctx, JS_MarkFunc *mark_func)
+{
+    mark_func(rt, &ctx->header);
 }
 
 static void mark_children(JSRuntime *rt, JSGCObjectHeader *gp,
@@ -8488,16 +8513,19 @@ static void build_backtrace2(JSContext *ctx, JSValueConst error_val,
                calls Error.prepareStackTrace on the first read */
             pending = JS_NewArray(ctx);
             if (!JS_IsException(pending)) {
-                if (JS_DefinePropertyValueUint32(ctx, pending, 0, str,
-                                                 JS_PROP_C_W_E) < 0 ||
-                    JS_DefinePropertyValueUint32(ctx, pending, 1, sites,
-                                                 JS_PROP_C_W_E) < 0) {
+                int res = JS_DefinePropertyValueUint32(ctx, pending, 0, str,
+                                                       JS_PROP_C_W_E);
+                if (res >= 0) {
+                    res = JS_DefinePropertyValueUint32(ctx, pending, 1, sites,
+                                                       JS_PROP_C_W_E);
+                    sites = JS_UNDEFINED;
+                }
+                if (res < 0) {
                     JS_FreeValue(ctx, pending);
                     str = JS_NULL;
                 } else {
                     str = pending;
                 }
-                sites = JS_UNDEFINED;
             }
         }
         p = JS_VALUE_GET_OBJ(error_obj);
@@ -10212,7 +10240,7 @@ static JSValue JS_GetPropertyValue(JSContext *ctx, JSValueConst this_obj,
         JS_FreeValue(ctx, prop);
         if (unlikely(atom == JS_ATOM_NULL))
             return JS_EXCEPTION;
-        ret = JS_GetProperty(ctx, this_obj, atom);
+        ret = JS_GetPageProperty(ctx, this_obj, atom);
         JS_FreeAtom(ctx, atom);
         return ret;
     }
@@ -11302,6 +11330,7 @@ static int JS_SetPropertyValue(JSContext *ctx, JSValueConst this_obj,
         }
         return TRUE;
     } else {
+        JSPageKey saved;
         JSAtom atom;
         int ret;
     slow_path:
@@ -11311,7 +11340,9 @@ static int JS_SetPropertyValue(JSContext *ctx, JSValueConst this_obj,
             JS_FreeValue(ctx, val);
             return -1;
         }
+        saved = js_page_key_begin(ctx, atom);
         ret = JS_SetPropertyInternal(ctx, this_obj, atom, val, this_obj, flags);
+        js_page_key_end(ctx, saved);
         JS_FreeAtom(ctx, atom);
         return ret;
     }
@@ -12008,7 +12039,7 @@ int JS_DefinePropertyValueValue(JSContext *ctx, JSValueConst this_obj,
         JS_FreeValue(ctx, val);
         return -1;
     }
-    ret = JS_DefinePropertyValue(ctx, this_obj, atom, val, flags);
+    ret = JS_DefinePagePropertyValue(ctx, this_obj, atom, val, flags);
     JS_FreeAtom(ctx, atom);
     return ret;
 }
@@ -17448,6 +17479,7 @@ BOOL JS_SameValueZero(JSContext *ctx, JSValueConst op1, JSValueConst op2)
 static __exception int js_operator_in(JSContext *ctx, JSValue *sp)
 {
     JSValue op1, op2;
+    JSPageKey saved;
     JSAtom atom;
     int ret;
 
@@ -17461,7 +17493,9 @@ static __exception int js_operator_in(JSContext *ctx, JSValue *sp)
     atom = JS_ValueToAtom(ctx, op1);
     if (unlikely(atom == JS_ATOM_NULL))
         return -1;
+    saved = js_page_key_begin(ctx, atom);
     ret = JS_HasProperty(ctx, op2, atom);
+    js_page_key_end(ctx, saved);
     JS_FreeAtom(ctx, atom);
     if (ret < 0)
         return -1;
@@ -17604,7 +17638,7 @@ static __exception int js_operator_delete(JSContext *ctx, JSValue *sp)
     atom = JS_ValueToAtom(ctx, op2);
     if (unlikely(atom == JS_ATOM_NULL))
         return -1;
-    ret = JS_DeleteProperty(ctx, op1, atom, JS_PROP_THROW_STRICT);
+    ret = JS_DeletePageProperty(ctx, op1, atom, JS_PROP_THROW_STRICT);
     JS_FreeAtom(ctx, atom);
     if (unlikely(ret < 0))
         return -1;
@@ -18516,7 +18550,6 @@ static __exception int JS_CopyDataProperties(JSContext *ctx,
     JSValue val, source;
     uint32_t i, tab_atom_count;
     JSObject *p;
-    JSObject *pexcl = NULL;
     int ret, gpn_flags;
     JSPropertyDescriptor desc;
     BOOL is_enumerable;
@@ -18526,9 +18559,6 @@ static __exception int JS_CopyDataProperties(JSContext *ctx,
     source = JS_ToObject(ctx, source0);
     if (JS_IsException(source))
         return -1;
-
-    if (JS_VALUE_GET_TAG(excluded) == JS_TAG_OBJECT)
-        pexcl = JS_VALUE_GET_OBJ(excluded);
 
     p = JS_VALUE_GET_OBJ(source);
 
@@ -18548,8 +18578,8 @@ static __exception int JS_CopyDataProperties(JSContext *ctx,
     }
 
     for (i = 0; i < tab_atom_count; i++) {
-        if (pexcl) {
-            ret = JS_GetOwnPropertyInternal(ctx, NULL, pexcl, tab_atom[i].atom);
+        if (JS_VALUE_GET_TAG(excluded) == JS_TAG_OBJECT) {
+            ret = JS_GetOwnPageProperty(ctx, NULL, excluded, tab_atom[i].atom);
             if (ret) {
                 if (ret < 0)
                     goto exception;
@@ -18558,7 +18588,7 @@ static __exception int JS_CopyDataProperties(JSContext *ctx,
         }
         if (!(gpn_flags & JS_GPN_ENUM_ONLY)) {
             /* test if the property is enumerable */
-            ret = JS_GetOwnPropertyInternal(ctx, &desc, p, tab_atom[i].atom);
+            ret = JS_GetOwnPageProperty(ctx, &desc, source, tab_atom[i].atom);
             if (ret < 0)
                 goto exception;
             if (!ret)
@@ -18568,14 +18598,17 @@ static __exception int JS_CopyDataProperties(JSContext *ctx,
             if (!is_enumerable)
                 continue;
         }
-        val = JS_GetProperty(ctx, source, tab_atom[i].atom);
+        val = JS_GetPageProperty(ctx, source, tab_atom[i].atom);
         if (JS_IsException(val))
             goto exception;
-        if (setprop)
+        if (setprop) {
+            JSPageKey saved = js_page_key_begin(ctx, tab_atom[i].atom);
             ret = JS_SetProperty(ctx, target, tab_atom[i].atom, val);
-        else
-            ret = JS_DefinePropertyValue(ctx, target, tab_atom[i].atom, val,
-                                         JS_PROP_C_W_E);
+            js_page_key_end(ctx, saved);
+        } else {
+            ret = JS_DefinePagePropertyValue(ctx, target, tab_atom[i].atom,
+                                             val, JS_PROP_C_W_E);
+        }
         if (ret < 0)
             goto exception;
     }
@@ -19175,9 +19208,6 @@ static void close_lexical_var(JSContext *ctx, JSFunctionBytecode *b,
     }
 }
 
-#define JS_CALL_FLAG_COPY_ARGV   (1 << 1)
-#define JS_CALL_FLAG_GENERATOR   (1 << 2)
-
 int JS_NewCFunctionBrand(JSContext *ctx, const JSClassID *class_ids, int count)
 {
     JSRuntime *rt = ctx->rt;
@@ -19296,7 +19326,7 @@ static JSValue js_call_c_function(JSContext *ctx, JSValueConst func_obj,
     prev_caller_realm = rt->cfunc_caller_realm;
     rt->cfunc_caller_realm = ctx;
     ctx = js_ctx_get(rt, p->u.cfunc.realm); /* change the current realm */
-    sf->js_mode = 0;
+    sf->js_mode = (flags & JS_CALL_FLAG_INDIRECT) ? JS_MODE_INDIRECT : 0;
     sf->cur_func = (JSValue)func_obj;
     sf->arg_count = argc;
     arg_buf = argv;
@@ -19404,6 +19434,15 @@ static JSValue js_call_c_function(JSContext *ctx, JSValueConst func_obj,
     return ret_val;
 }
 
+static JSValue js_call_indirect(JSContext *ctx, JSValueConst func_obj,
+                                JSValueConst this_obj,
+                                int argc, JSValueConst *argv)
+{
+    return JS_CallInternal(ctx, func_obj, this_obj, JS_UNDEFINED, argc,
+                           (JSValue *)argv,
+                           JS_CALL_FLAG_COPY_ARGV | JS_CALL_FLAG_INDIRECT);
+}
+
 static JSValue js_call_bound_function(JSContext *ctx, JSValueConst func_obj,
                                       JSValueConst this_obj,
                                       int argc, JSValueConst *argv, int flags)
@@ -19432,8 +19471,8 @@ static JSValue js_call_bound_function(JSContext *ctx, JSValueConst func_obj,
         return JS_CallConstructor2(ctx, bf->func_obj, new_target,
                                    arg_count, arg_buf);
     } else {
-        return JS_Call(ctx, bf->func_obj, bf->this_val,
-                       arg_count, arg_buf);
+        return js_call_indirect(ctx, bf->func_obj, bf->this_val,
+                                arg_count, arg_buf);
     }
 }
 
@@ -21203,8 +21242,11 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 }
                 ret = js_method_set_properties(ctx, sp[-1], atom, flags, obj);
                 if (ret >= 0) {
+                    JSPageKey saved =
+                        js_page_key_begin(ctx, is_computed ? atom : JS_ATOM_NULL);
                     ret = JS_DefineProperty(ctx, obj, atom, value,
                                             getter, setter, flags);
+                    js_page_key_end(ctx, saved);
                 }
                 JS_FreeValue(ctx, sp[-1]);
                 if (is_computed) {
@@ -21366,12 +21408,15 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
         CASE(OP_get_super_value):
             {
                 JSValue val;
+                JSPageKey saved;
                 JSAtom atom;
                 sf->cur_pc = pc;
                 atom = JS_ValueToAtom(ctx, sp[-1]);
                 if (unlikely(atom == JS_ATOM_NULL))
                     goto exception;
+                saved = js_page_key_begin(ctx, atom);
                 val = JS_GetPropertyInternal(ctx, sp[-2], atom, sp[-3], FALSE);
+                js_page_key_end(ctx, saved);
                 JS_FreeAtom(ctx, atom);
                 if (unlikely(JS_IsException(val)))
                     goto exception;
@@ -21475,6 +21520,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
         CASE(OP_put_super_value):
             {
                 int ret;
+                JSPageKey saved;
                 JSAtom atom;
                 sf->cur_pc = pc;
                 if (JS_VALUE_GET_TAG(sp[-3]) != JS_TAG_OBJECT) {
@@ -21484,8 +21530,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 atom = JS_ValueToAtom(ctx, sp[-2]);
                 if (unlikely(atom == JS_ATOM_NULL))
                     goto exception;
+                saved = js_page_key_begin(ctx, atom);
                 ret = JS_SetPropertyInternal(ctx, sp[-3], atom, sp[-1], sp[-4],
                                              JS_PROP_THROW_STRICT);
+                js_page_key_end(ctx, saved);
                 JS_FreeAtom(ctx, atom);
                 JS_FreeValue(ctx, sp[-4]);
                 JS_FreeValue(ctx, sp[-3]);
@@ -54566,8 +54614,8 @@ static JSValue json_parse_value(JSParseState *s, JSONParseRecord *pr)
                         JS_FreeAtom(ctx, prop_name);
                         goto fail;
                     }
-                    ret = JS_DefinePropertyValue(ctx, val, prop_name,
-                                                 prop_val, JS_PROP_C_W_E);
+                    ret = JS_DefinePagePropertyValue(ctx, val, prop_name,
+                                                     prop_val, JS_PROP_C_W_E);
                     JS_FreeAtom(ctx, prop_name);
                     if (ret < 0)
                         goto fail;
@@ -55681,6 +55729,15 @@ static JSProxyData *get_proxy_prop_method(JSContext *ctx, JSValue *pmethod,
     return s;
 }
 
+static JSValue js_proxy_call_trap(JSContext *ctx, JSValue method,
+                                  JSValueConst handler,
+                                  int argc, JSValueConst *argv)
+{
+    JSValue res = js_call_indirect(ctx, method, handler, argc, argv);
+    JS_FreeValue(ctx, method);
+    return res;
+}
+
 static JSValue js_proxy_get_prototype(JSContext *ctx, JSValueConst obj)
 {
     JSProxyData *s;
@@ -55692,7 +55749,7 @@ static JSValue js_proxy_get_prototype(JSContext *ctx, JSValueConst obj)
         return JS_EXCEPTION;
     if (JS_IsUndefined(method))
         return JS_GetPrototype(ctx, s->target);
-    ret = JS_CallFree(ctx, method, s->handler, 1, (JSValueConst *)&s->target);
+    ret = js_proxy_call_trap(ctx, method, s->handler, 1, (JSValueConst *)&s->target);
     if (JS_IsException(ret))
         return ret;
     if (JS_VALUE_GET_TAG(ret) != JS_TAG_NULL &&
@@ -55738,7 +55795,7 @@ static int js_proxy_set_prototype(JSContext *ctx, JSValueConst obj,
         return JS_SetPrototypeInternal(ctx, s->target, proto_val, FALSE);
     args[0] = s->target;
     args[1] = proto_val;
-    ret = JS_CallFree(ctx, method, s->handler, 2, args);
+    ret = js_proxy_call_trap(ctx, method, s->handler, 2, args);
     if (JS_IsException(ret))
         return -1;
     res = JS_ToBoolFree(ctx, ret);
@@ -55773,7 +55830,7 @@ static int js_proxy_is_extensible(JSContext *ctx, JSValueConst obj)
         return -1;
     if (JS_IsUndefined(method))
         return JS_IsExtensible(ctx, s->target);
-    ret = JS_CallFree(ctx, method, s->handler, 1, (JSValueConst *)&s->target);
+    ret = js_proxy_call_trap(ctx, method, s->handler, 1, (JSValueConst *)&s->target);
     if (JS_IsException(ret))
         return -1;
     res = JS_ToBoolFree(ctx, ret);
@@ -55799,7 +55856,7 @@ static int js_proxy_prevent_extensions(JSContext *ctx, JSValueConst obj)
         return -1;
     if (JS_IsUndefined(method))
         return JS_PreventExtensions(ctx, s->target);
-    ret = JS_CallFree(ctx, method, s->handler, 1, (JSValueConst *)&s->target);
+    ret = js_proxy_call_trap(ctx, method, s->handler, 1, (JSValueConst *)&s->target);
     if (JS_IsException(ret))
         return -1;
     res = JS_ToBoolFree(ctx, ret);
@@ -55836,7 +55893,7 @@ static int js_proxy_has(JSContext *ctx, JSValueConst obj, JSAtom atom)
     }
     args[0] = s->target;
     args[1] = atom_val;
-    ret1 = JS_CallFree(ctx, method, s->handler, 2, args);
+    ret1 = js_proxy_call_trap(ctx, method, s->handler, 2, args);
     JS_FreeValue(ctx, atom_val);
     if (JS_IsException(ret1))
         return -1;
@@ -55888,7 +55945,7 @@ static JSValue js_proxy_get(JSContext *ctx, JSValueConst obj, JSAtom atom,
     args[0] = s->target;
     args[1] = atom_val;
     args[2] = receiver;
-    ret = JS_CallFree(ctx, method, s->handler, 3, args);
+    ret = js_proxy_call_trap(ctx, method, s->handler, 3, args);
     JS_FreeValue(ctx, atom_val);
     if (JS_IsException(ret))
         return JS_EXCEPTION;
@@ -55940,7 +55997,7 @@ static int js_proxy_set(JSContext *ctx, JSValueConst obj, JSAtom atom,
     args[1] = atom_val;
     args[2] = value;
     args[3] = receiver;
-    ret1 = JS_CallFree(ctx, method, s->handler, 4, args);
+    ret1 = js_proxy_call_trap(ctx, method, s->handler, 4, args);
     JS_FreeValue(ctx, atom_val);
     if (JS_IsException(ret1))
         return -1;
@@ -56073,7 +56130,7 @@ static int js_proxy_get_own_property(JSContext *ctx, JSPropertyDescriptor *pdesc
     }
     args[0] = s->target;
     args[1] = prop_val;
-    trap_result_obj = JS_CallFree(ctx, method, s->handler, 2, args);
+    trap_result_obj = js_proxy_call_trap(ctx, method, s->handler, 2, args);
     JS_FreeValue(ctx, prop_val);
     if (JS_IsException(trap_result_obj))
         return -1;
@@ -56202,7 +56259,7 @@ static int js_proxy_define_own_property(JSContext *ctx, JSValueConst obj,
     args[0] = s->target;
     args[1] = prop_val;
     args[2] = desc_val;
-    ret1 = JS_CallFree(ctx, method, s->handler, 3, args);
+    ret1 = js_proxy_call_trap(ctx, method, s->handler, 3, args);
     JS_FreeValue(ctx, prop_val);
     JS_FreeValue(ctx, desc_val);
     if (JS_IsException(ret1))
@@ -56275,7 +56332,7 @@ static int js_proxy_delete_property(JSContext *ctx, JSValueConst obj,
     }
     args[0] = s->target;
     args[1] = atom_val;
-    ret = JS_CallFree(ctx, method, s->handler, 2, args);
+    ret = js_proxy_call_trap(ctx, method, s->handler, 2, args);
     JS_FreeValue(ctx, atom_val);
     if (JS_IsException(ret))
         return -1;
@@ -56338,7 +56395,7 @@ static int js_proxy_get_own_property_names(JSContext *ctx,
                                       JS_VALUE_GET_OBJ(s->target),
                                       JS_GPN_STRING_MASK | JS_GPN_SYMBOL_MASK);
     }
-    prop_array = JS_CallFree(ctx, method, s->handler, 1, (JSValueConst *)&s->target);
+    prop_array = js_proxy_call_trap(ctx, method, s->handler, 1, (JSValueConst *)&s->target);
     if (JS_IsException(prop_array))
         return -1;
     /* CreateListFromArrayLike() requires an object */
@@ -56469,7 +56526,7 @@ static JSValue js_proxy_call_constructor(JSContext *ctx, JSValueConst func_obj,
     args[0] = s->target;
     args[1] = arg_array;
     args[2] = new_target;
-    ret = JS_Call(ctx, method, s->handler, 3, args);
+    ret = js_call_indirect(ctx, method, s->handler, 3, args);
     if (!JS_IsException(ret) && JS_VALUE_GET_TAG(ret) != JS_TAG_OBJECT) {
         JS_FreeValue(ctx, ret);
         ret = JS_ThrowTypeErrorNotAnObject(ctx);
@@ -56499,7 +56556,7 @@ static JSValue js_proxy_call(JSContext *ctx, JSValueConst func_obj,
         return JS_ThrowTypeError(ctx, "not a function");
     }
     if (JS_IsUndefined(method))
-        return JS_Call(ctx, s->target, this_obj, argc, argv);
+        return js_call_indirect(ctx, s->target, this_obj, argc, argv);
     arg_array = js_create_array(ctx, argc, argv);
     if (JS_IsException(arg_array)) {
         ret = JS_EXCEPTION;
@@ -56508,7 +56565,7 @@ static JSValue js_proxy_call(JSContext *ctx, JSValueConst func_obj,
     args[0] = s->target;
     args[1] = this_obj;
     args[2] = arg_array;
-    ret = JS_Call(ctx, method, s->handler, 3, args);
+    ret = js_call_indirect(ctx, method, s->handler, 3, args);
  fail:
     JS_FreeValue(ctx, method);
     JS_FreeValue(ctx, arg_array);
@@ -68273,6 +68330,14 @@ void JS_SetCanCompileStrings(JSRuntime *rt, JSCanCompileStrings *fn)
 JSContext *JS_GetCallerRealm(JSContext *ctx)
 {
     JSContext *caller = ctx->rt->cfunc_caller_realm;
+    JSStackFrame *sf = ctx->rt->current_stack_frame;
+
+    if (sf && !JS_GetFunctionBytecode(sf->cur_func))
+        sf = sf->prev_frame;
+    while (sf && js_frame_is_builtin(sf))
+        sf = sf->prev_frame;
+    if (sf && JS_GetFunctionBytecode(sf->cur_func))
+        return JS_GetFunctionRealm(ctx, sf->cur_func);
     return caller ? caller : ctx;
 }
 
@@ -68450,6 +68515,15 @@ static JSStackFrame *js_function_frame(JSStackFrame *sf)
     return sf;
 }
 
+static BOOL js_frame_is_builtin(JSStackFrame *sf)
+{
+    JSObject *f;
+    if (JS_VALUE_GET_TAG(sf->cur_func) != JS_TAG_OBJECT)
+        return FALSE;
+    f = JS_VALUE_GET_OBJ(sf->cur_func);
+    return !js_class_has_bytecode(f->class_id) && !f->is_host_function;
+}
+
 /* Whether the property access now running is the embedder's: made from C
    outside any function, by one of the embedder's C functions, or by engine
    code compiled from hidden source. A built-in never is, whoever called
@@ -68458,18 +68532,48 @@ static JSStackFrame *js_function_frame(JSStackFrame *sf)
    script is on the stack. */
 bool JS_IsHostAccess(JSContext *ctx)
 {
-    JSStackFrame *sf = js_function_frame(ctx->rt->current_stack_frame);
+    JSRuntime *rt = ctx->rt;
+    JSStackFrame *sf = js_function_frame(rt->current_stack_frame);
+    if (rt->host_frame && rt->host_frame == rt->current_stack_frame)
+        return true;
     return !sf || js_function_is_host(JS_VALUE_GET_OBJ(sf->cur_func));
 }
 
+/* The engine calls the embedder's exotic property hooks and its promise
+   rejection tracker without a frame, so their accesses count as those of the
+   script or built-in that caused the call. Until JS_LeaveHostScope they are
+   the embedder's. Functions called in between have frames of their own and
+   are judged as usual. */
+JSHostScope JS_EnterHostScope(JSContext *ctx)
+{
+    JSRuntime *rt = ctx->rt;
+    JSHostScope saved = { rt->host_frame, rt->page_key.frame,
+                          rt->page_key.prop };
+    rt->host_frame = rt->current_stack_frame;
+    rt->page_key.frame = NULL;
+    rt->page_key.prop = JS_ATOM_NULL;
+    return saved;
+}
+
+void JS_LeaveHostScope(JSContext *ctx, JSHostScope saved)
+{
+    JSRuntime *rt = ctx->rt;
+    rt->host_frame = saved.host_frame;
+    rt->page_key.frame = saved.page_key_frame;
+    rt->page_key.prop = saved.page_key_prop;
+}
+
 /* Whether engine code compiled from hidden source itself called the C
-   function now running. A call from C does not count, because that is also
-   how a page's listeners, timers and promise reactions are called. */
+   function now running, with no bound function or proxy between. A call from
+   C does not count, because that is also how a page's listeners, timers and
+   promise reactions are called. */
 bool JS_IsHostCaller(JSContext *ctx)
 {
     JSStackFrame *sf = js_function_frame(ctx->rt->current_stack_frame);
     JSObject *f;
-    sf = sf ? js_function_frame(sf->prev_frame) : NULL;
+    if (!sf || (sf->js_mode & JS_MODE_INDIRECT))
+        return false;
+    sf = js_function_frame(sf->prev_frame);
     if (!sf)
         return false;
     f = JS_VALUE_GET_OBJ(sf->cur_func);
@@ -68489,27 +68593,31 @@ static BOOL js_builtin_serves_host(JSContext *ctx)
     return TRUE;
 }
 
-/* Whether a page script runs anywhere on the stack, however deep under the
-   embedder's own code. */
+/* Whether a page script, or a built-in that may run on a page's behalf, is
+   anywhere on the stack, however deep under the embedder's own code. A
+   built-in counts unless an engine script calls it to run a function of the
+   engine's scripts. */
 bool JS_IsPageCodeOnStack(JSContext *ctx)
 {
     JSStackFrame *sf = ctx->rt->current_stack_frame;
-    for (sf = js_function_frame(sf); sf; sf = js_function_frame(sf->prev_frame)) {
+    BOOL after_builtin = FALSE, runs_script = FALSE;
+    for (; (sf = js_function_frame(sf)); sf = sf->prev_frame) {
         JSObject *f = JS_VALUE_GET_OBJ(sf->cur_func);
-        if (js_class_has_bytecode(f->class_id) && !js_function_is_host(f))
+        BOOL is_script = js_class_has_bytecode(f->class_id);
+        if (is_script && !js_function_is_host(f))
             return true;
+        if (!is_script && (sf->js_mode & JS_MODE_INDIRECT))
+            return true;
+        if (!is_script && !f->is_host_function) {
+            after_builtin = TRUE;
+            continue;
+        }
+        if (after_builtin && !(is_script && runs_script))
+            return true;
+        after_builtin = FALSE;
+        runs_script = is_script;
     }
-    return false;
-}
-
-/* A copy of a built-in that acts as the embedder. Engine code calls it where
-   it must reach engine-private state; never hand it to a page. */
-JSValue JS_NewHostBuiltin(JSContext *ctx, JSValueConst func)
-{
-    JSValue copy = JS_CloneCFunction(ctx, func);
-    if (JS_VALUE_GET_TAG(copy) == JS_TAG_OBJECT)
-        JS_VALUE_GET_OBJ(copy)->is_host_function = TRUE;
-    return copy;
+    return after_builtin;
 }
 
 /* Whether fn is the embedder's: one of its C functions or a function
@@ -68531,10 +68639,111 @@ static JSAtom js_access_atom(JSContext *ctx, JSAtom prop)
 
     if (likely(!js_atom_is_engine_private(rt, prop)) || !JS_IsHostAccess(ctx))
         return prop;
+    if (rt->page_key.prop == prop &&
+        rt->page_key.frame == rt->current_stack_frame)
+        return prop;
     for (i = 0; i < rt->engine_private_count; i++)
         if (rt->engine_private[i].name == prop)
             return rt->engine_private[i].shadow;
     return prop;
+}
+
+/* Until js_page_key_end, prop is a plain property name in the running
+   function, also when that is the embedder's: the key was computed while the
+   script ran, so a page may have chosen it. Functions called in between have
+   frames of their own and are not affected. */
+static JSPageKey js_page_key_begin(JSContext *ctx, JSAtom prop)
+{
+    JSRuntime *rt = ctx->rt;
+    JSPageKey saved = rt->page_key;
+
+    if (unlikely(js_atom_is_engine_private(rt, prop))) {
+        rt->page_key.frame = rt->current_stack_frame;
+        rt->page_key.prop = prop;
+    }
+    return saved;
+}
+
+static void js_page_key_end(JSContext *ctx, JSPageKey saved)
+{
+    ctx->rt->page_key = saved;
+}
+
+/* JS_GetProperty() and its siblings for a key the embedder did not choose
+   itself: it always names the page's property, never an engine-private one. */
+JSValue JS_GetPageProperty(JSContext *ctx, JSValueConst obj, JSAtom prop)
+{
+    JSPageKey saved = js_page_key_begin(ctx, prop);
+    JSValue val = JS_GetProperty(ctx, obj, prop);
+    js_page_key_end(ctx, saved);
+    return val;
+}
+
+JSValue JS_GetPagePropertyStr(JSContext *ctx, JSValueConst obj,
+                              const char *prop)
+{
+    JSAtom atom = JS_NewAtom(ctx, prop);
+    JSValue val;
+
+    if (atom == JS_ATOM_NULL)
+        return JS_EXCEPTION;
+    val = JS_GetPageProperty(ctx, obj, atom);
+    JS_FreeAtom(ctx, atom);
+    return val;
+}
+
+int JS_GetOwnPageProperty(JSContext *ctx, JSPropertyDescriptor *desc,
+                          JSValueConst obj, JSAtom prop)
+{
+    JSPageKey saved = js_page_key_begin(ctx, prop);
+    int ret = JS_GetOwnProperty(ctx, desc, obj, prop);
+    js_page_key_end(ctx, saved);
+    return ret;
+}
+
+int JS_DefinePageProperty(JSContext *ctx, JSValueConst obj, JSAtom prop,
+                          JSValueConst val, JSValueConst getter,
+                          JSValueConst setter, int flags)
+{
+    JSPageKey saved = js_page_key_begin(ctx, prop);
+    int ret = JS_DefineProperty(ctx, obj, prop, val, getter, setter, flags);
+    js_page_key_end(ctx, saved);
+    return ret;
+}
+
+/* val is freed */
+int JS_DefinePagePropertyValue(JSContext *ctx, JSValueConst obj, JSAtom prop,
+                               JSValue val, int flags)
+{
+    JSPageKey saved = js_page_key_begin(ctx, prop);
+    int ret = JS_DefinePropertyValue(ctx, obj, prop, val, flags);
+    js_page_key_end(ctx, saved);
+    return ret;
+}
+
+/* val is freed */
+int JS_DefinePagePropertyValueStr(JSContext *ctx, JSValueConst obj,
+                                  const char *prop, JSValue val, int flags)
+{
+    JSAtom atom = JS_NewAtom(ctx, prop);
+    int ret;
+
+    if (atom == JS_ATOM_NULL) {
+        JS_FreeValue(ctx, val);
+        return -1;
+    }
+    ret = JS_DefinePagePropertyValue(ctx, obj, atom, val, flags);
+    JS_FreeAtom(ctx, atom);
+    return ret;
+}
+
+int JS_DeletePageProperty(JSContext *ctx, JSValueConst obj, JSAtom prop,
+                          int flags)
+{
+    JSPageKey saved = js_page_key_begin(ctx, prop);
+    int ret = JS_DeleteProperty(ctx, obj, prop, flags);
+    js_page_key_end(ctx, saved);
+    return ret;
 }
 
 /* Makes name engine-private in ctx's runtime (see js_access_atom). Call it
@@ -68658,6 +68867,12 @@ JSValue JS_GetErrorFrames(JSContext *ctx, JSValueConst val)
     frames = JS_NewString(ctx, js_error_stack_frames(str));
     JS_FreeCString(ctx, str);
     return frames;
+}
+
+void JS_CaptureErrorStack(JSContext *ctx, JSValueConst error)
+{
+    if (is_backtrace_needed(ctx, error))
+        build_backtrace(ctx, error, NULL, 0, 0, 0);
 }
 
 /* The locale Intl and the toLocale functions use when a script names

@@ -33,8 +33,7 @@ typedef pthread_once_t js_once_t;
 #define JS_CAGE_MIN_BLOCK 16u
 #define JS_CAGE_BITMAP_WORDS (JS_CAGE_SLAB_SIZE / JS_CAGE_MIN_BLOCK / 64)
 #define JS_CAGE_GUARD_SIZE ((size_t)32 << 30)
-#define JS_CAGE_MAX_SIZE ((size_t)1 << 32)
-#define JS_CAGE_MIN_SIZE ((size_t)1 << 30)
+#define JS_CAGE_SIZE ((size_t)1 << 32)
 #define JS_CAGE_COMMITTED_CACHE 32
 #define JS_CAGE_ALL_SLABS_FREE ((uint16_t)0xffff)
 
@@ -208,17 +207,7 @@ static void js_cage_os_decommit(void *ptr, size_t len)
 
 static void js_cage_init_once(void)
 {
-    size_t size = JS_CAGE_MAX_SIZE;
-    bool reserved = false;
-    while (size >= JS_CAGE_MIN_SIZE) {
-        size_t guard = size < JS_CAGE_GUARD_SIZE ? size : JS_CAGE_GUARD_SIZE;
-        if (js_cage_os_reserve(size, guard)) {
-            reserved = true;
-            break;
-        }
-        size >>= 1;
-    }
-    if (!reserved) {
+    if (!js_cage_os_reserve(JS_CAGE_SIZE, JS_CAGE_GUARD_SIZE)) {
         fprintf(stderr, "quickjs: could not reserve the heap cage address range\n");
         return;
     }
@@ -316,6 +305,11 @@ static JSCageChunk *js_cage_acquire_chunks(JSCageHeap *heap, uint32_t n)
         js_mutex_unlock(&g_cage.lock);
         return NULL;
     }
+    JSCageChunk *chunk = calloc(1, sizeof(*chunk));
+    if (!chunk) {
+        js_mutex_unlock(&g_cage.lock);
+        return NULL;
+    }
     uint32_t fresh = 0;
     for (uint32_t i = index; i < index + n; i++) {
         if (js_bit_test(g_cage.committed_bits, i)) {
@@ -330,6 +324,7 @@ static JSCageChunk *js_cage_acquire_chunks(JSCageHeap *heap, uint32_t n)
             js_cage_os_decommit(js_cage_chunk_addr(index), (size_t)n << JS_CAGE_CHUNK_SHIFT);
             g_cage.committed_bytes -= (size_t)(n - fresh) << JS_CAGE_CHUNK_SHIFT;
             js_mutex_unlock(&g_cage.lock);
+            free(chunk);
             return NULL;
         }
         g_cage.committed_bytes += (size_t)fresh << JS_CAGE_CHUNK_SHIFT;
@@ -337,13 +332,6 @@ static JSCageChunk *js_cage_acquire_chunks(JSCageHeap *heap, uint32_t n)
     for (uint32_t i = index; i < index + n; i++)
         js_bit_clear(g_cage.free_bits, i);
     g_cage.scan_hint = index + n;
-    JSCageChunk *chunk = calloc(1, sizeof(*chunk));
-    if (!chunk) {
-        for (uint32_t i = index; i < index + n; i++)
-            js_bit_set(g_cage.free_bits, i);
-        js_mutex_unlock(&g_cage.lock);
-        return NULL;
-    }
     chunk->heap = heap;
     chunk->index = index;
     chunk->huge_chunks = n > 1 ? n : 0;
@@ -614,6 +602,8 @@ void js_cage_free(void *ptr)
     if (off % size)
         js_cage_corrupt("misaligned free", ptr);
     uint32_t block = off / size;
+    if (block >= slab->n_blocks)
+        js_cage_corrupt("free past the last block", ptr);
     if (!js_bit_test(slab->bits, block))
         js_cage_corrupt("double free", ptr);
     js_bit_clear(slab->bits, block);

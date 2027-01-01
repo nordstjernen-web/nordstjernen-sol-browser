@@ -50,6 +50,9 @@ gboolean ns_csp_allows_import(const ns_csp *csp, const char *resource_url,
 
 gboolean ns_csp_script_nonce_valid(const ns_csp *csp, const char *nonce);
 
+gboolean ns_csp_inline_speculation_rules_allowed(const ns_csp *csp,
+                                                const char *body, gsize body_len,
+                                                const char *nonce);
 gboolean ns_csp_inline_script_allowed(const ns_csp *csp,
                                       const char *body, gsize body_len,
                                       const char *nonce);

@@ -142,18 +142,19 @@ Declared in `src/quickjs-bellard/quickjs.h`:
 | Hook | Purpose |
 |---|---|
 | `JS_EVAL_FLAG_HIDE_SOURCE` | compiles a script as the embedder's own code: its functions keep no source, so `Function.prototype.toString` reports them as native, and they are left out of a page's stack traces |
-| `JS_IsHostAccess`, `JS_IsHostCaller`, `JS_IsEngineFunction` | tell the embedder's property accesses and callers from a page's: C functions made after the built-ins and hidden-source code are the embedder's. Only the innermost function counts, and a built-in is never the embedder's, whoever called it: a page can hand the embedder a bound built-in as a listener, a timer or a promise reaction. `JS_IsHostCaller` is true only for a direct call from hidden-source code |
-| `JS_NewHostBuiltin` | a copy of a built-in that does act as the embedder, for engine scripts that must reach private state through `Object.defineProperty` or `Object.setPrototypeOf` (`__ndDefineProperty`, `__ndSetPrototypeOf`); never hand one to a page |
+| `JS_IsHostAccess`, `JS_IsHostCaller`, `JS_IsEngineFunction` | tell the embedder's property accesses and callers from a page's: C functions made after the built-ins and hidden-source code are the embedder's. Only the innermost function counts, and a built-in is never the embedder's, whoever called it: a page can hand the embedder a bound built-in as a listener, a timer or a promise reaction, and hidden-source code also runs callbacks the page chose. `JS_IsHostCaller` is true only for a direct call from hidden-source code, with no bound function or proxy between. Engine scripts therefore store private names by assignment, or with `__ndDefineState` and `__ndSetPrototypeOf` in place of `Object.defineProperty` and `Object.setPrototypeOf`, and send trusted events with `__ndDispatchEngineEvent`; these functions do nothing for any other caller |
+| `JS_EnterHostScope`, `JS_LeaveHostScope` | make the C code between them count as the embedder's. The engine calls exotic property hooks such as `get_own_property` and the promise rejection tracker without a frame, so their accesses otherwise count as those of the script that caused the call. Functions called in between have frames of their own and are judged as usual |
 | `JS_NewBuiltinCFunctionData` | `JS_NewCFunctionData` for the engine's own closures, which are never the embedder's even when they are made after the built-ins |
-| `JS_AddEnginePrivateName`, `JS_GetEnginePrivateAtom` | a name that stands for a private symbol when the embedder uses it, so the state kept on platform objects is neither visible nor writable from page script. No `Proxy` trap sees such a symbol: the access goes to the target as if the trap were missing |
+| `JS_AddEnginePrivateName`, `JS_GetEnginePrivateAtom` | a name that stands for a private symbol when the embedder writes it out: as `object.name` or a variable in an engine script, or as the name passed to the C API. A page script that uses the same name gets an ordinary property. No `Proxy` trap sees such a symbol: the access goes to the target as if the trap were missing. In an engine script a key computed at run time, as in `object[key]`, `key in object`, `delete object[key]` or a spread, is never such a name, because a page may have chosen it. An exotic property hook has no frame of its own: there the name passed to the C API is the page's while a page script runs. For a single access such a hook uses the atom from `JS_GetEnginePrivateAtom`; around code that makes a realm or an event it needs `JS_EnterHostScope` |
+| `JS_GetPageProperty`, `JS_GetPagePropertyStr`, `JS_GetOwnPageProperty`, `JS_DefinePageProperty`, `JS_DefinePagePropertyValue`, `JS_DefinePagePropertyValueStr`, `JS_DeletePageProperty` | the C counterpart of a computed key: `JS_GetProperty` and the others for a key that a page supplied, such as one from `JS_GetOwnPropertyNames` on a page's object or an import name of a WebAssembly module. The plain functions would take an engine-private name for the browser's own. `JS_ParseJSON` also stores its keys this way |
 | `get_own_property_receiver` in `JSClassExoticMethods`, `JS_SetPropertyReceiver` | `[[Get]]` and `[[Set]]` with the receiver, for named access on a frame's window |
 | `JS_NewCFunctionBrand`, `JS_SetCFunctionBrand` | a native function checks that `this` belongs to its interface before it runs |
 | `JS_SetCanCompileStrings` | `eval()` and the `Function` constructors ask the browser first; a Content Security Policy without `'unsafe-eval'` refuses them with an `EvalError` |
-| `JS_GetCallerRealm`, `JS_GetFunctionRealm`, `JS_GetPendingJobRealm` | the realm of the caller of the running native function, of a function, and of the next promise job |
+| `JS_GetCallerRealm`, `JS_GetFunctionRealm`, `JS_GetPendingJobRealm` | the realm of the script that called the running native function, directly or through a built-in, of a function, and of the next promise job |
 | `JS_CloneCFunction` | a copy of a native function in another realm, for a frame's own copy of an interface |
 | `JS_RepointArrayBuffer` | moves an imported `WebAssembly.Memory` buffer to the instance's memory |
 | `JS_SetDefaultLocale`, `JS_GetDefaultLocale` | the locale `Intl` and the `toLocale*` functions use when a script names none |
-| `JS_GetErrorFrames` | an error's stored stack |
+| `JS_GetErrorFrames`, `JS_CaptureErrorStack` | an error's stored stack, and storing the current one in an error made from C |
 | `JS_SetImmutablePrototype`, `JS_AtomIsArrayIndex` | exported as they are |
 | `JS_IsDate`, `JS_IsRegExp`, `JS_IsMap`, `JS_IsSet`, `JS_IsProxy`, `JS_IsDataView`, `JS_IsArrayObject`, `JS_IsErrorObject`, `JS_GetBoxedPrimitiveKind` | exact class tests |
 | `JS_SetHeapCage`, `JS_Cage*` | the heap cage and its shared heap |
@@ -194,7 +195,7 @@ hooks leave out of the quickjs-ng-style API the binding uses:
   `is_handled` argument is `ns_js_bool` and the interrupt handler's first
   argument is `ns_js_interrupt_arg`.
 - **quickjs-ng-style additions rebuilt from public calls.** `JS_NewStringUTF16`,
-  `JS_ThrowDOMException`, `JS_IsStrictEqual`, `JS_GetVersion`,
+  `JS_IsStrictEqual`, `JS_GetVersion`,
   `JS_ToNumber`, `JS_GetPropertyInt64`, `JS_FreezeObject`,
   `JS_IsRunningScript`, `JS_GetClassCount`, `JS_NewForwarder`, and
   `JS_EvalThis2`, which pads the source with the script's line and column

@@ -17,6 +17,7 @@
 #define NS_BYTECODE_CACHE_RAM_DIVISOR 64u
 #define NS_BYTECODE_CACHE_MIN_BYTES   (32ull * 1024ull * 1024ull)
 #define NS_BYTECODE_CACHE_MAX_BYTES   (512ull * 1024ull * 1024ull)
+#define NS_BYTECODE_CACHE_ENTRY_OVERHEAD 256u
 
 typedef struct ns_bytecode_cache_entry {
     GBytes *bytes;
@@ -96,8 +97,14 @@ hash_key(const char *key, gsize len, char out[65])
     g_checksum_free(c);
 }
 
+static guint64
+entry_cost(gsize bc_len)
+{
+    return (guint64)bc_len + NS_BYTECODE_CACHE_ENTRY_OVERHEAD;
+}
+
 static void
-evict_until_fits(gsize want_bytes)
+evict_until_fits(guint64 want_bytes)
 {
     if (!g_mem) return;
     while (g_mem_bytes + want_bytes > g_budget_bytes) {
@@ -116,7 +123,7 @@ evict_until_fits(gsize want_bytes)
             }
         }
         if (!oldest_entry) break;
-        g_mem_bytes -= g_bytes_get_size(oldest_entry->bytes);
+        g_mem_bytes -= entry_cost(g_bytes_get_size(oldest_entry->bytes));
         g_hash_table_remove(g_mem, oldest_key);
     }
 }
@@ -159,11 +166,11 @@ ns_bytecode_cache_put(const char *key, gsize key_len,
         g_mutex_unlock(&g_lock);
         return;
     }
-    evict_until_fits(bc_len);
+    evict_until_fits(entry_cost(bc_len));
     ns_bytecode_cache_entry *ne = g_new0(ns_bytecode_cache_entry, 1);
     ne->bytes = g_bytes_new(bc, bc_len);
     ne->used_us = g_get_monotonic_time();
     g_hash_table_insert(g_mem, g_strdup(digest), ne);
-    g_mem_bytes += bc_len;
+    g_mem_bytes += entry_cost(bc_len);
     g_mutex_unlock(&g_lock);
 }

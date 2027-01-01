@@ -1027,9 +1027,9 @@ ns_wasm_eh_setup(JSContext *ctx, JSValueConst instance_obj,
         const char *module_name = NULL, *name = NULL;
         ns_wamr_import_tag_name(mod->module, i, &module_name, &name);
         JSValue ns = JS_IsObject(import_object)
-                         ? JS_GetPropertyStr(ctx, import_object, module_name)
+                         ? JS_GetPagePropertyStr(ctx, import_object, module_name)
                          : JS_UNDEFINED;
-        JSValue v = JS_IsObject(ns) ? JS_GetPropertyStr(ctx, ns, name)
+        JSValue v = JS_IsObject(ns) ? JS_GetPagePropertyStr(ctx, ns, name)
                                     : JS_UNDEFINED;
         JS_FreeValue(ctx, ns);
         ns_wasm_tag *t = JS_GetOpaque(v, ns_wasm_tag_class_id);
@@ -1064,8 +1064,9 @@ ns_wasm_eh_setup(JSContext *ctx, JSValueConst instance_obj,
             continue;
         wasm_export_t exp;
         wasm_runtime_get_export_type(mod->module, i, &exp);
-        if (JS_SetPropertyStr(ctx, wi->exports, exp.name,
-                              JS_DupValue(ctx, eh->tags[tag_index])) < 0)
+        if (JS_DefinePagePropertyValueStr(ctx, wi->exports, exp.name,
+                                          JS_DupValue(ctx, eh->tags[tag_index]),
+                                          JS_PROP_C_W_E) < 0)
             return FALSE;
     }
     return TRUE;
@@ -2456,10 +2457,10 @@ ns_wasm_bind_imports(JSContext *ctx, wasm_module_t module,
             return FALSE;
         }
         if (imp.kind != WASM_IMPORT_EXPORT_KIND_FUNC) {
-            JSValue ns = JS_GetPropertyStr(ctx, import_object,
-                                           imp.module_name);
-            JSValue v = JS_IsObject(ns) ? JS_GetPropertyStr(ctx, ns, imp.name)
-                                        : JS_UNDEFINED;
+            JSValue ns = JS_GetPagePropertyStr(ctx, import_object,
+                                               imp.module_name);
+            JSValue v = JS_IsObject(ns)
+                ? JS_GetPagePropertyStr(ctx, ns, imp.name) : JS_UNDEFINED;
             JS_FreeValue(ctx, ns);
             switch (imp.kind) {
             case WASM_IMPORT_EXPORT_KIND_MEMORY: {
@@ -2551,9 +2552,9 @@ ns_wasm_bind_imports(JSContext *ctx, wasm_module_t module,
             JS_FreeValue(ctx, v);
             continue;
         }
-        JSValue ns = JS_GetPropertyStr(ctx, import_object, imp.module_name);
-        JSValue fn = JS_IsObject(ns) ? JS_GetPropertyStr(ctx, ns, imp.name)
-                                     : JS_UNDEFINED;
+        JSValue ns = JS_GetPagePropertyStr(ctx, import_object, imp.module_name);
+        JSValue fn = JS_IsObject(ns)
+            ? JS_GetPagePropertyStr(ctx, ns, imp.name) : JS_UNDEFINED;
         JS_FreeValue(ctx, ns);
         if (!JS_IsFunction(ctx, fn)) {
             JS_FreeValue(ctx, fn);
@@ -2734,7 +2735,8 @@ ns_wasm_build_exports(JSContext *ctx, JSValueConst instance_obj,
                 JS_DefinePropertyValueStr(ctx, fn, "name",
                                           JS_NewString(ctx, exp.name),
                                           JS_PROP_CONFIGURABLE);
-                if (JS_SetPropertyStr(ctx, exports, exp.name, fn) < 0) {
+                if (JS_DefinePagePropertyValueStr(ctx, exports, exp.name, fn,
+                                              JS_PROP_C_W_E) < 0) {
                     JS_FreeValue(ctx, exports);
                     return JS_EXCEPTION;
                 }
@@ -2766,7 +2768,8 @@ ns_wasm_build_exports(JSContext *ctx, JSValueConst instance_obj,
                 JS_SetOpaque(mem_obj, m);
                 wi->memory_obj = JS_DupValue(ctx, mem_obj);
             }
-            if (JS_SetPropertyStr(ctx, exports, exp.name, mem_obj) < 0) {
+            if (JS_DefinePagePropertyValueStr(ctx, exports, exp.name, mem_obj,
+                                              JS_PROP_C_W_E) < 0) {
                 JS_FreeValue(ctx, exports);
                 return JS_EXCEPTION;
             }
@@ -2785,7 +2788,8 @@ ns_wasm_build_exports(JSContext *ctx, JSValueConst instance_obj,
             t->name = g_strdup(exp.name);
             t->elem_kind = wasm_table_type_get_elem_kind(exp.u.table_type);
             JS_SetOpaque(tbl_obj, t);
-            if (JS_SetPropertyStr(ctx, exports, exp.name, tbl_obj) < 0) {
+            if (JS_DefinePagePropertyValueStr(ctx, exports, exp.name, tbl_obj,
+                                              JS_PROP_C_W_E) < 0) {
                 JS_FreeValue(ctx, exports);
                 return JS_EXCEPTION;
             }
@@ -2807,7 +2811,8 @@ ns_wasm_build_exports(JSContext *ctx, JSValueConst instance_obj,
             g->name = g_strdup(exp.name);
             g->ref_value = JS_UNDEFINED;
             JS_SetOpaque(g_obj, g);
-            if (JS_SetPropertyStr(ctx, exports, exp.name, g_obj) < 0) {
+            if (JS_DefinePagePropertyValueStr(ctx, exports, exp.name, g_obj,
+                                              JS_PROP_C_W_E) < 0) {
                 JS_FreeValue(ctx, exports);
                 return JS_EXCEPTION;
             }

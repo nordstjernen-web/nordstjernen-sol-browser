@@ -82,6 +82,7 @@ typedef void (*ns_node_invalidator)(ns_node *self);
 #define NS_NODE_MATHML_NS      (1u << 16)
 #define NS_NODE_CMD_CSS_STYLING (1u << 29)
 #define NS_NODE_CMD_PARAGRAPH_P (1u << 30)
+#define NS_NODE_HIDDEN_FROM_PAGE (1u << 31)
 
 #define NS_SVG_NAMESPACE    "http://www.w3.org/2000/svg"
 #define NS_MATHML_NAMESPACE "http://www.w3.org/1998/Math/MathML"

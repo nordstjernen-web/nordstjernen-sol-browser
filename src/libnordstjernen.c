@@ -1155,11 +1155,22 @@ browser_allows_navigation_url(ns_browser *b, const char *url)
 }
 
 static gboolean
+browser_opens_data_document(const char *from, const char *url)
+{
+    if (!url || g_ascii_strncasecmp(url, "data:", 5) != 0) return FALSE;
+    if (!from) return TRUE;
+    gsize len = strcspn(url, "#");
+    return !ns_net_url_is_chrome_page(from) &&
+           (strcspn(from, "#") != len || strncmp(from, url, len) != 0);
+}
+
+static gboolean
 browser_js_popup_allowed(const char *url, const char *opener_url, gpointer ud)
 {
     ns_browser *b = ud;
     const char *from = opener_url ? opener_url : (b ? b->base_url : NULL);
-    return browser_allows_navigation_from(from, url, FALSE);
+    return browser_allows_navigation_from(from, url, FALSE) &&
+           !browser_opens_data_document(from, url);
 }
 
 static char *
@@ -1178,6 +1189,8 @@ browser_resolve_navigation(ns_browser *b, const char *href)
 static void
 browser_set_pending_nav(ns_browser *b, char *url)
 {
+    if (browser_opens_data_document(b->base_url, url))
+        g_clear_pointer(&url, g_free);
     g_free(b->pending_nav);
     b->pending_nav = url;
     g_free(b->pending_nav_initiator);
@@ -1551,6 +1564,8 @@ browser_arm_declarative_refresh(ns_browser *b, const char *header_value)
     if (!armed) return;
     if (target) {
         b->refresh_url = browser_resolve_navigation(b, target);
+        if (browser_opens_data_document(b->base_url, b->refresh_url))
+            g_clear_pointer(&b->refresh_url, g_free);
         g_free(target);
         if (!b->refresh_url) return;
     } else {
@@ -5381,13 +5396,15 @@ browser_perform_form_navigation(ns_browser *b, const ns_node *form,
             b->dirty = TRUE;
             return;
         }
-        g_free(b->pending_post_body);
-        g_free(b->pending_post_ct);
-        b->pending_post_len = sub.body_len;
-        b->pending_post_body = g_steal_pointer(&sub.body);
-        b->pending_post_ct = g_steal_pointer(&sub.content_type);
         ns_js_note_nav_initiator(b->js, ns_js_enclosing_frame(form), FALSE);
         browser_set_pending_nav(b, abs_action);
+        if (b->pending_nav) {
+            g_free(b->pending_post_body);
+            g_free(b->pending_post_ct);
+            b->pending_post_len = sub.body_len;
+            b->pending_post_body = g_steal_pointer(&sub.body);
+            b->pending_post_ct = g_steal_pointer(&sub.content_type);
+        }
         ns_js_form_submission_clear(&sub);
         return;
     }

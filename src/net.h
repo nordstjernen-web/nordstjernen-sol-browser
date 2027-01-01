@@ -233,6 +233,9 @@ char **ns_net_image_request_headers(const char *url, const char *doc_url,
                                     const char *priority_hint,
                                     gboolean anonymous);
 gboolean ns_net_crossorigin_is_anonymous(const char *crossorigin);
+gboolean ns_net_crossorigin_uses_credentials(const char *crossorigin);
+char **ns_net_module_request_headers(const char *url, const char *doc_url,
+                                     gboolean use_credentials);
 
 gboolean ns_net_request_shared(const char        *url,
                                const char        *top_url,
