@@ -644,6 +644,7 @@ static void
 ns_wa_sum_inputs(JSContext *ctx, JSValueConst node, uint32_t frames,
                  double rate, float *out, ns_wa_walk *walk)
 {
+    if (walk->depth >= NS_WA_MAX_DEPTH) return;
     JSValue ins = ns_wa_get(ctx, node, "_inputs");
     if (!JS_IsObject(ins)) { JS_FreeValue(ctx, ins); return; }
     uint32_t n = ns_wa_length(ctx, ins);
@@ -858,9 +859,7 @@ static void
 ns_wa_render(JSContext *ctx, JSValueConst node, uint32_t frames,
              double rate, float *out, ns_wa_walk *walk)
 {
-    if (walk->depth > NS_WA_MAX_DEPTH || walk->renders_left == 0 ||
-        walk->failed || !JS_IsObject(node))
-        return;
+    if (walk->renders_left == 0 || walk->failed || !JS_IsObject(node)) return;
     if (ns_js_interrupt_due(js_from_ctx(ctx))) {
         walk->failed = TRUE;
         return;
