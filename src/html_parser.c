@@ -1050,16 +1050,17 @@ ns_html_named_char_ref(const char *name, gsize len)
     return ns_rs_html_named_char_ref(name, len);
 }
 
-static gboolean
-ns_mime_is_xhtml(const char *content_type)
+const char *
+ns_mime_xml_essence(const char *content_type)
 {
-    static const char xhtml[] = "application/xhtml+xml";
-    if (!content_type) return FALSE;
+    if (!content_type) return NULL;
     while (g_ascii_isspace(*content_type)) content_type++;
-    if (g_ascii_strncasecmp(content_type, xhtml, sizeof xhtml - 1) != 0)
-        return FALSE;
-    char next = content_type[sizeof xhtml - 1];
-    return next == '\0' || next == ';' || g_ascii_isspace(next);
+    g_autofree char *mime =
+        g_ascii_strdown(content_type, strcspn(content_type, "; \t\r\n"));
+    if (!g_str_has_suffix(mime, "+xml") && strcmp(mime, "text/xml") != 0 &&
+        strcmp(mime, "application/xml") != 0)
+        return NULL;
+    return g_intern_string(mime);
 }
 
 static void
@@ -1092,10 +1093,12 @@ ns_parse_document_for_type(const char *input, gssize len,
 {
     if (!input) return NULL;
     size_t n = (len < 0) ? strlen(input) : (size_t)len;
-    ns_node *doc = ns_mime_is_xhtml(content_type)
+    const char *xml_type = ns_mime_xml_essence(content_type);
+    ns_node *doc = xml_type
         ? ns_xhtml_parse_document(input, n, scripting) : NULL;
-    return doc ? doc : ns_html_parse_with_scripting(input, (gssize)n,
-                                                    scripting);
+    if (!doc) return ns_html_parse_with_scripting(input, (gssize)n, scripting);
+    ns_node_extra_get(doc)->xml_type = xml_type;
+    return doc;
 }
 
 static ns_node *

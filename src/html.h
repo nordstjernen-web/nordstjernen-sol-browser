@@ -15,6 +15,7 @@ G_BEGIN_DECLS
 ns_node *ns_html_parse(const char *input, gssize len);
 ns_node *ns_html_parse_with_scripting(const char *input, gssize len,
                                       gboolean scripting);
+const char *ns_mime_xml_essence(const char *content_type);
 ns_node *ns_parse_document_for_type(const char *input, gssize len,
                                     const char *content_type,
                                     gboolean scripting);

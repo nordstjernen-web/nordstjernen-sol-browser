@@ -599,7 +599,7 @@
   function addCss(fr, text) {
     var D = fr.D;
     if (!D || !text) return;
-    var el = D.createElement('style');
+    var el = D.createElementNS('http://www.w3.org/1999/xhtml', 'style');
     el.textContent = text;
     (D.head || D.documentElement || D).appendChild(el);
     fr.css.push({ text: text, el: el });
@@ -794,11 +794,11 @@
     var X = H.X[i], top = H.frames.filter(function (fr) { return fr.id === 0; })[0];
     if (!top || !top.D || !X.popup) return;
     var D = top.D, url = X.origin + '/' + String(X.popup).replace(/^\/+/, '');
-    var host = D.createElement('div');
+    var host = D.createElementNS('http://www.w3.org/1999/xhtml', 'div');
     host.setAttribute('style', 'all:initial;position:fixed;top:6px;right:6px;z-index:2147483647;' +
       'background:#fff;border-radius:8px;overflow:hidden;' +
       'box-shadow:0 6px 28px rgba(0,0,0,.4),0 0 0 1px rgba(0,0,0,.25);');
-    var view = D.createElement('iframe');
+    var view = D.createElementNS('http://www.w3.org/1999/xhtml', 'iframe');
     view.setAttribute('style', 'all:initial;display:block;border:0;width:340px;height:420px;');
     X.grant(X.popup);
     view.src = url;

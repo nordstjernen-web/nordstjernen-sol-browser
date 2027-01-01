@@ -75415,8 +75415,10 @@ ns_js_install_document(ns_js *js, ns_node *doc, const char *base_url)
     JS_DefinePropertyValueStr(ctx, document, "inputEncoding",
                               JS_NewString(ctx, doc_charset), JS_PROP_C_W_E);
     gboolean xml_doc = doc && (doc->flags & NS_NODE_XML_DOC);
+    const char *xml_type = xml_doc && doc->extra ? doc->extra->xml_type : NULL;
     JS_DefinePropertyValueStr(ctx, document, "contentType",
-        JS_NewString(ctx, xml_doc ? "application/xhtml+xml" : "text/html"),
+        JS_NewString(ctx, xml_type ? xml_type
+                          : xml_doc ? "application/xhtml+xml" : "text/html"),
         JS_PROP_C_W_E);
     if (xml_doc)
         JS_DefinePropertyValueStr(ctx, document, "__ndXmlDoc", JS_TRUE, 0);
@@ -76318,7 +76320,7 @@ static const char ns_interface_links_src[] =
     "    'experimental-webgl': 'WebGLRenderingContext', 'webgl2': 'WebGL2RenderingContext',"
     "    'bitmaprenderer': 'ImageBitmapRenderingContext' };"
     "  try {"
-    "    var cv = G.document && G.document.createElement('canvas');"
+    "    var cv = G.document && G.document.createElementNS('http://www.w3.org/1999/xhtml', 'canvas');"
     "    var cvOwner = cv && owner(cv, 'getContext');"
     "    if (cvOwner && cvOwner !== cv) wrap(cvOwner, 'getContext', function(r, a){"
     "      var n = ctxIface[String(a[0]).toLowerCase()];"

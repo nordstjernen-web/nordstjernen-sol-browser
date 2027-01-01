@@ -3,6 +3,11 @@ Changelog:
 
 1.0.62-dev:
 ======
+* SVG: a `.svg` address opens as a document, so its inline scripts run. It
+  used to open as a picture on a dark page. Files that are not well-formed
+  still do.
+* `document.contentType` of a page served as `application/xml`, `text/xml`
+  or `image/svg+xml` is that type, where it was `application/xhtml+xml`.
 * MCP server: with `--mcp --headless`, text from a page's renderer is
   repaired when it is not valid UTF-8. The `console` tool counted
   characters in it as it came, so a renderer taken over by a page could

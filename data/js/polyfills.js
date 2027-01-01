@@ -10,6 +10,10 @@
         return fn;
     }
 
+    function createHtmlElement(doc, name) {
+        return doc.createElementNS('http://www.w3.org/1999/xhtml', name);
+    }
+
     if (typeof global.PerformanceObserver === 'function' &&
         !Array.isArray(global.PerformanceObserver.supportedEntryTypes)) {
         try {
@@ -764,7 +768,7 @@
         if (typeof global.__ndMseTypeSupported === 'function')
             return !!global.__ndMseTypeSupported(raw);
         var probe = global.document && global.document.createElement &&
-            global.document.createElement(mime.indexOf('audio/') === 0 ? 'audio' : 'video');
+            createHtmlElement(global.document, mime.indexOf('audio/') === 0 ? 'audio' : 'video');
         if (probe && typeof probe.canPlayType === 'function' &&
             probe.canPlayType(raw))
             return true;
@@ -2042,7 +2046,7 @@
     replaceCtor('XMLSerializer', XMLSerializer);
 
     try {
-        var probe = global.document && global.document.createElement('div');
+        var probe = global.document && createHtmlElement(global.document, 'div');
         var eventTargetProto = probe && Object.getPrototypeOf(probe);
         if (eventTargetProto) {
             var origAEL = eventTargetProto.addEventListener;
@@ -2125,7 +2129,7 @@
     try {
         var doc = global.document;
         if (doc && doc.createElement) {
-            var probe = doc.createElement('div');
+            var probe = createHtmlElement(doc, 'div');
             var elementProto = Object.getPrototypeOf(probe);
             if (elementProto) {
                 var onProps = [
@@ -7996,7 +8000,7 @@
             for (var i = 0; i < sheets.length; i++) {
                 var s = sheets[i];
                 if (!s || !(s instanceof CSSStyleSheet) || s.disabled) continue;
-                var el = target.createElement('style');
+                var el = createHtmlElement(target, 'style');
                 if (typeof global.__ndAdoptStyleElement === 'function')
                     global.__ndAdoptStyleElement(el);
                 el.setAttribute('data-adopted', '');
@@ -8210,7 +8214,7 @@
         }
         function positionTryDescriptors(rule, block) {
             var d = Object.create(CSSPositionTryDescriptors.prototype);
-            var holder = document.createElement('span');
+            var holder = createHtmlElement(document, 'span');
             d.__decl = holder.style;
             d.__rule = rule;
             try { d.__decl.cssText = block; } catch (e) {}
@@ -9471,7 +9475,7 @@
         accessor(CSSKeyframeRule.prototype, 'style',
             function () {
                 if (!this.__holder) {
-                    var holder = document.createElement('span');
+                    var holder = createHtmlElement(document, 'span');
                     try { holder.style.cssText = this.__decls; } catch (e) {}
                     this.__holder = holder;
                     try {
@@ -9682,7 +9686,7 @@
                 if (kw === 'font-face') {
                     ar.__style = fontFaceDescriptors(block, ar);
                 } else if (kw === 'page') {
-                    var holder = document.createElement('span');
+                    var holder = createHtmlElement(document, 'span');
                     try { holder.style.cssText = block; } catch (e) {}
                     ar.__holder = holder;
                     ar.__style = holder.style;
@@ -9715,7 +9719,7 @@
             r.__rules = split.nested ? parseRuleList(split.nested, sheet, r, namespaces) : [];
             r.__ruleList = makeList();
             syncList(r.__ruleList, r.__rules);
-            var holder = document.createElement('span');
+            var holder = createHtmlElement(document, 'span');
             try { holder.style.cssText = split.decls; } catch (e) {}
             r.__holder = holder;
             r.__style = holder.style;
@@ -10825,9 +10829,9 @@
             if (tag === 'html' && !foreign) tag = 'body';
             var scratch;
             try {
-                scratch = foreign ? doc.createElementNS(ns, tag)
-                                  : doc.createElement(tag);
-            } catch (e) { scratch = doc.createElement('body'); }
+                scratch = doc.createElementNS(
+                    foreign ? ns : 'http://www.w3.org/1999/xhtml', tag);
+            } catch (e) { scratch = createHtmlElement(doc, 'body'); }
             scratch.innerHTML = String(html);
             var frag = ownerDoc(node).createDocumentFragment();
             while (scratch.firstChild) frag.appendChild(scratch.firstChild);
@@ -10987,7 +10991,7 @@
             value: function wrapNodeMutations() {
             delete global.__ndInstallRangeMutationHooks;
             var el;
-            try { el = doc.createElement('span'); } catch (e) { return; }
+            try { el = createHtmlElement(doc, 'span'); } catch (e) { return; }
 
             function nodeProtosWith(name) {
                 var out = [];
@@ -11300,7 +11304,7 @@
             }
             var t = el;
             while (t.lastChild && t.lastChild.nodeType === 1) t = t.lastChild;
-            t.appendChild(editDoc.createElement('br'));
+            t.appendChild(createHtmlElement(editDoc, 'br'));
         }
         function padAt(pt, host) {
             var block = blockOf(pt[0], host);
@@ -11465,7 +11469,7 @@
             var res = insertTextAt(pt, '\n', true, host);
             var node = res[0];
             if (!leafInBlock(blockOf(node, host), host, node, res[1], 1))
-                node.parentNode.insertBefore(editDoc.createElement('br'), node.nextSibling);
+                node.parentNode.insertBefore(createHtmlElement(editDoc, 'br'), node.nextSibling);
             return res;
         }
         function insertBreak(pt, host) {
@@ -11480,9 +11484,9 @@
                     idx = indexOfNode(c) + 1;
                 }
             }
-            parent.insertBefore(editDoc.createElement('br'), parent.childNodes[idx] || null);
+            parent.insertBefore(createHtmlElement(editDoc, 'br'), parent.childNodes[idx] || null);
             if (!leafInBlock(blockOf(parent, host), host, parent, idx + 1, 1))
-                parent.insertBefore(editDoc.createElement('br'), parent.childNodes[idx + 1] || null);
+                parent.insertBefore(createHtmlElement(editDoc, 'br'), parent.childNodes[idx + 1] || null);
             return [parent, idx + 1];
         }
         function hasBlockChild(el) {
@@ -11506,7 +11510,7 @@
             var next = last && !isBr(last) &&
                 adjacentLeaf(line, line, after ? indexOfNode(after) : line.childNodes.length, 1);
             if (next && !isBr(next) && !isBlockNode(next) && lineBlock(next, activeHost) === line)
-                line.insertBefore(editDoc.createElement('br'), after);
+                line.insertBefore(createHtmlElement(editDoc, 'br'), after);
             return [line, at];
         }
         function pullLine(block) {
@@ -11610,7 +11614,7 @@
                 detach(text);
             }
             if (!isBr(next) || lineBlock(next, host) !== block)
-                pt[0].insertBefore(editDoc.createElement('br'), pt[0].childNodes[pt[1]] || null);
+                pt[0].insertBefore(createHtmlElement(editDoc, 'br'), pt[0].childNodes[pt[1]] || null);
             return pt;
         }
         function showCutSpaces(pt) {
@@ -11818,7 +11822,7 @@
         var decodeProto = global.HTMLImageElement.prototype;
         try {
             if (typeof document !== 'undefined' && document.createElement) {
-                var p = Object.getPrototypeOf(document.createElement('img'));
+                var p = Object.getPrototypeOf(createHtmlElement(document, 'img'));
                 while (p && !Object.prototype.hasOwnProperty.call(p, 'decode'))
                     p = Object.getPrototypeOf(p);
                 if (p) decodeProto = p;
@@ -12087,7 +12091,7 @@
             else setTimeout(fire, 0);
         }
 
-        var proto = Object.getPrototypeOf(document.createElement('video'));
+        var proto = Object.getPrototypeOf(createHtmlElement(document, 'video'));
         var trackProto = typeof global.HTMLTrackElement === 'function'
             ? global.HTMLTrackElement.prototype : proto;
 
@@ -14196,7 +14200,7 @@
         function reviveScripts(root) {
             var scripts = root.querySelectorAll ? root.querySelectorAll('script') : [];
             Array.prototype.forEach.call(scripts, function (old) {
-                var fresh = old.ownerDocument.createElement('script');
+                var fresh = createHtmlElement(old.ownerDocument, 'script');
                 for (var i = 0; i < old.attributes.length; i++)
                     fresh.setAttribute(old.attributes[i].name, old.attributes[i].value);
                 fresh.text = old.text;

@@ -1270,16 +1270,6 @@ html_xml_root_is_renderable(const char *xml, gsize len)
     return ok;
 }
 
-static void
-html_retype_as_xhtml(ns_response *resp)
-{
-    const char *params = strchr(resp->content_type, ';');
-    char *retyped = g_strconcat("application/xhtml+xml",
-                                params ? params : "", NULL);
-    g_free(resp->content_type);
-    resp->content_type = retyped;
-}
-
 void
 ns_html_prepare_document_response(ns_response *resp)
 {
@@ -1288,6 +1278,13 @@ ns_html_prepare_document_response(ns_response *resp)
     const char *final_url = resp->final_url ? resp->final_url : "";
     char *html = NULL;
     if (html_content_type_starts(resp->content_type, "image/")) {
+        if (ns_mime_xml_essence(resp->content_type)) {
+            gsize svg_len = 0;
+            g_autofree char *svg = ns_html_decode_body_len(
+                (const char *)resp->body->data, resp->body->len,
+                resp->content_type, NULL, &svg_len);
+            if (html_xml_root_is_renderable(svg, svg_len)) return;
+        }
         html = ns_html_image_document(final_url);
     } else if (html_content_type_is_pdf(resp->content_type)) {
         g_free(resp->csp_header);
@@ -1309,7 +1306,6 @@ ns_html_prepare_document_response(ns_response *resp)
                                                 &decoded_len);
         if (html_xml_root_is_renderable(decoded, decoded_len)) {
             g_free(decoded);
-            html_retype_as_xhtml(resp);
             return;
         }
         html = ns_html_xml_document(final_url, decoded,
