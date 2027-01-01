@@ -37,6 +37,8 @@ Changelog:
 * Security: the `pattern` attribute of a form field is matched by the
   engine itself. It went through the page's `RegExp`, which a page could
   replace with a function that ran while the field was being checked.
+* Security: a constructed stylesheet used by several frames at different
+  addresses is no longer freed while one of them is still being styled.
 * Security: a page could make a built-in function act with the engine's own
   rights by handing it over as a promise reaction, a timer or a listener:
   with no page script running, the call counted as the engine's. That way a
