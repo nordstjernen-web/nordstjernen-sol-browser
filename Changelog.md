@@ -26,6 +26,9 @@ Changelog:
   it is called, not while the response arrives, where the page's script
   could free the body being read. Changing `withCredentials` during a
   request no longer affects that request's checks.
+* Security: a document without an origin of its own, such as a sandboxed
+  frame, can no longer call functions of the page that opened it. Two such
+  documents counted as the same origin.
 * Security: a page could make a built-in function act with the engine's own
   rights by handing it over as a promise reaction, a timer or a listener:
   with no page script running, the call counted as the engine's. That way a

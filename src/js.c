@@ -31396,6 +31396,7 @@ ns_popup_emit(const ns_popup_field *fields, gsize count)
 static char *
 ns_popup_realm_origin(ns_js *js, JSContext *realm)
 {
+    if (ns_js_realm_origin_is_opaque(js, realm)) return g_strdup("null");
     const char *url = ns_js_realm_url_or_current(js, realm);
     char *origin = url ? ns_url_origin_from(url) : NULL;
     return origin ? origin : g_strdup("null");
@@ -31942,7 +31943,8 @@ ns_popup_opener_call(JSContext *ctx, JSValueConst this_val, int argc,
     ns_js *js = js_from_ctx(ctx);
     if (!js || !js->opener_token || argc < 2) return JS_UNDEFINED;
     g_autofree char *sender = ns_popup_realm_origin(js, ctx);
-    if (!js->opener_origin || strcmp(sender, js->opener_origin) != 0)
+    if (!js->opener_origin || strcmp(sender, "null") == 0 ||
+        strcmp(sender, js->opener_origin) != 0)
         return ns_throw_dom_exception(ctx, "SecurityError", 18,
             "Blocked a frame from accessing a cross-origin opener.");
     g_autofree char *path = ns_popup_call_path(ctx, argv[0]);
