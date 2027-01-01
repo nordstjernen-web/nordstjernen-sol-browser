@@ -1919,6 +1919,13 @@ ns_net_shutdown(void)
     ns_net_multi_shutdown();
     if (!ns_net_drain(3000))
         return;
+    ns_cookie_store_shutdown();
+    g_mutex_lock(&g_hsts_lock);
+    if (g_hsts_dirty && g_hsts_cache && g_hsts_curl_path)
+        ns_hsts_save_locked(g_hsts_curl_path);
+    g_mutex_unlock(&g_hsts_lock);
+    if (!ns_sbg_stop())
+        return;
     if (g_conn_stats) {
         g_hash_table_destroy(g_conn_stats);
         g_conn_stats = NULL;
@@ -1929,13 +1936,8 @@ ns_net_shutdown(void)
     g_accept_encoding = NULL;
     g_free(g_proxy_override);
     g_proxy_override = NULL;
-    ns_cookie_store_shutdown();
     g_free(g_cookie_dir);
     g_cookie_dir = NULL;
-    g_mutex_lock(&g_hsts_lock);
-    if (g_hsts_dirty && g_hsts_cache && g_hsts_curl_path)
-        ns_hsts_save_locked(g_hsts_curl_path);
-    g_mutex_unlock(&g_hsts_lock);
     g_free(g_hsts_curl_path);
     g_hsts_curl_path = NULL;
     g_free(g_altsvc_path);

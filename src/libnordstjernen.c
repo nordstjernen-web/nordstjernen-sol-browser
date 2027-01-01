@@ -1482,7 +1482,8 @@ ns_browser_shutdown(void)
     ns_bytecode_cache_shutdown();
     ns_cache_shutdown();
     ns_net_shutdown();
-    ns_config_shutdown();
+    if (ns_sbg_stop())
+        ns_config_shutdown();
 }
 
 static char *
