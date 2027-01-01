@@ -48510,48 +48510,14 @@ ns_js_value_matches_pattern(const char *v, const char *pat)
     JSContext *ctx = js ? (js->main_realm_ctx ? js->main_realm_ctx : js->ctx)
                         : NULL;
     if (ctx) {
-        JSValue global = JS_GetGlobalObject(ctx);
-        JSValue ctor = JS_GetPropertyStr(ctx, global, "RegExp");
-        JS_FreeValue(ctx, global);
-        if (JS_IsFunction(ctx, ctor)) {
-            JSValue src = JS_NewString(ctx, pat);
-            JSValue flags = JS_NewString(ctx, "v");
-            JSValue bare = JS_CallConstructor(ctx, ctor, 2,
-                                              (JSValueConst[]){ src, flags });
-            JS_FreeValue(ctx, src);
-            if (JS_IsException(bare)) {
-                JS_FreeValue(ctx, JS_GetException(ctx));
-                JS_FreeValue(ctx, flags);
-                JS_FreeValue(ctx, ctor);
-                return TRUE;
-            }
-            JS_FreeValue(ctx, bare);
-            g_autofree char *anchored = g_strdup_printf("^(?:%s)$", pat);
-            JSValue asrc = JS_NewString(ctx, anchored);
-            JSValue re = JS_CallConstructor(ctx, ctor, 2,
-                                            (JSValueConst[]){ asrc, flags });
-            JS_FreeValue(ctx, asrc);
-            JS_FreeValue(ctx, flags);
-            JS_FreeValue(ctx, ctor);
-            if (JS_IsException(re)) {
-                JS_FreeValue(ctx, JS_GetException(ctx));
-                return TRUE;
-            }
-            JSValue test = JS_GetPropertyStr(ctx, re, "test");
-            JSValue sv = JS_NewString(ctx, v ? v : "");
-            JSValue r = JS_Call(ctx, test, re, 1, (JSValueConst[]){ sv });
-            JS_FreeValue(ctx, sv);
-            JS_FreeValue(ctx, test);
-            JS_FreeValue(ctx, re);
-            if (JS_IsException(r)) {
-                JS_FreeValue(ctx, JS_GetException(ctx));
-                return TRUE;
-            }
-            int ok = JS_ToBool(ctx, r);
-            JS_FreeValue(ctx, r);
-            return ok > 0;
+        g_autofree char *anchored = g_strdup_printf("^(?:%s)$", pat);
+        int ok = JS_TestPattern(ctx, pat, "v", NULL);
+        if (ok >= 0) ok = JS_TestPattern(ctx, anchored, "v", v ? v : "");
+        if (ok < 0) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            return TRUE;
         }
-        JS_FreeValue(ctx, ctor);
+        return ok > 0;
     }
     char *a = g_strdup_printf("^(?:%s)$", pat);
     GError *err = NULL;
