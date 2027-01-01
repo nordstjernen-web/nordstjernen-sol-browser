@@ -32568,9 +32568,14 @@ ns_shared_worker_fail_clients(ns_worker_host *host)
     JSValue clients = JS_GetPropertyStr(ctx, host->owner_obj, "_clients");
     uint32_t n = JS_IsArray(clients) ? ns_js_array_length(ctx, clients) : 0;
     for (uint32_t i = 0; i < n; i++) {
-        JSValue client = JS_GetPropertyUint32(ctx, clients, i);
-        if (JS_IsObject(client)) ns_target_fire_event(ctx, client, "error");
-        JS_FreeValue(ctx, client);
+        JSValue fail = JS_GetPropertyUint32(ctx, clients, i);
+        ns_realm_scope scope;
+        ns_js_realm_scope_enter(js, ns_function_realm(ctx, fail), &scope);
+        JSValue r = JS_Call(ctx, fail, JS_UNDEFINED, 0, NULL);
+        ns_js_realm_scope_leave(js, &scope);
+        if (JS_IsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, r);
+        JS_FreeValue(ctx, fail);
     }
     JS_FreeValue(ctx, clients);
     JS_SetPropertyStr(ctx, host->owner_obj, "_clients", JS_NewArray(ctx));
@@ -34100,7 +34105,6 @@ ns_net_add_private_names(JSContext *ctx)
         "__ndHeaderMap", "__ndSetCookies", "__ndPairs", "__ndOwner",
         "__ndNotify", "__ndReady", "__ndSync", "__ndSetSearchRaw", "__nd",
         "__ndSP", "__ndMediaSourceObjectURL", "__ndMediaBySrc",
-        "__ns_port_bridge",
         "__ns_broadcast_channels",
     };
     for (gsize i = 0; i < G_N_ELEMENTS(names); i++)
@@ -34195,6 +34199,18 @@ ns_js_add_engine_private_names(JSContext *ctx)
                                          "__ndSetPrototypeOf",
                                          "__ndRealmDoc",
                                          "__ndRealmWindow" };
+                                         "_bridge_id",
+                                         "_bridge_worker",
+                                         "_relay",
+                                         "_shipped",
+                                         "_popup_port",
+                                         "__ns_port_bridge",
+                                         "_clients",
+                                         "__cb",
+                                         "__targets",
+                                         "__lastWidths",
+                                         "__lastHeights",
+                                         "__boxes",
     for (gsize i = 0; i < G_N_ELEMENTS(names); i++)
         JS_AddEnginePrivateName(ctx, names[i]);
     ns_net_add_private_names(ctx);
@@ -35036,7 +35052,7 @@ ns_worker_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *ar
     gboolean fails = FALSE;
     gboolean opaque = FALSE;
     gboolean owner_opaque = ns_js_realm_origin_is_opaque(js, ctx);
-    const char *owner_url = ns_js_calling_document_url(js, ctx);
+    g_autofree char *owner_url = g_strdup(ns_js_calling_document_url(js, ctx));
     if (g_str_has_prefix(raw, "blob:")) {
         GBytes *blob = ns_js_blob_url_lookup(js, ctx, raw, NULL);
         if (blob) {
@@ -35088,12 +35104,18 @@ ns_worker_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *ar
             js->log_cb("Worker blocked: a document with an opaque origin can "
                        "only start workers from blob: or data: URLs",
                        js->log_user_data);
+    if (ns_js_realm_is_retired(js, ctx)) {
+        g_free(abs_url);
+        g_free(inline_script);
+        return ns_throw_dom_exception(ctx, "SecurityError", 18,
+            "Worker: the document that made this call is gone");
+    }
         fails = TRUE;
     }
     if (!inline_script && !fails) {
         char *policy_error = NULL;
         ns_worker_host tmp = {0};
-        tmp.base_url = (char *)owner_url;
+        tmp.base_url = owner_url;
         if (!ns_worker_script_url_allowed(&tmp, abs_url, FALSE, &policy_error)) {
             if (js->log_cb && policy_error) {
                 char *line = g_strdup_printf("Worker %s: %s", abs_url, policy_error);
@@ -35265,6 +35287,31 @@ ns_shared_worker_connect(JSContext *ctx, ns_worker_host *host, JSValueConst port
     JSValue remote = ns_port_new(ctx);
     JS_SetPropertyStr(ctx, port, "_pair", JS_DupValue(ctx, remote));
     JS_SetPropertyStr(ctx, remote, "_pair", JS_DupValue(ctx, port));
+static JSValue
+ns_shared_worker_client_fail(JSContext *ctx, JSValueConst this_val, int argc,
+                             JSValueConst *argv, int magic,
+                             JSValueConst *client)
+{
+    (void)this_val; (void)argc; (void)argv; (void)magic;
+    if (ns_js_realm_is_retired(js_from_ctx(ctx), ctx)) return JS_UNDEFINED;
+    return ns_worker_fail_job(ctx, 1, client);
+}
+
+static void
+ns_shared_worker_add_client(JSContext *ctx, ns_worker_host *host,
+                            JSValueConst client)
+{
+    JSContext *owner_ctx = host->owner_ctx;
+    JSValue clients = JS_GetPropertyStr(owner_ctx, host->owner_obj, "_clients");
+    if (JS_IsArray(clients))
+        JS_DefinePropertyValueUint32(owner_ctx, clients,
+            ns_js_array_length(owner_ctx, clients),
+            JS_NewCFunctionData(ctx, ns_shared_worker_client_fail, 0, 0, 1,
+                                &client),
+            JS_PROP_C_W_E);
+    JS_FreeValue(owner_ctx, clients);
+}
+
     ns_worker_message *msg = ns_worker_message_new(ctx, host, JS_UNDEFINED,
                                                    JS_UNDEFINED);
     msg->is_connect = TRUE;
@@ -35326,6 +35373,9 @@ ns_shared_worker_ctor(JSContext *ctx, JSValueConst this_val, int argc,
         char *policy_error = NULL;
         ns_worker_host tmp = {0};
         tmp.base_url = (char *)ns_js_realm_url_or_current(js, ctx);
+    if (ns_js_realm_is_retired(js, ctx))
+        return ns_throw_dom_exception(ctx, "SecurityError", 18,
+            "SharedWorker: the document that made this call is gone");
         if (!ns_worker_script_url_allowed(&tmp, abs_url, FALSE, &policy_error))
             fails = TRUE;
         g_free(policy_error);
@@ -35366,12 +35416,7 @@ ns_shared_worker_ctor(JSContext *ctx, JSValueConst this_val, int argc,
     ns_worker_host *host = ns_shared_worker_host(js, abs_url, name ? name : "",
                                                  base_url ? base_url : abs_url,
                                                  is_module);
-    JSValue clients = JS_GetPropertyStr(js->ctx, host->owner_obj, "_clients");
-    if (JS_IsArray(clients))
-        JS_SetPropertyUint32(js->ctx, clients,
-                             ns_js_array_length(js->ctx, clients),
-                             JS_DupValue(ctx, obj));
-    JS_FreeValue(js->ctx, clients);
+    ns_shared_worker_add_client(ctx, host, obj);
     ns_shared_worker_connect(ctx, host, port);
     JS_FreeValue(ctx, port);
     return obj;

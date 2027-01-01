@@ -16,6 +16,12 @@ Changelog:
   `document.referrer`, `fetchLater()`, workers, SVG files named in `<use>`,
   `fetch()` with a stream body, `contentWindow.fetch()` on a frame without
   scripts, and the `referrerpolicy` option and attribute.
+* Security: a worker, shared worker, `ResizeObserver` or message port no
+  longer keeps its state where a page can reach it. A page could change the
+  address or remove the document while the `Worker` constructor read its
+  options, and could replace the callback and target lists the engine
+  reads, which led to use of freed memory. The `error` event of a shared
+  worker is now created in the page that receives it.
 * Security: a page could make a built-in function act with the engine's own
   rights by handing it over as a promise reaction, a timer or a listener:
   with no page script running, the call counted as the engine's. That way a
