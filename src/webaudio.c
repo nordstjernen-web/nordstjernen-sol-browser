@@ -985,6 +985,29 @@ ns_webaudio_rt_add(ns_js *js, JSContext *ctx, JSValueConst obj, double rate,
     g_ptr_array_add(js->webaudio_rt, rt);
 }
 
+static void
+ns_wa_rt_close(ns_js *js, ns_wa_rt *rt)
+{
+    rt->closed = TRUE;
+    if (!js->audio_cb) return;
+    char *cmd = g_strdup_printf("stop %s", rt->token);
+    js->audio_cb(cmd, js->audio_user_data);
+    g_free(cmd);
+}
+
+gboolean
+ns_webaudio_rt_close_realm(ns_js *js, const JSContext *realm)
+{
+    gboolean any = FALSE;
+    for (guint i = 0; js->webaudio_rt && i < js->webaudio_rt->len; i++) {
+        ns_wa_rt *rt = g_ptr_array_index(js->webaudio_rt, i);
+        if (rt->ctx != realm || rt->closed) continue;
+        ns_wa_rt_close(js, rt);
+        any = TRUE;
+    }
+    return any;
+}
+
 void
 ns_webaudio_rt_set_state(ns_js *js, JSValueConst obj, const char *state)
 {
@@ -1001,14 +1024,7 @@ ns_webaudio_rt_set_state(ns_js *js, JSValueConst obj, const char *state)
         rt->base_frames = ns_wa_rt_elapsed(rt, now);
         rt->running = FALSE;
     }
-    if (strcmp(state, "closed") == 0) {
-        rt->closed = TRUE;
-        if (js->audio_cb) {
-            char *cmd = g_strdup_printf("stop %s", rt->token);
-            js->audio_cb(cmd, js->audio_user_data);
-            g_free(cmd);
-        }
-    }
+    if (strcmp(state, "closed") == 0) ns_wa_rt_close(js, rt);
     JS_SetPropertyStr(rt->ctx, rt->obj, "state", JS_NewString(rt->ctx, state));
 }
 
@@ -1141,12 +1157,14 @@ typedef struct {
     ns_js    *js;
     ns_wa_rt *rt;
     gint64    now;
+    gboolean  entered;
 } ns_wa_rt_pass;
 
 static void
 ns_wa_rt_render_pass(gpointer data)
 {
     ns_wa_rt_pass *pass = data;
+    pass->entered = TRUE;
     ns_wa_rt_render(pass->js, pass->rt, pass->now);
 }
 
@@ -1162,8 +1180,9 @@ ns_webaudio_rt_pump(ns_js *js)
             g_ptr_array_remove_index(js->webaudio_rt, i);
             continue;
         }
-        ns_wa_rt_pass pass = { js, rt, now };
+        ns_wa_rt_pass pass = { js, rt, now, FALSE };
         ns_js_run_in_realm(js, rt->ctx, ns_wa_rt_render_pass, &pass);
+        if (!pass.entered) ns_wa_rt_close(js, rt);
         i++;
     }
     return js->webaudio_rt && js->webaudio_rt->len > 0;

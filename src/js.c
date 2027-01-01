@@ -2309,11 +2309,14 @@ ns_js_close_indexeddb(ns_js *js, JSContext *realm)
     JS_FreeValue(realm, global);
 }
 
+static void ns_webaudio_pump_start(ns_js *js);
+
 static void
 ns_js_realm_unload(ns_js *js, JSContext *realm)
 {
     ns_js_close_indexeddb(js, realm);
     ns_js_locks_drop_realm(js, realm);
+    if (ns_webaudio_rt_close_realm(js, realm)) ns_webaudio_pump_start(js);
     for (guint i = 0; js->workers && i < js->workers->len; i++) {
         ns_worker_host *host = g_ptr_array_index(js->workers, i);
         if (!host || host->owner_ctx != realm || host->is_shared ||
@@ -16585,6 +16588,14 @@ ns_webaudio_pump_cb(gpointer data)
     return G_SOURCE_CONTINUE;
 }
 
+static void
+ns_webaudio_pump_start(ns_js *js)
+{
+    if (!js->webaudio_source)
+        js->webaudio_source =
+            ns_js_attach_timeout(js, 20, ns_webaudio_pump_cb, js);
+}
+
 static JSValue
 ns_audio_context_set_state(JSContext *ctx, JSValueConst this_val,
                            const char *state)
@@ -16592,9 +16603,7 @@ ns_audio_context_set_state(JSContext *ctx, JSValueConst this_val,
     ns_js *js = js_from_ctx(ctx);
     if (js) {
         ns_webaudio_rt_set_state(js, this_val, state);
-        if (strcmp(state, "running") == 0 && !js->webaudio_source)
-            js->webaudio_source =
-                ns_js_attach_timeout(js, 20, ns_webaudio_pump_cb, js);
+        if (strcmp(state, "running") == 0) ns_webaudio_pump_start(js);
     }
     return ns_promise_resolve_take(ctx, JS_UNDEFINED);
 }
@@ -16639,9 +16648,7 @@ ns_audio_context_go_live(JSContext *ctx, JSValueConst a, double sample_rate)
     ns_bind_fn(ctx, a, "close",   ns_audio_context_close,   0);
     ns_webaudio_rt_add(js, ctx, a, sample_rate > 0 ? sample_rate : 44100.0,
                        running);
-    if (running && !js->webaudio_source)
-        js->webaudio_source =
-            ns_js_attach_timeout(js, 20, ns_webaudio_pump_cb, js);
+    if (running) ns_webaudio_pump_start(js);
 }
 
 static JSValue
@@ -66861,7 +66868,8 @@ ns_ce_disconnect_subtree_rec(ns_js *js, ns_node *root, int depth)
     ns_js_link_disconnected(js, root);
     if (ns_node_is_tag(root, NS_TAG_IFRAME) &&
         (js->lock_clients || js->frame_indexeddb_used ||
-         (js->workers && js->workers->len)))
+         (js->workers && js->workers->len) ||
+         (js->webaudio_rt && js->webaudio_rt->len)))
         ns_js_queue_message_task(js->ctx, ns_js_unload_removed_frames_job, 0,
                                  NULL);
     if (root->kind == NS_NODE_ELEMENT && root->js_wrapper) {
@@ -74928,6 +74936,7 @@ ns_js_reset_runtime_state(ns_js *js)
     ns_js_cancel_pending_aborts(js, FALSE);
     ns_js_cancel_filereader_idles(js, FALSE);
     ns_js_close_pending_sockets(js, FALSE);
+    ns_webaudio_rt_free(js);
     if (js->frame_ctxs) {
         for (guint i = 0; i < js->frame_ctxs->len; i++)
             JS_FreeContext(g_ptr_array_index(js->frame_ctxs, i));
