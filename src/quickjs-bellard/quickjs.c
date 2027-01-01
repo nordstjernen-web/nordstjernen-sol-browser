@@ -11320,6 +11320,8 @@ static int JS_SetPropertyValue(JSContext *ctx, JSValueConst this_obj,
 int JS_SetPropertyUint32(JSContext *ctx, JSValueConst this_obj,
                          uint32_t idx, JSValue val)
 {
+    if (unlikely(JS_IsException(val)))
+        return -1;
     return JS_SetPropertyValue(ctx, this_obj, JS_NewUint32(ctx, idx), val,
                                JS_PROP_THROW);
 }
@@ -11350,6 +11352,8 @@ int JS_SetPropertyStr(JSContext *ctx, JSValueConst this_obj,
 {
     JSAtom atom;
     int ret;
+    if (unlikely(JS_IsException(val)))
+        return -1;
     atom = JS_NewAtom(ctx, prop);
     if (atom == JS_ATOM_NULL) {
         JS_FreeValue(ctx, val);
