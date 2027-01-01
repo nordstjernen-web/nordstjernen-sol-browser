@@ -59,9 +59,13 @@ const char *ns_html_encoding_for_label(const char *label);
 const char *ns_html_encoding_for_label_utf16(const char *label);
 gboolean ns_html_text_decode(const char *label, GByteArray *buf, gboolean fatal,
                              gboolean stream, GByteArray *out);
+char *ns_html_content_type_charset(const char *content_type);
 const char *ns_html_content_type_encoding(const char *content_type);
 char *ns_html_decode_with_encoding(const char *body, gsize len,
                                    const char *encoding, gsize *len_out);
+char *ns_html_decode_text(const char *body, gsize len, const char *encoding,
+                          gsize *len_out);
+char *ns_html_iconv_name(const char *name);
 char *ns_html_declared_charset(const char *body, gsize len,
                                const char *content_type);
 

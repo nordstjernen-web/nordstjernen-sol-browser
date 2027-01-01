@@ -9765,9 +9765,8 @@ ns_form_set_submission_charset(const char *charset)
         g_ascii_strcasecmp(first, "UTF8") != 0 &&
         g_ascii_strcasecmp(first, "UTF-16LE") != 0 &&
         g_ascii_strcasecmp(first, "UTF-16BE") != 0)
-        g_form_submission_charset = first;
-    else
-        g_free(first);
+        g_form_submission_charset = ns_html_iconv_name(first);
+    g_free(first);
 }
 
 static void

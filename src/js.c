@@ -1571,12 +1571,10 @@ ns_form_charset_open(ns_form_charset *cs, const char *encoding)
     cs->cd = (GIConv)-1;
     cs->utf8 = !encoding || g_ascii_strcasecmp(encoding, "UTF-8") == 0;
     if (cs->utf8) return;
-    const char *codec = g_ascii_strcasecmp(encoding, "Shift_JIS") == 0 ? "CP932"
-                      : g_ascii_strcasecmp(encoding, "EUC-KR") == 0 ? "CP949"
-                      : encoding;
+    g_autofree char *codec = g_ascii_strcasecmp(encoding, "EUC-KR") == 0
+        ? g_strdup("CP949") : ns_html_iconv_name(encoding);
     cs->cd = g_iconv_open(codec, "UTF-8");
-    if (cs->cd == (GIConv)-1 && codec != encoding)
-        cs->cd = g_iconv_open(encoding, "UTF-8");
+    if (cs->cd == (GIConv)-1) cs->cd = g_iconv_open(encoding, "UTF-8");
     if (cs->cd == (GIConv)-1) cs->utf8 = TRUE;
 }
 
@@ -2586,9 +2584,7 @@ void
 ns_js_set_document_charset(ns_js *js, const char *charset)
 {
     if (!js) return;
-    const char *name = charset ? ns_html_encoding_for_label(charset) : NULL;
-    if (!name && charset && g_ascii_strcasecmp(charset, "CP932") == 0)
-        name = "Shift_JIS";
+    const char *name = ns_html_encoding_for_label_utf16(charset);
     g_free(js->doc_charset);
     js->doc_charset = g_strdup(name ? name : "UTF-8");
 }
@@ -24774,27 +24770,17 @@ ns_xhr_overrideMimeType(JSContext *ctx, JSValueConst this_val,
     return JS_UNDEFINED;
 }
 
-static gboolean
-ns_xhr_mime_is_user_defined(const char *mime)
-{
-    if (!mime) return FALSE;
-    char *lower = g_ascii_strdown(mime, -1);
-    gboolean yes = lower && strstr(lower, "x-user-defined") != NULL;
-    g_free(lower);
-    return yes;
-}
-
-static gboolean
-ns_xhr_uses_user_defined_text(JSContext *ctx, JSValueConst obj,
-                              const char *content_type)
+static const char *
+ns_xhr_text_encoding(JSContext *ctx, JSValueConst obj,
+                     const char *content_type)
 {
     JSValue mv = JS_GetPropertyStr(ctx, obj, "_mimeOverride");
-    const char *mime = JS_ToCString(ctx, mv);
-    gboolean yes = ns_xhr_mime_is_user_defined(mime) ||
-                   ns_xhr_mime_is_user_defined(content_type);
+    const char *mime = JS_IsUndefined(mv) ? NULL : JS_ToCString(ctx, mv);
+    g_autofree char *label = ns_html_content_type_charset(mime);
     if (mime) JS_FreeCString(ctx, mime);
     JS_FreeValue(ctx, mv);
-    return yes;
+    return label ? ns_html_encoding_for_label_utf16(label)
+                 : ns_html_content_type_encoding(content_type);
 }
 
 static gboolean
@@ -24849,19 +24835,15 @@ ns_xhr_response_text_value(JSContext *ctx, JSValueConst obj,
                            const guint8 *body, gsize blen,
                            const char *content_type)
 {
-    if (!ns_xhr_uses_user_defined_text(ctx, obj, content_type))
-        return JS_NewStringLen(ctx, body ? (const char *)body : "", blen);
-    if (blen == 0)
-        return JS_NewStringLen(ctx, "", 0);
-    if (blen > G_MAXSIZE / sizeof(uint16_t))
-        return JS_ThrowRangeError(ctx, "responseText is too large");
-    uint16_t *wide = g_try_new(uint16_t, blen);
-    if (!wide) return JS_ThrowOutOfMemory(ctx);
-    for (gsize i = 0; i < blen; i++)
-        wide[i] = body ? body[i] : 0;
-    JSValue v = JS_NewStringUTF16(ctx, wide, blen);
-    g_free(wide);
-    return v;
+    if (!body || blen == 0) return JS_NewString(ctx, "");
+    const char *encoding = ns_xhr_text_encoding(ctx, obj, content_type);
+    gboolean may_have_bom = body[0] == 0xEF || body[0] >= 0xFE;
+    if (!may_have_bom && (!encoding || strcmp(encoding, "UTF-8") == 0))
+        return JS_NewStringLen(ctx, (const char *)body, blen);
+    gsize len = 0;
+    g_autofree char *text = ns_html_decode_text((const char *)body, blen,
+                                                encoding, &len);
+    return JS_NewStringLen(ctx, text, len);
 }
 
 static JSValue
@@ -27344,18 +27326,7 @@ ns_decode_utf16(const guint8 *data, gsize len, GByteArray *out, gboolean fatal,
     return TRUE;
 }
 
-enum { NS_TEXT_DECODER_USER_DEFINED = 4, NS_TEXT_DECODER_LEGACY };
-
-static void
-ns_decode_user_defined(const guint8 *data, guint n, GByteArray *out)
-{
-    for (guint i = 0; i < n; i++) {
-        char utf8[6];
-        int len = g_unichar_to_utf8(data[i] < 0x80 ? data[i]
-                                                   : 0xF700u + data[i], utf8);
-        g_byte_array_append(out, (const guint8 *)utf8, (guint)len);
-    }
-}
+enum { NS_TEXT_DECODER_LEGACY = 4 };
 
 static gboolean
 ns_decode_legacy(JSContext *ctx, JSValueConst decoder, GByteArray *buf,
@@ -27452,9 +27423,6 @@ ns_text_decoder_decode(JSContext *ctx, JSValueConst this_val,
         ns_decode_windows1252(buf->data, n, out);
         ok = TRUE;
         pending = 0;
-    } else if (mode == NS_TEXT_DECODER_USER_DEFINED) {
-        ns_decode_user_defined(buf->data, n, out);
-        ok = TRUE;
     } else if (mode == NS_TEXT_DECODER_LEGACY) {
         ok = ns_decode_legacy(ctx, this_val, buf, out, fatal, stream);
         n = buf->len;
@@ -27475,7 +27443,7 @@ ns_text_decoder_decode(JSContext *ctx, JSValueConst this_val,
     JSValue bom_checked_v = JS_GetPropertyStr(ctx, this_val, "_bomChecked");
     gboolean bom_checked = JS_ToBool(ctx, bom_checked_v);
     JS_FreeValue(ctx, bom_checked_v);
-    if (!bom_checked && out->len > 0 && mode < NS_TEXT_DECODER_USER_DEFINED) {
+    if (!bom_checked && out->len > 0 && mode < NS_TEXT_DECODER_LEGACY) {
         JSValue ib = JS_GetPropertyStr(ctx, this_val, "ignoreBOM");
         gboolean ignore_bom = JS_ToBool(ctx, ib);
         JS_FreeValue(ctx, ib);
@@ -28079,10 +28047,7 @@ ns_net_install_file_reader(JSContext *ctx, JSValueConst global)
 static const char *
 ns_text_decoder_encoding(const char *label)
 {
-    g_autofree char *trimmed = g_strstrip(g_strdup(label));
-    if (g_ascii_strcasecmp(trimmed, "x-user-defined") == 0)
-        return "x-user-defined";
-    const char *name = ns_html_encoding_for_label_utf16(trimmed);
+    const char *name = ns_html_encoding_for_label_utf16(label);
     return name && strcmp(name, "replacement") != 0 ? name : NULL;
 }
 
@@ -28090,7 +28055,7 @@ static int
 ns_text_decoder_mode(const char *encoding)
 {
     static const char *const modes[] = {
-        "UTF-8", "UTF-16LE", "UTF-16BE", "windows-1252", "x-user-defined",
+        "UTF-8", "UTF-16LE", "UTF-16BE", "windows-1252",
     };
     for (gsize i = 0; i < G_N_ELEMENTS(modes); i++)
         if (strcmp(encoding, modes[i]) == 0) return (int)i;
@@ -52518,11 +52483,11 @@ static char *
 ns_node_document_encoding(JSContext *ctx, const ns_node *n)
 {
     const char *picked = NULL;
-    const ns_node *doc = n ? ns_node_root(n) : NULL;
+    const ns_node *doc = n ? ns_node_document_or_root(n) : NULL;
     gboolean attached = doc && doc->kind == NS_NODE_DOCUMENT &&
                         !(doc->flags & NS_NODE_FRAGMENT);
     if (ctx && attached) picked = ns_document_own_charset(ctx, doc);
-    if (!picked && ctx) {
+    if (!picked && ctx && !(attached && doc->parent)) {
         ns_js *js = js_from_ctx(ctx);
         if (js && js->doc_charset)
             picked = ns_html_encoding_for_label(js->doc_charset);
@@ -78556,70 +78521,22 @@ ns_js_collect_script_tasks(ns_node *n, GArray *tasks)
 }
 
 static char *
-ns_js_charset_param(const char *content_type)
+ns_js_decode_classic_script(JSContext *ctx, const ns_node *script,
+                            const ns_response *resp, gsize *out_len)
 {
-    if (!content_type) return NULL;
-    const char *p = content_type;
-    while ((p = strchr(p, ';'))) {
-        p++;
-        while (*p == ' ' || *p == '\t') p++;
-        if (g_ascii_strncasecmp(p, "charset=", 8) != 0) continue;
-        p += 8;
-        if (*p == '"' || *p == '\'') p++;
-        gsize n = strcspn(p, "\"'; \t");
-        return n ? g_strndup(p, n) : NULL;
-    }
-    return NULL;
-}
-
-static const char *
-ns_js_script_iconv_name(const char *label)
-{
-    static const char *const windows_1252[] = {
-        "ansi_x3.4-1968", "ascii", "cp1252", "cp819", "csisolatin1",
-        "ibm819", "iso-8859-1", "iso-ir-100", "iso8859-1", "iso88591",
-        "iso_8859-1", "iso_8859-1:1987", "l1", "latin1", "us-ascii",
-        "windows-1252", "x-cp1252",
-    };
-    for (gsize i = 0; i < G_N_ELEMENTS(windows_1252); i++)
-        if (g_ascii_strcasecmp(label, windows_1252[i]) == 0)
-            return "WINDOWS-1252";
-    if (g_ascii_strcasecmp(label, "utf-8") == 0 ||
-        g_ascii_strcasecmp(label, "utf8") == 0 ||
-        g_ascii_strcasecmp(label, "unicode-1-1-utf-8") == 0)
-        return "UTF-8";
-    return label;
-}
-
-static char *
-ns_js_decode_classic_script(const char *data, gsize len,
-                            const char *content_type, const char *charset_attr,
-                            gsize *out_len)
-{
-    char *out = NULL;
-    if (len >= 3 && memcmp(data, "\xef\xbb\xbf", 3) == 0) {
-        if (g_utf8_validate(data + 3, (gssize)(len - 3), NULL)) return NULL;
-        out = g_utf8_make_valid(data + 3, (gssize)(len - 3));
-    } else if (len >= 2 && (memcmp(data, "\xff\xfe", 2) == 0 ||
-                            memcmp(data, "\xfe\xff", 2) == 0)) {
-        out = g_convert(data + 2, (gssize)(len - 2), "UTF-8",
-                        data[0] == '\xff' ? "UTF-16LE" : "UTF-16BE",
-                        NULL, NULL, NULL);
-    }
-    if (!out) {
-        g_autofree char *label = ns_js_charset_param(content_type);
-        if (!label && charset_attr && *charset_attr)
-            label = g_strdup(charset_attr);
-        const char *cs = label ? ns_js_script_iconv_name(label) : "UTF-8";
-        if (g_ascii_strcasecmp(cs, "UTF-8") != 0)
-            out = g_convert(data, (gssize)len, "UTF-8", cs, NULL, NULL, NULL);
-    }
-    if (!out) {
-        if (g_utf8_validate(data, (gssize)len, NULL)) return NULL;
-        out = g_utf8_make_valid(data, (gssize)len);
-    }
-    *out_len = strlen(out);
-    return out;
+    const char *data = (const char *)resp->body->data;
+    gsize len = resp->body->len;
+    const char *encoding = ns_html_content_type_encoding(resp->content_type);
+    if (!encoding)
+        encoding = ns_html_encoding_for_label_utf16(
+            ns_element_get_attr(script, "charset"));
+    g_autofree char *page = encoding ? NULL
+                                     : ns_node_document_encoding(ctx, script);
+    if (!encoding) encoding = page;
+    gboolean utf8 = strcmp(encoding, "UTF-8") == 0 ||
+                    (len >= 3 && memcmp(data, "\xef\xbb\xbf", 3) == 0);
+    if (utf8 && g_utf8_validate(data, (gssize)len, NULL)) return NULL;
+    return ns_html_decode_text(data, len, encoding, out_len);
 }
 
 static gboolean
@@ -78991,9 +78908,8 @@ ns_js_run_script_element(ns_js *js, ns_node *n, const char *origin)
                     ? (g_utf8_validate(src_data, (gssize)src_len, NULL)
                            ? NULL
                            : g_utf8_make_valid(src_data, (gssize)src_len))
-                    : ns_js_decode_classic_script(src_data, src_len,
-                          resp->content_type,
-                          ns_element_get_attr(n, "charset"), &decoded_len);
+                    : ns_js_decode_classic_script(js->ctx, n, resp,
+                                                  &decoded_len);
                 if (decoded && !decoded_len) decoded_len = strlen(decoded);
                 if (!is_module &&
                     ns_js_script_response_is_opaque(js, n, abs_url, resp))
@@ -81918,15 +81834,19 @@ ns_js_run_iframe_scripts(ns_js *js, ns_node *content_root,
                 if (!nosniff_blocked && !policy_blocked && !sri_blocked &&
                     r && r->body && r->body->len > 0 &&
                     !r->error && (r->status == 200 || r->status == 0)) {
+                    gsize len = r->body->len;
+                    g_autofree char *decoded =
+                        ns_js_decode_classic_script(js->ctx, n, r, &len);
+                    const char *text = decoded ? decoded
+                                               : (const char *)r->body->data;
                     if (r->body->len <= expose_scan_cap &&
-                        !ns_js_iframe_source_is_webpack_chunk((const char *)r->body->data,
-                            r->body->len))
-                        ns_js_iframe_collect_exposed_names(exposed_names, exposed_seen,
-                            (const char *)r->body->data, r->body->len);
-                    ns_iframe_classic_source_add(classic_sources,
-                        (const char *)r->body->data, r->body->len, abs_url, n);
-                    g_string_append_len(concat, (const char *)r->body->data,
-                                        (gssize)r->body->len);
+                        !ns_js_iframe_source_is_webpack_chunk(text, len))
+                        ns_js_iframe_collect_exposed_names(exposed_names,
+                                                           exposed_seen,
+                                                           text, len);
+                    ns_iframe_classic_source_add(classic_sources, text, len,
+                                                 abs_url, n);
+                    g_string_append_len(concat, text, (gssize)len);
                     g_string_append(concat, "\n;\n");
                 }
                 if (r) ns_response_free(r);
@@ -82674,15 +82594,12 @@ ns_js_load_iframe_in_embedder(ns_js *js, ns_node *iframe)
                         resp->final_url ? resp->final_url : abs_url);
                     ns_element_set_attr(iframe, "data-nd-frame-charset", "UTF-8");
                 } else if (resp->body->len > 0) {
+                    g_autofree char *charset = NULL;
                     decoded = ns_html_decode_body_len(
                         (const char *)resp->body->data, resp->body->len,
-                        resp->content_type, NULL, &decoded_html_len);
-                    char *declared = ns_html_declared_charset(
-                        (const char *)resp->body->data, resp->body->len,
-                        resp->content_type);
+                        resp->content_type, &charset, &decoded_html_len);
                     ns_element_set_attr(iframe, "data-nd-frame-charset",
-                                        declared ? declared : "UTF-8");
-                    g_free(declared);
+                                        charset ? charset : "UTF-8");
                 } else if (resp->content_type &&
                            strstr(resp->content_type, "xml") != NULL) {
                     decoded = g_strdup("");
