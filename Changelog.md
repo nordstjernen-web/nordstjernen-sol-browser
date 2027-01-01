@@ -166,6 +166,10 @@ Changelog:
   list allows, plays with GStreamer. Such a time turned into a huge one, and
   playback jumped back again and again or stood still. Seek targets and
   picture times too large for the decoders are limited as well.
+* Video: an MP4 file that is loaded again while it grows is read on only if
+  its header still has the same time scale and decoder settings. With a
+  changed header the new part played at the wrong speed or with a garbled
+  picture. Playback now stops where the earlier part ended.
 
 1.0.62:
 ======

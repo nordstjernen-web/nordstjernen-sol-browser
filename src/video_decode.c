@@ -866,6 +866,20 @@ ns_lav_frame_to_texture(ns_lav *L, AVFrame *frame)
 }
 
 static gboolean
+ns_lav_same_stream(const ns_lav *L, const AVStream *reopened)
+{
+    const AVCodecParameters *was = L->fmt->streams[L->vstream]->codecpar;
+    const AVCodecParameters *now = reopened->codecpar;
+    if (now->codec_id != L->codec_id ||
+        av_cmp_q(reopened->time_base, L->time_base) != 0)
+        return FALSE;
+    if (was->extradata_size <= 0 || now->extradata_size <= 0) return TRUE;
+    return was->extradata_size == now->extradata_size &&
+           memcmp(was->extradata, now->extradata,
+                  (gsize)now->extradata_size) == 0;
+}
+
+static gboolean
 ns_lav_follow_growth(ns_lav *L)
 {
     if (!L->reopen_on_growth || L->len <= L->opened_len) return FALSE;
@@ -874,7 +888,7 @@ ns_lav_follow_growth(ns_lav *L)
     AVFormatContext *fmt = ns_lav_open_memory(L->avio);
     if (!fmt) return FALSE;
     if (L->vstream >= (int)fmt->nb_streams ||
-        fmt->streams[L->vstream]->codecpar->codec_id != L->codec_id) {
+        !ns_lav_same_stream(L, fmt->streams[L->vstream])) {
         avformat_close_input(&fmt);
         return FALSE;
     }
