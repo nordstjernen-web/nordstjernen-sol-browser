@@ -872,7 +872,7 @@ ns_js_sandbox_allows_form_navigation(ns_js *js, const ns_node *form,
     return FALSE;
 }
 
-gboolean
+static gboolean
 ns_js_sandbox_allows_top_navigation(ns_js *js, const ns_node *node,
                                     gboolean user_activated)
 {
@@ -1289,7 +1289,7 @@ ns_js_get_double_prop(JSContext *ctx, JSValueConst obj, const char *key,
     return r;
 }
 
-static char *
+char *
 ns_js_get_string_prop(JSContext *ctx, JSValueConst obj, const char *key)
 {
     JSValue v = JS_GetPropertyStr(ctx, obj, key);
@@ -13069,9 +13069,6 @@ ns_bind_fn_if_not_callable(JSContext *ctx, JSValueConst obj, const char *name,
         ns_bind_fn(ctx, obj, name, fn, argc);
 }
 
-static void ns_set_tostring_tag(JSContext *ctx, JSValueConst obj,
-                                const char *tag);
-
 static JSValue
 ns_make_ctor(JSContext *ctx, JSCFunction *fn, const char *name, int argc)
 {
@@ -13081,7 +13078,7 @@ ns_make_ctor(JSContext *ctx, JSCFunction *fn, const char *name, int argc)
     JS_DefinePropertyValueStr(ctx, proto, "constructor",
                               JS_DupValue(ctx, func),
                               JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
-    ns_set_tostring_tag(ctx, proto, name);
+    ns_js_set_tostring_tag(ctx, proto, name);
     JS_DefinePropertyValueStr(ctx, func, "prototype", proto, JS_PROP_WRITABLE);
     return func;
 }
@@ -13124,16 +13121,7 @@ ns_install_namespace_object(JSContext *ctx, JSValueConst global,
     JSValue proto = JS_NewObject(ctx);
     JS_SetPrototype(ctx, obj, proto);
     JS_FreeValue(ctx, proto);
-    JSValue sym = JS_GetPropertyStr(ctx, global, "Symbol");
-    JSValue tag_sym = JS_GetPropertyStr(ctx, sym, "toStringTag");
-    JSAtom tag_atom = JS_ValueToAtom(ctx, tag_sym);
-    if (tag_atom != JS_ATOM_NULL) {
-        JS_DefinePropertyValue(ctx, obj, tag_atom, JS_NewString(ctx, tag),
-            JS_PROP_CONFIGURABLE);
-        JS_FreeAtom(ctx, tag_atom);
-    }
-    JS_FreeValue(ctx, tag_sym);
-    JS_FreeValue(ctx, sym);
+    ns_js_set_tostring_tag(ctx, obj, tag);
     JS_DefinePropertyValueStr(ctx, global, name, obj,
         JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
 }
@@ -14390,19 +14378,6 @@ typedef struct {
     ns_crypto_key *peer;
 } ns_wc_alg;
 
-static char *
-ns_wc_prop_str(JSContext *ctx, JSValueConst o, const char *n)
-{
-    JSValue p = JS_GetPropertyStr(ctx, o, n);
-    char *r = NULL;
-    if (JS_IsString(p)) {
-        const char *s = JS_ToCString(ctx, p);
-        if (s) { r = g_strdup(s); JS_FreeCString(ctx, s); }
-    }
-    JS_FreeValue(ctx, p);
-    return r;
-}
-
 static int
 ns_wc_prop_int(JSContext *ctx, JSValueConst o, const char *n, int dflt)
 {
@@ -14452,13 +14427,13 @@ ns_wc_parse_alg(JSContext *ctx, JSValueConst v, ns_wc_alg *a)
         a->hash = s ? g_strdup(ns_wc_canon(s)) : NULL;
         if (s) JS_FreeCString(ctx, s);
     } else if (JS_IsObject(h)) {
-        char *hn = ns_wc_prop_str(ctx, h, "name");
+        char *hn = ns_js_get_string_prop(ctx, h, "name");
         a->hash = hn ? g_strdup(ns_wc_canon(hn)) : NULL;
         g_free(hn);
     }
     JS_FreeValue(ctx, h);
 
-    char *crv = ns_wc_prop_str(ctx, v, "namedCurve");
+    char *crv = ns_js_get_string_prop(ctx, v, "namedCurve");
     if (crv) { a->curve = g_strdup(ns_wc_canon(crv)); g_free(crv); }
 
     a->modulus_bits = ns_wc_prop_int(ctx, v, "modulusLength", 0);
@@ -14658,7 +14633,7 @@ ns_wc_do_import(JSContext *ctx, const char *format, JSValueConst keydata,
 {
     ns_crypto_key *k = NULL;
     if (!strcmp(format, "jwk")) {
-        char *kty = ns_wc_prop_str(ctx, keydata, "kty");
+        char *kty = ns_js_get_string_prop(ctx, keydata, "kty");
         if (!g_strcmp0(kty, "oct")) {
             gsize kl = 0;
             JSValue kv = JS_GetPropertyStr(ctx, keydata, "k");
@@ -14688,7 +14663,7 @@ ns_wc_do_import(JSContext *ctx, const char *format, JSValueConst keydata,
             g_free(n); g_free(e); g_free(d); g_free(p); g_free(q);
             g_free(dp); g_free(dq); g_free(qi);
         } else if (!g_strcmp0(kty, "EC")) {
-            char *crv = ns_wc_prop_str(ctx, keydata, "crv");
+            char *crv = ns_js_get_string_prop(ctx, keydata, "crv");
             const char *curve = crv ? ns_wc_canon(crv) : a->curve;
             gsize xl, yl, dl;
             guint8 *x = ns_wc_jwk_field(ctx, keydata, "x", &xl);
@@ -14698,7 +14673,7 @@ ns_wc_do_import(JSContext *ctx, const char *format, JSValueConst keydata,
                                         usages, err);
             g_free(x); g_free(y); g_free(d); g_free(crv);
         } else if (!g_strcmp0(kty, "OKP")) {
-            char *crv = ns_wc_prop_str(ctx, keydata, "crv");
+            char *crv = ns_js_get_string_prop(ctx, keydata, "crv");
             const char *curve = crv ? ns_wc_canon(crv) : a->name;
             gsize xl, dl;
             guint8 *x = ns_wc_jwk_field(ctx, keydata, "x", &xl);
@@ -16189,7 +16164,7 @@ ns_audio_make_node(JSContext *ctx, const char *kind)
     };
     for (gsize i = 0; kind && i < G_N_ELEMENTS(tags); i++)
         if (strcmp(kind, tags[i].kind) == 0) {
-            ns_set_tostring_tag(ctx, n, tags[i].iface);
+            ns_js_set_tostring_tag(ctx, n, tags[i].iface);
             break;
         }
     return n;
@@ -16296,7 +16271,7 @@ ns_audio_make_listener(JSContext *ctx, JSValueConst audio_ctx)
     ns_audio_add_params(ctx, l, ns_audio_space_params[2], up, audio_ctx);
     ns_bind_fn(ctx, l, "setPosition", ns_audio_set_position, 3);
     ns_bind_fn(ctx, l, "setOrientation", ns_audio_listener_set_orientation, 6);
-    ns_set_tostring_tag(ctx, l, "AudioListener");
+    ns_js_set_tostring_tag(ctx, l, "AudioListener");
     return l;
 }
 
@@ -16420,7 +16395,7 @@ ns_audio_make_buffer(JSContext *ctx, uint32_t channels,
     }
     JS_FreeValue(ctx, f32);
     JS_SetPropertyStr(ctx, b, "_chans", chans);
-    ns_set_tostring_tag(ctx, b, "AudioBuffer");
+    ns_js_set_tostring_tag(ctx, b, "AudioBuffer");
     ns_bind_fn(ctx, b, "copyFromChannel", ns_event_noop, 3);
     ns_bind_fn(ctx, b, "copyToChannel",   ns_event_noop, 3);
     return b;
@@ -16559,7 +16534,7 @@ ns_audio_context_build(JSContext *ctx, double sample_rate)
                ns_audio_create_script_processor, 3);
     ns_bind_fn(ctx, a, "createJavaScriptNode",
                ns_audio_create_script_processor, 3);
-    ns_set_tostring_tag(ctx, a, "AudioContext");
+    ns_js_set_tostring_tag(ctx, a, "AudioContext");
     return a;
 }
 
@@ -16763,7 +16738,7 @@ ns_offline_audio_context_ctor(JSContext *ctx, JSValueConst this_val,
     JS_SetPropertyStr(ctx, a, "_oacChannels", JS_NewInt32(ctx, channels));
     JS_SetPropertyStr(ctx, a, "oncomplete", JS_NULL);
     ns_bind_fn(ctx, a, "startRendering", ns_offline_audio_startRendering, 0);
-    ns_set_tostring_tag(ctx, a, "OfflineAudioContext");
+    ns_js_set_tostring_tag(ctx, a, "OfflineAudioContext");
     return a;
 }
 
@@ -19366,18 +19341,11 @@ ns_range_node_at(const ns_node *container, int offset, gboolean is_end)
 }
 
 static gboolean
-ns_node_is_inclusive_ancestor(const ns_node *a, const ns_node *n)
-{
-    while (n && n != a) n = n->parent;
-    return n != NULL;
-}
-
-static gboolean
 ns_range_selects(const ns_range_bounds *b, const ns_node *n)
 {
     return n && n->kind == NS_NODE_ELEMENT &&
-           !ns_node_is_inclusive_ancestor(n, b->start) &&
-           !ns_node_is_inclusive_ancestor(n, b->end);
+           !ns_node_contains(n, b->start) &&
+           !ns_node_contains(n, b->end);
 }
 
 static void ns_element_collect_page_rects(JSContext *ctx, JSValueConst this_val,
@@ -23201,6 +23169,9 @@ ns_js_url_parses(ns_js *js, const char *url)
     return resolved != NULL;
 }
 
+static ns_node *ns_js_named_frame(ns_js *js, const ns_node *from,
+                                  const char *name);
+
 static JSValue ns_element_get_contentWindow(JSContext *ctx,
                                             JSValueConst this_val);
 
@@ -23233,6 +23204,9 @@ ns_window_open_targets_existing_context(JSContext *ctx, int argc,
     JS_FreeCString(ctx, t);
     return existing;
 }
+
+static gboolean ns_js_navigate_frame(ns_js *js, const ns_node *initiator,
+                                     ns_node *frame, const char *url);
 
 static JSValue
 ns_window_open_method(JSContext *ctx, JSValueConst this_val,
@@ -34062,7 +34036,7 @@ ns_install_abort_signal_interface(JSContext *ctx, JSValueConst global)
     JSValue proto = JS_GetPropertyStr(ctx, ctor, "prototype");
     ns_bind_fn(ctx, proto, "throwIfAborted",
                ns_abort_signal_throw_if_aborted, 0);
-    ns_set_tostring_tag(ctx, proto, "AbortSignal");
+    ns_js_set_tostring_tag(ctx, proto, "AbortSignal");
     JS_FreeValue(ctx, proto);
     JS_FreeValue(ctx, ctor);
     JSValue controller_proto = ns_proto_of(ctx, global, "AbortController");
@@ -47199,25 +47173,6 @@ ns_inline_rect_for_this(JSContext *ctx, JSValueConst this_val,
 }
 
 static void
-ns_box_transform_origin_2d(const ns_box *b, double bx, double by,
-                           double bw, double bh,
-                           double *ox, double *oy, double *oz)
-{
-    *ox = bx + bw / 2.0;
-    *oy = by + bh / 2.0;
-    *oz = 0;
-    const ns_css_value *origin =
-        b->style ? b->style->values[NS_CSS_TRANSFORM_ORIGIN] : NULL;
-    if (origin && origin->kind == NS_CSS_V_TRANSFORM &&
-        origin->u.transform->n_ops > 0) {
-        const ns_css_transform_op *o = &origin->u.transform->ops[0];
-        *ox = bx + (o->a_is_percent ? o->a / 100.0 * bw : o->a);
-        *oy = by + (o->b_is_percent ? o->b / 100.0 * bh : o->b);
-        *oz = o->c;
-    }
-}
-
-static void
 ns_js_box_sticky_offset(const ns_box *box, double *out_x, double *out_y)
 {
     ns_box_hit_offset(box, out_x, out_y);
@@ -47241,7 +47196,9 @@ ns_box_accumulate_transform(const ns_box *box, ns_mat4 *out)
                 double bx, by, bw, bh;
                 ns_box_border_box(b, &bx, &by, &bw, &bh);
                 double ox, oy, oz;
-                ns_box_transform_origin_2d(b, bx, by, bw, bh, &ox, &oy, &oz);
+                ns_paint_transform_origin(b, bx, by, bw, bh,
+                                          NS_CSS_TRANSFORM_ORIGIN,
+                                          &ox, &oy, &oz);
                 ns_mat4 tm;
                 ns_css_transform_to_mat4(&eff, bw, bh, &tm);
                 ns_mat4_translate(&m, ox, oy, oz);
@@ -54514,15 +54471,6 @@ ns_node_in_active_document(ns_js *js, const ns_node *n)
            ns_node_root(n) == ns_node_root(js->current_doc);
 }
 
-static gboolean
-ns_node_is_shadow_including_inclusive_ancestor(const ns_node *ancestor,
-                                               const ns_node *node)
-{
-    for (const ns_node *p = node; p; p = p->parent)
-        if (p == ancestor) return TRUE;
-    return FALSE;
-}
-
 static ns_node *
 ns_node_flat_parent(const ns_node *n)
 {
@@ -55040,12 +54988,10 @@ ns_popover_hide_steps(ns_js *js, ns_node *el, gboolean focus_prev,
             pi->prev_focus = NULL;
             pi->has_prev_focus = FALSE;
             if (focus_prev && js->focused_node &&
-                ns_node_is_shadow_including_inclusive_ancestor(
-                    el, js->focused_node)) {
+                ns_node_contains(el, js->focused_node)) {
                 if (!prev)
                     ns_js_set_focus(js, NULL);
-                else if (!ns_node_is_shadow_including_inclusive_ancestor(
-                             el, prev))
+                else if (!ns_node_contains(el, prev))
                     ns_js_run_focusing_steps(js, prev);
             }
         }
@@ -55289,8 +55235,8 @@ ns_popover_target_activation(ns_js *js, ns_node *node, const ns_node *event_targ
 {
     ns_node *popover = ns_popover_target_element(js, node);
     if (!popover) return;
-    if (ns_node_is_shadow_including_inclusive_ancestor(popover, event_target) &&
-        ns_node_is_shadow_including_inclusive_ancestor(node, popover) &&
+    if (ns_node_contains(popover, event_target) &&
+        ns_node_contains(node, popover) &&
         popover != node)
         return;
     const char *action = ns_element_get_attr(node, "popovertargetaction");
@@ -55506,7 +55452,7 @@ ns_dialog_focusing_steps(ns_js *js, ns_node *dialog)
              ns_node_in_active_document(js, dialog))
         ns_js_set_focus(js, dialog);
     if (js->focused_node && ns_dialog_is_modal(js->ctx, dialog) &&
-        !ns_node_is_shadow_including_inclusive_ancestor(dialog, js->focused_node))
+        !ns_node_contains(dialog, js->focused_node))
         ns_js_set_focus(js, NULL);
 }
 
@@ -55668,12 +55614,10 @@ ns_dialog_close_steps(ns_js *js, ns_node *dialog, const char *result,
     if (prev) {
         pi->dialog_prev_focus = NULL;
         if (was_modal || (js->focused_node &&
-            ns_node_is_shadow_including_inclusive_ancestor(dialog,
-                                                           js->focused_node)))
+            ns_node_contains(dialog, js->focused_node)))
             ns_js_run_focusing_steps(js, prev);
     }
-    if (js->focused_node &&
-        ns_node_is_shadow_including_inclusive_ancestor(dialog, js->focused_node))
+    if (js->focused_node && ns_node_contains(dialog, js->focused_node))
         ns_js_set_focus(js, NULL);
     ns_queue_event_task(js, dialog, "close");
     js->mutated = TRUE;
@@ -64067,7 +64011,7 @@ ns_document_set_body(JSContext *ctx, JSValueConst this_val,
                                       "Document has no document element");
     ns_node *old_body = ns_document_body_node(ctx, this_val);
     if (old_body == new_body) return JS_UNDEFINED;
-    if (ns_node_is_shadow_including_inclusive_ancestor(new_body, root))
+    if (ns_node_contains(new_body, root))
         return ns_throw_dom_exception(ctx, "HierarchyRequestError", 3,
                                       "Document.body cannot be inserted");
     ns_js *js = js_from_ctx(ctx);
@@ -64078,8 +64022,7 @@ ns_document_set_body(JSContext *ctx, JSValueConst this_val,
             ns_ce_disconnect_subtree(js, old_body);
         }
         new_body = ns_unwrap_element_mut(value);
-        if (!new_body ||
-            ns_node_is_shadow_including_inclusive_ancestor(new_body, root))
+        if (!new_body || ns_node_contains(new_body, root))
             return ns_throw_dom_exception(ctx, "HierarchyRequestError", 3,
                                           "Document.body cannot be inserted");
         ns_node *reference = NULL;
@@ -65245,8 +65188,8 @@ ns_traversal_init_common(JSContext *ctx, JSValueConst obj,
     JS_SetPropertyStr(ctx, obj, "_active", JS_FALSE);
 }
 
-static void
-ns_set_tostring_tag(JSContext *ctx, JSValueConst obj, const char *tag)
+void
+ns_js_set_tostring_tag(JSContext *ctx, JSValueConst obj, const char *tag)
 {
     JSValue g = JS_GetGlobalObject(ctx);
     JSValue sym = JS_GetPropertyStr(ctx, g, "Symbol");
@@ -65310,7 +65253,7 @@ ns_document_create_tree_walker(JSContext *ctx, JSValueConst this_val,
     ns_def_ro(ctx, tw, "root",                JS_DupValue(ctx, argv[0]));
     ns_tw_define_current(ctx, tw, argv[0]);
     ns_traversal_init_common(ctx, tw, argc, argv);
-    ns_set_tostring_tag(ctx, tw, "TreeWalker");
+    ns_js_set_tostring_tag(ctx, tw, "TreeWalker");
     ns_bind_fn(ctx, tw, "parentNode",      ns_tw_parentNode,      0);
     ns_bind_fn(ctx, tw, "firstChild",      ns_tw_firstChild,      0);
     ns_bind_fn(ctx, tw, "lastChild",       ns_tw_lastChild,       0);
@@ -65424,8 +65367,6 @@ ns_ni_preceding(ns_node *node, ns_node *root)
     return ns_dom_frame_parent(node);
 }
 
-static gboolean ns_ni_is_inclusive_ancestor(const ns_node *anc,
-                                             const ns_node *node);
 
 static JSValue
 ns_ni_traverse(JSContext *ctx, JSValueConst obj, gboolean forward)
@@ -65436,7 +65377,7 @@ ns_ni_traverse(JSContext *ctx, JSValueConst obj, gboolean forward)
     ns_node *node = ns_unwrap_element_mut(it->ref);
     gboolean before = it->before;
     int resets = 0;
-    if (!root || !node || !ns_ni_is_inclusive_ancestor(root, node))
+    if (!root || !node || !ns_node_contains(root, node))
         return JS_NULL;
     for (;;) {
         if (forward) {
@@ -65454,7 +65395,7 @@ ns_ni_traverse(JSContext *ctx, JSValueConst obj, gboolean forward)
         }
         int r = ns_traversal_filter(ctx, obj, node);
         if (r < 0) return JS_EXCEPTION;
-        gboolean detached = !ns_ni_is_inclusive_ancestor(root, node);
+        gboolean detached = !ns_node_contains(root, node);
         if (r == NS_FILTER_ACCEPT) {
             if (!detached) {
                 JS_FreeValue(ctx, it->ref);
@@ -65563,7 +65504,7 @@ ns_document_create_node_iterator(JSContext *ctx, JSValueConst this_val,
     ns_ni_define_getter(ctx, obj, "referenceNode", ns_ni_get_referenceNode);
     ns_ni_define_getter(ctx, obj, "pointerBeforeReferenceNode",
                         ns_ni_get_pointerBefore);
-    ns_set_tostring_tag(ctx, obj, "NodeIterator");
+    ns_js_set_tostring_tag(ctx, obj, "NodeIterator");
     return obj;
 }
 
@@ -65592,14 +65533,6 @@ ns_ni_last_inclusive(ns_node *n)
     return n;
 }
 
-static gboolean
-ns_ni_is_inclusive_ancestor(const ns_node *anc, const ns_node *node)
-{
-    for (const ns_node *a = node; a; a = a->parent)
-        if (a == anc) return TRUE;
-    return FALSE;
-}
-
 static ns_node *
 ns_ni_following_outside(ns_node *node, ns_node *root)
 {
@@ -65619,8 +65552,8 @@ ns_node_iters_pre_remove(ns_js *js, ns_node *removed)
         ns_node_iter *it = g_ptr_array_index(js->node_iters, i);
         ns_node *root = ns_unwrap_element_mut(it->root);
         ns_node *ref  = ns_unwrap_element_mut(it->ref);
-        if (!ref || ns_ni_is_inclusive_ancestor(removed, root)) continue;
-        if (!ns_ni_is_inclusive_ancestor(removed, ref)) continue;
+        if (!ref || ns_node_contains(removed, root)) continue;
+        if (!ns_node_contains(removed, ref)) continue;
         if (it->before) {
             ns_node *next = ns_ni_following_outside(removed, root);
             if (next) {
@@ -68587,7 +68520,7 @@ ns_install_performance_prototype(JSContext *ctx, JSValueConst global)
         JS_FreeAtom(ctx, atom);
         g_free(getter_name);
     }
-    ns_set_tostring_tag(ctx, proto, "Performance");
+    ns_js_set_tostring_tag(ctx, proto, "Performance");
     JS_FreeValue(ctx, proto);
     JSValue ctor = JS_GetPropertyStr(ctx, global, "Performance");
     JSAtom proto_atom = JS_NewAtom(ctx, "prototype");
@@ -69666,7 +69599,7 @@ ns_install_svg_interfaces(ns_js *js, JSContext *ctx, JSValueConst global)
         JS_FreeValue(ctx, parent);
         JSValue proto = ns_proto_of(ctx, global, ns_svg_ifaces[i].iface);
         if (JS_IsObject(proto)) {
-            ns_set_tostring_tag(ctx, proto, ns_svg_ifaces[i].iface);
+            ns_js_set_tostring_tag(ctx, proto, ns_svg_ifaces[i].iface);
             if (ns_svg_ifaces[i].tags && js->per_tag_protos) {
                 const char *tag = ns_svg_ifaces[i].tags;
                 ns_svg_tag_proto_insert(js, ctx, tag, proto);
@@ -70091,7 +70024,7 @@ ns_install_idle_deadline(JSContext *ctx, JSValueConst global)
                              "get didTimeout", 0, JS_CFUNC_generic, 0),
             JS_UNDEFINED, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
         JS_FreeAtom(ctx, atom);
-        ns_set_tostring_tag(ctx, proto, "IdleDeadline");
+        ns_js_set_tostring_tag(ctx, proto, "IdleDeadline");
     }
     JS_FreeValue(ctx, proto);
     JS_FreeValue(ctx, ctor);
@@ -70117,7 +70050,7 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
     JSValue style_proto = JS_NewObject(ctx);
     JS_SetPropertyFunctionList(ctx, style_proto, ns_style_proto_funcs,
                                G_N_ELEMENTS(ns_style_proto_funcs));
-    ns_set_tostring_tag(ctx, style_proto, "CSSStyleDeclaration");
+    ns_js_set_tostring_tag(ctx, style_proto, "CSSStyleDeclaration");
     JS_SetClassProto(ctx, ns_style_class_id, style_proto);
 
     ns_new_class_id(&ns_token_list_class_id);
@@ -70160,7 +70093,7 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
     JS_SetPrototype(ctx, options_proto, hc_proto);
     JS_SetPropertyFunctionList(ctx, options_proto, ns_options_proto_funcs,
                                G_N_ELEMENTS(ns_options_proto_funcs));
-    ns_set_tostring_tag(ctx, options_proto, "HTMLOptionsCollection");
+    ns_js_set_tostring_tag(ctx, options_proto, "HTMLOptionsCollection");
     {
         JSAtom len_atom = JS_NewAtom(ctx, "length");
         JS_DefinePropertyGetSet(ctx, hc_proto, len_atom,
@@ -70363,7 +70296,7 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
 
     JSValue permissions = JS_NewObject(ctx);
     ns_bind_fn(ctx, permissions, "query", ns_permissions_query, 1);
-    ns_set_tostring_tag(ctx, permissions, "Permissions");
+    ns_js_set_tostring_tag(ctx, permissions, "Permissions");
     JS_SetPropertyStr(ctx, navigator, "permissions", permissions);
 
     JSValue media_devices = JS_NewObject(ctx);
@@ -70375,7 +70308,7 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
     ns_bind_event_target_listeners(ctx, media_devices);
     ns_bind_fn(ctx, media_devices, "dispatchEvent", ns_target_dispatchEvent, 1);
     JS_SetPropertyStr(ctx, media_devices, "ondevicechange", JS_NULL);
-    ns_set_tostring_tag(ctx, media_devices, "MediaDevices");
+    ns_js_set_tostring_tag(ctx, media_devices, "MediaDevices");
     JS_SetPropertyStr(ctx, navigator, "mediaDevices", media_devices);
 
     ns_bind_fn(ctx, global, "__nd_camera_request",   ns_cam_request,   2);
@@ -70650,7 +70583,7 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
         JS_UNDEFINED, JS_PROP_CONFIGURABLE);
     JS_FreeAtom(ctx, hatom_state);
     JS_FreeAtom(ctx, hatom_length);
-    ns_set_tostring_tag(ctx, history, "History");
+    ns_js_set_tostring_tag(ctx, history, "History");
     JS_SetPropertyStr(ctx, global, "history", history);
 
     if (ctx == js->ctx)
@@ -70660,7 +70593,7 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
     JSValue crypto = JS_NewObject(ctx);
     ns_bind_fn(ctx, crypto, "getRandomValues", ns_window_getRandomValues, 1);
     ns_bind_fn(ctx, crypto, "randomUUID",      ns_window_randomUUID,      0);
-    ns_set_tostring_tag(ctx, crypto, "Crypto");
+    ns_js_set_tostring_tag(ctx, crypto, "Crypto");
     JS_SetPropertyStr(ctx, global, "crypto", crypto);
 
     ns_bind_fn(ctx, global, "btoa", ns_window_btoa, 1);
@@ -71281,12 +71214,12 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
     JS_SetPropertyStr(ctx, orientation, "_listeners", JS_NewArray(ctx));
     ns_bind_event_target_listeners(ctx, orientation);
     ns_bind_fn(ctx, orientation, "dispatchEvent",       ns_target_dispatchEvent, 1);
-    ns_set_tostring_tag(ctx, orientation, "ScreenOrientation");
+    ns_js_set_tostring_tag(ctx, orientation, "ScreenOrientation");
     JS_SetPropertyStr(ctx, screen, "orientation", orientation);
     JS_SetPropertyStr(ctx, screen, "_listeners", JS_NewArray(ctx));
     ns_bind_event_target_listeners(ctx, screen);
     ns_bind_fn(ctx, screen, "dispatchEvent",       ns_target_dispatchEvent, 1);
-    ns_set_tostring_tag(ctx, screen, "Screen");
+    ns_js_set_tostring_tag(ctx, screen, "Screen");
     JS_SetPropertyStr(ctx, global, "screen", screen);
 
     ns_bind_fn(ctx, global, "structuredClone",  ns_window_structured_clone,  1);
@@ -71336,7 +71269,7 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
                ns_css_registerProperty, 1);
     ns_bind_fn(ctx, global, "__ns_property_rule_valid",
                ns_css_property_rule_valid, 3);
-    ns_set_tostring_tag(ctx, css_obj, "CSS");
+    ns_js_set_tostring_tag(ctx, css_obj, "CSS");
     JS_SetPropertyStr(ctx, global, "CSS", css_obj);
 
     JSValue subtle = ns_subtle_crypto_new(ctx);
@@ -72666,16 +72599,7 @@ ns_realmdoc_empty_cookie_get(JSContext *ctx, JSValueConst this_val,
 }
 
 static JSValue
-ns_realmdoc_denied_cookie_get(JSContext *ctx, JSValueConst this_val,
-                              int argc, JSValueConst *argv)
-{
-    (void)this_val; (void)argc; (void)argv;
-    return ns_throw_dom_exception(ctx, "SecurityError", 18,
-        "document.cookie is not available in a sandboxed document");
-}
-
-static JSValue
-ns_realmdoc_denied_cookie_set(JSContext *ctx, JSValueConst this_val,
+ns_realmdoc_denied_cookie(JSContext *ctx, JSValueConst this_val,
                               int argc, JSValueConst *argv)
 {
     (void)this_val; (void)argc; (void)argv;
@@ -72736,9 +72660,9 @@ ns_realmdoc_deny_cookie(JSContext *ctx, JSValueConst doc)
 {
     if (!JS_IsObject(doc)) return;
     JSAtom atom = JS_NewAtom(ctx, "cookie");
-    JSValue getter = JS_NewCFunction(ctx, ns_realmdoc_denied_cookie_get,
+    JSValue getter = JS_NewCFunction(ctx, ns_realmdoc_denied_cookie,
                                      "get cookie", 0);
-    JSValue setter = JS_NewCFunction(ctx, ns_realmdoc_denied_cookie_set,
+    JSValue setter = JS_NewCFunction(ctx, ns_realmdoc_denied_cookie,
                                      "set cookie", 1);
     JS_DefinePropertyGetSet(ctx, doc, atom, getter, setter,
                             JS_PROP_CONFIGURABLE);
@@ -74801,6 +74725,28 @@ ns_js_close_pending_sockets(ns_js *js, gboolean free_arrays)
 }
 
 static void
+ns_js_detach_pending_fetches(ns_js *js)
+{
+    for (guint i = 0; i < js->pending_fetches->len; i++) {
+        ns_js_fetch_state *st = g_ptr_array_index(js->pending_fetches, i);
+        JS_FreeValue(js->ctx, st->resolve);
+        JS_FreeValue(js->ctx, st->reject);
+        JS_FreeValue(js->ctx, st->signal);
+        JS_FreeValue(js->ctx, st->abort_handler);
+        JS_FreeValue(js->ctx, st->promise);
+        JS_FreeValue(js->ctx, st->stream_ctrl);
+        st->resolve = JS_UNDEFINED;
+        st->reject = JS_UNDEFINED;
+        st->signal = JS_UNDEFINED;
+        st->abort_handler = JS_UNDEFINED;
+        st->promise = JS_UNDEFINED;
+        st->stream_ctrl = JS_UNDEFINED;
+        st->ctx = NULL;
+        st->js = NULL;
+    }
+}
+
+static void
 ns_js_reset_runtime_state(ns_js *js)
 {
     if (!js) return;
@@ -74843,23 +74789,7 @@ ns_js_reset_runtime_state(ns_js *js)
     }
 
     if (js->pending_fetches) {
-        for (guint i = 0; i < js->pending_fetches->len; i++) {
-            ns_js_fetch_state *st = g_ptr_array_index(js->pending_fetches, i);
-            JS_FreeValue(js->ctx, st->resolve);
-            JS_FreeValue(js->ctx, st->reject);
-            JS_FreeValue(js->ctx, st->signal);
-            JS_FreeValue(js->ctx, st->abort_handler);
-            JS_FreeValue(js->ctx, st->promise);
-            JS_FreeValue(js->ctx, st->stream_ctrl);
-            st->resolve = JS_UNDEFINED;
-            st->reject  = JS_UNDEFINED;
-            st->signal = JS_UNDEFINED;
-            st->abort_handler = JS_UNDEFINED;
-            st->promise = JS_UNDEFINED;
-            st->stream_ctrl = JS_UNDEFINED;
-            st->ctx = NULL;
-            st->js  = NULL;
-        }
+        ns_js_detach_pending_fetches(js);
         g_ptr_array_set_size(js->pending_fetches, 0);
     }
     if (js->fetch_states_by_id)
@@ -75235,7 +75165,7 @@ ns_js_setup_document_interfaces(ns_js *js, JSContext *ctx, JSValueConst global)
             JS_SetPropertyFunctionList(ctx, validity_proto,
                                        ns_validity_proto_funcs,
                                        G_N_ELEMENTS(ns_validity_proto_funcs));
-            ns_set_tostring_tag(ctx, validity_proto, "ValidityState");
+            ns_js_set_tostring_tag(ctx, validity_proto, "ValidityState");
         }
         JS_FreeValue(ctx, validity_proto);
     }
@@ -75609,7 +75539,7 @@ ns_js_install_document(ns_js *js, ns_node *doc, const char *base_url)
     JSValue location = JS_NewObject(ctx);
     JS_SetPropertyFunctionList(ctx, location, ns_location_funcs,
                                G_N_ELEMENTS(ns_location_funcs));
-    ns_set_tostring_tag(ctx, location, "Location");
+    ns_js_set_tostring_tag(ctx, location, "Location");
     JS_SetPropertyStr(ctx, global, "location", location);
     JS_SetPropertyStr(ctx, document, "location", JS_DupValue(ctx, location));
     {
@@ -75817,23 +75747,7 @@ ns_js_free(ns_js *js)
         g_clear_pointer(&js->listener_index, g_hash_table_destroy);
     }
     if (js->pending_fetches) {
-        for (guint i = 0; i < js->pending_fetches->len; i++) {
-            ns_js_fetch_state *st = g_ptr_array_index(js->pending_fetches, i);
-            JS_FreeValue(js->ctx, st->resolve);
-            JS_FreeValue(js->ctx, st->reject);
-            JS_FreeValue(js->ctx, st->signal);
-            JS_FreeValue(js->ctx, st->abort_handler);
-            JS_FreeValue(js->ctx, st->promise);
-            JS_FreeValue(js->ctx, st->stream_ctrl);
-            st->resolve = JS_UNDEFINED;
-            st->reject = JS_UNDEFINED;
-            st->signal = JS_UNDEFINED;
-            st->abort_handler = JS_UNDEFINED;
-            st->promise = JS_UNDEFINED;
-            st->stream_ctrl = JS_UNDEFINED;
-            st->ctx = NULL;
-            st->js  = NULL;
-        }
+        ns_js_detach_pending_fetches(js);
         g_ptr_array_free(js->pending_fetches, TRUE);
         js->pending_fetches = NULL;
     }
@@ -76009,10 +75923,6 @@ ns_js_free(ns_js *js)
     if (js->search_params_helper_set) {
         JS_FreeValue(js->ctx, js->search_params_helper);
         js->search_params_helper_set = 0;
-    }
-    if (js->form_data_helper_set) {
-        JS_FreeValue(js->ctx, js->form_data_helper);
-        js->form_data_helper_set = 0;
     }
     if (js->body_consumer_helper_set) {
         JS_FreeValue(js->ctx, js->body_consumer_helper);
@@ -83939,7 +83849,7 @@ ns_js_holder_origin(ns_js *js, const ns_node *node)
     return g_strdup(js->document_origin ? js->document_origin : "null");
 }
 
-ns_node *
+static ns_node *
 ns_js_named_frame(ns_js *js, const ns_node *from, const char *name)
 {
     if (!js || !from || !name || !*name || name[0] == '_') return NULL;
@@ -84185,7 +84095,7 @@ ns_js_initiator_may_navigate_frame(ns_js *js, const ns_node *initiator,
     return strcmp(mine, "null") != 0 && strcmp(mine, embedder) == 0;
 }
 
-gboolean
+static gboolean
 ns_js_navigate_frame(ns_js *js, const ns_node *initiator, ns_node *frame,
                      const char *url)
 {
@@ -84201,7 +84111,7 @@ ns_js_navigate_frame(ns_js *js, const ns_node *initiator, ns_node *frame,
     return TRUE;
 }
 
-gboolean
+static gboolean
 ns_js_post_frame(ns_js *js, const ns_node *initiator, ns_node *frame,
                  const char *url, char *body, gsize body_len,
                  const char *content_type)
@@ -84220,7 +84130,7 @@ ns_js_post_frame(ns_js *js, const ns_node *initiator, ns_node *frame,
     return ns_js_navigate_frame(js, initiator, frame, url);
 }
 
-gboolean
+static gboolean
 ns_js_post_form_frame(ns_js *js, const ns_node *form, const char *url,
                       char *body, gsize body_len, const char *content_type)
 {
@@ -84349,6 +84259,9 @@ ns_js_form_get_action_url(const char *action, const char *query)
                            query ? query : "", hash ? hash : "");
 }
 
+static gboolean ns_js_navigate_form_frame(ns_js *js, const ns_node *form,
+                                          const char *url);
+
 gboolean
 ns_js_form_submit_into_frame(ns_js *js, const ns_node *form,
                              const char *target, const char *url,
@@ -84375,7 +84288,7 @@ ns_js_form_submit_into_frame(ns_js *js, const ns_node *form,
     return TRUE;
 }
 
-gboolean
+static gboolean
 ns_js_navigate_form_frame(ns_js *js, const ns_node *form, const char *url)
 {
     return ns_js_navigate_frame(js, form,

@@ -41,7 +41,7 @@ ns_offscreen_link_new(GMainContext *owner, ns_offscreen_link_notify notify,
     return link;
 }
 
-ns_offscreen_link *
+static ns_offscreen_link *
 ns_offscreen_link_ref(ns_offscreen_link *link)
 {
     if (link) g_atomic_ref_count_inc(&link->refs);

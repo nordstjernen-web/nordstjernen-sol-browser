@@ -306,36 +306,6 @@ ns_ext_path_within(const char *path, const char *base)
            (path[blen] == '\0' || path[blen] == G_DIR_SEPARATOR);
 }
 
-static char *
-ns_ext_resolved_path(const char *path)
-{
-#ifdef G_OS_WIN32
-    wchar_t *wpath = g_utf8_to_utf16(path, -1, NULL, NULL, NULL);
-    if (!wpath) return NULL;
-    HANDLE h = CreateFileW(wpath, 0,
-                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                           NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
-    g_free(wpath);
-    if (h == INVALID_HANDLE_VALUE) return NULL;
-    wchar_t buf[32768];
-    DWORD n = GetFinalPathNameByHandleW(h, buf, G_N_ELEMENTS(buf),
-                                        FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
-    CloseHandle(h);
-    if (n == 0 || n >= G_N_ELEMENTS(buf)) return NULL;
-    const wchar_t *start = buf;
-    if (wcsncmp(start, L"\\\\?\\", 4) == 0) start += 4;
-    char *utf8 = g_utf16_to_utf8((const gunichar2 *)start, -1, NULL, NULL, NULL);
-    char *out = utf8 ? g_canonicalize_filename(utf8, NULL) : NULL;
-    g_free(utf8);
-    return out;
-#else
-    char *r = realpath(path, NULL);
-    char *out = r ? g_strdup(r) : NULL;
-    free(r);
-    return out;
-#endif
-}
-
 char *
 ns_ext_default_root(void)
 {
@@ -350,8 +320,8 @@ ns_ext_safe_path(const char *base_dir, const char *rel)
     g_autofree char *canon_base = g_canonicalize_filename(base_dir, NULL);
     g_autofree char *joined = g_build_filename(base_dir, rel, NULL);
     char *canon = g_canonicalize_filename(joined, NULL);
-    g_autofree char *real_base = ns_ext_resolved_path(canon_base);
-    g_autofree char *real = ns_ext_resolved_path(canon);
+    g_autofree char *real_base = ns_path_resolve_links(canon_base);
+    g_autofree char *real = ns_path_resolve_links(canon);
     if (!ns_ext_path_within(canon, canon_base) || !real || !real_base ||
         !ns_ext_path_within(real, real_base)) {
         g_free(canon);
@@ -2168,7 +2138,7 @@ ns_ext_installed_json(void)
     return g_string_free(out, FALSE);
 }
 
-char *
+static char *
 ns_ext_staging_dir(void)
 {
     return g_build_filename(g_get_user_cache_dir(), NS_APP_DIR_NAME,

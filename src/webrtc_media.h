@@ -19,6 +19,8 @@ typedef struct ns_rtc_audio_stats {
     int   level_sent;
 } ns_rtc_audio_stats;
 
+void          ns_rtc_put32(guint8 *p, guint32 v);
+
 ns_rtc_media *ns_rtc_media_new(void);
 void          ns_rtc_media_stop(ns_rtc_media *media);
 void          ns_rtc_media_free(ns_rtc_media *media);

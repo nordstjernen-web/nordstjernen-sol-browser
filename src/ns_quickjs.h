@@ -42,7 +42,6 @@ bool JS_IsRunningScript(JSContext *ctx);
 int JS_FreezeObject(JSContext *ctx, JSValueConst obj);
 JSValue JS_EvalThis2(JSContext *ctx, JSValueConst this_obj, const char *input,
                      size_t input_len, JSEvalOptions *options);
-JSValue JS_NewStringUTF16(JSContext *ctx, const uint16_t *buf, size_t len);
 JSValue __js_printf_like(3, 4) JS_ThrowDOMException(JSContext *ctx,
                                                     const char *name,
                                                     const char *fmt, ...);

@@ -25,9 +25,12 @@ gboolean ns_address_is_search(const char *s);
 char    *ns_search_url_for(const char *query);
 char    *ns_search_engine_name(void);
 char    *ns_url_from_local_path(const char *path);
+char    *ns_path_resolve_links(const char *path);
 
 gboolean ns_host_is_loopback(const char *host);
 char    *ns_url_process_site(const char *url);
+gboolean ns_url_is_settings_page(const char *url);
+gboolean ns_url_renderer_nav_allowed(const char *from_url, const char *to_url);
 
 G_END_DECLS
 

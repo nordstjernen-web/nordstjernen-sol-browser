@@ -451,8 +451,6 @@ struct ns_js {
     int           url_helper_set;
     JSValue       search_params_helper;
     int           search_params_helper_set;
-    JSValue       form_data_helper;
-    int           form_data_helper_set;
     JSValue       body_consumer_helper;
     int           body_consumer_helper_set;
     GHashTable   *realm_helpers;
@@ -813,6 +811,7 @@ JSValue ns_hget(JSContext *ctx, JSValueConst obj, const char *name);
 void ns_hset(JSContext *ctx, JSValueConst obj, const char *name, JSValue val);
 gboolean ns_ctx2d_is(JSValueConst v);
 JSContext *ns_canvas_realm(JSContext *ctx, const ns_node *el);
+int ns_gl_canvas_dim(const ns_node *canvas, const char *name, int defv);
 JSContext *ns_ctx_realm(JSContext *ctx, JSValueConst this_val);
 JSContext *ns_js_realm_for_node(ns_js *js, const ns_node *node);
 char *ns_js_computed_text(JSContext *ctx, const ns_node *node, const char *name);
@@ -832,8 +831,6 @@ JSValue ns_textmetrics_new(JSContext *ctx, JSContext *realm, const double v[10])
 JSValue ns_imagedata_new(JSContext *ctx, JSContext *realm, int w, int h,
                          const uint8_t *rgba);
 const ns_node *ns_offscreen_node(JSValueConst obj);
-JSValue ns_offscreen_new(JSContext *ctx, JSValueConst proto, double w, double h,
-                         guint64 link_id);
 gboolean ns_offscreen_wire_info(JSContext *ctx, JSValueConst obj, guint64 *link_id,
                                 int *w, int *h);
 void ns_offscreen_detach(JSContext *ctx, JSValueConst obj);
@@ -850,8 +847,9 @@ JSValue ns_own_data_props_toJSON(JSContext *ctx, JSValueConst this_val,
                                  int argc, JSValueConst *argv);
 gboolean ns_js_get_bool_prop(JSContext *ctx, JSValueConst obj, const char *key,
                              gboolean *was_set);
+char *ns_js_get_string_prop(JSContext *ctx, JSValueConst obj, const char *key);
+void ns_js_set_tostring_tag(JSContext *ctx, JSValueConst obj, const char *tag);
 
-void ns_perf_observer_release(JSContext *ctx, ns_perf_observer *o);
 void ns_perf_observers_release(ns_js *js, gconstpointer realm);
 double ns_perf_now_ms(const ns_js *js);
 void ns_perf_note_task(ns_js *js, gint64 start_us, gint64 end_us);

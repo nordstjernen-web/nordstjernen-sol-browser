@@ -273,7 +273,7 @@ ns_rtc_media_incoming(ns_rtc_media *m, const guint8 *data, int size)
     return TRUE;
 }
 
-static void
+void
 ns_rtc_put32(guint8 *p, guint32 v)
 {
     p[0] = (guint8)(v >> 24);

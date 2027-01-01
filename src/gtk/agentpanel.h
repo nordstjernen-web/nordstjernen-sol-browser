@@ -31,7 +31,6 @@ GtkWidget    *ns_agent_panel_widget(NsAgentPanel *panel);
 void          ns_agent_panel_opened(NsAgentPanel *panel, gboolean by_user);
 void          ns_agent_panel_page_changed(NsAgentPanel *panel);
 void          ns_agent_panel_prompt(NsAgentPanel *panel, const char *text);
-void          ns_agent_panel_stop(NsAgentPanel *panel);
 void          ns_agent_panel_tab_closed(NsAgentPanel *panel, int tab);
 void          ns_agent_panel_tab_moved(NsAgentPanel *panel, int tab);
 

@@ -1904,6 +1904,8 @@ on_send_clicked(GtkButton *b, gpointer data)
     composer_submit(data);
 }
 
+static void ns_agent_panel_stop(NsAgentPanel *p);
+
 static void
 on_stop_clicked(GtkButton *b, gpointer data)
 {
@@ -2333,7 +2335,7 @@ ns_agent_panel_prompt(NsAgentPanel *p, const char *text)
     panel_send(p, text);
 }
 
-void
+static void
 ns_agent_panel_stop(NsAgentPanel *p)
 {
     if (p->state != NS_AGENT_WORKING)

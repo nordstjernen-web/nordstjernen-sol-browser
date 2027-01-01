@@ -285,7 +285,7 @@ json_value(json_ctx *c, int depth)
     c->ok = FALSE;
 }
 
-char *
+static char *
 ns_html_json_document(const char *url, const char *json, gsize len)
 {
     if (!json) return NULL;
@@ -329,7 +329,7 @@ xml_emit_line(GString *o, int depth, const char *cls,
     if (cls) g_string_append(o, "</span>");
 }
 
-char *
+static char *
 ns_html_xml_document(const char *url, const char *xml, gsize len)
 {
     if (!xml) return NULL;

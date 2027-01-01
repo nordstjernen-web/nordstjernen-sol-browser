@@ -18,7 +18,6 @@
 #define HL_LINE_PX          60
 #define HL_MOD_SHIFT        1
 #define HL_MOD_CONTROL      2
-#define HL_MOD_ALT          4
 #define HL_MOD_META         8
 
 typedef struct {
@@ -155,7 +154,7 @@ open_popups(wd_window *w)
         const RjValue *op = g_ptr_array_index(ops->items, i);
         const char *url = rj_get_str(op, "url");
         if (g_strcmp0(rj_get_str(op, "op"), "open") != 0 ||
-            !wd_renderer_nav_allowed(wd_history_current(w), url) ||
+            !ns_url_renderer_nav_allowed(wd_history_current(w), url) ||
             hl.session->windows->len >= HL_MAX_TABS)
             continue;
         wd_window *popup = wd_window_new(hl.session);

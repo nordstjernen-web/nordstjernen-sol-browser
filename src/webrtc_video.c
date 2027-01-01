@@ -1,6 +1,7 @@
 /* Nordstjernen — WebRTC video: VP8 over RTP, decoded into textures and encoded from the camera. */
 
 #include "webrtc_video.h"
+#include "webrtc_media.h"
 
 #include <string.h>
 
@@ -118,15 +119,6 @@ ns_rtc_video_get32(const guint8 *p)
            ((guint32)p[2] << 8) | p[3];
 }
 
-static void
-ns_rtc_video_put32(guint8 *p, guint32 v)
-{
-    p[0] = (guint8)(v >> 24);
-    p[1] = (guint8)(v >> 16);
-    p[2] = (guint8)(v >> 8);
-    p[3] = (guint8)v;
-}
-
 static guint8
 ns_rtc_video_clamp(int v)
 {
@@ -225,8 +217,8 @@ ns_rtc_video_request_key(ns_rtc_video *v, ns_rtc_video_sink *sink)
         return;
     sink->last_pli_us = now;
     guint8 pli[12] = { 0x81, 206, 0, 2 };
-    ns_rtc_video_put32(pli + 4, 1);
-    ns_rtc_video_put32(pli + 8, sink->media_ssrc);
+    ns_rtc_put32(pli + 4, 1);
+    ns_rtc_put32(pli + 8, sink->media_ssrc);
     rtcSendMessage(sink->track, (const char *)pli, sizeof pli);
     g_atomic_int_inc(&v->pli_sent);
 }
@@ -252,13 +244,13 @@ ns_rtc_video_report(ns_rtc_video_sink *sink)
     buf[1] = 201;
     buf[2] = 0;
     buf[3] = 7;
-    ns_rtc_video_put32(buf + 4, 1);
-    ns_rtc_video_put32(buf + 8, sink->media_ssrc);
-    ns_rtc_video_put32(buf + 12, (MIN(fraction, 255u) << 24) | MIN(lost, 0xffffffu));
-    ns_rtc_video_put32(buf + 16, highest);
-    ns_rtc_video_put32(buf + 20, 0);
-    ns_rtc_video_put32(buf + 24, 0);
-    ns_rtc_video_put32(buf + 28, 0);
+    ns_rtc_put32(buf + 4, 1);
+    ns_rtc_put32(buf + 8, sink->media_ssrc);
+    ns_rtc_put32(buf + 12, (MIN(fraction, 255u) << 24) | MIN(lost, 0xffffffu));
+    ns_rtc_put32(buf + 16, highest);
+    ns_rtc_put32(buf + 20, 0);
+    ns_rtc_put32(buf + 24, 0);
+    ns_rtc_put32(buf + 28, 0);
     guint8 *remb = buf + 32;
     guint32 mantissa = NS_RTC_VIDEO_RECEIVE_BPS;
     guint32 exponent = 0;
@@ -270,14 +262,14 @@ ns_rtc_video_report(ns_rtc_video_sink *sink)
     remb[1] = 206;
     remb[2] = 0;
     remb[3] = 5;
-    ns_rtc_video_put32(remb + 4, 1);
-    ns_rtc_video_put32(remb + 8, 0);
+    ns_rtc_put32(remb + 4, 1);
+    ns_rtc_put32(remb + 8, 0);
     memcpy(remb + 12, "REMB", 4);
     remb[16] = 1;
     remb[17] = (guint8)((exponent << 2) | (mantissa >> 16));
     remb[18] = (guint8)(mantissa >> 8);
     remb[19] = (guint8)mantissa;
-    ns_rtc_video_put32(remb + 20, sink->media_ssrc);
+    ns_rtc_put32(remb + 20, sink->media_ssrc);
     rtcSendMessage(sink->track, (const char *)buf, sizeof buf);
 }
 
@@ -654,14 +646,14 @@ ns_rtc_video_send_report(ns_rtc_video *v, int track, guint32 ssrc,
     buf[1] = 200;
     buf[2] = 0;
     buf[3] = 6;
-    ns_rtc_video_put32(buf + 4, ssrc);
-    ns_rtc_video_put32(buf + 8, (guint32)(now / G_USEC_PER_SEC +
+    ns_rtc_put32(buf + 4, ssrc);
+    ns_rtc_put32(buf + 8, (guint32)(now / G_USEC_PER_SEC +
                                           G_GINT64_CONSTANT(2208988800)));
-    ns_rtc_video_put32(buf + 12, (guint32)(((guint64)(now % G_USEC_PER_SEC) << 32) /
+    ns_rtc_put32(buf + 12, (guint32)(((guint64)(now % G_USEC_PER_SEC) << 32) /
                                            G_USEC_PER_SEC));
-    ns_rtc_video_put32(buf + 16, rtp_time);
-    ns_rtc_video_put32(buf + 20, packets);
-    ns_rtc_video_put32(buf + 24, octets);
+    ns_rtc_put32(buf + 16, rtp_time);
+    ns_rtc_put32(buf + 20, packets);
+    ns_rtc_put32(buf + 24, octets);
     int name_len = (int)strlen(v->cname);
     int padded = (4 + 2 + name_len + 1 + 3) & ~3;
     guint8 *sdes = buf + 28;
@@ -670,7 +662,7 @@ ns_rtc_video_send_report(ns_rtc_video *v, int track, guint32 ssrc,
     sdes[1] = 202;
     sdes[2] = 0;
     sdes[3] = (guint8)(padded / 4);
-    ns_rtc_video_put32(sdes + 4, ssrc);
+    ns_rtc_put32(sdes + 4, ssrc);
     sdes[8] = 1;
     sdes[9] = (guint8)name_len;
     memcpy(sdes + 10, v->cname, (gsize)name_len);
@@ -777,8 +769,8 @@ ns_rtc_video_send_thread(gpointer data)
                         packet[1] = (guint8)(pt | (chunk == left ? 0x80 : 0));
                         packet[2] = (guint8)(seq >> 8);
                         packet[3] = (guint8)seq;
-                        ns_rtc_video_put32(packet + 4, rtp_time);
-                        ns_rtc_video_put32(packet + 8, ssrc);
+                        ns_rtc_put32(packet + 4, rtp_time);
+                        ns_rtc_put32(packet + 8, ssrc);
                         packet[12] = (guint8)(0x80 | (first ? 0x10 : 0));
                         packet[13] = 0x80;
                         packet[14] = (guint8)(0x80 | (picture >> 8));

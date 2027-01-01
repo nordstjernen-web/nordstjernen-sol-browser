@@ -1478,22 +1478,6 @@ adopted_sheet_entry_new(guint64 hash, const adopted_sheet_key *key,
     return e;
 }
 
-static guint64
-adopted_text_hash(const char *s, gsize n)
-{
-    guint64 h = 1469598103934665603ULL;
-    gsize i = 0;
-    for (; i + 8 <= n; i += 8) {
-        guint64 w;
-        memcpy(&w, s + i, 8);
-        h = (h ^ w) * 1099511628211ULL;
-        h ^= h >> 29;
-    }
-    for (; i < n; i++)
-        h = (h ^ (guchar)s[i]) * 1099511628211ULL;
-    return h ^ n;
-}
-
 static GHashTable *g_large_style_sheets;
 
 static void
@@ -1598,11 +1582,11 @@ style_node_context(const ns_node *style)
     guint64 context = (guint64)(guintptr)root * 0x9e3779b97f4a7c15ULL;
     const char *media = ns_element_get_attr(style, "media");
     if (media && *media) {
-        context ^= adopted_text_hash(media, strlen(media));
+        context ^= ns_text_hash(media, strlen(media));
         if (ns_css_media_query_matches(media)) context ^= 0x5bd1e995ULL;
     }
     const char *host = style_shadow_host_id(style);
-    if (host) context ^= adopted_text_hash(host, strlen(host)) * 31;
+    if (host) context ^= ns_text_hash(host, strlen(host)) * 31;
     return context;
 }
 
@@ -1629,7 +1613,7 @@ style_node_memo_get(ns_node *style, guint64 text_hash, gsize text_len)
     if (css) {
         m->css_len = strlen(css);
         m->css = g_ref_string_new_len(css, (gssize)m->css_len);
-        m->css_hash = adopted_text_hash(css, m->css_len);
+        m->css_hash = ns_text_hash(css, m->css_len);
         m->traits = style_text_traits(css, m->css_len);
         g_free(css);
     }
@@ -1670,7 +1654,7 @@ large_style_entry(ns_node *style, guint64 hash, gsize len, const char *base_url)
     gsize css_len = strlen(css);
     char *pool_key = g_strdup_printf("%016" G_GINT64_MODIFIER "x:%"
                                      G_GSIZE_MODIFIER "u:%g:%g:%u:%s",
-                                     adopted_text_hash(css, css_len), css_len,
+                                     ns_text_hash(css, css_len), css_len,
                                      key.vw, key.vh, key.generation,
                                      base_url ? base_url : "");
     if (!g_pooled_sheets)
@@ -1723,9 +1707,9 @@ collect_large_style(ns_node *style, const char *base_url, sheet_collect_ctx *cc,
 static guint64
 adopted_sheet_hash(const char *css, gsize len, const char *host_id)
 {
-    guint64 hash = adopted_text_hash(css, len);
+    guint64 hash = ns_text_hash(css, len);
     if (host_id)
-        hash ^= adopted_text_hash(host_id, strlen(host_id)) * 31;
+        hash ^= ns_text_hash(host_id, strlen(host_id)) * 31;
     return hash;
 }
 

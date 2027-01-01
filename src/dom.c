@@ -1053,8 +1053,8 @@ ns_node_set_name_owned(ns_node *n, char *name)
     n->flags |= NS_NODE_OWN_NAME;
 }
 
-static guint64
-node_text_hash_compute(const char *s, gsize n)
+guint64
+ns_text_hash(const char *s, gsize n)
 {
     guint64 h = 1469598103934665603ULL;
     gsize i = 0;
@@ -1080,9 +1080,9 @@ ns_node_text_hash(ns_node *n)
 {
     if (!n || !n->text) return 0;
     if (n->kind == NS_NODE_ELEMENT)
-        return node_text_hash_compute(n->text, n->text_len);
+        return ns_text_hash(n->text, n->text_len);
     if (!n->text_hash) {
-        guint64 h = node_text_hash_compute(n->text, n->text_len);
+        guint64 h = ns_text_hash(n->text, n->text_len);
         n->text_hash = h ? h : 1;
     }
     return n->text_hash;
@@ -1849,6 +1849,16 @@ ns_element_has_shadow_marker(const ns_node *el)
            ns_element_find_attr(el, NS_SHADOW_ATTR) != NULL;
 }
 
+const ns_node *
+ns_element_shadow_root(const ns_node *host)
+{
+    if (!host || host->kind != NS_NODE_ELEMENT) return NULL;
+    for (const ns_node *c = host->first_child; c; c = c->next_sibling)
+        if (c->kind == NS_NODE_ELEMENT && ns_element_has_shadow_marker(c))
+            return c;
+    return NULL;
+}
+
 gboolean
 ns_dom_shadow_marker_seen(void)
 {
@@ -1966,8 +1976,6 @@ ns_node_find_first_element(const ns_node *root, const char *tag)
     }
     return ns_node_find_first_element_depth(root, tag, 0);
 }
-
-static gboolean ns_node_contains(const ns_node *ancestor, const ns_node *node);
 
 static ns_node *
 ns_node_find_by_id_depth(const ns_node *root, const char *id, int depth)
@@ -2854,7 +2862,7 @@ ns_form_reset_owned_controls(ns_node *form, ns_node *root, const ns_node *doc)
     ns_form_reset_walk(form, root ? root : form, doc ? doc : form, 0);
 }
 
-static gboolean
+gboolean
 ns_node_contains(const ns_node *ancestor, const ns_node *node)
 {
     for (const ns_node *p = node; p; p = p->parent)

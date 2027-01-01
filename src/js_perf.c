@@ -897,6 +897,8 @@ ns_perf_observer_gc_mark(JSRuntime *rt, JSValueConst val,
     if (o) JS_MarkValue(rt, o->cb, mark_func);
 }
 
+static void ns_perf_observer_release(JSContext *ctx, ns_perf_observer *o);
+
 static JSClassDef ns_perf_observer_class = {
     "PerformanceObserver",
     .finalizer = ns_perf_observer_finalizer,
@@ -1130,7 +1132,7 @@ ns_perf_observer_observe(JSContext *ctx, JSValueConst this_val,
     return JS_UNDEFINED;
 }
 
-void
+static void
 ns_perf_observer_release(JSContext *ctx, ns_perf_observer *o)
 {
     o->disconnected = TRUE;

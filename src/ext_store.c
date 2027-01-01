@@ -19,7 +19,7 @@ static GMutex      g_store_lock;
 static GHashTable *g_store_memory;
 static guint64     g_store_memory_generation;
 
-gboolean
+static gboolean
 ns_ext_store_area_is_internal(const char *area)
 {
     return area && area[0] == '_';

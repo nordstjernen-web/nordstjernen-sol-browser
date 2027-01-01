@@ -229,6 +229,9 @@ ns_node    *ns_template_content_get(ns_node *tpl);
 const char *ns_element_get_attr(const ns_node *el, const char *name);
 const char *ns_element_id_attr(const ns_node *el);
 gboolean    ns_element_has_shadow_marker(const ns_node *el);
+const ns_node *ns_element_shadow_root(const ns_node *host);
+gboolean    ns_node_contains(const ns_node *ancestor, const ns_node *node);
+guint64     ns_text_hash(const char *s, gsize n);
 gboolean    ns_dom_shadow_marker_seen(void);
 const char *ns_element_get_attr_len(const ns_node *el, const char *name,
                                     gsize *out_len);

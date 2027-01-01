@@ -1153,7 +1153,7 @@ ns_css_value_new(ns_css_value_kind kind)
     return v;
 }
 
-void
+static void
 ns_css_value_set_kind(ns_css_value *v, ns_css_value_kind kind)
 {
     css_value_payload_free(v);
@@ -3279,6 +3279,25 @@ custom_state_attr_pred(const char *arg, gsize len, ns_css_attr_pred *out)
     return ok;
 }
 
+static void
+selector_add_group_specificity(ns_css_selector *sel, const GPtrArray *group)
+{
+    int a = 0, b = 0, c = 0;
+    for (guint i = 0; i < group->len; i++) {
+        const ns_css_selector *sub = g_ptr_array_index(group, i);
+        if (sub->spec_a > a ||
+            (sub->spec_a == a && sub->spec_b > b) ||
+            (sub->spec_a == a && sub->spec_b == b && sub->spec_c > c)) {
+            a = sub->spec_a;
+            b = sub->spec_b;
+            c = sub->spec_c;
+        }
+    }
+    sel->spec_a += a;
+    sel->spec_b += b;
+    sel->spec_c += c;
+}
+
 static gboolean ns_css_html_ci_attr(const char *name);
 
 static ns_css_selector *
@@ -3601,22 +3620,7 @@ parse_one_selector_rel(const char **pp, const char *end, int depth,
                             cmp->has_groups = g_ptr_array_new_with_free_func(
                                 matches_any_group_free);
                         g_ptr_array_add(cmp->has_groups, group);
-                        int ma = 0, mb = 0, mc = 0;
-                        for (guint gi = 0; gi < group->len; gi++) {
-                            const ns_css_selector *sub =
-                                g_ptr_array_index(group, gi);
-                            if (sub->spec_a > ma ||
-                                (sub->spec_a == ma && sub->spec_b > mb) ||
-                                (sub->spec_a == ma && sub->spec_b == mb &&
-                                 sub->spec_c > mc)) {
-                                ma = sub->spec_a;
-                                mb = sub->spec_b;
-                                mc = sub->spec_c;
-                            }
-                        }
-                        sel->spec_a += ma;
-                        sel->spec_b += mb;
-                        sel->spec_c += mc;
+                        selector_add_group_specificity(sel, group);
                     }
                 } else if (name_n > 0 && arg_s &&
                            ((name_n == 2 && g_ascii_strncasecmp(name_s, "is",    2) == 0) ||
@@ -3635,24 +3639,8 @@ parse_one_selector_rel(const char **pp, const char *end, int depth,
                             cmp->matches_any = g_ptr_array_new_with_free_func(
                                 matches_any_group_free);
                         g_ptr_array_add(cmp->matches_any, group);
-                        if (!is_where) {
-                            int ma = 0, mb = 0, mc = 0;
-                            for (guint gi = 0; gi < group->len; gi++) {
-                                const ns_css_selector *sub =
-                                    g_ptr_array_index(group, gi);
-                                if (sub->spec_a > ma ||
-                                    (sub->spec_a == ma && sub->spec_b > mb) ||
-                                    (sub->spec_a == ma && sub->spec_b == mb &&
-                                     sub->spec_c > mc)) {
-                                    ma = sub->spec_a;
-                                    mb = sub->spec_b;
-                                    mc = sub->spec_c;
-                                }
-                            }
-                            sel->spec_a += ma;
-                            sel->spec_b += mb;
-                            sel->spec_c += mc;
-                        }
+                        if (!is_where)
+                            selector_add_group_specificity(sel, group);
                     }
                 } else if (name_n == 3 && arg_s &&
                            g_ascii_strncasecmp(name_s, "not", 3) == 0) {
@@ -3664,22 +3652,7 @@ parse_one_selector_rel(const char **pp, const char *end, int depth,
                             cmp->matches_none = g_ptr_array_new_with_free_func(
                                 matches_any_group_free);
                         g_ptr_array_add(cmp->matches_none, group);
-                        int ma = 0, mb = 0, mc = 0;
-                        for (guint gi = 0; gi < group->len; gi++) {
-                            const ns_css_selector *sub =
-                                g_ptr_array_index(group, gi);
-                            if (sub->spec_a > ma ||
-                                (sub->spec_a == ma && sub->spec_b > mb) ||
-                                (sub->spec_a == ma && sub->spec_b == mb &&
-                                 sub->spec_c > mc)) {
-                                ma = sub->spec_a;
-                                mb = sub->spec_b;
-                                mc = sub->spec_c;
-                            }
-                        }
-                        sel->spec_a += ma;
-                        sel->spec_b += mb;
-                        sel->spec_c += mc;
+                        selector_add_group_specificity(sel, group);
                     }
                 } else if (arg_s && css_name_is(name_s, name_n, "state")) {
                     ns_css_attr_pred state = {0};
@@ -18276,26 +18249,6 @@ font_feature_read_optional_value(const char **pp)
 }
 
 static gboolean
-is_font_feature_settings_value(const char *s)
-{
-    if (!s || !*s) return FALSE;
-    const char *p = font_feature_skip_ws(s);
-    if (!*p) return FALSE;
-    while (*p) {
-        char tag[5];
-        if (!font_feature_read_tag(&p, tag)) return FALSE;
-        if (!font_feature_read_optional_value(&p)) return FALSE;
-        if (*p == ',') {
-            p = font_feature_skip_ws(p + 1);
-            if (!*p) return FALSE;
-            continue;
-        }
-        return *p == '\0';
-    }
-    return FALSE;
-}
-
-static gboolean
 font_variation_read_value(const char **pp)
 {
     const char *p = font_feature_skip_ws(*pp);
@@ -18308,7 +18261,7 @@ font_variation_read_value(const char **pp)
 }
 
 static gboolean
-is_font_variation_settings_value(const char *s)
+is_font_tag_list(const char *s, gboolean (*read_value)(const char **pp))
 {
     if (!s || !*s) return FALSE;
     const char *p = font_feature_skip_ws(s);
@@ -18316,7 +18269,7 @@ is_font_variation_settings_value(const char *s)
     while (*p) {
         char tag[5];
         if (!font_feature_read_tag(&p, tag)) return FALSE;
-        if (!font_variation_read_value(&p)) return FALSE;
+        if (!read_value(&p)) return FALSE;
         if (*p == ',') {
             p = font_feature_skip_ws(p + 1);
             if (!*p) return FALSE;
@@ -18325,6 +18278,18 @@ is_font_variation_settings_value(const char *s)
         return *p == '\0';
     }
     return FALSE;
+}
+
+static gboolean
+is_font_feature_settings_value(const char *s)
+{
+    return is_font_tag_list(s, font_feature_read_optional_value);
+}
+
+static gboolean
+is_font_variation_settings_value(const char *s)
+{
+    return is_font_tag_list(s, font_variation_read_value);
 }
 
 static const char *
@@ -28258,16 +28223,6 @@ ns_dir_auto_resolve(const ns_node *n)
 }
 
 static const ns_node *
-css_shadow_root_of(const ns_node *host)
-{
-    if (!host || host->kind != NS_NODE_ELEMENT) return NULL;
-    for (const ns_node *c = host->first_child; c; c = c->next_sibling)
-        if (c->kind == NS_NODE_ELEMENT && ns_element_has_shadow_marker(c))
-            return c;
-    return NULL;
-}
-
-static const ns_node *
 css_find_slot(const ns_node *scope, const char *name, int depth)
 {
     if (depth > 64) return NULL;
@@ -28323,13 +28278,13 @@ css_assigned_slot(const ns_node *el)
     const char *name = ns_element_get_attr(el, "slot");
     if (!name) name = "";
     if (!g_slot_lookup) {
-        const ns_node *root = css_shadow_root_of(host);
+        const ns_node *root = ns_element_shadow_root(host);
         return root && root != el ? css_find_slot(root, name, 0) : NULL;
     }
     css_host_slots *hs = g_hash_table_lookup(g_slot_lookup, host);
     if (!hs) {
         hs = g_new0(css_host_slots, 1);
-        hs->root = css_shadow_root_of(host);
+        hs->root = ns_element_shadow_root(host);
         g_hash_table_insert(g_slot_lookup, (gpointer)host, hs);
     }
     if (!hs->root || hs->root == el) return NULL;
@@ -31628,6 +31583,15 @@ ns_style_overflow_keyword(const ns_style *s, ns_css_prop axis)
     if (other_scrollable && g_ascii_strcasecmp(value, "clip") == 0)
         return "hidden";
     return value;
+}
+
+gboolean
+ns_css_overflow_clips(const char *ov)
+{
+    return ov && (g_ascii_strcasecmp(ov, "hidden") == 0 ||
+                  g_ascii_strcasecmp(ov, "clip")   == 0 ||
+                  g_ascii_strcasecmp(ov, "auto")   == 0 ||
+                  g_ascii_strcasecmp(ov, "scroll") == 0);
 }
 
 static void
@@ -42981,7 +42945,7 @@ cascade_walk(ns_node *node,
         g_incr_subtree_dropped = TRUE;
     ns_node *shadow_child = node->kind == NS_NODE_ELEMENT && !shadow_wrapper &&
                             !children_hidden
-        ? (ns_node *)css_shadow_root_of(node) : NULL;
+        ? (ns_node *)ns_element_shadow_root(node) : NULL;
     guint container_changes_before = g_container_change_count;
     if (shadow_child)
         cascade_walk(shadow_child, ua, author, n_author, child_parent_style,

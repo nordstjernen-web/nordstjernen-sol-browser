@@ -196,18 +196,6 @@ ns_webgl_permission(ns_js *js)
     return allowed;
 }
 
-static int
-ns_webgl_dim(const ns_node *el, const char *name, int defv)
-{
-    if (!el) return defv;
-    const char *s = ns_element_get_attr(el, name);
-    if (!s || !*s) return defv;
-    long v = strtol(s, NULL, 10);
-    if (v <= 0) return defv;
-    if (v > 8192) v = 8192;
-    return (int)v;
-}
-
 static GLuint
 ns_webgl_draw_target(ns_webgl *g)
 {
@@ -390,8 +378,8 @@ ns_webgl_sync_size(ns_webgl *g)
     g->size_attr_gen = gen;
     g->size_synced = TRUE;
 
-    int w = ns_webgl_dim(g->canvas, "width", 300);
-    int h = ns_webgl_dim(g->canvas, "height", 150);
+    int w = ns_gl_canvas_dim(g->canvas, "width", 300);
+    int h = ns_gl_canvas_dim(g->canvas, "height", 150);
     if (w == g->w && h == g->h) return;
     g->w = w;
     g->h = h;
@@ -495,8 +483,8 @@ ns_webgl_make(JSContext *ctx, ns_js *js, const ns_node *canvas, int version,
     g->antialias = ns_webgl_attr(ctx, attrs, "antialias", TRUE);
     g->preserve  = ns_webgl_attr(ctx, attrs, "preserveDrawingBuffer", FALSE);
     g->premultiplied_alpha = ns_webgl_attr(ctx, attrs, "premultipliedAlpha", TRUE);
-    g->w = ns_webgl_dim(canvas, "width", 300);
-    g->h = ns_webgl_dim(canvas, "height", 150);
+    g->w = ns_gl_canvas_dim(canvas, "width", 300);
+    g->h = ns_gl_canvas_dim(canvas, "height", 150);
     g->dirty = TRUE;
 
     g->samples = 1;
@@ -6871,13 +6859,9 @@ wgl_flip_target(ns_webgl *g, int w, int h)
     return ok;
 }
 
-static gboolean
-wgl_readback_bgra(ns_webgl *g, int w, int h, unsigned char *dst, int stride)
+static void
+wgl_flip_resolve(ns_webgl *g, int w, int h)
 {
-    if (!epoxy_is_desktop_gl() || epoxy_gl_version() < 30) return FALSE;
-    if (stride % 4 != 0) return FALSE;
-    if (g->alpha && !g->premultiplied_alpha) return FALSE;
-    if (!wgl_flip_target(g, w, h)) return FALSE;
     GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
     if (scissor) glDisable(GL_SCISSOR_TEST);
     wgl_bind_framebuffer(g, GL_READ_FRAMEBUFFER, g->fbo);
@@ -6896,6 +6880,16 @@ wgl_readback_bgra(ns_webgl *g, int w, int h, unsigned char *dst, int stride)
     }
     if (scissor) glEnable(GL_SCISSOR_TEST);
     wgl_bind_framebuffer(g, GL_READ_FRAMEBUFFER, g->flip_fbo);
+}
+
+static gboolean
+wgl_readback_bgra(ns_webgl *g, int w, int h, unsigned char *dst, int stride)
+{
+    if (!epoxy_is_desktop_gl() || epoxy_gl_version() < 30) return FALSE;
+    if (stride % 4 != 0) return FALSE;
+    if (g->alpha && !g->premultiplied_alpha) return FALSE;
+    if (!wgl_flip_target(g, w, h)) return FALSE;
+    wgl_flip_resolve(g, w, h);
     wgl_pack_state pack;
     wgl_pack_tight(&pack);
     glPixelStorei(GL_PACK_ROW_LENGTH, stride / 4);
@@ -6947,24 +6941,7 @@ wgl_pbo_issue(ns_webgl *g, int w, int h, int stride)
         g->pbo_fence[slot] = NULL;
         g->pbo_pending[slot] = FALSE;
     }
-    GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
-    if (scissor) glDisable(GL_SCISSOR_TEST);
-    wgl_bind_framebuffer(g, GL_READ_FRAMEBUFFER, g->fbo);
-    wgl_bind_framebuffer(g, GL_DRAW_FRAMEBUFFER, g->flip_fbo);
-    glBlitFramebuffer(0, 0, w, h, 0, h, w, 0, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-    if (!g->alpha) {
-        GLboolean mask[4];
-        GLfloat clear[4];
-        glGetBooleanv(GL_COLOR_WRITEMASK, mask);
-        glGetFloatv(GL_COLOR_CLEAR_VALUE, clear);
-        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
-        glClearColor(0, 0, 0, 1);
-        glClear(GL_COLOR_BUFFER_BIT);
-        glClearColor(clear[0], clear[1], clear[2], clear[3]);
-        glColorMask(mask[0], mask[1], mask[2], mask[3]);
-    }
-    if (scissor) glEnable(GL_SCISSOR_TEST);
-    wgl_bind_framebuffer(g, GL_READ_FRAMEBUFFER, g->flip_fbo);
+    wgl_flip_resolve(g, w, h);
     wgl_pack_state pack;
     wgl_pack_tight(&pack);
     glPixelStorei(GL_PACK_ROW_LENGTH, stride / 4);

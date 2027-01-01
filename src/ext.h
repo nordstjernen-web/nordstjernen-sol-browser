@@ -59,7 +59,6 @@ gboolean ns_ext_get_info(guint index, ns_ext_info *out);
 #define NS_EXT_DISABLED_SUFFIX ".disabled"
 
 char    *ns_ext_installed_json(void);
-char    *ns_ext_staging_dir(void);
 char    *ns_ext_stage_package(const guint8 *data, gsize len, const char *name);
 
 G_END_DECLS

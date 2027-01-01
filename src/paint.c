@@ -372,15 +372,6 @@ set_source_rgba(cairo_t *cr, rgba c)
     cairo_set_source_rgba(cr, c.r, c.g, c.b, c.a);
 }
 
-static gboolean
-overflow_kw_clips(const char *ov)
-{
-    return ov && (g_ascii_strcasecmp(ov, "hidden") == 0 ||
-                  g_ascii_strcasecmp(ov, "clip")   == 0 ||
-                  g_ascii_strcasecmp(ov, "auto")   == 0 ||
-                  g_ascii_strcasecmp(ov, "scroll") == 0);
-}
-
 #define length_or ns_css_length_or
 
 #define keyword_is ns_css_keyword_is
@@ -4167,7 +4158,7 @@ style_line_breaks_anywhere(const ns_style *style)
     return style && keyword_is(style->values[NS_CSS_LINE_BREAK], "anywhere");
 }
 
-NsPangoWrapMode
+static NsPangoWrapMode
 ns_paint_wrap_mode_for(const ns_style *style)
 {
     if (style_line_breaks_anywhere(style)) return NS_PANGO_WRAP_CHAR;
@@ -4459,7 +4450,7 @@ ns_style_is_nowrap(const ns_style *style)
             strcmp(ws->u.keyword, "pre") == 0);
 }
 
-gboolean
+static gboolean
 ns_paint_text_ellipsizes(const ns_style *style)
 {
     return style && ns_style_is_nowrap(style) &&
@@ -4500,7 +4491,7 @@ ns_paint_layout_set_inline_text(NsPangoLayout *layout, const char *text)
     g_free(paragraphs);
 }
 
-void
+static void
 ns_paint_apply_line_clamp(NsPangoLayout *layout, const ns_box *b,
                           const ns_style *style)
 {
@@ -4510,7 +4501,7 @@ ns_paint_apply_line_clamp(NsPangoLayout *layout, const ns_box *b,
     ns_pango_layout_set_ellipsize(layout, ns_paint_ellipsize_mode(style));
 }
 
-void
+static void
 ns_paint_layout_set_clamped_text(NsPangoLayout *layout, const ns_box *b)
 {
     if (b->line_clamp.lines < 1 || b->line_clamp.end == 0) {
@@ -12867,11 +12858,9 @@ blend_mode_operator(const ns_style *s)
     return blend_keyword_operator(s ? s->values[NS_CSS_MIX_BLEND_MODE] : NULL);
 }
 
-static ns_paint_stats g_paint_stats;
-static gboolean g_paint_collect_stats;
 static gboolean g_paint_have_clip;
 static double g_paint_clip_y0, g_paint_clip_y1;
-static double g_paint_cull_margin = 400.0;
+static const double g_paint_cull_margin = 400.0;
 
 
 static gboolean
@@ -13245,8 +13234,8 @@ box_flattens_3d(const ns_box *b)
     const char *ovy = ns_style_keyword(s, NS_CSS_OVERFLOW_Y);
     if (!ovx) ovx = ovs;
     if (!ovy) ovy = ovs;
-    if ((overflow_kw_clips(ovx) && g_ascii_strcasecmp(ovx, "clip") != 0) ||
-        (overflow_kw_clips(ovy) && g_ascii_strcasecmp(ovy, "clip") != 0))
+    if ((ns_css_overflow_clips(ovx) && g_ascii_strcasecmp(ovx, "clip") != 0) ||
+        (ns_css_overflow_clips(ovy) && g_ascii_strcasecmp(ovy, "clip") != 0))
         return TRUE;
     return style_keyword_set(s, NS_CSS_FILTER, "none") ||
            style_keyword_set(s, NS_CSS_CLIP_PATH, "none") ||
@@ -13314,8 +13303,8 @@ box_subtree_paints(const ns_box *b)
     return FALSE;
 }
 
-static void
-box_transform_origin(const ns_box *b, double bx, double by, double bw,
+void
+ns_paint_transform_origin(const ns_box *b, double bx, double by, double bw,
                      double bh, ns_css_prop prop,
                      double *ox, double *oy, double *oz)
 {
@@ -13347,7 +13336,7 @@ box_transform_mat4(const ns_box *b, ns_mat4 *out, gboolean *affine2d)
     double bx, by, bw, bh;
     box_border_rect(b, &bx, &by, &bw, &bh);
     double ox, oy, oz;
-    box_transform_origin(b, bx, by, bw, bh, NS_CSS_TRANSFORM_ORIGIN,
+    ns_paint_transform_origin(b, bx, by, bw, bh, NS_CSS_TRANSFORM_ORIGIN,
                          &ox, &oy, &oz);
     ns_mat4 tm;
     ns_css_transform_to_mat4(&eff, bw, bh, &tm);
@@ -13393,7 +13382,7 @@ collect_3d_quads(const ns_box *b, const ns_mat4 *pm, GArray *quads)
     double d = box_perspective_px(b);
     if (d > 0) {
         double pox, poy, poz;
-        box_transform_origin(b, bx, by, bw, bh, NS_CSS_PERSPECTIVE_ORIGIN,
+        ns_paint_transform_origin(b, bx, by, bw, bh, NS_CSS_PERSPECTIVE_ORIGIN,
                              &pox, &poy, &poz);
         ns_mat4_translate(&cm, pox, poy, 0);
         ns_mat4_perspective(&cm, d);
@@ -13854,7 +13843,7 @@ collect_root_quads(const ns_box *b)
             double bx, by, bw, bh;
             box_border_rect(b, &bx, &by, &bw, &bh);
             double pox, poy, poz;
-            box_transform_origin(b, bx, by, bw, bh,
+            ns_paint_transform_origin(b, bx, by, bw, bh,
                                  NS_CSS_PERSPECTIVE_ORIGIN,
                                  &pox, &poy, &poz);
             ns_mat4_translate(&root, pox, poy, 0);
@@ -13913,7 +13902,7 @@ apply_3d_root_affine(cairo_t *cr, const ns_box *b, const ns_css_transform *tf)
     double bx, by, bw, bh;
     box_border_rect(b, &bx, &by, &bw, &bh);
     double ox, oy, oz;
-    box_transform_origin(b, bx, by, bw, bh, NS_CSS_TRANSFORM_ORIGIN,
+    ns_paint_transform_origin(b, bx, by, bw, bh, NS_CSS_TRANSFORM_ORIGIN,
                          &ox, &oy, &oz);
     ns_mat4 m;
     ns_css_transform_to_mat4(tf, bw, bh, &m);
@@ -14089,7 +14078,7 @@ box_transform_matrix(const ns_box *b, const ns_css_transform *tf,
     double bx, by, bw, bh;
     box_border_rect(b, &bx, &by, &bw, &bh);
     double ox, oy, oz;
-    box_transform_origin(b, bx, by, bw, bh, NS_CSS_TRANSFORM_ORIGIN,
+    ns_paint_transform_origin(b, bx, by, bw, bh, NS_CSS_TRANSFORM_ORIGIN,
                          &ox, &oy, &oz);
     ns_mat4 m;
     ns_css_transform_to_mat4(tf, bw, bh, &m);
@@ -14503,8 +14492,8 @@ box_overflow_clip_axes(const ns_box *b, gboolean *clip_x, gboolean *clip_y)
     const char *ovy = ns_style_keyword(b->style, NS_CSS_OVERFLOW_Y);
     if (!ovx) ovx = ovs;
     if (!ovy) ovy = ovs;
-    *clip_x = overflow_kw_clips(ovx);
-    *clip_y = overflow_kw_clips(ovy);
+    *clip_x = ns_css_overflow_clips(ovx);
+    *clip_y = ns_css_overflow_clips(ovy);
     if (*clip_x != *clip_y &&
         g_ascii_strcasecmp(*clip_x ? ovx : ovy, "clip") != 0)
         *clip_x = *clip_y = TRUE;
@@ -14841,19 +14830,15 @@ paint_escaped_abs_box(cairo_t *cr, const ns_box *b, const char *highlight)
 static void
 paint_walk_box(cairo_t *cr, const ns_box *b, const char *highlight)
 {
-    if (g_paint_collect_stats) g_paint_stats.boxes_seen++;
     if (box_hides_subtree(b)) {
-        if (g_paint_collect_stats) g_paint_stats.hidden++;
         return;
     }
     gboolean self_hidden = box_is_hidden(b);
     ns_dbg_paint_probe(cr, b);
     if (box_clip_hides(b)) {
-        if (g_paint_collect_stats) g_paint_stats.hidden++;
         return;
     }
     if (paint_box_skipped(b)) {
-        if (g_paint_collect_stats) g_paint_stats.skipped_top++;
         return;
     }
     if (g_paint_defer_depth > 0 && b != g_paint_flush_box &&
@@ -14881,7 +14866,6 @@ paint_walk_box(cairo_t *cr, const ns_box *b, const char *highlight)
         double bottom = b->paint_bottom + g_paint_anchor_dy;
         if (bottom < g_paint_clip_y0 - g_paint_cull_margin ||
             top > g_paint_clip_y1 + g_paint_cull_margin) {
-            if (g_paint_collect_stats) g_paint_stats.culled_bounds++;
             return;
         }
     }
@@ -14893,7 +14877,6 @@ paint_walk_box(cairo_t *cr, const ns_box *b, const char *highlight)
     gboolean skip_contents = box_skips_contents(b);
     double op = box_opacity(b);
     if (op <= 0.0) {
-        if (g_paint_collect_stats) g_paint_stats.hidden++;
         return;
     }
     cairo_operator_t blend = blend_mode_operator(style);
@@ -14980,7 +14963,6 @@ paint_walk_box(cairo_t *cr, const ns_box *b, const char *highlight)
                 box_offscreen = TRUE;
         }
     }
-    if (box_offscreen && g_paint_collect_stats) g_paint_stats.offscreen++;
 
     cairo_matrix_t box_tf;
     gboolean have_box_tf = FALSE;
@@ -14997,7 +14979,6 @@ paint_walk_box(cairo_t *cr, const ns_box *b, const char *highlight)
 
     gboolean group_clipped = FALSE;
     gboolean group_pushed = grouped && (composited || !fl.cr);
-    if (grouped && g_paint_collect_stats) g_paint_stats.grouped++;
     if (group_pushed) {
         if (!has_transform && !has_sticky && !filter_kw &&
             !paint_adopted_abs_boxes(NULL, b, NULL))
@@ -15050,7 +15031,6 @@ paint_walk_box(cairo_t *cr, const ns_box *b, const char *highlight)
             b->kind == NS_BOX_TABLE_ROW || b->kind == NS_BOX_TABLE_CELL ||
             b->kind == NS_BOX_IMAGE || b->kind == NS_BOX_VIDEO ||
             b->kind == NS_BOX_MATH || b->kind == NS_BOX_SVG) {
-            if (g_paint_collect_stats) g_paint_stats.blocks++;
             if (backdrop.surf) backdrop_paint(cr, b, &backdrop);
             if (b->kind == NS_BOX_TABLE_ROW)
                 paint_table_row(cr, b);
@@ -15072,7 +15052,6 @@ paint_walk_box(cairo_t *cr, const ns_box *b, const char *highlight)
         if (b->kind == NS_BOX_BLOCK)
             paint_marker(cr, b);
         if (b->kind == NS_BOX_INLINE && !skip_contents) {
-            if (g_paint_collect_stats) g_paint_stats.inlines++;
             paint_inline(cr, b, highlight);
             if (g_dbg_paint_x >= 0) {
                 double t0, t1, t2, t3;
@@ -15085,11 +15064,9 @@ paint_walk_box(cairo_t *cr, const ns_box *b, const char *highlight)
             }
         }
         if (b->kind == NS_BOX_IMAGE && !skip_contents) {
-            if (g_paint_collect_stats) g_paint_stats.images++;
             paint_image(cr, b);
         }
         if (b->kind == NS_BOX_VIDEO && !skip_contents) {
-            if (g_paint_collect_stats) g_paint_stats.videos++;
             paint_video(cr, b);
         }
         if (b->kind == NS_BOX_MATH && !skip_contents)
@@ -15099,7 +15076,6 @@ paint_walk_box(cairo_t *cr, const ns_box *b, const char *highlight)
     }
     if (!skip_contents && !self_hidden &&
         ns_node_is_tag(b->dom, NS_TAG_CANVAS) && g_paint_js) {
-        if (g_paint_collect_stats) g_paint_stats.canvases++;
         cairo_surface_t *surf = ns_js_canvas_surface(g_paint_js, b->dom);
         if (surf) {
             int sw = cairo_image_surface_get_width(surf);
@@ -15140,10 +15116,6 @@ paint_walk_box(cairo_t *cr, const ns_box *b, const char *highlight)
         }
     }
     if (any_z) {
-        if (g_paint_collect_stats) {
-            g_paint_stats.sorted_parents++;
-            g_paint_stats.sorted_children += n_children;
-        }
         qsort(entries, n_children, sizeof(paint_entry), paint_entry_cmp);
     }
     double clip_px, clip_py, clip_pw, clip_ph;
@@ -15173,7 +15145,6 @@ paint_walk_box(cairo_t *cr, const ns_box *b, const char *highlight)
             g_paint_anchor_dy -= b->scroll_y;
             scroll_anchored = TRUE;
         }
-        if (g_paint_collect_stats) g_paint_stats.overflow_clips++;
     }
     gboolean own_layer_scope = paint_owns_layer_scope(
         b, grouped, has_transform, clip_overflow, has_path_clip);
@@ -15410,23 +15381,11 @@ canvas_background_donor(const ns_box *root)
 }
 
 static const ns_box *
-find_box_for_node(const ns_box *b, const ns_node *node)
-{
-    if (!b) return NULL;
-    if (b->dom == node) return b;
-    for (const ns_box *c = b->first_child; c; c = c->next_sibling) {
-        const ns_box *hit = find_box_for_node(c, node);
-        if (hit) return hit;
-    }
-    return NULL;
-}
-
-static const ns_box *
 top_layer_box(const ns_box *root)
 {
     const ns_node *modal = ns_dom_active_modal();
     if (!modal) return NULL;
-    return find_box_for_node(root, modal);
+    return ns_box_for_node(root, modal);
 }
 
 static void

@@ -814,6 +814,18 @@ ns_canvas_dim_from_attr(const ns_node *el, const char *name, int defv)
     return n;
 }
 
+int
+ns_gl_canvas_dim(const ns_node *canvas, const char *name, int defv)
+{
+    if (!canvas) return defv;
+    const char *s = ns_element_get_attr(canvas, name);
+    if (!s || !*s) return defv;
+    long v = strtol(s, NULL, 10);
+    if (v <= 0) return defv;
+    if (v > 8192) v = 8192;
+    return (int)v;
+}
+
 static double
 ns_srgb_encode(double v)
 {

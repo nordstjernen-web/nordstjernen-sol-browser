@@ -809,7 +809,6 @@ typedef struct ns_css_value {
 } ns_css_value;
 
 ns_css_value *ns_css_value_new(ns_css_value_kind kind);
-void          ns_css_value_set_kind(ns_css_value *v, ns_css_value_kind kind);
 
 int                 ns_css_font_stretch_rank(const ns_css_value *v);
 const ns_css_value *ns_css_value_layer(const ns_css_value *head, int index);
@@ -1490,6 +1489,7 @@ const char *ns_css_node_language(const ns_node *el);
 
 const char *ns_style_keyword(const ns_style *s, ns_css_prop p);
 const char *ns_style_overflow_keyword(const ns_style *s, ns_css_prop axis);
+gboolean ns_css_overflow_clips(const char *overflow);
 const char *ns_css_alignment_base(const char *keyword);
 char *ns_css_string_text(const char *quoted);
 char *ns_css_font_shorthand_canonical(const char *text);
