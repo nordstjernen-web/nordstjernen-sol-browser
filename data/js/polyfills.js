@@ -4082,24 +4082,19 @@
 
     function TextDecoderStream(label, options) {
         if (new.target === undefined) return new TextDecoderStream(label, options);
-        var dec = new TextDecoder(label || 'utf-8', options);
+        var dec = new TextDecoder(label === undefined ? 'utf-8' : label, options);
         initTransformStream(this, {
             transform: function (chunk, controller) {
-                var out;
-                try { out = dec.decode(chunk, { stream: true }); }
-                catch (e) { out = String(chunk); }
+                var out = dec.decode(chunk, { stream: true });
                 if (out) controller.enqueue(out);
             },
             flush: function (controller) {
-                try {
-                    var rest = dec.decode();
-                    if (rest) controller.enqueue(rest);
-                } catch (e) { }
+                var rest = dec.decode();
+                if (rest) controller.enqueue(rest);
             }
         });
         Object.defineProperty(this, 'encoding', {
-            value: label ? String(label).toLowerCase() : 'utf-8',
-            configurable: true
+            value: dec.encoding, configurable: true
         });
     }
     TextDecoderStream.__ndRealmProto = true;

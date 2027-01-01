@@ -54,6 +54,15 @@ Changelog:
   list or a quote, returns `false`, and
   `insertParagraph`, `designMode` and hosts inside shadow roots are
   still not supported.
+* `TextDecoder` and `TextDecoderStream` know all encodings of the standard,
+  such as windows-1251, Shift_JIS, GBK, Big5 and EUC-KR. They threw a
+  `RangeError` for everything except UTF-8, UTF-16 and windows-1252.
+* `TextDecoderStream` fails on invalid input when `fatal` is set. It used to
+  pass such chunks on as text. Its `encoding` is the name of the encoding,
+  not the label that was given.
+* `TextDecoder`: after a failed last `decode()` the next one starts afresh.
+* Pages labelled ISO-8859-8-I are decoded as Hebrew on systems whose iconv
+  does not know that name.
 
 1.0.61:
 ======
