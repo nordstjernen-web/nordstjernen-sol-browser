@@ -145,6 +145,10 @@ Changelog:
   freeze the page. The segments are taken out of the buffer in one step and
   the player is updated once per append. A `SourceBuffer` holds at most
   131072 segments.
+* Security: the copy of a `MediaSource` stream kept for the decoder no longer
+  grows without limit when a page keeps adding media and removing it again
+  while the video is paused. Past 512 MB it is built anew from what is
+  buffered around the playback position.
 
 1.0.62:
 ======

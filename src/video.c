@@ -1992,6 +1992,10 @@ ns_video_mse_window_extend(ns_video *v, ns_mse_stream *s)
 {
     if (!v->player || !v->mse_window || !s->video_chunks) return TRUE;
     gsize before = v->mse_window->len;
+    if (before > 2 * (gsize)NS_VIDEO_MAX_BYTES) {
+        v->mse_window_wanted = TRUE;
+        return FALSE;
+    }
     if (v->mse_window_ranged) {
         ns_mse_run run = {
             v->mse_window, v->mse_window_init, v->mse_window_serial, TRUE,
