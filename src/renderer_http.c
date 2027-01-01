@@ -7,6 +7,7 @@
 #include "config.h"
 #include "security.h"
 #include "net.h"
+#include "safebrowsing_google.h"
 #include "ext.h"
 #include "renderer_serve.h"
 #include "headless_main.h"
@@ -393,7 +394,7 @@ main(int argc, char **argv)
 
     ns_renderer_session_free(session);
     ns_browser_shutdown();
-    if (!ns_net_idle()) {
+    if (!ns_net_idle() || !ns_sbg_stop()) {
         fflush(NULL);
         _exit(0);
     }

@@ -93,6 +93,11 @@ static gint        g_sbg_prefix_matches;
 static gint        g_sbg_searches;
 static gint        g_sbg_search_failures;
 static gint        g_sbg_blocks;
+static GMutex      g_sbg_run_lock;
+static GCond       g_sbg_run_cond;
+static GThread    *g_sbg_thread;
+static gboolean    g_sbg_stopping;
+static gboolean    g_sbg_downloading;
 
 G_STATIC_ASSERT(G_N_ELEMENTS(sbg_lists) == NS_SB_GOOGLE_LISTS);
 
@@ -624,6 +629,22 @@ sbg_retry_delay(gsize index)
     return MIN(delay, (gint64)SBG_RETRY_MAX_S);
 }
 
+static GByteArray *
+sbg_updater_get(const char *url)
+{
+    g_mutex_lock(&g_sbg_run_lock);
+    gboolean stopping = g_sbg_stopping;
+    g_sbg_downloading = !stopping;
+    g_mutex_unlock(&g_sbg_run_lock);
+    if (stopping)
+        return NULL;
+    GByteArray *body = sbg_http_get(url, 180, SBG_MAX_LIST_BYTES);
+    g_mutex_lock(&g_sbg_run_lock);
+    g_sbg_downloading = FALSE;
+    g_mutex_unlock(&g_sbg_run_lock);
+    return body;
+}
+
 static gboolean
 sbg_update_list(gsize index)
 {
@@ -643,7 +664,7 @@ sbg_update_list(gsize index)
         g_string_append(url, "&version=");
         g_string_append(url, esc);
     }
-    GByteArray *body = sbg_http_get(url->str, 180, SBG_MAX_LIST_BYTES);
+    GByteArray *body = sbg_updater_get(url->str);
     g_string_free(url, TRUE);
     gboolean ok = FALSE;
     sbg_update u;
@@ -723,15 +744,23 @@ static gpointer
 sbg_updater(gpointer data)
 {
     (void)data;
-    for (;;) {
+    g_mutex_lock(&g_sbg_run_lock);
+    while (!g_sbg_stopping) {
+        g_mutex_unlock(&g_sbg_run_lock);
         gint64 wait = ns_sbg_available() ? sbg_update_due_lists() : 1800;
-        g_usleep((gulong)CLAMP(wait, 60, 1800) * G_USEC_PER_SEC);
+        gint64 until = g_get_monotonic_time() +
+            CLAMP(wait, 60, 1800) * G_USEC_PER_SEC;
+        g_mutex_lock(&g_sbg_run_lock);
+        while (!g_sbg_stopping &&
+               g_cond_wait_until(&g_sbg_run_cond, &g_sbg_run_lock, until))
+            ;
     }
+    g_mutex_unlock(&g_sbg_run_lock);
     return NULL;
 }
 
-void
-ns_sbg_start(void)
+static void
+sbg_create_tables(void)
 {
     static gsize started = 0;
     if (!g_once_init_enter(&started))
@@ -744,10 +773,51 @@ ns_sbg_start(void)
                                             g_free);
     g_sbg_prefix_misses = g_hash_table_new(g_direct_hash, g_direct_equal);
     g_mutex_unlock(&g_sbg_lock);
-    GThread *t = g_thread_try_new("safebrowsing", sbg_updater, NULL, NULL);
-    if (t)
-        g_thread_unref(t);
     g_once_init_leave(&started, 1);
+}
+
+static void
+sbg_ensure_updater(void)
+{
+    g_mutex_lock(&g_sbg_run_lock);
+    if (!g_sbg_stopping && !g_sbg_thread)
+        g_sbg_thread = g_thread_try_new("safebrowsing", sbg_updater, NULL,
+                                        NULL);
+    g_mutex_unlock(&g_sbg_run_lock);
+}
+
+void
+ns_sbg_start(void)
+{
+    sbg_create_tables();
+    g_mutex_lock(&g_sbg_run_lock);
+    GThread *ended = NULL;
+    if (g_sbg_stopping && !g_sbg_downloading)
+        ended = g_steal_pointer(&g_sbg_thread);
+    if (!ended)
+        g_sbg_stopping = FALSE;
+    g_mutex_unlock(&g_sbg_run_lock);
+    if (ended) {
+        g_thread_join(ended);
+        g_mutex_lock(&g_sbg_run_lock);
+        g_sbg_stopping = FALSE;
+        g_mutex_unlock(&g_sbg_run_lock);
+    }
+    sbg_ensure_updater();
+}
+
+gboolean
+ns_sbg_stop(void)
+{
+    g_mutex_lock(&g_sbg_run_lock);
+    g_sbg_stopping = TRUE;
+    g_cond_broadcast(&g_sbg_run_cond);
+    gboolean downloading = g_sbg_downloading;
+    GThread *t = downloading ? NULL : g_steal_pointer(&g_sbg_thread);
+    g_mutex_unlock(&g_sbg_run_lock);
+    if (t)
+        g_thread_join(t);
+    return !downloading;
 }
 
 static gboolean
@@ -1243,7 +1313,8 @@ ns_sbg_check_url(const char *url)
     if (g_ascii_strncasecmp(url, "http://", 7) != 0 &&
         g_ascii_strncasecmp(url, "https://", 8) != 0)
         return NS_SB_SAFE;
-    ns_sbg_start();
+    sbg_create_tables();
+    sbg_ensure_updater();
     GPtrArray *exprs = sbg_expressions(url);
     if (!exprs)
         return NS_SB_SAFE;

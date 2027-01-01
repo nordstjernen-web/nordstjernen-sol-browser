@@ -29,6 +29,7 @@
 #include "i18n.h"
 #include "libnordstjernen.h"
 #include "net.h"
+#include "safebrowsing_google.h"
 #include "security.h"
 #include "spellcheck.h"
 #include "threaddump.h"
@@ -239,7 +240,8 @@ headless_run(ns_headless_opts *hopts)
     ns_bytecode_cache_shutdown();
     ns_cache_shutdown();
     ns_net_shutdown();
-    ns_config_shutdown();
+    if (ns_sbg_stop())
+        ns_config_shutdown();
     return rc;
 }
 
@@ -394,7 +396,7 @@ ns_headless_main(int argc, char **argv)
     if (rc == 0)
         rc = headless_run(&hopts);
     g_free(self_exe);
-    if (!ns_net_idle()) {
+    if (!ns_net_idle() || !ns_sbg_stop()) {
         fflush(NULL);
         _exit(rc);
     }

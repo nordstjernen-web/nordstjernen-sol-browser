@@ -347,6 +347,8 @@ Changelog:
 * Security: a cross-origin response fetched with credentials, or one
   fetched by a sandboxed frame, is stored as a compression dictionary only
   if the page is allowed to read it.
+* A page's process no longer crashes now and then when it ends while the
+  Safe Browsing lists are being downloaded, and neither does a headless run.
 * Jumping in a video tells the page the same as in Chrome: seeked comes when
   the new position is really loaded and is followed by canplay, so a player
   can show its waiting circle and hide it at the right time. play() after the
