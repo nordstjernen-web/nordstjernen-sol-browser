@@ -29,6 +29,11 @@ Changelog:
 * Security: a document without an origin of its own, such as a sandboxed
   frame, can no longer call functions of the page that opened it. Two such
   documents counted as the same origin.
+* Security: `insertAdjacentElement()` removes the element from its old
+  place like every other move does, so `getElementById()` and other lookups
+  no longer find a node that has left the document and may be freed.
+  `before()`, `after()` and `replaceWith()` refuse a `Document` with
+  `HierarchyRequestError` instead of emptying it.
 * Security: a page could make a built-in function act with the engine's own
   rights by handing it over as a promise reaction, a timer or a listener:
   with no page script running, the call counted as the engine's. That way a
