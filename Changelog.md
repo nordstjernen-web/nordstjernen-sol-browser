@@ -3,6 +3,10 @@ Changelog:
 
 1.0.62-dev:
 ======
+* MCP server: with `--mcp --headless`, text from a page's renderer is
+  repaired when it is not valid UTF-8. The `console` tool counted
+  characters in it as it came, so a renderer taken over by a page could
+  make the browser process read past the end of the text.
 
 1.0.61:
 ======
