@@ -3,6 +3,51 @@ Changelog:
 
 1.0.63-dev:
 ======
+* A frame that removes itself from the page no longer unloads the other
+  frames. They lost their Web Locks, workers and database connections.
+* Security: an `OfflineAudioContext` graph at the depth limit no longer
+  hangs its tab. Inputs too deep to be rendered were still mixed in, one
+  full-length buffer each, without counting against the work limit or the
+  time a script may take.
+* Web Audio: a script of a removed frame that is still finishing can no
+  longer start sound that plays on without the frame.
+* Web Audio: navigating a frame also stops the sound of the frames inside
+  it, and their workers, locks and database connections are released. They
+  were only unloaded when the frame was removed from the page.
+* Sound: a stop, pause, seek or volume command is no longer lost when a page
+  sends a lot of Web Audio sound at once. Queued sound gives way to the
+  command, and the queue no longer grows past what one reply to the browser
+  window can carry. A lost stop kept one of the eight sound streams in use.
+* Web Audio: removing or navigating a frame stops its sound. An
+  `AudioContext` of a removed frame went on playing and running
+  `onaudioprocess`, and one of a navigated frame kept the tab busy for as
+  long as it was open.
+* A getter that throws while the browser copies a property from a page's
+  object no longer leaves an internal error mark in the copy, where script
+  could read it as a value. Web Audio takes such a property as missing and
+  no longer calls `onaudioprocess` with that error still pending.
+* Web Audio: a source in a live `AudioContext` whose start time is not a
+  number stays silent, and a damaged automation event counts as a plain value
+  change. Both were converted to whole numbers unchecked, which C leaves
+  undefined.
+* Security: a list of audio inputs or sound channels whose `length` a page
+  sets to billions no longer hangs its tab. Empty inputs count against the
+  audio work limit, at most 32 channels are cleared, and `disconnect()`
+  stops when the script's time is up and no longer copies empty places.
+* Security: asking whether a page still needs updates no longer runs the
+  page's own code. The browser looked through the page's audio objects with
+  plain property reads each time, and a getter placed there ran without a
+  time limit and as the wrong document.
+* Security: an `onaudioprocess` handler that never returns is stopped like
+  any other script that runs too long. The audio timer ran page script
+  without a time limit, so such a handler hung its tab for good.
+* Security: an `OfflineAudioContext` render can no longer fill the machine's
+  memory. Every audio node in a chain takes a working buffer as long as the
+  recording, so a long recording through a chain of nodes took several
+  gigabytes that the page's memory limit did not count. The buffers now
+  share a limit of 1 GB, and a render that needs more, or that runs past the
+  time a script may take, makes `startRendering()` reject instead of
+  returning silence.
 * Editing: with the caret or the start of a selection inside a `<br>`, an
   image, a form field or other embedded content, `insertText` and
   `insertLineBreak` insert next to it, where the result vanished inside the

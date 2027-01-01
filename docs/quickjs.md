@@ -69,6 +69,7 @@ Drop one when upstream fixes it.
 | BJSON resets the SAB mark | Refusing a SharedArrayBuffer left its cycle mark set. | fork `7b714f0` |
 | BJSON reader holds object references | A duplicate key could free an object the back-reference table still named. | fork `15a00d4` |
 | array loops poll interrupts | A loop over `{length: 2**53 - 1}` could not be stopped. Upstream polls in the searching and iterating functions since `fa8665b`; the fork still adds the poll to `concat`, `fill`, `reverse`, `slice`, `sort`, `splice`, `copyWithin` and `flat`. | fork `dc611ad` |
+| property setters refuse an exception | `JS_SetPropertyStr` and `JS_SetPropertyUint32` stored the internal exception mark when a caller passed on the result of a getter that threw, and script could read it back as a value. | not reported |
 
 ### Moving to a newer upstream commit
 
