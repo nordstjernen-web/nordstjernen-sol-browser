@@ -166,7 +166,8 @@ ns_wa_param_eval(double *ev, uint32_t *pn, double base, double t,
     uint32_t i = 0;
     for (; i < n; i++) {
         const double *e = ev + 4 * i;
-        int type = (int)e[0];
+        int type = e[0] >= NS_WA_EV_SET && e[0] <= NS_WA_EV_TARGET
+                 ? (int)e[0] : NS_WA_EV_SET;
         double ev_v = e[1], et = e[2];
         gboolean ramp = type == NS_WA_EV_LINEAR || type == NS_WA_EV_EXPO;
         if (target && !ramp) {
@@ -469,7 +470,7 @@ ns_wa_window(JSContext *ctx, JSValueConst node, uint32_t frames, double rate,
     *first = 0;
     *last = frames;
     if (walk->realtime) {
-        if (start < 0) { *last = 0; return; }
+        if (!(start >= 0)) { *last = 0; return; }
         double f = ceil((start - walk->t0) * rate);
         *first = f <= 0 ? 0 : f >= frames ? frames : (uint32_t)f;
         if (stop >= 0) {
