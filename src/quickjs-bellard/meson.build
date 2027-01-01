@@ -11,6 +11,19 @@ if host_machine.system() == 'windows'
   bqjs_c_args += '-D__USE_MINGW_ANSI_STDIO'
 endif
 
+if get_option('jit')
+  if not cc.compiles('''
+      typedef int fn(int) __attribute__((preserve_none));
+      __attribute__((preserve_none)) int f(int x) { return x; }
+      __attribute__((preserve_none)) int g(int x) {
+        fn *p = f;
+        __attribute__((musttail)) return p(x);
+      }''', args: '-Werror', name: 'preserve_none and musttail')
+    error('-Djit=true needs a clang with the attributes preserve_none and musttail')
+  endif
+  bqjs_c_args += '-DCONFIG_JIT'
+endif
+
 bqjs_sys_deps = [
   libm,
   dependency('threads'),

@@ -50,6 +50,9 @@ Local changes, by kind:
    scanning the table. A bundle with thousands of top-level names compiled
    in quadratic time. The index follows the tables, which only grow while a
    script compiles; `test262` with `JS_NAME_INDEX_MIN` set to 1 checks it.
+5. **Compiled functions** (`quickjs-jit.c`, `quickjs-jit-stencils.h` and the
+   places marked `CONFIG_JIT` in `quickjs.c`): see
+   [below](#compiling-hot-functions--djittrue).
 
 ### Security fixes carried
 
@@ -310,6 +313,49 @@ A full parallel test262 run is several times slower than on upstream,
 with most of the time in the kernel: the runner creates and destroys a
 runtime per test, and each one commits and decommits cage chunks. A
 renderer creates a handful of runtimes in its lifetime.
+
+## Compiling hot functions (`-Djit=true`)
+
+Off by default. With the meson option `jit`, `quickjs-jit.c` turns a hot
+function into a table of operations. Each entry holds the address of a C
+function from `quickjs-jit-stencils.h`, its operands and the constants it
+needs, and each of these functions jumps to the one of the next entry. The
+functions are chosen for the types of the operands, keep the top of the
+operand stack in a register and remember where a property was found.
+
+It generates no machine code and maps no executable memory, so W^X and the
+refusal of `PROT_EXEC` hold as before. It needs a clang with the attributes
+`preserve_none` and `musttail`; the configure step fails without them.
+
+A function is compiled when it is running at the moment the interrupt
+counter reaches zero. Generators, async functions, the top level of modules
+and functions with `with`, `using` or a direct `eval` stay in the
+interpreter. `QJS_JIT=off` in the environment compiles nothing, and
+`QJS_JIT=eager` compiles every function when it is created, which is for
+tests.
+
+What the heap cage relies on:
+
+- The tables, the property caches, the data of the compiler and the stack of
+  the compiled functions are trusted blocks outside the cage. They do not
+  count towards the memory limit of the scripts; a runtime stops compiling
+  at 64 MB of them.
+- `JSFunctionBytecode` holds an index into `rt->jit_codes`. `jit_get_code`
+  aborts when the code there was made for another function.
+- The counts that size a frame are read from the bytecode once, when the
+  function is compiled. The compiler works on a copy of the opcodes and
+  refuses a function whose jumps, operands or stack depth do not fit those
+  counts. Its last pass writes no more than the pass before it measured.
+- Freed code stays allocated until no compiled code runs, because the
+  reference count of its function is in the cage.
+- Not covered, and waiting for the bytecode and the frames to leave the cage
+  (open item 3b in `heap-hardening.md`): a new reference to a captured
+  variable (closures, classes, mapped `arguments`) takes its place in the
+  frame from the bytecode; a loop entered from the interpreter uses the
+  interpreter's frame; the depth of the operand stack is not compared again
+  at an exception handler or after a `finally` block; and a running frame
+  holds no reference to its context. The interpreter has the same gaps.
+- A name that is private to the engine never enters a property cache.
 
 ## Checking a change
 

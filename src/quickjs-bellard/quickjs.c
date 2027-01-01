@@ -416,6 +416,19 @@ struct JSRuntime {
     int shape_hash_count; /* number of hashed shapes */
     JSShape **shape_hash;
     void *user_opaque;
+#ifdef CONFIG_JIT
+    /* Outside the heap cage. A function has the index of its code plus one. */
+    struct JSJitCode **jit_codes;
+    uint32_t jit_code_count, jit_codes_size;
+    size_t jit_code_size;
+    struct JSJitCode *jit_freed; /* released when jit_depth is zero */
+    int jit_depth; /* number of entries into compiled code */
+    BOOL jit_off;
+    BOOL jit_eager; /* compile every function when it is created */
+    BOOL jit_loop; /* 'goto exception' enters the compiled code of a loop */
+    /* frames of compiled functions; NULL until a function is compiled */
+    uint8_t *jit_stack, *jit_stack_ptr, *jit_stack_end;
+#endif
 };
 
 struct JSClass {
@@ -537,7 +550,13 @@ typedef enum {
 
 /* must be large enough to have a negligible runtime cost and small
    enough to call the interrupt callback often. */
+#ifdef CONFIG_JIT
+/* The JIT compiles what is running when the counter reaches zero. A prime
+   number, otherwise a loop could reach zero at the same place every time. */
+#define JS_INTERRUPT_COUNTER_INIT 10007
+#else
 #define JS_INTERRUPT_COUNTER_INIT 10000
+#endif
 
 struct JSContext {
     JSGCObjectHeader header; /* must come first */
@@ -759,6 +778,10 @@ typedef struct JSFunctionBytecode {
     JS_CPTR(JSValue *) cpool; /* constant pool (self pointer) */
     int cpool_count;
     int closure_var_count;
+#ifdef CONFIG_JIT
+    uint32_t jit; /* index in JSRuntime.jit_codes plus one, 0 if not compiled */
+    BOOL jit_tried;
+#endif
     struct {
         /* debug info, move to separate structure to save memory? */
         JSAtom filename;
@@ -1245,6 +1268,27 @@ static JSValue js_call_c_function(JSContext *ctx, JSValueConst func_obj,
 static JSValue js_call_bound_function(JSContext *ctx, JSValueConst func_obj,
                                       JSValueConst this_obj,
                                       int argc, JSValueConst *argv, int flags);
+#ifdef CONFIG_JIT
+static void js_jit_init(JSRuntime *rt);
+static void js_jit_end(JSRuntime *rt);
+static BOOL js_jit_compile(JSContext *ctx, JSFunctionBytecode *b);
+static int js_jit_poll_call(JSContext *ctx, JSValueConst func_obj);
+static int js_jit_poll_branch(JSContext *ctx);
+static BOOL js_jit_has_entry(JSRuntime *rt, JSFunctionBytecode *b,
+                             const uint8_t *pc);
+static JSValue js_jit_call(JSContext *caller_ctx, JSValueConst func_obj,
+                           JSValueConst this_obj, JSValueConst new_target,
+                           int argc, JSValue *argv, int flags);
+static JSValue js_jit_run_loop(JSContext *caller_ctx, JSFunctionBytecode *b,
+                               JSStackFrame *sf, JSValueConst this_obj,
+                               JSValueConst new_target, int argc,
+                               JSValueConst *argv, const uint8_t *pc);
+static void js_jit_free_code(JSRuntime *rt, JSFunctionBytecode *b);
+static void js_jit_mark(JSRuntime *rt, JSFunctionBytecode *b,
+                        JS_MarkFunc *mark_func);
+static void js_jit_scan(JSRuntime *rt);
+static void js_jit_free_unused(JSRuntime *rt);
+#endif
 static JSValue JS_CallInternal(JSContext *ctx, JSValueConst func_obj,
                                JSValueConst this_obj, JSValueConst new_target,
                                int argc, JSValue *argv, int flags);
@@ -2455,6 +2499,9 @@ JSRuntime *JS_NewRuntime2(const JSMallocFunctions *mf, void *opaque)
 
     rt->current_exception = JS_UNINITIALIZED;
 
+#ifdef CONFIG_JIT
+    js_jit_init(rt);
+#endif
     return rt;
  fail:
     JS_FreeRuntime(rt);
@@ -2928,6 +2975,9 @@ void JS_FreeRuntime(JSRuntime *rt)
         }
     }
     js_free_rt(rt, rt->class_array);
+#ifdef CONFIG_JIT
+    js_jit_end(rt);
+#endif
 
 #ifdef DUMP_LEAKS
     /* only the atoms defined in JS_InitAtoms() should be left */
@@ -7239,6 +7289,9 @@ static void mark_children(JSRuntime *rt, JSGCObjectHeader *gp,
             }
             if (b->realm)
                 mark_func(rt, &js_ctx_get(rt, b->realm)->header);
+#ifdef CONFIG_JIT
+            js_jit_mark(rt, b, mark_func);
+#endif
         }
         break;
     case JS_GC_OBJ_TYPE_VAR_REF:
@@ -7400,6 +7453,9 @@ static void gc_scan(JSRuntime *rt)
             break;
         el = last->next;
     }
+#ifdef CONFIG_JIT
+    js_jit_scan(rt);
+#endif
 
     /* restore the refcount of the objects to be deleted. */
     list_for_each(el, &rt->tmp_obj_list) {
@@ -7421,6 +7477,9 @@ static void gc_free_cycles(JSRuntime *rt)
 #endif
 
     rt->gc_phase = JS_GC_PHASE_REMOVE_CYCLES;
+#ifdef CONFIG_JIT
+    js_jit_free_unused(rt);
+#endif
 
     for(;;) {
         el = rt->tmp_obj_list.next;
@@ -18781,6 +18840,13 @@ static JSVarRef *js_closure_define_global_var(JSContext *ctx, JSClosureVar *cv,
             }
             if (cv->var_kind == JS_VAR_GLOBAL_FUNCTION_DECL &&
                 (prs->flags & JS_PROP_CONFIGURABLE)) {
+#ifdef CONFIG_JIT
+                /* the property caches can hold the shape */
+                if (js_shape_prepare_update(ctx, p, &prs)) {
+                    free_var_ref(ctx->rt, var_ref);
+                    return NULL;
+                }
+#endif
                 /* update the property flags if possible when
                    declaring a global function */
                 if ((prs->flags & JS_PROP_TMASK) == JS_PROP_GETSET) {
@@ -18929,6 +18995,10 @@ static JSValue js_closure2(JSContext *ctx, JSValue func_obj,
             var_refs[i] = var_ref;
         }
     }
+#ifdef CONFIG_JIT
+    if (unlikely(ctx->rt->jit_eager))
+        js_jit_compile(ctx, b);
+#endif
     return func_obj;
  fail:
     /* bfunc is freed when func_obj is freed */
@@ -19437,6 +19507,20 @@ typedef enum {
 #pragma GCC diagnostic ignored "-Wunused-label"
 #endif
 
+/* Poll the interrupts at the call of 'func_obj' and after a jump. With the
+   JIT, the slow path also compiles the function. */
+#ifdef CONFIG_JIT
+#define poll_call(ctx, func_obj)                        \
+    (unlikely(--(ctx)->interrupt_counter <= 0) &&       \
+     js_jit_poll_call(ctx, func_obj))
+#define poll_branch(ctx)                                \
+    (unlikely(--(ctx)->interrupt_counter <= 0) &&       \
+     js_jit_poll_branch(ctx))
+#else
+#define poll_call(ctx, func_obj) js_poll_interrupts(ctx)
+#define poll_branch(ctx) unlikely(js_poll_interrupts(ctx))
+#endif
+
 /* argv[] is modified if (flags & JS_CALL_FLAG_COPY_ARGV) = 0. */
 static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                JSValueConst this_obj, JSValueConst new_target,
@@ -19479,7 +19563,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
 #define BREAK           SWITCH(pc)
 #endif
 
-    if (js_poll_interrupts(caller_ctx))
+    if (poll_call(caller_ctx, func_obj))
         return JS_EXCEPTION;
     if (unlikely(JS_VALUE_GET_TAG(func_obj) != JS_TAG_OBJECT)) {
         if (flags & JS_CALL_FLAG_GENERATOR) {
@@ -19519,6 +19603,14 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                          (JSValueConst *)argv, flags);
     }
     b = js_cload(struct JSFunctionBytecode *, p->u.func.function_bytecode);
+#ifdef CONFIG_JIT
+    if (b->jit) {
+        /* a plain call would keep this large frame on the stack */
+        __attribute__((musttail))
+        return js_jit_call(caller_ctx, func_obj, this_obj, new_target, argc,
+                           argv, flags);
+    }
+#endif
 
     if (unlikely(argc < b->arg_count || (flags & JS_CALL_FLAG_COPY_ARGV))) {
         arg_allocated_size = b->arg_count;
@@ -20520,18 +20612,18 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
 
         CASE(OP_goto):
             pc += (int32_t)get_u32(pc);
-            if (unlikely(js_poll_interrupts(ctx)))
+            if (poll_branch(ctx))
                 goto exception;
             BREAK;
 #if SHORT_OPCODES
         CASE(OP_goto16):
             pc += (int16_t)get_u16(pc);
-            if (unlikely(js_poll_interrupts(ctx)))
+            if (poll_branch(ctx))
                 goto exception;
             BREAK;
         CASE(OP_goto8):
             pc += (int8_t)pc[0];
-            if (unlikely(js_poll_interrupts(ctx)))
+            if (poll_branch(ctx))
                 goto exception;
             BREAK;
 #endif
@@ -20551,7 +20643,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 if (res) {
                     pc += (int32_t)get_u32(pc - 4) - 4;
                 }
-                if (unlikely(js_poll_interrupts(ctx)))
+                if (poll_branch(ctx))
                     goto exception;
             }
             BREAK;
@@ -20572,7 +20664,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 if (!res) {
                     pc += (int32_t)get_u32(pc - 4) - 4;
                 }
-                if (unlikely(js_poll_interrupts(ctx)))
+                if (poll_branch(ctx))
                     goto exception;
             }
             BREAK;
@@ -20593,7 +20685,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 if (res) {
                     pc += (int8_t)pc[-1] - 1;
                 }
-                if (unlikely(js_poll_interrupts(ctx)))
+                if (poll_branch(ctx))
                     goto exception;
             }
             BREAK;
@@ -20613,7 +20705,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 if (!res) {
                     pc += (int8_t)pc[-1] - 1;
                 }
-                if (unlikely(js_poll_interrupts(ctx)))
+                if (poll_branch(ctx))
                     goto exception;
             }
             BREAK;
@@ -22481,6 +22573,15 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
         }
     }
  exception:
+#ifdef CONFIG_JIT
+    if (unlikely(rt->jit_loop)) {
+        rt->jit_loop = FALSE;
+        if (!js_jit_has_entry(rt, b, pc))
+            goto restart;
+        return js_jit_run_loop(caller_ctx, b, sf, this_obj, new_target, argc,
+                               (JSValueConst *)argv, pc);
+    }
+#endif
     if (is_backtrace_needed(ctx, rt->current_exception)) {
         /* add the backtrace information now (it is not done
            before if the exception happens in a bytecode
@@ -38963,6 +39064,9 @@ static void free_function_bytecode(JSRuntime *rt, JSFunctionBytecode *b)
         printf("freeing %s\n",
                JS_AtomGetStrRT(rt, buf, sizeof(buf), b->func_name));
     }
+#endif
+#ifdef CONFIG_JIT
+    js_jit_free_code(rt, b);
 #endif
     if (js_cload(uint8_t *, b->byte_code_buf))
         free_bytecode_atoms(rt, js_cload(uint8_t *, b->byte_code_buf), b->byte_code_len, TRUE);
@@ -68576,3 +68680,7 @@ const char *JS_GetDefaultLocale(JSRuntime *rt)
 {
     return rt->default_locale[0] ? rt->default_locale : "en-US";
 }
+
+#ifdef CONFIG_JIT
+#include "quickjs-jit.c"
+#endif

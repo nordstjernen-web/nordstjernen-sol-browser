@@ -3,6 +3,10 @@ Changelog:
 
 1.0.62-dev:
 ======
+* JavaScript: the build option `-Djit=true`, off by default, compiles hot
+  functions into tables of calls to C functions of the program. It generates
+  no machine code and maps no executable memory. The V8 benchmark suite runs
+  1.4 times as fast with it. It needs a recent clang; see `docs/quickjs.md`.
 
 1.0.61:
 ======
