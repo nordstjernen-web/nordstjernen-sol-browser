@@ -94,6 +94,7 @@ typedef struct ns_node_extra {
     GHashTable *class_index;
     GHashTable *tag_index;
     struct ns_node *tpl_content;
+    const char *xml_type;
     int src_line;
     int src_col;
 } ns_node_extra;

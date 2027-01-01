@@ -3,6 +3,11 @@ Changelog:
 
 1.0.62-dev:
 ======
+* SVG: a `.svg` address opens as a document, so its inline scripts run. It
+  used to open as a picture on a dark page. Files that are not well-formed
+  still do.
+* `document.contentType` of a page served as `application/xml`, `text/xml`
+  or `image/svg+xml` is that type, where it was `application/xhtml+xml`.
 
 1.0.61:
 ======

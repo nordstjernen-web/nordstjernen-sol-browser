@@ -1928,7 +1928,7 @@
         }
         if (/^[a-z]+$/i.test(text) && !CSS_WIDE[lower] && typeof document !== 'undefined' &&
             supports('color', text)) {
-            var probe = document.createElement('span');
+            var probe = document.createElementNS('http://www.w3.org/1999/xhtml', 'span');
             probe.style.color = text;
             (document.body || document.documentElement).appendChild(probe);
             var computed = global.getComputedStyle(probe).getPropertyValue('color');
