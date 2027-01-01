@@ -159,8 +159,11 @@ open_popups(wd_window *w)
             hl.session->windows->len >= HL_MAX_TABS)
             continue;
         wd_window *popup = wd_window_new(hl.session);
-        if (popup)
+        if (popup) {
+            const char *origin = rj_get_str(op, "origin");
+            popup->initiator = g_strdup(origin && *origin ? origin : "null");
             wd_window_open(hl.session, popup, url, FALSE, FALSE, TRUE);
+        }
     }
     rj_free(ops);
 }

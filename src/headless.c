@@ -659,7 +659,7 @@ rdrv_run_actions(ns_rproc_http *r, const char *spec, int vw, int vh,
             g_free(h);
             int changed = 0, newtab = 0;
             char *href = ns_rproc_http_release_button(r, (int)x, (int)y, 0, 1,
-                                                      &changed, &newtab);
+                                                      &changed, &newtab, NULL);
             ns_rproc_http_set_touch_source(r, 0);
             if (href && *href)
                 rdrv_follow_nav(r, href, vw, vh, settle_ms);

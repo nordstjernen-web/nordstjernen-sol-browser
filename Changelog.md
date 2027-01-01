@@ -48,6 +48,16 @@ Changelog:
   calendar services. As on Linux, a local page kept there does not open;
   serve its folder with a local web server. A file dropped on a page still
   works: the page gets a copy.
+* Security: a link opened in a new tab, or a pop-up, is sent as coming from
+  the page that opened it. It went out like an address the user had typed,
+  with `SameSite=Strict` cookies, `Sec-Fetch-Site: none` and the target's
+  own `Origin`. A renderer that will not hand over its state on the way to
+  another site is closed; it used to keep the tab. A form of more than about
+  45 MB sent to another site therefore arrives empty.
+* Security: a pop-up can call functions of the page that opened it only when
+  the browser itself loaded the pop-up from that origin, not on the word of
+  its renderer. A pop-up that came there through a redirect from another
+  site has to use `postMessage()`.
 * Security: a page could make a built-in function act with the engine's own
   rights by handing it over as a promise reaction, a timer or a listener:
   with no page script running, the call counted as the engine's. That way a

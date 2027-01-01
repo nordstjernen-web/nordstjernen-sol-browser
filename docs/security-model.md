@@ -62,9 +62,14 @@ site and loads the page there.
 
 That state decides whether the request counts as cross-site, which
 `SameSite` cookies and `Sec-Fetch-Site` depend on, so the switch fails
-closed. If the old renderer cannot hand it over (a form POST too large for
-the control channel, over 16 MB), the navigation stays in that renderer.
-If the new renderer does not accept it, the load fails. If a
+closed. If the old renderer does not hand it over, it is closed, and the
+new renderer treats the navigation as cross-site from an opaque origin: a
+renderer cannot keep the tab, or become the trusted process of the next
+site, by failing the request. A form POST too large for the control
+channel (64 MB encoded, about 45 MB of form data) loses its body that way.
+If the new renderer does not accept the state, the load fails. A new tab
+or pop-up gets the origin of the page that opened it the same way, so only
+an address the user typed or chose counts as browser-initiated. If a
 page-initiated navigation has to go to another renderer without it
 (after a crash or a camera-permission swap), the shell gives it an opaque
 initiator, so it is treated as cross-site and never as a typed URL.
@@ -183,18 +188,18 @@ less: of the profile directory only `cookies/` is writable, Downloads,
 the state directory and the runtime directory are not, and the state
 directory (which holds `remote-control.json`) cannot be read; renderers
 are also denied `exec`, `fork`, AppleEvents and changes to preferences.
-The shell gets a runtime directory only when `XDG_RUNTIME_DIR` names one,
-and no Downloads directory that is the home directory, inside `Library`
-or in a hidden directory. The profile still starts from `allow default`:
-file names and attributes, reads elsewhere, other Mach services and
-network stay open, and there is no syscall filter. If the profile is rejected the
-process exits with status 78 rather than run unconfined. The App Sandbox is not used because it
 A renderer cannot read the contents of files under `/Users`, `/Volumes`,
 `/Network` or the home directory, apart from the browser's own
 directories, its program directory, and font and spelling folders. So a
 `file://` page there does not load, and a file dropped on a page is first
 copied to the cache directory. It cannot look up the keychain, pasteboard,
 Launch Services, notification, contacts and calendar services either.
+The shell gets a runtime directory only when `XDG_RUNTIME_DIR` names one,
+and no Downloads directory that is the home directory, inside `Library`
+or in a hidden directory. The profile still starts from `allow default`:
+file names and attributes, reads elsewhere, other Mach services and
+network stay open, and there is no syscall filter. If the profile is rejected the
+process exits with status 78 rather than run unconfined. The App Sandbox is not used because it
 forbids spawning the renderer executables (`docs/macOS.md`).
 
 ### Windows process mitigations
@@ -395,9 +400,10 @@ Both bind loopback only.
   navigation starts a fresh renderer (unless a download is running in it),
   and a stored "allow" for a capability that is not granted by default
   (the camera) is neither sent to that renderer nor applied, but asked
-  again meanwhile. The address bar and passkey requests still use the
-  reported address. A form POST over 16 MB to another site likewise loads
-  in the renderer that sent it.
+  again meanwhile. A pop-up in such a renderer cannot call functions of
+  its opener (`window.opener.fn()`) either, also when it really ended on
+  the opener's origin; `postMessage` works. The address bar and passkey
+  requests still use the reported address.
 - The shell has no seccomp filter (see "Linux sandbox" above).
 - The agent program is not confined by the browser. It is started with its
   own tools off and the broker checks what it reports about them, but that

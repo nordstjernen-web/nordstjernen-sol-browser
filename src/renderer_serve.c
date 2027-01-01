@@ -274,17 +274,22 @@ reply_str2(int fd, const char *key1, const char *val1,
 }
 
 static void
-reply_href_changed(int fd, const char *href, int changed, int newtab)
+reply_href_changed(int fd, const char *href, int changed, int newtab,
+                   const char *initiator)
 {
     char *e = json_escape(href ? href : "");
+    char *ie = json_escape(initiator ? initiator : "");
     char *json = NULL;
     int n = asprintf(&json,
-                     "{\"href\":\"%s\",\"changed\":%d,\"newtab\":%d}",
-                     e ? e : "", changed ? 1 : 0, newtab ? 1 : 0);
+                     "{\"href\":\"%s\",\"changed\":%d,\"newtab\":%d,"
+                     "\"initiator\":\"%s\"}",
+                     e ? e : "", changed ? 1 : 0, newtab ? 1 : 0,
+                     ie ? ie : "");
     if (n > 0)
         http_write_response(fd, 200, "application/json", NULL, json,
                             (size_t)n);
     free(json);
+    free(ie);
     free(e);
 }
 
@@ -1285,9 +1290,16 @@ ns_renderer_session_handle(ns_renderer_session *s, const http_head *head,
                                                   &changed, &newtab)
                         : ns_browser_release_click(s->cur, &changed);
         if (s->cur) ns_browser_set_touch_compat(s->cur, 0);
-        if (!newtab)
+        char *initiator = NULL;
+        if (newtab) {
+            initiator = ns_browser_take_nav_initiator(s->cur);
+            if (!initiator)
+                initiator = ns_browser_url(s->cur);
+        } else {
             session_stash_post(s, href);
-        reply_href_changed(ctrl_w, href, changed > 0, newtab);
+        }
+        reply_href_changed(ctrl_w, href, changed > 0, newtab, initiator);
+        free(initiator);
         free(href);
         return 0;
     }

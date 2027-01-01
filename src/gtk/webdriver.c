@@ -732,6 +732,7 @@ wd_window_free(wd_window *w)
 {
     if (!w) return;
     g_free(w->handle);
+    g_free(w->initiator);
     if (w->proc) ns_rproc_http_close(w->proc);
     if (w->history) g_ptr_array_free(w->history, TRUE);
     if (w->frame_path) g_ptr_array_free(w->frame_path, TRUE);
@@ -829,6 +830,9 @@ wd_proc_open(wd_session *s, wd_window *w, const char *url, gboolean history,
              gboolean user_activated, ns_rproc_http_page *pg)
 {
     memset(pg, 0, sizeof *pg);
+    g_autofree char *initiator = g_steal_pointer(&w->initiator);
+    if (initiator && w->proc)
+        ns_rproc_http_set_initiator(w->proc, url, initiator);
     int rc = w->proc ? ns_rproc_http_open_ex(w->proc, url, s->vw, s->vh,
                                              s->settle_ms, history ? 1 : 0,
                                              user_activated ? 1 : 0, pg)
@@ -837,6 +841,7 @@ wd_proc_open(wd_session *s, wd_window *w, const char *url, gboolean history,
     ns_rproc_http_page_clear(pg);
     gboolean timed_out = ns_rproc_http_open_timed_out(w->proc);
     if (!wd_replace_renderer(s, w) || timed_out) return -1;
+    if (initiator) ns_rproc_http_set_initiator(w->proc, url, initiator);
     return ns_rproc_http_open_ex(w->proc, url, s->vw, s->vh, s->settle_ms, 0,
                                  user_activated ? 1 : 0, pg);
 }
@@ -2196,16 +2201,23 @@ wd_pointer_release(wd_session *s, wd_window *w, int px, int py, int button,
 {
     if (!w->proc) return NULL;
     int changed = 0, newtab = 0;
+    char *initiator = NULL;
     char *href = ns_rproc_http_release_button(w->proc, px, py, button, clicks,
-                                              &changed, &newtab);
+                                              &changed, &newtab, &initiator);
     if (href && *href && newtab) {
         if (wd_renderer_nav_allowed(wd_history_current(w), href)) {
             wd_window *nw = wd_window_new(s);
-            if (nw) wd_window_open(s, nw, href, FALSE, TRUE, TRUE);
+            if (nw) {
+                nw->initiator = g_strdup(initiator && *initiator ? initiator
+                                                                 : "null");
+                wd_window_open(s, nw, href, FALSE, TRUE, TRUE);
+            }
         }
+        free(initiator);
         free(href);
         return NULL;
     }
+    free(initiator);
     return href;
 }
 

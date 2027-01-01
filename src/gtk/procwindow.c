@@ -2784,8 +2784,9 @@ on_view_notify(NsProcView *v, NsProcEvent evt, const char *text,
         break;
     case NS_PROC_EVT_NEWTAB:
         if (text && *text)
-            proc_window_add_tab_full(pw, text, FALSE,
-                                     ns_proc_view_is_private(v));
+            proc_window_add_tab_opener(pw, text, FALSE,
+                                       ns_proc_view_is_private(v), NULL,
+                                       ns_proc_view_newtab_initiator(v));
         break;
     case NS_PROC_EVT_POPUP:
         if (text && *text)
@@ -2927,6 +2928,8 @@ proc_window_add_tab_opener(ProcWindow *pw, const char *url,
         if (cur) {
             char *r = normalize_url(url);
             gtk_editable_set_text(GTK_EDITABLE(pw->address), r);
+            if (opener_origin)
+                ns_proc_view_set_initiator(cur, opener_origin);
             ns_proc_view_load(cur, r);
             g_free(r);
             return NULL;
@@ -2934,7 +2937,10 @@ proc_window_add_tab_opener(ProcWindow *pw, const char *url,
     }
 
     NsProcView *v = ns_proc_view_new();
-    ns_proc_view_set_opener(v, opener_token, opener_origin);
+    ns_proc_view_set_opener(v, opener_token,
+                            opener_token ? opener_origin : NULL);
+    if (opener_origin)
+        ns_proc_view_set_initiator(v, opener_origin);
     if (private_mode)
         ns_proc_view_set_private(v, TRUE);
     ns_proc_view_set_notify(v, on_view_notify, pw);
@@ -3084,8 +3090,8 @@ static gboolean
 pw_popup_call_allowed(const PwPopupLink *l, const RjValue *op)
 {
     NsProcView *popup = pw_view_for_tab(l->popup_tab);
-    if (!popup || !pw_popup_origin_of_url(l->opener_origin,
-                                          ns_proc_view_url(popup)))
+    if (!popup || !ns_proc_view_site_verified(popup) ||
+        !pw_popup_origin_of_url(l->opener_origin, ns_proc_view_url(popup)))
         return FALSE;
     const char *path = rj_get_str(op, "path");
     RjValue *keys = path ? rj_parse(path, strlen(path)) : NULL;
@@ -3189,9 +3195,10 @@ pw_popup_open(ProcWindow *pw, NsProcView *v, const RjValue *op)
     const char *window = rj_get_str(op, "window");
     gboolean keeps_opener_visible = linked && window && *window;
     if (keeps_opener_visible) ns_proc_view_popup_window_opened(v);
+    const char *origin = rj_get_str(op, "origin");
     NsProcView *popup = proc_window_add_tab_opener(
         pw, url, TRUE, ns_proc_view_is_private(v), linked ? token : NULL,
-        linked ? rj_get_str(op, "origin") : NULL);
+        origin ? origin : "null");
     if (!popup && keeps_opener_visible) ns_proc_view_popup_window_closed(v);
     if (!popup || !linked) return;
     PwPopupLink *l = g_new0(PwPopupLink, 1);

@@ -108,6 +108,9 @@ void     ns_proc_view_remote_call(NsProcView *view, const char *request,
                                   NsProcViewTextFn cb, gpointer user_data);
 NsProcView *ns_proc_view_ref(NsProcView *view);
 void     ns_proc_view_unref(NsProcView *view);
+void ns_proc_view_set_initiator(NsProcView *v, const char *initiator);
+const char *ns_proc_view_newtab_initiator(NsProcView *v);
+gboolean ns_proc_view_site_verified(NsProcView *v);
 void ns_proc_view_set_opener(NsProcView *v, const char *token,
                              const char *origin);
 void ns_proc_view_popup_deliver(NsProcView *v, const char *json);

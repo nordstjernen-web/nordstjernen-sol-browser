@@ -198,7 +198,7 @@ int   ns_rproc_http_drop_files(ns_rproc_http *r, int x, int y,
 char *ns_rproc_http_release_full(ns_rproc_http *r, int *out_changed);
 char *ns_rproc_http_release_button(ns_rproc_http *r, int x, int y,
                                    int button, int clicks, int *out_changed,
-                                   int *out_newtab);
+                                   int *out_newtab, char **out_initiator);
 int   ns_rproc_http_focused_editable(ns_rproc_http *r);
 char *ns_rproc_http_focused_editable_value(ns_rproc_http *r,
                                            size_t *out_caret,
@@ -244,6 +244,8 @@ ns_rproc_http *ns_rproc_http_spawn_shm_flags(const char *renderer_path,
                                              int flags);
 char *ns_rproc_http_carry_get(ns_rproc_http *r);
 int   ns_rproc_http_carry_set(ns_rproc_http *r, const char *data);
+int   ns_rproc_http_set_initiator(ns_rproc_http *r, const char *url,
+                                  const char *initiator);
 char *ns_rproc_http_session_storage_get(ns_rproc_http *r);
 int   ns_rproc_http_session_storage_set(ns_rproc_http *r, const char *data);
 int   ns_rproc_http_set_page_hidden(ns_rproc_http *r, int hidden);

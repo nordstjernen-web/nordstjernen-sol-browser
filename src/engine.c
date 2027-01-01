@@ -117,7 +117,9 @@ engine_request_blocking(const char *url, const char *top_url,
     g_autofree char *initiator_origin =
         navigation && initiator ? ns_url_origin_from(initiator) : NULL;
     if (navigation && initiator && *initiator && !initiator_origin &&
-        g_ascii_strncasecmp(initiator, "about:", 6) != 0)
+        (g_ascii_strncasecmp(initiator, "about:", 6) != 0 ||
+         g_ascii_strncasecmp(initiator, "about:blank", 11) == 0 ||
+         g_ascii_strncasecmp(initiator, "about:srcdoc", 12) == 0))
         initiator_origin = g_strdup("null");
     g_autofree char *initiator_header =
         initiator_origin && *initiator_origin &&

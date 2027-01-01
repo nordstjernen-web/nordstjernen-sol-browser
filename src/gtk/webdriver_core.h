@@ -23,6 +23,7 @@ typedef struct wd_window {
     int            page_h;
     GPtrArray     *frame_path;
     gboolean       navigated;
+    char          *initiator;
 } wd_window;
 
 typedef struct wd_session {

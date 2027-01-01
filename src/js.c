@@ -32573,6 +32573,7 @@ ns_shared_worker_fail_clients(ns_worker_host *host)
     ns_js_budget_push(js, &bg);
     JSValue clients = JS_GetPropertyStr(ctx, host->owner_obj, "_clients");
     uint32_t n = JS_IsArray(clients) ? ns_js_array_length(ctx, clients) : 0;
+    JS_SetPropertyStr(ctx, host->owner_obj, "_clients", JS_NewArray(ctx));
     for (uint32_t i = 0; i < n; i++) {
         JSValue fail = JS_GetPropertyUint32(ctx, clients, i);
         ns_realm_scope scope;
@@ -32584,7 +32585,6 @@ ns_shared_worker_fail_clients(ns_worker_host *host)
         JS_FreeValue(ctx, fail);
     }
     JS_FreeValue(ctx, clients);
-    JS_SetPropertyStr(ctx, host->owner_obj, "_clients", JS_NewArray(ctx));
     ns_drain_mutations(js);
     ns_js_budget_pop(js, &bg);
 }
@@ -34199,12 +34199,6 @@ ns_js_add_engine_private_names(JSContext *ctx)
                                          "_queue",
                                          "_is_port",
                                          "_started",
-                                         "__ndPopupPorts",
-                                         "__ndPopups",
-                                         "__ndDefineProperty",
-                                         "__ndSetPrototypeOf",
-                                         "__ndRealmDoc",
-                                         "__ndRealmWindow" };
                                          "_bridge_id",
                                          "_bridge_worker",
                                          "_relay",
@@ -34217,6 +34211,12 @@ ns_js_add_engine_private_names(JSContext *ctx)
                                          "__lastWidths",
                                          "__lastHeights",
                                          "__boxes",
+                                         "__ndPopupPorts",
+                                         "__ndPopups",
+                                         "__ndDefineProperty",
+                                         "__ndSetPrototypeOf",
+                                         "__ndRealmDoc",
+                                         "__ndRealmWindow" };
     for (gsize i = 0; i < G_N_ELEMENTS(names); i++)
         JS_AddEnginePrivateName(ctx, names[i]);
     ns_net_add_private_names(ctx);
@@ -35104,18 +35104,18 @@ ns_worker_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *ar
         return JS_ThrowTypeError(ctx, "Worker: unsupported worker type");
     }
     g_autofree char *name = argc >= 2 ? ns_worker_option_string(ctx, argv[1], "name") : NULL;
-
-    if (!inline_script && !fails && owner_opaque) {
-        if (js->log_cb)
-            js->log_cb("Worker blocked: a document with an opaque origin can "
-                       "only start workers from blob: or data: URLs",
-                       js->log_user_data);
     if (ns_js_realm_is_retired(js, ctx)) {
         g_free(abs_url);
         g_free(inline_script);
         return ns_throw_dom_exception(ctx, "SecurityError", 18,
             "Worker: the document that made this call is gone");
     }
+
+    if (!inline_script && !fails && owner_opaque) {
+        if (js->log_cb)
+            js->log_cb("Worker blocked: a document with an opaque origin can "
+                       "only start workers from blob: or data: URLs",
+                       js->log_user_data);
         fails = TRUE;
     }
     if (!inline_script && !fails) {
@@ -35287,12 +35287,6 @@ ns_shared_worker_host(ns_js *js, const char *abs_url, const char *name,
     return host;
 }
 
-static void
-ns_shared_worker_connect(JSContext *ctx, ns_worker_host *host, JSValueConst port)
-{
-    JSValue remote = ns_port_new(ctx);
-    JS_SetPropertyStr(ctx, port, "_pair", JS_DupValue(ctx, remote));
-    JS_SetPropertyStr(ctx, remote, "_pair", JS_DupValue(ctx, port));
 static JSValue
 ns_shared_worker_client_fail(JSContext *ctx, JSValueConst this_val, int argc,
                              JSValueConst *argv, int magic,
@@ -35318,6 +35312,12 @@ ns_shared_worker_add_client(JSContext *ctx, ns_worker_host *host,
     JS_FreeValue(owner_ctx, clients);
 }
 
+static void
+ns_shared_worker_connect(JSContext *ctx, ns_worker_host *host, JSValueConst port)
+{
+    JSValue remote = ns_port_new(ctx);
+    JS_SetPropertyStr(ctx, port, "_pair", JS_DupValue(ctx, remote));
+    JS_SetPropertyStr(ctx, remote, "_pair", JS_DupValue(ctx, port));
     ns_worker_message *msg = ns_worker_message_new(ctx, host, JS_UNDEFINED,
                                                    JS_UNDEFINED);
     msg->is_connect = TRUE;
@@ -35373,15 +35373,15 @@ ns_shared_worker_ctor(JSContext *ctx, JSValueConst this_val, int argc,
     gboolean is_module = type && g_ascii_strcasecmp(type, "module") == 0;
     if (type && *type && !is_module && g_ascii_strcasecmp(type, "classic") != 0)
         return JS_ThrowTypeError(ctx, "SharedWorker: unsupported worker type");
+    if (ns_js_realm_is_retired(js, ctx))
+        return ns_throw_dom_exception(ctx, "SecurityError", 18,
+            "SharedWorker: the document that made this call is gone");
 
     gboolean fails = FALSE;
     if (!g_str_has_prefix(abs_url, "data:")) {
         char *policy_error = NULL;
         ns_worker_host tmp = {0};
         tmp.base_url = (char *)ns_js_realm_url_or_current(js, ctx);
-    if (ns_js_realm_is_retired(js, ctx))
-        return ns_throw_dom_exception(ctx, "SecurityError", 18,
-            "SharedWorker: the document that made this call is gone");
         if (!ns_worker_script_url_allowed(&tmp, abs_url, FALSE, &policy_error))
             fails = TRUE;
         g_free(policy_error);
