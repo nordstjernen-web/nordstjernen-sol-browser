@@ -6278,6 +6278,8 @@ ns_invalidate_wrapper(ns_node *n)
     if (js) ns_parser_hold_forget(js, n);
     if (js && js->frame_urls) g_hash_table_remove(js->frame_urls, n);
     if (js && js->frame_csps) g_hash_table_remove(js->frame_csps, n);
+    if (js && js->frame_referrer_policies)
+        g_hash_table_remove(js->frame_referrer_policies, n);
     if (js && js->frame_posts) g_hash_table_remove(js->frame_posts, n);
     if (js && js->frame_initiators)
         g_hash_table_remove(js->frame_initiators, n);
@@ -11089,6 +11091,47 @@ ns_js_top_level_marker(ns_js *js)
     return *top ? g_strdup_printf("X-ND-Top-Level: %s", top) : NULL;
 }
 
+static const char *
+ns_js_frame_referrer_policy(const ns_js *js, const ns_node *frame)
+{
+    for (int depth = 0; frame && depth < 64; depth++) {
+        const char *policy =
+            g_hash_table_lookup(js->frame_referrer_policies, frame);
+        if (policy) return policy;
+        frame = ns_js_node_frame(frame->parent);
+    }
+    return NULL;
+}
+
+static char *
+ns_js_referrer_policy_marker(const char *policy)
+{
+    return policy && *policy
+        ? g_strdup_printf("X-ND-Referrer-Policy: %s", policy) : NULL;
+}
+
+static char *
+ns_js_realm_referrer_marker(ns_js *js, JSContext *realm)
+{
+    return ns_js_referrer_policy_marker(
+        ns_js_frame_referrer_policy(js, ns_js_frame_of_realm(js, realm)));
+}
+
+static char **
+ns_js_script_request_headers(ns_js *js, const ns_node *script,
+                             const char **requester)
+{
+    g_auto(GStrv) shared = ns_js_node_request_headers(
+        script, ns_js_top_url(js),
+        ns_net_accept_headers_for(NS_FETCH_DEST_SCRIPT), requester);
+    guint n = g_strv_length(shared);
+    char **out = g_new0(char *, n + 2);
+    for (guint i = 0; i < n; i++) out[i] = g_strdup(shared[i]);
+    out[n] = ns_js_referrer_policy_marker(
+        ns_js_frame_referrer_policy(js, ns_js_node_frame(script->parent)));
+    return out;
+}
+
 typedef struct ns_js_fetch_state {
     JSContext     *ctx;
     JSContext     *timeline;
@@ -12396,6 +12439,8 @@ ns_js_fetch(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
         content_type = g_strdup("text/plain;charset=UTF-8");
     char *top_level_marker = ns_js_top_level_marker(js_from_ctx(ctx));
     if (top_level_marker) g_ptr_array_add(extras, top_level_marker);
+    char *referrer_marker = ns_js_realm_referrer_marker(js_from_ctx(ctx), ctx);
+    if (referrer_marker) g_ptr_array_add(extras, referrer_marker);
     g_ptr_array_add(extras, NULL);
     ns_js_fetch_state *st = g_new0(ns_js_fetch_state, 1);
     st->ctx = ctx;
@@ -25690,6 +25735,9 @@ ns_xhr_send(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
                             : (gpointer)"X-ND-Credentials: omit");
     g_autofree char *top_level_marker = ns_js_top_level_marker(st->js);
     if (top_level_marker) g_ptr_array_add(hdr_terminated, top_level_marker);
+    g_autofree char *referrer_marker =
+        ns_js_realm_referrer_marker(st->js, st->ctx);
+    if (referrer_marker) g_ptr_array_add(hdr_terminated, referrer_marker);
     g_ptr_array_add(hdr_terminated, NULL);
 
     const char *effective_ct = NULL;
@@ -71249,6 +71297,8 @@ ns_js_new(ns_js_log_cb log_cb, gpointer log_user_data,
     js->frame_contexts = g_hash_table_new(g_direct_hash, g_direct_equal);
     js->frame_csps = g_hash_table_new_full(g_direct_hash, g_direct_equal,
                                            NULL, (GDestroyNotify)ns_csp_free);
+    js->frame_referrer_policies = g_hash_table_new_full(g_direct_hash,
+        g_direct_equal, NULL, g_free);
     js->frame_posts = g_hash_table_new_full(g_direct_hash, g_direct_equal,
                                             NULL, ns_frame_post_free);
     js->frame_initiators = g_hash_table_new_full(g_direct_hash, g_direct_equal,
@@ -74694,6 +74744,8 @@ ns_js_reset_runtime_state(ns_js *js)
     g_clear_pointer(&js->import_map, g_ptr_array_unref);
     if (js->frame_csps)
         g_hash_table_remove_all(js->frame_csps);
+    if (js->frame_referrer_policies)
+        g_hash_table_remove_all(js->frame_referrer_policies);
     if (js->frame_posts)
         g_hash_table_remove_all(js->frame_posts);
     if (js->frame_initiators)
@@ -75820,6 +75872,7 @@ ns_js_free(ns_js *js)
         g_hash_table_destroy(js->frame_csps);
         js->frame_csps = NULL;
     }
+    g_clear_pointer(&js->frame_referrer_policies, g_hash_table_destroy);
     g_clear_pointer(&js->forms_constructing_entries, g_hash_table_destroy);
     g_clear_pointer(&js->frame_initiators, g_hash_table_destroy);
     g_clear_pointer(&js->nonced_scripts, g_hash_table_destroy);
@@ -78636,9 +78689,8 @@ ns_js_run_script_element(ns_js *js, ns_node *n, const char *origin)
         ns_perf_resource_info info = { 0 };
         ns_js_element_perf_info(js, n, &info);
         const char *requester = NULL;
-        g_auto(GStrv) headers = ns_js_node_request_headers(
-            n, ns_js_top_url(js),
-            ns_net_accept_headers_for(NS_FETCH_DEST_SCRIPT), &requester);
+        g_auto(GStrv) headers =
+            ns_js_script_request_headers(js, n, &requester);
         ns_response *resp = ns_js_fetch_subresource(js, abs_url, origin,
             (const char *const *)headers, &err, "script",
             &info);
@@ -79402,8 +79454,11 @@ ns_link_fetch_start(ns_js *js, ns_link_fetch *st, const ns_node *n,
     st->url = g_strdup(abs_url);
     st->start_us = g_get_monotonic_time();
     const char *requester = NULL;
-    g_auto(GStrv) headers = ns_js_node_request_headers(
-        n, ns_js_top_url(js), ns_net_accept_headers_for(dest), &requester);
+    g_auto(GStrv) headers = dest == NS_FETCH_DEST_SCRIPT
+        ? ns_js_script_request_headers(js, n, &requester)
+        : ns_js_node_request_headers(n, ns_js_top_url(js),
+                                     ns_net_accept_headers_for(dest),
+                                     &requester);
     ns_net_request_async(abs_url, requester, "GET", NULL, 0, NULL,
                          (const char *const *)headers, NULL,
                          ns_link_fetch_done, st);
@@ -79670,9 +79725,8 @@ ns_js_preload_inserted_script(ns_js *js, const ns_node *script,
                                   FALSE))
         return;
     const char *requester = NULL;
-    g_auto(GStrv) headers = ns_js_node_request_headers(
-        script, ns_js_top_url(js),
-        ns_net_accept_headers_for(NS_FETCH_DEST_SCRIPT), &requester);
+    g_auto(GStrv) headers =
+        ns_js_script_request_headers(js, script, &requester);
     ns_engine_preload_script(abs_url, origin, (const char *const *)headers);
 }
 
@@ -80616,6 +80670,7 @@ ns_js_realm_forget(ns_js *js, JSContext *realm, ns_node *frame)
     ns_perf_forget_realm(js, realm);
     if (!frame) return;
     g_hash_table_remove(js->frame_csps, frame);
+    g_hash_table_remove(js->frame_referrer_policies, frame);
     g_hash_table_remove(js->frame_posts, frame);
     g_hash_table_remove(js->frame_initiators, frame);
     g_hash_table_remove(js->frame_urls, frame);
@@ -81610,10 +81665,8 @@ ns_js_run_iframe_scripts(ns_js *js, ns_node *content_root,
                 ns_perf_resource_info info = { 0 };
                 ns_js_element_perf_info(js, n, &info);
                 const char *requester = NULL;
-                g_auto(GStrv) headers = ns_js_node_request_headers(
-                    n, ns_js_top_url(js),
-                    ns_net_accept_headers_for(NS_FETCH_DEST_SCRIPT),
-                    &requester);
+                g_auto(GStrv) headers =
+                    ns_js_script_request_headers(js, n, &requester);
                 ns_response *r = ns_js_fetch_subresource(js, abs_url, origin,
                                                          (const char *const *)
                                                          headers, &err, "script",
@@ -82142,6 +82195,62 @@ ns_js_fire_frame_load(ns_js *js, ns_node *iframe)
     ns_frame_load_in_due_timers = outer_in_timer;
 }
 
+static gboolean
+ns_js_meta_referrer_valid(const char *content)
+{
+    static const char *const legacy[] = {
+        "never", "always", "default", "origin-when-crossorigin",
+    };
+    g_autofree char *token = g_strstrip(g_strdup(content));
+    for (gsize i = 0; i < G_N_ELEMENTS(kw_referrer); i++)
+        if (g_ascii_strcasecmp(token, kw_referrer[i]) == 0) return TRUE;
+    for (gsize i = 0; i < G_N_ELEMENTS(legacy); i++)
+        if (g_ascii_strcasecmp(token, legacy[i]) == 0) return TRUE;
+    return FALSE;
+}
+
+static const char *
+ns_js_frame_meta_referrer(const ns_node *node, int depth)
+{
+    if (depth > NS_DOM_MAX_DEPTH) return NULL;
+    const char *found = NULL;
+    for (const ns_node *c = node ? node->first_child : NULL; c;
+         c = c->next_sibling) {
+        if (ns_dom_hidden_child(c)) continue;
+        if (ns_node_is_tag(c, NS_TAG_META)) {
+            const char *name = ns_element_get_attr(c, "name");
+            const char *content = ns_element_get_attr(c, "content");
+            if (name && g_ascii_strcasecmp(name, "referrer") == 0 &&
+                content && ns_js_meta_referrer_valid(content))
+                found = content;
+        }
+        const char *nested = ns_js_frame_meta_referrer(c, depth + 1);
+        if (nested) found = nested;
+    }
+    return found;
+}
+
+static void
+ns_js_frame_adopt_referrer_policy(ns_js *js, ns_node *iframe,
+                                  const ns_response *resp,
+                                  const ns_node *content_root,
+                                  gboolean written)
+{
+    g_autofree char *header = resp
+        ? ns_net_raw_header_values(resp->raw_headers, "Referrer-Policy")
+        : NULL;
+    const char *meta = ns_js_frame_meta_referrer(content_root, 0);
+    char *policy = NULL;
+    if (header || meta)
+        policy = g_strjoin(",", header ? header : "", meta ? meta : "", NULL);
+    else if (resp)
+        policy = g_strdup("");
+    if (policy)
+        g_hash_table_replace(js->frame_referrer_policies, iframe, policy);
+    else if (!written)
+        g_hash_table_remove(js->frame_referrer_policies, iframe);
+}
+
 static void
 ns_js_load_iframe_in_embedder(ns_js *js, ns_node *iframe)
 {
@@ -82163,6 +82272,8 @@ ns_js_load_iframe_in_embedder(ns_js *js, ns_node *iframe)
             ns_node *written = ns_iframe_document_node(iframe);
             ns_realmdoc_flush_written(js, written);
             if (!ns_js_tree_has_unstarted_script(written)) {
+                ns_js_frame_adopt_referrer_policy(js, iframe, NULL, written,
+                                                  TRUE);
                 ns_element_set_attr(iframe, "data-nd-frame-loaded", "1");
                 ns_css_mark_attr_dirty(iframe, "data-nd-frame-loaded", NULL);
                 if (!ns_element_get_attr(iframe, "data-nd-frame-load-fired"))
@@ -82600,6 +82711,8 @@ ns_js_load_iframe_in_embedder(ns_js *js, ns_node *iframe)
             g_hash_table_replace(js->frame_csps, iframe, NULL);
             ns_element_remove_attr(iframe, "data-nd-frame-csp");
         }
+        ns_js_frame_adopt_referrer_policy(js, iframe, resp, content_root,
+                                          adopt_written);
         g_autofree char *frame_policy = resp
             ? ns_net_raw_header_values(resp->raw_headers, "Permissions-Policy")
             : NULL;

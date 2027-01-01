@@ -22,6 +22,19 @@ Changelog:
   `animationcancel` and `transitioncancel` again.
 * Animations: a CSS animation that has already ended sends no
   `animationcancel` when it is removed or its element is hidden.
+* `fetch()`, `XMLHttpRequest` and script elements in a frame now follow
+  the referrer policy of the frame's own document, from its
+  `Referrer-Policy` header or `<meta name=referrer>`; `srcdoc` and
+  `about:blank` frames inherit their parent frame's policy. The policy
+  was looked up by origin and recorded for the top page only, so a frame
+  marked `no-referrer` still sent a `Referer`. A frame's meta tag counts
+  as present when the page loads or is rewritten after loading; one
+  written during parsing or changed later by script is not followed. Not
+  covered in frames: stylesheets, images, imported modules, navigations,
+  `document.referrer`, `sendBeacon()`, `fetchLater()`, preloads other
+  than scripts, workers, `fetch()` with a stream body,
+  `contentWindow.fetch()` on a frame without scripts, and the
+  `referrerpolicy` option and attribute.
 
 1.0.61:
 ======
