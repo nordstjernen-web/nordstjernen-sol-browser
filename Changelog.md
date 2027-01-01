@@ -9,6 +9,13 @@ Changelog:
   element, and `forwardDelete` in a `<br>` or an image deletes it. Inside a
   comment, `insertText` and `insertLineBreak` work instead of returning
   `false`.
+* The referrer policy of a frame's own document now also covers what the
+  frame loads besides scripts, `fetch()` and `XMLHttpRequest`: stylesheets,
+  fonts, images, media, imported modules and `sendBeacon()`. A frame marked
+  `no-referrer` still sent a `Referer` for them. Not covered: navigations,
+  `document.referrer`, `fetchLater()`, workers, SVG files named in `<use>`,
+  `fetch()` with a stream body, `contentWindow.fetch()` on a frame without
+  scripts, and the `referrerpolicy` option and attribute.
 
 1.0.62:
 ======

@@ -1720,6 +1720,8 @@ ns_node_clone_depth(const ns_node *src, gboolean deep, int depth)
                                    a->value ? a->value : "");
         if (ns_element_get_attr(out, NS_CUSTOM_STATES_ATTR))
             ns_element_remove_attr(out, NS_CUSTOM_STATES_ATTR);
+        if (ns_element_get_attr(out, "data-nd-frame-referrer"))
+            ns_element_remove_attr(out, "data-nd-frame-referrer");
         break;
     case NS_NODE_TEXT:
         out = ns_node_new_text_len(src->text ? g_memdup2(src->text, src->text_len + 1) : g_strdup(""),

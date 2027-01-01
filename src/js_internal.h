@@ -91,7 +91,6 @@ struct ns_js {
     gconstpointer sight_memo_node;
     gboolean      sight_memo_result;
     GHashTable   *frame_csps;
-    GHashTable   *frame_referrer_policies;
     GHashTable   *frame_posts;
     GHashTable   *frame_initiators;
     GHashTable   *nonced_scripts;
