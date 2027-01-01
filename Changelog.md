@@ -3,6 +3,7 @@ Changelog:
 
 1.0.63-dev:
 ======
+* Documentation: the outdated development plan, `NORDSTJERNEN.md`, is removed.
 * A frame that removes itself from the page no longer unloads the other
   frames. They lost their Web Locks, workers and database connections.
 * Security: an `OfflineAudioContext` graph at the depth limit no longer
