@@ -3,8 +3,7 @@
 Index of the docs in this directory. The short introduction is the
 top-level [README.md](../README.md), and [Overview.md](Overview.md) has the
 feature list, the standards and security summary, the browser variants and
-the install and build notes; the development plan is
-[NORDSTJERNEN.md](../NORDSTJERNEN.md); the AI working rules are in
+the install and build notes; the AI working rules are in
 [CLAUDE.md](../CLAUDE.md) (Claude) and [AGENTS.md](../AGENTS.md) (Codex).
 Release notes are in [Changelog.md](../Changelog.md), vulnerability
 reporting in [SECURITY.md](../SECURITY.md), the threat model and defences in
