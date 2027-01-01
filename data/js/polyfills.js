@@ -714,11 +714,9 @@
     var mediaSources = new WeakMap();
     var sourceBuffers = new WeakMap();
     var sourceBufferLists = new WeakMap();
-    var mediaSourceHandles = new WeakMap();
     var mediaSourceOf = idlBrand(mediaSources);
     var sourceBufferOf = idlBrand(sourceBuffers);
     var sourceBufferListOf = idlBrand(sourceBufferLists);
-    var mediaSourceHandleOf = idlBrand(mediaSourceHandles);
 
     class SourceBufferList {
         constructor() { throw idlIllegalConstructor('SourceBufferList'); }
@@ -1203,10 +1201,7 @@
         }
         get handle() {
             var s = mediaSourceOf(this);
-            if (!s.handle) {
-                s.handle = Object.create(MediaSourceHandle.prototype);
-                mediaSourceHandles.set(s.handle, { mediaSource: this });
-            }
+            if (!s.handle) s.handle = Object.create(MediaSourceHandle.prototype);
             return s.handle;
         }
         addSourceBuffer(type) {
@@ -7107,10 +7102,10 @@
         } catch (e) {}
     }
 
-    var mediaProto = global.HTMLMediaElement && global.HTMLMediaElement.prototype;
-    if (mediaProto) {
+    var videoProto = global.HTMLVideoElement && global.HTMLVideoElement.prototype;
+    if (videoProto) {
         try {
-            Object.defineProperty(mediaProto, 'requestPictureInPicture', {
+            Object.defineProperty(videoProto, 'requestPictureInPicture', {
                 configurable: true, enumerable: true, writable: true,
                 value: function () {
                     if (typeof document !== 'undefined') {
@@ -7126,41 +7121,45 @@
             });
         } catch (e) {}
         try {
-            Object.defineProperty(mediaProto, 'disablePictureInPicture', {
+            Object.defineProperty(videoProto, 'disablePictureInPicture', {
                 configurable: true, enumerable: true, writable: true,
                 value: false
             });
         } catch (e) {}
         try {
-            Object.defineProperty(mediaProto, 'webkitSupportsFullscreen', {
+            Object.defineProperty(videoProto, 'webkitSupportsFullscreen', {
                 configurable: true, enumerable: true,
                 value: false
             });
-            Object.defineProperty(mediaProto, 'webkitDisplayingFullscreen', {
+            Object.defineProperty(videoProto, 'webkitDisplayingFullscreen', {
                 configurable: true, enumerable: true,
                 value: false
             });
-            Object.defineProperty(mediaProto, 'webkitPresentationMode', {
+            Object.defineProperty(videoProto, 'webkitPresentationMode', {
                 configurable: true, enumerable: true,
                 value: 'inline'
             });
-            Object.defineProperty(mediaProto, 'webkitSupportsPresentationMode', {
+            Object.defineProperty(videoProto, 'webkitSupportsPresentationMode', {
                 configurable: true, enumerable: true,
                 value: function () { return false; }
             });
-            Object.defineProperty(mediaProto, 'webkitEnterFullscreen', {
+            Object.defineProperty(videoProto, 'webkitEnterFullscreen', {
                 configurable: true, enumerable: true,
                 value: function () {}
             });
-            Object.defineProperty(mediaProto, 'webkitExitFullscreen', {
+            Object.defineProperty(videoProto, 'webkitExitFullscreen', {
                 configurable: true, enumerable: true,
                 value: function () {}
             });
-            Object.defineProperty(mediaProto, 'webkitSetPresentationMode', {
+            Object.defineProperty(videoProto, 'webkitSetPresentationMode', {
                 configurable: true, enumerable: true,
                 value: function () {}
             });
         } catch (e) {}
+    }
+
+    var mediaProto = global.HTMLMediaElement && global.HTMLMediaElement.prototype;
+    if (mediaProto) {
         if (!('remote' in mediaProto)) {
             try {
                 Object.defineProperty(mediaProto, 'remote', {
@@ -7195,100 +7194,6 @@
         }
         try {
             Object.defineProperty(mediaProto, 'disableRemotePlayback', {
-                configurable: true, enumerable: true, writable: true,
-                value: false
-            });
-        } catch (e) {}
-    }
-
-    var actualMediaProto = global.Element && global.Element.prototype;
-    if (actualMediaProto && actualMediaProto !== mediaProto) {
-        try {
-            Object.defineProperty(actualMediaProto, 'requestPictureInPicture', {
-                configurable: true, enumerable: true, writable: true,
-                value: function () {
-                    if (typeof document !== 'undefined') {
-                        try {
-                            Object.defineProperty(document, 'pictureInPictureElement', {
-                                configurable: true,
-                                value: this
-                            });
-                        } catch (e) {}
-                    }
-                    return Promise.resolve(this);
-                }
-            });
-        } catch (e) {}
-        try {
-            Object.defineProperty(actualMediaProto, 'disablePictureInPicture', {
-                configurable: true, enumerable: true, writable: true,
-                value: false
-            });
-        } catch (e) {}
-        try {
-            Object.defineProperty(actualMediaProto, 'webkitSupportsFullscreen', {
-                configurable: true, enumerable: true,
-                value: false
-            });
-            Object.defineProperty(actualMediaProto, 'webkitDisplayingFullscreen', {
-                configurable: true, enumerable: true,
-                value: false
-            });
-            Object.defineProperty(actualMediaProto, 'webkitPresentationMode', {
-                configurable: true, enumerable: true,
-                value: 'inline'
-            });
-            Object.defineProperty(actualMediaProto, 'webkitSupportsPresentationMode', {
-                configurable: true, enumerable: true,
-                value: function () { return false; }
-            });
-            Object.defineProperty(actualMediaProto, 'webkitEnterFullscreen', {
-                configurable: true, enumerable: true,
-                value: function () {}
-            });
-            Object.defineProperty(actualMediaProto, 'webkitExitFullscreen', {
-                configurable: true, enumerable: true,
-                value: function () {}
-            });
-            Object.defineProperty(actualMediaProto, 'webkitSetPresentationMode', {
-                configurable: true, enumerable: true,
-                value: function () {}
-            });
-        } catch (e) {}
-        if (!('remote' in actualMediaProto)) {
-            try {
-                Object.defineProperty(actualMediaProto, 'remote', {
-                    configurable: true, enumerable: true,
-                    get: function () {
-                        if (!this.__nd_remotePlayback) {
-                            Object.defineProperty(this, '__nd_remotePlayback', {
-                                configurable: true,
-                                value: {
-                                    state: 'disconnected',
-                                    onconnect: null,
-                                    onconnecting: null,
-                                    ondisconnect: null,
-                                    prompt: function () { return Promise.resolve(); },
-                                    watchAvailability: function (callback) {
-                                        if (typeof callback === 'function') {
-                                            try { callback(false); } catch (e) {}
-                                        }
-                                        return Promise.resolve(1);
-                                    },
-                                    cancelWatchAvailability: function () { return Promise.resolve(); },
-                                    addEventListener: function () {},
-                                    removeEventListener: function () {},
-                                    dispatchEvent: function () { return true; }
-                                }
-                            });
-                        }
-                        return this.__nd_remotePlayback;
-                    }
-                });
-            } catch (e) {}
-        }
-        try {
-            Object.defineProperty(actualMediaProto, 'disableRemotePlayback', {
                 configurable: true, enumerable: true, writable: true,
                 value: false
             });
