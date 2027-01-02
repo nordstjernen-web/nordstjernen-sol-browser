@@ -2531,8 +2531,7 @@ ns_pp_frame_origin(ns_js *js, const ns_node *frame)
         return NULL;
     const char *url = ns_element_get_attr(frame, "data-nd-frame-url");
     if (url && g_ascii_strncasecmp(url, "data:", 5) == 0) return NULL;
-    if (!url || !*url || g_ascii_strncasecmp(url, "about:", 6) == 0 ||
-        g_ascii_strncasecmp(url, "blob:", 5) == 0)
+    if (!url || !*url || g_ascii_strncasecmp(url, "about:", 6) == 0)
         return ns_pp_frame_origin(js, ns_js_node_frame(frame->parent));
     char *origin = ns_url_origin_from(url);
     if (origin && strcmp(origin, "null") == 0)
