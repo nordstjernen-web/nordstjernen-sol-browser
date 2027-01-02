@@ -810,19 +810,29 @@ ns_font_add_under_family(FcFontSet *app_fonts, const FcPattern *scanned,
 }
 
 static void
+ns_font_set_clear_slot(FcFontSet *fonts, int i)
+{
+    FcPatternDestroy(fonts->fonts[i]);
+    fonts->fonts[i] = NULL;
+}
+
+static void
+ns_font_set_close_gaps(FcFontSet *fonts, int first)
+{
+    int kept = first;
+    for (int i = first; i < fonts->nfont; i++)
+        if (fonts->fonts[i]) fonts->fonts[kept++] = fonts->fonts[i];
+    fonts->nfont = kept;
+}
+
+static void
 ns_font_drop_variable_instances(FcFontSet *app_fonts, int first_added)
 {
-    for (int i = first_added; i < app_fonts->nfont; i++) {
-        FcPattern *pat = app_fonts->fonts[i];
-        if (ns_font_is_instance_of_variable_face(app_fonts, first_added, pat)) {
-            FcPatternDestroy(pat);
-            app_fonts->fonts[i] = NULL;
-        }
-    }
-    int kept = first_added;
     for (int i = first_added; i < app_fonts->nfont; i++)
-        if (app_fonts->fonts[i]) app_fonts->fonts[kept++] = app_fonts->fonts[i];
-    app_fonts->nfont = kept;
+        if (ns_font_is_instance_of_variable_face(app_fonts, first_added,
+                                                 app_fonts->fonts[i]))
+            ns_font_set_clear_slot(app_fonts, i);
+    ns_font_set_close_gaps(app_fonts, first_added);
 }
 
 static void
@@ -849,10 +859,11 @@ ns_font_describe_added(FcFontSet *app_fonts, int first_added,
         if (ns_font_pattern_named(pat, face->family)) {
             ns_font_describe_face(pat, face);
         } else {
-            ns_font_set_order(pat, face->declared);
             ns_font_add_under_family(app_fonts, pat, face, face->family);
+            ns_font_set_clear_slot(app_fonts, i);
         }
     }
+    ns_font_set_close_gaps(app_fonts, first_added);
     if (ns_font_family_is_emoji(face->family))
         ns_font_add_private_copies(app_fonts, first_added, face);
 }
