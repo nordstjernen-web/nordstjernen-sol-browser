@@ -1432,6 +1432,8 @@ headless_edit_replace(headless_flush_ctx *fc, gsize lo, gsize hi, const char *in
 {
     if (!fc->focused) return;
     ns_node *t = (ns_node *)fc->focused;
+    if (!ns_node_is_contenteditable_host(t) && ns_element_get_attr(t, "readonly"))
+        return;
     const char *cur = ns_node_editable_value(t);
     gsize clen = strlen(cur);
     if (lo > clen) lo = clen;
@@ -1446,23 +1448,9 @@ headless_edit_replace(headless_flush_ctx *fc, gsize lo, gsize hi, const char *in
         ins_len = fl;
         if (ins_len == 0) { g_free(numeric_filtered); return; }
     }
-    if (ins_len && ns_form_control_length_limits_apply(t)) {
-        const char *ml = ns_element_get_attr(t, "maxlength");
-        if (ml && *ml) {
-            long maxl = atol(ml);
-            if (maxl >= 0) {
-                glong kept = g_utf8_strlen(cur, (gssize)lo) +
-                             g_utf8_strlen(cur + hi, (gssize)(clen - hi));
-                glong room = maxl - kept;
-                if (room < 0) room = 0;
-                if (g_utf8_strlen(ins, (gssize)ins_len) > room) {
-                    const char *p = ins;
-                    for (glong i = 0; i < room; i++) p = g_utf8_next_char(p);
-                    ins_len = (gsize)(p - ins);
-                    if (ins_len == 0) { g_free(numeric_filtered); return; }
-                }
-            }
-        }
+    if (ins_len) {
+        ins_len = ns_form_insert_room(t, cur, lo, hi, ins, ins_len);
+        if (ins_len == 0) { g_free(numeric_filtered); return; }
     }
     GString *s = g_string_new(NULL);
     g_string_append_len(s, cur, (gssize)lo);
@@ -1976,7 +1964,7 @@ headless_key(headless_flush_ctx *fc, headless_nav_capture *nav,
             if (mn && *mn) { double m = g_ascii_strtod(mn, NULL); if (val < m) val = m; }
             if (mx && *mx) { double m = g_ascii_strtod(mx, NULL); if (val > m) val = m; }
             char buf[32];
-            g_snprintf(buf, sizeof buf, "%g", val);
+            ns_format_stepped_number(buf, sizeof buf, val);
             ns_js_set_editable_value(fc->js, t, buf);
             fc->caret = strlen(buf); fc->anchor = fc->caret;
             if (fc->js) {

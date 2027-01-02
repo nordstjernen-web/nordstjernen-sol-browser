@@ -120,54 +120,6 @@ JS_EvalThis2(JSContext *ctx, JSValueConst this_obj, const char *input,
     return result;
 }
 
-static size_t
-ns_quickjs_put_wtf8(char *out, uint32_t c)
-{
-    if (c < 0x80) {
-        out[0] = (char)c;
-        return 1;
-    }
-    if (c < 0x800) {
-        out[0] = (char)(0xC0 | (c >> 6));
-        out[1] = (char)(0x80 | (c & 0x3F));
-        return 2;
-    }
-    if (c < 0x10000) {
-        out[0] = (char)(0xE0 | (c >> 12));
-        out[1] = (char)(0x80 | ((c >> 6) & 0x3F));
-        out[2] = (char)(0x80 | (c & 0x3F));
-        return 3;
-    }
-    out[0] = (char)(0xF0 | (c >> 18));
-    out[1] = (char)(0x80 | ((c >> 12) & 0x3F));
-    out[2] = (char)(0x80 | ((c >> 6) & 0x3F));
-    out[3] = (char)(0x80 | (c & 0x3F));
-    return 4;
-}
-
-JSValue
-JS_NewStringUTF16(JSContext *ctx, const uint16_t *buf, size_t len)
-{
-    if (len > (G_MAXSIZE - 1) / 3)
-        return JS_ThrowRangeError(ctx, "invalid string length");
-    char *wtf8 = g_try_malloc(len * 3 + 1);
-    if (!wtf8)
-        return JS_ThrowOutOfMemory(ctx);
-    size_t n = 0;
-    for (size_t i = 0; i < len; i++) {
-        uint32_t c = buf[i];
-        if (c >= 0xD800 && c < 0xDC00 && i + 1 < len &&
-            buf[i + 1] >= 0xDC00 && buf[i + 1] < 0xE000) {
-            c = 0x10000 + ((c - 0xD800) << 10) + (uint32_t)(buf[i + 1] - 0xDC00);
-            i++;
-        }
-        n += ns_quickjs_put_wtf8(wtf8 + n, c);
-    }
-    JSValue str = JS_NewStringLen(ctx, wtf8, n);
-    g_free(wtf8);
-    return str;
-}
-
 JSValue
 JS_ThrowDOMException(JSContext *ctx, const char *name, const char *fmt, ...)
 {

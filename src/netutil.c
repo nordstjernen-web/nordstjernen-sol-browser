@@ -506,3 +506,69 @@ ns_net_proxy_mask(const char *proxy_url)
     g_string_append(s, at);
     return g_string_free(s, FALSE);
 }
+
+gboolean
+ns_url_is_settings_page(const char *url)
+{
+    if (!url || g_ascii_strncasecmp(url, "about:", 6) != 0)
+        return FALSE;
+    const char *page = url + 6;
+    gsize len = 0;
+    if (g_ascii_strncasecmp(page, "settings", 8) == 0)
+        len = 8;
+    else if (g_ascii_strncasecmp(page, "config", 6) == 0)
+        len = 6;
+    else
+        return FALSE;
+    char c = page[len];
+    return c == '\0' || c == '?' || c == '#';
+}
+
+gboolean
+ns_url_renderer_nav_allowed(const char *from_url, const char *to_url)
+{
+    if (!to_url || !*to_url) return FALSE;
+    if (g_ascii_strncasecmp(to_url, "http://", 7) == 0 ||
+        g_ascii_strncasecmp(to_url, "https://", 8) == 0 ||
+        g_ascii_strncasecmp(to_url, "data:", 5) == 0 ||
+        g_ascii_strncasecmp(to_url, "blob:", 5) == 0 ||
+        g_ascii_strcasecmp(to_url, "about:blank") == 0)
+        return TRUE;
+    if (g_ascii_strncasecmp(to_url, "file:", 5) == 0)
+        return from_url && g_ascii_strncasecmp(from_url, "file:", 5) == 0;
+    if (g_ascii_strncasecmp(to_url, "about:", 6) == 0)
+        return from_url && g_ascii_strncasecmp(from_url, "about:", 6) == 0 &&
+               g_ascii_strcasecmp(from_url, "about:blank") != 0;
+    return FALSE;
+}
+
+char *
+ns_path_resolve_links(const char *path)
+{
+    if (!path) return NULL;
+#ifdef G_OS_WIN32
+    wchar_t *wpath = g_utf8_to_utf16(path, -1, NULL, NULL, NULL);
+    if (!wpath) return NULL;
+    HANDLE h = CreateFileW(wpath, 0,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    g_free(wpath);
+    if (h == INVALID_HANDLE_VALUE) return NULL;
+    wchar_t buf[32768];
+    DWORD n = GetFinalPathNameByHandleW(h, buf, G_N_ELEMENTS(buf),
+                                        FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+    CloseHandle(h);
+    if (n == 0 || n >= G_N_ELEMENTS(buf)) return NULL;
+    const wchar_t *start = buf;
+    if (wcsncmp(start, L"\\\\?\\", 4) == 0) start += 4;
+    char *utf8 = g_utf16_to_utf8((const gunichar2 *)start, -1, NULL, NULL, NULL);
+    char *out = utf8 ? g_canonicalize_filename(utf8, NULL) : NULL;
+    g_free(utf8);
+    return out;
+#else
+    char *r = realpath(path, NULL);
+    char *out = r ? g_strdup(r) : NULL;
+    free(r);
+    return out;
+#endif
+}

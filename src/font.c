@@ -63,10 +63,8 @@ static GHashTable        *g_memory_fonts_by_sfnt;
 #else
 static char              *g_cache_dir;
 #endif
-static ns_font_loaded_cb  g_loaded_cb;
 static guint              g_font_generation;
 static int                g_faces_declared;
-static gpointer           g_loaded_ud;
 
 typedef struct ns_font_idle_waiter {
     ns_font_idle_cb cb;
@@ -1077,7 +1075,6 @@ ns_font_activate(ns_font_entry *e, GBytes *sfnt, const char *ext)
 #endif
     e->loaded = TRUE;
     g_font_generation++;
-    if (g_loaded_cb) g_loaded_cb(e->family, g_loaded_ud);
 }
 
 static void

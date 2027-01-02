@@ -17,7 +17,6 @@ typedef void (*ns_offscreen_link_notify)(gpointer user_data);
 ns_offscreen_link *ns_offscreen_link_new(GMainContext *owner,
                                          ns_offscreen_link_notify notify,
                                          gpointer user_data);
-ns_offscreen_link *ns_offscreen_link_ref(ns_offscreen_link *link);
 void               ns_offscreen_link_unref(ns_offscreen_link *link);
 guint64            ns_offscreen_link_id(const ns_offscreen_link *link);
 ns_offscreen_link *ns_offscreen_link_find(guint64 id);

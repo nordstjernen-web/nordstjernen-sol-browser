@@ -35,27 +35,14 @@ ns_paint_layout_width_units(double px)
 
 struct ns_selection;
 struct ns_anim;
-typedef struct ns_paint_stats {
-    guint boxes_seen;
-    guint hidden;
-    guint skipped_top;
-    guint culled_bounds;
-    guint offscreen;
-    guint grouped;
-    guint overflow_clips;
-    guint sorted_parents;
-    guint sorted_children;
-    guint blocks;
-    guint inlines;
-    guint images;
-    guint videos;
-    guint canvases;
-} ns_paint_stats;
 
 void ns_paint(cairo_t *cr, const ns_box *root, const char *highlight_query);
 void ns_paint_blur_argb(guchar *data, int stride, int w, int h, double sigma);
 void ns_paint_clip_shape_path(cairo_t *cr, const ns_clip_shape *s);
 ns_float_shape *ns_paint_float_shape(const ns_box *b);
+void ns_paint_transform_origin(const ns_box *b, double bx, double by, double bw,
+                               double bh, ns_css_prop prop,
+                               double *ox, double *oy, double *oz);
 void ns_paint_reference_box_radii(const ns_box *b, int box, double rh[4],
                                   double rv[4]);
 void ns_paint_with_selection(cairo_t *cr, const ns_box *root,
@@ -168,7 +155,6 @@ void ns_paint_apply_i18n(NsPangoLayout *layout, NsPangoAttrList *attrs,
 void ns_paint_apply_font_features(NsPangoAttrList *attrs, const ns_style *style,
                                   guint start, guint end);
 
-NsPangoWrapMode ns_paint_wrap_mode_for(const ns_style *style);
 NsPangoWrapMode ns_paint_wrap_mode_for_box(const ns_box *box,
                                            const ns_style *style);
 void ns_paint_apply_wrap_attrs(NsPangoAttrList *attrs, const ns_box *box,
@@ -179,12 +165,8 @@ NsPangoWrapMode ns_paint_min_content_wrap(NsPangoAttrList *attrs,
                                           gboolean *ranges_differ);
 void ns_paint_i18n_memo_begin(void);
 void ns_paint_i18n_memo_end(void);
-gboolean ns_paint_text_ellipsizes(const ns_style *style);
 gboolean ns_paint_run_ellipsizes(const ns_box *run, const ns_style *style);
 int ns_paint_ellipsize_mode(const ns_style *style);
-void ns_paint_apply_line_clamp(NsPangoLayout *layout, const ns_box *b,
-                               const ns_style *style);
-void ns_paint_layout_set_clamped_text(NsPangoLayout *layout, const ns_box *b);
 void ns_paint_layout_set_inline_text(NsPangoLayout *layout, const char *text);
 
 double ns_paint_css_line_height_px(const ns_style *style);

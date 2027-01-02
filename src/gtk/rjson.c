@@ -271,7 +271,7 @@ rj_append_escaped(GString *out, const char *s, gsize len)
     g_free(valid);
 }
 
-void
+static void
 rj_append_str_len(GString *out, const char *s, gsize len)
 {
     g_string_append_c(out, '"');

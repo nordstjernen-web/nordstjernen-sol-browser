@@ -16,7 +16,6 @@ typedef struct ns_camera_info {
     char *label;
 } ns_camera_info;
 
-ns_texture *ns_camera_next_frame(ns_camera *cam);
 ns_texture *ns_camera_current_frame(guint *serial);
 
 ns_camera  *ns_camera_acquire(void);

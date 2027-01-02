@@ -39,7 +39,7 @@ ns_dlog_file_enabled(void)
 #endif
 }
 
-const char *
+static const char *
 ns_debug_log_file_path(void)
 {
     if (!g_dlog_file_path && ns_dlog_file_enabled()) {

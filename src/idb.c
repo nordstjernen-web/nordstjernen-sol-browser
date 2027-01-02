@@ -100,6 +100,15 @@ ns_idb_throw_sql(JSContext *ctx, sqlite3 *db)
     return ns_idb_throw(ctx, "UnknownError", db ? sqlite3_errmsg(db) : "SQLite error");
 }
 
+static gboolean
+ns_idb_end_transaction(sqlite3 *db, gboolean ok)
+{
+    if (ok && sqlite3_exec(db, "COMMIT", NULL, NULL, NULL) == SQLITE_OK)
+        return TRUE;
+    sqlite3_exec(db, "ROLLBACK", NULL, NULL, NULL);
+    return FALSE;
+}
+
 static void
 ns_idb_free_cstrings(JSContext *ctx, int n, ...)
 {
@@ -838,7 +847,7 @@ ns_idb_backend_next_key(JSContext *ctx, JSValueConst this_val,
         ok = FALSE;
     }
     if (st) sqlite3_finalize(st);
-    sqlite3_exec(h->db, ok ? "COMMIT" : "ROLLBACK", NULL, NULL, NULL);
+    ok = ns_idb_end_transaction(h->db, ok);
     JSValue out = ok ? JS_NewInt64(ctx, key) : ns_idb_throw_sql(ctx, h->db);
     ns_idb_db_close(h);
     JS_FreeCString(ctx, store);
@@ -1077,7 +1086,7 @@ ns_idb_backend_put(JSContext *ctx, JSValueConst this_val,
                      "IndexedDB origin storage limit reached");
         ok = FALSE;
     }
-    sqlite3_exec(h->db, ok ? "COMMIT" : "ROLLBACK", NULL, NULL, NULL);
+    ok = ns_idb_end_transaction(h->db, ok);
     JSValue out = ok ? JS_TRUE
                      : (JS_HasException(ctx) ? JS_EXCEPTION
                                              : ns_idb_throw_sql(ctx, h->db));

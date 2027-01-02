@@ -123,8 +123,9 @@ ns_perm_get(const char *origin, ns_perm_kind kind)
     return found ? (ns_perm_state)GPOINTER_TO_INT(stored) : perm_default(kind);
 }
 
-void
-ns_perm_set(const char *origin, ns_perm_kind kind, ns_perm_state state)
+static void
+perm_apply(const char *origin, ns_perm_kind kind, ns_perm_state state,
+           gboolean persist)
 {
     if (!origin || !*origin || kind >= NS_PERM_N_KINDS) return;
     g_mutex_lock(&g_perm_lock);
@@ -144,7 +145,7 @@ ns_perm_set(const char *origin, ns_perm_kind kind, ns_perm_state state)
         g_hash_table_insert(g_perm_entries, g_strdup(key),
                             GINT_TO_POINTER(state));
     g_free(key);
-    if (g_perm_file && perm_origin_storable(origin)) {
+    if (persist && g_perm_file && perm_origin_storable(origin)) {
         if (is_default)
             g_key_file_remove_key(g_perm_file, origin,
                                   ns_capability_name(kind), NULL);
@@ -168,6 +169,19 @@ ns_perm_set(const char *origin, ns_perm_kind kind, ns_perm_state state)
         }
     }
     g_array_free(snapshot, TRUE);
+}
+
+void
+ns_perm_set(const char *origin, ns_perm_kind kind, ns_perm_state state)
+{
+    perm_apply(origin, kind, state, TRUE);
+}
+
+void
+ns_perm_set_for_session(const char *origin, ns_perm_kind kind,
+                        ns_perm_state state)
+{
+    perm_apply(origin, kind, state, FALSE);
 }
 
 char *

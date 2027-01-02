@@ -90,7 +90,6 @@ GByteArray  *wd_window_screenshot(wd_session *s, wd_window *w, int *out_w,
 void         wd_window_scroll_at(wd_session *s, wd_window *w, int x, int y,
                                  int dx, int dy, int mods);
 const char  *wd_history_current(const wd_window *w);
-gboolean     wd_renderer_nav_allowed(const char *from_url, const char *to_url);
 gboolean     wd_wait_for_load(wd_session *s, wd_window *w, gint64 start_ms,
                               wd_call *c);
 void         wd_settle_after_input(wd_session *s, wd_window *w, char *href,
@@ -105,7 +104,6 @@ gint64       wd_now_ms(void);
 char        *wd_keep_nav(char *nav, char *more);
 char        *wd_mouse_click(wd_session *s, wd_window *w, int px, int py,
                             int mods, int count);
-void         wd_key_lookup(gunichar ch, gboolean shift_down, wd_key *k);
 gboolean     wd_key_named(const char *name, gboolean shift_down, wd_key *k);
 char        *wd_send_key_down(wd_window *w, const wd_key *k, int mods,
                               gboolean *out_prevented);

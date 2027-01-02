@@ -85,7 +85,6 @@ typedef enum {
     REQ_SESSION_PULL, REQ_CLEAR_CACHE, REQ_DROP_PARKED, REQ_VISIBILITY,
     REQ_TOUCH, REQ_QUIT
 } ReqType;
-typedef enum { ACT_HOVER, ACT_NAVIGATE, ACT_CONTEXT } LinkAct;
 
 enum {
     DEV_TAB_CONSOLE = 0,
@@ -123,7 +122,6 @@ typedef struct {
     double  fallback_y;
     char   *key;
     char   *code;
-    LinkAct action;
     char   *query;
     int     find_dir;
     int     find_from_y;
@@ -192,7 +190,6 @@ typedef struct {
     NsLayerUpdate   *layers;
     char            *href;
     char            *cursor;
-    LinkAct          action;
     int              kind;
     int              prevented;
     int              newtab;
@@ -306,7 +303,6 @@ struct NsProcView {
     gboolean    link_inflight;
     gboolean    link_pending;
     int         link_pending_x, link_pending_y;
-    LinkAct     link_pending_action;
 
     gboolean    hover_inflight;
     gboolean    hover_pending;
@@ -683,6 +679,7 @@ set_busy_cursor(NsProcView *v)
 }
 
 static void pv_audio_shutdown(NsProcView *v);
+static void req_free(Req *req);
 
 static void
 pv_free(NsProcView *v)
@@ -690,18 +687,8 @@ pv_free(NsProcView *v)
     pv_audio_shutdown(v);
     if (v->queue) {
         Req *r;
-        while ((r = g_async_queue_try_pop(v->queue))) {
-            g_free(r->url);
-            g_free(r->key);
-            g_free(r->code);
-            g_free(r->query);
-            g_free(r->export_dest);
-            g_free(r->paths);
-            g_free(r->have);
-            g_free(r->hold);
-            g_free(r->vheld);
-            g_free(r);
-        }
+        while ((r = g_async_queue_try_pop(v->queue)))
+            req_free(r);
         g_async_queue_unref(v->queue);
     }
     g_clear_object(&v->frame);
@@ -751,7 +738,6 @@ pv_free(NsProcView *v)
 }
 
 static void pv_set_proc_site(NsProcView *v, char *site);
-static gboolean pv_url_is_settings(const char *url);
 
 static void pv_unref(NsProcView *v) { if (g_atomic_ref_count_dec(&v->rc)) pv_free(v); }
 
@@ -783,7 +769,7 @@ pv_swap_proc(NsProcView *v, ns_rproc_http *newp)
     return old;
 }
 
-char *
+static char *
 ns_proc_sibling_exe_path(const char *base)
 {
 #ifdef G_OS_WIN32
@@ -975,6 +961,13 @@ pv_audio_feedback_line(GObject *src, GAsyncResult *res, gpointer user_data)
     GDataInputStream *in = G_DATA_INPUT_STREAM(src);
     char *line = g_data_input_stream_read_line_finish(in, res, NULL, NULL);
     if (!line) {
+        GInputStream *pipe =
+            g_filter_input_stream_get_base_stream(G_FILTER_INPUT_STREAM(in));
+        if (v && v->audio_proc &&
+            g_subprocess_get_stdout_pipe(v->audio_proc) == pipe) {
+            v->audio_in = NULL;
+            pv_audio_shutdown(v);
+        }
         g_object_unref(in);
         if (v) pv_unref(v);
         return;
@@ -1559,27 +1552,9 @@ pv_needs_site_switch(const NsProcView *v, const char *site)
     if (!v->proc || v->closed || !site || !v->proc_site ||
         strcmp(site, v->proc_site) == 0 || !pv_site_isolation())
         return FALSE;
-    if (pv_url_is_settings(site) || pv_url_is_settings(v->proc_site))
+    if (ns_url_is_settings_page(site) || ns_url_is_settings_page(v->proc_site))
         return TRUE;
     return !pv_downloads_running(v);
-}
-
-static gboolean
-pv_renderer_nav_allowed(const char *from_url, const char *to_url)
-{
-    if (!to_url || !*to_url) return FALSE;
-    if (g_ascii_strncasecmp(to_url, "http://", 7) == 0 ||
-        g_ascii_strncasecmp(to_url, "https://", 8) == 0 ||
-        g_ascii_strncasecmp(to_url, "data:", 5) == 0 ||
-        g_ascii_strncasecmp(to_url, "blob:", 5) == 0 ||
-        g_ascii_strcasecmp(to_url, "about:blank") == 0)
-        return TRUE;
-    if (g_ascii_strncasecmp(to_url, "file:", 5) == 0)
-        return from_url && g_ascii_strncasecmp(from_url, "file:", 5) == 0;
-    if (g_ascii_strncasecmp(to_url, "about:", 6) == 0)
-        return from_url && g_ascii_strncasecmp(from_url, "about:", 6) == 0 &&
-               g_ascii_strcasecmp(from_url, "about:blank") != 0;
-    return FALSE;
 }
 
 static gboolean
@@ -1603,18 +1578,18 @@ pv_warning_page_nav_allowed(NsProcView *v, const char *to_url)
 static gboolean
 pv_activated_nav_allowed(NsProcView *v, const char *to_url)
 {
-    return pv_renderer_nav_allowed(v->current_url, to_url) ||
+    return ns_url_renderer_nav_allowed(v->current_url, to_url) ||
            pv_warning_page_nav_allowed(v, to_url);
 }
 
 static void
 pv_set_proc_site(NsProcView *v, char *site)
 {
-    gboolean was_non_settings = v->proc_site && !pv_url_is_settings(v->proc_site);
+    gboolean was_non_settings = v->proc_site && !ns_url_is_settings_page(v->proc_site);
     g_free(v->proc_site);
     v->proc_site = site;
     g_atomic_int_set(&v->proc_is_settings,
-                     !was_non_settings && pv_url_is_settings(site));
+                     !was_non_settings && ns_url_is_settings_page(site));
 }
 
 static gboolean
@@ -2128,11 +2103,7 @@ worker_main(gpointer data)
             res->view = pv_ref(v);
             res->type = RES_LINK;
             res->seq = req->seq;
-            res->action = req->action;
-            if (v->proc && req->action == ACT_HOVER)
-                res->href = ns_rproc_http_link_cursor_at(v->proc, req->x,
-                                                         req->y, &res->cursor);
-            else if (v->proc && req->action == ACT_CONTEXT) {
+            if (v->proc) {
                 int prevented = 0;
                 ns_rproc_http_contextmenu(v->proc, req->x, req->y, &prevented,
                                           &res->edit);
@@ -2140,8 +2111,6 @@ worker_main(gpointer data)
                 if (!prevented)
                     res->href = ns_rproc_http_link_at(v->proc, req->x, req->y);
             }
-            else if (v->proc)
-                res->href = ns_rproc_http_link_at(v->proc, req->x, req->y);
             post(res);
         } else if (req->type == REQ_CLICK) {
             Res *res = g_new0(Res, 1);
@@ -3185,41 +3154,28 @@ on_area_unmap(GtkWidget *area, gpointer data)
     pv_send_visibility(v, TRUE);
 }
 
-static void start_link(NsProcView *v, int x, int y, LinkAct action);
 static void show_context_menu(NsProcView *v, const char *href, int edit);
 static void build_search_bar(NsProcView *v);
 static void console_append(NsProcView *v, const char *text);
 static void console_set_open(NsProcView *v, gboolean open);
 
 static void
-request_link(NsProcView *v, int x, int y, LinkAct action)
+request_context_link(NsProcView *v, int x, int y)
 {
     if (!v->opened)
         return;
     if (v->link_inflight) {
-        if (action != ACT_HOVER || v->link_pending_action == ACT_HOVER) {
-            v->link_pending_x = x;
-            v->link_pending_y = y;
-            v->link_pending_action = action;
-        }
+        v->link_pending_x = x;
+        v->link_pending_y = y;
         v->link_pending = TRUE;
         return;
     }
-    start_link(v, x, y, action);
-}
-
-static void
-start_link(NsProcView *v, int x, int y, LinkAct action)
-{
-    if (!v->opened)
-        return;
     v->link_inflight = TRUE;
     Req *req = g_new0(Req, 1);
     req->type = REQ_LINK;
     req->seq = ++v->link_seq;
     req->x = x;
     req->y = y;
-    req->action = action;
     push_req(v, req);
 }
 
@@ -3960,26 +3916,9 @@ pv_forget_top_site(NsProcView *v, const char *url, gboolean user_activated)
 }
 
 static gboolean
-pv_url_is_settings(const char *url)
-{
-    if (!url || g_ascii_strncasecmp(url, "about:", 6) != 0)
-        return FALSE;
-    const char *page = url + 6;
-    gsize len = 0;
-    if (g_ascii_strncasecmp(page, "settings", 8) == 0)
-        len = 8;
-    else if (g_ascii_strncasecmp(page, "config", 6) == 0)
-        len = 6;
-    else
-        return FALSE;
-    char c = page[len];
-    return c == '\0' || c == '?' || c == '#';
-}
-
-static gboolean
 pv_settings_renderer(const NsProcView *v)
 {
-    return pv_url_is_settings(v->current_url) &&
+    return ns_url_is_settings_page(v->current_url) &&
            g_atomic_int_get(&v->proc_is_settings);
 }
 
@@ -4030,7 +3969,6 @@ do_load_full(NsProcView *v, const char *url, gboolean record,
     v->tick_inflight = FALSE;
     v->link_inflight = FALSE;
     v->link_pending = FALSE;
-    v->link_pending_action = ACT_HOVER;
     v->hover_inflight = FALSE;
     v->hover_pending = FALSE;
     v->has_selection = FALSE;
@@ -4539,7 +4477,10 @@ pv_perm_resolve(NsProcView *v, gboolean allow)
     if (allow) {
         gboolean stored = ns_perm_get(origin, kind) == NS_PERM_ALLOW;
         v->reported_confirmed |= 1u << kind;
-        ns_perm_set(origin, kind, NS_PERM_ALLOW);
+        if (v->private_mode)
+            ns_perm_set_for_session(origin, kind, NS_PERM_ALLOW);
+        else
+            ns_perm_set(origin, kind, NS_PERM_ALLOW);
         if (!pv_capture_upgrade(v, kind, NS_PERM_ALLOW, origin) && stored &&
             !pv_cap_allowed_by_default(kind))
             pv_send_permission(v, origin, kind, NS_PERM_ALLOW);
@@ -4818,6 +4759,36 @@ ns_proc_view_set_opener(NsProcView *v, const char *token, const char *origin)
     g_mutex_unlock(&v->proc_lock);
 }
 
+static void
+pv_apply_response_events(NsProcView *v, const Res *res, gboolean current)
+{
+    if (current && res->ok && res->webgl && *res->webgl)
+        post_emit(v, NS_PROC_EVT_WEBGL, "1");
+    if (current && res->ok && res->capability && *res->capability)
+        pv_capabilities_requested(v, res->capability);
+    if (current && res->ok && res->download && *res->download)
+        post_emit(v, NS_PROC_EVT_DOWNLOAD, res->download);
+    if (current && res->ok && res->config && *res->config &&
+        pv_settings_renderer(v))
+        post_emit(v, NS_PROC_EVT_CONFIG, res->config);
+    if (current && res->ok && res->history_clear &&
+        pv_settings_renderer(v))
+        post_emit(v, NS_PROC_EVT_HISTORY_CLEAR, NULL);
+    if (current && res->ok && res->plugin && *res->plugin &&
+        pv_settings_renderer(v))
+        post_emit(v, NS_PROC_EVT_PLUGIN, res->plugin);
+    if (current && res->ok && res->audio && *res->audio)
+        pv_audio_pump(v, res->audio);
+    if (current && res->ok && res->window_action && *res->window_action)
+        pv_apply_window_action(v, res->window_action);
+    if (current && res->ok)
+        pv_sync_pointer_lock(v, res->pointer_lock);
+    if (res->ok && res->popup)
+        pv_popup_poll(v);
+    if (res->ok && res->webauthn)
+        pv_webauthn_poll(v);
+}
+
 static gboolean
 on_result(gpointer data)
 {
@@ -4885,7 +4856,7 @@ on_result(gpointer data)
             goto done;
         }
         if (res->nav && *res->nav &&
-            pv_renderer_nav_allowed(res->url && *res->url ? res->url : v->current_url,
+            ns_url_renderer_nav_allowed(res->url && *res->url ? res->url : v->current_url,
                                     res->nav)) {
             if (v->js_redirects < NS_PROC_MAX_JS_REDIRECTS) {
                 v->js_redirects++;
@@ -4942,37 +4913,13 @@ on_result(gpointer data)
         gboolean current = res->seq == v->load_seq;
         gboolean navigated = FALSE;
         if (current && res->ok && res->nav && *res->nav &&
-            pv_renderer_nav_allowed(v->current_url, res->nav) &&
+            ns_url_renderer_nav_allowed(v->current_url, res->nav) &&
             v->js_redirects < NS_PROC_MAX_JS_REDIRECTS) {
             v->js_redirects++;
             do_load(v, res->nav, FALSE, FALSE, FALSE);
             navigated = TRUE;
         }
-        if (current && res->ok && res->webgl && *res->webgl)
-            post_emit(v, NS_PROC_EVT_WEBGL, "1");
-        if (current && res->ok && res->capability && *res->capability)
-            pv_capabilities_requested(v, res->capability);
-        if (current && res->ok && res->download && *res->download)
-            post_emit(v, NS_PROC_EVT_DOWNLOAD, res->download);
-        if (current && res->ok && res->config && *res->config &&
-            pv_settings_renderer(v))
-            post_emit(v, NS_PROC_EVT_CONFIG, res->config);
-        if (current && res->ok && res->history_clear &&
-            pv_settings_renderer(v))
-            post_emit(v, NS_PROC_EVT_HISTORY_CLEAR, NULL);
-        if (current && res->ok && res->plugin && *res->plugin &&
-            pv_settings_renderer(v))
-            post_emit(v, NS_PROC_EVT_PLUGIN, res->plugin);
-        if (current && res->ok && res->audio && *res->audio)
-            pv_audio_pump(v, res->audio);
-        if (current && res->ok && res->window_action && *res->window_action)
-            pv_apply_window_action(v, res->window_action);
-        if (current && res->ok)
-            pv_sync_pointer_lock(v, res->pointer_lock);
-        if (res->ok && res->popup)
-            pv_popup_poll(v);
-        if (res->ok && res->webauthn)
-            pv_webauthn_poll(v);
+        pv_apply_response_events(v, res, current);
         if (current && res->ok && !navigated)
             pv_follow_same_document_state(v, res->url, res->url_pushed,
                                           res->title);
@@ -5037,36 +4984,12 @@ on_result(gpointer data)
             v->render_restarts = 0;
         }
         if (current && res->ok && res->nav && *res->nav &&
-            pv_renderer_nav_allowed(v->current_url, res->nav) &&
+            ns_url_renderer_nav_allowed(v->current_url, res->nav) &&
             v->js_redirects < NS_PROC_MAX_JS_REDIRECTS) {
             v->js_redirects++;
             do_load(v, res->nav, FALSE, FALSE, FALSE);
         }
-        if (current && res->ok && res->webgl && *res->webgl)
-            post_emit(v, NS_PROC_EVT_WEBGL, "1");
-        if (current && res->ok && res->capability && *res->capability)
-            pv_capabilities_requested(v, res->capability);
-        if (current && res->ok && res->download && *res->download)
-            post_emit(v, NS_PROC_EVT_DOWNLOAD, res->download);
-        if (current && res->ok && res->config && *res->config &&
-            pv_settings_renderer(v))
-            post_emit(v, NS_PROC_EVT_CONFIG, res->config);
-        if (current && res->ok && res->history_clear &&
-            pv_settings_renderer(v))
-            post_emit(v, NS_PROC_EVT_HISTORY_CLEAR, NULL);
-        if (current && res->ok && res->plugin && *res->plugin &&
-            pv_settings_renderer(v))
-            post_emit(v, NS_PROC_EVT_PLUGIN, res->plugin);
-        if (current && res->ok && res->audio && *res->audio)
-            pv_audio_pump(v, res->audio);
-        if (current && res->ok && res->window_action && *res->window_action)
-            pv_apply_window_action(v, res->window_action);
-        if (current && res->ok)
-            pv_sync_pointer_lock(v, res->pointer_lock);
-        if (res->ok && res->popup)
-            pv_popup_poll(v);
-        if (res->ok && res->webauthn)
-            pv_webauthn_poll(v);
+        pv_apply_response_events(v, res, current);
         if (current && res->ok && res->clipboard && v->area &&
             pv_user_activation_fresh(v)) {
             gdk_clipboard_set_text(gtk_widget_get_clipboard(v->area),
@@ -5139,40 +5062,13 @@ on_result(gpointer data)
         if (res->seq != v->link_seq)
             goto done;
         v->link_inflight = FALSE;
-        gboolean navigated = FALSE;
-        GtkWidget *area = v->area;
-        if (res->action == ACT_CONTEXT) {
-            if (res->prevented || res->edit)
-                request_render(v);
-            if (!res->prevented)
-                show_context_menu(v, res->href, res->edit);
-            if (v->link_pending) {
-                v->link_pending = FALSE;
-                LinkAct a = v->link_pending_action;
-                v->link_pending_action = ACT_HOVER;
-                start_link(v, v->link_pending_x, v->link_pending_y, a);
-            }
-            goto done;
-        }
-        if (res->href && *res->href) {
-            post_emit(v, NS_PROC_EVT_STATUS, res->href);
-            if (!v->busy_cursor)
-                pv_set_named_cursor(area, res->cursor ? res->cursor : "pointer");
-            if (res->action == ACT_NAVIGATE &&
-                pv_activated_nav_allowed(v, res->href)) {
-                navigated = TRUE;
-                pv_follow_page_link(v, res->href);
-            }
-        } else {
-            post_emit(v, NS_PROC_EVT_STATUS, "");
-            if (!v->busy_cursor)
-                pv_set_named_cursor(area, res->cursor);
-        }
-        if (!navigated && v->link_pending) {
+        if (res->prevented || res->edit)
+            request_render(v);
+        if (!res->prevented)
+            show_context_menu(v, res->href, res->edit);
+        if (v->link_pending) {
             v->link_pending = FALSE;
-            LinkAct a = v->link_pending_action;
-            v->link_pending_action = ACT_HOVER;
-            start_link(v, v->link_pending_x, v->link_pending_y, a);
+            request_context_link(v, v->link_pending_x, v->link_pending_y);
         }
     } else if (res->type == RES_TOUCH) {
         if (res->prevented)
@@ -5238,7 +5134,7 @@ on_result(gpointer data)
         }
     } else if (res->type == RES_RELEASE) {
         if (res->href && *res->href && res->newtab &&
-            pv_renderer_nav_allowed(v->current_url, res->href)) {
+            ns_url_renderer_nav_allowed(v->current_url, res->href)) {
             pv_emit_newtab(v, res->href, res->initiator);
             if (res->ok)
                 request_render(v);
@@ -5567,12 +5463,10 @@ print_run(NsProcView *v, GPtrArray *pages, const ns_print_setup *setup,
 
     GtkPageSetup *page_setup = gtk_page_setup_new();
     GtkPaperSize *paper = gtk_paper_size_new_custom(
-        "northstar", "Northstar", setup->width * 72.0 / 96.0,
+        "nordstjernen", "Nordstjernen", setup->width * 72.0 / 96.0,
         setup->height * 72.0 / 96.0, GTK_UNIT_POINTS);
     gtk_page_setup_set_paper_size(page_setup, paper);
-    gtk_page_setup_set_orientation(page_setup,
-        setup->width > setup->height ? GTK_PAGE_ORIENTATION_LANDSCAPE
-                                     : GTK_PAGE_ORIENTATION_PORTRAIT);
+    gtk_page_setup_set_orientation(page_setup, GTK_PAGE_ORIENTATION_PORTRAIT);
     gtk_paper_size_free(paper);
 
     GtkPrintOperation *op = gtk_print_operation_new();
@@ -5750,7 +5644,7 @@ on_ctx_open_newtab(GSimpleAction *a, GVariant *p, gpointer ud)
     (void)a; (void)p;
     NsProcView *v = ud;
     if (v->ctx_link && *v->ctx_link &&
-        pv_renderer_nav_allowed(v->current_url, v->ctx_link))
+        ns_url_renderer_nav_allowed(v->current_url, v->ctx_link))
         pv_emit_newtab(v, v->ctx_link, v->current_url);
 }
 
@@ -5760,7 +5654,7 @@ on_ctx_open_link(GSimpleAction *a, GVariant *p, gpointer ud)
     (void)a; (void)p;
     NsProcView *v = ud;
     if (v->ctx_link && *v->ctx_link &&
-        pv_renderer_nav_allowed(v->current_url, v->ctx_link)) {
+        ns_url_renderer_nav_allowed(v->current_url, v->ctx_link)) {
         ns_proc_view_set_initiator(v, v->current_url);
         ns_proc_view_load(v, v->ctx_link);
     }
@@ -6146,7 +6040,7 @@ on_secondary_pressed(GtkGestureClick *gesture, int n_press, double x, double y,
     int px = v->scroll_x + (int)(x / s);
     int py = v->scroll_y + (int)(y / s);
     pv_press_button(v, gesture, n_press, px, py);
-    request_link(v, px, py, ACT_CONTEXT);
+    request_context_link(v, px, py);
 }
 
 static void
@@ -6222,6 +6116,18 @@ on_search_next(GtkWidget *w, gpointer data)
 static void
 on_search_prev(GtkWidget *w, gpointer data)
 { (void)w; request_find(data, 2); }
+
+static gboolean
+on_search_key(GtkEventControllerKey *controller, guint keyval, guint keycode,
+              GdkModifierType state, gpointer data)
+{
+    (void)controller; (void)keycode;
+    if ((keyval != GDK_KEY_Return && keyval != GDK_KEY_KP_Enter) ||
+        !(state & GDK_SHIFT_MASK))
+        return FALSE;
+    on_search_prev(NULL, data);
+    return TRUE;
+}
 
 static void
 on_search_stop(GtkSearchEntry *e, gpointer data)
@@ -6998,6 +6904,11 @@ build_search_bar(NsProcView *v)
     g_signal_connect(next, "clicked", G_CALLBACK(on_search_next), v);
     g_signal_connect(close, "clicked", G_CALLBACK(on_search_close_clicked), v);
 
+    GtkEventController *search_keys = gtk_event_controller_key_new();
+    gtk_event_controller_set_propagation_phase(search_keys, GTK_PHASE_CAPTURE);
+    g_signal_connect(search_keys, "key-pressed", G_CALLBACK(on_search_key), v);
+    gtk_widget_add_controller(v->search_entry, search_keys);
+
     gtk_box_append(GTK_BOX(box), v->search_entry);
     gtk_box_append(GTK_BOX(box), v->search_label);
     gtk_box_append(GTK_BOX(box), prev);
@@ -7104,7 +7015,6 @@ ns_proc_view_new(void)
     v->history = g_ptr_array_new_with_free_func(pv_entry_free);
     v->hist_index = -1;
     v->perm_listener = ns_perm_add_listener(pv_on_permission_changed, v);
-    v->link_pending_action = ACT_HOVER;
     v->pending_record = TRUE;
     v->scale = 1.0;
 

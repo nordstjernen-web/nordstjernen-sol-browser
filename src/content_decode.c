@@ -35,6 +35,8 @@ typedef struct {
     ns_coding   coding;
     gboolean    done;
     gboolean    zlib_ready;
+    gboolean    gzip_member_ended;
+    gboolean    gzip_later_member;
     gboolean    deflate_raw;
     gboolean    deflate_settled;
     GByteArray *deflate_probe;
@@ -222,7 +224,17 @@ zlib_run(ns_content_decoder *dec, ns_decode_stage *st, const guint8 *data,
         uInt chunk = len > G_MAXUINT ? G_MAXUINT : (uInt)len;
         st->zs.next_in = (Bytef *)data;
         st->zs.avail_in = chunk;
-        while (st->zs.avail_in > 0 && !st->done) {
+        st->zs.avail_out = sizeof buf;
+        while ((st->zs.avail_in > 0 || st->zs.avail_out == 0) && !st->done) {
+            if (st->gzip_member_ended) {
+                if (st->zs.avail_in == 0) break;
+                st->gzip_member_ended = FALSE;
+                st->gzip_later_member = TRUE;
+                if (st->zs.next_in[0] != 0x1f) {
+                    st->done = TRUE;
+                    break;
+                }
+            }
             st->zs.next_out = buf;
             st->zs.avail_out = sizeof buf;
             int rc = inflate(&st->zs, Z_NO_FLUSH);
@@ -232,10 +244,11 @@ zlib_run(ns_content_decoder *dec, ns_decode_stage *st, const guint8 *data,
                 *produced += n;
             }
             if (rc == Z_STREAM_END) {
-                gboolean next_gzip_member = st->coding == NS_CODING_GZIP &&
-                    st->zs.avail_in >= 2 && st->zs.next_in[0] == 0x1f &&
-                    st->zs.next_in[1] == 0x8b;
-                if (next_gzip_member && inflateReset(&st->zs) == Z_OK) continue;
+                st->gzip_member_ended = st->coding == NS_CODING_GZIP &&
+                                        inflateReset(&st->zs) == Z_OK;
+                st->done = !st->gzip_member_ended;
+            } else if (rc == Z_DATA_ERROR && st->gzip_later_member &&
+                       st->zs.total_out == 0) {
                 st->done = TRUE;
             } else if (rc == Z_BUF_ERROR && n == 0) {
                 break;
