@@ -3,6 +3,11 @@ Changelog:
 
 1.0.63-dev:
 ======
+* Security: `fetchLater()` keeps its own copy of the address of the document
+  that calls it. Script in the options could navigate the document while the
+  address was still in use. The constructors of `Worker` and `SharedWorker`
+  check that the document is still there once more after they have looked up
+  the prototype of the new object, where script of the page can run too.
 * Security: a page can no longer choose the origin that a message from a
   `MessagePort` shows, or the pop-up window that a port sends to, and it can
   no longer make a closed port receive messages. The browser kept these on

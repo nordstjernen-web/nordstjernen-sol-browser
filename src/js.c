@@ -35272,7 +35272,10 @@ ns_worker_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *ar
         return JS_ThrowTypeError(ctx, "Worker: unsupported worker type");
     }
     g_autofree char *name = argc >= 2 ? ns_worker_option_string(ctx, argv[1], "name") : NULL;
+    JSValue proto = JS_IsObject(this_val)
+        ? JS_GetPropertyStr(ctx, this_val, "prototype") : JS_NULL;
     if (ns_js_realm_is_retired(js, ctx)) {
+        JS_FreeValue(ctx, proto);
         g_free(abs_url);
         g_free(inline_script);
         return ns_throw_dom_exception(ctx, "SecurityError", 18,
@@ -35310,8 +35313,6 @@ ns_worker_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *ar
     ns_new_class_id(&ns_worker_class_id);
     JS_NewClass(JS_GetRuntime(ctx), ns_worker_class_id, &ns_worker_class);
 
-    JSValue proto = JS_IsObject(this_val)
-        ? JS_GetPropertyStr(ctx, this_val, "prototype") : JS_NULL;
     JSValue obj = JS_IsObject(proto)
         ? JS_NewObjectProtoClass(ctx, proto, ns_worker_class_id)
         : JS_NewObjectClass(ctx, ns_worker_class_id);
@@ -35541,9 +35542,13 @@ ns_shared_worker_ctor(JSContext *ctx, JSValueConst this_val, int argc,
     gboolean is_module = type && g_ascii_strcasecmp(type, "module") == 0;
     if (type && *type && !is_module && g_ascii_strcasecmp(type, "classic") != 0)
         return JS_ThrowTypeError(ctx, "SharedWorker: unsupported worker type");
-    if (ns_js_realm_is_retired(js, ctx))
+    JSValue proto = JS_IsObject(this_val)
+        ? JS_GetPropertyStr(ctx, this_val, "prototype") : JS_NULL;
+    if (ns_js_realm_is_retired(js, ctx)) {
+        JS_FreeValue(ctx, proto);
         return ns_throw_dom_exception(ctx, "SecurityError", 18,
             "SharedWorker: the document that made this call is gone");
+    }
 
     gboolean fails = FALSE;
     if (!g_str_has_prefix(abs_url, "data:")) {
@@ -35569,8 +35574,6 @@ ns_shared_worker_ctor(JSContext *ctx, JSValueConst this_val, int argc,
     if (!fails && ns_js_worker_limit_reached(js, "SharedWorker", abs_url))
         fails = TRUE;
 
-    JSValue proto = JS_IsObject(this_val)
-        ? JS_GetPropertyStr(ctx, this_val, "prototype") : JS_NULL;
     JSValue obj = JS_IsObject(proto) ? JS_NewObjectProto(ctx, proto)
                                      : JS_NewObject(ctx);
     JS_FreeValue(ctx, proto);
@@ -67974,7 +67977,8 @@ ns_window_fetch_later(JSContext *ctx, JSValueConst this_val,
     if (ns_js_realm_is_retired(js, ctx))
         return JS_ThrowTypeError(ctx,
             "fetchLater: the document that made this call is gone");
-    const char *document_url = ns_js_calling_document_url(js, ctx);
+    g_autofree char *document_url =
+        g_strdup(ns_js_calling_document_url(js, ctx));
     if (!ns_url_is_potentially_trustworthy(document_url))
         return JS_ThrowTypeError(ctx, "fetchLater: requires a secure context");
     JSValueConst init = argc > 1 && JS_IsObject(argv[1]) ? argv[1] : JS_UNDEFINED;
@@ -68026,7 +68030,7 @@ ns_window_fetch_later(JSContext *ctx, JSValueConst this_val,
     e->signal = signal;
     e->result = JS_NewObject(ctx);
     e->url = g_steal_pointer(&url);
-    e->document_url = g_strdup(document_url);
+    e->document_url = g_steal_pointer(&document_url);
     e->origin = ns_url_origin_from(e->url);
     e->method = g_steal_pointer(&upper);
     e->opaque = ns_js_realm_origin_is_opaque(js, ctx);
