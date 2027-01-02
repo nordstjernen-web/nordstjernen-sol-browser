@@ -232,7 +232,9 @@ ns_download_start(const char *url, const char *top_url)
     if (ns_url_is_http_or_https(url))
         download_fetch_page_file(d, url, initiator);
     else
-        ns_net_download_async(url, top_url, NULL, d->cancel, download_chunk, d,
+        ns_net_download_async(url, g_str_has_prefix(url, "blob:") ? initiator
+                                                                  : top_url,
+                              NULL, d->cancel, download_chunk, d,
                               download_finished, download_ref(d));
     return id;
 }

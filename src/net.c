@@ -9424,12 +9424,14 @@ ns_net_set_blob_resolver(ns_net_blob_resolver resolver, gpointer user_data)
 }
 
 gboolean
-ns_net_blob_url_visible_to(const char *blob_url, const char *doc_url)
+ns_net_blob_url_visible_to(const char *blob_url, const char *doc_url,
+                           gboolean opaque_origin)
 {
     if (!doc_url || !*doc_url) return TRUE;
     if (!blob_url || !g_str_has_prefix(blob_url, "blob:")) return FALSE;
     g_autofree char *blob_origin = ns_url_origin_from(blob_url + 5);
-    g_autofree char *doc_origin = g_str_has_prefix(doc_url, "blob:")
+    g_autofree char *doc_origin = opaque_origin ? NULL
+        : g_str_has_prefix(doc_url, "blob:")
         ? ns_url_origin_from(doc_url + 5) : ns_url_origin_from(doc_url);
     if (!blob_origin || !*blob_origin) blob_origin = g_strdup("null");
     if (!doc_origin || !*doc_origin) doc_origin = g_strdup("null");
@@ -9438,12 +9440,15 @@ ns_net_blob_url_visible_to(const char *blob_url, const char *doc_url)
 
 static gboolean
 ns_net_complete_blob(const char *url, const char *top_url,
+                     const char *const *extra_headers,
                      GCancellable *cancellable,
                      GAsyncReadyCallback callback, gpointer user_data)
 {
     if (!g_blob_resolver || !g_str_has_prefix(url, "blob:")) return FALSE;
+    gboolean opaque_origin = extra_headers &&
+        g_strv_contains(extra_headers, "X-ND-Opaque-Origin: 1");
     char *type = NULL;
-    GBytes *bytes = ns_net_blob_url_visible_to(url, top_url)
+    GBytes *bytes = ns_net_blob_url_visible_to(url, top_url, opaque_origin)
         ? g_blob_resolver(url, &type, g_blob_resolver_ud) : NULL;
     GTask *task = g_task_new(NULL, cancellable, callback, user_data);
     g_task_set_source_tag(task, ns_net_fetch_async);
@@ -9531,7 +9536,8 @@ ns_net_request_async_streaming_full(const char         *url,
 {
     g_return_if_fail(url != NULL);
 
-    if (ns_net_complete_blob(url, top_url, cancellable, callback, user_data))
+    if (ns_net_complete_blob(url, top_url, extra_headers, cancellable, callback,
+                             user_data))
         return;
 
     char *key = (!cancellable && !body && (!on_chunk || may_join))

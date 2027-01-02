@@ -148,7 +148,8 @@ gboolean ns_net_csp_registered(void);
 gboolean ns_net_csp_inline_style_allows(const char *doc_url, const char *body,
                                         gsize body_len, const char *nonce,
                                         gboolean is_attribute);
-gboolean ns_net_blob_url_visible_to(const char *blob_url, const char *doc_url);
+gboolean ns_net_blob_url_visible_to(const char *blob_url, const char *doc_url,
+                                    gboolean opaque_origin);
 
 void ns_net_fetch_async(const char        *url,
                         const char        *top_url,

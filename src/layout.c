@@ -16,6 +16,7 @@
 #include "datetime.h"
 #include "html.h"
 #include "image.h"
+#include "js.h"
 #include "svg.h"
 #include "mathml.h"
 #include "motion_path.h"
@@ -11510,8 +11511,14 @@ shape_image_readable(const ns_node *n, const ns_image *img)
     const char *doc_url = node_document_url(n);
     if (!url || !doc_url) return FALSE;
     if (g_str_has_prefix(url, "data:")) return TRUE;
-    if (g_str_has_prefix(url, "blob:"))
-        return ns_net_blob_url_visible_to(url, doc_url);
+    if (g_str_has_prefix(url, "blob:")) {
+        const char *requester = NULL;
+        g_auto(GStrv) client = ns_js_node_request_headers(
+            n, g_document_url_for_layout, NULL, &requester);
+        return ns_net_blob_url_visible_to(
+            url, requester, g_strv_contains((const char *const *)client,
+                                            "X-ND-Opaque-Origin: 1"));
+    }
     if (ns_url_same_origin(url, doc_url)) return TRUE;
     if (!img->anonymous_fetch || !img->cors_allow_origin) return FALSE;
     g_autofree char *allowed = g_strstrip(g_strdup(img->cors_allow_origin));

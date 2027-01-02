@@ -11591,7 +11591,7 @@ cors_allows(gboolean opaque, const char *doc_url, const char *resp_url,
             const char *cors_header)
 {
     if (resp_url && g_str_has_prefix(resp_url, "blob:"))
-        return ns_net_blob_url_visible_to(resp_url, doc_url);
+        return ns_net_blob_url_visible_to(resp_url, doc_url, opaque);
     if (resp_url && g_str_has_prefix(resp_url, "data:")) return TRUE;
     if (resp_url && g_str_has_prefix(resp_url, "about:"))
         return ns_net_url_is_chrome_page(doc_url);
@@ -27879,7 +27879,8 @@ ns_window_url_create_object(JSContext *ctx, JSValueConst this_val,
 {
     (void)this_val;
     ns_js *js = js_from_ctx(ctx);
-    const char *page = js ? ns_js_realm_url_or_current(js, ctx) : NULL;
+    const char *page = js && !ns_js_realm_origin_is_opaque(js, ctx)
+        ? ns_js_realm_url_or_current(js, ctx) : NULL;
     char *origin = page ? ns_url_origin_from(page) : NULL;
     char *uuid = g_uuid_string_random();
     char *url = g_strdup_printf("blob:%s/%s",
@@ -84274,7 +84275,8 @@ ns_js_node_requester(ns_js *js, const ns_node *node)
     node = ns_js_requesting_node(js, node, &realm);
     if (!node && realm) return g_strdup("null");
     g_autofree char *origin = ns_js_holder_origin(js, node);
-    if (strcmp(origin, "null") == 0) return g_steal_pointer(&origin);
+    if (ns_js_document_origin_is_opaque(js) || strcmp(origin, "null") == 0)
+        return g_strdup("null");
     return g_strdup(ns_js_frame_effective_url(
         js, node ? ns_js_node_frame(node->parent) : NULL));
 }

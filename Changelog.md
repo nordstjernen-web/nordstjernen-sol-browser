@@ -3,6 +3,16 @@ Changelog:
 
 1.0.64-dev:
 ======
+* Security: a sandboxed page or frame without its own origin no longer makes
+  `blob:` addresses that carry the origin of its site. Opening such an
+  address in the tab ran its content with the full rights of the site. The
+  address now starts with `blob:null/`, and the document can still use it
+  for its own images, media, styles, frames and downloads.
+* A page with a `Content-Security-Policy: sandbox` that gives it no origin
+  now counts as another site for its frames and downloads, as a sandboxed
+  frame already did.
+* A file that a frame from another site builds itself and offers for download
+  is saved. The request was checked against the page around the frame.
 * Security: audio and video elements that a sandboxed document, or a frame
   from another site, creates outside its page can no longer load media marked
   `Cross-Origin-Resource-Policy: same-origin` or `same-site`. A frame from
