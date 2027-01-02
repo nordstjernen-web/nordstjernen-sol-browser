@@ -9610,10 +9610,21 @@ inline_line_add_element_strut(const ns_box *box, gsize offset, double *above,
 }
 
 static gboolean
+inline_run_is_forced_break(const ns_box *box, const NsPangoLayoutRun *run)
+{
+    const char *p = box->text + run->item->offset;
+    const char *end = p + run->item->length;
+    while (p < end && (*p == '\n' || g_utf8_get_char(p) == 0x2028))
+        p = g_utf8_next_char(p);
+    return p >= end;
+}
+
+static gboolean
 inline_line_css_extent(const ns_box *box, NsPangoLayoutLine *line,
-                       double line_height, gboolean normal,
+                       double line_height, gboolean normal, gboolean quirks,
                        double *above, double *below)
 {
+    if (quirks && line && line->runs) *above = *below = 0;
     GArray *edge_items = g_array_new(FALSE, FALSE, sizeof(inline_edge_item));
     for (GSList *l = line ? line->runs : NULL; l; l = l->next) {
         NsPangoLayoutRun *run = l->data;
@@ -9625,8 +9636,9 @@ inline_line_css_extent(const ns_box *box, NsPangoLayoutLine *line,
                 g_array_free(edge_items, TRUE);
                 return FALSE;
             }
-            inline_line_add_element_strut(box, (gsize)run->item->offset, above,
-                                          below);
+            if (!quirks)
+                inline_line_add_element_strut(box, (gsize)run->item->offset,
+                                              above, below);
             if (edge == INLINE_EDGE_OUT_OF_FLOW) continue;
             double y = (double)shape->logical_rect.y / NS_PANGO_SCALE;
             double h = (double)shape->logical_rect.height / NS_PANGO_SCALE;
@@ -9639,6 +9651,8 @@ inline_line_css_extent(const ns_box *box, NsPangoLayoutLine *line,
             *below = MAX(*below, y + h - rise);
             continue;
         }
+        if (quirks && line->runs->next && inline_run_is_forced_break(box, run))
+            continue;
         gboolean run_normal = normal;
         double lh = inline_run_line_height(box, (gsize)run->item->offset,
                                            line_height, normal, &run_normal);
@@ -9683,8 +9697,9 @@ inline_atomic_line_offsets(const ns_box *box, NsPangoLayout *layout,
                            double *line_heights, int line_count)
 {
     if (!box->inline_atomics || box->inline_atomics->len == 0 ||
-        line_count < 1 || inline_box_in_quirks_document(box))
+        line_count < 1)
         return NULL;
+    gboolean quirks = inline_box_in_quirks_document(box);
 #ifdef NS_USE_WEB_TEXT_LIB
     NsPangoFont *strut_font = ns_pango_context_load_font(
         ns_pango_layout_get_context(layout),
@@ -9704,6 +9719,7 @@ inline_atomic_line_offsets(const ns_box *box, NsPangoLayout *layout,
     double strut_ascent = content_ascent +
                           floor((line_height - content_height) / 2.0);
 #else
+    if (quirks) return NULL;
     NsPangoLayout *strut = make_pango_layout(parent_style);
     ns_pango_layout_set_text(strut, " ", -1);
     NsPangoLayoutIter *strut_iter = ns_pango_layout_get_iter(strut);
@@ -9745,7 +9761,8 @@ inline_atomic_line_offsets(const ns_box *box, NsPangoLayout *layout,
         double above = strut_ascent, below = strut_descent;
         gboolean css_line = inline_line_css_extent(
             box, ns_pango_layout_iter_get_line_readonly(iter), line_height,
-            ns_paint_css_line_height_is_normal(parent_style), &above, &below);
+            ns_paint_css_line_height_is_normal(parent_style), quirks, &above,
+            &below);
         if (css_line)
             inline_line_add_emphasis(
                 layout, ns_pango_layout_iter_get_line_readonly(iter), j,
@@ -9760,7 +9777,8 @@ inline_atomic_line_offsets(const ns_box *box, NsPangoLayout *layout,
             below = MAX(strut_descent, pango_h - ascent);
         }
         if (css_line || has_atomic[j]) {
-            if (above + below > line_heights[j]) line_heights[j] = above + below;
+            if ((quirks && css_line) || above + below > line_heights[j])
+                line_heights[j] = above + below;
             offsets[j] = above - ascent;
         } else {
             offsets[j] = (line_heights[j] - pango_h) / 2.0;
@@ -10294,13 +10312,9 @@ inline_layout(ns_box *box, double content_width, const ns_style *parent_style)
     ns_paint_start_align_overflow(layout);
     gboolean want_line_heights =
         g_object_get_data(G_OBJECT(layout), NS_CSS_LINE_HEIGHT_KEY) != NULL;
-    const ns_box *sole_atomic = box->inline_atomics && box->inline_atomics->len == 1
-        ? g_array_index(box->inline_atomics, ns_inline_atomic, 0).box : NULL;
-    gboolean image_only_quirks_line = sole_atomic && sole_atomic->kind == NS_BOX_IMAGE &&
-        strcmp(box->text, "\xef\xbf\xbc") == 0 && inline_box_in_quirks_document(box);
     ns_text_measure measured;
     const int *measured_line_heights =
-        text_measure_lines(layout, &measured, want_line_heights || image_only_quirks_line);
+        text_measure_lines(layout, &measured, want_line_heights);
     NsPangoRectangle measured_px = measured.logical;
     ns_pango_extents_to_pixels(&measured_px, NULL);
     int measured_h = measured_px.height;
@@ -10319,8 +10333,7 @@ inline_layout(ns_box *box, double content_width, const ns_style *parent_style)
     double lh_control = inline_control_line_height(box, lh_default);
     double *line_heights = g_new(double, line_count);
     for (int i = 0; i < line_count; i++) line_heights[i] = lh_control;
-    if (measured_line_heights &&
-        (image_only_quirks_line || lh_control <= lh_default + 0.01)) {
+    if (measured_line_heights && lh_control <= lh_default + 0.01) {
         for (int j = 0; j < line_count; j++)
             line_heights[j] = (double)measured_line_heights[j] / NS_PANGO_SCALE;
     }
