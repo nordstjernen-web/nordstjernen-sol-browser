@@ -3886,19 +3886,47 @@ parse_length(const char *text, double *out_v, ns_css_unit *out_unit)
     return FALSE;
 }
 
+typedef enum {
+    FONT_SIZE_FROM_KEYWORD,
+    FONT_SIZE_RELATIVE,
+    FONT_SIZE_ABSOLUTE,
+} font_size_basis;
+
+#define FONT_SIZE_STEP_MEDIUM 3
+
+static const struct {
+    const char *name;
+    double px;
+    double monospace_px;
+} kFontSizeKeywords[] = {
+    { "xx-small", 9, 9 },    { "x-small", 10, 10 }, { "small", 13, 12 },
+    { "medium", 16, 13 },    { "large", 18, 16 },   { "x-large", 24, 20 },
+    { "xx-large", 32, 26 },  { "xxx-large", 48, 39 },
+};
+
+static gboolean
+font_size_keyword_step(const char *t, int *out_step)
+{
+    for (gsize i = 0; t && i < G_N_ELEMENTS(kFontSizeKeywords); i++) {
+        if (g_ascii_strcasecmp(t, kFontSizeKeywords[i].name) != 0) continue;
+        *out_step = (int)i - FONT_SIZE_STEP_MEDIUM;
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static double
+font_size_step_px(int step, gboolean monospace)
+{
+    int i = step + FONT_SIZE_STEP_MEDIUM;
+    return monospace ? kFontSizeKeywords[i].monospace_px : kFontSizeKeywords[i].px;
+}
+
 static double
 font_size_keyword_px(const char *t)
 {
-    if (!t) return -1;
-    if (g_ascii_strcasecmp(t, "xx-small")  == 0) return 9;
-    if (g_ascii_strcasecmp(t, "x-small")   == 0) return 10;
-    if (g_ascii_strcasecmp(t, "small")     == 0) return 13;
-    if (g_ascii_strcasecmp(t, "medium")    == 0) return 16;
-    if (g_ascii_strcasecmp(t, "large")     == 0) return 18;
-    if (g_ascii_strcasecmp(t, "x-large")   == 0) return 24;
-    if (g_ascii_strcasecmp(t, "xx-large")  == 0) return 32;
-    if (g_ascii_strcasecmp(t, "xxx-large") == 0) return 48;
-    return -1;
+    int step;
+    return font_size_keyword_step(t, &step) ? font_size_step_px(step, FALSE) : -1;
 }
 
 static ns_css_value *parse_calc(const char *text);
@@ -5879,27 +5907,6 @@ font_shorthand_is_size_token(const char *tok)
                     strspn(copy, "0123456789.") == strlen(copy));
     g_free(copy);
     return ok;
-}
-
-static ns_css_value *
-font_shorthand_size_value(const char *size_only)
-{
-    double kw = font_size_keyword_px(size_only);
-    ns_css_value *v = NULL;
-    if (kw > 0 || g_ascii_strcasecmp(size_only, "larger") == 0 ||
-        g_ascii_strcasecmp(size_only, "smaller") == 0) {
-        v = ns_css_value_new(NS_CSS_V_LENGTH);
-        if (kw > 0) {
-            v->u.length.v = kw;
-            v->u.length.unit = NS_CSS_UNIT_PX;
-        } else {
-            v->u.length.v = g_ascii_strcasecmp(size_only, "larger") == 0
-                ? 1.2 : 0.833333333333;
-            v->u.length.unit = NS_CSS_UNIT_EM;
-        }
-        return v;
-    }
-    return parse_value_for(NS_CSS_FONT_SIZE, size_only);
 }
 
 char *
@@ -14179,6 +14186,8 @@ value_record_specified_keyword(ns_css_value *v, ns_css_prop prop,
          g_ascii_strcasecmp(t, "medium") == 0 ||
          g_ascii_strcasecmp(t, "thick") == 0))
         v->specified = ascii_lower(t, strlen(t));
+    if (v->kind == NS_CSS_V_LENGTH && prop == NS_CSS_FONT_SIZE && text_is_ident(t))
+        v->specified = ascii_lower(t, strlen(t));
 }
 
 static ns_css_value *
@@ -21962,7 +21971,7 @@ parse_declaration_block(const char **pp, const char *end,
                         lh_text = g_strdup(tokens[++family_start]);
                     family_start++;
                 }
-                ns_css_value *v = font_shorthand_size_value(size_only);
+                ns_css_value *v = parse_value_for(NS_CSS_FONT_SIZE, size_only);
                 g_free(size_only);
                 if (v) {
                     ns_css_decl d = {
@@ -35752,7 +35761,7 @@ resolve_pending_into_matches(GArray *pending_matches,
 static const char *kUa =
     "::highlight(ns-agent){background-color:#ffe49a;color:#1c1f26}"
     "html { display: block; color: CanvasText; "
-    "font-family: serif; font-size: 16px; line-height: normal; }\n"
+    "font-family: serif; font-size: medium; line-height: normal; }\n"
     "body { display: block; margin: 8px; }\n"
     "div, p, section, article, header, footer, nav, main, aside, "
     "dir, menu, ul, ol, dl, dt, dd, blockquote, pre, address, "
@@ -36488,9 +36497,58 @@ font_size_adjust_settle(ns_style *out, const char *family, int weight,
     out->values[NS_CSS_FONT_SIZE_ADJUST] = settled;
 }
 
+static gboolean
+font_size_unit_follows_font(ns_css_unit unit)
+{
+    switch (unit) {
+    case NS_CSS_UNIT_EM: case NS_CSS_UNIT_PERCENT: case NS_CSS_UNIT_LH:
+    case NS_CSS_UNIT_EX: case NS_CSS_UNIT_CH:
+    case NS_CSS_UNIT_CAP: case NS_CSS_UNIT_IC:
+        return TRUE;
+    default:
+        return FALSE;
+    }
+}
+
+static void
+font_size_note_basis(ns_style *out, const ns_style *parent_style)
+{
+    const ns_css_value *v = out->values[NS_CSS_FONT_SIZE];
+    guint8 parent_basis = parent_style ? parent_style->font_size_basis
+                                       : FONT_SIZE_FROM_KEYWORD;
+    int step;
+    if (!v || ns_style_prop_inherited(out, NS_CSS_FONT_SIZE)) {
+        out->font_size_basis = parent_basis;
+        out->font_size_step = parent_style ? parent_style->font_size_step : 0;
+    } else if (v->kind == NS_CSS_V_LENGTH && font_size_keyword_step(v->specified, &step)) {
+        out->font_size_basis = FONT_SIZE_FROM_KEYWORD;
+        out->font_size_step = (gint8)step;
+    } else if (v->kind == NS_CSS_V_LENGTH && parent_basis != FONT_SIZE_ABSOLUTE &&
+               font_size_unit_follows_font(v->u.length.unit)) {
+        out->font_size_basis = FONT_SIZE_RELATIVE;
+    } else {
+        out->font_size_basis = FONT_SIZE_ABSOLUTE;
+    }
+}
+
+static double
+font_size_for_generic_family(const ns_style *out, const ns_style *parent_style,
+                             double px)
+{
+    gboolean mono = ns_css_keyword_is(out->values[NS_CSS_FONT_FAMILY], "monospace");
+    gboolean parent_mono = parent_style &&
+        ns_css_keyword_is(parent_style->values[NS_CSS_FONT_FAMILY], "monospace");
+    if (out->font_size_basis == FONT_SIZE_FROM_KEYWORD)
+        return font_size_step_px(out->font_size_step, mono);
+    if (out->font_size_basis == FONT_SIZE_ABSOLUTE || mono == parent_mono) return px;
+    double scale = font_size_step_px(0, TRUE) / font_size_step_px(0, FALSE);
+    return mono ? px * scale : px / scale;
+}
+
 static void
 resolve_em_units(ns_style *out, const ns_style *parent_style, double root_px)
 {
+    font_size_note_basis(out, parent_style);
     double my_font_px = resolve_font_size_px(out, parent_style);
     if (isnan(my_font_px) || my_font_px < 0) my_font_px = 0;
     double font_rem_px = root_px > 0 ? root_px : 16.0;
@@ -36529,6 +36587,7 @@ resolve_em_units(ns_style *out, const ns_style *parent_style, double root_px)
         fsv->u.length.v = my_font_px;
         fsv->u.length.unit = NS_CSS_UNIT_PX;
     }
+    my_font_px = font_size_for_generic_family(out, parent_style, my_font_px);
     if (isnan(my_font_px) || my_font_px < 0) my_font_px = 0;
     if (root_px <= 0) root_px = my_font_px;
     if (out->values[NS_CSS_FONT_SIZE] &&
@@ -36536,6 +36595,7 @@ resolve_em_units(ns_style *out, const ns_style *parent_style, double root_px)
         ns_css_value *fs = ns_css_value_cow(out, NS_CSS_FONT_SIZE);
         fs->u.length.v = my_font_px;
         fs->u.length.unit = NS_CSS_UNIT_PX;
+        g_clear_pointer(&fs->specified, g_free);
     } else {
         ns_css_value *fs = ns_css_value_new(NS_CSS_V_LENGTH);
         fs->u.length.v = my_font_px;
@@ -36883,7 +36943,8 @@ initial_value_of(int prop)
     static __thread gboolean tried[NS_CSS_PROP_COUNT];
     if (!tried[prop]) {
         tried[prop] = TRUE;
-        const char *text = ns_css_initial_value_text(ns_css_prop_name(prop));
+        const char *text = prop == NS_CSS_FONT_SIZE
+            ? "medium" : ns_css_initial_value_text(ns_css_prop_name(prop));
         if (text) parsed[prop] = parse_value_for((ns_css_prop)prop, text);
     }
     return ns_css_value_dup(parsed[prop]);
@@ -38178,6 +38239,9 @@ incr_styles_equal_for_children(const ns_node *node, const ns_style *a,
     if (a == b) return TRUE;
     if (!a || !b) return FALSE;
     if (memcmp(&a->display, &b->display, sizeof a->display) != 0)
+        return FALSE;
+    if (a->font_size_basis != b->font_size_basis ||
+        a->font_size_step != b->font_size_step)
         return FALSE;
     gboolean all = g_explicit_inherit_parents &&
                    g_hash_table_contains(g_explicit_inherit_parents, node);
