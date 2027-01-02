@@ -3,6 +3,10 @@ Changelog:
 
 1.0.64-dev:
 ======
+* Security: audio and video elements that a sandboxed document, or a frame
+  from another site, creates outside its page can no longer load media marked
+  `Cross-Origin-Resource-Policy: same-origin` or `same-site`. A frame from
+  another site can play media it builds itself in such an element.
 * Security: a sandboxed frame without `allow-downloads` can no longer start a
   download by clicking a link that is not part of its page. Downloads from
   such a link are requested in the name of the frame and no longer in the

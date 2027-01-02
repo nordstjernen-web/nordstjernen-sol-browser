@@ -1765,6 +1765,7 @@ browser_build_from_doc(ns_node *doc, char *base, int viewport_width,
         ns_js_set_audio_cb(b->js, browser_js_audio, b);
         ns_js_set_media_seek_cb(b->js, browser_media_seek, b);
         ns_js_set_media_play_cb(b->js, browser_media_play, b);
+        ns_video_cache_set_js(b->videos, b->js);
         ns_js_set_media_source_cb(b->js, browser_media_source, b);
         ns_js_set_media_forget_cb(b->js, browser_media_forget, b);
         ns_js_set_media_muted_cb(b->js, browser_media_muted, b);

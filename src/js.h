@@ -217,6 +217,10 @@ unsigned ns_js_mark_document_sandbox(ns_node *doc, const char *csp_header,
 char **ns_js_node_request_headers(const ns_node *node, const char *page_url,
                                   const char *const *base,
                                   const char **requester);
+char **ns_js_element_request_headers(ns_js *js, const ns_node *el,
+                                     const char *page_url,
+                                     const char *const *base,
+                                     const char **requester);
 const char *ns_js_link_download_name(ns_js *js, const ns_node *link,
                                      const char *url);
 gboolean ns_js_link_allows_downloads(ns_js *js, const ns_node *link);

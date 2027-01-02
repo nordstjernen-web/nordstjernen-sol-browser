@@ -57834,16 +57834,9 @@ ns_js_start_image_load(ns_js *js, ns_node *el, const char *src)
     const ns_node *owner_doc = el;
     while (owner_doc && owner_doc->kind != NS_NODE_DOCUMENT)
         owner_doc = owner_doc->parent;
-    JSContext *maker = NULL;
-    if (!owner_doc) {
-        maker = ns_js_detached_tree_realm(js, el, TRUE);
-        if (!maker) maker = js->ctx;
-    }
-    const char *requester = maker ? ns_js_realm_url_or_current(js, maker)
-                                  : NULL;
-    g_auto(GStrv) client = maker
-        ? ns_js_realm_request_headers(js, maker, NULL)
-        : ns_js_node_request_headers(el, ns_js_top_url(js), NULL, &requester);
+    const char *requester = NULL;
+    g_auto(GStrv) client = ns_js_element_request_headers(
+        js, el, ns_js_top_url(js), NULL, &requester);
     r->img = ns_image_cache_get_for_doc(js->image_cache, abs_url, requester,
                                         (const char *const *)client, owner_doc,
                                         ns_net_fetch_priority_hint(
@@ -84259,6 +84252,19 @@ ns_js_realm_request_headers(ns_js *js, JSContext *realm,
     if (referrer) g_ptr_array_add(out, referrer);
     g_ptr_array_add(out, NULL);
     return (char **)g_ptr_array_free(out, FALSE);
+}
+
+char **
+ns_js_element_request_headers(ns_js *js, const ns_node *el,
+                              const char *page_url, const char *const *base,
+                              const char **requester)
+{
+    JSContext *realm;
+    const ns_node *node = ns_js_requesting_node(js, el, &realm);
+    if (node || !realm)
+        return ns_js_node_request_headers(node, page_url, base, requester);
+    *requester = ns_js_realm_url_or_current(js, realm);
+    return ns_js_realm_request_headers(js, realm, base);
 }
 
 char *
