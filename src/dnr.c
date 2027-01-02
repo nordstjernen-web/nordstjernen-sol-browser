@@ -848,8 +848,8 @@ ns_dnr_ruleset_finish(ns_dnr_ruleset *rs)
     rs->finished = TRUE;
 }
 
-static char *
-dnr_js_string(JSContext *ctx, JSValueConst obj, const char *key)
+char *
+ns_dnr_js_string(JSContext *ctx, JSValueConst obj, const char *key)
 {
     if (!key) return NULL;
     JSValue v = JS_GetPropertyStr(ctx, obj, key);
@@ -1009,9 +1009,9 @@ dnr_parse_condition(ns_dnr_ruleset *rs, ns_dnr_rule *r, JSContext *ctx,
     }
 
     g_autofree char *filter =
-        dnr_js_string(ctx, cond, dnr_key(keys, DNR_KEY_URL_FILTER));
+        ns_dnr_js_string(ctx, cond, dnr_key(keys, DNR_KEY_URL_FILTER));
     g_autofree char *regex =
-        dnr_js_string(ctx, cond, dnr_key(keys, DNR_KEY_REGEX_FILTER));
+        ns_dnr_js_string(ctx, cond, dnr_key(keys, DNR_KEY_REGEX_FILTER));
     if (filter && regex) return FALSE;
     if (filter && (!*filter || !dnr_set_filter(rs, r, filter))) return FALSE;
     if (regex) {
@@ -1046,7 +1046,7 @@ dnr_parse_condition(ns_dnr_ruleset *rs, ns_dnr_rule *r, JSContext *ctx,
     r->methods = methods;
 
     g_autofree char *party =
-        dnr_js_string(ctx, cond, dnr_key(keys, DNR_KEY_DOMAIN_TYPE));
+        ns_dnr_js_string(ctx, cond, dnr_key(keys, DNR_KEY_DOMAIN_TYPE));
     if (party) {
         if (strcmp(party, "firstParty") == 0) r->party = DNR_PARTY_FIRST;
         else if (strcmp(party, "thirdParty") == 0) r->party = DNR_PARTY_THIRD;
@@ -1071,14 +1071,14 @@ dnr_parse_condition(ns_dnr_ruleset *rs, ns_dnr_rule *r, JSContext *ctx,
 static gboolean
 dnr_parse_transform(JSContext *ctx, JSValueConst t, dnr_transform *out)
 {
-    out->scheme = dnr_js_string(ctx, t, "scheme");
-    out->host = dnr_js_string(ctx, t, "host");
-    out->port = dnr_js_string(ctx, t, "port");
-    out->path = dnr_js_string(ctx, t, "path");
-    out->query = dnr_js_string(ctx, t, "query");
-    out->fragment = dnr_js_string(ctx, t, "fragment");
-    out->username = dnr_js_string(ctx, t, "username");
-    out->password = dnr_js_string(ctx, t, "password");
+    out->scheme = ns_dnr_js_string(ctx, t, "scheme");
+    out->host = ns_dnr_js_string(ctx, t, "host");
+    out->port = ns_dnr_js_string(ctx, t, "port");
+    out->path = ns_dnr_js_string(ctx, t, "path");
+    out->query = ns_dnr_js_string(ctx, t, "query");
+    out->fragment = ns_dnr_js_string(ctx, t, "fragment");
+    out->username = ns_dnr_js_string(ctx, t, "username");
+    out->password = ns_dnr_js_string(ctx, t, "password");
     if (out->scheme && strcmp(out->scheme, "http") != 0 &&
         strcmp(out->scheme, "https") != 0 && strcmp(out->scheme, "ws") != 0 &&
         strcmp(out->scheme, "wss") != 0)
@@ -1106,8 +1106,8 @@ dnr_parse_transform(JSContext *ctx, JSValueConst t, dnr_transform *out)
             JS_FreeValue(ctx, lenv);
             for (uint32_t i = 0; i < n; i++) {
                 JSValue item = JS_GetPropertyUint32(ctx, add, i);
-                char *k = JS_IsObject(item) ? dnr_js_string(ctx, item, "key") : NULL;
-                char *v = JS_IsObject(item) ? dnr_js_string(ctx, item, "value") : NULL;
+                char *k = JS_IsObject(item) ? ns_dnr_js_string(ctx, item, "key") : NULL;
+                char *v = JS_IsObject(item) ? ns_dnr_js_string(ctx, item, "value") : NULL;
                 if (k && v) {
                     JSValue ro = JS_GetPropertyStr(ctx, item, "replaceOnly");
                     gboolean replace_only = JS_IsBool(ro) && JS_ToBool(ctx, ro) > 0;
@@ -1160,11 +1160,11 @@ dnr_parse_headers(ns_dnr_ruleset *rs, JSContext *ctx, JSValueConst action,
         for (uint32_t i = 0; i < n && ok; i++) {
             JSValue item = JS_GetPropertyUint32(ctx, arr, i);
             g_autofree char *name = JS_IsObject(item)
-                ? dnr_js_string(ctx, item, "header") : NULL;
+                ? ns_dnr_js_string(ctx, item, "header") : NULL;
             g_autofree char *op = JS_IsObject(item)
-                ? dnr_js_string(ctx, item, "operation") : NULL;
+                ? ns_dnr_js_string(ctx, item, "operation") : NULL;
             g_autofree char *value = JS_IsObject(item)
-                ? dnr_js_string(ctx, item, "value") : NULL;
+                ? ns_dnr_js_string(ctx, item, "value") : NULL;
             JS_FreeValue(ctx, item);
             if (!dnr_header_name_valid(name) || !op) { ok = FALSE; break; }
             ns_dnr_header_op *h = g_new0(ns_dnr_header_op, 1);
@@ -1190,7 +1190,7 @@ dnr_parse_action(ns_dnr_ruleset *rs, ns_dnr_rule *r, JSContext *ctx,
                  JSValueConst action)
 {
     if (!JS_IsObject(action)) return FALSE;
-    g_autofree char *type = dnr_js_string(ctx, action, "type");
+    g_autofree char *type = ns_dnr_js_string(ctx, action, "type");
     if (!type) return FALSE;
     if (strcmp(type, "block") == 0) {
         r->action = NS_DNR_BLOCK;
@@ -1206,9 +1206,9 @@ dnr_parse_action(ns_dnr_ruleset *rs, ns_dnr_rule *r, JSContext *ctx,
         JSValue red = JS_GetPropertyStr(ctx, action, "redirect");
         gboolean ok = JS_IsObject(red);
         if (ok) {
-            g_autofree char *url = dnr_js_string(ctx, red, "url");
-            g_autofree char *path = dnr_js_string(ctx, red, "extensionPath");
-            g_autofree char *subst = dnr_js_string(ctx, red, "regexSubstitution");
+            g_autofree char *url = ns_dnr_js_string(ctx, red, "url");
+            g_autofree char *path = ns_dnr_js_string(ctx, red, "extensionPath");
+            g_autofree char *subst = ns_dnr_js_string(ctx, red, "regexSubstitution");
             JSValue tv = JS_GetPropertyStr(ctx, red, "transform");
             if (url) {
                 r->redirect_url = g_string_chunk_insert(rs->strings, url);

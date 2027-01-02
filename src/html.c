@@ -285,7 +285,7 @@ json_value(json_ctx *c, int depth)
     c->ok = FALSE;
 }
 
-char *
+static char *
 ns_html_json_document(const char *url, const char *json, gsize len)
 {
     if (!json) return NULL;
@@ -293,7 +293,8 @@ ns_html_json_document(const char *url, const char *json, gsize len)
     json_ctx c = { json, json + len, o, TRUE };
     json_ws(&c);
     json_value(&c, 0);
-    if (!c.ok) { g_string_free(o, TRUE); return NULL; }
+    json_ws(&c);
+    if (!c.ok || c.p < c.end) { g_string_free(o, TRUE); return NULL; }
     char *esc_url = ns_html_escape_text(url && *url ? url : "");
     char *html = g_strconcat(
         "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>",
@@ -329,7 +330,7 @@ xml_emit_line(GString *o, int depth, const char *cls,
     if (cls) g_string_append(o, "</span>");
 }
 
-char *
+static char *
 ns_html_xml_document(const char *url, const char *xml, gsize len)
 {
     if (!xml) return NULL;
@@ -764,6 +765,31 @@ charset_in_xml_declaration(const char *body, gsize len)
 
 static gboolean html_content_type_is_json(const char *content_type);
 
+static char *
+charset_in_meta(const char *s, gsize len)
+{
+    const char *p = s, *end = s + len;
+    while (p < end && (p = memchr(p, '<', (gsize)(end - p)))) {
+        gsize left = (gsize)(end - p);
+        if (left >= 4 && memcmp(p, "<!--", 4) == 0) {
+            p = g_strstr_len(p + 2, (gssize)(left - 2), "-->");
+            if (!p) return NULL;
+            p += 3;
+            continue;
+        }
+        gboolean meta = left > 5 && g_ascii_strncasecmp(p, "<meta", 5) == 0 &&
+                        (g_ascii_isspace(p[5]) || p[5] == '/');
+        p++;
+        if (!meta) continue;
+        const char *close = memchr(p, '>', (gsize)(end - p));
+        gsize tag = (gsize)((close ? close : end) - p);
+        char *label = charset_value_in(p, tag);
+        if (label) return label;
+        p += tag;
+    }
+    return NULL;
+}
+
 char *
 ns_html_declared_charset(const char *body, gsize len, const char *content_type)
 {
@@ -771,7 +797,7 @@ ns_html_declared_charset(const char *body, gsize len, const char *content_type)
     const char *name = ns_html_content_type_encoding(content_type);
     if (!name && body) {
         gsize scan = MIN(len, 1024);
-        g_autofree char *label = charset_value_in(body, scan);
+        g_autofree char *label = charset_in_meta(body, scan);
         if (!label) label = charset_in_xml_declaration(body, scan);
         name = ns_encoding_label_to_name(label);
     }
@@ -1372,7 +1398,7 @@ html_load_declares_other_charset(const ns_html_load *load)
     char *label = charset_value_in(load->content_type,
                                    strlen(load->content_type));
     if (!label)
-        label = charset_value_in((const char *)load->prescan->data,
+        label = charset_in_meta((const char *)load->prescan->data,
                                  MIN(load->prescan->len, NS_HTML_LOAD_PRESCAN));
     if (!label)
         label = charset_in_xml_declaration(

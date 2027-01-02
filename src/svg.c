@@ -2820,8 +2820,8 @@ svg_draw_marker(svg_ctx *ctx, const ns_node *marker, const svg_state *st,
     cairo_save(cr);
     cairo_translate(cr, x, y);
     const char *orient = svg_attr(marker, "orient");
-    if (!orient || g_ascii_strcasecmp(orient, "auto") == 0 ||
-        g_ascii_strcasecmp(orient, "auto-start-reverse") == 0)
+    if (orient && (g_ascii_strcasecmp(orient, "auto") == 0 ||
+                   g_ascii_strcasecmp(orient, "auto-start-reverse") == 0))
         cairo_rotate(cr, angle);
     else
         cairo_rotate(cr, svg_length_str(orient, 0, fs, 0) * G_PI / 180.0);

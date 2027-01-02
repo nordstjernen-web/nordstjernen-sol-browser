@@ -714,11 +714,9 @@
     var mediaSources = new WeakMap();
     var sourceBuffers = new WeakMap();
     var sourceBufferLists = new WeakMap();
-    var mediaSourceHandles = new WeakMap();
     var mediaSourceOf = idlBrand(mediaSources);
     var sourceBufferOf = idlBrand(sourceBuffers);
     var sourceBufferListOf = idlBrand(sourceBufferLists);
-    var mediaSourceHandleOf = idlBrand(mediaSourceHandles);
 
     class SourceBufferList {
         constructor() { throw idlIllegalConstructor('SourceBufferList'); }
@@ -1203,10 +1201,7 @@
         }
         get handle() {
             var s = mediaSourceOf(this);
-            if (!s.handle) {
-                s.handle = Object.create(MediaSourceHandle.prototype);
-                mediaSourceHandles.set(s.handle, { mediaSource: this });
-            }
+            if (!s.handle) s.handle = Object.create(MediaSourceHandle.prototype);
             return s.handle;
         }
         addSourceBuffer(type) {
@@ -2046,31 +2041,6 @@
     };
     replaceCtor('XMLSerializer', XMLSerializer);
 
-    try {
-        var probe = global.document && createHtmlElement(global.document, 'div');
-        var eventTargetProto = probe && Object.getPrototypeOf(probe);
-        if (eventTargetProto) {
-            var origAEL = eventTargetProto.addEventListener;
-            if (typeof origAEL === 'function') {
-                eventTargetProto.addEventListener = function (type, cb, opts) {
-                    if (opts && typeof opts === 'object' && opts.signal) {
-                        var sig = opts.signal;
-                        if (sig && sig.aborted) return;
-                        var self = this;
-                        origAEL.call(self, type, cb, opts);
-                        if (sig && typeof sig.addEventListener === 'function') {
-                            sig.addEventListener('abort', function once() {
-                                self.removeEventListener(type, cb, opts);
-                            });
-                        }
-                        return;
-                    }
-                    return origAEL.call(this, type, cb, opts);
-                };
-            }
-        }
-    } catch (e) { }
-
     if (!global.NodeFilter || typeof global.NodeFilter.SHOW_ALL !== 'number') {
         var NF = global.NodeFilter || {};
         NF.SHOW_ALL                  = 0xFFFFFFFF;
@@ -2126,148 +2096,6 @@
         TouchList.prototype[Symbol.iterator] = Array.prototype[Symbol.iterator];
         defineCtor('TouchList', TouchList);
     }
-
-    try {
-        var doc = global.document;
-        if (doc && doc.createElement) {
-            var probe = createHtmlElement(doc, 'div');
-            var elementProto = Object.getPrototypeOf(probe);
-            if (elementProto) {
-                var onProps = [
-                    'click','dblclick','mousedown','mouseup','mousemove','mouseenter',
-                    'mouseleave','mouseover','mouseout','contextmenu','wheel',
-                    'keydown','keyup','keypress',
-                    'focus','blur','focusin','focusout',
-                    'input','change','submit','reset','select',
-                    'load','error','abort','loadstart','loadend','progress',
-                    'animationstart','animationend','animationiteration',
-                    'transitionstart','transitionend','transitionrun','transitioncancel',
-                    'webkitanimationstart','webkitanimationend','webkitanimationiteration',
-                    'webkittransitionend',
-                    'pointerdown','pointerup','pointermove','pointerenter',
-                    'pointerleave','pointerover','pointerout','pointercancel',
-                    'drag','dragstart','dragend','dragenter','dragleave','dragover','drop',
-                    'scroll','resize',
-                    'copy','cut','paste',
-                    'beforeinput','compositionstart','compositionend','compositionupdate',
-                    'invalid'
-                ];
-                function makeOnAccessor(propName) {
-                    var slot = Symbol.for('nd.on.' + propName);
-                    return {
-                        configurable: true, enumerable: false,
-                        get: function () { return this[slot] || null; },
-                        set: function (v) {
-                            this[slot] = (typeof v === 'function') ? v : null;
-                        }
-                    };
-                }
-                for (var i = 0; i < onProps.length; i++) {
-                    var p = 'on' + onProps[i];
-                    if (p in elementProto) continue;
-                    Object.defineProperty(elementProto, p, makeOnAccessor(p));
-                }
-            }
-            if (elementProto) {
-                function camelToAttr(key) {
-                    return 'data-' + String(key).replace(/[A-Z]/g, function (c) {
-                        return '-' + c.toLowerCase();
-                    });
-                }
-                function attrToCamel(name) {
-                    return name.slice(5).replace(/-([a-z])/g, function (_, c) {
-                        return c.toUpperCase();
-                    });
-                }
-                function defineFrameAccessor(name, getter) {
-                    if (Object.getOwnPropertyDescriptor(elementProto, name)) return;
-                    for (var anc = Object.getPrototypeOf(elementProto); anc;
-                         anc = Object.getPrototypeOf(anc)) {
-                        var d = Object.getOwnPropertyDescriptor(anc, name);
-                        if (d && d.get) return;
-                    }
-                    Object.defineProperty(elementProto, name, {
-                        configurable: true, get: getter
-                    });
-                }
-                function isFrameElement(el) {
-                    var tag = el && el.nodeName ? String(el.nodeName).toLowerCase() : '';
-                    return tag === 'iframe' || tag === 'frame' ||
-                           tag === 'object' || tag === 'embed';
-                }
-                defineFrameAccessor('contentDocument', function () {
-                    return isFrameElement(this) ? null : null;
-                });
-                defineFrameAccessor('contentWindow', function () {
-                    if (!isFrameElement(this)) return null;
-                    return {
-                        document: null,
-                        location: { href: '', replace: function () {}, assign: function () {} },
-                        postMessage: function () {},
-                        addEventListener: function () {},
-                        removeEventListener: function () {},
-                        focus: function () {},
-                        blur: function () {},
-                        close: function () {},
-                        closed: true
-                    };
-                });
-                if (!('dataset' in probe)) {
-                    Object.defineProperty(elementProto, 'dataset', {
-                        configurable: true,
-                        get: function () {
-                            var el = this;
-                            return new Proxy({}, {
-                                get: function (t, key) {
-                                    if (typeof key !== 'string') return undefined;
-                                    var v = el.getAttribute(camelToAttr(key));
-                                    return v == null ? undefined : v;
-                                },
-                                set: function (t, key, value) {
-                                    if (typeof key !== 'string') return false;
-                                    if (/-[a-z]/.test(key))
-                                        throw new SyntaxError(
-                                            "'-' must not be followed by a lowercase " +
-                                            'letter in a dataset name');
-                                    el.setAttribute(camelToAttr(key), String(value));
-                                    return true;
-                                },
-                                has: function (t, key) {
-                                    if (typeof key !== 'string') return false;
-                                    return el.hasAttribute(camelToAttr(key));
-                                },
-                                deleteProperty: function (t, key) {
-                                    if (typeof key !== 'string') return false;
-                                    el.removeAttribute(camelToAttr(key));
-                                    return true;
-                                },
-                                ownKeys: function () {
-                                    var out = [];
-                                    var attrs = el.attributes;
-                                    var n = attrs ? attrs.length : 0;
-                                    for (var i = 0; i < n; i++) {
-                                        var nm = attrs[i].name;
-                                        if (nm.indexOf('data-') === 0)
-                                            out.push(attrToCamel(nm));
-                                    }
-                                    return out;
-                                },
-                                getOwnPropertyDescriptor: function (t, key) {
-                                    if (typeof key !== 'string') return undefined;
-                                    if (!el.hasAttribute(camelToAttr(key))) return undefined;
-                                    return {
-                                        enumerable: true, configurable: true,
-                                        writable: true,
-                                        value: el.getAttribute(camelToAttr(key))
-                                    };
-                                }
-                            });
-                        }
-                    });
-                }
-            }
-        }
-    } catch (e) { }
 
     var streamNoop = function () {};
     var StreamAbortController = global.AbortController;
@@ -7109,10 +6937,10 @@
         } catch (e) {}
     }
 
-    var mediaProto = global.HTMLMediaElement && global.HTMLMediaElement.prototype;
-    if (mediaProto) {
+    var videoProto = global.HTMLVideoElement && global.HTMLVideoElement.prototype;
+    if (videoProto) {
         try {
-            Object.defineProperty(mediaProto, 'requestPictureInPicture', {
+            Object.defineProperty(videoProto, 'requestPictureInPicture', {
                 configurable: true, enumerable: true, writable: true,
                 value: function () {
                     if (typeof document !== 'undefined') {
@@ -7128,41 +6956,45 @@
             });
         } catch (e) {}
         try {
-            Object.defineProperty(mediaProto, 'disablePictureInPicture', {
+            Object.defineProperty(videoProto, 'disablePictureInPicture', {
                 configurable: true, enumerable: true, writable: true,
                 value: false
             });
         } catch (e) {}
         try {
-            Object.defineProperty(mediaProto, 'webkitSupportsFullscreen', {
+            Object.defineProperty(videoProto, 'webkitSupportsFullscreen', {
                 configurable: true, enumerable: true,
                 value: false
             });
-            Object.defineProperty(mediaProto, 'webkitDisplayingFullscreen', {
+            Object.defineProperty(videoProto, 'webkitDisplayingFullscreen', {
                 configurable: true, enumerable: true,
                 value: false
             });
-            Object.defineProperty(mediaProto, 'webkitPresentationMode', {
+            Object.defineProperty(videoProto, 'webkitPresentationMode', {
                 configurable: true, enumerable: true,
                 value: 'inline'
             });
-            Object.defineProperty(mediaProto, 'webkitSupportsPresentationMode', {
+            Object.defineProperty(videoProto, 'webkitSupportsPresentationMode', {
                 configurable: true, enumerable: true,
                 value: function () { return false; }
             });
-            Object.defineProperty(mediaProto, 'webkitEnterFullscreen', {
+            Object.defineProperty(videoProto, 'webkitEnterFullscreen', {
                 configurable: true, enumerable: true,
                 value: function () {}
             });
-            Object.defineProperty(mediaProto, 'webkitExitFullscreen', {
+            Object.defineProperty(videoProto, 'webkitExitFullscreen', {
                 configurable: true, enumerable: true,
                 value: function () {}
             });
-            Object.defineProperty(mediaProto, 'webkitSetPresentationMode', {
+            Object.defineProperty(videoProto, 'webkitSetPresentationMode', {
                 configurable: true, enumerable: true,
                 value: function () {}
             });
         } catch (e) {}
+    }
+
+    var mediaProto = global.HTMLMediaElement && global.HTMLMediaElement.prototype;
+    if (mediaProto) {
         if (!('remote' in mediaProto)) {
             try {
                 Object.defineProperty(mediaProto, 'remote', {
@@ -7197,100 +7029,6 @@
         }
         try {
             Object.defineProperty(mediaProto, 'disableRemotePlayback', {
-                configurable: true, enumerable: true, writable: true,
-                value: false
-            });
-        } catch (e) {}
-    }
-
-    var actualMediaProto = global.Element && global.Element.prototype;
-    if (actualMediaProto && actualMediaProto !== mediaProto) {
-        try {
-            Object.defineProperty(actualMediaProto, 'requestPictureInPicture', {
-                configurable: true, enumerable: true, writable: true,
-                value: function () {
-                    if (typeof document !== 'undefined') {
-                        try {
-                            Object.defineProperty(document, 'pictureInPictureElement', {
-                                configurable: true,
-                                value: this
-                            });
-                        } catch (e) {}
-                    }
-                    return Promise.resolve(this);
-                }
-            });
-        } catch (e) {}
-        try {
-            Object.defineProperty(actualMediaProto, 'disablePictureInPicture', {
-                configurable: true, enumerable: true, writable: true,
-                value: false
-            });
-        } catch (e) {}
-        try {
-            Object.defineProperty(actualMediaProto, 'webkitSupportsFullscreen', {
-                configurable: true, enumerable: true,
-                value: false
-            });
-            Object.defineProperty(actualMediaProto, 'webkitDisplayingFullscreen', {
-                configurable: true, enumerable: true,
-                value: false
-            });
-            Object.defineProperty(actualMediaProto, 'webkitPresentationMode', {
-                configurable: true, enumerable: true,
-                value: 'inline'
-            });
-            Object.defineProperty(actualMediaProto, 'webkitSupportsPresentationMode', {
-                configurable: true, enumerable: true,
-                value: function () { return false; }
-            });
-            Object.defineProperty(actualMediaProto, 'webkitEnterFullscreen', {
-                configurable: true, enumerable: true,
-                value: function () {}
-            });
-            Object.defineProperty(actualMediaProto, 'webkitExitFullscreen', {
-                configurable: true, enumerable: true,
-                value: function () {}
-            });
-            Object.defineProperty(actualMediaProto, 'webkitSetPresentationMode', {
-                configurable: true, enumerable: true,
-                value: function () {}
-            });
-        } catch (e) {}
-        if (!('remote' in actualMediaProto)) {
-            try {
-                Object.defineProperty(actualMediaProto, 'remote', {
-                    configurable: true, enumerable: true,
-                    get: function () {
-                        if (!this.__nd_remotePlayback) {
-                            Object.defineProperty(this, '__nd_remotePlayback', {
-                                configurable: true,
-                                value: {
-                                    state: 'disconnected',
-                                    onconnect: null,
-                                    onconnecting: null,
-                                    ondisconnect: null,
-                                    prompt: function () { return Promise.resolve(); },
-                                    watchAvailability: function (callback) {
-                                        if (typeof callback === 'function') {
-                                            try { callback(false); } catch (e) {}
-                                        }
-                                        return Promise.resolve(1);
-                                    },
-                                    cancelWatchAvailability: function () { return Promise.resolve(); },
-                                    addEventListener: function () {},
-                                    removeEventListener: function () {},
-                                    dispatchEvent: function () { return true; }
-                                }
-                            });
-                        }
-                        return this.__nd_remotePlayback;
-                    }
-                });
-            } catch (e) {}
-        }
-        try {
-            Object.defineProperty(actualMediaProto, 'disableRemotePlayback', {
                 configurable: true, enumerable: true, writable: true,
                 value: false
             });

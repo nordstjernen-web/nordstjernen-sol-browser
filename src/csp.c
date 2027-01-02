@@ -281,12 +281,36 @@ csp_path_matches(const char *src_path, const char *res_path)
 }
 
 static gboolean
+self_matches(const char *resource_url, const char *doc_url)
+{
+    if (ns_url_same_origin(resource_url, doc_url)) return TRUE;
+    g_autoptr(ns_url_parts) res = ns_url_parts_new(resource_url);
+    g_autoptr(ns_url_parts) doc = doc_url ? ns_url_parts_new(doc_url) : NULL;
+    if (!res || !doc || !res->hostname || !*res->hostname ||
+        !doc->hostname || !res->protocol || !doc->protocol ||
+        g_ascii_strcasecmp(res->hostname, doc->hostname) != 0)
+        return FALSE;
+    const char *res_default = default_port_for_scheme(res->protocol);
+    const char *doc_default = default_port_for_scheme(doc->protocol);
+    const char *res_port = res->port && *res->port ? res->port : res_default;
+    const char *doc_port = doc->port && *doc->port ? doc->port : doc_default;
+    if (strcmp(res_port, doc_port) != 0 &&
+        (strcmp(res_port, res_default) != 0 ||
+         strcmp(doc_port, doc_default) != 0))
+        return FALSE;
+    return g_ascii_strcasecmp(res->protocol, "https:") == 0 ||
+           g_ascii_strcasecmp(res->protocol, "wss:") == 0 ||
+           (g_ascii_strcasecmp(res->protocol, "ws:") == 0 &&
+            g_ascii_strcasecmp(doc->protocol, "http:") == 0);
+}
+
+static gboolean
 source_matches(const char *src, const char *resource_url, const char *doc_url)
 {
     if (!src || !*src) return FALSE;
     if (strcmp(src, "'none'") == 0) return FALSE;
     if (strcmp(src, "*") == 0)      return is_network_scheme_url(resource_url);
-    if (strcmp(src, "'self'") == 0) return ns_url_same_origin(resource_url, doc_url);
+    if (strcmp(src, "'self'") == 0) return self_matches(resource_url, doc_url);
     if (strcmp(src, "'unsafe-inline'") == 0 ||
         strcmp(src, "'unsafe-eval'") == 0   ||
         strcmp(src, "'wasm-unsafe-eval'") == 0 ||
@@ -299,7 +323,7 @@ source_matches(const char *src, const char *resource_url, const char *doc_url)
         g_ascii_strcasecmp(src, "ws:")    == 0 ||
         g_ascii_strcasecmp(src, "data:")  == 0 ||
         g_ascii_strcasecmp(src, "blob:")  == 0)
-        return url_scheme_matches(resource_url, src);
+        return scheme_part_matches(src, strlen(src) - 1, resource_url);
 
     const char *scheme_sep = strstr(src, "://");
     const char *src_host_start = scheme_sep ? scheme_sep + 3 : src;
@@ -338,7 +362,9 @@ source_matches(const char *src, const char *resource_url, const char *doc_url)
     gsize host_len = (gsize)(host_end - src_host_start);
     if (host_len == 0) return FALSE;
     gboolean host_ok;
-    if (host_len >= 2 && strncmp(src_host_start, "*.", 2) == 0) {
+    if (host_len == 1 && *src_host_start == '*') {
+        host_ok = TRUE;
+    } else if (host_len >= 2 && strncmp(src_host_start, "*.", 2) == 0) {
         const char *suffix = src_host_start + 1;
         gsize sfx_len = host_len - 1;
         gsize rh_len  = strlen(res->hostname);

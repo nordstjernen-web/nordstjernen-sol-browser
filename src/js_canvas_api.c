@@ -864,23 +864,6 @@ ns_api_define_members(JSContext *ctx, JSValueConst proto, int table)
     }
 }
 
-static void
-ns_api_set_tag(JSContext *ctx, JSValueConst obj, const char *tag)
-{
-    JSValue g = JS_GetGlobalObject(ctx);
-    JSValue sym = JS_GetPropertyStr(ctx, g, "Symbol");
-    JSValue tag_sym = JS_GetPropertyStr(ctx, sym, "toStringTag");
-    JSAtom atom = JS_ValueToAtom(ctx, tag_sym);
-    if (atom != JS_ATOM_NULL) {
-        JS_DefinePropertyValue(ctx, obj, atom, JS_NewString(ctx, tag),
-                               JS_PROP_CONFIGURABLE);
-        JS_FreeAtom(ctx, atom);
-    }
-    JS_FreeValue(ctx, tag_sym);
-    JS_FreeValue(ctx, sym);
-    JS_FreeValue(ctx, g);
-}
-
 JSValue
 ns_api_interface(JSContext *ctx, JSValueConst global, const char *name,
                  JSValue ctor, const char *parent)
@@ -891,7 +874,7 @@ ns_api_interface(JSContext *ctx, JSValueConst global, const char *name,
     JSValue proto = JS_IsObject(parent_proto) ? JS_NewObjectProto(ctx, parent_proto)
                                               : JS_NewObject(ctx);
     JS_SetConstructor(ctx, ctor, proto);
-    ns_api_set_tag(ctx, proto, name);
+    ns_js_set_tostring_tag(ctx, proto, name);
     if (JS_IsObject(parent_ctor)) JS_SetPrototype(ctx, ctor, parent_ctor);
     JS_DefinePropertyValueStr(ctx, global, name, ctor,
                               JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
@@ -1281,6 +1264,9 @@ ns_offscreen_sync_size(JSContext *ctx, JSValueConst obj)
     }
 }
 
+static JSValue ns_offscreen_new(JSContext *ctx, JSValueConst proto, double w,
+                                double h, guint64 link_id);
+
 static JSValue
 ns_offscreen_construct(JSContext *ctx, JSValueConst new_target, int argc,
                        JSValueConst *argv)
@@ -1307,7 +1293,7 @@ ns_offscreen_construct(JSContext *ctx, JSValueConst new_target, int argc,
     return obj;
 }
 
-JSValue
+static JSValue
 ns_offscreen_new(JSContext *ctx, JSValueConst proto, double w, double h,
                  guint64 link_id)
 {

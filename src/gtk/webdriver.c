@@ -18,6 +18,7 @@
 
 #include "../capability.h"
 #include "../libnordstjernen.h"
+#include "../netutil.h"
 #include "../proc_limits.h"
 #include "../rproc_http.h"
 #include "../version.h"
@@ -775,24 +776,6 @@ wd_history_current(const wd_window *w)
     return g_ptr_array_index(w->history, w->hist_index);
 }
 
-gboolean
-wd_renderer_nav_allowed(const char *from_url, const char *to_url)
-{
-    if (!to_url || !*to_url) return FALSE;
-    if (g_ascii_strncasecmp(to_url, "http://", 7) == 0 ||
-        g_ascii_strncasecmp(to_url, "https://", 8) == 0 ||
-        g_ascii_strncasecmp(to_url, "data:", 5) == 0 ||
-        g_ascii_strncasecmp(to_url, "blob:", 5) == 0 ||
-        g_ascii_strcasecmp(to_url, "about:blank") == 0)
-        return TRUE;
-    if (g_ascii_strncasecmp(to_url, "file:", 5) == 0)
-        return from_url && g_ascii_strncasecmp(from_url, "file:", 5) == 0;
-    if (g_ascii_strncasecmp(to_url, "about:", 6) == 0)
-        return from_url && g_ascii_strncasecmp(from_url, "about:", 6) == 0 &&
-               g_ascii_strcasecmp(from_url, "about:blank") != 0;
-    return FALSE;
-}
-
 static ns_rproc_http *
 wd_spawn_renderer(wd_session *s)
 {
@@ -862,7 +845,7 @@ wd_window_open(wd_session *s, wd_window *w, const char *url,
             wd_history_push(w, loaded);
         if (g_wd_log)
             g_printerr("[webdriver] loaded %s\n", loaded);
-        char *next = (pg.nav && wd_renderer_nav_allowed(loaded, pg.nav))
+        char *next = (pg.nav && ns_url_renderer_nav_allowed(loaded, pg.nav))
             ? g_strdup(pg.nav) : NULL;
         g_free(href);
         href = next;
@@ -913,7 +896,7 @@ wd_window_render_wheel(wd_session *s, wd_window *w,
     w->page_w = fr.page_w;
     w->page_h = fr.page_h;
     wd_answer_capabilities(w, fr.capability);
-    char *nav = (fr.nav && wd_renderer_nav_allowed(wd_history_current(w), fr.nav))
+    char *nav = (fr.nav && ns_url_renderer_nav_allowed(wd_history_current(w), fr.nav))
         ? g_strdup(fr.nav) : NULL;
     if (out && !nav) {
         *out = fr;
@@ -943,7 +926,7 @@ wd_window_tick(wd_session *s, wd_window *w)
     }
     wd_answer_capabilities(w, t.capability);
     char *nav = (t.nav && *t.nav &&
-                 wd_renderer_nav_allowed(wd_history_current(w), t.nav))
+                 ns_url_renderer_nav_allowed(wd_history_current(w), t.nav))
         ? g_strdup(t.nav) : NULL;
     gboolean changed = t.changed || t.animating;
     ns_rproc_http_tick_clear(&t);
@@ -1115,7 +1098,7 @@ wd_settle_after_input(wd_session *s, wd_window *w, char *href,
                       gint64 start_ms, wd_call *c)
 {
     w->navigated = FALSE;
-    if (href && *href && wd_renderer_nav_allowed(wd_history_current(w), href))
+    if (href && *href && ns_url_renderer_nav_allowed(wd_history_current(w), href))
         wd_window_open(s, w, href, FALSE, TRUE, TRUE);
     free(href);
     wd_window_render(s, w, NULL);
@@ -1123,7 +1106,7 @@ wd_settle_after_input(wd_session *s, wd_window *w, char *href,
         wd_wait_for_load(s, w, start_ms, c);
 }
 
-void
+static void
 wd_key_lookup(gunichar ch, gboolean shift_down, wd_key *k)
 {
     memset(k, 0, sizeof *k);
@@ -1887,7 +1870,7 @@ wd_window_reload(wd_session *s, wd_window *w, wd_call *c)
                 wd_window_open(s, w, url, FALSE, TRUE, FALSE);
             }
         } else {
-            char *nav = (pg.nav && wd_renderer_nav_allowed(url, pg.nav))
+            char *nav = (pg.nav && ns_url_renderer_nav_allowed(url, pg.nav))
                 ? g_strdup(pg.nav) : NULL;
             ns_rproc_http_page_clear(&pg);
             wd_window_new_document(w);
@@ -2205,7 +2188,7 @@ wd_pointer_release(wd_session *s, wd_window *w, int px, int py, int button,
     char *href = ns_rproc_http_release_button(w->proc, px, py, button, clicks,
                                               &changed, &newtab, &initiator);
     if (href && *href && newtab) {
-        if (wd_renderer_nav_allowed(wd_history_current(w), href)) {
+        if (ns_url_renderer_nav_allowed(wd_history_current(w), href)) {
             wd_window *nw = wd_window_new(s);
             if (nw) {
                 nw->initiator = g_strdup(initiator && *initiator ? initiator
@@ -2750,7 +2733,7 @@ wd_pointer_move_to(wd_session *s, wd_window *w, wd_source *src, double x,
 static void
 wd_follow(wd_session *s, wd_window *w, char *nav, wd_call *c)
 {
-    if (nav && *nav && wd_renderer_nav_allowed(wd_history_current(w), nav)) {
+    if (nav && *nav && ns_url_renderer_nav_allowed(wd_history_current(w), nav)) {
         wd_window_open(s, w, nav, FALSE, TRUE, TRUE);
         wd_wait_for_load(s, w, wd_now_ms(), c);
     }

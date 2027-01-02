@@ -1382,18 +1382,6 @@ wg_gpu_getPreferredCanvasFormat(JSContext *ctx, JSValueConst this_val,
     return JS_NewString(ctx, "bgra8unorm");
 }
 
-static int
-wg_canvas_dim(const ns_node *canvas, const char *name, int defv)
-{
-    if (!canvas) return defv;
-    const char *s = ns_element_get_attr(canvas, name);
-    if (!s || !*s) return defv;
-    long v = strtol(s, NULL, 10);
-    if (v <= 0) return defv;
-    if (v > 8192) v = 8192;
-    return (int)v;
-}
-
 static const struct { const char *name; WGPUTextureFormat fmt; } wg_texture_formats[] = {
     { "r8unorm", WGPUTextureFormat_R8Unorm },
     { "r8snorm", WGPUTextureFormat_R8Snorm },
@@ -2445,8 +2433,8 @@ wg_ctx_release_gpu(ns_wg_context *c)
 static gboolean
 wg_ctx_ensure_target(ns_wg_context *c)
 {
-    int w = wg_canvas_dim(c->canvas, "width", 300);
-    int h = wg_canvas_dim(c->canvas, "height", 150);
+    int w = ns_gl_canvas_dim(c->canvas, "width", 300);
+    int h = ns_gl_canvas_dim(c->canvas, "height", 150);
     if (c->target && w == c->w && h == c->h) return TRUE;
     wg_ctx_release_gpu(c);
     c->w = w; c->h = h;
@@ -2611,19 +2599,6 @@ wg_sv(const char *s)
     return v;
 }
 
-static char *
-wg_get_string(JSContext *ctx, JSValueConst obj, const char *key)
-{
-    JSValue v = JS_GetPropertyStr(ctx, obj, key);
-    char *out = NULL;
-    if (JS_IsString(v)) {
-        const char *s = JS_ToCString(ctx, v);
-        if (s) { out = g_strdup(s); JS_FreeCString(ctx, s); }
-    }
-    JS_FreeValue(ctx, v);
-    return out;
-}
-
 #define NS_WG_MAX_CONSTANTS 64
 
 typedef struct {
@@ -2698,14 +2673,14 @@ wg_read_stencil_face(JSContext *ctx, JSValueConst ds, const char *key,
     out->failOp = out->depthFailOp = out->passOp = WGPUStencilOperation_Keep;
     JSValue f = JS_GetPropertyStr(ctx, ds, key);
     if (JS_IsObject(f)) {
-        char *s = wg_get_string(ctx, f, "compare");
+        char *s = ns_js_get_string_prop(ctx, f, "compare");
         if (s) out->compare = wg_compare_func(s);
         if (out->compare == WGPUCompareFunction_Undefined)
             out->compare = WGPUCompareFunction_Always;
         g_free(s);
-        s = wg_get_string(ctx, f, "failOp"); out->failOp = wg_stencil_op(s); g_free(s);
-        s = wg_get_string(ctx, f, "depthFailOp"); out->depthFailOp = wg_stencil_op(s); g_free(s);
-        s = wg_get_string(ctx, f, "passOp"); out->passOp = wg_stencil_op(s); g_free(s);
+        s = ns_js_get_string_prop(ctx, f, "failOp"); out->failOp = wg_stencil_op(s); g_free(s);
+        s = ns_js_get_string_prop(ctx, f, "depthFailOp"); out->depthFailOp = wg_stencil_op(s); g_free(s);
+        s = ns_js_get_string_prop(ctx, f, "passOp"); out->passOp = wg_stencil_op(s); g_free(s);
     }
     JS_FreeValue(ctx, f);
 }
@@ -3037,11 +3012,11 @@ wg_device_createRenderPipeline(JSContext *ctx, JSValueConst this_val,
         else if (cs && strcmp(cs, "front") == 0) desc.primitive.cullMode = WGPUCullMode_Front;
         if (cs) JS_FreeCString(ctx, cs);
         JS_FreeValue(ctx, jcull);
-        char *ff = wg_get_string(ctx, jprim, "frontFace");
+        char *ff = ns_js_get_string_prop(ctx, jprim, "frontFace");
         desc.primitive.frontFace = (ff && strcmp(ff, "cw") == 0)
             ? WGPUFrontFace_CW : WGPUFrontFace_CCW;
         g_free(ff);
-        char *sif = wg_get_string(ctx, jprim, "stripIndexFormat");
+        char *sif = ns_js_get_string_prop(ctx, jprim, "stripIndexFormat");
         if (sif && strcmp(sif, "uint16") == 0)
             desc.primitive.stripIndexFormat = WGPUIndexFormat_Uint16;
         else if (sif && strcmp(sif, "uint32") == 0)
@@ -3627,7 +3602,7 @@ wg_read_texcopy(JSContext *ctx, JSValueConst v, WGPUTexelCopyTextureInfo *out,
     JSValue jmip = JS_GetPropertyStr(ctx, v, "mipLevel");
     if (!JS_IsUndefined(jmip)) JS_ToUint32(ctx, &out->mipLevel, jmip);
     JS_FreeValue(ctx, jmip);
-    char *aspect = wg_get_string(ctx, v, "aspect");
+    char *aspect = ns_js_get_string_prop(ctx, v, "aspect");
     if (aspect && strcmp(aspect, "depth-only") == 0)
         out->aspect = WGPUTextureAspect_DepthOnly;
     else if (aspect && strcmp(aspect, "stencil-only") == 0)

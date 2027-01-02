@@ -586,18 +586,14 @@ ns_image_bitmap_from_blob(JSContext *ctx, JSValueConst src, int *out_w, int *out
 static void
 ns_reject_image_decode(JSContext *ctx, JSValue resolvers[2])
 {
-    JSValue exc = ns_make_dom_exception(ctx, "InvalidStateError",
-        "The source image could not be decoded.");
-    JS_Call(ctx, resolvers[1], JS_UNDEFINED, 1, &exc);
-    JS_FreeValue(ctx, exc);
-    JS_FreeValue(ctx, resolvers[0]);
-    JS_FreeValue(ctx, resolvers[1]);
+    ns_js_promise_reject(ctx, resolvers,
+        "InvalidStateError: The source image could not be decoded.");
 }
 
 JSValue
 ns_canvas_throw_dom(JSContext *ctx, const char *name, const char *msg)
 {
-    return JS_Throw(ctx, ns_make_dom_exception(ctx, name, msg));
+    return JS_Throw(ctx, ns_js_error_new(ctx, name, msg));
 }
 
 gboolean
@@ -678,7 +674,7 @@ ns_window_create_image_bitmap(JSContext *ctx, JSValueConst this_val,
     }
     if (crop && (rw <= 0 || rh <= 0 || rw > 32767 || rh > 32767)) {
         cairo_surface_destroy(surf);
-        ns_js_promise_reject(ctx, resolvers, "createImageBitmap: invalid crop size");
+        ns_js_promise_reject(ctx, resolvers, "RangeError: createImageBitmap: invalid crop size");
         return promise;
     }
     if (crop) {
@@ -781,6 +777,18 @@ ns_canvas_dim_from_attr(const ns_node *el, const char *name, int defv)
     int n = ns_parse_int(v, defv, 0, 8192);
     if (n < 1) return defv;
     return n;
+}
+
+int
+ns_gl_canvas_dim(const ns_node *canvas, const char *name, int defv)
+{
+    if (!canvas) return defv;
+    const char *s = ns_element_get_attr(canvas, name);
+    if (!s || !*s) return defv;
+    long v = strtol(s, NULL, 10);
+    if (v <= 0) return defv;
+    if (v > 8192) v = 8192;
+    return (int)v;
 }
 
 static double

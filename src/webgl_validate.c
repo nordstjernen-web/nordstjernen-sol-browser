@@ -24,7 +24,7 @@ ns_wgl_components(int format)
     }
 }
 
-int
+static int
 ns_wgl_type_bytes(int type)
 {
     switch (type) {
@@ -36,7 +36,7 @@ ns_wgl_type_bytes(int type)
     }
 }
 
-size_t
+static size_t
 ns_wgl_pixel_bytes(int format, int type)
 {
     switch (type) {
@@ -100,7 +100,7 @@ ns_wgl_transfer_bytes(const ns_wgl_pixel_store *store, int w, int h, int depth,
     return total;
 }
 
-bool
+static bool
 ns_wgl_flip_fits(int w, int h, int bpp, size_t len)
 {
     size_t row, total;

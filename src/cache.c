@@ -86,7 +86,6 @@ restrict_to_owner(const char *path, gboolean is_dir)
 #define NS_CACHE_STALE_WHILE_REVALIDATE_MAX_SECONDS (7 * 24 * 60 * 60)
 
 static void delete_key(const char *key);
-static void cache_rmrf(const char *path);
 static void evict_aged_out(void);
 static void evict_to_cap(void);
 
@@ -330,7 +329,7 @@ cache_schema(void)
         if (!cache_exec("DROP TABLE IF EXISTS entries")) return FALSE;
         if (g_cache_dir) {
             char *bodies = g_build_filename(g_cache_dir, "bodies", NULL);
-            cache_rmrf(bodies);
+            ns_remove_tree(bodies);
             g_free(bodies);
         }
     }
@@ -426,9 +425,10 @@ ns_cache_shutdown(void)
     recent_clear();
 }
 
-static void
-cache_rmrf(const char *path)
+void
+ns_remove_tree(const char *path)
 {
+    if (!path) return;
     if (g_file_test(path, G_FILE_TEST_IS_SYMLINK) ||
         !g_file_test(path, G_FILE_TEST_IS_DIR)) {
         g_unlink(path);
@@ -439,7 +439,7 @@ cache_rmrf(const char *path)
         const char *name;
         while ((name = g_dir_read_name(dir))) {
             char *child = g_build_filename(path, name, NULL);
-            cache_rmrf(child);
+            ns_remove_tree(child);
             g_free(child);
         }
         g_dir_close(dir);
@@ -457,7 +457,7 @@ ns_cache_clear(void)
         cache_exec("DELETE FROM entries");
     if (g_cache_dir) {
         char *bodies = g_build_filename(g_cache_dir, "bodies", NULL);
-        cache_rmrf(bodies);
+        ns_remove_tree(bodies);
         g_free(bodies);
     }
 }
@@ -515,7 +515,7 @@ parse_http_date(const char *s)
     } else if (sscanf(p, "%d%c%3s%c%d %d:%d:%d",
                       &day, &sep, mon, &sep, &year, &hh, &mm, &ss) == 8) {
         if (year < 100) year += (year < 70 ? 2000 : 1900);
-    } else if (sscanf(p, "%3s %d %d:%d:%d %d",
+    } else if (sscanf(p, "%*3s %3s %d %d:%d:%d %d",
                       mon, &day, &hh, &mm, &ss, &year) == 6) {
     } else {
         return 0;

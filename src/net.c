@@ -468,27 +468,6 @@ ns_net_data_path(char **slot, const char *basename)
     return *slot;
 }
 
-static void
-ns_rmrf(const char *path)
-{
-    if (!path) return;
-    GDir *dir = g_dir_open(path, 0, NULL);
-    if (dir) {
-        const char *name;
-        while ((name = g_dir_read_name(dir))) {
-            char *child = g_build_filename(path, name, NULL);
-            if (g_file_test(child, G_FILE_TEST_IS_DIR) &&
-                !g_file_test(child, G_FILE_TEST_IS_SYMLINK))
-                ns_rmrf(child);
-            else
-                g_unlink(child);
-            g_free(child);
-        }
-        g_dir_close(dir);
-    }
-    g_rmdir(path);
-}
-
 static gboolean
 ns_net_is_private(void)
 {
@@ -1506,8 +1485,8 @@ ns_net_site_storage_clear(void)
     char *base = g_build_filename(g_get_user_data_dir(), NS_APP_DIR_NAME, NULL);
     char *localstorage = g_build_filename(base, "localstorage", NULL);
     char *indexeddb    = g_build_filename(base, "indexeddb", NULL);
-    ns_rmrf(localstorage);
-    ns_rmrf(indexeddb);
+    ns_remove_tree(localstorage);
+    ns_remove_tree(indexeddb);
     g_free(localstorage);
     g_free(indexeddb);
     g_free(base);
@@ -1518,10 +1497,11 @@ ns_cookie_js_partition(const char *url, const char *top_url)
 {
     if (!ns_url_is_http_or_https(url))
         return NULL;
-    if (!top_url || !*top_url || ns_url_is_same_site(url, top_url))
-        return ns_url_site_from(url);
     const ns_config *cfg = ns_config_get();
     ns_cookie_policy policy = cfg ? cfg->cookie_policy : NS_COOKIE_FIRST_PARTY;
+    if (policy == NS_COOKIE_NEVER) return NULL;
+    if (!top_url || !*top_url || ns_url_is_same_site(url, top_url))
+        return ns_url_site_from(url);
     if (policy != NS_COOKIE_ALWAYS)
         return NULL;
     return ns_url_site_from(top_url);
@@ -4331,10 +4311,8 @@ decode_data_uri_budgeted(const char *data,
     if (too_large) *too_large = FALSE;
     for (const char *p = data; *p; p++) {
         guint8 b;
-        if (*p == '%') {
-            if (!g_ascii_isxdigit((guchar)p[1]) ||
-                !g_ascii_isxdigit((guchar)p[2]))
-                return FALSE;
+        if (*p == '%' && g_ascii_isxdigit((guchar)p[1]) &&
+            g_ascii_isxdigit((guchar)p[2])) {
             b = (guint8)((g_ascii_xdigit_value(p[1]) << 4) |
                          g_ascii_xdigit_value(p[2]));
             p += 2;
@@ -5021,37 +4999,6 @@ maybe_guess_ftp_content_type(ns_response *resp)
 }
 
 static char *
-file_url_resolved_path(const char *path)
-{
-    if (!path) return NULL;
-#ifdef G_OS_WIN32
-    wchar_t *wpath = g_utf8_to_utf16(path, -1, NULL, NULL, NULL);
-    if (!wpath) return NULL;
-    HANDLE h = CreateFileW(wpath, 0,
-                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                           NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
-    g_free(wpath);
-    if (h == INVALID_HANDLE_VALUE) return NULL;
-    wchar_t buf[32768];
-    DWORD n = GetFinalPathNameByHandleW(h, buf, G_N_ELEMENTS(buf),
-                                        FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
-    CloseHandle(h);
-    if (n == 0 || n >= G_N_ELEMENTS(buf)) return NULL;
-    const wchar_t *start = buf;
-    if (wcsncmp(start, L"\\\\?\\", 4) == 0) start += 4;
-    char *utf8 = g_utf16_to_utf8((const gunichar2 *)start, -1, NULL, NULL, NULL);
-    char *out = utf8 ? g_canonicalize_filename(utf8, NULL) : NULL;
-    g_free(utf8);
-    return out;
-#else
-    char *r = realpath(path, NULL);
-    char *out = r ? g_strdup(r) : NULL;
-    free(r);
-    return out;
-#endif
-}
-
-static char *
 file_url_canonical_path(const char *url)
 {
     g_autofree char *bare = g_strdup(url);
@@ -5093,8 +5040,8 @@ ns_file_access_allowed(const char *url, const char *top_url,
     g_autofree char *dir = file_url_directory(top_url);
     g_autofree char *canon = file_url_canonical_path(url);
     if (dir && canon && g_str_has_prefix(canon, dir)) {
-        g_autofree char *real_dir = file_url_resolved_path(dir);
-        g_autofree char *real_canon = file_url_resolved_path(canon);
+        g_autofree char *real_dir = ns_path_resolve_links(dir);
+        g_autofree char *real_canon = ns_path_resolve_links(canon);
         if (real_dir && real_canon) {
             g_autofree char *real_prefix = g_str_has_suffix(real_dir, G_DIR_SEPARATOR_S)
                 ? g_strdup(real_dir)
@@ -6080,22 +6027,6 @@ about_page_is_privileged(const char *page)
 }
 
 static gboolean
-about_page_is_settings_page(const char *url)
-{
-    if (!url || g_ascii_strncasecmp(url, "about:", 6) != 0) return FALSE;
-    const char *page = url + 6;
-    gsize len = 0;
-    if (g_ascii_strncasecmp(page, "settings", 8) == 0)
-        len = 8;
-    else if (g_ascii_strncasecmp(page, "config", 6) == 0)
-        len = 6;
-    else
-        return FALSE;
-    char c = page[len];
-    return c == '\0' || c == '?' || c == '#';
-}
-
-static gboolean
 about_page_is_settings_api(const char *url)
 {
     if (!url || g_ascii_strncasecmp(url, "about:", 6) != 0) return FALSE;
@@ -6117,7 +6048,7 @@ about_request_refused(const char *url, const char *top_url,
                       gboolean is_navigation)
 {
     if (about_page_is_settings_api(url))
-        return is_navigation || !about_page_is_settings_page(top_url);
+        return is_navigation || !ns_url_is_settings_page(top_url);
     if (ns_net_url_is_chrome_page(top_url)) return FALSE;
     if (ns_net_url_is_privileged_page(url)) return TRUE;
     return !is_navigation && ns_net_url_is_chrome_page(url);
@@ -8212,7 +8143,6 @@ ns_fetch_sync_hop(const char *url, const char *top_url, const char *method,
 
     gboolean revalidated_from_cache = FALSE;
     if (transport_ok && request_http && is_simple_get(method) &&
-        !header_ctx.set_cookie_seen &&
         !resp->tls_warning) {
         const char *raw_block = header_ctx.raw ? header_ctx.raw->str : NULL;
         g_autofree char *all_vary = ns_net_raw_header_values(raw_block, "Vary");
@@ -8236,6 +8166,7 @@ ns_fetch_sync_hop(const char *url, const char *top_url, const char *method,
             response_restore_policy_headers(resp, cached->policy_headers);
         } else if (resp->status > 0 && resp->status < 300 &&
                    resp->body && resp->body->len > 0 &&
+                   !header_ctx.set_cookie_seen &&
                    !header_ctx.cache_cleared &&
                    !(no_cors_request &&
                      ns_net_corp_blocks(url, top_url,

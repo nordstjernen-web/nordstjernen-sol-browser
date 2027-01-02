@@ -153,6 +153,8 @@ ns_camera_release(void)
     }
 }
 
+static ns_texture *ns_camera_next_frame(ns_camera *cam);
+
 ns_texture *
 ns_camera_current_frame(guint *serial)
 {
@@ -355,7 +357,7 @@ ns_camera_open(const char *device)
     return cam;
 }
 
-ns_texture *
+static ns_texture *
 ns_camera_next_frame(ns_camera *cam)
 {
     if (!cam || !cam->streaming) return NULL;

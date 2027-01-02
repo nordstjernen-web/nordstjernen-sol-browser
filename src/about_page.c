@@ -105,7 +105,7 @@ about_js_escape(const char *s)
     return g_string_free(out, FALSE);
 }
 
-char *
+static char *
 ns_about_localize(const char *template_text)
 {
     GString *out = g_string_new(NULL);

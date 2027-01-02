@@ -452,6 +452,7 @@ gboolean ns_box_scroll_snap_viewport(ns_box *root, const ns_style *s,
 ns_box *ns_box_hit_scrollbar(ns_box *root, double x, double y,
                              double *lx, double *ly);
 
+const ns_box *ns_box_for_node(const ns_box *root, const ns_node *node);
 gboolean ns_box_clips_out_point(const ns_box *b, double x, double y);
 gboolean ns_box_overflow_is_viewports(const ns_box *b);
 

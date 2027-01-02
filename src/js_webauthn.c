@@ -99,7 +99,7 @@ ns_webauthn_rejected(JSContext *ctx, const char *name, const char *message)
     JSValue resolving[2];
     JSValue promise = JS_NewPromiseCapability(ctx, resolving);
     if (JS_IsException(promise)) return promise;
-    JSValue err = ns_make_dom_exception(ctx, name, message);
+    JSValue err = ns_js_error_new(ctx, name, message);
     JSValue r = JS_Call(ctx, resolving[1], JS_UNDEFINED, 1, &err);
     JS_FreeValue(ctx, r);
     JS_FreeValue(ctx, err);
@@ -261,7 +261,7 @@ ns_webauthn_settle(ns_js *js, JSContext *ctx, JSValueConst item)
         JSValue message = JS_GetPropertyStr(ctx, item, "message");
         const char *n = JS_IsString(name) ? JS_ToCString(ctx, name) : NULL;
         const char *m = JS_IsString(message) ? JS_ToCString(ctx, message) : NULL;
-        arg = ns_make_dom_exception(pctx, n ? n : "NotAllowedError",
+        arg = ns_js_error_new(pctx, n ? n : "NotAllowedError",
             m ? m : "The operation either timed out or was not allowed.");
         if (n) JS_FreeCString(ctx, n);
         if (m) JS_FreeCString(ctx, m);

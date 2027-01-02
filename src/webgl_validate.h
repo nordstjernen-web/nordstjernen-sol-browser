@@ -22,12 +22,9 @@ typedef struct {
 } ns_wgl_pixel_store;
 
 int ns_wgl_components(int format);
-int ns_wgl_type_bytes(int type);
-size_t ns_wgl_pixel_bytes(int format, int type);
 size_t ns_wgl_tight_bytes(int w, int h, int format, int type);
 size_t ns_wgl_transfer_bytes(const ns_wgl_pixel_store *store, int w, int h,
                              int depth, int format, int type);
-bool ns_wgl_flip_fits(int w, int h, int bpp, size_t len);
 bool ns_wgl_flip_safe(bool flip_y, int w, int h, int format, int type,
                       size_t need, size_t len);
 

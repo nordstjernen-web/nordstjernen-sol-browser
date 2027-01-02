@@ -1460,7 +1460,6 @@ static GHashTable *g_contains_block_media_cache;
 static GHashTable *g_select_width_cache;
 
 static const ns_node *layout_slot_host(const ns_node *slot);
-static const ns_node *layout_shadow_root(const ns_node *host);
 static gboolean slot_is_first_of_name(const ns_node *slot,
                                       const ns_node *shadow_root,
                                       const char *name);
@@ -1492,7 +1491,7 @@ static gboolean
 slot_assigns_block_media(const ns_node *slot, GHashTable *styles, int depth)
 {
     const ns_node *host = layout_slot_host(slot);
-    const ns_node *sr = host ? layout_shadow_root(host) : NULL;
+    const ns_node *sr = host ? ns_element_shadow_root(host) : NULL;
     if (!sr) return FALSE;
     const char *slot_name = ns_element_get_attr(slot, "name");
     if (!slot_is_first_of_name(slot, sr, slot_name)) return FALSE;
@@ -1511,7 +1510,7 @@ contains_block_media_depth(const ns_node *n, GHashTable *styles, int depth)
 {
     if (!n || depth >= NS_LAYOUT_MAX_DEPTH || n->kind != NS_NODE_ELEMENT)
         return FALSE;
-    const ns_node *shadow_root = layout_shadow_root(n);
+    const ns_node *shadow_root = ns_element_shadow_root(n);
     const ns_node *first = shadow_root ? shadow_root->first_child : n->first_child;
     for (const ns_node *c = first; c; c = c->next_sibling) {
         if (c->kind == NS_NODE_ELEMENT && ns_node_is_tag(c, NS_TAG_SLOT)) {
@@ -1577,7 +1576,7 @@ is_inline_dom(const ns_node *n, GHashTable *styles)
     if (n->kind != NS_NODE_ELEMENT) return FALSE;
     if (ns_node_is_tag(n, NS_TAG_SLOT)) return FALSE;
     if (node_has_media_metadata(n)) return FALSE;
-    if (layout_shadow_root(n)) {
+    if (ns_element_shadow_root(n)) {
         const ns_style *hs = g_hash_table_lookup(styles, n);
         if (!hs || style_is_none(hs) || style_is_block_level(hs) ||
             style_is_absolute_or_fixed(hs))
@@ -4888,7 +4887,7 @@ collect_walk_assigned(const ns_node *slot, collector_ctx *ctx, int depth)
 {
     if (!slot || !slot->name || !ns_node_is_tag(slot, NS_TAG_SLOT)) return FALSE;
     const ns_node *host = layout_slot_host(slot);
-    const ns_node *sr = host ? layout_shadow_root(host) : NULL;
+    const ns_node *sr = host ? ns_element_shadow_root(host) : NULL;
     if (!sr) return FALSE;
     const char *slot_name = ns_element_get_attr(slot, "name");
     if (!slot_is_first_of_name(slot, sr, slot_name)) return FALSE;
@@ -5665,7 +5664,7 @@ collect_walk(const ns_node *n, collector_ctx *ctx, int depth)
         !(pseudo_blocks && g_pseudo_block_before))
         append_pseudo_inline(ctx, s->before, n);
 
-    const ns_node *shadow_root = layout_shadow_root(n);
+    const ns_node *shadow_root = ns_element_shadow_root(n);
     if (shadow_root) {
         for (const ns_node *c = shadow_root->first_child; c; c = c->next_sibling)
             collect_walk(c, ctx, depth + 1);
@@ -7429,16 +7428,6 @@ build_pseudo_inline_for(const ns_style *ps, const ns_node *host,
 static int g_build_block_depth;
 
 static const ns_node *
-layout_shadow_root(const ns_node *host)
-{
-    if (!host || host->kind != NS_NODE_ELEMENT) return NULL;
-    for (const ns_node *c = host->first_child; c; c = c->next_sibling)
-        if (c->kind == NS_NODE_ELEMENT && ns_element_has_shadow_marker(c))
-            return c;
-    return NULL;
-}
-
-static const ns_node *
 layout_slot_host(const ns_node *slot)
 {
     for (const ns_node *p = slot ? slot->parent : NULL; p; p = p->parent)
@@ -7477,7 +7466,7 @@ layout_flat_parent(const ns_node *n)
 {
     const ns_node *p = n ? n->parent : NULL;
     if (!p || n->kind != NS_NODE_ELEMENT) return p;
-    const ns_node *sr = layout_shadow_root(p);
+    const ns_node *sr = ns_element_shadow_root(p);
     if (!sr || sr == n) return p;
     const char *name = ns_element_get_attr(n, "slot");
     const ns_node *slot = layout_find_slot(sr, name ? name : "", 0);
@@ -7495,7 +7484,7 @@ ns_layout_node_unslotted(const ns_node *n)
 {
     const ns_node *p = n ? n->parent : NULL;
     if (!p || n->kind != NS_NODE_ELEMENT) return FALSE;
-    const ns_node *sr = layout_shadow_root(p);
+    const ns_node *sr = ns_element_shadow_root(p);
     if (!sr || sr == n) return FALSE;
     const char *name = ns_element_get_attr(n, "slot");
     return layout_find_slot(sr, name ? name : "", 0) == NULL;
@@ -7810,7 +7799,7 @@ append_slot_assigned(ns_box *block, const ns_node *slot, GHashTable *styles,
 {
     if (!slot || !slot->name || !ns_node_is_tag(slot, NS_TAG_SLOT)) return FALSE;
     const ns_node *host = layout_slot_host(slot);
-    const ns_node *sr = host ? layout_shadow_root(host) : NULL;
+    const ns_node *sr = host ? ns_element_shadow_root(host) : NULL;
     if (!sr) return FALSE;
     const char *slot_name = ns_element_get_attr(slot, "name");
     if (!slot_is_first_of_name(slot, sr, slot_name)) return FALSE;
@@ -7837,7 +7826,7 @@ static void
 append_node_children(ns_box *block, const ns_node *n, GHashTable *styles,
                      gboolean blockify_children, ns_box **pending_before)
 {
-    const ns_node *shadow_root = layout_shadow_root(n);
+    const ns_node *shadow_root = ns_element_shadow_root(n);
     if (!append_slot_assigned(block, n, styles, blockify_children,
                               pending_before))
         append_contents_range(block,
@@ -8245,7 +8234,7 @@ build_block_impl(const ns_node *n, GHashTable *styles)
 
     if (ns_node_is_tag(n, NS_TAG_SLOT)) {
         const ns_node *host = layout_slot_host(n);
-        const ns_node *sr = host ? layout_shadow_root(host) : NULL;
+        const ns_node *sr = host ? ns_element_shadow_root(host) : NULL;
         const char *slot_name = ns_element_get_attr(n, "name");
         ns_box *sbox = box_new(NS_BOX_BLOCK);
         sbox->dom = n;
@@ -8317,7 +8306,7 @@ build_block_impl(const ns_node *n, GHashTable *styles)
         g_inline_skip_node = rendered_legend;
     }
 
-    const ns_node *shadow_host_root = layout_shadow_root(n);
+    const ns_node *shadow_host_root = ns_element_shadow_root(n);
     const ns_node *c = shadow_host_root ? shadow_host_root->first_child
                                         : n->first_child;
     const ns_node *details_first = c;
@@ -10676,21 +10665,6 @@ inline_box_form_hit(const ns_box *box, double local_x, double local_y,
     return field_hit;
 }
 
-static const char *
-overflow_axis_keyword(const ns_style *s, ns_css_prop axis)
-{
-    return ns_style_overflow_keyword(s, axis);
-}
-
-static gboolean
-overflow_kw_clips(const char *ov)
-{
-    return ov && (g_ascii_strcasecmp(ov, "hidden") == 0 ||
-                  g_ascii_strcasecmp(ov, "clip")   == 0 ||
-                  g_ascii_strcasecmp(ov, "auto")   == 0 ||
-                  g_ascii_strcasecmp(ov, "scroll") == 0);
-}
-
 static gboolean
 overflow_kw_scrolls(const char *ov)
 {
@@ -10715,14 +10689,14 @@ box_clips_children(const ns_box *b)
     if (b->kind != NS_BOX_BLOCK && b->kind != NS_BOX_TABLE_CAPTION &&
         b->kind != NS_BOX_TABLE_CELL) return FALSE;
     if (box_is_closed_details_content(b)) return TRUE;
-    return overflow_kw_clips(overflow_axis_keyword(b->style, NS_CSS_OVERFLOW_X)) ||
-           overflow_kw_clips(overflow_axis_keyword(b->style, NS_CSS_OVERFLOW_Y));
+    return ns_css_overflow_clips(ns_style_overflow_keyword(b->style, NS_CSS_OVERFLOW_X)) ||
+           ns_css_overflow_clips(ns_style_overflow_keyword(b->style, NS_CSS_OVERFLOW_Y));
 }
 
 static gboolean
 overflow_kw_scroll_container(const char *ov)
 {
-    return overflow_kw_clips(ov) && g_ascii_strcasecmp(ov, "clip") != 0;
+    return ns_css_overflow_clips(ov) && g_ascii_strcasecmp(ov, "clip") != 0;
 }
 
 static gboolean
@@ -10730,9 +10704,9 @@ box_is_scroll_container(const ns_box *b)
 {
     if (!box_clips_children(b)) return FALSE;
     return overflow_kw_scroll_container(
-               overflow_axis_keyword(b->style, NS_CSS_OVERFLOW_X)) ||
+               ns_style_overflow_keyword(b->style, NS_CSS_OVERFLOW_X)) ||
            overflow_kw_scroll_container(
-               overflow_axis_keyword(b->style, NS_CSS_OVERFLOW_Y));
+               ns_style_overflow_keyword(b->style, NS_CSS_OVERFLOW_Y));
 }
 
 static gboolean
@@ -13134,7 +13108,7 @@ textarea_intrinsic_size(const ns_node *dom, const ns_style *s,
     *inline_size = ceil(avg * textarea_dimension_attr(dom, "cols", 20));
     *block_size = textarea_dimension_attr(dom, "rows", 2) *
                   inline_line_height(s);
-    if (overflow_kw_scrolls(overflow_axis_keyword(s, NS_CSS_OVERFLOW_Y)))
+    if (overflow_kw_scrolls(ns_style_overflow_keyword(s, NS_CSS_OVERFLOW_Y)))
         *inline_size += textarea_scrollbar_px(s);
     if (keyword_is(s->values[NS_CSS_OVERFLOW_X], "scroll"))
         *block_size += textarea_scrollbar_px(s);
@@ -15254,8 +15228,8 @@ static gboolean
 flex_container_scrolls(const ns_box *box)
 {
     if (!box->style) return FALSE;
-    return overflow_kw_scrolls(overflow_axis_keyword(box->style, NS_CSS_OVERFLOW_X)) ||
-           overflow_kw_scrolls(overflow_axis_keyword(box->style, NS_CSS_OVERFLOW_Y));
+    return overflow_kw_scrolls(ns_style_overflow_keyword(box->style, NS_CSS_OVERFLOW_X)) ||
+           overflow_kw_scrolls(ns_style_overflow_keyword(box->style, NS_CSS_OVERFLOW_Y));
 }
 
 static void
@@ -15878,7 +15852,7 @@ layout_flex_row(ns_box *box, double cw,
             double pre_h = c->content_height;
             c->content_height = flex_item_stretched_height(c, cross_size, cw);
             if (c->content_height < pre_h - 0.01 && c->style &&
-                overflow_kw_scrolls(overflow_axis_keyword(c->style,
+                overflow_kw_scrolls(ns_style_overflow_keyword(c->style,
                                                           NS_CSS_OVERFLOW_Y))) {
                 c->scrolls = TRUE;
                 if (pre_h - c->content_height > c->scroll_max_y)
@@ -16218,11 +16192,16 @@ layout_flex_row_wrap(ns_box *box, double cw,
                 ns_box *c = items->pdata[fl->start + k];
                 if (dy != 0) shift_box_tree(c, 0, dy);
                 if (per_line > 0.5) {
-                    const char *eff_align = align;
-                    const char *as = c->style
-                        ? ns_style_keyword(c->style, NS_CSS_ALIGN_SELF) : NULL;
-                    if (as && strcmp(as, "auto") != 0) eff_align = as;
-                    if (flex_align_stretches(eff_align) &&
+                    const char *eff_align = flex_item_align(c, align);
+                    gboolean mt_auto = c->style &&
+                        keyword_is(c->style->values[NS_CSS_MARGIN_TOP], "auto");
+                    gboolean mb_auto = c->style &&
+                        keyword_is(c->style->values[NS_CSS_MARGIN_BOTTOM], "auto");
+                    if (mt_auto || mb_auto) {
+                        if (mt_auto)
+                            shift_box_tree(c, 0, mb_auto ? per_line / 2.0
+                                                         : per_line);
+                    } else if (flex_align_stretches(eff_align) &&
                         flex_item_cross_size_auto(c)) {
                         guint idx = fl->start + k;
                         double pre_h = c->content_height;
@@ -16683,7 +16662,7 @@ box_ratio_height_floors_at_content(const ns_box *box)
     const ns_css_value *mnh = box->style->values[NS_CSS_MIN_HEIGHT];
     if (mnh && (mnh->kind == NS_CSS_V_LENGTH || mnh->kind == NS_CSS_V_CALC))
         return FALSE;
-    if (overflow_kw_scrolls(overflow_axis_keyword(box->style, NS_CSS_OVERFLOW_Y)))
+    if (overflow_kw_scrolls(ns_style_overflow_keyword(box->style, NS_CSS_OVERFLOW_Y)))
         return FALSE;
     return !keyword_is(box->style->values[NS_CSS_OVERFLOW_Y], "hidden");
 }
@@ -16981,7 +16960,7 @@ layout_flex_column(ns_box *box, double cw,
                 gboolean shrank = target_h < natural_h;
                 c->content_height = target_h;
                 const char *covy = c->style
-                    ? overflow_axis_keyword(c->style, NS_CSS_OVERFLOW_Y) : NULL;
+                    ? ns_style_overflow_keyword(c->style, NS_CSS_OVERFLOW_Y) : NULL;
                 if (shrank && overflow_kw_scrolls(covy)) {
                     c->scrolls = TRUE;
                     c->scroll_max_y = natural_h - target_h;
@@ -18842,8 +18821,6 @@ layout_grid(ns_box *box, double cw,
     if (row_line_tracks < 1) row_line_tracks = 1;
 
     double col_sizes[NS_CSS_TRACKS_MAX] = {0};
-    double avail = cw - (n_cols > 1 ? col_gap * (n_cols - 1) : 0);
-    if (avail < 0) avail = 0;
 
     GPtrArray *items = g_ptr_array_new();
     GArray *col_starts = g_array_new(FALSE, FALSE, sizeof(int));
@@ -18898,8 +18875,6 @@ layout_grid(ns_box *box, double cw,
             grid_extend_with_auto_tracks(&cols_buf, n_cols, max_end,
                 box->style->values[NS_CSS_GRID_AUTO_COLUMNS]);
             n_cols = max_end;
-            avail = cw - (n_cols > 1 ? col_gap * (n_cols - 1) : 0);
-            if (avail < 0) avail = 0;
         }
     }
 
@@ -18999,8 +18974,6 @@ layout_grid(ns_box *box, double cw,
         }
         cols_buf = flow_cols;
         n_cols = used_cols;
-        avail = cw - (n_cols > 1 ? col_gap * (n_cols - 1) : 0);
-        if (avail < 0) avail = 0;
     }
 
     const ns_css_value *auto_rows_v = box->style
@@ -19046,6 +19019,7 @@ layout_grid(ns_box *box, double cw,
         guint item_phase = fixed_row ? (fixed_col ? 0 : 1) : 2;
         if (phase != item_phase) continue;
         int start_row = fixed_row ? rs_start : (dense ? 0 : auto_row);
+        if (fixed_col && !fixed_row && !dense && s < auto_col) start_row++;
         int start_col = fixed_col ? s : (fixed_row || dense ? 0 : auto_col);
         int placed_row = start_row;
         int placed_col = fixed_col ? s : 0;
@@ -19105,22 +19079,21 @@ layout_grid(ns_box *box, double cw,
             col_collapsed[t] = TRUE;
             cols_buf.tracks[t].kind = NS_CSS_TRACK_PX;
             cols_buf.tracks[t].v = 0;
+            cols_buf.tracks[t].pct = 0;
             cols_buf.tracks[t].math = 0;
             cols_buf.tracks[t].has_min = FALSE;
         }
     }
-    {
-        double gaps_total = 0;
-        for (int t = 0; t < n_cols; t++) {
-            gboolean later = FALSE;
-            for (int u = t + 1; u < n_cols; u++)
-                if (!col_collapsed[u]) { later = TRUE; break; }
-            col_gap_after[t] = (!col_collapsed[t] && later) ? col_gap : 0;
-            gaps_total += col_gap_after[t];
-        }
-        avail = cw - gaps_total;
-        if (avail < 0) avail = 0;
+    double gaps_total = 0;
+    for (int t = 0; t < n_cols; t++) {
+        gboolean later = FALSE;
+        for (int u = t + 1; u < n_cols; u++)
+            if (!col_collapsed[u]) { later = TRUE; break; }
+        col_gap_after[t] = (!col_collapsed[t] && later) ? col_gap : 0;
+        gaps_total += col_gap_after[t];
     }
+    double avail = cw - gaps_total;
+    if (avail < 0) avail = 0;
 
     double col_content[NS_CSS_TRACKS_MAX] = {0};
     double col_min[NS_CSS_TRACKS_MAX] = {0};
@@ -19236,8 +19209,10 @@ layout_grid(ns_box *box, double cw,
             }
             if (off != 0 || extra_gap != 0) {
                 col_x[0] = inner_x + off;
-                for (int t = 0; t < n_cols; t++)
-                    col_x[t + 1] = col_x[t] + col_sizes[t] + col_gap_after[t] + extra_gap;
+                for (int t = 0; t < n_cols; t++) {
+                    col_gap_after[t] += extra_gap;
+                    col_x[t + 1] = col_x[t] + col_sizes[t] + col_gap_after[t];
+                }
             }
         }
     }
@@ -20420,7 +20395,7 @@ block_align_content_shift(const ns_box *box, double free_space)
     else if (g_str_has_prefix(acont, "safe ")) acont += strlen("safe ");
     if (free_space < 0 &&
         (!unsafe ||
-         overflow_kw_scrolls(overflow_axis_keyword(box->style, NS_CSS_OVERFLOW_Y))))
+         overflow_kw_scrolls(ns_style_overflow_keyword(box->style, NS_CSS_OVERFLOW_Y))))
         return 0;
     if (strcmp(acont, "center") == 0 || strcmp(acont, "space-around") == 0 ||
         strcmp(acont, "space-evenly") == 0)
@@ -22153,9 +22128,9 @@ flex_done: ;
     const ns_css_value *mxh = box->style ? box->style->values[NS_CSS_MAX_HEIGHT] : NULL;
     const ns_css_value *mnh = box->style ? box->style->values[NS_CSS_MIN_HEIGHT] : NULL;
     const char *ovx = box->style
-        ? overflow_axis_keyword(box->style, NS_CSS_OVERFLOW_X) : NULL;
+        ? ns_style_overflow_keyword(box->style, NS_CSS_OVERFLOW_X) : NULL;
     const char *ovy = box->style
-        ? overflow_axis_keyword(box->style, NS_CSS_OVERFLOW_Y) : NULL;
+        ? ns_style_overflow_keyword(box->style, NS_CSS_OVERFLOW_Y) : NULL;
     gboolean viewport_overflow = box_overflow_is_viewports(box) ||
                                  box_overflow_goes_to_viewport(box);
     gboolean overflow_scrolls  = !viewport_overflow && overflow_kw_scrolls(ovy);
@@ -24071,12 +24046,12 @@ box_overflow_clip_axes(const ns_box *c)
 {
     if (!c->style || c->kind == NS_BOX_INLINE || c->kind == NS_BOX_TEXT)
         return 0;
-    const char *ox = overflow_axis_keyword(c->style, NS_CSS_OVERFLOW_X);
-    const char *oy = overflow_axis_keyword(c->style, NS_CSS_OVERFLOW_Y);
+    const char *ox = ns_style_overflow_keyword(c->style, NS_CSS_OVERFLOW_X);
+    const char *oy = ns_style_overflow_keyword(c->style, NS_CSS_OVERFLOW_Y);
     if (overflow_kw_scroll_container(ox) || overflow_kw_scroll_container(oy))
         return ABS_AXIS_X | ABS_AXIS_Y;
-    return (overflow_kw_clips(ox) ? ABS_AXIS_X : 0) |
-           (overflow_kw_clips(oy) ? ABS_AXIS_Y : 0);
+    return (ns_css_overflow_clips(ox) ? ABS_AXIS_X : 0) |
+           (ns_css_overflow_clips(oy) ? ABS_AXIS_Y : 0);
 }
 
 static gboolean
@@ -24158,8 +24133,8 @@ scroll_owned_by_viewport(const ns_box *b)
     if (ns_node_is_tag(b->dom, NS_TAG_HTML)) return TRUE;
     const ns_box *p = b->parent;
     if (!p || !p->style) return TRUE;
-    return !overflow_kw_clips(overflow_axis_keyword(p->style, NS_CSS_OVERFLOW_X)) &&
-           !overflow_kw_clips(overflow_axis_keyword(p->style, NS_CSS_OVERFLOW_Y));
+    return !ns_css_overflow_clips(ns_style_overflow_keyword(p->style, NS_CSS_OVERFLOW_X)) &&
+           !ns_css_overflow_clips(ns_style_overflow_keyword(p->style, NS_CSS_OVERFLOW_Y));
 }
 
 static gboolean
@@ -24175,8 +24150,8 @@ static gboolean
 scroll_candidate_axes(const ns_box *b, gboolean *sx, gboolean *sy)
 {
     if (!b->parent || !b->style) return FALSE;
-    *sx = overflow_kw_scrolls(overflow_axis_keyword(b->style, NS_CSS_OVERFLOW_X));
-    *sy = overflow_kw_scrolls(overflow_axis_keyword(b->style, NS_CSS_OVERFLOW_Y));
+    *sx = overflow_kw_scrolls(ns_style_overflow_keyword(b->style, NS_CSS_OVERFLOW_X));
+    *sy = overflow_kw_scrolls(ns_style_overflow_keyword(b->style, NS_CSS_OVERFLOW_Y));
     return (*sx || *sy) && box_clips_children(b) &&
            !scroll_owned_by_viewport(b) &&
            !style_hides_overflow_contribution(b->style);
@@ -25080,7 +25055,7 @@ process_absolute_boxes(ns_box *root, GHashTable *styles, double viewport_width)
             abox->content_height = stretched_h;
             if (box_is_block_button(abox)) recenter_control_content(abox);
             if (natural_h > stretched_h + 0.01 && abox->style &&
-                overflow_kw_scrolls(overflow_axis_keyword(abox->style,
+                overflow_kw_scrolls(ns_style_overflow_keyword(abox->style,
                                                           NS_CSS_OVERFLOW_Y))) {
                 abox->scrolls = TRUE;
                 if (natural_h - stretched_h > abox->scroll_max_y)
@@ -25121,7 +25096,6 @@ process_absolute_boxes(ns_box *root, GHashTable *styles, double viewport_width)
             try_index = -1;
             goto anchor_retry;
         }
-        try_settled = TRUE;
         g_strfreev(try_options);
     }
     g_free(batch_y);
@@ -25860,7 +25834,7 @@ static double
 custom_scrollbar_thickness(const ns_box *b, ns_css_scrollbar_axis axis)
 {
     gboolean vertical = axis == NS_CSS_SCROLLBAR_VERTICAL;
-    const char *overflow = overflow_axis_keyword(
+    const char *overflow = ns_style_overflow_keyword(
         b->style, vertical ? NS_CSS_OVERFLOW_Y : NS_CSS_OVERFLOW_X);
     double max = vertical ? b->scroll_max_y : b->scroll_max_x;
     if (!overflow_kw_scrolls(overflow) ||
@@ -26704,13 +26678,13 @@ box_hit_test_root(const ns_box *root, double x, double y)
     return m;
 }
 
-static const ns_box *
-box_for_dom_node(const ns_box *root, const ns_node *node)
+const ns_box *
+ns_box_for_node(const ns_box *root, const ns_node *node)
 {
     if (!root) return NULL;
     if (root->dom == node) return root;
     for (const ns_box *c = root->first_child; c; c = c->next_sibling) {
-        const ns_box *m = box_for_dom_node(c, node);
+        const ns_box *m = ns_box_for_node(c, node);
         if (m) return m;
     }
     return NULL;
@@ -26721,7 +26695,7 @@ ns_box_hit_test(const ns_box *root, double x, double y)
 {
     const ns_node *modal = ns_dom_active_modal();
     if (modal) {
-        const ns_box *top = box_for_dom_node(root, modal);
+        const ns_box *top = ns_box_for_node(root, modal);
         if (top && top != root) {
             const ns_box *any = box_hit_test_root(root, x, y);
             for (const ns_node *n = any ? any->dom : NULL; n; n = n->parent)

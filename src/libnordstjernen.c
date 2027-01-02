@@ -4350,7 +4350,7 @@ browser_node_is_range(const ns_node *n)
     if (!ns_node_is_tag(n, NS_TAG_INPUT)) return FALSE;
     const char *type = ns_element_get_attr(n, "type");
     return type && g_ascii_strcasecmp(type, "range") == 0 &&
-           !ns_element_get_attr(n, "disabled");
+           !ns_element_effectively_disabled(n);
 }
 
 static double
@@ -5804,7 +5804,7 @@ browser_dropdown_click(ns_browser *browser, const ns_node *node)
         if (ns_node_is_tag(a, NS_TAG_SELECT)) { select = a; break; }
     }
     if (select && option && !ns_is_dropdown_select(select) &&
-        !ns_element_get_attr(select, "disabled")) {
+        !ns_element_effectively_disabled(select)) {
         gboolean multiple = ns_element_get_attr(select, "multiple") != NULL;
         gboolean toggle = multiple && (browser->press_mods & 2) != 0;
         if (browser->js) {
@@ -5827,7 +5827,7 @@ browser_dropdown_click(ns_browser *browser, const ns_node *node)
         return TRUE;
     }
     if (select && ns_is_dropdown_select(select) &&
-        !ns_element_get_attr(select, "disabled")) {
+        !ns_element_effectively_disabled(select)) {
         browser->open_select =
             (browser->open_select == select) ? NULL : select;
         browser->dirty = TRUE;
@@ -6266,6 +6266,25 @@ browser_compose(ns_browser *b, const char *text, int caret_chars)
     return TRUE;
 }
 
+static void
+browser_type_over(ns_browser *b, ns_node *node, gsize lo, gsize hi,
+                  const char *insert, const char *input_type)
+{
+    if (!ns_node_is_contenteditable_host(node) &&
+        ns_element_get_attr(node, "readonly"))
+        return;
+    const char *cur = ns_node_editable_value(node);
+    if (!cur) return;
+    g_autofree char *clipped = NULL;
+    if (insert) {
+        gsize len = strlen(insert);
+        gsize room = ns_form_insert_room(node, cur, lo, hi, insert, len);
+        if (room == 0 && len > 0) return;
+        insert = clipped = g_strndup(insert, room);
+    }
+    browser_input_replace(b, node, lo, hi, insert, input_type);
+}
+
 static gboolean
 browser_edit_key(ns_browser *b, ns_node *node, const char *key, int mods)
 {
@@ -6294,23 +6313,23 @@ browser_edit_key(ns_browser *b, ns_node *node, const char *key, int mods)
     }
     if (strcmp(key, "Backspace") == 0) {
         if (has_sel)
-            browser_input_replace(b, node, sel_lo, sel_hi, NULL,
-                                  "deleteContentBackward");
+            browser_type_over(b, node, sel_lo, sel_hi, NULL,
+                              "deleteContentBackward");
         else if (b->caret_byte > 0) {
             const char *prev = g_utf8_prev_char(cur + b->caret_byte);
-            browser_input_replace(b, node, (gsize)(prev - cur), b->caret_byte,
-                                  NULL, "deleteContentBackward");
+            browser_type_over(b, node, (gsize)(prev - cur), b->caret_byte,
+                              NULL, "deleteContentBackward");
         }
         return TRUE;
     }
     if (strcmp(key, "Delete") == 0) {
         if (has_sel)
-            browser_input_replace(b, node, sel_lo, sel_hi, NULL,
-                                  "deleteContentForward");
+            browser_type_over(b, node, sel_lo, sel_hi, NULL,
+                              "deleteContentForward");
         else if (b->caret_byte < cur_len) {
             const char *nxt = g_utf8_next_char(cur + b->caret_byte);
-            browser_input_replace(b, node, b->caret_byte, (gsize)(nxt - cur),
-                                  NULL, "deleteContentForward");
+            browser_type_over(b, node, b->caret_byte, (gsize)(nxt - cur),
+                              NULL, "deleteContentForward");
         }
         return TRUE;
     }
@@ -6340,8 +6359,8 @@ browser_edit_key(ns_browser *b, ns_node *node, const char *key, int mods)
     }
     if (strcmp(key, "Enter") == 0) {
         if (multiline) {
-            browser_input_replace(b, node, sel_lo, sel_hi, "\n",
-                                  "insertLineBreak");
+            browser_type_over(b, node, sel_lo, sel_hi, "\n",
+                              "insertLineBreak");
             return TRUE;
         }
         if (b->js) {
@@ -6353,7 +6372,7 @@ browser_edit_key(ns_browser *b, ns_node *node, const char *key, int mods)
     }
     if (g_utf8_strlen(key, -1) == 1 &&
         !g_unichar_iscntrl(g_utf8_get_char(key))) {
-        browser_input_replace(b, node, sel_lo, sel_hi, key, "insertText");
+        browser_type_over(b, node, sel_lo, sel_hi, key, "insertText");
         return TRUE;
     }
     return FALSE;
@@ -6454,20 +6473,9 @@ browser_paste_text_for(const ns_node *field, const char *text, gsize lo,
         }
         g_string_append_c(out, c == '\n' && !multiline ? ' ' : c);
     }
-    const char *maxlength = ns_node_is_contenteditable_host(field)
-                          ? NULL : ns_element_get_attr(field, "maxlength");
-    char *end = NULL;
-    long max = maxlength ? strtol(maxlength, &end, 10) : -1;
-    if (maxlength && end != maxlength && max >= 0) {
-        const char *cur = ns_node_editable_value(field);
-        glong kept = g_utf8_strlen(cur, (gssize)lo) +
-                     g_utf8_strlen(cur + hi, -1);
-        glong room = max > kept ? max - kept : 0;
-        if (g_utf8_strlen(out->str, -1) > room)
-            g_string_truncate(out, (gsize)(g_utf8_offset_to_pointer(out->str,
-                                                                    room) -
-                                           out->str));
-    }
+    g_string_truncate(out, ns_form_insert_room(field,
+                                               ns_node_editable_value(field),
+                                               lo, hi, out->str, out->len));
     return g_string_free(out, FALSE);
 }
 
@@ -6540,8 +6548,8 @@ ns_browser_key_full(ns_browser *browser, int kind, const char *key,
                        ? browser->sel_anchor_byte : browser->caret_byte;
             gsize hi = browser->sel_anchor_byte < browser->caret_byte
                        ? browser->caret_byte : browser->sel_anchor_byte;
-            browser_input_replace(browser, (ns_node *)f, lo, hi, key,
-                                  "insertText");
+            browser_type_over(browser, (ns_node *)f, lo, hi, key,
+                              "insertText");
             browser->datalist_suppressed = FALSE;
             browser->dirty = TRUE;
             field_edited = TRUE;
@@ -6700,28 +6708,13 @@ ns_browser_key(ns_browser *browser, int kind, const char *key,
     return ns_browser_key_full(browser, kind, key, code, keycode, mods, NULL);
 }
 
-static gboolean
-browser_node_takes_text(const ns_node *n)
-{
-    static const char *const other_inputs[] = {
-        "button", "submit", "reset", "image", "checkbox", "radio", "file",
-        "hidden", "range", "color", NULL,
-    };
-    if (ns_node_is_editable(n)) return TRUE;
-    if (!ns_node_is_tag(n, NS_TAG_INPUT)) return FALSE;
-    const char *type = ns_element_get_attr(n, "type");
-    for (int i = 0; type && other_inputs[i]; i++)
-        if (g_ascii_strcasecmp(type, other_inputs[i]) == 0) return FALSE;
-    return TRUE;
-}
-
 int
 ns_browser_focused_editable(ns_browser *browser)
 {
     if (!browser || !browser->js)
         return 0;
     const ns_node *f = ns_js_focused_node(browser->js);
-    return f && browser_node_takes_text(f) ? 1 : 0;
+    return browser_takes_typed_text(f) ? 1 : 0;
 }
 
 int
@@ -7082,30 +7075,12 @@ ns_browser_links(ns_browser *browser)
     GString *out = g_string_new(NULL);
     GHashTable *seen = g_hash_table_new_full(g_str_hash, g_str_equal,
                                              g_free, NULL);
-    collect_links(browser->doc, browser->base_url, out, seen, 0);
+    collect_links(browser->doc, browser_document_base(browser), out, seen, 0);
     g_hash_table_destroy(seen);
     if (out->len == 0) { g_string_free(out, TRUE); return NULL; }
     char *result = strdup(out->str);
     g_string_free(out, TRUE);
     return result;
-}
-
-static gboolean
-rel_token_is_icon(const char *rel)
-{
-    if (!rel)
-        return FALSE;
-    for (const char *p = rel; *p;) {
-        while (*p && g_ascii_isspace(*p))
-            p++;
-        const char *start = p;
-        while (*p && !g_ascii_isspace(*p))
-            p++;
-        if ((size_t)(p - start) == 4 &&
-            g_ascii_strncasecmp(start, "icon", 4) == 0)
-            return TRUE;
-    }
-    return FALSE;
 }
 
 static const char *
@@ -7115,7 +7090,8 @@ find_icon_href(const ns_node *node, int depth)
     for (const ns_node *c = node->first_child; c; c = c->next_sibling) {
         if (ns_node_is_tag(c, NS_TAG_LINK)) {
             const char *href = ns_element_get_attr(c, "href");
-            if (href && *href && rel_token_is_icon(ns_element_get_attr(c, "rel")))
+            if (href && *href &&
+                ns_rel_has_token(ns_element_get_attr(c, "rel"), "icon"))
                 return href;
         }
         const char *found = find_icon_href(c, depth + 1);

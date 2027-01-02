@@ -498,8 +498,8 @@ ns_wa_window(JSContext *ctx, JSValueConst node, uint32_t frames, double rate,
     double stop = ns_wa_num(ctx, node, "_stopTime", -1.0);
     *first = 0;
     *last = frames;
+    if (!(start >= 0)) { *last = 0; return; }
     if (walk->realtime) {
-        if (!(start >= 0)) { *last = 0; return; }
         double f = ceil((start - walk->t0) * rate);
         *first = f <= 0 ? 0 : f >= frames ? frames : (uint32_t)f;
         if (stop >= 0) {
@@ -716,6 +716,8 @@ ns_wa_biquad(JSContext *ctx, JSValueConst node, uint32_t frames,
     char *type = ns_wa_str(ctx, node, "type");
     if (!(f0 > 0)) f0 = 350.0;
     if (f0 > rate * 0.5) f0 = rate * 0.5;
+    if (strcmp(type, "lowpass") == 0 || strcmp(type, "highpass") == 0)
+        q = pow(10.0, q / 20.0);
     if (!(q > 0)) q = 1e-4;
     double w0 = 2.0 * G_PI * f0 / rate;
     double cw = cos(w0), sw = sin(w0), alpha = sw / (2.0 * q);
@@ -736,6 +738,17 @@ ns_wa_biquad(JSContext *ctx, JSValueConst node, uint32_t frames,
         double A = pow(10.0, gain_db / 40.0);
         b0 = 1 + alpha * A; b1 = -2 * cw; b2 = 1 - alpha * A;
         a0 = 1 + alpha / A; a1 = -2 * cw; a2 = 1 - alpha / A;
+    } else if (strcmp(type, "lowshelf") == 0 ||
+               strcmp(type, "highshelf") == 0) {
+        double A = pow(10.0, gain_db / 40.0);
+        double side = strcmp(type, "lowshelf") == 0 ? 1.0 : -1.0;
+        double c = side * cw, slope = sw * sqrt(2.0 * A);
+        b0 = A * ((A + 1) - (A - 1) * c + slope);
+        b1 = side * 2 * A * ((A - 1) - (A + 1) * c);
+        b2 = A * ((A + 1) - (A - 1) * c - slope);
+        a0 = (A + 1) + (A - 1) * c + slope;
+        a1 = side * -2 * ((A - 1) + (A + 1) * c);
+        a2 = (A + 1) + (A - 1) * c - slope;
     } else {
         b0 = (1 - cw) / 2; b1 = 1 - cw; b2 = (1 - cw) / 2;
         a0 = 1 + alpha; a1 = -2 * cw; a2 = 1 - alpha;

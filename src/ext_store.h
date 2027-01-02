@@ -12,7 +12,6 @@ G_BEGIN_DECLS
 
 #define NS_EXT_SESSION_ENV "NS_EXT_SESSION"
 
-gboolean   ns_ext_store_area_is_internal(const char *area);
 char      *ns_ext_store_get(const char *id, const char *area, const char *key);
 gboolean   ns_ext_store_set(const char *id, const char *area, const char *key,
                             const char *json);

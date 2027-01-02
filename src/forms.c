@@ -219,8 +219,8 @@ ns_form_collect_inputs(const ns_node *form, const ns_node *n, const ns_node *doc
                                  first, submitter, 0);
 }
 
-static gboolean
-ns_value_matches_pattern(const char *value, const char *pattern)
+gboolean
+ns_form_value_matches_pattern(const char *value, const char *pattern)
 {
     if (!pattern || !*pattern) return TRUE;
     if (strlen(pattern) > NS_PATTERN_MAX_LEN) return FALSE;
@@ -311,7 +311,7 @@ ns_form_first_invalid_depth(const ns_node *form, const ns_node *n,
                         const char *pattern = ns_element_get_attr(n, "pattern");
                         if (is_input &&
                             ns_input_type_supports_text_constraints(type) &&
-                            !ns_value_matches_pattern(value, pattern)) {
+                            !ns_form_value_matches_pattern(value, pattern)) {
                             g_free(collected);
                             return n;
                         }
@@ -327,18 +327,11 @@ ns_form_first_invalid_depth(const ns_node *form, const ns_node *n,
                             g_free(collected);
                             return n;
                         }
-                        if (ns_form_control_length_limits_apply(n)) {
-                            const char *minlen = ns_element_get_attr(n, "minlength");
-                            const char *maxlen = ns_element_get_attr(n, "maxlength");
-                            glong vlen = (glong)g_utf8_strlen(value, -1);
-                            if (minlen) {
-                                glong mn = (glong)ns_parse_int(minlen, 0, 0, 1000000);
-                                if (vlen < mn) { g_free(collected); return n; }
-                            }
-                            if (maxlen) {
-                                glong mx = (glong)ns_parse_int(maxlen, 0, 0, 1000000);
-                                if (vlen > mx) { g_free(collected); return n; }
-                            }
+                        gboolean too_short, too_long;
+                        ns_form_length_violation(n, value, &too_short, &too_long);
+                        if (too_short || too_long) {
+                            g_free(collected);
+                            return n;
                         }
                     }
                     g_free(collected);

@@ -194,9 +194,8 @@ hooks leave out of the quickjs-ng-style API the binding uses:
   argument list with `undefined`. The promise-rejection tracker's
   `is_handled` argument is `ns_js_bool` and the interrupt handler's first
   argument is `ns_js_interrupt_arg`.
-- **quickjs-ng-style additions rebuilt from public calls.** `JS_NewStringUTF16`,
-  `JS_IsStrictEqual`, `JS_GetVersion`,
-  `JS_ToNumber`, `JS_GetPropertyInt64`, `JS_FreezeObject`,
+- **quickjs-ng-style additions rebuilt from public calls.** `JS_IsStrictEqual`,
+  `JS_GetVersion`, `JS_ToNumber`, `JS_GetPropertyInt64`, `JS_FreezeObject`,
   `JS_IsRunningScript`, `JS_GetClassCount`, `JS_NewForwarder`, and
   `JS_EvalThis2`, which pads the source with the script's line and column
   offset because `JS_EvalThis` takes no position.

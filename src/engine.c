@@ -541,8 +541,8 @@ fetch_css_bytes(const char *url, const char *top_url, const ns_node *owner,
     return bytes;
 }
 
-static gboolean
-rel_has_token(const char *rel, const char *token)
+gboolean
+ns_rel_has_token(const char *rel, const char *token)
 {
     if (!rel || !token || !*token) return FALSE;
     gchar **parts = g_strsplit_set(rel, " \t\r\n\f", -1);
@@ -560,8 +560,8 @@ rel_has_token(const char *rel, const char *token)
 static gboolean
 rel_is_stylesheet(const char *rel)
 {
-    return rel_has_token(rel, "stylesheet") &&
-           !rel_has_token(rel, "alternate");
+    return ns_rel_has_token(rel, "stylesheet") &&
+           !ns_rel_has_token(rel, "alternate");
 }
 
 typedef struct {
@@ -584,10 +584,12 @@ preload_target_free(gpointer p)
 ns_fetch_destination
 ns_engine_preload_destination(const char *rel, const char *as)
 {
-    if (rel_has_token(rel, "modulepreload")) return NS_FETCH_DEST_SCRIPT;
+    if (ns_rel_has_token(rel, "modulepreload")) return NS_FETCH_DEST_SCRIPT;
     if (!as || !*as) return NS_FETCH_DEST_DEFAULT;
     if (g_ascii_strcasecmp(as, "script") == 0) return NS_FETCH_DEST_SCRIPT;
     if (g_ascii_strcasecmp(as, "style") == 0)  return NS_FETCH_DEST_STYLE;
+    if (g_ascii_strcasecmp(as, "image") == 0)  return NS_FETCH_DEST_IMAGE;
+    if (g_ascii_strcasecmp(as, "font") == 0)   return NS_FETCH_DEST_FONT;
     return NS_FETCH_DEST_DEFAULT;
 }
 
@@ -598,7 +600,7 @@ preload_is_module(const ns_node *element)
         const char *type = ns_element_get_attr(element, "type");
         return type && g_ascii_strcasecmp(type, "module") == 0;
     }
-    return rel_has_token(ns_element_get_attr(element, "rel"), "modulepreload");
+    return ns_rel_has_token(ns_element_get_attr(element, "rel"), "modulepreload");
 }
 
 static void
@@ -645,8 +647,8 @@ preload_collect(const ns_node *n, const char *base, gboolean include_images,
                            NS_FETCH_DEST_SCRIPT, n);
     } else if (ns_node_is_tag(n, NS_TAG_LINK)) {
         const char *rel = ns_element_get_attr(n, "rel");
-        if (rel && (rel_has_token(rel, "preconnect") ||
-                    rel_has_token(rel, "dns-prefetch"))) {
+        if (rel && (ns_rel_has_token(rel, "preconnect") ||
+                    ns_rel_has_token(rel, "dns-prefetch"))) {
             const char *href = ns_element_get_attr(n, "href");
             char *abs = (href && *href) ? ns_url_resolve(base, href) : NULL;
             char *origin = abs ? ns_url_origin_from(abs) : NULL;
@@ -658,15 +660,15 @@ preload_collect(const ns_node *n, const char *base, gboolean include_images,
             }
             g_free(origin);
             g_free(abs);
-        } else if (rel && rel_has_token(rel, "stylesheet")) {
+        } else if (rel && ns_rel_has_token(rel, "stylesheet")) {
             preload_add_hinted(out, seen, base, ns_element_get_attr(n, "href"),
                                NS_FETCH_DEST_STYLE, n);
-        } else if (rel && (rel_has_token(rel, "prefetch") ||
-                           rel_has_token(rel, "compression-dictionary"))) {
+        } else if (rel && (ns_rel_has_token(rel, "prefetch") ||
+                           ns_rel_has_token(rel, "compression-dictionary"))) {
             preload_add_hinted(out, seen, base, ns_element_get_attr(n, "href"),
                                NS_FETCH_DEST_DEFAULT, n);
-        } else if (rel && (rel_has_token(rel, "preload") ||
-                           rel_has_token(rel, "modulepreload"))) {
+        } else if (rel && (ns_rel_has_token(rel, "preload") ||
+                           ns_rel_has_token(rel, "modulepreload"))) {
             preload_add_hinted(out, seen, base, ns_element_get_attr(n, "href"),
                                ns_engine_preload_destination(
                                    rel, ns_element_get_attr(n, "as")), n);
@@ -788,15 +790,15 @@ ns_engine_early_hints(const char *document_url, GPtrArray *hints)
     for (guint i = 0; i < hints->len; i++) {
         const ns_net_link_hint *hint = g_ptr_array_index(hints, i);
         if (!hint->url || !hint->rel) continue;
-        if (rel_has_token(hint->rel, "preconnect") ||
-            rel_has_token(hint->rel, "dns-prefetch")) {
+        if (ns_rel_has_token(hint->rel, "preconnect") ||
+            ns_rel_has_token(hint->rel, "dns-prefetch")) {
             g_autofree char *origin = ns_url_origin_from(hint->url);
             if (origin && ns_url_is_http_or_https(origin))
                 ns_net_preconnect_async(origin, document_url);
             continue;
         }
-        if (!rel_has_token(hint->rel, "preload") &&
-            !rel_has_token(hint->rel, "modulepreload"))
+        if (!ns_rel_has_token(hint->rel, "preload") &&
+            !ns_rel_has_token(hint->rel, "modulepreload"))
             continue;
         ns_fetch_destination dest =
             ns_engine_preload_destination(hint->rel, hint->as);
@@ -813,7 +815,7 @@ ns_engine_early_hints(const char *document_url, GPtrArray *hints)
         }
         g_hash_table_add(g_early_hint_slots, slot);
         const char *const *headers = ns_net_accept_headers_for(dest);
-        g_auto(GStrv) module_headers = rel_has_token(hint->rel, "modulepreload")
+        g_auto(GStrv) module_headers = ns_rel_has_token(hint->rel, "modulepreload")
             ? ns_net_module_request_headers(hint->url, document_url, FALSE)
             : NULL;
         if (module_headers) headers = (const char *const *)module_headers;
@@ -1502,22 +1504,6 @@ adopted_sheet_entry_new(guint64 hash, const adopted_sheet_key *key,
     return e;
 }
 
-static guint64
-adopted_text_hash(const char *s, gsize n)
-{
-    guint64 h = 1469598103934665603ULL;
-    gsize i = 0;
-    for (; i + 8 <= n; i += 8) {
-        guint64 w;
-        memcpy(&w, s + i, 8);
-        h = (h ^ w) * 1099511628211ULL;
-        h ^= h >> 29;
-    }
-    for (; i < n; i++)
-        h = (h ^ (guchar)s[i]) * 1099511628211ULL;
-    return h ^ n;
-}
-
 static GHashTable *g_large_style_sheets;
 
 static void
@@ -1622,11 +1608,11 @@ style_node_context(const ns_node *style)
     guint64 context = (guint64)(guintptr)root * 0x9e3779b97f4a7c15ULL;
     const char *media = ns_element_get_attr(style, "media");
     if (media && *media) {
-        context ^= adopted_text_hash(media, strlen(media));
+        context ^= ns_text_hash(media, strlen(media));
         if (ns_css_media_query_matches(media)) context ^= 0x5bd1e995ULL;
     }
     const char *host = style_shadow_host_id(style);
-    if (host) context ^= adopted_text_hash(host, strlen(host)) * 31;
+    if (host) context ^= ns_text_hash(host, strlen(host)) * 31;
     return context;
 }
 
@@ -1653,7 +1639,7 @@ style_node_memo_get(ns_node *style, guint64 text_hash, gsize text_len)
     if (css) {
         m->css_len = strlen(css);
         m->css = g_ref_string_new_len(css, (gssize)m->css_len);
-        m->css_hash = adopted_text_hash(css, m->css_len);
+        m->css_hash = ns_text_hash(css, m->css_len);
         m->traits = style_text_traits(css, m->css_len);
         g_free(css);
     }
@@ -1694,7 +1680,7 @@ large_style_entry(ns_node *style, guint64 hash, gsize len, const char *base_url)
     gsize css_len = strlen(css);
     char *pool_key = g_strdup_printf("%016" G_GINT64_MODIFIER "x:%"
                                      G_GSIZE_MODIFIER "u:%g:%g:%u:%s",
-                                     adopted_text_hash(css, css_len), css_len,
+                                     ns_text_hash(css, css_len), css_len,
                                      key.vw, key.vh, key.generation,
                                      base_url ? base_url : "");
     if (!g_pooled_sheets)
@@ -1747,9 +1733,9 @@ collect_large_style(ns_node *style, const char *base_url, sheet_collect_ctx *cc,
 static guint64
 adopted_sheet_hash(const char *css, gsize len, const char *host_id)
 {
-    guint64 hash = adopted_text_hash(css, len);
+    guint64 hash = ns_text_hash(css, len);
     if (host_id)
-        hash ^= adopted_text_hash(host_id, strlen(host_id)) * 31;
+        hash ^= ns_text_hash(host_id, strlen(host_id)) * 31;
     return hash;
 }
 

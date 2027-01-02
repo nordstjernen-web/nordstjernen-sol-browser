@@ -230,6 +230,9 @@ ns_node    *ns_template_content_get(ns_node *tpl);
 const char *ns_element_get_attr(const ns_node *el, const char *name);
 const char *ns_element_id_attr(const ns_node *el);
 gboolean    ns_element_has_shadow_marker(const ns_node *el);
+const ns_node *ns_element_shadow_root(const ns_node *host);
+gboolean    ns_node_contains(const ns_node *ancestor, const ns_node *node);
+guint64     ns_text_hash(const char *s, gsize n);
 gboolean    ns_dom_shadow_marker_seen(void);
 const char *ns_element_get_attr_len(const ns_node *el, const char *name,
                                     gsize *out_len);
@@ -272,6 +275,11 @@ void        ns_doc_tag_index_build(ns_node *doc);
 void        ns_doc_tag_index_subtree_added(ns_node *doc, ns_node *root);
 void        ns_doc_tag_index_subtree_removed(ns_node *doc, ns_node *root);
 GPtrArray  *ns_doc_tag_index_lookup(const ns_node *doc, const char *tag);
+#define NS_SELECT_CHANGED_ATTR "data-nd-select-changed"
+#define NS_OPTION_DEFAULT_ATTR "data-nd-default"
+
+void           ns_select_remember_defaults(ns_node *select);
+gboolean       ns_option_default_selected(const ns_node *option);
 ns_node       *ns_select_next_option(const ns_node *select, const ns_node *prev);
 const ns_node *ns_select_first_selected_option(const ns_node *select);
 const ns_node *ns_select_chosen_option(const ns_node *select);
@@ -335,6 +343,12 @@ gboolean ns_form_control_value_missing(const ns_node *control,
                                        const ns_node *doc);
 gboolean ns_form_control_readonly_bars_validation(const ns_node *control);
 gboolean ns_form_control_length_limits_apply(const ns_node *control);
+void     ns_form_length_violation(const ns_node *control, const char *value,
+                                  gboolean *too_short, gboolean *too_long);
+gsize    ns_form_insert_room(const ns_node *control, const char *value,
+                             gsize lo, gsize hi, const char *insert,
+                             gsize insert_len);
+void     ns_format_stepped_number(char *buf, gsize size, double value);
 gboolean ns_form_control_supports_required(const ns_node *control);
 gboolean ns_input_email_value_valid(const ns_node *input, const char *value);
 gboolean ns_node_is_numeric_input(const ns_node *control);

@@ -18,6 +18,7 @@
 #define NS_WS_MAX_OUT_BYTES  (64u * 1024u * 1024u)
 #define NS_WS_POLL_MSEC      10
 #define NS_WS_MAX_PENDING    256
+#define NS_WS_BACKPRESSURE_US 2000
 
 typedef enum {
     NS_WS_OUT_TEXT,
@@ -142,13 +143,13 @@ ns_ws_post(ns_ws *ws,
            void (*invoke)(ns_ws *, gpointer),
            gpointer payload,
            void   (*payload_free)(gpointer),
-           gboolean droppable)
+           gboolean wait_for_room)
 {
+    while (wait_for_room &&
+           g_atomic_int_get(&ws->pending) >= NS_WS_MAX_PENDING &&
+           !g_atomic_int_get(&ws->detached))
+        g_usleep(NS_WS_BACKPRESSURE_US);
     if (g_atomic_int_get(&ws->detached)) {
-        if (payload && payload_free) payload_free(payload);
-        return;
-    }
-    if (droppable && g_atomic_int_get(&ws->pending) >= NS_WS_MAX_PENDING) {
         if (payload && payload_free) payload_free(payload);
         return;
     }

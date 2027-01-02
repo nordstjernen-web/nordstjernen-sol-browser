@@ -29,6 +29,8 @@ void   ns_cache_shutdown(void);
 void   ns_cache_clear(void);
 void   ns_cache_clear_host(const char *host);
 
+void            ns_remove_tree(const char *path);
+
 ns_cache_entry *ns_cache_get(const char *url, const char *partition,
                              const char *const *request_headers);
 gboolean        ns_cache_is_fresh(const ns_cache_entry *e);

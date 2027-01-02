@@ -38,7 +38,6 @@ void  ns_debug_log_unsubscribe(guint id);
 
 const char *ns_dlog_level_name(ns_dlog_level lvl);
 
-const char *ns_debug_log_file_path(void);
 
 G_END_DECLS
 
