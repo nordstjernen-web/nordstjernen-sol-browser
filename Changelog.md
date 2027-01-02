@@ -3,6 +3,12 @@ Changelog:
 
 1.0.63-dev:
 ======
+* `MutationObserver.observe()` refuses an `attributeFilter` with more than
+  4096 names or 1 MB of text, and passes on an error that happens while the
+  list is read. A page could give a list with a made-up length and use up the
+  memory of the computer. The list of registered service workers and the
+  headers of a service worker's response can no longer be used to hang the
+  page in the same way.
 * Security: when the browser cleans up after a frame that was replaced or
   removed, it runs no script of the page. It read the document an element
   was made for and the constructor of an attribute through names a page can
