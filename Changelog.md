@@ -71,6 +71,9 @@ Changelog:
   other restricted features by the origin that made the blob. It was treated
   like the page around it, so a frame from another site was allowed to ask for
   features that page had not handed to it.
+* An absolutely positioned inline element at the start of a line, such as the
+  icon of a custom checkbox, follows the alignment, the `text-indent` and the
+  direction of that line. It stood at the edge of the block.
 * Security: a page in a frame has its own Content-Security-Policy applied to
   its `<style>` elements, its `style` attributes and the files its style sheets
   `@import`. The policy of a frame from another site was ignored for these, and

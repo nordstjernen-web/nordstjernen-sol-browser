@@ -1598,14 +1598,10 @@ contains_block_media(const ns_node *n, GHashTable *styles)
 static gboolean is_inline_dom(const ns_node *n, GHashTable *styles);
 
 static gboolean
-abs_joins_inline_run(const ns_node *n, const ns_style *s, GHashTable *styles)
+abs_neighbour_is_inline(const ns_node *n, GHashTable *styles, gboolean before)
 {
-    if (!s || !n->parent) return FALSE;
-    const ns_style *parent = g_hash_table_lookup(styles, n->parent);
-    if (parent && (style_is_flex_container(parent) ||
-                   style_is_grid_container(parent)))
-        return FALSE;
-    for (const ns_node *p = n->prev_sibling; p; p = p->prev_sibling) {
+    for (const ns_node *p = before ? n->prev_sibling : n->next_sibling; p;
+         p = before ? p->prev_sibling : p->next_sibling) {
         if (p->kind == NS_NODE_TEXT) {
             for (const char *t = p->text; t && *t; t++)
                 if (!g_ascii_isspace(*t)) return TRUE;
@@ -1618,6 +1614,28 @@ abs_joins_inline_run(const ns_node *n, const ns_style *s, GHashTable *styles)
         return is_inline_dom(p, styles);
     }
     return FALSE;
+}
+
+static gboolean
+abs_starts_inline_line(const ns_node *n, const ns_style *s, GHashTable *styles)
+{
+    const ns_css_value *left = s->values[NS_CSS_LEFT];
+    const ns_css_value *right = s->values[NS_CSS_RIGHT];
+    return s->specified_inline && (!left || length_is_auto(left)) &&
+           (!right || length_is_auto(right)) &&
+           abs_neighbour_is_inline(n, styles, FALSE);
+}
+
+static gboolean
+abs_joins_inline_run(const ns_node *n, const ns_style *s, GHashTable *styles)
+{
+    if (!s || !n->parent) return FALSE;
+    const ns_style *parent = g_hash_table_lookup(styles, n->parent);
+    if (parent && (style_is_flex_container(parent) ||
+                   style_is_grid_container(parent)))
+        return FALSE;
+    return abs_neighbour_is_inline(n, styles, TRUE) ||
+           abs_starts_inline_line(n, s, styles);
 }
 
 enum { NS_WS_COLLAPSE = 0, NS_WS_PRESERVE = 1, NS_WS_PRE_LINE = 2 };
@@ -2204,6 +2222,7 @@ typedef struct ns_abs_static {
     double  rel_y;
     gsize   byte_off;
     gboolean at_block_start;
+    gboolean rtl;
 } ns_abs_static;
 
 enum {
@@ -10439,6 +10458,8 @@ inline_layout(ns_box *box, double content_width, const ns_style *parent_style)
             st->run   = box;
             st->rel_x = origin_dx + (double)pos.x / NS_PANGO_SCALE;
             st->at_block_start = a->box->static_below_line;
+            st->rtl = parent_style &&
+                ns_css_keyword_is(parent_style->values[NS_CSS_DIRECTION], "rtl");
             st->rel_y = below ? line_y + line_heights[line_index] : line_y;
             st->byte_off = a->byte_off;
             g_hash_table_insert(g_abs_static, (gpointer)key, st);
@@ -25223,6 +25244,10 @@ process_absolute_boxes(ns_box *root, GHashTable *styles, double viewport_width)
                 abox->x = static_abs_x_from_ancestors(
                     static_cb, e.dom, box_map, base_x, &static_rtl,
                     &static_right);
+            else if (st->rtl) {
+                static_rtl = TRUE;
+                static_right = abox->x;
+            }
         } else {
             double static_y = static_cb->y + static_cb->margin.top +
                               static_cb->border.top + static_cb->padding.top;
@@ -25365,8 +25390,7 @@ process_absolute_boxes(ns_box *root, GHashTable *styles, double viewport_width)
                             (!arv || length_is_auto(arv));
         gboolean static_y = (!atv || length_is_auto(atv)) &&
                             (!abv || length_is_auto(abv));
-        if (static_x && static_rtl &&
-            (!st || !st->run || st->at_block_start))
+        if (static_x && static_rtl)
             shift_box_tree(abox, static_right - (abox->margin.left + abox->border.left +
                                                  abox->padding.left + abox->content_width +
                                                  abox->padding.right + abox->border.right +
