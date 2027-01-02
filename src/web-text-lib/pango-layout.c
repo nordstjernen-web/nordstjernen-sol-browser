@@ -1384,8 +1384,15 @@ ns_pango_layout_line_index_to_x (NsPangoLayoutLine *line,
 
       if (run->item->offset <= index && run->item->offset + run->item->length > index)
         {
-          int offset = g_utf8_pointer_to_offset (layout->text, layout->text + index);
-          int attr_offset;
+          int offset, attr_offset;
+
+          /* Note: we simply assert here, since our items are all internally
+           * created. If that ever changes, we need to add a fallback here.
+           */
+          g_assert (run->item->analysis.flags & NS_PANGO_ANALYSIS_FLAG_HAS_CHAR_OFFSET);
+          attr_offset = ((NsPangoItemPrivate *)run->item)->char_offset;
+          offset = attr_offset + g_utf8_pointer_to_offset (layout->text + run->item->offset,
+                                                           layout->text + index);
 
           if (trailing)
             {
@@ -1406,12 +1413,6 @@ ns_pango_layout_line_index_to_x (NsPangoLayoutLine *line,
                   index = g_utf8_prev_char (layout->text + index) - layout->text;
                 }
             }
-
-          /* Note: we simply assert here, since our items are all internally
-           * created. If that ever changes, we need to add a fallback here.
-           */
-          g_assert (run->item->analysis.flags & NS_PANGO_ANALYSIS_FLAG_HAS_CHAR_OFFSET);
-          attr_offset = ((NsPangoItemPrivate *)run->item)->char_offset;
 
           ns_pango_glyph_string_index_to_x_full (run->glyphs,
                                               layout->text + run->item->offset,
@@ -1449,6 +1450,12 @@ ns_pango_layout_index_to_line (NsPangoLayout      *layout,
   int i = -1;
 
   line_list = tmp_list = layout->lines;
+  if (!line_before && layout->position_iter &&
+      layout->position_iter->line->start_index <= index)
+    {
+      line_list = tmp_list = layout->position_iter->line_list_link;
+      i = layout->position_iter->line_index - 1;
+    }
   while (tmp_list)
     {
       NsPangoLayoutLine *tmp_line = tmp_list->data;
@@ -1645,6 +1652,34 @@ ns_pango_layout_xy_to_index (NsPangoLayout *layout,
   return retval;
 }
 
+static void layout_iter_init       (NsPangoLayoutIter *iter,
+                                    NsPangoLayout     *layout);
+static void layout_iter_start_line (NsPangoLayoutIter *iter,
+                                    GSList            *link,
+                                    int                line_index);
+
+static NsPangoLayoutIter *
+position_iter_at (NsPangoLayout *layout,
+                  int            index)
+{
+  NsPangoLayoutIter *iter;
+
+  ns_pango_layout_check_lines (layout);
+
+  iter = layout->position_iter;
+  if (!iter)
+    {
+      iter = layout->position_iter = g_slice_new (NsPangoLayoutIter);
+      layout_iter_init (iter, layout);
+    }
+  else if (iter->line->start_index > index)
+    layout_iter_start_line (iter, layout->lines, 0);
+  else
+    layout_iter_start_line (iter, iter->line_list_link, iter->line_index);
+
+  return iter;
+}
+
 /**
  * ns_pango_layout_index_to_pos:
  * @layout: a `NsPangoLayout`
@@ -1666,7 +1701,7 @@ ns_pango_layout_index_to_pos (NsPangoLayout    *layout,
 {
   NsPangoRectangle line_logical_rect = { 0, };
   NsPangoRectangle run_logical_rect = { 0, };
-  NsPangoLayoutIter iter;
+  NsPangoLayoutIter *iter;
   NsPangoLayoutLine *layout_line = NULL;
   int x_pos;
 
@@ -1674,13 +1709,13 @@ ns_pango_layout_index_to_pos (NsPangoLayout    *layout,
   g_return_if_fail (index >= 0);
   g_return_if_fail (pos != NULL);
 
-  _ns_pango_layout_get_iter (layout, &iter);
+  iter = position_iter_at (layout, index);
 
-  if (!ITER_IS_INVALID (&iter))
+  if (!ITER_IS_INVALID (iter))
     {
       while (TRUE)
         {
-          NsPangoLayoutLine *tmp_line = _ns_pango_layout_iter_get_line (&iter);
+          NsPangoLayoutLine *tmp_line = _ns_pango_layout_iter_get_line (iter);
 
           if (tmp_line->start_index > index)
             {
@@ -1695,7 +1730,7 @@ ns_pango_layout_index_to_pos (NsPangoLayout    *layout,
               break;
             }
 
-          ns_pango_layout_iter_get_line_extents (&iter, NULL, &line_logical_rect);
+          ns_pango_layout_iter_get_line_extents (iter, NULL, &line_logical_rect);
 
           layout_line = tmp_line;
 
@@ -1703,9 +1738,9 @@ ns_pango_layout_index_to_pos (NsPangoLayout    *layout,
             {
               do
                 {
-                  NsPangoLayoutRun *run = _ns_pango_layout_iter_get_run (&iter);
+                  NsPangoLayoutRun *run = _ns_pango_layout_iter_get_run (iter);
 
-                  ns_pango_layout_iter_get_run_extents (&iter, NULL, &run_logical_rect);
+                  ns_pango_layout_iter_get_run_extents (iter, NULL, &run_logical_rect);
 
                   if (!run)
                     break;
@@ -1713,13 +1748,13 @@ ns_pango_layout_index_to_pos (NsPangoLayout    *layout,
                   if (run->item->offset <= index && index < run->item->offset + run->item->length)
                     break;
                  }
-               while (ns_pango_layout_iter_next_run (&iter));
+               while (ns_pango_layout_iter_next_run (iter));
 
               if (layout_line->start_index + layout_line->length > index)
                 break;
             }
 
-          if (!ns_pango_layout_iter_next_line (&iter))
+          if (!ns_pango_layout_iter_next_line (iter))
             {
               index = layout_line->start_index + layout_line->length;
               break;
@@ -1740,8 +1775,6 @@ ns_pango_layout_index_to_pos (NsPangoLayout    *layout,
       else
         pos->width = 0;
     }
-
-  _ns_pango_layout_iter_destroy (&iter);
 }
 
 static inline int
@@ -2206,6 +2239,14 @@ ns_pango_layout_get_baseline (NsPangoLayout *layout)
 static void
 ns_pango_layout_clear_lines (NsPangoLayout *layout)
 {
+  if (layout->position_iter)
+    {
+      g_free (layout->position_iter->line_extents);
+      ns_pango_layout_line_unref (layout->position_iter->line);
+      g_slice_free (NsPangoLayoutIter, layout->position_iter);
+      layout->position_iter = NULL;
+    }
+
   if (layout->lines)
     {
       GSList *tmp_list = layout->lines;
@@ -7062,56 +7103,49 @@ ns_pango_layout_get_iter (NsPangoLayout *layout)
   return iter;
 }
 
+static void
+layout_iter_start_line (NsPangoLayoutIter *iter,
+                        GSList            *link,
+                        int                line_index)
+{
+  NsPangoLayoutLine *line = ns_pango_layout_line_ref (link->data);
+
+  ns_pango_layout_line_unref (iter->line);
+
+  iter->line_list_link = link;
+  iter->line = line;
+  iter->run_list_link = line->runs;
+  iter->run = line->runs ? line->runs->data : NULL;
+  iter->line_index = line_index;
+
+  update_run (iter, line->start_index);
+}
+
+static void
+layout_iter_init (NsPangoLayoutIter *iter,
+                  NsPangoLayout     *layout)
+{
+  NsPangoRectangle logical_rect;
+
+  iter->layout = layout;
+  iter->line = NULL;
+  iter->line_extents = NULL;
+  ns_pango_layout_get_extents_internal (layout,
+                                     NULL,
+                                     layout->width == -1 ? &logical_rect : NULL,
+                                     &iter->line_extents);
+  iter->layout_width = layout->width == -1 ? logical_rect.width : layout->width;
+
+  layout_iter_start_line (iter, layout->lines, 0);
+}
+
 void
 _ns_pango_layout_get_iter (NsPangoLayout    *layout,
                         NsPangoLayoutIter*iter)
 {
-  int run_start_index;
-
   g_return_if_fail (NS_PANGO_IS_LAYOUT (layout));
 
-  iter->layout = g_object_ref (layout);
-
-  ns_pango_layout_check_lines (layout);
-
-  iter->line_list_link = layout->lines;
-  iter->line = iter->line_list_link->data;
-  ns_pango_layout_line_ref (iter->line);
-
-  run_start_index = iter->line->start_index;
-  iter->run_list_link = iter->line->runs;
-
-  if (iter->run_list_link)
-    {
-      iter->run = iter->run_list_link->data;
-      run_start_index = iter->run->item->offset;
-    }
-  else
-    iter->run = NULL;
-
-  iter->line_extents = NULL;
-
-  if (layout->width == -1)
-    {
-      NsPangoRectangle logical_rect;
-
-      ns_pango_layout_get_extents_internal (layout,
-                                         NULL,
-                                         &logical_rect,
-                                         &iter->line_extents);
-      iter->layout_width = logical_rect.width;
-    }
-  else
-    {
-      ns_pango_layout_get_extents_internal (layout,
-                                         NULL,
-                                         NULL,
-                                         &iter->line_extents);
-      iter->layout_width = layout->width;
-    }
-  iter->line_index = 0;
-
-  update_run (iter, run_start_index);
+  layout_iter_init (iter, g_object_ref (layout));
 }
 
 void
@@ -7268,24 +7302,7 @@ ns_pango_layout_iter_next_line (NsPangoLayoutIter *iter)
   if (next_link == NULL)
     return FALSE;
 
-  iter->line_list_link = next_link;
-
-  ns_pango_layout_line_unref (iter->line);
-
-  iter->line = iter->line_list_link->data;
-
-  ns_pango_layout_line_ref (iter->line);
-
-  iter->run_list_link = iter->line->runs;
-
-  if (iter->run_list_link)
-    iter->run = iter->run_list_link->data;
-  else
-    iter->run = NULL;
-
-  iter->line_index ++;
-
-  update_run (iter, iter->line->start_index);
+  layout_iter_start_line (iter, next_link, iter->line_index + 1);
 
   return TRUE;
 }

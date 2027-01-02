@@ -89,6 +89,7 @@ struct _PangoLayout
   NsPangoLogAttr *log_attrs;	/* Logical attributes for layout's text */
   GSList *lines;
   guint line_count;		/* Number of lines in @lines. 0 if lines is %NULL */
+  NsPangoLayoutIter *position_iter;
 };
 
 typedef struct _Extents Extents;
