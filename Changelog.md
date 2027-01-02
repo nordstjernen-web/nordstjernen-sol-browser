@@ -75,6 +75,8 @@ Changelog:
   a frame from the same site followed the policy of the page around it. Linked
   style sheets of a frame follow only the policy of the frame too, and accept
   the nonce it names.
+* Documentation: `docs/webrtc.md` says that WebRTC does not use the
+  configured proxy.
 * Camera: when a page and a frame from another site ask for the camera at
   the same time, both requests get an answer, and the answer to the frame is
   not taken for the page's. The later request used to replace the earlier
