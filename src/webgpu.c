@@ -270,6 +270,18 @@ wg_hold_release(wg_hold *h)
     g_array_free(values, TRUE);
 }
 
+static void
+wg_drop_stale_exception(JSContext *ctx)
+{
+    if (JS_HasException(ctx)) JS_FreeValue(ctx, JS_GetException(ctx));
+}
+
+static JSValue
+wg_call_result(JSContext *ctx)
+{
+    return JS_HasException(ctx) ? JS_EXCEPTION : JS_UNDEFINED;
+}
+
 static char *
 wg_sv_dup(WGPUStringView sv)
 {
@@ -646,18 +658,25 @@ static JSValue
 wg_queue_submit(JSContext *ctx, JSValueConst this_val,
                 int argc, JSValueConst *argv)
 {
+    wg_drop_stale_exception(ctx);
     ns_wg_queue *q = wg_queue_unwrap(this_val);
     if (!q || argc < 1) return JS_UNDEFINED;
     uint32_t len = 0;
     JSValue jlen = JS_GetPropertyStr(ctx, argv[0], "length");
     JS_ToUint32(ctx, &len, jlen);
     JS_FreeValue(ctx, jlen);
+    if (JS_HasException(ctx)) return JS_EXCEPTION;
     if (len == 0) return JS_UNDEFINED;
     if (len > 4096) len = 4096;
 
     JSValue *vals = g_new0(JSValue, len);
     for (uint32_t i = 0; i < len; i++)
         vals[i] = JS_GetPropertyUint32(ctx, argv[0], i);
+    if (JS_HasException(ctx)) {
+        for (uint32_t i = 0; i < len; i++) JS_FreeValue(ctx, vals[i]);
+        g_free(vals);
+        return JS_EXCEPTION;
+    }
 
     WGPUCommandBuffer *cmds = g_new0(WGPUCommandBuffer, len);
     GPtrArray *consumed = g_ptr_array_new();
@@ -964,19 +983,19 @@ wg_device_createBuffer(JSContext *ctx, JSValueConst this_val,
 {
     ns_wg_device *d = JS_GetOpaque(this_val, g_device_class);
     if (!d || argc < 1 || !JS_IsObject(argv[0]))
-        return wg_promise_rejected(ctx, "createBuffer: descriptor required");
+        return JS_ThrowTypeError(ctx, "createBuffer: descriptor required");
 
     JSValue jsize = JS_GetPropertyStr(ctx, argv[0], "size");
     JSValue jusage = JS_GetPropertyStr(ctx, argv[0], "usage");
     JSValue jmap = JS_GetPropertyStr(ctx, argv[0], "mappedAtCreation");
     int64_t size = 0; uint32_t usage = 0;
-    int bad_size = JS_ToInt64(ctx, &size, jsize) < 0;
-    if (!bad_size) JS_ToUint32(ctx, &usage, jusage);
-    int mapped = bad_size ? 0 : JS_ToBool(ctx, jmap);
+    gboolean ok = JS_ToInt64(ctx, &size, jsize) == 0 &&
+                  JS_ToUint32(ctx, &usage, jusage) == 0;
+    int mapped = ok ? JS_ToBool(ctx, jmap) : 0;
     JS_FreeValue(ctx, jsize);
     JS_FreeValue(ctx, jusage);
     JS_FreeValue(ctx, jmap);
-    if (bad_size) return JS_EXCEPTION;
+    if (!ok || mapped < 0) return JS_EXCEPTION;
 
     WGPUBufferDescriptor desc;
     memset(&desc, 0, sizeof desc);
@@ -1244,6 +1263,7 @@ static JSValue
 wg_adapter_requestDevice(JSContext *ctx, JSValueConst this_val,
                          int argc, JSValueConst *argv)
 {
+    wg_drop_stale_exception(ctx);
     ns_wg_adapter *a = JS_GetOpaque(this_val, g_adapter_class);
     if (!a) return wg_promise_rejected(ctx, "requestDevice: invalid adapter");
 
@@ -1257,6 +1277,7 @@ wg_adapter_requestDevice(JSContext *ctx, JSValueConst this_val,
                                                 G_N_ELEMENTS(required),
                                                 &required_count);
         JS_FreeValue(ctx, jfeat);
+        if (JS_HasException(ctx)) return wg_promise_settled(ctx, JS_EXCEPTION);
         if (!ok)
             return wg_promise_rejected(ctx, "requestDevice: unsupported feature");
         size_t kept = 0;
@@ -1270,6 +1291,7 @@ wg_adapter_requestDevice(JSContext *ctx, JSValueConst this_val,
         JSValue jlim = JS_GetPropertyStr(ctx, argv[0], "requiredLimits");
         have_limits = wg_read_required_limits(ctx, jlim, &limits);
         JS_FreeValue(ctx, jlim);
+        if (JS_HasException(ctx)) return wg_promise_settled(ctx, JS_EXCEPTION);
     }
 
     wg_device_wait *pending = g_new0(wg_device_wait, 1);
@@ -1777,6 +1799,7 @@ static JSValue
 wg_texture_createView(JSContext *ctx, JSValueConst this_val,
                       int argc, JSValueConst *argv)
 {
+    wg_drop_stale_exception(ctx);
     ns_wg_texture *t = JS_GetOpaque(this_val, g_texture_class);
     if (!t || !t->texture) return JS_UNDEFINED;
 
@@ -1811,6 +1834,7 @@ wg_texture_createView(JSContext *ctx, JSValueConst this_val,
         v = JS_GetPropertyStr(ctx, argv[0], "arrayLayerCount");
         if (!JS_IsUndefined(v)) JS_ToUint32(ctx, &desc.arrayLayerCount, v);
         JS_FreeValue(ctx, v);
+        if (JS_HasException(ctx)) return JS_EXCEPTION;
         if (desc.mipLevelCount == 0 || desc.arrayLayerCount == 0)
             return JS_ThrowTypeError(ctx, "createView: mipLevelCount and arrayLayerCount must not be 0");
         view = wgpuTextureCreateView(t->texture, &desc);
@@ -1919,10 +1943,12 @@ static JSValue
 wg_pass_setViewport(JSContext *ctx, JSValueConst this_val,
                     int argc, JSValueConst *argv)
 {
+    wg_drop_stale_exception(ctx);
     ns_wg_pass *p = JS_GetOpaque(this_val, g_pass_class);
     if (!p || !p->pass || argc < 6) return JS_UNDEFINED;
     float v[6];
     for (int i = 0; i < 6; i++) v[i] = (float)wg_arg_f64(ctx, argc, argv, i, 0);
+    if (JS_HasException(ctx)) return JS_EXCEPTION;
     wgpuRenderPassEncoderSetViewport(p->pass, v[0], v[1], v[2], v[3], v[4], v[5]);
     return JS_UNDEFINED;
 }
@@ -1931,11 +1957,13 @@ static JSValue
 wg_pass_setScissorRect(JSContext *ctx, JSValueConst this_val,
                        int argc, JSValueConst *argv)
 {
+    wg_drop_stale_exception(ctx);
     ns_wg_pass *p = JS_GetOpaque(this_val, g_pass_class);
     if (!p || !p->pass || argc < 4) return JS_UNDEFINED;
-    wgpuRenderPassEncoderSetScissorRect(p->pass,
-        wg_arg_u32(ctx, argc, argv, 0, 0), wg_arg_u32(ctx, argc, argv, 1, 0),
-        wg_arg_u32(ctx, argc, argv, 2, 0), wg_arg_u32(ctx, argc, argv, 3, 0));
+    uint32_t v[4];
+    for (int i = 0; i < 4; i++) v[i] = wg_arg_u32(ctx, argc, argv, i, 0);
+    if (JS_HasException(ctx)) return JS_EXCEPTION;
+    wgpuRenderPassEncoderSetScissorRect(p->pass, v[0], v[1], v[2], v[3]);
     return JS_UNDEFINED;
 }
 
@@ -1946,10 +1974,12 @@ static JSValue
 wg_pass_beginOcclusionQuery(JSContext *ctx, JSValueConst this_val,
                             int argc, JSValueConst *argv)
 {
+    wg_drop_stale_exception(ctx);
     ns_wg_pass *p = JS_GetOpaque(this_val, g_pass_class);
     if (!p || !p->pass) return JS_UNDEFINED;
-    wgpuRenderPassEncoderBeginOcclusionQuery(p->pass,
-                                             wg_arg_u32(ctx, argc, argv, 0, 0));
+    uint32_t index = wg_arg_u32(ctx, argc, argv, 0, 0);
+    if (JS_HasException(ctx)) return JS_EXCEPTION;
+    wgpuRenderPassEncoderBeginOcclusionQuery(p->pass, index);
     return JS_UNDEFINED;
 }
 
@@ -1974,6 +2004,7 @@ static JSValue
 wg_pass_setBlendConstant(JSContext *ctx, JSValueConst this_val,
                          int argc, JSValueConst *argv)
 {
+    wg_drop_stale_exception(ctx);
     ns_wg_pass *p = JS_GetOpaque(this_val, g_pass_class);
     if (!p || !p->pass || argc < 1) return JS_UNDEFINED;
     WGPUColor c = {
@@ -1982,6 +2013,7 @@ wg_pass_setBlendConstant(JSContext *ctx, JSValueConst this_val,
         wg_color_component(ctx, argv[0], "b", 2),
         wg_color_component(ctx, argv[0], "a", 3),
     };
+    if (JS_HasException(ctx)) return JS_EXCEPTION;
     wgpuRenderPassEncoderSetBlendConstant(p->pass, &c);
     return JS_UNDEFINED;
 }
@@ -1990,10 +2022,12 @@ static JSValue
 wg_pass_setStencilReference(JSContext *ctx, JSValueConst this_val,
                             int argc, JSValueConst *argv)
 {
+    wg_drop_stale_exception(ctx);
     ns_wg_pass *p = JS_GetOpaque(this_val, g_pass_class);
     if (!p || !p->pass) return JS_UNDEFINED;
-    wgpuRenderPassEncoderSetStencilReference(p->pass,
-                                             wg_arg_u32(ctx, argc, argv, 0, 0));
+    uint32_t reference = wg_arg_u32(ctx, argc, argv, 0, 0);
+    if (JS_HasException(ctx)) return JS_EXCEPTION;
+    wgpuRenderPassEncoderSetStencilReference(p->pass, reference);
     return JS_UNDEFINED;
 }
 
@@ -2016,7 +2050,7 @@ wg_pass_setVertexBuffer(JSContext *ctx, JSValueConst this_val,
     ns_wg_pass *p = JS_GetOpaque(this_val, g_pass_class);
     if (!p || !p->pass || argc < 2) return JS_UNDEFINED;
     int32_t slot = 0;
-    JS_ToInt32(ctx, &slot, argv[0]);
+    if (JS_ToInt32(ctx, &slot, argv[0]) < 0) return JS_EXCEPTION;
     ns_wg_buffer *b = JS_GetOpaque(argv[1], g_buffer_class);
     if (!b || !b->buffer) return JS_UNDEFINED;
     int64_t offset = 0;
@@ -2105,10 +2139,11 @@ static JSValue
 wg_pass_setBindGroup(JSContext *ctx, JSValueConst this_val,
                      int argc, JSValueConst *argv)
 {
+    wg_drop_stale_exception(ctx);
     ns_wg_pass *p = JS_GetOpaque(this_val, g_pass_class);
     if (!p || !p->pass || argc < 2) return JS_UNDEFINED;
     uint32_t index = 0;
-    JS_ToUint32(ctx, &index, argv[0]);
+    if (JS_ToUint32(ctx, &index, argv[0]) < 0) return JS_EXCEPTION;
     ns_wg_bindgroup *bg = JS_GetOpaque(argv[1], g_bindgroup_class);
     uint32_t offsets[NS_WG_MAX_DYNAMIC_OFFSETS];
     size_t n = wg_read_dynamic_offsets(ctx, argc, argv, offsets);
@@ -2121,6 +2156,7 @@ wg_pass_setBindGroup(JSContext *ctx, JSValueConst this_val,
 static JSValue
 wg_pass_draw(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
+    wg_drop_stale_exception(ctx);
     ns_wg_pass *p = JS_GetOpaque(this_val, g_pass_class);
     if (!p || !p->pass) return JS_UNDEFINED;
     uint32_t vc = 0, ic = 1, fv = 0, fi = 0;
@@ -2128,6 +2164,7 @@ wg_pass_draw(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv
     if (argc >= 2 && !JS_IsUndefined(argv[1])) JS_ToUint32(ctx, &ic, argv[1]);
     if (argc >= 3) JS_ToUint32(ctx, &fv, argv[2]);
     if (argc >= 4) JS_ToUint32(ctx, &fi, argv[3]);
+    if (JS_HasException(ctx)) return JS_EXCEPTION;
     wgpuRenderPassEncoderDraw(p->pass, vc, ic, fv, fi);
     return JS_UNDEFINED;
 }
@@ -2147,9 +2184,11 @@ static JSValue
 wg_pass_drawIndirect(JSContext *ctx, JSValueConst this_val,
                      int argc, JSValueConst *argv)
 {
+    wg_drop_stale_exception(ctx);
     ns_wg_pass *p = JS_GetOpaque(this_val, g_pass_class);
     uint64_t off = 0;
     ns_wg_buffer *b = wg_indirect_args(ctx, argc, argv, &off);
+    if (JS_HasException(ctx)) return JS_EXCEPTION;
     if (p && p->pass && b) wgpuRenderPassEncoderDrawIndirect(p->pass, b->buffer, off);
     return JS_UNDEFINED;
 }
@@ -2158,9 +2197,11 @@ static JSValue
 wg_pass_drawIndexedIndirect(JSContext *ctx, JSValueConst this_val,
                             int argc, JSValueConst *argv)
 {
+    wg_drop_stale_exception(ctx);
     ns_wg_pass *p = JS_GetOpaque(this_val, g_pass_class);
     uint64_t off = 0;
     ns_wg_buffer *b = wg_indirect_args(ctx, argc, argv, &off);
+    if (JS_HasException(ctx)) return JS_EXCEPTION;
     if (p && p->pass && b)
         wgpuRenderPassEncoderDrawIndexedIndirect(p->pass, b->buffer, off);
     return JS_UNDEFINED;
@@ -2170,6 +2211,7 @@ static JSValue
 wg_pass_drawIndexed(JSContext *ctx, JSValueConst this_val,
                     int argc, JSValueConst *argv)
 {
+    wg_drop_stale_exception(ctx);
     ns_wg_pass *p = JS_GetOpaque(this_val, g_pass_class);
     if (!p || !p->pass) return JS_UNDEFINED;
     uint32_t icnt = 0, inst = 1, fi = 0, ff = 0;
@@ -2179,6 +2221,7 @@ wg_pass_drawIndexed(JSContext *ctx, JSValueConst this_val,
     if (argc >= 3) JS_ToUint32(ctx, &fi, argv[2]);
     if (argc >= 4) JS_ToInt32(ctx, &bv, argv[3]);
     if (argc >= 5) JS_ToUint32(ctx, &ff, argv[4]);
+    if (JS_HasException(ctx)) return JS_EXCEPTION;
     wgpuRenderPassEncoderDrawIndexed(p->pass, icnt, inst, fi, bv, ff);
     return JS_UNDEFINED;
 }
@@ -2325,6 +2368,7 @@ static JSValue
 wg_encoder_beginRenderPass(JSContext *ctx, JSValueConst this_val,
                            int argc, JSValueConst *argv)
 {
+    wg_drop_stale_exception(ctx);
     ns_wg_encoder *e = JS_GetOpaque(this_val, g_encoder_class);
     if (!e || !e->enc || argc < 1 || !JS_IsObject(argv[0]))
         return JS_UNDEFINED;
@@ -2358,7 +2402,7 @@ wg_encoder_beginRenderPass(JSContext *ctx, JSValueConst this_val,
 
     if (!any_view && !have_depth) {
         wg_hold_release(&hold);
-        return JS_UNDEFINED;
+        return wg_call_result(ctx);
     }
 
     WGPUQuerySet occlusion = NULL;
@@ -2373,9 +2417,10 @@ wg_encoder_beginRenderPass(JSContext *ctx, JSValueConst this_val,
     desc.colorAttachments = colors;
     if (have_depth) desc.depthStencilAttachment = &depth;
     desc.occlusionQuerySet = occlusion;
-    WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(e->enc, &desc);
+    WGPURenderPassEncoder pass = JS_HasException(ctx) ? NULL
+        : wgpuCommandEncoderBeginRenderPass(e->enc, &desc);
     wg_hold_release(&hold);
-    if (!pass) return JS_UNDEFINED;
+    if (!pass) return wg_call_result(ctx);
     return wg_make_pass(ctx, pass);
 }
 
@@ -2485,6 +2530,7 @@ static JSValue
 wg_ctx_configure(JSContext *ctx, JSValueConst this_val,
                  int argc, JSValueConst *argv)
 {
+    wg_drop_stale_exception(ctx);
     ns_wg_context *c = JS_GetOpaque(this_val, g_context_class);
     if (!c || argc < 1 || !JS_IsObject(argv[0]))
         return JS_ThrowTypeError(ctx, "configure: descriptor required");
@@ -2517,6 +2563,15 @@ wg_ctx_configure(JSContext *ctx, JSValueConst this_val,
                                  wg_format_name(format));
     }
 
+    uint32_t usage = WGPUTextureUsage_RenderAttachment;
+    JSValue jusage = JS_GetPropertyStr(ctx, argv[0], "usage");
+    if (!JS_IsUndefined(jusage)) JS_ToUint32(ctx, &usage, jusage);
+    JS_FreeValue(ctx, jusage);
+    if (JS_HasException(ctx)) {
+        wg_hold_release(&hold);
+        return JS_EXCEPTION;
+    }
+
     if (c->device) wgpuDeviceRelease(c->device);
     if (c->queue) wgpuQueueRelease(c->queue);
     wgpuDeviceAddRef(d->device);
@@ -2526,13 +2581,7 @@ wg_ctx_configure(JSContext *ctx, JSValueConst this_val,
     memcpy(c->view_formats, view_formats,
            view_format_count * sizeof view_formats[0]);
     c->view_format_count = view_format_count;
-    JSValue jusage = JS_GetPropertyStr(ctx, argv[0], "usage");
-    c->usage = WGPUTextureUsage_RenderAttachment;
-    if (!JS_IsUndefined(jusage)) {
-        uint32_t u = 0; JS_ToUint32(ctx, &u, jusage);
-        c->usage = u & 0x1Fu;
-    }
-    JS_FreeValue(ctx, jusage);
+    c->usage = usage & 0x1Fu;
     c->opaque = !premultiplied;
     c->configured = TRUE;
     wg_ctx_release_gpu(c);
@@ -2908,6 +2957,7 @@ static JSValue
 wg_device_createRenderPipeline(JSContext *ctx, JSValueConst this_val,
                                int argc, JSValueConst *argv)
 {
+    wg_drop_stale_exception(ctx);
     ns_wg_device *d = JS_GetOpaque(this_val, g_device_class);
     if (!d || argc < 1 || !JS_IsObject(argv[0]))
         return JS_ThrowTypeError(ctx, "createRenderPipeline: descriptor required");
@@ -3179,6 +3229,7 @@ wg_device_createRenderPipeline(JSContext *ctx, JSValueConst this_val,
     }
     JS_FreeValue(ctx, jfrag);
 
+    if (JS_HasException(ctx)) failed = TRUE;
     WGPURenderPipeline pipe = failed ? NULL
         : wgpuDeviceCreateRenderPipeline(d->device, &desc);
     wg_hold_release(&hold);
@@ -3220,7 +3271,7 @@ wg_pipeline_getBindGroupLayout(JSContext *ctx, JSValueConst this_val,
     ns_wg_pipeline *p = JS_GetOpaque(this_val, g_pipeline_class);
     if (!p || !p->pipe || argc < 1) return JS_UNDEFINED;
     uint32_t index = 0;
-    JS_ToUint32(ctx, &index, argv[0]);
+    if (JS_ToUint32(ctx, &index, argv[0]) < 0) return JS_EXCEPTION;
     WGPUBindGroupLayout l = wgpuRenderPipelineGetBindGroupLayout(p->pipe, index);
     if (!l) return JS_UNDEFINED;
     return wg_make_bgl(ctx, l);
@@ -3358,6 +3409,7 @@ static JSValue
 wg_device_createBindGroupLayout(JSContext *ctx, JSValueConst this_val,
                                 int argc, JSValueConst *argv)
 {
+    wg_drop_stale_exception(ctx);
     ns_wg_device *d = JS_GetOpaque(this_val, g_device_class);
     if (!d || argc < 1 || !JS_IsObject(argv[0]))
         return JS_ThrowTypeError(ctx, "createBindGroupLayout: descriptor");
@@ -3379,7 +3431,7 @@ wg_device_createBindGroupLayout(JSContext *ctx, JSValueConst this_val,
         }
     }
     JS_FreeValue(ctx, jentries);
-    if (!ok) return JS_EXCEPTION;
+    if (!ok || JS_HasException(ctx)) return JS_EXCEPTION;
 
     WGPUBindGroupLayoutDescriptor desc;
     memset(&desc, 0, sizeof desc);
@@ -3405,6 +3457,7 @@ static JSValue
 wg_device_createPipelineLayout(JSContext *ctx, JSValueConst this_val,
                                int argc, JSValueConst *argv)
 {
+    wg_drop_stale_exception(ctx);
     ns_wg_device *d = JS_GetOpaque(this_val, g_device_class);
     if (!d || argc < 1 || !JS_IsObject(argv[0]))
         return JS_ThrowTypeError(ctx, "createPipelineLayout: descriptor");
@@ -3445,6 +3498,7 @@ wg_device_createPipelineLayout(JSContext *ctx, JSValueConst this_val,
     }
     JS_FreeValue(ctx, jbgls);
 
+    if (JS_HasException(ctx)) ok = FALSE;
     WGPUPipelineLayoutDescriptor desc;
     memset(&desc, 0, sizeof desc);
     desc.bindGroupLayoutCount = n;
@@ -3479,6 +3533,7 @@ static JSValue
 wg_device_createBindGroup(JSContext *ctx, JSValueConst this_val,
                           int argc, JSValueConst *argv)
 {
+    wg_drop_stale_exception(ctx);
     ns_wg_device *d = JS_GetOpaque(this_val, g_device_class);
     if (!d || argc < 1 || !JS_IsObject(argv[0]))
         return JS_ThrowTypeError(ctx, "createBindGroup: descriptor");
@@ -3562,6 +3617,7 @@ wg_device_createBindGroup(JSContext *ctx, JSValueConst this_val,
     }
     JS_FreeValue(ctx, jentries);
 
+    if (JS_HasException(ctx)) ok = FALSE;
     WGPUBindGroupDescriptor desc;
     memset(&desc, 0, sizeof desc);
     desc.layout = bgl->layout;
@@ -3653,6 +3709,7 @@ static JSValue
 wg_encoder_copyTextureToTexture(JSContext *ctx, JSValueConst this_val,
                                 int argc, JSValueConst *argv)
 {
+    wg_drop_stale_exception(ctx);
     ns_wg_encoder *e = JS_GetOpaque(this_val, g_encoder_class);
     if (!e || !e->enc || argc < 3) return JS_UNDEFINED;
     WGPUTexelCopyTextureInfo src, dst;
@@ -3662,10 +3719,11 @@ wg_encoder_copyTextureToTexture(JSContext *ctx, JSValueConst this_val,
     if (src.texture && dst.texture) {
         WGPUExtent3D size;
         wg_read_extent(ctx, argv[2], &size);
-        wgpuCommandEncoderCopyTextureToTexture(e->enc, &src, &dst, &size);
+        if (!JS_HasException(ctx))
+            wgpuCommandEncoderCopyTextureToTexture(e->enc, &src, &dst, &size);
     }
     wg_hold_release(&hold);
-    return JS_UNDEFINED;
+    return wg_call_result(ctx);
 }
 
 static gboolean
@@ -3687,6 +3745,7 @@ static JSValue
 wg_encoder_copyBufferToTexture(JSContext *ctx, JSValueConst this_val,
                                int argc, JSValueConst *argv)
 {
+    wg_drop_stale_exception(ctx);
     ns_wg_encoder *e = JS_GetOpaque(this_val, g_encoder_class);
     if (!e || !e->enc || argc < 3) return JS_UNDEFINED;
     wg_hold hold = { ctx, NULL };
@@ -3697,16 +3756,18 @@ wg_encoder_copyBufferToTexture(JSContext *ctx, JSValueConst this_val,
     if (have_src && dst.texture) {
         WGPUExtent3D size;
         wg_read_extent(ctx, argv[2], &size);
-        wgpuCommandEncoderCopyBufferToTexture(e->enc, &src, &dst, &size);
+        if (!JS_HasException(ctx))
+            wgpuCommandEncoderCopyBufferToTexture(e->enc, &src, &dst, &size);
     }
     wg_hold_release(&hold);
-    return JS_UNDEFINED;
+    return wg_call_result(ctx);
 }
 
 static JSValue
 wg_encoder_copyTextureToBuffer(JSContext *ctx, JSValueConst this_val,
                                int argc, JSValueConst *argv)
 {
+    wg_drop_stale_exception(ctx);
     ns_wg_encoder *e = JS_GetOpaque(this_val, g_encoder_class);
     if (!e || !e->enc || argc < 3) return JS_UNDEFINED;
     wg_hold hold = { ctx, NULL };
@@ -3717,10 +3778,11 @@ wg_encoder_copyTextureToBuffer(JSContext *ctx, JSValueConst this_val,
     if (src.texture && have_dst) {
         WGPUExtent3D size;
         wg_read_extent(ctx, argv[2], &size);
-        wgpuCommandEncoderCopyTextureToBuffer(e->enc, &src, &dst, &size);
+        if (!JS_HasException(ctx))
+            wgpuCommandEncoderCopyTextureToBuffer(e->enc, &src, &dst, &size);
     }
     wg_hold_release(&hold);
-    return JS_UNDEFINED;
+    return wg_call_result(ctx);
 }
 
 static JSValue
@@ -3897,6 +3959,7 @@ static JSValue
 wg_device_createSampler(JSContext *ctx, JSValueConst this_val,
                         int argc, JSValueConst *argv)
 {
+    wg_drop_stale_exception(ctx);
     ns_wg_device *d = JS_GetOpaque(this_val, g_device_class);
     if (!d) return JS_UNDEFINED;
 
@@ -3935,6 +3998,7 @@ wg_device_createSampler(JSContext *ctx, JSValueConst this_val,
         JS_FreeValue(ctx, v);
     }
 
+    if (JS_HasException(ctx)) return JS_EXCEPTION;
     WGPUSampler sampler = wgpuDeviceCreateSampler(d->device, &desc);
     if (!sampler) return JS_ThrowTypeError(ctx, "createSampler failed");
     JSValue obj = JS_NewObjectClass(ctx, g_sampler_class);
@@ -3975,6 +4039,7 @@ static JSValue
 wg_device_createTexture(JSContext *ctx, JSValueConst this_val,
                         int argc, JSValueConst *argv)
 {
+    wg_drop_stale_exception(ctx);
     ns_wg_device *d = JS_GetOpaque(this_val, g_device_class);
     if (!d || argc < 1 || !JS_IsObject(argv[0]))
         return JS_ThrowTypeError(ctx, "createTexture: descriptor required");
@@ -4013,6 +4078,7 @@ wg_device_createTexture(JSContext *ctx, JSValueConst this_val,
     if (!JS_IsUndefined(jsamp)) { uint32_t m = 1; JS_ToUint32(ctx, &m, jsamp); desc.sampleCount = m ? m : 1; }
     JS_FreeValue(ctx, jsamp);
 
+    if (JS_HasException(ctx)) return JS_EXCEPTION;
     WGPUTexture tex = wgpuDeviceCreateTexture(d->device, &desc);
     if (!tex) return JS_ThrowTypeError(ctx, "createTexture failed");
     JSValue obj = wg_make_texture(ctx, tex);
@@ -4027,6 +4093,7 @@ static JSValue
 wg_queue_writeTexture(JSContext *ctx, JSValueConst this_val,
                       int argc, JSValueConst *argv)
 {
+    wg_drop_stale_exception(ctx);
     ns_wg_queue *q = wg_queue_unwrap(this_val);
     if (!q || argc < 4 || !JS_IsObject(argv[0])) return JS_UNDEFINED;
     wg_hold hold = { ctx, NULL };
@@ -4034,13 +4101,17 @@ wg_queue_writeTexture(JSContext *ctx, JSValueConst this_val,
     wg_read_texcopy(ctx, argv[0], &dst, &hold);
     if (!dst.texture) {
         wg_hold_release(&hold);
-        return JS_UNDEFINED;
+        return wg_call_result(ctx);
     }
 
     WGPUTexelCopyBufferLayout layout;
     wg_read_buffer_layout(ctx, argv[2], &layout);
     WGPUExtent3D ext;
     wg_read_extent(ctx, argv[3], &ext);
+    if (JS_HasException(ctx)) {
+        wg_hold_release(&hold);
+        return JS_EXCEPTION;
+    }
 
     size_t byte_len = 0;
     uint8_t *bytes = NULL;
@@ -4071,6 +4142,7 @@ static JSValue
 wg_queue_copyExternalImageToTexture(JSContext *ctx, JSValueConst this_val,
                                     int argc, JSValueConst *argv)
 {
+    wg_drop_stale_exception(ctx);
     ns_wg_queue *q = wg_queue_unwrap(this_val);
     if (!q || argc < 3 || !JS_IsObject(argv[0]) || !JS_IsObject(argv[1]))
         return JS_UNDEFINED;
@@ -4079,12 +4151,17 @@ wg_queue_copyExternalImageToTexture(JSContext *ctx, JSValueConst this_val,
     JSValue jflip = JS_GetPropertyStr(ctx, argv[0], "flipY");
     gboolean flip_y = JS_ToBool(ctx, jflip);
     JS_FreeValue(ctx, jflip);
+    if (JS_HasException(ctx)) {
+        JS_FreeValue(ctx, jsrc);
+        return JS_EXCEPTION;
+    }
     int w = 0, h = 0;
     gboolean threw = FALSE;
     cairo_surface_t *s = ns_js_drawimage_source_surface(ctx, jsrc, &w, &h,
                                                         &threw);
     JS_FreeValue(ctx, jsrc);
     if (threw) return JS_EXCEPTION;
+    wg_drop_stale_exception(ctx);
     if (!s) return JS_UNDEFINED;
     const unsigned char *data = cairo_image_surface_get_data(s);
     int stride = cairo_image_surface_get_stride(s);
@@ -4096,7 +4173,7 @@ wg_queue_copyExternalImageToTexture(JSContext *ctx, JSValueConst this_val,
     if (!dst.texture) {
         wg_hold_release(&hold);
         cairo_surface_destroy(s);
-        return JS_UNDEFINED;
+        return wg_call_result(ctx);
     }
     gboolean to_rgba = tw && tw->format != WGPUTextureFormat_BGRA8Unorm &&
                        tw->format != WGPUTextureFormat_BGRA8UnormSrgb;
@@ -4105,10 +4182,10 @@ wg_queue_copyExternalImageToTexture(JSContext *ctx, JSValueConst this_val,
     gboolean premultiply = JS_ToBool(ctx, jpremul);
     JS_FreeValue(ctx, jpremul);
 
-    if (w > 32768 || h > 32768) {
+    if (JS_HasException(ctx) || w > 32768 || h > 32768) {
         wg_hold_release(&hold);
         cairo_surface_destroy(s);
-        return JS_UNDEFINED;
+        return wg_call_result(ctx);
     }
     guint64 total_bytes = (guint64)w * (guint64)h * 4u;
     if (total_bytes == 0 || total_bytes > (256u * 1024u * 1024u)) {
@@ -4181,6 +4258,7 @@ static JSValue
 wg_device_createQuerySet(JSContext *ctx, JSValueConst this_val,
                          int argc, JSValueConst *argv)
 {
+    wg_drop_stale_exception(ctx);
     ns_wg_device *d = JS_GetOpaque(this_val, g_device_class);
     if (!d || argc < 1 || !JS_IsObject(argv[0])) return JS_UNDEFINED;
     JSValue jtype = JS_GetPropertyStr(ctx, argv[0], "type");
@@ -4192,6 +4270,7 @@ wg_device_createQuerySet(JSContext *ctx, JSValueConst this_val,
     gboolean occlusion = ts && strcmp(ts, "occlusion") == 0;
     if (ts) JS_FreeCString(ctx, ts);
     JS_FreeValue(ctx, jtype);
+    if (JS_HasException(ctx)) return JS_EXCEPTION;
 
     WGPUQuerySet qs = NULL;
     if (occlusion) {
@@ -4248,7 +4327,7 @@ wg_compute_pipe_getBindGroupLayout(JSContext *ctx, JSValueConst this_val,
     ns_wg_compute_pipe *p = JS_GetOpaque(this_val, g_compute_pipe_class);
     if (!p || !p->pipe || argc < 1) return JS_UNDEFINED;
     uint32_t index = 0;
-    JS_ToUint32(ctx, &index, argv[0]);
+    if (JS_ToUint32(ctx, &index, argv[0]) < 0) return JS_EXCEPTION;
     WGPUBindGroupLayout l = wgpuComputePipelineGetBindGroupLayout(p->pipe, index);
     if (!l) return JS_UNDEFINED;
     return wg_make_bgl(ctx, l);
@@ -4258,6 +4337,7 @@ static JSValue
 wg_device_createComputePipeline(JSContext *ctx, JSValueConst this_val,
                                 int argc, JSValueConst *argv)
 {
+    wg_drop_stale_exception(ctx);
     ns_wg_device *d = JS_GetOpaque(this_val, g_device_class);
     if (!d || argc < 1 || !JS_IsObject(argv[0]))
         return JS_ThrowTypeError(ctx, "createComputePipeline: descriptor");
@@ -4290,11 +4370,13 @@ wg_device_createComputePipeline(JSContext *ctx, JSValueConst this_val,
     JS_FreeValue(ctx, jcompute);
 
     gboolean have_module = desc.compute.module != NULL;
-    WGPUComputePipeline pipe = have_module
+    gboolean threw = JS_HasException(ctx);
+    WGPUComputePipeline pipe = have_module && !threw
         ? wgpuDeviceCreateComputePipeline(d->device, &desc) : NULL;
     wg_hold_release(&hold);
     wg_constants_clear(&consts);
     if (entry) JS_FreeCString(ctx, entry);
+    if (threw) return JS_EXCEPTION;
     if (!have_module)
         return JS_ThrowTypeError(ctx, "createComputePipeline: compute.module must be a GPUShaderModule");
     if (!pipe) return JS_ThrowTypeError(ctx, "createComputePipeline failed");
@@ -4333,13 +4415,15 @@ static JSValue
 wg_compute_pass_setBindGroup(JSContext *ctx, JSValueConst this_val,
                              int argc, JSValueConst *argv)
 {
+    wg_drop_stale_exception(ctx);
     ns_wg_compute_pass *p = JS_GetOpaque(this_val, g_compute_pass_class);
     if (!p || !p->pass || argc < 2) return JS_UNDEFINED;
     uint32_t index = 0;
-    JS_ToUint32(ctx, &index, argv[0]);
+    if (JS_ToUint32(ctx, &index, argv[0]) < 0) return JS_EXCEPTION;
     ns_wg_bindgroup *bg = JS_GetOpaque(argv[1], g_bindgroup_class);
     uint32_t offsets[NS_WG_MAX_DYNAMIC_OFFSETS];
     size_t n = wg_read_dynamic_offsets(ctx, argc, argv, offsets);
+    if (JS_HasException(ctx)) return JS_EXCEPTION;
     wgpuComputePassEncoderSetBindGroup(p->pass, index,
                                        bg ? bg->group : NULL, n, offsets);
     return JS_UNDEFINED;
@@ -4349,12 +4433,14 @@ static JSValue
 wg_compute_pass_dispatch(JSContext *ctx, JSValueConst this_val,
                          int argc, JSValueConst *argv)
 {
+    wg_drop_stale_exception(ctx);
     ns_wg_compute_pass *p = JS_GetOpaque(this_val, g_compute_pass_class);
     if (!p || !p->pass) return JS_UNDEFINED;
     uint32_t x = 1, y = 1, z = 1;
     if (argc >= 1) JS_ToUint32(ctx, &x, argv[0]);
     if (argc >= 2 && !JS_IsUndefined(argv[1])) JS_ToUint32(ctx, &y, argv[1]);
     if (argc >= 3 && !JS_IsUndefined(argv[2])) JS_ToUint32(ctx, &z, argv[2]);
+    if (JS_HasException(ctx)) return JS_EXCEPTION;
     wgpuComputePassEncoderDispatchWorkgroups(p->pass, x, y, z);
     return JS_UNDEFINED;
 }
@@ -4363,9 +4449,11 @@ static JSValue
 wg_compute_pass_dispatchIndirect(JSContext *ctx, JSValueConst this_val,
                                  int argc, JSValueConst *argv)
 {
+    wg_drop_stale_exception(ctx);
     ns_wg_compute_pass *p = JS_GetOpaque(this_val, g_compute_pass_class);
     uint64_t off = 0;
     ns_wg_buffer *b = wg_indirect_args(ctx, argc, argv, &off);
+    if (JS_HasException(ctx)) return JS_EXCEPTION;
     if (p && p->pass && b)
         wgpuComputePassEncoderDispatchWorkgroupsIndirect(p->pass, b->buffer, off);
     return JS_UNDEFINED;
@@ -4430,6 +4518,7 @@ static JSValue
 wg_device_createRenderBundleEncoder(JSContext *ctx, JSValueConst this_val,
                                     int argc, JSValueConst *argv)
 {
+    wg_drop_stale_exception(ctx);
     ns_wg_device *d = JS_GetOpaque(this_val, g_device_class);
     if (!d || argc < 1 || !JS_IsObject(argv[0]))
         return JS_ThrowTypeError(ctx, "createRenderBundleEncoder: descriptor required");
@@ -4474,6 +4563,7 @@ wg_device_createRenderBundleEncoder(JSContext *ctx, JSValueConst this_val,
     desc.stencilReadOnly = JS_ToBool(ctx, js);
     JS_FreeValue(ctx, js);
 
+    if (JS_HasException(ctx)) return JS_EXCEPTION;
     if (desc.sampleCount != 1 && desc.sampleCount != 4)
         return JS_ThrowTypeError(ctx,
             "createRenderBundleEncoder: sampleCount must be 1 or 4");
@@ -4506,8 +4596,10 @@ static JSValue
 wg_bundle_setBindGroup(JSContext *ctx, JSValueConst this_val,
                        int argc, JSValueConst *argv)
 {
+    wg_drop_stale_exception(ctx);
     if (argc < 2) return JS_UNDEFINED;
     uint32_t index = wg_arg_u32(ctx, argc, argv, 0, 0);
+    if (JS_HasException(ctx)) return JS_EXCEPTION;
     ns_wg_bindgroup *bg = JS_GetOpaque(argv[1], g_bindgroup_class);
     uint32_t offsets[NS_WG_MAX_DYNAMIC_OFFSETS];
     size_t n = wg_read_dynamic_offsets(ctx, argc, argv, offsets);
@@ -4522,6 +4614,7 @@ static JSValue
 wg_bundle_setVertexBuffer(JSContext *ctx, JSValueConst this_val,
                           int argc, JSValueConst *argv)
 {
+    wg_drop_stale_exception(ctx);
     if (argc < 2) return JS_UNDEFINED;
     ns_wg_buffer *b = JS_GetOpaque(argv[1], g_buffer_class);
     if (!b || !b->buffer) return JS_UNDEFINED;
@@ -4533,6 +4626,7 @@ wg_bundle_setVertexBuffer(JSContext *ctx, JSValueConst this_val,
         JS_ToInt64(ctx, &size, argv[3]) < 0)
         return JS_EXCEPTION;
     uint32_t slot = wg_arg_u32(ctx, argc, argv, 0, 0);
+    if (JS_HasException(ctx)) return JS_EXCEPTION;
     WGPURenderBundleEncoder enc = wg_bundle_enc(this_val);
     if (!enc) return JS_UNDEFINED;
     wgpuRenderBundleEncoderSetVertexBuffer(enc, slot,
@@ -4569,10 +4663,12 @@ wg_bundle_setIndexBuffer(JSContext *ctx, JSValueConst this_val,
 static JSValue
 wg_bundle_draw(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
+    wg_drop_stale_exception(ctx);
     uint32_t vertices = wg_arg_u32(ctx, argc, argv, 0, 0);
     uint32_t instances = wg_arg_u32(ctx, argc, argv, 1, 1);
     uint32_t first_vertex = wg_arg_u32(ctx, argc, argv, 2, 0);
     uint32_t first_instance = wg_arg_u32(ctx, argc, argv, 3, 0);
+    if (JS_HasException(ctx)) return JS_EXCEPTION;
     WGPURenderBundleEncoder enc = wg_bundle_enc(this_val);
     if (enc)
         wgpuRenderBundleEncoderDraw(enc, vertices, instances, first_vertex,
@@ -4584,12 +4680,14 @@ static JSValue
 wg_bundle_drawIndexed(JSContext *ctx, JSValueConst this_val,
                       int argc, JSValueConst *argv)
 {
+    wg_drop_stale_exception(ctx);
     uint32_t indices = wg_arg_u32(ctx, argc, argv, 0, 0);
     uint32_t instances = wg_arg_u32(ctx, argc, argv, 1, 1);
     uint32_t first_index = wg_arg_u32(ctx, argc, argv, 2, 0);
     int32_t base = 0;
     if (argc >= 4) JS_ToInt32(ctx, &base, argv[3]);
     uint32_t first_instance = wg_arg_u32(ctx, argc, argv, 4, 0);
+    if (JS_HasException(ctx)) return JS_EXCEPTION;
     WGPURenderBundleEncoder enc = wg_bundle_enc(this_val);
     if (enc)
         wgpuRenderBundleEncoderDrawIndexed(enc, indices, instances, first_index,
@@ -4601,8 +4699,10 @@ static JSValue
 wg_bundle_drawIndirect(JSContext *ctx, JSValueConst this_val,
                        int argc, JSValueConst *argv)
 {
+    wg_drop_stale_exception(ctx);
     uint64_t off = 0;
     ns_wg_buffer *b = wg_indirect_args(ctx, argc, argv, &off);
+    if (JS_HasException(ctx)) return JS_EXCEPTION;
     WGPURenderBundleEncoder enc = wg_bundle_enc(this_val);
     if (enc && b) wgpuRenderBundleEncoderDrawIndirect(enc, b->buffer, off);
     return JS_UNDEFINED;
@@ -4612,8 +4712,10 @@ static JSValue
 wg_bundle_drawIndexedIndirect(JSContext *ctx, JSValueConst this_val,
                               int argc, JSValueConst *argv)
 {
+    wg_drop_stale_exception(ctx);
     uint64_t off = 0;
     ns_wg_buffer *b = wg_indirect_args(ctx, argc, argv, &off);
+    if (JS_HasException(ctx)) return JS_EXCEPTION;
     WGPURenderBundleEncoder enc = wg_bundle_enc(this_val);
     if (enc && b) wgpuRenderBundleEncoderDrawIndexedIndirect(enc, b->buffer, off);
     return JS_UNDEFINED;
@@ -4643,6 +4745,7 @@ static JSValue
 wg_pass_executeBundles(JSContext *ctx, JSValueConst this_val,
                        int argc, JSValueConst *argv)
 {
+    wg_drop_stale_exception(ctx);
     ns_wg_pass *p = JS_GetOpaque(this_val, g_pass_class);
     if (!p || !p->pass || argc < 1 || !JS_IsObject(argv[0])) return JS_UNDEFINED;
     JSValue list = wg_array_from(ctx, argv[0]);
@@ -4665,11 +4768,12 @@ wg_pass_executeBundles(JSContext *ctx, JSValueConst this_val,
         if (b && b->bundle) bundles[count++] = b->bundle;
         JS_FreeValue(ctx, e);
     }
-    wgpuRenderPassEncoderExecuteBundles(p->pass, count, bundles);
+    if (!JS_HasException(ctx))
+        wgpuRenderPassEncoderExecuteBundles(p->pass, count, bundles);
     wg_hold_release(&hold);
     g_free(bundles);
     JS_FreeValue(ctx, list);
-    return JS_UNDEFINED;
+    return wg_call_result(ctx);
 }
 
 static const JSCFunctionListEntry wg_bundle_encoder_proto[] = {

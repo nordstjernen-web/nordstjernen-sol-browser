@@ -70,6 +70,13 @@ Changelog:
   not on audio.
 * Code that nothing used is removed, and helpers that existed in several
   copies are shared.
+* WebGPU: an error thrown while an argument is converted to a number reaches
+  the page, and the call does nothing. Drawing, dispatching, copying and
+  `queue.submit()` went on with a default value, and a later call could throw
+  the error instead. `createBuffer()` without a descriptor throws a
+  `TypeError` instead of returning a rejected promise.
+* WebGPU: `setBindGroup()` no longer throws an unrelated "no setter for
+  property" error when a page draws in response to a message from a frame.
 * WebGPU: `uncapturederror` events arrive for a page and its frames alike.
   When both had an error at the same time, only one of them was told. A page
   closed before its events were sent no longer stops them for later pages.
