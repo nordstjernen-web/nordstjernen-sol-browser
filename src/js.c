@@ -80783,6 +80783,41 @@ ns_js_purge_subtree_script_refs(ns_js *js, ns_node *root)
     }
 }
 
+static gboolean
+ns_popup_link_of_frame(gpointer key, gpointer value, gpointer frame)
+{
+    (void)key;
+    return ((ns_popup_link *)value)->frame == frame;
+}
+
+static gboolean
+ns_popup_port_of_frame(gpointer key, gpointer value, gpointer frame)
+{
+    (void)key;
+    return ((ns_popup_port *)value)->frame == frame;
+}
+
+static void
+ns_popups_forget_frame(ns_js *js, ns_node *frame)
+{
+    if (js->popups)
+        g_hash_table_foreach_remove(js->popups, ns_popup_link_of_frame, frame);
+    if (js->popup_ports)
+        g_hash_table_foreach_remove(js->popup_ports, ns_popup_port_of_frame,
+                                    frame);
+}
+
+static void
+ns_popups_forget_subtree(ns_js *js, ns_node *root)
+{
+    if (!js->popups && !js->popup_ports) return;
+    for (ns_node *n = root; n; n = ns_node_next_in_subtree(n, root, TRUE)) {
+        if (ns_frame_src_attr(n)) ns_popups_forget_frame(js, n);
+        if (ns_node_tpl_content(n))
+            ns_popups_forget_subtree(js, ns_node_tpl_content(n));
+    }
+}
+
 static void
 ns_js_purge_subtree_node_refs(ns_js *js, ns_node *root)
 {
@@ -80799,6 +80834,7 @@ ns_js_purge_subtree_node_refs(ns_js *js, ns_node *root)
     if (js->pending_fullscreen_event_target &&
         ns_js_node_in_tree(js->pending_fullscreen_event_target, root))
         js->pending_fullscreen_event_target = NULL;
+    ns_popups_forget_subtree(js, root);
     ns_js_link_fetches_drop(js, root);
 }
 
@@ -81294,20 +81330,6 @@ ns_js_replaced_realm_trials(ns_js *js, GArray *trials)
     }
 }
 
-static gboolean
-ns_popup_link_of_frame(gpointer key, gpointer value, gpointer frame)
-{
-    (void)key;
-    return ((ns_popup_link *)value)->frame == frame;
-}
-
-static gboolean
-ns_popup_port_of_frame(gpointer key, gpointer value, gpointer frame)
-{
-    (void)key;
-    return ((ns_popup_port *)value)->frame == frame;
-}
-
 static void
 ns_js_realm_forget(ns_js *js, JSContext *realm, ns_node *frame)
 {
@@ -81332,11 +81354,7 @@ ns_js_realm_forget(ns_js *js, JSContext *realm, ns_node *frame)
     g_hash_table_remove(js->frame_initiators, frame);
     g_hash_table_remove(js->frame_urls, frame);
     g_hash_table_remove(js->frame_referrers, frame);
-    if (js->popups)
-        g_hash_table_foreach_remove(js->popups, ns_popup_link_of_frame, frame);
-    if (js->popup_ports)
-        g_hash_table_foreach_remove(js->popup_ports, ns_popup_port_of_frame,
-                                    frame);
+    ns_popups_forget_frame(js, frame);
     ns_js_import_map_forget_frame(js, frame);
 }
 
