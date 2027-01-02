@@ -1330,12 +1330,11 @@ wg_adapter_info(JSContext *ctx, WGPUAdapter adapter)
         char *vendor = wg_sv_dup(info.vendor);
         char *arch = wg_sv_dup(info.architecture);
         char *dev = wg_sv_dup(info.device);
-        char *descr = wg_sv_dup(info.description);
         JS_SetPropertyStr(ctx, o, "vendor", JS_NewString(ctx, vendor));
         JS_SetPropertyStr(ctx, o, "architecture", JS_NewString(ctx, arch));
         JS_SetPropertyStr(ctx, o, "device", JS_NewString(ctx, dev));
-        JS_SetPropertyStr(ctx, o, "description", JS_NewString(ctx, descr));
-        g_free(vendor); g_free(arch); g_free(dev); g_free(descr);
+        JS_SetPropertyStr(ctx, o, "description", JS_NewString(ctx, ""));
+        g_free(vendor); g_free(arch); g_free(dev);
         wgpuAdapterInfoFreeMembers(info);
     }
     return o;

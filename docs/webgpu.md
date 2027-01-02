@@ -59,6 +59,9 @@ a working **render-to-canvas** path:
   `wgslLanguageFeatures`.
 - `GPUAdapter` — `requestDevice()`, `info` (`vendor`/`architecture`/
   `device`/`description`), `features`, `limits`, `isFallbackAdapter`.
+  `description` is always empty, because wgpu-native fills it with the
+  driver version. `device` is the name of the GPU, which WebGL gives to
+  pages as well.
 - `GPUDevice` — `queue`, `features`, `limits`, `createBuffer()`,
   `createCommandEncoder()`, `getQueue()`, `destroy()`.
 - `GPUQueue` — `writeBuffer()`, `submit()`.

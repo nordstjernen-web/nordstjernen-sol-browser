@@ -70,6 +70,8 @@ Changelog:
   not on audio.
 * Code that nothing used is removed, and helpers that existed in several
   copies are shared.
+* WebGPU: the adapter's `info.description` is empty. On some systems it told
+  every page the exact version of the graphics driver.
 * WebGPU: graphics objects are released when a page that has run out of memory
   cannot be given them, and a refused `requestDevice()` leaves no memory
   behind.
