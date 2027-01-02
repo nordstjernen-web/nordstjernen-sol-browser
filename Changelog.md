@@ -3,6 +3,9 @@ Changelog:
 
 1.0.63-dev:
 ======
+* Security: a shared worker made from a `data:` URL in a frame follows the
+  Content-Security-Policy of that frame. It followed the policy of the page
+  around it. The same holds for the redirects of an `EventSource` in a frame.
 * A worker that has ended gives back its thread and its memory at the next
   frame of the page, or when another worker is started. They were kept until
   the page was closed, so a page that starts and stops workers over and over

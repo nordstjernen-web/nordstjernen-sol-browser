@@ -30108,7 +30108,7 @@ ns_window_eventsource_ctor(JSContext *ctx, JSValueConst this_val,
         .on_error   = ns_js_es_on_error,
         .busy       = ns_js_es_busy,
     };
-    g_auto(GStrv) csp_headers = ns_js_csp_headers_dup(js);
+    g_auto(GStrv) csp_headers = ns_js_realm_csp_headers_dup(js, ctx);
     s->es = ns_es_new(target, origin && *origin ? origin : "null",
                       ns_js_top_url(js), NULL,
                       (const char *const *)csp_headers, with_credentials,
@@ -35430,8 +35430,9 @@ ns_shared_worker_same_origin(ns_js *js, JSContext *ctx, const char *abs_url)
 }
 
 static ns_worker_host *
-ns_shared_worker_host(ns_js *js, const char *abs_url, const char *name,
-                      const char *base_url, gboolean is_module)
+ns_shared_worker_host(ns_js *js, JSContext *ctx, const char *abs_url,
+                      const char *name, const char *base_url,
+                      gboolean is_module)
 {
     gboolean is_data = g_str_has_prefix(abs_url, "data:");
     g_autofree char *origin = is_data
@@ -35463,7 +35464,7 @@ ns_shared_worker_host(ns_js *js, const char *abs_url, const char *name,
     host->context = g_main_context_new();
     host->url = g_strdup(abs_url);
     host->base_url = g_strdup(base_url);
-    host->csp_headers = ns_js_csp_headers_dup(js);
+    host->csp_headers = ns_js_realm_csp_headers_dup(js, ctx);
     host->name = g_strdup(name);
     host->origin = g_steal_pointer(&origin);
     host->log_cb = js->log_cb;
@@ -35618,7 +35619,8 @@ ns_shared_worker_ctor(JSContext *ctx, JSValueConst this_val, int argc,
     }
 
     g_autofree char *base_url = g_strdup(ns_js_realm_url_or_current(js, ctx));
-    ns_worker_host *host = ns_shared_worker_host(js, abs_url, name ? name : "",
+    ns_worker_host *host = ns_shared_worker_host(js, ctx, abs_url,
+                                                 name ? name : "",
                                                  base_url ? base_url : abs_url,
                                                  is_module);
     ns_shared_worker_add_client(ctx, host, obj);
