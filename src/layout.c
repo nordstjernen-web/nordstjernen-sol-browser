@@ -12925,6 +12925,40 @@ text_glyph_advance_px(NsPangoLayout *layout, const char *ch)
     return (double)m.logical.width / NS_PANGO_SCALE;
 }
 
+#if defined(NS_USE_WEB_TEXT_LIB) && !defined(__APPLE__) && !defined(G_OS_WIN32)
+static int
+font_table_s16(hb_face_t *face, hb_tag_t tag, unsigned offset)
+{
+    hb_blob_t *table = hb_face_reference_table(face, tag);
+    unsigned len = 0;
+    const guint8 *bytes = (const guint8 *)hb_blob_get_data(table, &len);
+    int value = bytes && offset + 2 <= len
+        ? (gint16)((bytes[offset] << 8) | bytes[offset + 1]) : 0;
+    hb_blob_destroy(table);
+    return value;
+}
+
+static gboolean
+font_table_char_widths(NsPangoLayout *layout, double font_px, double *avg,
+                       double *max)
+{
+    NsPangoFont *font = ns_pango_context_load_font(
+        ns_pango_layout_get_context(layout),
+        ns_pango_layout_get_font_description(layout));
+    if (!font) return FALSE;
+    hb_face_t *face = hb_font_get_face(ns_pango_font_get_hb_font(font));
+    double scale = font_px / MAX(hb_face_get_upem(face), 1u);
+    int avg_units = font_table_s16(face, HB_TAG('O', 'S', '/', '2'), 2);
+    int x_min = font_table_s16(face, HB_TAG('h', 'e', 'a', 'd'), 36);
+    int x_max = font_table_s16(face, HB_TAG('h', 'e', 'a', 'd'), 40);
+    g_object_unref(font);
+    if (avg_units <= 0) return FALSE;
+    *avg = round(avg_units * scale);
+    *max = round((x_max - x_min) * scale);
+    return TRUE;
+}
+#endif
+
 static void
 text_input_char_widths(const ns_style *s, double *avg, double *max)
 {
@@ -12932,11 +12966,19 @@ text_input_char_widths(const ns_style *s, double *avg, double *max)
     ns_pango_layout_set_width(layout, -1);
     double x = text_glyph_advance_px(layout, "x");
     double zero = text_glyph_advance_px(layout, "0");
-    g_object_unref(layout);
     *avg = zero;
     *max = 0;
-    if (!text_input_family_avg_reliable(s) || (zero > 0 && x > zero * 1.7))
+    gboolean reliable = text_input_family_avg_reliable(s) &&
+                        !(zero > 0 && x > zero * 1.7);
+#if defined(NS_USE_WEB_TEXT_LIB) && !defined(__APPLE__) && !defined(G_OS_WIN32)
+    if (reliable &&
+        font_table_char_widths(layout, ns_css_used_font_px(s), avg, max)) {
+        g_object_unref(layout);
         return;
+    }
+#endif
+    g_object_unref(layout);
+    if (!reliable) return;
     ns_css_font_metrics fm = { 0 };
     *avg = MAX(x, round(x));
     if (ns_paint_style_font_metrics(s, &fm)) *max = fm.ascent_px;
