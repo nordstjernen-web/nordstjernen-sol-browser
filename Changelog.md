@@ -77,8 +77,9 @@ Changelog:
   right when a script calls `postMessage()` or `location` through a built-in
   function of another frame of the same site, such as its `Reflect.apply`.
   The frame that owned the built-in function was taken for the caller.
-* Security: errors that IndexedDB, canvas, `fetch()`, security keys and the
-  document functions report are made by the browser itself. They went through
+* Security: errors that canvas, `fetch()`, security keys, the document
+  functions and the database behind IndexedDB report are made by the browser
+  itself. They went through
   the page's `DOMException`, so a page that replaced it ran its own code in
   the middle of a browser function, for IndexedDB inside an open transaction,
   and got its own object instead of the error.
