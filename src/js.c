@@ -18816,6 +18816,7 @@ ns_sc_memo_get(ns_sc *s, void *ptr)
 static void
 ns_sc_memo_put(ns_sc *s, void *ptr, JSValueConst clone)
 {
+    JS_DupValue(s->ctx, JS_MKPTR(JS_TAG_OBJECT, ptr));
     ns_sc_pair p = { ptr, JS_DupValue(s->ctx, clone) };
     g_array_append_val(s->memo, p);
 }
@@ -19343,8 +19344,11 @@ ns_sc_run(JSContext *ctx, JSValueConst value, GPtrArray *transferred_in_place,
 
     JSValue out = ns_sc_clone(&s, value);
 
-    for (guint i = 0; i < s.memo->len; i++)
-        JS_FreeValue(ctx, g_array_index(s.memo, ns_sc_pair, i).clone);
+    for (guint i = 0; i < s.memo->len; i++) {
+        ns_sc_pair *p = &g_array_index(s.memo, ns_sc_pair, i);
+        JS_FreeValue(ctx, p->clone);
+        JS_FreeValue(ctx, JS_MKPTR(JS_TAG_OBJECT, p->orig));
+    }
     g_array_free(s.memo, TRUE);
     JS_FreeValue(ctx, s.date_ctor);
     JS_FreeValue(ctx, s.regexp_ctor);
@@ -30951,6 +30955,7 @@ ns_wire_remember(GHashTable *memo, JSContext *ctx, JSValueConst key,
 {
     JSValue *slot = g_new(JSValue, 1);
     *slot = JS_DupValue(ctx, value);
+    JS_DupValue(ctx, key);
     g_hash_table_insert(memo, JS_VALUE_GET_PTR(key), slot);
 }
 
@@ -30962,6 +30967,7 @@ ns_wire_memo_free(GHashTable *memo, JSContext *ctx)
     g_hash_table_iter_init(&it, memo);
     while (g_hash_table_iter_next(&it, &k, &v)) {
         JS_FreeValue(ctx, *(JSValue *)v);
+        JS_FreeValue(ctx, JS_MKPTR(JS_TAG_OBJECT, k));
         g_free(v);
     }
     g_hash_table_destroy(memo);
