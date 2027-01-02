@@ -242,8 +242,7 @@ rp_id_allowed(const char *page_host, const char *rp_id)
     static const psl_ctx_t *psl;
     if (!psl) psl = psl_latest(NULL);
     if (!psl) psl = psl_builtin();
-    return psl && !psl_is_public_suffix2(psl, rp_id,
-                                         PSL_TYPE_ANY | PSL_TYPE_NO_STAR_RULE);
+    return psl && !psl_is_public_suffix2(psl, rp_id, PSL_TYPE_ANY);
 }
 
 static gboolean

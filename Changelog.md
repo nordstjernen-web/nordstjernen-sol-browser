@@ -41,6 +41,10 @@ Changelog:
   `Cross-Origin-Resource-Policy: same-origin` or `same-site`. It counted as
   the site its address names. Requests of a `data:` frame inside another
   frame are attributed to that frame and not to the top-level page.
+* Security: a page cannot ask for passkeys of a whole top-level name that is
+  missing from the public suffix list, such as `corp` or `lan`. Every host
+  below such a name could have used the same passkey. A page on
+  `app.localhost` can no longer claim `localhost` either.
 * Security: a style sheet that is sent with `X-Content-Type-Options: nosniff`
   and without a `Content-Type` is not applied, as is already the case for
   scripts.
