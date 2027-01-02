@@ -3,6 +3,40 @@ Changelog:
 
 1.0.63-dev:
 ======
+* The address of a `new Worker()` that is called through another frame is
+  resolved against the address of that frame, and `new SharedWorker()` in a
+  frame follows the `<base href>` of that frame. Both ask the `base-uri`
+  policy of the frame whether its `<base href>` counts.
+* A removed frame that had made a `ShadowRealm` is freed with its realm. It
+  was kept until the page was closed.
+* Security: a shared worker made from a `data:` URL in a frame follows the
+  Content-Security-Policy of that frame. It followed the policy of the page
+  around it. The same holds for the redirects of an `EventSource` in a frame.
+* A worker that has ended gives back its thread and its memory at the next
+  frame of the page, or when another worker is started. They were kept until
+  the page was closed, so a page that starts and stops workers over and over
+  used more and more memory, and a removed frame that had started a worker was
+  never freed. Workers that are still shutting down count towards the limit of
+  64 for each page.
+* `MutationObserver.observe()` refuses an `attributeFilter` with more than
+  4096 names or 1 MB of text, and passes on an error that happens while the
+  list is read. A page could give a list with a made-up length and use up the
+  memory of the computer. The list of registered service workers and the
+  headers of a service worker's response can no longer be used to hang the
+  page in the same way.
+* Security: when the browser cleans up after a frame that was replaced or
+  removed, it runs no script of the page. It read the document an element
+  was made for and the constructor of an attribute through names a page can
+  define, so script could change the lists the browser was walking through.
+* Security: `fetchLater()` keeps its own copy of the address of the document
+  that calls it. Script in the options could navigate the document while the
+  address was still in use. The constructors of `Worker` and `SharedWorker`
+  check that the document is still there once more after they have looked up
+  the prototype of the new object, where script of the page can run too.
+* Security: a page can no longer choose the origin that a message from a
+  `MessagePort` shows, or the pop-up window that a port sends to, and it can
+  no longer make a closed port receive messages. The browser kept these on
+  the port under names that a page could set.
 * `rejectionhandled` events have `isTrusted` set, and the browser's own notes
   on the event are no longer properties that a page can see and change.
 * `localStorage.key = value` and `delete localStorage.key`, and the same on

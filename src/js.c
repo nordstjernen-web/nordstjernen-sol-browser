@@ -149,6 +149,7 @@ struct ns_worker_host {
     JSValue       owner_obj;
     GThread      *thread;
     gint          joined;
+    gint          finished;
     GMainContext *context;
     GMainLoop    *loop;
     ns_js        *worker_js;
@@ -450,6 +451,7 @@ static const ns_node *ns_dom_tree_parent(const ns_node *n);
 static void ns_nodelist_decorate(JSContext *ctx, JSValueConst arr);
 static JSValue ns_nodelist_from_array(JSContext *ctx, JSValue arr);
 static char *ns_js_doc_base_url(ns_js *js);
+static char *ns_js_realm_base_url(ns_js *js, JSContext *realm);
 static char *ns_js_decode_data_url(const char *url, gsize *out_len);
 static JSValue ns_make_token_list(JSContext *ctx, JSValueConst element,
                                   const char *attr);
@@ -30107,7 +30109,7 @@ ns_window_eventsource_ctor(JSContext *ctx, JSValueConst this_val,
         .on_error   = ns_js_es_on_error,
         .busy       = ns_js_es_busy,
     };
-    g_auto(GStrv) csp_headers = ns_js_csp_headers_dup(js);
+    g_auto(GStrv) csp_headers = ns_js_realm_csp_headers_dup(js, ctx);
     s->es = ns_es_new(target, origin && *origin ? origin : "null",
                       ns_js_top_url(js), NULL,
                       (const char *const *)csp_headers, with_credentials,
@@ -30402,6 +30404,7 @@ ns_worker_host_stop(ns_worker_host *host, gboolean join)
 
     if (thread && thread != g_thread_self())
         g_thread_join(thread);
+    ns_worker_context_drain(host);
 }
 
 static void
@@ -30446,7 +30449,7 @@ ns_port_bridge_registry(JSContext *ctx)
     JSValue reg = JS_GetPropertyStr(ctx, global, "__ns_port_bridge");
     if (!JS_IsObject(reg)) {
         JS_FreeValue(ctx, reg);
-        reg = JS_NewObject(ctx);
+        reg = JS_NewObjectProto(ctx, JS_NULL);
         JS_SetPropertyStr(ctx, global, "__ns_port_bridge",
                           JS_DupValue(ctx, reg));
     }
@@ -31672,7 +31675,7 @@ ns_popup_port_register(ns_js *js, JSContext *realm, const char *id,
     JSValue table = JS_GetPropertyStr(realm, global, "__ndPopupPorts");
     if (!JS_IsObject(table)) {
         JS_FreeValue(realm, table);
-        table = JS_NewObject(realm);
+        table = JS_NewObjectProto(realm, JS_NULL);
         JS_DefinePropertyValueStr(realm, global, "__ndPopupPorts",
                                   JS_DupValue(realm, table), JS_PROP_CONFIGURABLE);
     }
@@ -33401,10 +33404,12 @@ ns_port_bridge_send(JSContext *ctx, JSValueConst port, guint64 id,
         JS_FreeValue(ctx, bridge_worker);
         return JS_UNDEFINED;
     }
+    ns_worker_host_ref(host);
     gboolean bad_transfer = FALSE;
     ns_worker_walk_transfers(ctx, argc, argv, FALSE, &bad_transfer, NULL,
                              bridge_worker);
     if (bad_transfer) {
+        ns_worker_host_unref(host);
         JS_FreeValue(ctx, bridge_worker);
         return ns_throw_dom_exception(ctx, "DataCloneError", 25,
             "MessagePort.postMessage: a value in the transfer list is not "
@@ -33414,6 +33419,7 @@ ns_port_bridge_send(JSContext *ctx, JSValueConst port, guint64 id,
     ns_worker_message *msg = ns_worker_message_new(ctx, host, argv[0], ports);
     JS_FreeValue(ctx, ports);
     if (!msg) {
+        ns_worker_host_unref(host);
         JS_FreeValue(ctx, bridge_worker);
         return JS_EXCEPTION;
     }
@@ -33421,6 +33427,7 @@ ns_port_bridge_send(JSContext *ctx, JSValueConst port, guint64 id,
     ns_worker_walk_transfers(ctx, argc, argv, TRUE, NULL, msg, bridge_worker);
     JS_FreeValue(ctx, bridge_worker);
     ns_worker_msg_send(host, msg, to_owner);
+    ns_worker_host_unref(host);
     return JS_UNDEFINED;
 }
 
@@ -33430,18 +33437,25 @@ ns_worker_post_message(JSContext *ctx, JSValueConst this_val,
 {
     ns_worker_host *host = JS_GetOpaque(this_val, ns_worker_class_id);
     if (!host || argc < 1 || g_atomic_int_get(&host->closing)) return JS_UNDEFINED;
+    ns_worker_host_ref(host);
     gboolean bad_transfer = FALSE;
     ns_worker_walk_transfers(ctx, argc, argv, FALSE, &bad_transfer, NULL,
                              this_val);
-    if (bad_transfer)
+    if (bad_transfer) {
+        ns_worker_host_unref(host);
         return ns_throw_dom_exception(ctx, "DataCloneError", 25,
             "Worker.postMessage: a value in the transfer list is not transferable");
+    }
     JSValue ports = ns_worker_transfer_ports(ctx, argc, argv);
     ns_worker_message *msg = ns_worker_message_new(ctx, host, argv[0], ports);
     JS_FreeValue(ctx, ports);
-    if (!msg) return JS_EXCEPTION;
+    if (!msg) {
+        ns_worker_host_unref(host);
+        return JS_EXCEPTION;
+    }
     ns_worker_walk_transfers(ctx, argc, argv, TRUE, NULL, msg, this_val);
     ns_worker_msg_send(host, msg, FALSE);
+    ns_worker_host_unref(host);
     return JS_UNDEFINED;
 }
 
@@ -33826,7 +33840,8 @@ ns_sw_fetch_result(JSContext *ctx, JSValueConst this_val,
         if (argc > 4 && JS_IsArray(argv[4])) {
             uint32_t n = ns_js_array_length(ctx, argv[4]);
             GString *raw = g_string_new(NULL);
-            for (uint32_t i = 0; i + 1 < n; i += 2) {
+            for (uint32_t i = 0; i + 1 < n && !ns_js_interrupt_due(swjs);
+                 i += 2) {
                 JSValue kv = JS_GetPropertyUint32(ctx, argv[4], i);
                 JSValue vv = JS_GetPropertyUint32(ctx, argv[4], i + 1);
                 const char *k = JS_ToCString(ctx, kv);
@@ -34365,7 +34380,12 @@ ns_js_add_engine_private_names(JSContext *ctx)
                                          "_bridge_worker",
                                          "_relay",
                                          "_shipped",
+                                         "_shipped_to",
+                                         "_closed",
+                                         "_origin",
+                                         "_portMessage",
                                          "_popup_port",
+                                         "_popup_token",
                                          "__ns_port_bridge",
                                          "_clients",
                                          "__cb",
@@ -34374,6 +34394,8 @@ ns_js_add_engine_private_names(JSContext *ctx)
                                          "__lastHeights",
                                          "__boxes",
                                          "_ns_past_names",
+                                         "__ndOwnerDoc",
+                                         "_registrations",
                                          "__ndPopupPorts",
                                          "__ndPopups",
                                          "__ndEditingCommand",
@@ -35017,6 +35039,16 @@ ns_worker_js_new(ns_worker_host *host)
     return js;
 }
 
+static void
+ns_worker_thread_leave(ns_worker_host *host)
+{
+    g_atomic_int_set(&host->closing, 1);
+    ns_worker_context_drain(host);
+    g_main_context_pop_thread_default(host->context);
+    g_atomic_int_set(&host->finished, 1);
+    ns_worker_host_unref(host);
+}
+
 static gpointer
 ns_worker_thread(gpointer data)
 {
@@ -35043,10 +35075,7 @@ ns_worker_thread(gpointer data)
         ns_worker_post_owner_error(host, error ? error : "Worker load failed",
                                    host->url, 0, 0, TRUE);
         g_free(error);
-        g_atomic_int_set(&host->closing, 1);
-        ns_worker_context_drain(host);
-        g_main_context_pop_thread_default(host->context);
-        ns_worker_host_unref(host);
+        ns_worker_thread_leave(host);
         return NULL;
     }
 
@@ -35056,10 +35085,7 @@ ns_worker_thread(gpointer data)
                                    host->url, 0, 0, TRUE);
         g_free(final_url);
         g_free(body);
-        g_atomic_int_set(&host->closing, 1);
-        ns_worker_context_drain(host);
-        g_main_context_pop_thread_default(host->context);
-        ns_worker_host_unref(host);
+        ns_worker_thread_leave(host);
         return NULL;
     }
 
@@ -35108,10 +35134,7 @@ ns_worker_thread(gpointer data)
     host->worker_js = NULL;
     g_mutex_unlock(&host->lock);
     ns_js_free(js);
-    g_atomic_int_set(&host->closing, 1);
-    ns_worker_context_drain(host);
-    g_main_context_pop_thread_default(host->context);
-    ns_worker_host_unref(host);
+    ns_worker_thread_leave(host);
     return NULL;
 }
 
@@ -35163,13 +35186,35 @@ ns_worker_fail_job(JSContext *ctx, int argc, JSValueConst *argv)
 #define NS_MAX_WORKERS_PER_PAGE 64
 
 static gboolean
+ns_shared_worker_entry_is(gpointer key, gpointer value, gpointer host)
+{
+    (void)key;
+    return value == host;
+}
+
+static void
+ns_js_reap_workers(ns_js *js)
+{
+    for (guint i = js->workers ? js->workers->len : 0; i > 0; i--) {
+        ns_worker_host *host = g_ptr_array_index(js->workers, i - 1);
+        if (!g_atomic_int_get(&host->finished)) continue;
+        ns_worker_host_stop(host, TRUE);
+        if (g_atomic_int_get(&host->ref_count) != 1) continue;
+        g_ptr_array_remove_index(js->workers, i - 1);
+        if (js->shared_workers)
+            g_hash_table_foreach_remove(js->shared_workers,
+                                        ns_shared_worker_entry_is, host);
+        JS_SetOpaque(host->owner_obj, NULL);
+        JS_FreeValue(js->ctx, host->owner_obj);
+        ns_worker_host_unref(host);
+    }
+}
+
+static gboolean
 ns_js_worker_limit_reached(ns_js *js, const char *kind, const char *url)
 {
-    guint live = 0;
-    for (guint i = 0; js->workers && i < js->workers->len; i++) {
-        ns_worker_host *h = g_ptr_array_index(js->workers, i);
-        if (!g_atomic_int_get(&h->closing)) live++;
-    }
+    ns_js_reap_workers(js);
+    guint live = js->workers ? js->workers->len : 0;
     if (live < NS_MAX_WORKERS_PER_PAGE) return FALSE;
     if (js->log_cb) {
         char *line = g_strdup_printf("%s %s: this page already runs %u "
@@ -35235,7 +35280,7 @@ ns_worker_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *ar
         }
         abs_url = g_strdup(raw);
     } else {
-        g_autofree char *base = ns_js_doc_base_url(js);
+        g_autofree char *base = ns_js_realm_base_url(js, ctx);
         abs_url = base && *base ? ns_url_resolve(base, raw)
                                 : ns_url_resolve(NULL, raw);
     }
@@ -35267,7 +35312,10 @@ ns_worker_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *ar
         return JS_ThrowTypeError(ctx, "Worker: unsupported worker type");
     }
     g_autofree char *name = argc >= 2 ? ns_worker_option_string(ctx, argv[1], "name") : NULL;
+    JSValue proto = JS_IsObject(this_val)
+        ? JS_GetPropertyStr(ctx, this_val, "prototype") : JS_NULL;
     if (ns_js_realm_is_retired(js, ctx)) {
+        JS_FreeValue(ctx, proto);
         g_free(abs_url);
         g_free(inline_script);
         return ns_throw_dom_exception(ctx, "SecurityError", 18,
@@ -35305,8 +35353,6 @@ ns_worker_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *ar
     ns_new_class_id(&ns_worker_class_id);
     JS_NewClass(JS_GetRuntime(ctx), ns_worker_class_id, &ns_worker_class);
 
-    JSValue proto = JS_IsObject(this_val)
-        ? JS_GetPropertyStr(ctx, this_val, "prototype") : JS_NULL;
     JSValue obj = JS_IsObject(proto)
         ? JS_NewObjectProtoClass(ctx, proto, ns_worker_class_id)
         : JS_NewObjectClass(ctx, ns_worker_class_id);
@@ -35396,8 +35442,9 @@ ns_shared_worker_same_origin(ns_js *js, JSContext *ctx, const char *abs_url)
 }
 
 static ns_worker_host *
-ns_shared_worker_host(ns_js *js, const char *abs_url, const char *name,
-                      const char *base_url, gboolean is_module)
+ns_shared_worker_host(ns_js *js, JSContext *ctx, const char *abs_url,
+                      const char *name, const char *base_url,
+                      gboolean is_module)
 {
     gboolean is_data = g_str_has_prefix(abs_url, "data:");
     g_autofree char *origin = is_data
@@ -35429,7 +35476,7 @@ ns_shared_worker_host(ns_js *js, const char *abs_url, const char *name,
     host->context = g_main_context_new();
     host->url = g_strdup(abs_url);
     host->base_url = g_strdup(base_url);
-    host->csp_headers = ns_js_csp_headers_dup(js);
+    host->csp_headers = ns_js_realm_csp_headers_dup(js, ctx);
     host->name = g_strdup(name);
     host->origin = g_steal_pointer(&origin);
     host->log_cb = js->log_cb;
@@ -35503,9 +35550,7 @@ ns_shared_worker_ctor(JSContext *ctx, JSValueConst this_val, int argc,
             "SharedWorker: the document that made this call is gone");
     const char *raw = JS_ToCString(ctx, argv[0]);
     if (!raw) return JS_EXCEPTION;
-    g_autofree char *base = ctx == js->ctx
-        ? ns_js_doc_base_url(js)
-        : g_strdup(ns_js_realm_url_or_current(js, ctx));
+    g_autofree char *base = ns_js_realm_base_url(js, ctx);
     g_autofree char *abs_url = base && *base ? ns_url_resolve(base, raw)
                                              : ns_url_resolve(NULL, raw);
     JS_FreeCString(ctx, raw);
@@ -35536,9 +35581,13 @@ ns_shared_worker_ctor(JSContext *ctx, JSValueConst this_val, int argc,
     gboolean is_module = type && g_ascii_strcasecmp(type, "module") == 0;
     if (type && *type && !is_module && g_ascii_strcasecmp(type, "classic") != 0)
         return JS_ThrowTypeError(ctx, "SharedWorker: unsupported worker type");
-    if (ns_js_realm_is_retired(js, ctx))
+    JSValue proto = JS_IsObject(this_val)
+        ? JS_GetPropertyStr(ctx, this_val, "prototype") : JS_NULL;
+    if (ns_js_realm_is_retired(js, ctx)) {
+        JS_FreeValue(ctx, proto);
         return ns_throw_dom_exception(ctx, "SecurityError", 18,
             "SharedWorker: the document that made this call is gone");
+    }
 
     gboolean fails = FALSE;
     if (!g_str_has_prefix(abs_url, "data:")) {
@@ -35564,8 +35613,6 @@ ns_shared_worker_ctor(JSContext *ctx, JSValueConst this_val, int argc,
     if (!fails && ns_js_worker_limit_reached(js, "SharedWorker", abs_url))
         fails = TRUE;
 
-    JSValue proto = JS_IsObject(this_val)
-        ? JS_GetPropertyStr(ctx, this_val, "prototype") : JS_NULL;
     JSValue obj = JS_IsObject(proto) ? JS_NewObjectProto(ctx, proto)
                                      : JS_NewObject(ctx);
     JS_FreeValue(ctx, proto);
@@ -35582,11 +35629,14 @@ ns_shared_worker_ctor(JSContext *ctx, JSValueConst this_val, int argc,
     }
 
     g_autofree char *base_url = g_strdup(ns_js_realm_url_or_current(js, ctx));
-    ns_worker_host *host = ns_shared_worker_host(js, abs_url, name ? name : "",
+    ns_worker_host *host = ns_shared_worker_host(js, ctx, abs_url,
+                                                 name ? name : "",
                                                  base_url ? base_url : abs_url,
                                                  is_module);
+    ns_worker_host_ref(host);
     ns_shared_worker_add_client(ctx, host, obj);
     ns_shared_worker_connect(ctx, host, port);
+    ns_worker_host_unref(host);
     JS_FreeValue(ctx, port);
     return obj;
 }
@@ -36763,6 +36813,46 @@ ns_js_remove_attr_ns_recorded(ns_js *js, ns_node *n, const char *namespace_uri,
     g_free(old_copy);
 }
 
+#define NS_MUT_ATTRIBUTE_FILTER_MAX       4096u
+#define NS_MUT_ATTRIBUTE_FILTER_BYTES_MAX (1024u * 1024u)
+
+static GPtrArray *
+ns_mut_attribute_filter_read(JSContext *ctx, JSValueConst names)
+{
+    uint32_t len = 0;
+    JSValue length = JS_GetPropertyStr(ctx, names, "length");
+    int read = JS_IsException(length) ? -1 : JS_ToUint32(ctx, &len, length);
+    JS_FreeValue(ctx, length);
+    if (read < 0) return NULL;
+    if (len > NS_MUT_ATTRIBUTE_FILTER_MAX) {
+        JS_ThrowRangeError(ctx,
+            "MutationObserver.observe: attributeFilter is too long");
+        return NULL;
+    }
+    GPtrArray *filter = g_ptr_array_new_with_free_func(g_free);
+    gsize bytes = 0;
+    for (uint32_t i = 0; i < len; i++) {
+        JSValue v = JS_GetPropertyUint32(ctx, names, i);
+        size_t size = 0;
+        const char *s = JS_IsException(v) ? NULL : JS_ToCStringLen(ctx, &size, v);
+        JS_FreeValue(ctx, v);
+        bytes += size;
+        if (s && bytes <= NS_MUT_ATTRIBUTE_FILTER_BYTES_MAX) {
+            g_ptr_array_add(filter, g_strdup(s));
+            JS_FreeCString(ctx, s);
+            continue;
+        }
+        if (s) {
+            JS_FreeCString(ctx, s);
+            JS_ThrowRangeError(ctx,
+                "MutationObserver.observe: attributeFilter is too long");
+        }
+        g_ptr_array_free(filter, TRUE);
+        return NULL;
+    }
+    return filter;
+}
+
 static JSValue
 ns_mut_observer_observe(JSContext *ctx, JSValueConst this_val,
                         int argc, JSValueConst *argv)
@@ -36792,17 +36882,12 @@ ns_mut_observer_observe(JSContext *ctx, JSValueConst this_val,
         if (character_data_old_set && !character_data_set)
             t.character_data = TRUE;
         JSValue afv = JS_GetPropertyStr(ctx, argv[1], "attributeFilter");
+        if (JS_IsException(afv)) return JS_EXCEPTION;
         if (JS_IsObject(afv) && !JS_IsNull(afv)) {
-            uint32_t len = ns_js_array_length(ctx, afv);
-            t.attribute_filter = g_ptr_array_new_with_free_func(g_free);
-            for (uint32_t i = 0; i < len; i++) {
-                JSValue iv = JS_GetPropertyUint32(ctx, afv, i);
-                const char *s = JS_ToCString(ctx, iv);
-                if (s) {
-                    g_ptr_array_add(t.attribute_filter, g_strdup(s));
-                    JS_FreeCString(ctx, s);
-                }
-                JS_FreeValue(ctx, iv);
+            t.attribute_filter = ns_mut_attribute_filter_read(ctx, afv);
+            if (!t.attribute_filter) {
+                JS_FreeValue(ctx, afv);
+                return JS_EXCEPTION;
             }
             if (!attributes_set) { t.attributes = TRUE; attributes_set = TRUE; }
         }
@@ -41074,6 +41159,7 @@ ns_js_run_animation_frame_internal(ns_js *js, gboolean fallback)
     ns_js_flush_ready_images(js);
     ns_js_flush_autofocus(js);
     ns_drain_microtasks(js);
+    ns_js_reap_workers(js);
     ns_js_retire_realms(js);
     ns_js_sweep_orphans(js);
     ns_js_promote_deferred_iframes(js);
@@ -52542,7 +52628,8 @@ ns_node_is_url_element(const ns_node *n)
 }
 
 static char *
-ns_js_document_base_url(ns_js *js, const ns_node *doc, const char *current_url)
+ns_js_document_base_url(const ns_node *doc, const char *current_url,
+                        const ns_csp *csp)
 {
     if (doc) {
         if (doc->kind == NS_NODE_DOCUMENT && !ns_node_tag_index(doc))
@@ -52555,17 +52642,16 @@ ns_js_document_base_url(ns_js *js, const ns_node *doc, const char *current_url)
             if (current_url && *current_url) {
                 char *r = ns_url_resolve(current_url, bh);
                 if (r) {
-                    if (js && js->csp &&
-                        !ns_csp_allows(js->csp, NS_CSP_BASE_URI, r,
-                                       current_url)) {
+                    if (csp &&
+                        !ns_csp_allows(csp, NS_CSP_BASE_URI, r, current_url)) {
                         g_free(r);
                         continue;
                     }
                     return r;
                 }
             }
-            if (js && js->csp &&
-                !ns_csp_allows(js->csp, NS_CSP_BASE_URI, bh, current_url))
+            if (csp &&
+                !ns_csp_allows(csp, NS_CSP_BASE_URI, bh, current_url))
                 continue;
             return g_strdup(bh);
         }
@@ -52577,14 +52663,22 @@ char *
 ns_js_base_url_for_document(ns_js *js, const ns_node *doc,
                             const char *document_url)
 {
-    return ns_js_document_base_url(js, doc, document_url);
+    return ns_js_document_base_url(doc, document_url, js ? js->csp : NULL);
 }
 
 static char *
 ns_js_doc_base_url(ns_js *js)
 {
     if (!js) return NULL;
-    return ns_js_document_base_url(js, js->current_doc, js->current_url);
+    return ns_js_document_base_url(js->current_doc, js->current_url, js->csp);
+}
+
+static char *
+ns_js_realm_base_url(ns_js *js, JSContext *realm)
+{
+    return ns_js_document_base_url(ns_js_context_document(realm),
+                                   ns_js_realm_url_or_current(js, realm),
+                                   ns_js_realm_csp(js, realm));
 }
 
 static const char *
@@ -57248,7 +57342,7 @@ ns_js_tagged_owner_doc(ns_js *js, const ns_node *n)
 {
     if (!js || !js->ctx || !n || !n->js_wrapper) return NULL;
     JSValue w = JS_MKPTR(JS_TAG_OBJECT, n->js_wrapper);
-    JSAtom atom = JS_NewAtom(js->ctx, "__ndOwnerDoc");
+    JSAtom atom = JS_GetEnginePrivateAtom(js->ctx, "__ndOwnerDoc");
     JSPropertyDescriptor desc;
     int own = JS_GetOwnProperty(js->ctx, &desc, w, atom);
     JS_FreeAtom(js->ctx, atom);
@@ -57412,7 +57506,7 @@ ns_js_node_document_base_url(ns_js *js, const ns_node *node)
         }
     }
     const char *fallback = ns_js_node_doc_base(js, node);
-    return ns_js_document_base_url(js, doc, fallback);
+    return ns_js_document_base_url(doc, fallback, js ? js->csp : NULL);
 }
 
 static char *
@@ -66711,13 +66805,8 @@ ns_ce_node_document(ns_js *js, const ns_node *node)
     for (const ns_node *p = node; p; p = p->parent)
         if (p->kind == NS_NODE_DOCUMENT && !(p->flags & NS_NODE_FRAGMENT))
             return p;
-    if (node && node->js_wrapper && js && js->ctx) {
-        JSValue w = JS_MKPTR(JS_TAG_OBJECT, node->js_wrapper);
-        JSValue owner = JS_GetPropertyStr(js->ctx, w, "__ndOwnerDoc");
-        const ns_node *doc = JS_IsObject(owner) ? ns_unwrap_element(owner) : NULL;
-        JS_FreeValue(js->ctx, owner);
-        if (doc) return doc;
-    }
+    const ns_node *doc = ns_js_tagged_owner_doc(js, node);
+    if (doc) return doc;
     return js ? js->current_doc : NULL;
 }
 
@@ -67969,7 +68058,8 @@ ns_window_fetch_later(JSContext *ctx, JSValueConst this_val,
     if (ns_js_realm_is_retired(js, ctx))
         return JS_ThrowTypeError(ctx,
             "fetchLater: the document that made this call is gone");
-    const char *document_url = ns_js_calling_document_url(js, ctx);
+    g_autofree char *document_url =
+        g_strdup(ns_js_calling_document_url(js, ctx));
     if (!ns_url_is_potentially_trustworthy(document_url))
         return JS_ThrowTypeError(ctx, "fetchLater: requires a secure context");
     JSValueConst init = argc > 1 && JS_IsObject(argv[1]) ? argv[1] : JS_UNDEFINED;
@@ -68021,7 +68111,7 @@ ns_window_fetch_later(JSContext *ctx, JSValueConst this_val,
     e->signal = signal;
     e->result = JS_NewObject(ctx);
     e->url = g_steal_pointer(&url);
-    e->document_url = g_strdup(document_url);
+    e->document_url = g_steal_pointer(&document_url);
     e->origin = ns_url_origin_from(e->url);
     e->method = g_steal_pointer(&upper);
     e->opaque = ns_js_realm_origin_is_opaque(js, ctx);
@@ -80648,6 +80738,7 @@ ns_js_realm_drop_custom_elements(ns_js *js, JSContext *realm)
 static JSContext *
 ns_js_proto_constructor_realm(ns_js *js, JSValueConst proto)
 {
+    if (JS_IsProxy(proto)) return NULL;
     JSPropertyDescriptor desc;
     JSAtom atom = JS_NewAtom(js->ctx, "constructor");
     int has = JS_GetOwnProperty(js->ctx, &desc, proto, atom);
@@ -80824,15 +80915,9 @@ ns_js_realm_detach_attr_wrappers(ns_js *js, JSContext *realm)
             ns_js_attr *state = g_ptr_array_index(states, i);
             if (!JS_IsObject(state->pinned)) continue;
             JSValue proto = JS_GetPrototype(js->ctx, state->pinned);
-            JSValue ctor = JS_IsObject(proto)
-                ? JS_GetPropertyStr(js->ctx, proto, "constructor") : JS_UNDEFINED;
-            if (JS_IsException(ctor)) {
-                JS_FreeValue(js->ctx, JS_GetException(js->ctx));
-                ctor = JS_UNDEFINED;
-            }
-            if (ns_js_value_of_realm(js, ctor, realm))
+            if (JS_IsObject(proto) &&
+                ns_js_proto_constructor_realm(js, proto) == realm)
                 g_ptr_array_add(ours, state);
-            JS_FreeValue(js->ctx, ctor);
             JS_FreeValue(js->ctx, proto);
         }
     }
@@ -81074,11 +81159,8 @@ ns_js_unpin_detached_documents(ns_js *js)
     while (g_hash_table_iter_next(&it, &key, NULL)) {
         ns_node *node = key;
         if (!node->js_wrapper || ns_js_node_in_page(js, node)) continue;
-        JSValue owner = JS_GetPropertyStr(js->ctx,
-            JS_MKPTR(JS_TAG_OBJECT, node->js_wrapper), "__ndOwnerDoc");
-        const ns_node *doc = JS_IsObject(owner) ? ns_unwrap_element(owner) : NULL;
+        const ns_node *doc = ns_js_tagged_owner_doc(js, node);
         if (doc && !ns_js_node_in_page(js, doc)) g_ptr_array_add(owned, node);
-        JS_FreeValue(js->ctx, owner);
     }
     for (guint i = 0; i < owned->len; i++) {
         ns_node *node = g_ptr_array_index(owned, i);
@@ -84243,7 +84325,8 @@ ns_js_link_url(ns_js *js, const ns_node *link)
     const char *raw = ns_element_get_attr_len(link, "href", &len);
     if (!raw) return NULL;
     g_autofree char *base = ns_js_document_base_url(
-        js, ns_iframe_document_node(frame), ns_js_frame_effective_url(js, frame));
+        ns_iframe_document_node(frame), ns_js_frame_effective_url(js, frame),
+        js->csp);
     return ns_js_url_parse_in_document(js, link, base, raw, len);
 }
 
