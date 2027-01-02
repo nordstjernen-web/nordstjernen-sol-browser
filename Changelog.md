@@ -41,6 +41,9 @@ Changelog:
   `Cross-Origin-Resource-Policy: same-origin` or `same-site`. It counted as
   the site its address names. Requests of a `data:` frame inside another
   frame are attributed to that frame and not to the top-level page.
+* Security: a style sheet that is sent with `X-Content-Type-Options: nosniff`
+  and without a `Content-Type` is not applied, as is already the case for
+  scripts.
 * Security: a frame that shows a `blob:` URL gets the camera, full screen and
   other restricted features by the origin that made the blob. It was treated
   like the page around it, so a frame from another site was allowed to ask for

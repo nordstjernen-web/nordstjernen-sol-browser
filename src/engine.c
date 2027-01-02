@@ -518,11 +518,14 @@ fetch_css_bytes(const char *url, const char *top_url, const ns_node *owner,
     const char *landed = resp && resp->final_url && *resp->final_url
         ? resp->final_url : url;
     if (resp) engine_note_css_landing(url, landed);
-    gboolean enforce_mime = strict_mime || opaque ||
-        (requester && !ns_url_same_origin(landed, requester)) ||
-        (resp && ns_net_header_is_nosniff(resp->x_content_type_options));
+    gboolean nosniff =
+        resp && ns_net_header_is_nosniff(resp->x_content_type_options);
+    gboolean enforce_mime = strict_mime || opaque || nosniff ||
+        (requester && !ns_url_same_origin(landed, requester));
+    gboolean untyped = !resp || !resp->content_type || !*resp->content_type;
     gboolean mime_ok = !enforce_mime || !resp ||
-                       content_type_is_css(resp->content_type);
+                       (content_type_is_css(resp->content_type) &&
+                        !(nosniff && untyped));
     if (resp && !resp->error && resp->status < 400 && mime_ok &&
         resp->body && resp->body->len > 0) {
         bytes = g_bytes_new(resp->body->data, resp->body->len);
