@@ -1792,9 +1792,15 @@ font_family_token_clean(const char *start, gsize len)
     gboolean pending_space = FALSE;
     for (gsize i = 0; i < len; i++) {
         char c = start[i];
-        if (c == '\\' && i + 1 < len) {
-            i++;
-            c = start[i];
+        gboolean escaped = c == '\\' && i + 1 < len;
+        if (escaped) c = start[++i];
+        if (escaped && g_ascii_isxdigit(c)) {
+            const char *p = start + i;
+            if (pending_space) g_string_append_c(out, ' ');
+            pending_space = FALSE;
+            css_append_hex_escape(out, &p, start + len);
+            i = (gsize)(p - start) - 1;
+            continue;
         }
         if (is_ws(c)) {
             pending_space = out->len > 0;
@@ -5782,6 +5788,23 @@ split_tracks_top(const char *text, gsize len, const char **starts, gsize *lens, 
     return n;
 }
 
+static const char *
+css_escape_end(const char *p, const char *end)
+{
+    p++;
+    if (p >= end || !g_ascii_isxdigit(*p)) return p < end ? g_utf8_next_char(p) : p;
+    for (int digits = 0; digits < 6 && p < end && g_ascii_isxdigit(*p); digits++)
+        p++;
+    return p < end && is_ws(*p) ? p + 1 : p;
+}
+
+static const char *
+font_family_word_end(const char *p, const char *end)
+{
+    while (p < end && !is_ws(*p)) p = *p == '\\' ? css_escape_end(p, end) : p + 1;
+    return MIN(p, end);
+}
+
 static gboolean
 font_family_ident_valid(const char *tok, gsize len)
 {
@@ -5798,7 +5821,10 @@ font_family_ident_valid(const char *tok, gsize len)
         return FALSE;
     for (gsize k = i; k < len; k++) {
         unsigned char c = (unsigned char)tok[k];
-        if (c == '\\') { k++; continue; }
+        if (c == '\\') {
+            k = (gsize)(css_escape_end(tok + k, tok + len) - tok) - 1;
+            continue;
+        }
         if (!(g_ascii_isalnum(c) || c == '-' || c == '_' || c >= 0x80))
             return FALSE;
     }
@@ -5912,12 +5938,14 @@ font_shorthand_is_size_token(const char *tok)
     return ok;
 }
 
+#define NS_FONT_SHORTHAND_TOKENS_MAX 128
+
 char *
 ns_css_font_shorthand_canonical(const char *text)
 {
     if (!text) return NULL;
-    char *tokens[24] = {0};
-    int n = split_ws_paren(text, tokens, 24);
+    char *tokens[NS_FONT_SHORTHAND_TOKENS_MAX] = {0};
+    int n = split_ws_paren(text, tokens, G_N_ELEMENTS(tokens));
     char *result = NULL;
     const char *style = NULL, *variant = NULL, *weight = NULL, *stretch = NULL;
     int prefix = 0;
@@ -6105,6 +6133,52 @@ font_family_random_item_valid(const char *item, gsize ilen)
     return ok;
 }
 
+static gboolean
+font_family_name_reads_unquoted(const char *name)
+{
+    gsize len = strlen(name);
+    if (len == 0 || is_ws(name[0]) || is_ws(name[len - 1]) ||
+        strchr(name, '\\'))
+        return FALSE;
+    const char *p = name, *end = name + len;
+    while (p < end) {
+        const char *word = p;
+        while (p < end && !is_ws(*p)) p++;
+        gsize word_len = (gsize)(p - word);
+        if (!font_family_ident_valid(word, word_len) ||
+            font_family_is_generic(word, word_len))
+            return FALSE;
+        if (p < end) p++;
+    }
+    return TRUE;
+}
+
+static void
+font_family_append_name(GString *out, const char *name)
+{
+    if (font_family_name_reads_unquoted(name)) {
+        g_string_append(out, name);
+        return;
+    }
+    g_string_append_c(out, '"');
+    for (const char *p = name; *p; p++) {
+        if (*p == '"' || *p == '\\') g_string_append_c(out, '\\');
+        g_string_append_c(out, *p);
+    }
+    g_string_append_c(out, '"');
+}
+
+static void
+font_family_append_unescaped(GString *out, const char *start, const char *end)
+{
+    char *text = g_strndup(start, (gsize)(end - start));
+    GString *name = g_string_new(NULL);
+    for (const char *p = text; *p; ) ns_css_append_unescaped(name, &p);
+    font_family_append_name(out, name->str);
+    g_string_free(name, TRUE);
+    g_free(text);
+}
+
 static char *
 ns_css_font_family_canonical(const char *text)
 {
@@ -6129,41 +6203,8 @@ ns_css_font_family_canonical(const char *text)
                 g_string_free(out, TRUE);
                 return NULL;
             }
-            const char *body = item_start + 1;
-            gsize blen = ilen - 2;
-            gboolean ident_like = blen > 0 && !is_ws(body[0]) &&
-                                  !is_ws(body[blen - 1]) &&
-                                  !memchr(body, '\\', blen);
-            if (ident_like) {
-                const char *w = body, *wend = body + blen;
-                while (w < wend && ident_like) {
-                    const char *tok = w;
-                    while (w < wend && !is_ws(*w)) w++;
-                    gsize tlen = (gsize)(w - tok);
-                    if (!font_family_ident_valid(tok, tlen) ||
-                        font_family_is_generic(tok, tlen))
-                        ident_like = FALSE;
-                    if (w < wend && (w + 1 >= wend || is_ws(w[1])))
-                        ident_like = FALSE;
-                    w++;
-                }
-            }
-            if (ident_like) {
-                g_string_append_len(out, body, (gssize)blen);
-            } else {
-                g_string_append_c(out, '"');
-                for (gsize k = 0; k < blen; k++) {
-                    char c = body[k];
-                    if (c == '\\' && k + 1 < blen) {
-                        g_string_append_c(out, c);
-                        g_string_append_c(out, body[++k]);
-                        continue;
-                    }
-                    if (c == '"') g_string_append_c(out, '\\');
-                    g_string_append_c(out, c);
-                }
-                g_string_append_c(out, '"');
-            }
+            font_family_append_unescaped(out, item_start + 1,
+                                         item_start + ilen - 1);
         } else if (item_start[ilen - 1] == ')' &&
                    (g_ascii_strncasecmp(item_start, "random-item(", 12) == 0 ||
                     g_ascii_strncasecmp(item_start, "-webkit-generic(", 16) == 0)) {
@@ -6176,6 +6217,7 @@ ns_css_font_family_canonical(const char *text)
         } else {
             const char *q = item_start, *qend = item_start + ilen;
             gboolean first = TRUE;
+            gboolean escaped = memchr(item_start, '\\', ilen) != NULL;
             {
                 static const char *const reserved[] = {
                     "inherit", "initial", "unset", "revert", "revert-layer",
@@ -6191,7 +6233,7 @@ ns_css_font_family_canonical(const char *text)
             while (q < qend) {
                 while (q < qend && is_ws(*q)) q++;
                 const char *tok = q;
-                while (q < qend && !is_ws(*q)) q++;
+                q = font_family_word_end(q, qend);
                 gsize tlen = (gsize)(q - tok);
                 if (tlen == 0) break;
                 static const char *const leading_generic[] = {
@@ -6208,6 +6250,10 @@ ns_css_font_family_canonical(const char *text)
                     g_string_free(out, TRUE);
                     return NULL;
                 }
+                if (escaped) {
+                    first = FALSE;
+                    continue;
+                }
                 if (!first) g_string_append_c(out, ' ');
                 if (first && q >= qend && font_family_is_generic(tok, tlen)) {
                     char *lower = g_ascii_strdown(tok, (gssize)tlen);
@@ -6218,6 +6264,7 @@ ns_css_font_family_canonical(const char *text)
                 }
                 first = FALSE;
             }
+            if (escaped) font_family_append_unescaped(out, item_start, qend);
         }
         if (term != ',') break;
         p = item_end + 1;
@@ -20753,6 +20800,45 @@ emit_logical_pair(GArray *decls_out, const logical_pair *pair,
     for (int i = 0; i < n; i++) g_free(tokens[i]);
 }
 
+static const char *
+css_bare_url_end(const char *p, const char *end)
+{
+    if (g_ascii_strncasecmp(p, "url(", 4) != 0) return NULL;
+    const char *q = p + 4;
+    while (q < end && is_ws(*q)) q++;
+    if (q < end && (*q == '"' || *q == '\'')) return NULL;
+    while (q < end && *q != ')') q += *q == '\\' && q + 1 < end ? 2 : 1;
+    return MIN(q + 1, end);
+}
+
+static char *
+css_value_without_comments(const char *text)
+{
+    const char *end = text + strlen(text);
+    GString *out = g_string_sized_new((gsize)(end - text));
+    char quote = 0;
+    for (const char *p = text; p < end; ) {
+        const char *next = p + 1;
+        const char *url_end = quote ? NULL : css_bare_url_end(p, end);
+        if (url_end) {
+            next = url_end;
+        } else if (*p == '\\' && next < end) {
+            next++;
+        } else if (quote) {
+            if (*p == quote) quote = 0;
+        } else if (*p == '"' || *p == '\'') {
+            quote = *p;
+        } else if (p[0] == '/' && p[1] == '*') {
+            g_string_append_c(out, ' ');
+            p = css_skip_comment(p, end);
+            continue;
+        }
+        g_string_append_len(out, p, next - p);
+        p = next;
+    }
+    return g_string_free(out, FALSE);
+}
+
 static void
 parse_declaration_block(const char **pp, const char *end,
                         GArray *decls_out, ns_css_rule *capture)
@@ -20815,6 +20901,11 @@ parse_declaration_block(const char **pp, const char *end,
         const char *vend = css_scan_declaration_value(p, end, &term);
         p = vend;
         char *raw_vtext = g_strndup(vstart, (gsize)(vend - vstart));
+        if (strstr(raw_vtext, "/*") && !g_str_has_prefix(pname, "--")) {
+            char *bare = css_value_without_comments(raw_vtext);
+            g_free(raw_vtext);
+            raw_vtext = bare;
+        }
 
         if (!css_declaration_value_syntax_valid(raw_vtext)) {
             g_free(raw_vtext);
@@ -21936,7 +22027,7 @@ parse_declaration_block(const char **pp, const char *end,
                 }
                 g_free(canon);
             }
-            char *tokens[24] = {0};
+            char *tokens[NS_FONT_SHORTHAND_TOKENS_MAX] = {0};
             int n = split_ws_paren(vtext, tokens, (int)G_N_ELEMENTS(tokens));
             char *family_buf = NULL;
             int size_idx = -1;
@@ -26109,6 +26200,11 @@ parse_rules_until(const char **pp, const char *end,
                             css_scan_declaration_value(decl_p, body_end, &dterm);
                         char *decl = g_strndup(decl_p,
                                                (gsize)(decl_end - decl_p));
+                        if (strstr(decl, "/*")) {
+                            char *bare = css_value_without_comments(decl);
+                            g_free(decl);
+                            decl = bare;
+                        }
                         char *line = g_strstrip(decl);
                         char *colon = (char *)css_find_top_level_char(
                             line, line + strlen(line), ':');
@@ -26122,13 +26218,7 @@ parse_rules_until(const char **pp, const char *end,
                         char *prop = g_strstrip(line);
                         char *val  = g_strstrip(colon + 1);
                         if (g_ascii_strcasecmp(prop, "font-family") == 0 && !family) {
-                            char *v = val;
-                            while (*v == ' ' || *v == '\'' || *v == '"') v++;
-                            gsize vlen = strlen(v);
-                            while (vlen > 0 && (v[vlen - 1] == ' ' ||
-                                                v[vlen - 1] == '\'' ||
-                                                v[vlen - 1] == '"')) vlen--;
-                            if (vlen > 0) family = g_strndup(v, vlen);
+                            family = ns_css_font_family_first_name(val);
                         } else if (g_ascii_strcasecmp(prop, "src") == 0) {
                             font_src_consider_urls(&src_url, val);
                         } else if (g_ascii_strcasecmp(prop, "unicode-range") == 0) {
