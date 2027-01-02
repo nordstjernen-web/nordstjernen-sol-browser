@@ -13607,6 +13607,9 @@ atomic_inline_fit_width(ns_box *box, const ns_style *style, double avail)
     return min_content < natural ? min_content : natural;
 }
 
+static double flex_row_item_max_contribution(ns_box *c,
+                                             const ns_style *child_style);
+
 static double
 measure_max_content_width(ns_box *box, const ns_style *parent_style)
 {
@@ -13630,8 +13633,10 @@ measure_max_content_width(ns_box *box, const ns_style *parent_style)
     gboolean row_has_text = FALSE;
     double row_sum = 0;
     int flex_items = 0;
+    gboolean single_line_row = flex_row && !flex_wraps(box->style);
     for (ns_box *c = box->first_child; c; c = c->next_sibling) {
-        double w = measure_natural_width(c, child_style);
+        double w = single_line_row ? flex_row_item_max_contribution(c, child_style)
+                                   : measure_natural_width(c, child_style);
         int fside = float_side_of(c->style);
         double outer = w;
         if (c->style) {
@@ -13901,6 +13906,34 @@ flex_contribution_clamp_to_basis(ns_box *c, double contribution,
 }
 
 static double
+flex_item_preferred_width(ns_box *c, const ns_style *child_style)
+{
+    const ns_css_value *width = c->style->values[NS_CSS_WIDTH];
+    return keyword_is(width, "max-content")
+        ? measure_max_content_width(c, child_style)
+        : definite_width_limit(c, width);
+}
+
+static double
+flex_row_item_limit_contribution(ns_box *c, const ns_style *child_style,
+                                 double contribution, double preferred,
+                                 double min_content)
+{
+    const ns_style *s = c->style;
+    contribution = flex_contribution_clamp_to_basis(c, contribution, preferred);
+    double max_main = definite_width_limit(c, s->values[NS_CSS_MAX_WIDTH]);
+    if (max_main >= 0 && contribution > max_main) contribution = max_main;
+    double min_main = definite_width_limit(c, s->values[NS_CSS_MIN_WIDTH]);
+    if (min_main < 0 && keyword_is(s->values[NS_CSS_MIN_WIDTH], "max-content"))
+        min_main = measure_max_content_width(c, child_style);
+    if (min_main < 0 && !overflow_establishes_bfc(s)) {
+        min_main = preferred >= 0 ? MIN(min_content, preferred) : min_content;
+        if (max_main >= 0) min_main = MIN(min_main, max_main);
+    }
+    return MAX(contribution, min_main);
+}
+
+static double
 flex_row_item_min_contribution(ns_box *c, const ns_style *child_style)
 {
     if (!c->style || c->kind == NS_BOX_INLINE || c->kind == NS_BOX_TEXT)
@@ -13911,20 +13944,24 @@ flex_row_item_min_contribution(ns_box *c, const ns_style *child_style)
          value_is_percent(s->values[NS_CSS_MAX_WIDTH])))
         return 0;
     double min_content = min_content_width_of(c, child_style);
-    double preferred = definite_width_limit(c, s->values[NS_CSS_WIDTH]);
-    if (preferred < 0 && keyword_is(s->values[NS_CSS_WIDTH], "max-content"))
-        preferred = measure_max_content_width(c, child_style);
-    double contribution = flex_contribution_clamp_to_basis(
-        c, MAX(min_content, preferred), preferred);
-    double max_main = definite_width_limit(c, s->values[NS_CSS_MAX_WIDTH]);
-    if (max_main >= 0 && contribution > max_main) contribution = max_main;
-    double min_main = definite_width_limit(c, s->values[NS_CSS_MIN_WIDTH]);
-    if (min_main < 0 && keyword_is(s->values[NS_CSS_MIN_WIDTH], "max-content"))
-        min_main = measure_max_content_width(c, child_style);
-    if (min_main < 0 && !overflow_establishes_bfc(s))
-        min_main = preferred >= 0 ? MIN(min_content, preferred) : min_content;
-    if (min_main >= 0 && contribution < min_main) contribution = min_main;
-    return contribution;
+    double preferred = flex_item_preferred_width(c, child_style);
+    return flex_row_item_limit_contribution(
+        c, child_style, preferred >= 0 ? preferred : min_content, preferred,
+        min_content);
+}
+
+static double
+flex_row_item_max_contribution(ns_box *c, const ns_style *child_style)
+{
+    double natural = measure_natural_width(c, child_style);
+    if (!c->style || c->kind == NS_BOX_INLINE || c->kind == NS_BOX_TEXT)
+        return natural;
+    double preferred = flex_item_preferred_width(c, child_style);
+    double by_basis = flex_contribution_clamp_to_basis(c, natural, preferred);
+    if (by_basis == natural) return natural;
+    return flex_row_item_limit_contribution(
+        c, child_style, by_basis, preferred,
+        by_basis < natural ? min_content_width_of(c, child_style) : 0);
 }
 
 static double grid_min_content_width(ns_box *box,
