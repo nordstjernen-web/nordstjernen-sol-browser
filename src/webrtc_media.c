@@ -19,6 +19,7 @@
 #define NS_RTC_AUDIO_FRAME 960
 #define NS_RTC_AUDIO_MAX_FRAME 5760
 #define NS_RTC_AUDIO_STREAMS 16
+#define NS_RTC_AUDIO_IDLE_US (5 * G_USEC_PER_SEC)
 #define NS_RTC_AUDIO_QUEUE_MAX_MS 400
 #define NS_RTC_AUDIO_PREBUFFER_MS 60
 #define NS_RTC_RTP_HEADER 12
@@ -40,6 +41,7 @@ typedef struct ns_rtc_audio_in {
     guint32          ssrc;
     OpusDecoder     *decoder;
     SDL_AudioStream *out;
+    gint64           last_us;
     guint16          last_seq;
     gboolean         started;
 } ns_rtc_audio_in;
@@ -156,14 +158,34 @@ ns_rtc_media_play_audio(ns_rtc_media *m, gboolean playing)
     g_mutex_unlock(&m->lock);
 }
 
+static gboolean
+ns_rtc_audio_in_make_room(ns_rtc_media *m, gint64 now)
+{
+    if (g_hash_table_size(m->audio_in) < NS_RTC_AUDIO_STREAMS) return TRUE;
+    ns_rtc_audio_in *oldest = NULL;
+    GHashTableIter iter;
+    gpointer value;
+    g_hash_table_iter_init(&iter, m->audio_in);
+    while (g_hash_table_iter_next(&iter, NULL, &value)) {
+        ns_rtc_audio_in *in = value;
+        if (!oldest || in->last_us < oldest->last_us) oldest = in;
+    }
+    if (now - oldest->last_us < NS_RTC_AUDIO_IDLE_US) return FALSE;
+    g_hash_table_remove(m->audio_in, GUINT_TO_POINTER(oldest->ssrc));
+    return TRUE;
+}
+
 static ns_rtc_audio_in *
 ns_rtc_audio_in_for(ns_rtc_media *m, guint32 ssrc)
 {
+    gint64 now = g_get_monotonic_time();
     ns_rtc_audio_in *in = g_hash_table_lookup(m->audio_in,
                                               GUINT_TO_POINTER(ssrc));
-    if (in || g_hash_table_size(m->audio_in) >= NS_RTC_AUDIO_STREAMS ||
-        !ns_rtc_sdl_ready())
+    if (in) {
+        in->last_us = now;
         return in;
+    }
+    if (!ns_rtc_sdl_ready() || !ns_rtc_audio_in_make_room(m, now)) return NULL;
     int err = 0;
     OpusDecoder *decoder = opus_decoder_create(NS_RTC_AUDIO_RATE, 2, &err);
     if (!decoder) return NULL;
@@ -179,6 +201,7 @@ ns_rtc_audio_in_for(ns_rtc_media *m, guint32 ssrc)
     in->ssrc = ssrc;
     in->decoder = decoder;
     in->out = out;
+    in->last_us = now;
     g_hash_table_insert(m->audio_in, GUINT_TO_POINTER(ssrc), in);
     return in;
 }

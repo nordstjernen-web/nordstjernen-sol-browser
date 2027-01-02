@@ -75,6 +75,10 @@ Changelog:
   a frame from the same site followed the policy of the page around it. Linked
   style sheets of a frame follow only the policy of the frame too, and accept
   the nonce it names.
+* WebRTC: in a call where sixteen people have already been heard, a new
+  speaker takes the place of one who has been silent for five seconds.
+  Everyone after the sixteenth used to stay silent until the end of the
+  call.
 * Documentation: `docs/webrtc.md` says that WebRTC does not use the
   configured proxy.
 * Camera: when a page and a frame from another site ask for the camera at
