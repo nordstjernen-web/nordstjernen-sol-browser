@@ -81290,6 +81290,20 @@ ns_js_replaced_realm_trials(ns_js *js, GArray *trials)
     }
 }
 
+static gboolean
+ns_popup_link_of_frame(gpointer key, gpointer value, gpointer frame)
+{
+    (void)key;
+    return ((ns_popup_link *)value)->frame == frame;
+}
+
+static gboolean
+ns_popup_port_of_frame(gpointer key, gpointer value, gpointer frame)
+{
+    (void)key;
+    return ((ns_popup_port *)value)->frame == frame;
+}
+
 static void
 ns_js_realm_forget(ns_js *js, JSContext *realm, ns_node *frame)
 {
@@ -81314,6 +81328,11 @@ ns_js_realm_forget(ns_js *js, JSContext *realm, ns_node *frame)
     g_hash_table_remove(js->frame_initiators, frame);
     g_hash_table_remove(js->frame_urls, frame);
     g_hash_table_remove(js->frame_referrers, frame);
+    if (js->popups)
+        g_hash_table_foreach_remove(js->popups, ns_popup_link_of_frame, frame);
+    if (js->popup_ports)
+        g_hash_table_foreach_remove(js->popup_ports, ns_popup_port_of_frame,
+                                    frame);
     ns_js_import_map_forget_frame(js, frame);
 }
 

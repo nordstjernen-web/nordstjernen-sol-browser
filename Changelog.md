@@ -133,6 +133,9 @@ Changelog:
 * Security: message ports that wait in the queue of another port, which waits
   in the queue of a third, and so on, are sent to a worker down to a depth of
   512. There was no limit, and a page could crash its own process.
+* Security: what a removed frame knew about the windows it had opened is
+  forgotten together with the frame. Another frame that got the same place in
+  memory could have received messages meant for the old one.
 
 1.0.63:
 ======
