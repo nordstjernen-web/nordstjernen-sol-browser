@@ -473,10 +473,41 @@ ns_gl_context_destroy(ns_gl_context *c)
     g_free(c);
 }
 
+static guint
+ns_gl_count_vendors(const char *dir, gboolean *all_mesa)
+{
+    GDir *d = g_dir_open(dir, 0, NULL);
+    guint n = 0;
+    for (const char *name; d && (name = g_dir_read_name(d));) {
+        if (!g_str_has_suffix(name, ".json")) continue;
+        g_autofree char *path = g_build_filename(dir, name, NULL);
+        g_autofree char *json = NULL;
+        if (!g_file_get_contents(path, &json, NULL, NULL) ||
+            !strstr(json, "libEGL_mesa.so"))
+            *all_mesa = FALSE;
+        n++;
+    }
+    if (d) g_dir_close(d);
+    return n;
+}
+
+static gboolean
+ns_gl_only_vendor_is_mesa(void)
+{
+    if (g_getenv("__EGL_VENDOR_LIBRARY_FILENAMES") ||
+        g_getenv("__EGL_VENDOR_LIBRARY_DIRS"))
+        return FALSE;
+    gboolean all_mesa = TRUE;
+    guint n = ns_gl_count_vendors("/etc/glvnd/egl_vendor.d", &all_mesa) +
+              ns_gl_count_vendors("/usr/share/glvnd/egl_vendor.d", &all_mesa);
+    return n > 0 && all_mesa;
+}
+
 void
 ns_gl_prepare_for_sandbox(void)
 {
     ns_gl_sandboxed = TRUE;
+    if (ns_gl_only_vendor_is_mesa()) return;
     const char *exts = eglQueryString(EGL_NO_DISPLAY, EGL_EXTENSIONS);
     if (!exts || !strstr(exts, "EGL_MESA_platform_surfaceless"))
         (void)ns_gl_shared_display();
