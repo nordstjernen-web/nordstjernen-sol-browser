@@ -84151,6 +84151,21 @@ ns_find_named_frame(const ns_node *n, const char *name, int depth)
     return NULL;
 }
 
+static const ns_node *
+ns_js_requesting_node(ns_js *js, const ns_node *node, JSContext **realm)
+{
+    *realm = NULL;
+    if (!js || !node) return node;
+    gboolean owned;
+    ns_js_node_owning_frame(js, node, &owned);
+    if (owned) return node;
+    *realm = ns_js_detached_tree_realm(js, node, TRUE);
+    if (!*realm) *realm = js->ctx;
+    return ns_js_realm_is_main(js, *realm)
+        ? ns_js_page_document_node(js)
+        : ns_iframe_document_node(ns_js_frame_of_realm(js, *realm));
+}
+
 static char *
 ns_js_holder_origin(ns_js *js, const ns_node *node)
 {
@@ -84249,6 +84264,9 @@ ns_js_realm_request_headers(ns_js *js, JSContext *realm,
 char *
 ns_js_node_requester(ns_js *js, const ns_node *node)
 {
+    JSContext *realm;
+    node = ns_js_requesting_node(js, node, &realm);
+    if (!node && realm) return g_strdup("null");
     g_autofree char *origin = ns_js_holder_origin(js, node);
     if (strcmp(origin, "null") == 0) return g_steal_pointer(&origin);
     return g_strdup(ns_js_frame_effective_url(
@@ -84335,7 +84353,9 @@ ns_js_link_url(ns_js *js, const ns_node *link)
 gboolean
 ns_js_link_allows_downloads(ns_js *js, const ns_node *link)
 {
-    unsigned sb = ns_iframe_effective_sandbox(link);
+    JSContext *realm;
+    unsigned sb = ns_iframe_effective_sandbox(
+        ns_js_requesting_node(js, link, &realm));
     if (!(sb & NS_SANDBOX_ACTIVE) || (sb & NS_SANDBOX_ALLOW_DOWNLOADS))
         return TRUE;
     if (js && js->log_cb)

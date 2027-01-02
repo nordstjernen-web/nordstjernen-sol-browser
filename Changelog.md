@@ -3,6 +3,10 @@ Changelog:
 
 1.0.64-dev:
 ======
+* Security: a sandboxed frame without `allow-downloads` can no longer start a
+  download by clicking a link that is not part of its page. Downloads from
+  such a link are requested in the name of the frame and no longer in the
+  name of the top-level page.
 * Security: a sandboxed document without its own origin can no longer load
   images, scripts and other resources that a server marks with
   `Cross-Origin-Resource-Policy: same-origin` or `same-site`. It counted as
