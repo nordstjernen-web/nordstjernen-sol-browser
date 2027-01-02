@@ -15,6 +15,7 @@ typedef struct ns_webauthn_pending {
 
 static GString *g_webauthn_outbox;
 static int      g_webauthn_support;
+static guint    g_webauthn_last_id;
 
 void
 ns_js_webauthn_set_support(int flags)
@@ -138,7 +139,7 @@ ns_window_webauthn_request(JSContext *ctx, JSValueConst this_val,
     if (!kind) return JS_ThrowTypeError(ctx, "unknown WebAuthn request");
 
     JSValue promise;
-    guint id = ++js->webauthn_next_id;
+    guint id = ++g_webauthn_last_id;
     const char *origin = js->document_origin;
     if (!ns_webauthn_top_level_realm(js, ctx)) {
         promise = ns_webauthn_rejected(ctx, "NotAllowedError",

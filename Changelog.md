@@ -41,6 +41,10 @@ Changelog:
   `Cross-Origin-Resource-Policy: same-origin` or `same-site`. It counted as
   the site its address names. Requests of a `data:` frame inside another
   frame are attributed to that frame and not to the top-level page.
+* Security: a late answer to a passkey request of a page that was left cannot
+  settle a request of the next page. Both pages numbered their requests from
+  1, so the next page could see its request fail, or get an answer that was
+  meant for the page before it.
 * An `EventSource` closes when the server answers with a redirect that has no
   `Location`, or with another 3xx status that is no redirect. It sent the
   request again every few seconds without end. `EventSource` also works
