@@ -11,7 +11,7 @@
 
 
 Name:           nordstjernen
-Version:        1.0.62
+Version:        1.0.63
 Release:        0
 Summary:        Small, independent GTK web browser
 License:        (LicenseRef-NSL-1.0 OR GPL-3.0-or-later) AND Apache-2.0

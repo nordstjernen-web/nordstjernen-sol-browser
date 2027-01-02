@@ -49,6 +49,10 @@ Tabs run along the top of the window. **Settings → General → Tabs** can put
 them in a list on the left instead (`vertical_tabs` in the configuration
 file); the toolbar then sits in the title bar. The shortcuts stay the same.
 
+When many tabs are open along the top, each shows only the icon of its page
+and the active one only its close button; the tooltip has the title. When not
+even the icons fit, scroll over the tabs with the mouse wheel to reach the rest.
+
 ### Zoom
 
 | Shortcut | Action |
