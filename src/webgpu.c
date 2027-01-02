@@ -867,6 +867,12 @@ wg_buffer_getMappedRange(JSContext *ctx, JSValueConst this_val,
         return JS_ThrowTypeError(ctx,
             "OperationError: getMappedRange: size must be a multiple of 4 "
             "within the mapped range");
+    for (guint i = 0; b->mapped_ranges && i < b->mapped_ranges->len; i++) {
+        const ns_wg_mapped_range *r = &g_array_index(b->mapped_ranges, ns_wg_mapped_range, i);
+        if ((uint64_t)offset < r->offset + r->size && r->offset < (uint64_t)offset + sz)
+            return JS_ThrowTypeError(ctx,
+                "OperationError: getMappedRange: range overlaps one already in use");
+    }
     void *p = wgpuBufferGetMappedRange(b->buffer, (size_t)offset, (size_t)sz);
     if (!p) return JS_ThrowRangeError(ctx, "getMappedRange failed");
     JSRuntime *rt = JS_GetRuntime(ctx);

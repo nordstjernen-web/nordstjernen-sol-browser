@@ -70,6 +70,9 @@ Changelog:
   not on audio.
 * Code that nothing used is removed, and helpers that existed in several
   copies are shared.
+* WebGPU: `getMappedRange()` throws an `OperationError` for a range that
+  overlaps one the page already has, as the standard says. Each call made
+  another copy, and the last copy overwrote the others at `unmap()`.
 * WebGPU: `getMappedRange()` converts its arguments before it checks that
   the buffer is mapped. An argument whose conversion unmapped the buffer
   ended the tab; it now gets the `OperationError`.

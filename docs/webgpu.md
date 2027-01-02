@@ -183,8 +183,8 @@ that shrank after the view was created.
 range the buffer is currently mapped with before calling
 `wgpuBufferGetMappedRange` (the wrapper is fatal on any error): the buffer
 must be mapped, the offset must be a multiple of 8, the size a multiple of
-4, and the range must fall inside the mapped region. Anything else throws
-an `OperationError` in JavaScript. The wrapper tracks the mapped range
+4, and the range must fall inside the mapped region and not overlap one
+already handed out. Anything else throws an `OperationError` in JavaScript. The wrapper tracks the mapped range
 from `mappedAtCreation`, `mapAsync()` and `unmap()`/`destroy()`.
 
 The page writes to a private copy of the range. `unmap()` and `destroy()`
