@@ -75,6 +75,10 @@ Changelog:
   a frame from the same site followed the policy of the page around it. Linked
   style sheets of a frame follow only the policy of the frame too, and accept
   the nonce it names.
+* Camera: when a page and a frame from another site ask for the camera at
+  the same time, both requests get an answer, and the answer to the frame is
+  not taken for the page's. The later request used to replace the earlier
+  one, which then waited for good.
 * Security: the other side of a WebRTC connection can have at most 256 data
   channels and tracks waiting for the page. There was no limit while the
   page was busy.

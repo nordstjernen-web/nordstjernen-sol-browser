@@ -7092,7 +7092,7 @@ ns_browser_set_permission(ns_browser *browser, const char *kind,
         return 0;
     }
     gboolean answered = ns_camera_set_state(origin, st);
-    if (answered)
+    if (answered && browser_page_has_origin(browser, origin))
         browser_eval_quiet(browser,
                            st == 1 ? "__nd_camera_resolve_pending(true)"
                                    : "__nd_camera_resolve_pending(false)",
@@ -7105,7 +7105,7 @@ void
 ns_browser_resolve_camera(ns_browser *browser, const char *origin, int allow)
 {
     ns_camera_set_decision(origin, allow);
-    if (browser && browser->js) {
+    if (browser_page_has_origin(browser, origin)) {
         char *r = ns_js_eval_source(browser->js,
             allow ? "__nd_camera_resolve_pending(true)"
                   : "__nd_camera_resolve_pending(false)",
