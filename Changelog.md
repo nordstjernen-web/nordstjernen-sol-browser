@@ -3,6 +3,8 @@ Changelog:
 
 1.0.64-dev:
 ======
+* `XMLHttpRequest` reports a network error with status 0 for a `blob:` address
+  that does not exist or was revoked, as `fetch()` does. It gave status 404.
 * An address with very many `view-source:` or `blob:` prefixes can no longer
   exhaust the stack of the browser window in builds without optimisation.
 * Security: a response header whose name starts with `HTTP/` is no longer

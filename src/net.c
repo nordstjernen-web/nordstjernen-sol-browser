@@ -9478,7 +9478,6 @@ ns_net_complete_blob(const char *url, const char *top_url,
         resp->content_type = type;
         g_bytes_unref(bytes);
     } else {
-        resp->status = 404;
         resp->error = g_strdup("blob URL not found");
         g_free(type);
     }
