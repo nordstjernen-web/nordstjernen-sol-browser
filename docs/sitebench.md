@@ -496,6 +496,12 @@ against the same Chrome.
 ## Adding sites
 
 `sites.tsv` is `id<TAB>category<TAB>url`. Keep ids short and stable; they
-name the output directories. `SITES=FILE` runs another list in the same
+name the output directories. Besides the most visited sites it holds the
+kinds of pages those rarely show: documentation (`docs`), package registries
+(`packages`) and forums (`forum`), with their long text, large tables, code
+listings and pages without a modern doctype. They seldom change and rarely
+show a bot check, so `--category=docs,packages,forum` is a good set for
+working on layout, and together with `snapshot.py freeze` a stable one. A run
+over the whole list can take hours; `--only` and `--category` pick a part. `SITES=FILE` runs another list in the same
 format, such as saved copies of pages served from a local server, which
 unlike the live sites stay the same from run to run.
