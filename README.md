@@ -12,7 +12,7 @@ focused on modern HTML, CSS and JavaScript standards.
 
 **Windows:** install Nordstjernen Web Browser from the [Windows store](https://apps.microsoft.com/detail/9nw8t7w5z4pl).
 
-![Nordstjernen 1.0.61 showing nordstjernen.org](docs/screenshot.png)
+![Nordstjernen 1.0.63 showing the Wikipedia article on Polaris, the North Star](docs/screenshot.png)
 
 **Current release:** **1.0.63** (January 2027) — see [Changelog.md](Changelog.md).
 
