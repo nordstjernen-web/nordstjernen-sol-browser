@@ -75,6 +75,9 @@ Changelog:
   a frame from the same site followed the policy of the page around it. Linked
   style sheets of a frame follow only the policy of the frame too, and accept
   the nonce it names.
+* WebRTC: a video packet that arrives twice, ahead of a missing one, is kept
+  once. The second copy used to take up room in the waiting list until
+  the list overflowed and the picture froze until the next key frame.
 * Security: a page that may use the microphone can no longer freeze its tab
   by asking for the sound spectrum in a very large array. At most 8192
   values are calculated and the rest of the array is set to zero.

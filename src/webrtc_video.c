@@ -375,6 +375,14 @@ ns_rtc_video_drain(ns_rtc_video *v, ns_rtc_video_sink *sink)
     }
 }
 
+static gboolean
+ns_rtc_video_is_pending(const ns_rtc_video_sink *sink, guint16 seq)
+{
+    for (int i = 0; i < sink->n_pending; i++)
+        if (sink->pending[i].seq == seq) return TRUE;
+    return FALSE;
+}
+
 static void
 ns_rtc_video_packet_in(ns_rtc_video *v, ns_rtc_video_sink *sink, guint16 seq,
                        guint32 timestamp, gboolean marker, const guint8 *payload,
@@ -396,7 +404,7 @@ ns_rtc_video_packet_in(ns_rtc_video *v, ns_rtc_video_sink *sink, guint16 seq,
         ns_rtc_video_consume(v, sink, timestamp, marker, payload, len);
         sink->expected++;
         ns_rtc_video_drain(v, sink);
-    } else if (ahead < 0x8000) {
+    } else if (ahead < 0x8000 && !ns_rtc_video_is_pending(sink, seq)) {
         if (sink->n_pending == NS_RTC_VIDEO_PENDING) {
             g_atomic_int_add(&v->packets_lost, ahead);
             for (int i = 0; i < sink->n_pending; i++) g_free(sink->pending[i].data);
