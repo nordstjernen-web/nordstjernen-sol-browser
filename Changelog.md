@@ -75,6 +75,9 @@ Changelog:
   a frame from the same site followed the policy of the page around it. Linked
   style sheets of a frame follow only the policy of the frame too, and accept
   the nonce it names.
+* Security: the other side of a WebRTC connection can have at most 256 data
+  channels and tracks waiting for the page. There was no limit while the
+  page was busy.
 * WebRTC: a data channel can no longer be used where a call track is
   expected, nor a track as a data channel.
 * Security: WebRTC video checks the picture size of a key frame before

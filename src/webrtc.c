@@ -308,7 +308,8 @@ static gboolean
 ns_rtc_peer_track_pending(ns_rtc_peer *peer, int id)
 {
     g_mutex_lock(&peer->host->lock);
-    gboolean live = !peer->closed && !peer->host->dead;
+    gboolean live = !peer->closed && !peer->host->dead &&
+        g_hash_table_size(peer->pending_channels) < NS_RTC_MAX_CHANNELS;
     if (live) g_hash_table_add(peer->pending_channels, GINT_TO_POINTER(id));
     g_mutex_unlock(&peer->host->lock);
     return live;
