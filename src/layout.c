@@ -829,6 +829,13 @@ border_side_width(const ns_style *s, ns_css_prop width_prop,
     return length_or(s->values[width_prop], 0);
 }
 
+static gboolean
+style_takes_no_margin(const ns_style *s)
+{
+    return ns_display_is_table_internal(s->display) &&
+           s->display.internal != NS_DISPLAY_INTERNAL_TABLE_CAPTION;
+}
+
 static void
 edges_from_style(const ns_style *s, double basis,
                  ns_edges *margin, ns_edges *padding, ns_edges *border)
@@ -859,6 +866,7 @@ edges_from_style(const ns_style *s, double basis,
                                        NS_CSS_BORDER_BOTTOM_STYLE);
     border->left   = border_side_width(s, NS_CSS_BORDER_LEFT_WIDTH,
                                        NS_CSS_BORDER_LEFT_STYLE);
+    if (style_takes_no_margin(s)) memset(margin, 0, sizeof(*margin));
 }
 
 ns_edges
