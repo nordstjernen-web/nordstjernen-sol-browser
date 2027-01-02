@@ -148,6 +148,7 @@ typedef struct {
     int     touch_id;
     long    download_id;
     unsigned long session_gen;
+    guint renderer_gen;
 } Req;
 
 typedef enum {
@@ -180,6 +181,7 @@ typedef struct {
     char            *plugin;
     gboolean         popup;
     gboolean         webauthn;
+    guint            renderer_gen;
     gboolean         pointer_lock;
     int              caret_x, caret_y, caret_h;
     gboolean         caret_secret;
@@ -246,6 +248,7 @@ struct NsProcView {
     GThread    *thread;
     GAsyncQueue *queue;
     ns_rproc_http *proc;
+    guint       proc_gen;
     GMutex      proc_lock;
     gint64      busy_since_us;
     ReqType     busy_type;
@@ -761,6 +764,7 @@ pv_swap_proc(NsProcView *v, ns_rproc_http *newp)
     g_mutex_lock(&v->proc_lock);
     ns_rproc_http *old = v->proc;
     v->proc = newp;
+    v->proc_gen++;
     g_mutex_unlock(&v->proc_lock);
     pv_set_proc_site(v, NULL);
     g_atomic_int_set(&v->proc_site_reported, FALSE);
@@ -2318,9 +2322,10 @@ worker_main(gpointer data)
                 res->view = pv_ref(v);
                 res->type = RES_WEBAUTHN;
                 res->seq = req->seq;
+                res->renderer_gen = v->proc_gen;
                 res->href = v->proc ? ns_rproc_http_webauthn_poll(v->proc) : NULL;
                 post(res);
-            } else if (v->proc) {
+            } else if (v->proc && req->renderer_gen == v->proc_gen) {
                 ns_rproc_http_webauthn_deliver(v->proc, req->query);
             }
         } else if (req->type == REQ_DOWNLOAD) {
@@ -4689,13 +4694,14 @@ pv_webauthn_poll(NsProcView *v)
 }
 
 static void
-pv_webauthn_deliver(gpointer owner, const char *json)
+pv_webauthn_deliver(gpointer owner, guint renderer, const char *json)
 {
     NsProcView *v = owner;
     if (!v || v->closed || !json) return;
     Req *req = g_new0(Req, 1);
     req->type = REQ_WEBAUTHN;
     req->kind = 1;
+    req->renderer_gen = renderer;
     req->query = g_strdup(json);
     push_req(v, req);
     request_render(v);
@@ -4817,7 +4823,8 @@ on_result(gpointer data)
         v->webauthn_poll_pending = FALSE;
         if (!v->closed && v->webauthn && res->href && *res->href &&
             strcmp(res->href, "[]") != 0)
-            ns_webauthn_handle(v->webauthn, v->current_url, res->href);
+            ns_webauthn_handle(v->webauthn, v->current_url, res->renderer_gen,
+                               res->href);
         goto done;
     }
     if (res->type == RES_POPUP) {

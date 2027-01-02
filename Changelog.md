@@ -44,7 +44,8 @@ Changelog:
 * Security: a late answer to a passkey request of a page that was left cannot
   settle a request of the next page. Both pages numbered their requests from
   1, so the next page could see its request fail, or get an answer that was
-  meant for the page before it.
+  meant for the page before it. An answer is also dropped when the tab has
+  gone on to a page of another site, which runs in another process.
 * An `EventSource` closes when the server answers with a redirect that has no
   `Location`, or with another 3xx status that is no redirect. It sent the
   request again every few seconds without end. `EventSource` also works

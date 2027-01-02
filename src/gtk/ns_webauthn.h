@@ -8,13 +8,14 @@
 G_BEGIN_DECLS
 
 typedef struct NsWebAuthn NsWebAuthn;
-typedef void (*NsWebAuthnDeliver)(gpointer owner, const char *json);
+typedef void (*NsWebAuthnDeliver)(gpointer owner, guint renderer,
+                                  const char *json);
 
 NsWebAuthn *ns_webauthn_new(GtkWidget *anchor, NsWebAuthnDeliver deliver,
                             gpointer owner);
 void        ns_webauthn_free(NsWebAuthn *w);
 void        ns_webauthn_handle(NsWebAuthn *w, const char *page_url,
-                               const char *requests_json);
+                               guint renderer, const char *requests_json);
 void        ns_webauthn_cancel_all(NsWebAuthn *w);
 int         ns_webauthn_support_flags(void);
 
