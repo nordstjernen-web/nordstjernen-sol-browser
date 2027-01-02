@@ -273,12 +273,23 @@ ns_rtc_video_report(ns_rtc_video_sink *sink)
     rtcSendMessage(sink->track, (const char *)buf, sizeof buf);
 }
 
+static gboolean
+ns_rtc_video_key_size_ok(const guint8 *data, guint len)
+{
+    vpx_codec_stream_info_t info = { .sz = sizeof info };
+    return vpx_codec_peek_stream_info(vpx_codec_vp8_dx(), data, len, &info) ==
+               VPX_CODEC_OK &&
+           info.w > 0 && info.h > 0 &&
+           info.w <= NS_RTC_VIDEO_MAX_SIDE && info.h <= NS_RTC_VIDEO_MAX_SIDE;
+}
+
 static void
 ns_rtc_video_decode(ns_rtc_video *v, ns_rtc_video_sink *sink)
 {
     if (sink->frame->len < 3) return;
     gboolean key = (sink->frame->data[0] & 1) == 0;
-    if (sink->need_key && !key) {
+    if (key ? !ns_rtc_video_key_size_ok(sink->frame->data, sink->frame->len)
+            : sink->need_key) {
         ns_rtc_video_request_key(v, sink);
         return;
     }

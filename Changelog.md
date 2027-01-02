@@ -75,6 +75,10 @@ Changelog:
   a frame from the same site followed the policy of the page around it. Linked
   style sheets of a frame follow only the policy of the frame too, and accept
   the nonce it names.
+* Security: WebRTC video checks the picture size of a key frame before
+  decoding it. A picture of more than 4096 pixels a side was thrown away
+  only after the decoder had set aside memory for it, several hundred
+  megabytes at the largest size.
 * Security: leaving a page that uses the camera or microphone, or has a
   WebRTC connection open, closes the page. It was kept for the Back button
   with everything running, so a call could go on for up to two minutes
