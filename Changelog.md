@@ -70,6 +70,10 @@ Changelog:
   not on audio.
 * Code that nothing used is removed, and helpers that existed in several
   copies are shared.
+* WebGPU: a page loaded over plain `http:` from another computer gets no
+  adapter, and neither does any frame inside it, as the standard reserves
+  WebGPU for secure pages. `https:` pages, local files and
+  `http://localhost` are not affected.
 * WebGPU: the adapter's `info.description` is empty. On some systems it told
   every page the exact version of the graphics driver.
 * WebGPU: graphics objects are released when a page that has run out of memory

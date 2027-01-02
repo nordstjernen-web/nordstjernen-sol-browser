@@ -1395,7 +1395,7 @@ wg_gpu_requestAdapter(JSContext *ctx, JSValueConst this_val,
                       int argc, JSValueConst *argv)
 {
     (void)this_val; (void)argc; (void)argv;
-    if (!ns_webgpu_allowed())
+    if (!ns_webgpu_allowed() || ns_js_document_is_plain_http(js_from_ctx(ctx), ctx))
         return wg_promise_resolved(ctx, JS_NULL);
     WGPUInstance inst = ns_webgpu_instance();
     if (!inst)

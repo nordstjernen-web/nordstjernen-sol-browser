@@ -32,10 +32,15 @@ files and `scripts/fetch-wgpu-native.sh`, and rebuild.
 ## Runtime gating
 
 In a build that contains WebGPU, the API is **available by default**.
-`navigator.gpu.requestAdapter()` resolves to `null` only when WebGPU is
-switched off on `about:settings` (saved as the `webgpu` config key, on by
-default; the change applies to pages loaded afterwards). Even then it can be turned
-on for one run by:
+`navigator.gpu.requestAdapter()` resolves to `null` for a page loaded over
+plain `http:` from another computer and for every frame inside one,
+whatever the address of the frame, because the standard limits WebGPU to
+secure contexts. Other pages from `https:`, `file:`, `about:` and the local host
+(`http://localhost`) get an adapter.
+
+It also resolves to `null` when WebGPU is switched off on `about:settings`
+(saved as the `webgpu` config key, on by default; the change applies to pages
+loaded afterwards). Even then it can be turned on for one run by:
 
 - starting the browser with the **`--enable-webgpu`** command-line flag, or
 - setting the environment variable **`NS_WEBGPU_ALLOW=1`** (what the flag
