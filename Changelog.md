@@ -70,6 +70,9 @@ Changelog:
   not on audio.
 * Code that nothing used is removed, and helpers that existed in several
   copies are shared.
+* WebGPU: `uncapturederror` events arrive for a page and its frames alike.
+  When both had an error at the same time, only one of them was told. A page
+  closed before its events were sent no longer stops them for later pages.
 * WebGPU: using a render bundle encoder again after `finish()`, finishing
   one after `device.destroy()`, or creating one with a `sampleCount` other
   than 1 or 4 no longer ends the tab. The first two do nothing and the last

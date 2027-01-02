@@ -1166,8 +1166,6 @@ wg_new_error(JSContext *ctx, WGPUErrorType type, const char *message)
     return err;
 }
 
-static GPtrArray *g_wg_signalled_sinks;
-
 static void
 wg_dispatch_sink(JSContext *ctx, ns_wg_error_sink *sink)
 {
@@ -1218,13 +1216,9 @@ wg_dispatch_sink(JSContext *ctx, ns_wg_error_sink *sink)
 static JSValue
 wg_dispatch_uncaptured(JSContext *ctx, int argc, JSValueConst *argv)
 {
-    (void)argc; (void)argv;
-    if (!g_wg_signalled_sinks) return JS_UNDEFINED;
-    GPtrArray *sinks = g_wg_signalled_sinks;
-    g_wg_signalled_sinks = NULL;
-    for (guint i = 0; i < sinks->len; i++)
-        wg_dispatch_sink(ctx, g_ptr_array_index(sinks, i));
-    g_ptr_array_free(sinks, TRUE);
+    (void)argc;
+    ns_wg_device *d = JS_GetOpaque(argv[0], g_device_class);
+    if (d) wg_dispatch_sink(ctx, d->sink);
     return JS_UNDEFINED;
 }
 
@@ -1241,14 +1235,9 @@ wg_on_uncaptured_error(WGPUDevice const *device, WGPUErrorType type,
     pe->type = type;
     pe->message = wg_sv_dup(message);
     g_ptr_array_add(sink->pending, pe);
-    if (!sink->job_queued) {
-        sink->job_queued = TRUE;
-        if (!g_wg_signalled_sinks) {
-            g_wg_signalled_sinks = g_ptr_array_new();
-            JS_EnqueueJob(sink->ctx, wg_dispatch_uncaptured, 0, NULL);
-        }
-        g_ptr_array_add(g_wg_signalled_sinks, sink);
-    }
+    if (!sink->job_queued)
+        sink->job_queued = JS_EnqueueJob(sink->ctx, wg_dispatch_uncaptured, 1,
+                                         (JSValueConst *)&sink->device_obj) == 0;
 }
 
 static JSValue
