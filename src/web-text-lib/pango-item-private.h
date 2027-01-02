@@ -104,6 +104,7 @@ GList *            ns_pango_itemize_with_font            (NsPangoContext        
                                                        NsPangoDirection              base_dir,
                                                        const char                 *text,
                                                        int                         start_index,
+                                                       int                         start_offset,
                                                        int                         length,
                                                        NsPangoAttrList              *attrs,
                                                        NsPangoAttrIterator          *cached_iter,

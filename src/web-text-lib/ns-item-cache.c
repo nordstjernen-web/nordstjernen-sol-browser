@@ -316,6 +316,7 @@ ns_pango_item_cache_lookup (NsPangoContext   *context,
                             NsPangoDirection  base_dir,
                             const char       *text,
                             int               start_index,
+                            int               start_offset,
                             int               length,
                             NsPangoAttrList  *attrs)
 {
@@ -343,8 +344,7 @@ ns_pango_item_cache_lookup (NsPangoContext   *context,
     }
 
   g_atomic_int_set (&entry->key.read, TRUE);
-  items = copy_items (entry->items, start_index,
-                      (int) g_utf8_strlen (text, start_index));
+  items = copy_items (entry->items, start_index, start_offset);
 
   g_rw_lock_reader_unlock (&shard->lock);
 
@@ -404,6 +404,7 @@ ns_pango_item_cache_insert (NsPangoContext   *context,
                             NsPangoDirection  base_dir,
                             const char       *text,
                             int               start_index,
+                            int               start_offset,
                             int               length,
                             NsPangoAttrList  *attrs,
                             GList            *items)
@@ -422,8 +423,7 @@ ns_pango_item_cache_insert (NsPangoContext   *context,
   entry->key.text = entry->owned_text;
   entry->key.attrs = attrs ? ns_pango_attr_list_copy (attrs) : NULL;
   g_object_ref (context);
-  entry->items = copy_items (items, -start_index,
-                             -(int) g_utf8_strlen (text, start_index));
+  entry->items = copy_items (items, -start_index, -start_offset);
   entry->bytes = item_entry_size (entry);
 
   shard = &shards[NS_ITEM_CACHE_SHARD (probe.hash)];

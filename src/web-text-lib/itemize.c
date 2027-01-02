@@ -1604,13 +1604,13 @@ ns_pango_itemize_with_font (NsPangoContext               *context,
                          NsPangoDirection              base_dir,
                          const char                 *text,
                          int                         start_index,
+                         int                         start_offset,
                          int                         length,
                          NsPangoAttrList              *attrs,
                          NsPangoAttrIterator          *cached_iter,
                          const NsPangoFontDescription *desc)
 {
   ItemizeState state;
-  int initial_offset;
   GList *items;
 
   g_return_val_if_fail (context->font_map != NULL, NULL);
@@ -1631,7 +1631,7 @@ ns_pango_itemize_with_font (NsPangoContext               *context,
   if (desc == NULL)
     {
       items = ns_pango_item_cache_lookup (context, base_dir, text,
-                                          start_index, length, attrs);
+                                          start_index, start_offset, length, attrs);
       if (items != NULL)
         return items;
     }
@@ -1645,13 +1645,11 @@ ns_pango_itemize_with_font (NsPangoContext               *context,
 
   itemize_state_finish (&state);
 
-  initial_offset = g_utf8_strlen (text, start_index);
-
-  items = reorder_items (context, state.result, initial_offset);
+  items = reorder_items (context, state.result, start_offset);
 
   if (desc == NULL)
     ns_pango_item_cache_insert (context, base_dir, text,
-                                start_index, length, attrs, items);
+                                start_index, start_offset, length, attrs, items);
 
   return items;
 }
@@ -1711,7 +1709,8 @@ ns_pango_itemize_with_base_dir (NsPangoContext      *context,
   g_return_val_if_fail (length == 0 || text != NULL, NULL);
 
   items = ns_pango_itemize_with_font (context, base_dir,
-                                   text, start_index, length,
+                                   text, start_index,
+                                   g_utf8_strlen (text, start_index), length,
                                    attrs, cached_iter,
                                    NULL);
 

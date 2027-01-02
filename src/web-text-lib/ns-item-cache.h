@@ -32,6 +32,7 @@ GList *ns_pango_item_cache_lookup (NsPangoContext   *context,
                                    NsPangoDirection  base_dir,
                                    const char       *text,
                                    int               start_index,
+                                   int               start_offset,
                                    int               length,
                                    NsPangoAttrList  *attrs);
 
@@ -39,6 +40,7 @@ void   ns_pango_item_cache_insert (NsPangoContext   *context,
                                    NsPangoDirection  base_dir,
                                    const char       *text,
                                    int               start_index,
+                                   int               start_offset,
                                    int               length,
                                    NsPangoAttrList  *attrs,
                                    GList            *items);
