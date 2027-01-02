@@ -34379,6 +34379,7 @@ ns_js_add_engine_private_names(JSContext *ctx)
                                          "__lastHeights",
                                          "__boxes",
                                          "_ns_past_names",
+                                         "__ndOwnerDoc",
                                          "__ndPopupPorts",
                                          "__ndPopups",
                                          "__ndEditingCommand",
@@ -57256,7 +57257,7 @@ ns_js_tagged_owner_doc(ns_js *js, const ns_node *n)
 {
     if (!js || !js->ctx || !n || !n->js_wrapper) return NULL;
     JSValue w = JS_MKPTR(JS_TAG_OBJECT, n->js_wrapper);
-    JSAtom atom = JS_NewAtom(js->ctx, "__ndOwnerDoc");
+    JSAtom atom = JS_GetEnginePrivateAtom(js->ctx, "__ndOwnerDoc");
     JSPropertyDescriptor desc;
     int own = JS_GetOwnProperty(js->ctx, &desc, w, atom);
     JS_FreeAtom(js->ctx, atom);
@@ -66719,13 +66720,8 @@ ns_ce_node_document(ns_js *js, const ns_node *node)
     for (const ns_node *p = node; p; p = p->parent)
         if (p->kind == NS_NODE_DOCUMENT && !(p->flags & NS_NODE_FRAGMENT))
             return p;
-    if (node && node->js_wrapper && js && js->ctx) {
-        JSValue w = JS_MKPTR(JS_TAG_OBJECT, node->js_wrapper);
-        JSValue owner = JS_GetPropertyStr(js->ctx, w, "__ndOwnerDoc");
-        const ns_node *doc = JS_IsObject(owner) ? ns_unwrap_element(owner) : NULL;
-        JS_FreeValue(js->ctx, owner);
-        if (doc) return doc;
-    }
+    const ns_node *doc = ns_js_tagged_owner_doc(js, node);
+    if (doc) return doc;
     return js ? js->current_doc : NULL;
 }
 
@@ -80657,6 +80653,7 @@ ns_js_realm_drop_custom_elements(ns_js *js, JSContext *realm)
 static JSContext *
 ns_js_proto_constructor_realm(ns_js *js, JSValueConst proto)
 {
+    if (JS_IsProxy(proto)) return NULL;
     JSPropertyDescriptor desc;
     JSAtom atom = JS_NewAtom(js->ctx, "constructor");
     int has = JS_GetOwnProperty(js->ctx, &desc, proto, atom);
@@ -80833,15 +80830,9 @@ ns_js_realm_detach_attr_wrappers(ns_js *js, JSContext *realm)
             ns_js_attr *state = g_ptr_array_index(states, i);
             if (!JS_IsObject(state->pinned)) continue;
             JSValue proto = JS_GetPrototype(js->ctx, state->pinned);
-            JSValue ctor = JS_IsObject(proto)
-                ? JS_GetPropertyStr(js->ctx, proto, "constructor") : JS_UNDEFINED;
-            if (JS_IsException(ctor)) {
-                JS_FreeValue(js->ctx, JS_GetException(js->ctx));
-                ctor = JS_UNDEFINED;
-            }
-            if (ns_js_value_of_realm(js, ctor, realm))
+            if (JS_IsObject(proto) &&
+                ns_js_proto_constructor_realm(js, proto) == realm)
                 g_ptr_array_add(ours, state);
-            JS_FreeValue(js->ctx, ctor);
             JS_FreeValue(js->ctx, proto);
         }
     }
@@ -81083,11 +81074,8 @@ ns_js_unpin_detached_documents(ns_js *js)
     while (g_hash_table_iter_next(&it, &key, NULL)) {
         ns_node *node = key;
         if (!node->js_wrapper || ns_js_node_in_page(js, node)) continue;
-        JSValue owner = JS_GetPropertyStr(js->ctx,
-            JS_MKPTR(JS_TAG_OBJECT, node->js_wrapper), "__ndOwnerDoc");
-        const ns_node *doc = JS_IsObject(owner) ? ns_unwrap_element(owner) : NULL;
+        const ns_node *doc = ns_js_tagged_owner_doc(js, node);
         if (doc && !ns_js_node_in_page(js, doc)) g_ptr_array_add(owned, node);
-        JS_FreeValue(js->ctx, owner);
     }
     for (guint i = 0; i < owned->len; i++) {
         ns_node *node = g_ptr_array_index(owned, i);

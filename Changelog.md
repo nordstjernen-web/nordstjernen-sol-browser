@@ -3,6 +3,10 @@ Changelog:
 
 1.0.63-dev:
 ======
+* Security: when the browser cleans up after a frame that was replaced or
+  removed, it runs no script of the page. It read the document an element
+  was made for and the constructor of an attribute through names a page can
+  define, so script could change the lists the browser was walking through.
 * Security: `fetchLater()` keeps its own copy of the address of the document
   that calls it. Script in the options could navigate the document while the
   address was still in use. The constructors of `Worker` and `SharedWorker`
