@@ -3,6 +3,10 @@ Changelog:
 
 1.0.63-dev:
 ======
+* Security: a page can no longer choose the origin that a message from a
+  `MessagePort` shows, or the pop-up window that a port sends to, and it can
+  no longer make a closed port receive messages. The browser kept these on
+  the port under names that a page could set.
 * `rejectionhandled` events have `isTrusted` set, and the browser's own notes
   on the event are no longer properties that a page can see and change.
 * `localStorage.key = value` and `delete localStorage.key`, and the same on

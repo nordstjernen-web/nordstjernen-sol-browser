@@ -30446,7 +30446,7 @@ ns_port_bridge_registry(JSContext *ctx)
     JSValue reg = JS_GetPropertyStr(ctx, global, "__ns_port_bridge");
     if (!JS_IsObject(reg)) {
         JS_FreeValue(ctx, reg);
-        reg = JS_NewObject(ctx);
+        reg = JS_NewObjectProto(ctx, JS_NULL);
         JS_SetPropertyStr(ctx, global, "__ns_port_bridge",
                           JS_DupValue(ctx, reg));
     }
@@ -31672,7 +31672,7 @@ ns_popup_port_register(ns_js *js, JSContext *realm, const char *id,
     JSValue table = JS_GetPropertyStr(realm, global, "__ndPopupPorts");
     if (!JS_IsObject(table)) {
         JS_FreeValue(realm, table);
-        table = JS_NewObject(realm);
+        table = JS_NewObjectProto(realm, JS_NULL);
         JS_DefinePropertyValueStr(realm, global, "__ndPopupPorts",
                                   JS_DupValue(realm, table), JS_PROP_CONFIGURABLE);
     }
@@ -34365,7 +34365,12 @@ ns_js_add_engine_private_names(JSContext *ctx)
                                          "_bridge_worker",
                                          "_relay",
                                          "_shipped",
+                                         "_shipped_to",
+                                         "_closed",
+                                         "_origin",
+                                         "_portMessage",
                                          "_popup_port",
+                                         "_popup_token",
                                          "__ns_port_bridge",
                                          "_clients",
                                          "__cb",
