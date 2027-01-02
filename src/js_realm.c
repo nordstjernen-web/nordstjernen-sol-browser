@@ -17,6 +17,11 @@ typedef struct {
     int        refs;
 } ns_shadowrealm;
 
+typedef struct {
+    JSContext *child;
+    JSContext *outer;
+} ns_shadowrealm_link;
+
 static void
 realm_unref(ns_shadowrealm *r)
 {
@@ -53,8 +58,21 @@ ns_shadowrealm_handle_finalizer(JSRuntime *rt, JSValue val)
 static void
 ns_shadowrealm_context_finalizer(JSRuntime *rt, JSValue val)
 {
-    ns_js_shadow_realm_remove(rt,
-        JS_GetOpaque(val, ns_shadowrealm_context_class_id));
+    ns_shadowrealm_link *link =
+        JS_GetOpaque(val, ns_shadowrealm_context_class_id);
+    if (!link) return;
+    ns_js_shadow_realm_remove(rt, link->child);
+    JS_FreeContext(link->outer);
+    g_free(link);
+}
+
+static void
+ns_shadowrealm_context_mark(JSRuntime *rt, JSValueConst val,
+                            JS_MarkFunc *mark_func)
+{
+    ns_shadowrealm_link *link =
+        JS_GetOpaque(val, ns_shadowrealm_context_class_id);
+    if (link) JS_MarkContextRef(rt, link->outer, mark_func);
 }
 
 static JSClassDef ns_shadowrealm_class = {
@@ -68,6 +86,7 @@ static JSClassDef ns_shadowrealm_handle_class = {
 
 static JSClassDef ns_shadowrealm_context_class = {
     "ShadowRealmContext", .finalizer = ns_shadowrealm_context_finalizer,
+    .gc_mark = ns_shadowrealm_context_mark,
 };
 
 static ns_shadowrealm *
@@ -173,10 +192,12 @@ realm_new_context(JSContext *outer)
         JS_FreeContext(child);
         return NULL;
     }
-    JS_SetOpaque(lifetime, child);
+    ns_shadowrealm_link *link = g_new0(ns_shadowrealm_link, 1);
+    link->child = child;
+    link->outer = JS_DupContext(outer);
+    JS_SetOpaque(lifetime, link);
     JS_SetClassProto(child, ns_shadowrealm_context_class_id, lifetime);
     JS_SetContextOpaque(child, JS_GetContextOpaque(outer));
-    ns_js_pin_realm(outer);
     ns_js_shadow_realm_add(child, outer);
     return child;
 }

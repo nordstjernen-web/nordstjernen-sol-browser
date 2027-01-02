@@ -3,6 +3,8 @@ Changelog:
 
 1.0.63-dev:
 ======
+* A removed frame that had made a `ShadowRealm` is freed with its realm. It
+  was kept until the page was closed.
 * Security: a shared worker made from a `data:` URL in a frame follows the
   Content-Security-Policy of that frame. It followed the policy of the page
   around it. The same holds for the redirects of an `EventSource` in a frame.
