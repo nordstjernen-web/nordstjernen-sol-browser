@@ -396,6 +396,11 @@ ns_ws_handle_frame(ns_ws *ws, const guint8 *data, gsize len,
         char *reason = NULL;
         if (data && len >= 2 && len <= 125) {
             code = (data[0] << 8) | data[1];
+            if (len > 2 &&
+                !g_utf8_validate((const char *)data + 2, len - 2, NULL)) {
+                *bad_utf8 = TRUE;
+                return;
+            }
             if (len > 2)
                 reason = g_strndup((const char *)data + 2, len - 2);
         } else if (data && len == 1) {
@@ -539,6 +544,7 @@ ns_ws_worker_curl(gpointer data)
     curl_easy_setopt(curl, CURLOPT_CONNECT_ONLY, 2L);
     curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, ns_ws_response_header);
     curl_easy_setopt(curl, CURLOPT_HEADERDATA, ws);
+    curl_easy_setopt(curl, CURLOPT_SUPPRESS_CONNECT_HEADERS, 1L);
     curl_easy_setopt(curl, CURLOPT_HTTP_VERSION,
                      (long)CURL_HTTP_VERSION_1_1);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, NS_USER_AGENT);

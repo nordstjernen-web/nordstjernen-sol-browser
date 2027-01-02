@@ -388,7 +388,6 @@ struct ns_js {
     int           synthetic_click_depth;
     GPtrArray    *mutation_observers;
     GHashTable   *webauthn_pending;
-    guint         webauthn_next_id;
     gboolean      mutation_drain_scheduled;
     GHashTable   *slot_assigned_hashes;
     GHashTable   *slot_dirty_roots;

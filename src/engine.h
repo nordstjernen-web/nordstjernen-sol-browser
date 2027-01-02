@@ -9,6 +9,7 @@
 #include <glib.h>
 
 #include "anim.h"
+#include "csp.h"
 #include "dom.h"
 #include "image.h"
 #include "js.h"
@@ -105,8 +106,10 @@ gboolean ns_engine_anim_scroll_sync(ns_anim *anim, const ns_box *layout,
                                     double vw, double vh,
                                     gboolean *out_layout);
 
+const ns_node *ns_engine_policy_frame(const ns_node *n, const ns_csp **csp);
+const char *ns_engine_policy_url(const ns_node *n, const char *top_url);
 gboolean ns_engine_frame_csp_allows(const ns_node *n, ns_csp_kind kind,
-                                    const char *abs_url);
+                                    const char *abs_url, const char *top_url);
 void ns_engine_fetch_images(ns_box *root, const char *base_url,
                             ns_image_cache *cache);
 

@@ -15,6 +15,7 @@
 typedef struct NsWebAuthnOp {
     gint            ref;
     NsWebAuthn     *owner;
+    guint           renderer;
     guint           id;
     RjValue        *request;
     NsWebAuthnCall  call;
@@ -105,7 +106,8 @@ op_unref(NsWebAuthnOp *op)
 }
 
 static void
-deliver_error(NsWebAuthn *w, guint id, const char *error, const char *message)
+deliver_error(NsWebAuthn *w, guint renderer, guint id, const char *error,
+              const char *message)
 {
     GString *out = g_string_new(NULL);
     g_string_append_printf(out, "[{\"id\":%u,\"error\":", id);
@@ -113,7 +115,7 @@ deliver_error(NsWebAuthn *w, guint id, const char *error, const char *message)
     g_string_append(out, ",\"message\":");
     rj_append_str(out, message);
     g_string_append(out, "}]");
-    w->deliver(w->owner, out->str);
+    w->deliver(w->owner, renderer, out->str);
     g_string_free(out, TRUE);
 }
 
@@ -187,13 +189,13 @@ op_finished(gpointer data)
     if (w && w->active == op) {
         w->active = NULL;
         if (op->call.error || !op->call.raw_id) {
-            deliver_error(w, op->id,
+            deliver_error(w, op->renderer, op->id,
                           op->call.error ? op->call.error : "NotAllowedError",
                           op->call.message ? op->call.message
                               : "The operation either timed out or was not allowed.");
         } else {
             char *json = credential_json(op);
-            w->deliver(w->owner, json);
+            w->deliver(w->owner, op->renderer, json);
             g_free(json);
         }
         op_unref(op);
@@ -242,8 +244,7 @@ rp_id_allowed(const char *page_host, const char *rp_id)
     static const psl_ctx_t *psl;
     if (!psl) psl = psl_latest(NULL);
     if (!psl) psl = psl_builtin();
-    return psl && !psl_is_public_suffix2(psl, rp_id,
-                                         PSL_TYPE_ANY | PSL_TYPE_NO_STAR_RULE);
+    return psl && !psl_is_public_suffix2(psl, rp_id, PSL_TYPE_ANY);
 }
 
 static gboolean
@@ -284,7 +285,8 @@ anchor_native_window(GtkWidget *anchor)
 }
 
 static void
-start_request(NsWebAuthn *w, const char *page_url, RjValue *req, guint id)
+start_request(NsWebAuthn *w, const char *page_url, guint renderer,
+              RjValue *req, guint id)
 {
     const char *type = rj_get_str(req, "type");
     const char *origin = rj_get_str(req, "origin");
@@ -292,7 +294,7 @@ start_request(NsWebAuthn *w, const char *page_url, RjValue *req, guint id)
     gboolean create = g_strcmp0(type, "create") == 0;
     if ((!create && g_strcmp0(type, "get") != 0) || !origin || !options ||
         options->type != RJ_OBJ) {
-        deliver_error(w, id, "NotSupportedError", "Malformed request.");
+        deliver_error(w, renderer, id, "NotSupportedError", "Malformed request.");
         rj_free(req);
         return;
     }
@@ -332,7 +334,7 @@ start_request(NsWebAuthn *w, const char *page_url, RjValue *req, guint id)
         }
     }
     if (error) {
-        deliver_error(w, id, error, message);
+        deliver_error(w, renderer, id, error, message);
         if (uri) g_uri_unref(uri);
         rj_free(req);
         return;
@@ -340,6 +342,7 @@ start_request(NsWebAuthn *w, const char *page_url, RjValue *req, guint id)
     NsWebAuthnOp *op = g_new0(NsWebAuthnOp, 1);
     op->ref = 2;
     op->owner = w;
+    op->renderer = renderer;
     op->id = id;
     op->request = req;
     g_mutex_init(&op->call.lock);
@@ -366,7 +369,7 @@ start_request(NsWebAuthn *w, const char *page_url, RjValue *req, guint id)
 }
 
 void
-ns_webauthn_handle(NsWebAuthn *w, const char *page_url,
+ns_webauthn_handle(NsWebAuthn *w, const char *page_url, guint renderer,
                    const char *requests_json)
 {
     if (!w || !requests_json) return;
@@ -383,12 +386,13 @@ ns_webauthn_handle(NsWebAuthn *w, const char *page_url,
             continue;
         guint id = (guint)num;
         if (rj_get_bool(item, "cancel", FALSE)) {
-            if (w->active && w->active->id == id)
+            if (w->active && w->active->renderer == renderer &&
+                w->active->id == id)
                 ns_webauthn_platform_cancel(&w->active->call);
             continue;
         }
         g_ptr_array_index(list->items, i) = NULL;
-        start_request(w, page_url, item, id);
+        start_request(w, page_url, renderer, item, id);
     }
     rj_free(list);
 }

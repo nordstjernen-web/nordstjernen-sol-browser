@@ -41,6 +41,40 @@ Changelog:
   `Cross-Origin-Resource-Policy: same-origin` or `same-site`. It counted as
   the site its address names. Requests of a `data:` frame inside another
   frame are attributed to that frame and not to the top-level page.
+* A frame that shows a `blob:` or `data:` URL can load the style sheets, images
+  and fonts that the Content-Security-Policy of the page around it allows with
+  `'self'` or with a host name alone. They were refused because the address of
+  the frame was compared with the policy, and a `data:` URL has no host.
+* Security: a late answer to a passkey request of a page that was left cannot
+  settle a request of the next page. Both pages numbered their requests from
+  1, so the next page could see its request fail, or get an answer that was
+  meant for the page before it. An answer is also dropped when the tab has
+  gone on to a page of another site, which runs in another process.
+* An `EventSource` closes when the server answers with a redirect that has no
+  `Location`, or with another 3xx status that is no redirect. It sent the
+  request again every few seconds without end. `EventSource` also works
+  through a proxy for `https:` addresses; the answer of the proxy was taken
+  for the one of the server.
+* A WebSocket that the server closes with a reason that is not valid UTF-8 is
+  reported as failed with code 1007, like a text message that is not valid.
+  The page saw a clean close with a garbled reason.
+* Security: a page cannot ask for passkeys of a whole top-level name that is
+  missing from the public suffix list, such as `corp` or `lan`. Every host
+  below such a name could have used the same passkey. A page on
+  `app.localhost` can no longer claim `localhost` either.
+* Security: a style sheet that is sent with `X-Content-Type-Options: nosniff`
+  and without a `Content-Type` is not applied, as is already the case for
+  scripts.
+* Security: a frame that shows a `blob:` URL gets the camera, full screen and
+  other restricted features by the origin that made the blob. It was treated
+  like the page around it, so a frame from another site was allowed to ask for
+  features that page had not handed to it.
+* Security: a page in a frame has its own Content-Security-Policy applied to
+  its `<style>` elements, its `style` attributes and the files its style sheets
+  `@import`. The policy of a frame from another site was ignored for these, and
+  a frame from the same site followed the policy of the page around it. Linked
+  style sheets of a frame follow only the policy of the frame too, and accept
+  the nonce it names.
 
 1.0.63:
 ======
