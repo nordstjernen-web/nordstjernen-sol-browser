@@ -1154,6 +1154,23 @@ ns_webrtc_realm_busy(const ns_js *js, JSContext *realm)
 }
 
 void
+ns_webrtc_stop_ungranted(ns_js *js)
+{
+    ns_rtc_host *host = js ? js->webrtc : NULL;
+    if (!host) return;
+    GHashTableIter it;
+    gpointer value;
+    g_hash_table_iter_init(&it, host->peers);
+    while (g_hash_table_iter_next(&it, NULL, &value)) {
+        ns_rtc_peer *peer = value;
+        if (!ns_js_mic_granted(js, peer->ctx))
+            ns_rtc_media_send_audio(peer->media, FALSE, 0, 0, 0, 0);
+        if (!ns_js_camera_granted(js, peer->ctx))
+            ns_rtc_video_send(peer->video, FALSE, 0, 0, 0);
+    }
+}
+
+void
 ns_webrtc_free(ns_js *js)
 {
     ns_rtc_host *host = js ? js->webrtc : NULL;

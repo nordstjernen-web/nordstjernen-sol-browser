@@ -75,6 +75,10 @@ Changelog:
   a frame from the same site followed the policy of the page around it. Linked
   style sheets of a frame follow only the policy of the frame too, and accept
   the nonce it names.
+* Security: taking back a site's camera and microphone permission turns the
+  devices off and stops them in calls, whatever the page does. The browser
+  asked a script function of the page to stop the tracks, which the page
+  could replace and which did not reach its frames.
 
 1.0.63:
 ======

@@ -13800,6 +13800,21 @@ ns_cam_request(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *ar
     return JS_NewString(ctx, "pending");
 }
 
+void
+ns_js_media_revoke(ns_js *js, const char *origin)
+{
+    if (!js || !origin || !js->media_grant_origins ||
+        !g_hash_table_remove(js->media_grant_origins, origin))
+        return;
+    if (g_hash_table_size(js->media_grant_origins) == 0) {
+        for (; js->mic_holds > 0; js->mic_holds--) ns_mic_release();
+        for (; js->camera_holds > 0; js->camera_holds--) ns_camera_release();
+    }
+#ifdef NS_HAVE_WEBRTC
+    ns_webrtc_stop_ungranted(js);
+#endif
+}
+
 static JSValue
 ns_cam_release(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {

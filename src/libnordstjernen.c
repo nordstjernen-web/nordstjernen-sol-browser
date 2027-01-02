@@ -7038,6 +7038,18 @@ browser_page_has_origin(ns_browser *browser, const char *origin)
     return same;
 }
 
+static void
+browser_revoke_camera(ns_browser *browser, const char *origin)
+{
+    if (!browser || !browser->js) return;
+    if (browser_page_has_origin(browser, origin))
+        browser_eval_quiet(browser,
+                           "typeof __nd_camera_revoke === 'function' && "
+                           "__nd_camera_revoke()",
+                           "camera-revoke");
+    ns_js_media_revoke(browser->js, origin);
+}
+
 void
 ns_browser_clear_permissions(void)
 {
@@ -7085,11 +7097,7 @@ ns_browser_set_permission(ns_browser *browser, const char *kind,
                            st == 1 ? "__nd_camera_resolve_pending(true)"
                                    : "__nd_camera_resolve_pending(false)",
                            "camera-resolve");
-    if (st != 1 && browser_page_has_origin(browser, origin))
-        browser_eval_quiet(browser,
-                           "typeof __nd_camera_revoke === 'function' && "
-                           "__nd_camera_revoke()",
-                           "camera-revoke");
+    if (st != 1) browser_revoke_camera(browser, origin);
     return 0;
 }
 
@@ -7104,6 +7112,7 @@ ns_browser_resolve_camera(ns_browser *browser, const char *origin, int allow)
             "camera-resolve");
         free(r);
     }
+    if (!allow) browser_revoke_camera(browser, origin);
 }
 
 static void
