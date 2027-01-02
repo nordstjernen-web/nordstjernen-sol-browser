@@ -12001,6 +12001,64 @@ marker_first_baseline(const ns_box *b, int depth, double *out)
     return FALSE;
 }
 
+static double
+marker_line_baseline(const ns_box *b, const ns_style *s)
+{
+    double top = b->y + b->margin.top + b->border.top + b->padding.top;
+    double baseline;
+    ns_css_font_metrics m = { 0 };
+    if (!ns_paint_style_font_metrics(s, &m)) return top;
+    double ascent = round(m.ascent_px), descent = round(m.descent_px);
+    double line = ns_paint_css_line_height_px(s);
+    if (line < 0) line = ascent + descent;
+    double own = top + floor((line - ascent - descent) / 2.0) + ascent;
+    return marker_first_baseline(b, 0, &baseline) &&
+           baseline < own + 2 * (ascent + descent) ? baseline : own;
+}
+
+typedef struct marker_symbol {
+    double x, y, size;
+} marker_symbol;
+
+static marker_symbol
+marker_symbol_place(const ns_style *s, double edge_x, gboolean rtl,
+                    double baseline)
+{
+    ns_css_font_metrics m = { 0 };
+    ns_paint_style_font_metrics(s, &m);
+    int ascent = (int)CLAMP(round(m.ascent_px), 0, 10000);
+    int reach = ascent * 2 / 3;
+    int size = (reach + 1) / 2;
+    double gap = reach + 7;
+    return (marker_symbol){
+        .x = rtl ? edge_x + gap - size : edge_x - gap,
+        .y = baseline - ascent + 3 * (ascent - reach) / 2,
+        .size = size,
+    };
+}
+
+static void
+paint_marker_symbol(cairo_t *cr, const marker_symbol *at, const char *kind)
+{
+    double x = snap_device_x(cr, at->x), y = snap_device_y(cr, at->y);
+    cairo_new_path(cr);
+    if (kind && strcmp(kind, "square") == 0) {
+        cairo_rectangle(cr, x, y, at->size, at->size);
+        cairo_fill(cr);
+        return;
+    }
+    double radius = at->size / 2.0;
+    gboolean hollow = kind && strcmp(kind, "circle") == 0;
+    cairo_arc(cr, x + radius, y + radius, hollow ? MAX(radius - 0.5, 0) : radius,
+              0, 2 * G_PI);
+    if (hollow) {
+        cairo_set_line_width(cr, 1.0);
+        cairo_stroke(cr);
+    } else {
+        cairo_fill(cr);
+    }
+}
+
 static void
 paint_marker(cairo_t *cr, const ns_box *b)
 {
@@ -12036,13 +12094,10 @@ paint_marker(cairo_t *cr, const ns_box *b)
     double font_size = ns_css_used_font_px(s);
     if (ms && ms->values[NS_CSS_FONT_SIZE])
         font_size = ns_css_used_font_px(ms);
-    double cy = b->y + b->margin.top + b->padding.top + font_size * 0.7;
-    double baseline;
-    if (marker_first_baseline(b, 0, &baseline) &&
-        baseline < cy + font_size * 2)
-        cy = baseline;
+    double cy = marker_line_baseline(b, s);
     gboolean rtl = strcmp(ns_css_node_dir(b->dom), "rtl") == 0;
-    double content_x = b->x + b->margin.left + b->padding.left;
+    double content_x = b->x + b->margin.left + b->border.left +
+                       b->padding.left;
     double edge_x = rtl ? content_x + b->content_width : content_x;
     double cx = rtl ? edge_x + font_size * 0.8 : edge_x - font_size * 0.8;
 
@@ -12103,20 +12158,9 @@ paint_marker(cairo_t *cr, const ns_box *b)
         }
         cairo_close_path(cr);
         cairo_fill(cr);
-    } else if (style_kw && strcmp(style_kw, "square") == 0) {
-        double sz = font_size * 0.32;
-        cairo_new_path(cr);
-        cairo_rectangle(cr, cx - sz/2, cy - font_size * 0.32 - sz/2, sz, sz);
-        cairo_fill(cr);
-    } else if (style_kw && strcmp(style_kw, "circle") == 0) {
-        cairo_new_sub_path(cr);
-        cairo_arc(cr, cx, cy - font_size * 0.32, font_size * 0.18, 0, 2 * G_PI);
-        cairo_set_line_width(cr, 1.0);
-        cairo_stroke(cr);
     } else {
-        cairo_new_sub_path(cr);
-        cairo_arc(cr, cx, cy - font_size * 0.32, font_size * 0.18, 0, 2 * G_PI);
-        cairo_fill(cr);
+        marker_symbol at = marker_symbol_place(label_style, edge_x, rtl, cy);
+        paint_marker_symbol(cr, &at, style_kw);
     }
 }
 
