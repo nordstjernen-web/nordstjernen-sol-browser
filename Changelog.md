@@ -75,6 +75,8 @@ Changelog:
   a frame from the same site followed the policy of the page around it. Linked
   style sheets of a frame follow only the policy of the frame too, and accept
   the nonce it names.
+* WebRTC: a data channel can no longer be used where a call track is
+  expected, nor a track as a data channel.
 * Security: WebRTC video checks the picture size of a key frame before
   decoding it. A picture of more than 4096 pixels a side was thrown away
   only after the decoder had set aside memory for it, several hundred
