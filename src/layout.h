@@ -177,6 +177,23 @@ typedef struct ns_line_clamp {
     gboolean marks_end;
 } ns_line_clamp;
 
+typedef struct ns_table_edge {
+    const ns_style *style;
+    float   width;
+    guint8  side;
+    guint8  hidden;
+    guint8  inside_cell;
+} ns_table_edge;
+
+typedef struct ns_table_borders {
+    guint rows, cols;
+    ns_table_edge *across;
+    ns_table_edge *down;
+    ns_edges *cells;
+    double *col_x;
+    ns_edges table;
+} ns_table_borders;
+
 typedef struct ns_box {
     ns_box_kind kind;
     const ns_node  *dom;
@@ -262,6 +279,9 @@ typedef struct ns_box {
     GArray *atomic_line_heights;
     GArray *atomic_line_offsets;
     GArray *table_col_hints;
+    ns_table_borders *table_borders;
+    const ns_edges *collapsed_border;
+    const ns_style *row_group_style;
     GArray *grid_col_tracks;
     GArray *grid_row_tracks;
     int grid_explicit_cols;
