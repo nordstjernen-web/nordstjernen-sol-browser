@@ -194,6 +194,8 @@ struct ns_browser {
     int             page_size_h;
     guint           videos_noted_seq;
     guint64         svg_external_seen;
+    guint           fonts_laid_out;
+    gint64          fonts_arrived_us;
     gboolean        hover_restyle_pending;
     ns_box         *sb_box;
     const ns_node  *sb_node;
@@ -335,6 +337,8 @@ browser_relayout(ns_browser *b)
 {
     if (b->relaying) { b->dirty = TRUE; return; }
     b->relaying = TRUE;
+    b->fonts_laid_out = ns_font_generation();
+    b->fonts_arrived_us = 0;
     b->cascade_dirty = FALSE;
     b->anim_paint_dirty = FALSE;
     if (b->js) {
@@ -485,6 +489,8 @@ browser_tick_smil(ns_browser *b, gint64 now)
     return changed;
 }
 
+#define NS_FONT_BATCH_US (150 * 1000)
+
 static gboolean
 browser_mutation_relayout_due(ns_browser *b)
 {
@@ -495,6 +501,23 @@ browser_mutation_relayout_due(ns_browser *b)
     if (min_gap > NS_LAYOUT_BACKGROUND_MAX_US)
         min_gap = NS_LAYOUT_BACKGROUND_MAX_US;
     return g_get_monotonic_time() - b->last_layout_us >= min_gap;
+}
+
+static gboolean
+browser_fonts_outstanding(const ns_browser *b)
+{
+    return ns_font_pending_count() > 0 ||
+           (b->layout && b->fonts_laid_out != ns_font_generation());
+}
+
+static void
+browser_use_arrived_fonts(ns_browser *b, gint64 now)
+{
+    if (!b->layout || b->fonts_laid_out == ns_font_generation()) return;
+    if (b->fonts_arrived_us == 0) b->fonts_arrived_us = now;
+    if (ns_font_pending_count() == 0 ||
+        now - b->fonts_arrived_us >= NS_FONT_BATCH_US)
+        b->dirty = TRUE;
 }
 
 static gboolean
@@ -967,6 +990,7 @@ static gboolean
 browser_settle_quiet(ns_browser *b, gint64 deadline_us)
 {
     if (b->dirty) return FALSE;
+    if (browser_fonts_outstanding(b)) return FALSE;
     if (b->js && ns_js_has_work_before(b->js, deadline_us)) return FALSE;
     if (b->images && ns_image_cache_has_pending(b->images)) return FALSE;
     if (b->videos && ns_video_cache_has_pending(b->videos)) return FALSE;
@@ -1026,6 +1050,7 @@ settle_tick_cb(gpointer user_data)
         b->dirty = TRUE;
     if (browser_transform_catchup_due(b))
         b->dirty = TRUE;
+    browser_use_arrived_fonts(b, now);
     browser_sync_scroll_timelines(b);
     if (b->dirty && browser_mutation_relayout_due(b)) {
         if (browser_relayout_from_mutation(b))
@@ -3196,6 +3221,7 @@ ns_browser_tick(ns_browser *browser, int budget_ms)
         browser->dirty = TRUE;
     if (browser_transform_catchup_due(browser))
         browser->dirty = TRUE;
+    browser_use_arrived_fonts(browser, g_get_monotonic_time());
     if (browser->dirty && browser_mutation_relayout_due(browser)) {
         if (browser_relayout_from_mutation(browser)) {
             changed = TRUE;
@@ -3253,6 +3279,8 @@ ns_browser_animating(ns_browser *browser)
         return 1;
     if (ns_svg_external_pending() > 0)
         return 1;
+    if (browser_fonts_outstanding(browser))
+        return 1;
     return 0;
 }
 
@@ -3268,7 +3296,7 @@ browser_needs_frame_tick(ns_browser *browser)
            ns_smil_has_active(browser->smil) ||
            ns_paint_svg_images_animating(g_get_monotonic_time()) ||
            (browser->videos && ns_video_cache_animating(browser->videos)) ||
-           ns_svg_external_pending() > 0;
+           ns_svg_external_pending() > 0 || browser_fonts_outstanding(browser);
 }
 
 static int
