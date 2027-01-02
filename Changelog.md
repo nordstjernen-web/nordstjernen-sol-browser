@@ -122,6 +122,11 @@ Changelog:
   microphone, taking back the permission of one releases what that site
   held and stops its camera picture. Its share stayed open as long as the
   other site was allowed.
+* Security: the browser keeps the state of an `XMLHttpRequest` and of a
+  `FileReader` under names a page cannot reach. A page could define a property
+  of the same name on the object, and the browser ran the script behind it in
+  the middle of a transfer. Whether a request is synchronous is now decided
+  once, when `send()` is called.
 
 1.0.63:
 ======

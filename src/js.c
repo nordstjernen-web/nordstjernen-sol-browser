@@ -25886,7 +25886,7 @@ ns_xhr_open(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 }
 
 static void
-ns_xhr_pump_until_done(JSContext *ctx, JSValueConst this_val)
+ns_xhr_pump_until_done(JSContext *ctx, JSValueConst this_val, gint64 gen)
 {
     ns_js *js = js_from_ctx(ctx);
     if (!js) return;
@@ -25894,12 +25894,11 @@ ns_xhr_pump_until_done(JSContext *ctx, JSValueConst this_val)
     gint64 pump_start_us = g_get_monotonic_time();
     gint64 deadline = pump_start_us + 60 * G_USEC_PER_SEC;
     gboolean saved = js->in_pump;
-    int64_t gen = ns_xhr_gen(ctx, this_val);
     js->in_pump = TRUE;
     while (g_get_monotonic_time() < deadline) {
         if (js->halted || ns_xhr_gen(ctx, this_val) != gen)
             break;
-        JSValue rs = JS_GetPropertyStr(ctx, this_val, "readyState");
+        JSValue rs = JS_GetPropertyStr(ctx, this_val, "_readyState");
         int32_t state = 0;
         JS_ToInt32(ctx, &state, rs);
         JS_FreeValue(ctx, rs);
@@ -25909,15 +25908,6 @@ ns_xhr_pump_until_done(JSContext *ctx, JSValueConst this_val)
     }
     js->in_pump = saved;
     ns_js_credit_pumped_time(js, pump_start_us);
-}
-
-static gboolean
-ns_xhr_is_sync(JSContext *ctx, JSValueConst this_val)
-{
-    JSValue sv = JS_GetPropertyStr(ctx, this_val, "_sync");
-    gboolean sync = JS_ToBool(ctx, sv) > 0;
-    JS_FreeValue(ctx, sv);
-    return sync;
 }
 
 static JSValue
@@ -26223,7 +26213,9 @@ ns_xhr_send(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
     st->timeline = _js ? _js->ctx : ctx;
     st->js  = _js;
     st->obj = JS_DupValue(ctx, this_val);
-    st->gen = ns_xhr_gen(ctx, this_val);
+    gint64 gen = ns_xhr_gen(ctx, this_val);
+    st->gen = gen;
+    st->sync = sync_request;
     st->with_credentials = ns_xhr_with_credentials(ctx, this_val);
     const char *xhr_doc_url = ns_js_calling_document_url(_js, ctx);
     char *resolved = xhr_doc_url ? ns_url_resolve(xhr_doc_url, url) : NULL;
@@ -26327,18 +26319,17 @@ ns_xhr_send(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
         }
         JS_FreeValue(ctx, upload);
     }
-    st->sync = ns_xhr_is_sync(ctx, this_val);
     if (blocked_mixed || blocked_csp) {
         ns_js_attach_idle(st->js, ns_xhr_emit_blocked_idle, st);
         g_ptr_array_free(hdr_terminated, TRUE);
         g_free(body);
         g_free(auto_content_type);
-        if (ns_xhr_is_sync(ctx, this_val))
-            ns_xhr_pump_until_done(ctx, this_val);
+        if (sync_request)
+            ns_xhr_pump_until_done(ctx, this_val, gen);
         return JS_UNDEFINED;
     }
 
-    if (ns_xhr_is_sync(ctx, this_val)) {
+    if (sync_request) {
         ns_net_request_async(st->url,
                              st->origin_url,
                              st->method ? st->method : "GET",
@@ -26360,8 +26351,8 @@ ns_xhr_send(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
     g_ptr_array_free(hdr_terminated, TRUE);
     g_free(body);
     g_free(auto_content_type);
-    if (ns_xhr_is_sync(ctx, this_val))
-        ns_xhr_pump_until_done(ctx, this_val);
+    if (sync_request)
+        ns_xhr_pump_until_done(ctx, this_val, gen);
     return JS_UNDEFINED;
 }
 
@@ -34515,7 +34506,9 @@ ns_net_add_private_names(JSContext *ctx)
         "__ndHeaderMap", "__ndSetCookies", "__ndPairs", "__ndOwner",
         "__ndNotify", "__ndReady", "__ndSync", "__ndSetSearchRaw", "__nd",
         "__ndSP", "__ndMediaSourceObjectURL", "__ndMediaBySrc",
-        "__ns_broadcast_channels",
+        "__ns_broadcast_channels", "_gen", "_sync", "_readyState",
+        "_sendFlag", "_aborted", "_mimeOverride", "_url", "_method",
+        "_headers", "_responseHeaders", "_pending", "_total",
     };
     for (gsize i = 0; i < G_N_ELEMENTS(names); i++)
         JS_AddEnginePrivateName(ctx, names[i]);
