@@ -949,7 +949,7 @@ ns_crypto_verify(const ns_crypto_key *k, const ns_crypto_params *p, const guint8
         int order = ns_crypto_curve_order_bytes(k->curve);
         if (order <= 0) { if (err) *err = g_strdup("OperationError: unsupported ECDSA curve"); return -1; }
         der = ns_crypto_ecdsa_raw_to_der(sig, sig_len, order, &der_len);
-        if (!der) { if (err) *err = g_strdup("OperationError: ECDSA decode"); return -1; }
+        if (!der) return 0;
         sig = der;
         sig_len = der_len;
     }

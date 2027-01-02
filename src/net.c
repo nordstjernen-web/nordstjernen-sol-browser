@@ -468,27 +468,6 @@ ns_net_data_path(char **slot, const char *basename)
     return *slot;
 }
 
-static void
-ns_rmrf(const char *path)
-{
-    if (!path) return;
-    GDir *dir = g_dir_open(path, 0, NULL);
-    if (dir) {
-        const char *name;
-        while ((name = g_dir_read_name(dir))) {
-            char *child = g_build_filename(path, name, NULL);
-            if (g_file_test(child, G_FILE_TEST_IS_DIR) &&
-                !g_file_test(child, G_FILE_TEST_IS_SYMLINK))
-                ns_rmrf(child);
-            else
-                g_unlink(child);
-            g_free(child);
-        }
-        g_dir_close(dir);
-    }
-    g_rmdir(path);
-}
-
 static gboolean
 ns_net_is_private(void)
 {
@@ -1505,8 +1484,8 @@ ns_net_site_storage_clear(void)
     char *base = g_build_filename(g_get_user_data_dir(), NS_APP_DIR_NAME, NULL);
     char *localstorage = g_build_filename(base, "localstorage", NULL);
     char *indexeddb    = g_build_filename(base, "indexeddb", NULL);
-    ns_rmrf(localstorage);
-    ns_rmrf(indexeddb);
+    ns_remove_tree(localstorage);
+    ns_remove_tree(indexeddb);
     g_free(localstorage);
     g_free(indexeddb);
     g_free(base);
@@ -1517,10 +1496,11 @@ ns_cookie_js_partition(const char *url, const char *top_url)
 {
     if (!ns_url_is_http_or_https(url))
         return NULL;
-    if (!top_url || !*top_url || ns_url_is_same_site(url, top_url))
-        return ns_url_site_from(url);
     const ns_config *cfg = ns_config_get();
     ns_cookie_policy policy = cfg ? cfg->cookie_policy : NS_COOKIE_FIRST_PARTY;
+    if (policy == NS_COOKIE_NEVER) return NULL;
+    if (!top_url || !*top_url || ns_url_is_same_site(url, top_url))
+        return ns_url_site_from(url);
     if (policy != NS_COOKIE_ALWAYS)
         return NULL;
     return ns_url_site_from(top_url);
@@ -4330,10 +4310,8 @@ decode_data_uri_budgeted(const char *data,
     if (too_large) *too_large = FALSE;
     for (const char *p = data; *p; p++) {
         guint8 b;
-        if (*p == '%') {
-            if (!g_ascii_isxdigit((guchar)p[1]) ||
-                !g_ascii_isxdigit((guchar)p[2]))
-                return FALSE;
+        if (*p == '%' && g_ascii_isxdigit((guchar)p[1]) &&
+            g_ascii_isxdigit((guchar)p[2])) {
             b = (guint8)((g_ascii_xdigit_value(p[1]) << 4) |
                          g_ascii_xdigit_value(p[2]));
             p += 2;
@@ -8143,7 +8121,6 @@ ns_fetch_sync_hop(const char *url, const char *top_url, const char *method,
 
     gboolean revalidated_from_cache = FALSE;
     if (transport_ok && request_http && is_simple_get(method) &&
-        !header_ctx.set_cookie_seen &&
         !resp->tls_warning) {
         const char *raw_block = header_ctx.raw ? header_ctx.raw->str : NULL;
         g_autofree char *all_vary = ns_net_raw_header_values(raw_block, "Vary");
@@ -8167,6 +8144,7 @@ ns_fetch_sync_hop(const char *url, const char *top_url, const char *method,
             response_restore_policy_headers(resp, cached->policy_headers);
         } else if (resp->status > 0 && resp->status < 300 &&
                    resp->body && resp->body->len > 0 &&
+                   !header_ctx.set_cookie_seen &&
                    !header_ctx.cache_cleared &&
                    !(no_cors_request &&
                      ns_net_corp_blocks(url, top_url,

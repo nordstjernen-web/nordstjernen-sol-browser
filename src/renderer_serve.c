@@ -374,6 +374,7 @@ ns_renderer_session_free(ns_renderer_session *s)
         return;
     session_clear_post(s);
     free(s->carried_referrer);
+    free(s->page_nav);
     free(s->nav_initiator);
     session_bfcache_clear(s);
     if (s->cur)

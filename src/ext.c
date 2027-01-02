@@ -267,20 +267,6 @@ ns_ext_js_uilang(JSContext *ctx, JSValueConst this_val,
     return r;
 }
 
-static char *
-ns_ext_js_string(JSContext *ctx, JSValueConst obj, const char *key)
-{
-    JSValue v = JS_GetPropertyStr(ctx, obj, key);
-    char *out = NULL;
-    if (JS_IsString(v)) {
-        const char *s = JS_ToCString(ctx, v);
-        if (s) out = g_strdup(s);
-        JS_FreeCString(ctx, s);
-    }
-    JS_FreeValue(ctx, v);
-    return out;
-}
-
 static void
 ns_ext_collect_strings(JSContext *ctx, JSValueConst arr, GPtrArray *out)
 {
@@ -426,7 +412,7 @@ ns_ext_parse_content_scripts(ns_ext *e, JSContext *ctx, JSValueConst manifest)
                 ns_ext_collect_strings(ctx, m, cs->matches);
                 JS_FreeValue(ctx, m);
                 g_autofree char *run_at =
-                    ns_ext_js_string(ctx, entry, "run_at");
+                    ns_dnr_js_string(ctx, entry, "run_at");
                 cs->at_start = run_at && strcmp(run_at, "document_start") == 0;
                 JSValue frames = JS_GetPropertyStr(ctx, entry, "all_frames");
                 cs->all_frames = JS_ToBool(ctx, frames) > 0;
@@ -623,8 +609,8 @@ ns_ext_parse_dnr(ns_ext *e, JSContext *ctx, JSValueConst manifest)
                     JSValue ev = JS_GetPropertyStr(ctx, item, "enabled");
                     if (JS_IsBool(ev)) enabled = JS_ToBool(ctx, ev) > 0;
                     JS_FreeValue(ctx, ev);
-                    char *path = ns_ext_js_string(ctx, item, "path");
-                    char *id = ns_ext_js_string(ctx, item, "id");
+                    char *path = ns_dnr_js_string(ctx, item, "path");
+                    char *id = ns_dnr_js_string(ctx, item, "id");
                     if (path) {
                         ns_ext_static_ruleset *rs =
                             g_new0(ns_ext_static_ruleset, 1);
@@ -801,7 +787,7 @@ ns_ext_parse_background(ns_ext *e, JSContext *ctx, JSValueConst manifest)
 {
     JSValue bg = JS_GetPropertyStr(ctx, manifest, "background");
     if (JS_IsObject(bg)) {
-        char *worker = ns_ext_js_string(ctx, bg, "service_worker");
+        char *worker = ns_dnr_js_string(ctx, bg, "service_worker");
         if (worker) {
             g_ptr_array_add(e->background_scripts, worker);
         } else {
@@ -809,7 +795,7 @@ ns_ext_parse_background(ns_ext *e, JSContext *ctx, JSValueConst manifest)
             ns_ext_collect_strings(ctx, scripts, e->background_scripts);
             JS_FreeValue(ctx, scripts);
         }
-        g_autofree char *type = ns_ext_js_string(ctx, bg, "type");
+        g_autofree char *type = ns_dnr_js_string(ctx, bg, "type");
         e->background_module = type && strcmp(type, "module") == 0;
     }
     JS_FreeValue(ctx, bg);
@@ -820,7 +806,7 @@ ns_ext_nested_string(JSContext *ctx, JSValueConst manifest, const char *outer,
                      const char *inner)
 {
     JSValue obj = JS_GetPropertyStr(ctx, manifest, outer);
-    char *value = JS_IsObject(obj) ? ns_ext_js_string(ctx, obj, inner) : NULL;
+    char *value = JS_IsObject(obj) ? ns_dnr_js_string(ctx, obj, inner) : NULL;
     JS_FreeValue(ctx, obj);
     return value;
 }
@@ -835,7 +821,7 @@ ns_ext_parse_pages(ns_ext *e, JSContext *ctx, JSValueConst manifest)
                                              "default_popup");
     e->options_page = ns_ext_nested_string(ctx, manifest, "options_ui", "page");
     if (!e->options_page)
-        e->options_page = ns_ext_js_string(ctx, manifest, "options_page");
+        e->options_page = ns_dnr_js_string(ctx, manifest, "options_page");
 }
 
 typedef struct {
@@ -921,7 +907,7 @@ ns_ext_parse_id(JSContext *ctx, JSValueConst manifest, const char *dir)
             JSValue gecko = JS_GetPropertyStr(ctx, bss, "gecko");
             char *id = NULL;
             if (JS_IsObject(gecko))
-                id = ns_ext_js_string(ctx, gecko, "id");
+                id = ns_dnr_js_string(ctx, gecko, "id");
             JS_FreeValue(ctx, gecko);
             JS_FreeValue(ctx, bss);
             if (id) return id;
@@ -941,11 +927,11 @@ static char *
 ns_ext_localized(ns_ext *e, JSContext *ctx, JSValueConst manifest,
                  const char *key)
 {
-    char *value = ns_ext_js_string(ctx, manifest, key);
+    char *value = ns_dnr_js_string(ctx, manifest, key);
     if (!value || !g_str_has_prefix(value, "__MSG_") ||
         !g_str_has_suffix(value, "__") || strlen(value) <= 8)
         return value;
-    g_autofree char *locale = ns_ext_js_string(ctx, manifest, "default_locale");
+    g_autofree char *locale = ns_dnr_js_string(ctx, manifest, "default_locale");
     if (!locale || strpbrk(locale, "/\\.")) return value;
     g_autofree char *rel = g_strdup_printf("_locales/%s/messages.json", locale);
     gsize len = 0;
@@ -968,7 +954,7 @@ ns_ext_localized(ns_ext *e, JSContext *ctx, JSValueConst manifest,
             if (k && g_ascii_strcasecmp(k, name) == 0) {
                 JSValue entry = JS_GetProperty(ctx, msgs, tab[i].atom);
                 if (JS_IsObject(entry))
-                    found = ns_ext_js_string(ctx, entry, "message");
+                    found = ns_dnr_js_string(ctx, entry, "message");
                 JS_FreeValue(ctx, entry);
             }
             JS_FreeCString(ctx, k);
@@ -1011,7 +997,7 @@ ns_ext_load_one(const char *path, JSContext *ctx)
     }
     e->manifest_json = raw;
     e->name = ns_ext_localized(e, ctx, obj, "name");
-    e->version = ns_ext_js_string(ctx, obj, "version");
+    e->version = ns_dnr_js_string(ctx, obj, "version");
     e->id = ns_ext_parse_id(ctx, obj, path);
     if (ns_ext_lookup(e->id)) {
         g_printerr("nordstjernen: extension %s skipped: id %s is already "
@@ -1762,8 +1748,8 @@ ns_ext_registered_refresh(ns_ext *e, JSContext *ctx)
             r->exclude_matches = ns_ext_string_list(ctx, item, "excludeMatches");
             r->js = ns_ext_string_list(ctx, item, "js");
             r->css = ns_ext_string_list(ctx, item, "css");
-            g_autofree char *run_at = ns_ext_js_string(ctx, item, "runAt");
-            g_autofree char *world = ns_ext_js_string(ctx, item, "world");
+            g_autofree char *run_at = ns_dnr_js_string(ctx, item, "runAt");
+            g_autofree char *world = ns_dnr_js_string(ctx, item, "world");
             r->at_start = run_at && strcmp(run_at, "document_start") == 0;
             r->main_world = world && strcmp(world, "MAIN") == 0;
             JSValue frames = JS_GetPropertyStr(ctx, item, "allFrames");
@@ -2071,7 +2057,7 @@ ns_ext_installed_entry(GString *out, const char *root, const char *file,
     }
     if (JS_IsObject(obj)) {
         g_autofree char *name = ns_ext_localized(&probe, ctx, obj, "name");
-        g_autofree char *version = ns_ext_js_string(ctx, obj, "version");
+        g_autofree char *version = ns_dnr_js_string(ctx, obj, "version");
         g_autofree char *id = ns_ext_parse_id(ctx, obj, plain);
         guint rules = 0;
         gboolean loaded = FALSE;

@@ -15,6 +15,7 @@
 #define NS_ES_MAX_LINE  (1 << 20)
 #define NS_ES_MAX_EVENT (8 << 20)
 #define NS_ES_MAX_PENDING 256
+#define NS_ES_BACKPRESSURE_US 2000
 
 struct ns_es {
     char     *url;
@@ -90,11 +91,10 @@ static void
 ns_es_post(ns_es *es, void (*invoke)(ns_es *, gpointer), gpointer payload,
            void (*payload_free)(gpointer))
 {
+    while (g_atomic_int_get(&es->pending) >= NS_ES_MAX_PENDING &&
+           !g_atomic_int_get(&es->detached))
+        g_usleep(NS_ES_BACKPRESSURE_US);
     if (g_atomic_int_get(&es->detached)) {
-        if (payload && payload_free) payload_free(payload);
-        return;
-    }
-    if (g_atomic_int_get(&es->pending) >= NS_ES_MAX_PENDING) {
         if (payload && payload_free) payload_free(payload);
         return;
     }
@@ -157,6 +157,8 @@ typedef struct {
     gboolean    last_was_cr;
     GString    *data;
     char       *event_type;
+    char       *last_id;
+    gboolean    past_first_line;
     long        status;
     gboolean    opened;
     gboolean    fatal;
@@ -171,6 +173,12 @@ typedef struct {
 static void
 ns_es_dispatch_event(ns_es_parse *p)
 {
+    if (p->last_id) {
+        g_mutex_lock(&p->es->lock);
+        g_free(p->es->last_event_id);
+        p->es->last_event_id = g_steal_pointer(&p->last_id);
+        g_mutex_unlock(&p->es->lock);
+    }
     if (!p->data->len && !p->event_type) return;
     if (!p->data->len) {
         g_free(p->event_type);
@@ -194,6 +202,9 @@ ns_es_dispatch_event(ns_es_parse *p)
 static void
 ns_es_process_line(ns_es_parse *p, const char *line)
 {
+    if (!p->past_first_line && g_str_has_prefix(line, "\xEF\xBB\xBF"))
+        line += 3;
+    p->past_first_line = TRUE;
     if (!*line) { ns_es_dispatch_event(p); return; }
     if (line[0] == ':') return;
     const char *colon = strchr(line, ':');
@@ -218,10 +229,8 @@ ns_es_process_line(ns_es_parse *p, const char *line)
         g_free(p->event_type);
         p->event_type = *value ? g_strdup(value) : NULL;
     } else if (!strcmp(field, "id")) {
-        g_mutex_lock(&p->es->lock);
-        g_free(p->es->last_event_id);
-        p->es->last_event_id = g_strdup(value);
-        g_mutex_unlock(&p->es->lock);
+        g_free(p->last_id);
+        p->last_id = g_strdup(value);
     } else if (!strcmp(field, "retry")) {
         gboolean digits = *value != '\0';
         for (const char *c = value; *c; c++)
@@ -461,6 +470,7 @@ ns_es_connect_once(ns_es *es, const char *url, const char *origin,
     g_byte_array_free(p.line, TRUE);
     g_string_free(p.data, TRUE);
     g_free(p.event_type);
+    g_free(p.last_id);
     g_free(p.allow_origin);
     g_free(p.location);
     return !fatal;

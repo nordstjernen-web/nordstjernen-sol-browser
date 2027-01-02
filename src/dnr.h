@@ -63,6 +63,8 @@ typedef struct {
     int                priority;
 } ns_dnr_match;
 
+char           *ns_dnr_js_string(JSContext *ctx, JSValueConst obj,
+                                 const char *key);
 ns_dnr_type     ns_dnr_type_from_name(const char *name);
 
 ns_dnr_ruleset *ns_dnr_ruleset_new(void);
