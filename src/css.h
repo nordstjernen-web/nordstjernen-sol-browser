@@ -1252,6 +1252,8 @@ typedef struct ns_style {
     guint8 specified_inline;
     guint8 clamps_lines;
     guint8 author_box_paint;
+    guint8 font_size_basis;
+    gint8  font_size_step;
     gboolean scheme_dark;
     struct ns_style *before;
     struct ns_style *after;
