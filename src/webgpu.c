@@ -841,9 +841,6 @@ wg_buffer_getMappedRange(JSContext *ctx, JSValueConst this_val,
 {
     ns_wg_buffer *b = JS_GetOpaque(this_val, g_buffer_class);
     if (!b || !b->buffer) return JS_UNDEFINED;
-    if (!b->mapped)
-        return JS_ThrowTypeError(ctx,
-            "OperationError: getMappedRange: buffer is not mapped");
     int64_t offset = 0, size = -1;
     if (argc >= 1 && !JS_IsUndefined(argv[0]) &&
         JS_ToInt64(ctx, &offset, argv[0]) < 0)
@@ -851,6 +848,9 @@ wg_buffer_getMappedRange(JSContext *ctx, JSValueConst this_val,
     if (argc >= 2 && !JS_IsUndefined(argv[1]) &&
         JS_ToInt64(ctx, &size, argv[1]) < 0)
         return JS_EXCEPTION;
+    if (!b->mapped)
+        return JS_ThrowTypeError(ctx,
+            "OperationError: getMappedRange: buffer is not mapped");
     if (wg_device_was_destroyed(b->device))
         return JS_ThrowTypeError(ctx,
             "OperationError: getMappedRange: the device was destroyed");

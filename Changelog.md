@@ -70,6 +70,9 @@ Changelog:
   not on audio.
 * Code that nothing used is removed, and helpers that existed in several
   copies are shared.
+* WebGPU: `getMappedRange()` converts its arguments before it checks that
+  the buffer is mapped. An argument whose conversion unmapped the buffer
+  ended the tab; it now gets the `OperationError`.
 * WebGPU: `queue.submit()` after `device.destroy()` does nothing, as the
   standard says, and a canvas keeps its last picture. Both ended the tab.
 * Security: WebGPU no longer writes to buffer memory the graphics library
