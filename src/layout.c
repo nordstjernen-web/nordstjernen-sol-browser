@@ -10298,6 +10298,81 @@ box_shares_line_budget(const ns_box *box)
            (box->kind == NS_BOX_BLOCK && !box_establishes_bfc(box));
 }
 
+static gboolean
+inline_text_is_unwrapped(const ns_style *s)
+{
+    const ns_css_value *ws = s ? s->values[NS_CSS_WHITE_SPACE] : NULL;
+    return keyword_is(ws, "nowrap") || keyword_is(ws, "pre");
+}
+
+static void
+inline_remember_one_line(ns_box *box, NsPangoLayout *layout,
+                         const ns_text_measure *m)
+{
+    box->one_line = (ns_one_line_measure){
+        .valid = m->lines == 1 && m->logical.x == 0 && m->logical.y == 0,
+        .css_line_height = g_object_get_data(G_OBJECT(layout),
+                                             NS_CSS_LINE_HEIGHT_KEY) != NULL,
+        .width = m->logical.width,
+        .height = m->logical.height,
+        .baseline = m->baseline,
+    };
+}
+
+static gboolean
+inline_fits_one_line(const ns_box *box, const ns_style *parent_style,
+                     double content_width, ns_text_measure *m)
+{
+    const ns_one_line_measure *one = &box->one_line;
+    if (!one->valid || !box->inline_natural_cache_valid ||
+        box->inline_natural_cache_style != parent_style ||
+        ns_paint_run_ellipsizes(box, parent_style) ||
+        ns_inline_text_indent_px(box, parent_style, content_width) != 0)
+        return FALSE;
+    if (!inline_text_is_unwrapped(parent_style) &&
+        one->width > ns_paint_layout_width_units(content_width))
+        return FALSE;
+    *m = (ns_text_measure){
+        .logical = { 0, 0, one->width, one->height },
+        .lines = 1,
+        .baseline = one->baseline,
+        .last_line_ascent = one->baseline,
+        .last_line_height = one->height,
+    };
+    return TRUE;
+}
+
+static NsPangoLayout *
+inline_wrapped_layout(const ns_box *box, const ns_style *parent_style,
+                      double content_width)
+{
+    NsPangoLayout *layout = make_pango_layout(parent_style);
+    gboolean atomics = box->inline_atomics && box->inline_atomics->len > 0;
+    gboolean ellip = ns_paint_run_ellipsizes(box, parent_style);
+    ns_inline_layout_set_line_width(
+        layout, box, parent_style, content_width,
+        inline_text_is_unwrapped(parent_style) && !ellip);
+    ns_pango_layout_set_wrap(layout, ns_paint_wrap_mode_for_box(box, parent_style));
+    if (!atomics) ns_paint_apply_css_line_spacing(layout, parent_style);
+    if (ellip)
+        ns_pango_layout_set_ellipsize(layout,
+                                      ns_paint_ellipsize_mode(parent_style));
+    NsPangoAttrList *i18n = ns_pango_attr_list_new();
+    ns_paint_apply_wrap_attrs(i18n, box, parent_style);
+    ns_paint_apply_i18n(layout, i18n, box);
+    ns_paint_apply_font_features(i18n, parent_style, 0, G_MAXUINT);
+    ns_inline_apply_atomic_shapes(i18n, box);
+    ns_inline_apply_spacing(i18n, parent_style, box->text);
+    apply_inline_layout_attrs(i18n, box);
+    ns_inline_layout_set_attrs(layout, i18n, box);
+    ns_pango_attr_list_unref(i18n);
+
+    ns_paint_layout_set_inline_text(layout, box->text);
+    if (atomics) ns_paint_apply_text_align(layout, parent_style);
+    ns_paint_start_align_overflow(layout);
+    return layout;
+}
+
 static void
 inline_layout(ns_box *box, double content_width, const ns_style *parent_style)
 {
@@ -10356,38 +10431,20 @@ inline_layout(ns_box *box, double content_width, const ns_style *parent_style)
     box->lines_cut = FALSE;
     box->phantom_line = FALSE;
     box->content_width = content_width;
-    NsPangoLayout *layout = make_pango_layout(parent_style);
-    gboolean ws_nowrap = keyword_is(
-        parent_style ? parent_style->values[NS_CSS_WHITE_SPACE] : NULL, "nowrap") ||
-        keyword_is(parent_style ? parent_style->values[NS_CSS_WHITE_SPACE] : NULL, "pre");
-    gboolean ellip = ns_paint_run_ellipsizes(box, parent_style);
-    ns_inline_layout_set_line_width(layout, box, parent_style, content_width,
-                                    ws_nowrap && !ellip);
-    ns_pango_layout_set_wrap(layout, ns_paint_wrap_mode_for_box(box, parent_style));
-    if (!(box->inline_atomics && box->inline_atomics->len > 0))
-        ns_paint_apply_css_line_spacing(layout, parent_style);
-    if (ellip)
-        ns_pango_layout_set_ellipsize(layout,
-                                      ns_paint_ellipsize_mode(parent_style));
-    NsPangoAttrList *i18n = ns_pango_attr_list_new();
-    ns_paint_apply_wrap_attrs(i18n, box, parent_style);
-    ns_paint_apply_i18n(layout, i18n, box);
-    ns_paint_apply_font_features(i18n, parent_style, 0, G_MAXUINT);
-    ns_inline_apply_atomic_shapes(i18n, box);
-    ns_inline_apply_spacing(i18n, parent_style, box->text);
-    apply_inline_layout_attrs(i18n, box);
-    ns_inline_layout_set_attrs(layout, i18n, box);
-    ns_pango_attr_list_unref(i18n);
-
-    ns_paint_layout_set_inline_text(layout, box->text);
-    if (box->inline_atomics && box->inline_atomics->len > 0)
-        ns_paint_apply_text_align(layout, parent_style);
-    ns_paint_start_align_overflow(layout);
-    gboolean want_line_heights =
-        g_object_get_data(G_OBJECT(layout), NS_CSS_LINE_HEIGHT_KEY) != NULL;
     ns_text_measure measured;
-    const int *measured_line_heights =
-        text_measure_lines(layout, &measured, want_line_heights);
+    int one_line_height;
+    const int *measured_line_heights = &one_line_height;
+    NsPangoLayout *layout = NULL;
+    if (cacheable && inline_fits_one_line(box, parent_style, content_width,
+                                          &measured)) {
+        one_line_height = measured.logical.height;
+        if (!box->one_line.css_line_height) measured_line_heights = NULL;
+    } else {
+        layout = inline_wrapped_layout(box, parent_style, content_width);
+        measured_line_heights = text_measure_lines(
+            layout, &measured,
+            g_object_get_data(G_OBJECT(layout), NS_CSS_LINE_HEIGHT_KEY) != NULL);
+    }
     NsPangoRectangle measured_px = measured.logical;
     ns_pango_extents_to_pixels(&measured_px, NULL);
     int measured_h = measured_px.height;
@@ -10562,7 +10619,7 @@ inline_layout(ns_box *box, double content_width, const ns_style *parent_style)
 
     g_free(line_heights);
     g_free(line_offsets);
-    g_object_unref(layout);
+    g_clear_object(&layout);
 }
 
 static gboolean style_blocks_hit_testing(const ns_style *s);
@@ -13422,6 +13479,7 @@ measure_natural_width(ns_box *box, const ns_style *parent_style)
             return box->inline_natural_cache_width;
         NsPangoLayout *layout = make_pango_layout(parent_style);
         ns_pango_layout_set_width(layout, -1);
+        if (cacheable) ns_paint_apply_css_line_spacing(layout, parent_style);
         GArray *saved = measure_inline_atomics_begin(box, parent_style, TRUE);
         ns_pango_layout_set_text(layout, box->text, -1);
         NsPangoAttrList *i18n = ns_pango_attr_list_new();
@@ -13434,6 +13492,7 @@ measure_natural_width(ns_box *box, const ns_style *parent_style)
         ns_pango_attr_list_unref(i18n);
         ns_text_measure natural;
         text_measure(layout, &natural);
+        if (cacheable) inline_remember_one_line(box, layout, &natural);
         NsPangoRectangle logical = natural.logical;
         double slack = letter_spacing_slack_px(parent_style);
         for (guint ai = 0; box->attrs && ai < box->attrs->len; ai++) {

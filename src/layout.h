@@ -194,6 +194,12 @@ typedef struct ns_table_borders {
     ns_edges table;
 } ns_table_borders;
 
+typedef struct ns_one_line_measure {
+    gboolean valid;
+    gboolean css_line_height;
+    int width, height, baseline;
+} ns_one_line_measure;
+
 typedef struct ns_box {
     ns_box_kind kind;
     const ns_node  *dom;
@@ -264,6 +270,7 @@ typedef struct ns_box {
     double inline_natural_cache_width;
     gboolean inline_natural_cache_valid;
     guint inline_natural_cache_gen;
+    ns_one_line_measure one_line;
     const ns_style *inline_min_cache_style;
     double inline_min_cache_width;
     gboolean inline_min_cache_valid;
