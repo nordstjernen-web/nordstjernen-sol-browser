@@ -1,7 +1,7 @@
 Changelog:
 ==Significant changes in each release:
 
-1.0.63-dev:
+1.0.63:
 ======
 * The address of a `new Worker()` that is called through another frame is
   resolved against the address of that frame, and `new SharedWorker()` in a

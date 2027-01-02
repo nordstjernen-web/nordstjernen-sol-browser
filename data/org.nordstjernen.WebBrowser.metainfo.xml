@@ -60,6 +60,18 @@
   </branding>
 
   <releases>
+    <release version="1.0.63" date="2027-01-02">
+      <description>
+        <p>Security and standards release.</p>
+        <ul>
+          <li>Security fixes in frames, pop-ups, workers, module scripts, Content Security Policy, the script heap, video decoding and the macOS sandbox.</li>
+          <li>Form reset, length limits, read-only fields and number stepping work as the standard says.</li>
+          <li>WebGPU is limited to secure pages, no longer reveals the graphics driver version, and several faults that ended the tab are fixed.</li>
+          <li>Web Audio stops when its frame is removed or navigated, and long renders can no longer fill the memory.</li>
+          <li>Pages, stylesheets and scripts in older text encodings are decoded correctly, and many CSS, grid and table faults are fixed.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.62" date="2027-01-01">
       <description>
         <p>Downloads, editing and compatibility release.</p>
