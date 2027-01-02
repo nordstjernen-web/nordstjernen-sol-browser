@@ -14,6 +14,7 @@
 
 #include "config.h"
 #include "image.h"
+#include "forms.h"
 #include "net.h"
 #include "ns_trace.h"
 
@@ -10609,10 +10610,10 @@ parse_anim_longhand(ns_css_prop prop, const char *t)
 }
 
 static void
-anim_entry_init(ns_css_anim_entry *e, gboolean is_animation)
+anim_entry_init(ns_css_anim_entry *e)
 {
     memset(e, 0, sizeof *e);
-    e->target = is_animation ? NS_CSS_ANIM_TARGET_ALL : NS_CSS_ANIM_TARGET_ALL;
+    e->target = NS_CSS_ANIM_TARGET_ALL;
     e->timing = (ns_css_timing){ .kind = NS_CSS_TIMING_EASE };
     e->iterations = 1;
 }
@@ -10753,7 +10754,7 @@ anim_build_list(const ns_style *s, gboolean is_animation, int n,
 {
     memset(out, 0, sizeof *out);
     if (n > NS_CSS_ANIM_ENTRIES_MAX) n = NS_CSS_ANIM_ENTRIES_MAX;
-    for (int i = 0; i < n; i++) anim_entry_init(&out->entries[i], is_animation);
+    for (int i = 0; i < n; i++) anim_entry_init(&out->entries[i]);
     out->n = n;
     if (n == 0) return;
     const ns_css_value *names =
@@ -12180,8 +12181,9 @@ static char *
 border_radius_canonical(const char *value)
 {
     if (!value || strstr(value, "var(")) return NULL;
-    const char *slash = strchr(value, '/');
-    if (slash && strchr(slash + 1, '/')) return NULL;
+    const char *end = value + strlen(value);
+    const char *slash = css_find_top_level_char(value, end, '/');
+    if (slash && css_find_top_level_char(slash + 1, end, '/')) return NULL;
     char *first = slash ? g_strndup(value, (gsize)(slash - value)) : g_strdup(value);
     char *h = border_radius_half_canonical(g_strstrip(first));
     char *v = NULL;
@@ -13667,7 +13669,7 @@ grid_shorthand_parse(const char *text, char *out[6], char **canon)
     int left_flow = slash > 0 ? grid_auto_flow_prefix(t, slash, &left_dense) : 0;
     int right_flow = slash >= 0
         ? grid_auto_flow_prefix(t + slash + 1, n - slash - 1, &right_dense) : 0;
-    if (slash < 0 || slash == -2 || (!left_flow && !right_flow)) {
+    if (slash < 0 || (!left_flow && !right_flow)) {
         ok = slash != -2 && grid_template_tokens_parse(t, n, out, canon);
         if (ok) {
             out[3] = g_strdup("row");
@@ -15462,6 +15464,31 @@ offset_mix(int prop, const char *a, const char *b, double wa, double wb, char **
     return FALSE;
 }
 
+static gboolean
+color_text_mixes_current(const char *text)
+{
+    static const char word[] = "currentcolor";
+    const char *p = strchr(text, '(');
+    for (; p && *p; p++)
+        if (g_ascii_strncasecmp(p, word, sizeof word - 1) == 0) return TRUE;
+    return FALSE;
+}
+
+static gboolean
+parse_radius_length(const char *text, double *num, ns_css_unit *unit)
+{
+    if (parse_length(text, num, unit)) return TRUE;
+    char *math = ns_css_math_canonical(text);
+    gsize len = math ? strlen(math) : 0;
+    gboolean ok = FALSE;
+    if (len > 6 && g_str_has_prefix(math, "calc(")) {
+        math[len - 1] = '\0';
+        ok = parse_length(math + 5, num, unit);
+    }
+    g_free(math);
+    return ok;
+}
+
 static ns_css_value *
 parse_color_value(const char *t, gboolean allow_invert)
 {
@@ -15488,7 +15515,8 @@ parse_color_value(const char *t, gboolean allow_invert)
             g_free(kw);
         }
     }
-    if (v && v->kind == NS_CSS_V_COLOR && color_text_depends_on_scheme(t))
+    if (v && v->kind == NS_CSS_V_COLOR &&
+        (color_text_depends_on_scheme(t) || color_text_mixes_current(t)))
         v->scheme_text = g_strdup(t);
     return v;
 }
@@ -15976,13 +16004,16 @@ parse_value_for(ns_css_prop prop, const char *text)
             ns_css_unit unit[2];
             gboolean ok = TRUE;
             for (int k = 0; k < 2 && ok; k++) {
-                ok = parse_length(pair[k], &num[k], &unit[k]) && num[k] >= 0 &&
+                ok = parse_radius_length(pair[k], &num[k], &unit[k]) && num[k] >= 0 &&
                      (unit[k] != NS_CSS_UNIT_NUMBER || num[k] == 0);
                 if (ok && unit[k] == NS_CSS_UNIT_NUMBER) unit[k] = NS_CSS_UNIT_PX;
             }
             if (ok && num[0] == num[1] && unit[0] == unit[1]) {
+                double plain;
+                ns_css_unit plain_unit;
+                int shown = parse_length(pair[0], &plain, &plain_unit) ? 0 : 1;
                 g_free(t);
-                t = g_strdup(pair[0]);
+                t = g_strdup(pair[shown]);
                 collapsed = TRUE;
             } else if (ok) {
                 v = ns_css_value_new(NS_CSS_V_SIZE);
@@ -17518,10 +17549,19 @@ emit_quad(GArray *decls, ns_css_prop t, ns_css_prop r,
     const struct { ns_css_prop p; const char *v; } map[] = {
         { t, top }, { r, right }, { b, bottom }, { l, left },
     };
+    ns_css_value *parsed[4];
+    gboolean valid = TRUE;
     for (int i = 0; i < 4; i++) {
-        ns_css_value *vv = parse_value_for(map[i].p, map[i].v);
-        if (!vv) continue;
-        ns_css_decl d = { .prop = map[i].p, .value = vv, .important = important };
+        parsed[i] = parse_value_for(map[i].p, map[i].v);
+        if (!parsed[i]) valid = FALSE;
+    }
+    for (int i = 0; i < 4; i++) {
+        if (!valid) {
+            ns_css_value_free(parsed[i]);
+            continue;
+        }
+        ns_css_decl d = { .prop = map[i].p, .value = parsed[i],
+                          .important = important };
         g_array_append_val(decls, d);
     }
 }
@@ -18145,6 +18185,18 @@ is_color_keyword(const char *s)
 {
     return s && (g_ascii_strcasecmp(s, "currentcolor") == 0 ||
                  g_ascii_strcasecmp(s, "transparent") == 0);
+}
+
+static gboolean
+is_color_token(const char *tok)
+{
+    guint8 r, g, b, a;
+    if (is_color_keyword(tok) || parse_color(tok, &r, &g, &b, &a)) return TRUE;
+    if (!color_text_mixes_current(tok)) return FALSE;
+    ns_css_value *v = parse_color_value(tok, FALSE);
+    gboolean is_color = v != NULL;
+    ns_css_value_free(v);
+    return is_color;
 }
 
 static gboolean
@@ -19186,7 +19238,7 @@ bg_layer_parse(const char *text, gboolean final_layer, bg_layer_text *out,
     GPtrArray *toks = g_ptr_array_new_with_free_func(g_free);
     for (int i = 0; i < nraw; i++) {
         const char *t = raw[i];
-        const char *slash = strchr(t, '(') ? NULL : strchr(t, '/');
+        const char *slash = css_find_top_level_char(t, t + strlen(t), '/');
         if (!slash) {
             g_ptr_array_add(toks, g_strdup(t));
         } else {
@@ -19967,10 +20019,9 @@ border_shorthand_valid(const char *vtext, ns_css_prop style_prop)
     gboolean saw_color = FALSE, saw_width = FALSE, saw_style = FALSE;
     for (int i = 0; ok && i < n; i++) {
         const char *tok = tokens[i];
-        guint8 r, g, b, a;
         double num;
         ns_css_unit unit;
-        if (parse_color(tok, &r, &g, &b, &a) || is_color_keyword(tok)) {
+        if (is_color_token(tok)) {
             ok = !saw_color;
             saw_color = TRUE;
         } else if (g_ascii_strcasecmp(tok, "thin") == 0 ||
@@ -20947,10 +20998,8 @@ parse_declaration_block(const char **pp, const char *end,
             int n = split_ws_limit(vtext, tokens, G_N_ELEMENTS(tokens));
             gboolean saw_color = FALSE, saw_width = FALSE, saw_style = FALSE;
             for (int i = 0; i < n; i++) {
-                guint8 r, g, b, a;
                 double num; ns_css_unit u;
-                if (parse_color(tokens[i], &r, &g, &b, &a) ||
-                    is_color_keyword(tokens[i])) {
+                if (is_color_token(tokens[i])) {
                     saw_color = TRUE;
                     if (is_border_side) {
                         ns_css_value *v = parse_value_for(border_sides[side_idx].r, tokens[i]);
@@ -21586,10 +21635,8 @@ parse_declaration_block(const char **pp, const char *end,
             int n = split_ws(vtext, tokens);
             gboolean saw_c = FALSE, saw_w = FALSE, saw_s = FALSE;
             for (int i = 0; i < n; i++) {
-                guint8 r, g, b, a;
                 double num; ns_css_unit u;
-                if (parse_color(tokens[i], &r, &g, &b, &a) ||
-                    is_color_keyword(tokens[i])) {
+                if (is_color_token(tokens[i])) {
                     ns_css_value *v = parse_value_for(p_c, tokens[i]);
                     if (v) {
                         ns_css_decl d = { .prop = p_c, .value = v, .important = important };
@@ -21670,7 +21717,6 @@ parse_declaration_block(const char **pp, const char *end,
             for (int i = 0; i < n; i++) {
                 const char *tk = tokens[i];
                 if (!tk) continue;
-                guint8 cr, cg, cb, ca;
                 ns_css_value *thickness = NULL;
                 if (g_ascii_strcasecmp(tk, "underline") == 0 ||
                     g_ascii_strcasecmp(tk, "overline")  == 0 ||
@@ -21695,13 +21741,11 @@ parse_declaration_block(const char **pp, const char *end,
                     };
                     g_array_append_val(decls_out, d);
                     saw_style = TRUE;
-                } else if (parse_color(tk, &cr, &cg, &cb, &ca)) {
-                    ns_css_value *v = ns_css_value_new(NS_CSS_V_COLOR);
-                    v->u.color.r = cr; v->u.color.g = cg;
-                    v->u.color.b = cb; v->u.color.a = ca;
+                } else if (is_color_token(tk)) {
                     ns_css_decl d = {
                         .prop = NS_CSS_TEXT_DECORATION_COLOR,
-                        .value = v, .important = important
+                        .value = parse_value_for(NS_CSS_TEXT_DECORATION_COLOR, tk),
+                        .important = important
                     };
                     g_array_append_val(decls_out, d);
                     saw_color = TRUE;
@@ -21715,6 +21759,8 @@ parse_declaration_block(const char **pp, const char *end,
                     saw_thickness = TRUE;
                 }
             }
+            if (lines->len == 0 && (saw_style || saw_color || saw_thickness))
+                g_string_append(lines, "none");
             if (!line_only) {
                 const struct { ns_css_prop prop; const char *def; gboolean seen; } rest[] = {
                     { NS_CSS_TEXT_DECORATION_STYLE, "solid", saw_style },
@@ -22016,6 +22062,7 @@ parse_declaration_block(const char **pp, const char *end,
             char *basis = NULL;
             gboolean basis_set = FALSE;
             gboolean keyword_set = FALSE;
+            gboolean valid = TRUE;
             int numerics = 0;
             for (int i = 0; i < n; i++) {
                 char *t = tokens[i];
@@ -22070,7 +22117,25 @@ parse_declaration_block(const char **pp, const char *end,
                         basis_set = TRUE;
                     }
                     numerics++;
+                    continue;
                 }
+                ns_css_value *other = parse_value_for(NS_CSS_FLEX_BASIS, t);
+                if (!other) {
+                    valid = FALSE;
+                    break;
+                }
+                ns_css_value_free(other);
+                g_free(basis);
+                basis = g_strdup(t);
+                basis_set = TRUE;
+            }
+            if (!valid) {
+                g_free(basis);
+                for (int i = 0; i < n; i++) g_free(tokens[i]);
+                g_free(pname);
+                g_free(vtext);
+                if (p < end && *p == ';') p++;
+                continue;
             }
             if (numerics >= 1 && !basis_set) {
                 basis = g_strdup("0%");
@@ -22184,7 +22249,8 @@ parse_declaration_block(const char **pp, const char *end,
         }
         if (strcmp(pname, "border-radius") == 0) {
             char *vtext_main = vtext;
-            char *slash = strchr(vtext_main, '/');
+            char *slash = (char *)css_find_top_level_char(
+                vtext_main, vtext_main + strlen(vtext_main), '/');
             if (slash) *slash = '\0';
             char *tokens[4] = {0};
             char *vtokens[4] = {0};
@@ -28387,20 +28453,6 @@ ns_css_node_has_target_within(const ns_node *el, int depth)
 }
 
 static gboolean
-ns_css_value_matches_pattern(const char *value, const char *pattern)
-{
-    if (!pattern || !*pattern) return TRUE;
-    char *anchored = g_strdup_printf("^(?:%s)$", pattern);
-    GError *err = NULL;
-    GRegex *re = g_regex_new(anchored, 0, 0, &err);
-    g_free(anchored);
-    if (!re) { g_clear_error(&err); return TRUE; }
-    gboolean ok = g_regex_match(re, value ? value : "", 0, NULL);
-    g_regex_unref(re);
-    return ok;
-}
-
-static gboolean
 ns_css_node_will_validate(const ns_node *el)
 {
     if (!el || el->kind != NS_NODE_ELEMENT || !el->name) return FALSE;
@@ -28475,17 +28527,11 @@ ns_css_control_is_valid(const ns_node *el)
     if (valid && *value &&
         ns_node_is_tag(el, NS_TAG_INPUT) &&
         ns_input_type_supports_text_constraints(type) &&
-        !ns_css_value_matches_pattern(value, ns_element_get_attr(el, "pattern")))
+        !ns_form_value_matches_pattern(value, ns_element_get_attr(el, "pattern")))
         valid = FALSE;
-    if (valid && *value && ns_form_control_length_limits_apply(el)) {
-        glong vlen = (glong)g_utf8_strlen(value, -1);
-        const char *minlen = ns_element_get_attr(el, "minlength");
-        const char *maxlen = ns_element_get_attr(el, "maxlength");
-        if (minlen && vlen < (glong)ns_parse_int(minlen, 0, 0, 1000000))
-            valid = FALSE;
-        if (maxlen && vlen > (glong)ns_parse_int(maxlen, 0, 0, 1000000))
-            valid = FALSE;
-    }
+    gboolean too_short, too_long;
+    ns_form_length_violation(el, value, &too_short, &too_long);
+    if (too_short || too_long) valid = FALSE;
     g_free(owned);
     return valid;
 }
@@ -36972,6 +37018,30 @@ style_resolve_dark_colors(ns_style *s)
     }
 }
 
+static void
+color_mix_current(ns_style *s, ns_css_prop prop, const ns_css_value *current)
+{
+    const ns_css_value *v = s->values[prop];
+    if (!v || v->kind != NS_CSS_V_COLOR || !v->scheme_text ||
+        !color_text_mixes_current(v->scheme_text))
+        return;
+    guint8 cur[4] = { 0, 0, 0, 255 }, rgba[4];
+    if (current && current->kind == NS_CSS_V_COLOR) {
+        cur[0] = current->u.color.r; cur[1] = current->u.color.g;
+        cur[2] = current->u.color.b; cur[3] = current->u.color.a;
+    }
+    g_resolving_dark_scheme = s->scheme_dark;
+    gboolean resolved = ns_css_color_resolve(v->scheme_text, cur, rgba);
+    g_resolving_dark_scheme = FALSE;
+    if (!resolved) return;
+    ns_css_value *mixed = ns_css_value_new(NS_CSS_V_COLOR);
+    mixed->u.color.r = rgba[0]; mixed->u.color.g = rgba[1];
+    mixed->u.color.b = rgba[2]; mixed->u.color.a = rgba[3];
+    if (prop != NS_CSS_COLOR) mixed->scheme_text = g_strdup(v->scheme_text);
+    ns_css_value_free(s->values[prop]);
+    s->values[prop] = mixed;
+}
+
 static const char *
 document_meta_color_scheme(const ns_node *n, int depth)
 {
@@ -37145,6 +37215,8 @@ cascade_for(GArray *matches, ns_style *out, const ns_style *parent_style,
     if (out->scheme_dark) style_resolve_dark_colors(out);
     if (ns_css_keyword_is(out->values[NS_CSS_COLOR], "currentcolor"))
         color_from_parent(out, parent_style);
+    color_mix_current(out, NS_CSS_COLOR,
+                      parent_style ? parent_style->values[NS_CSS_COLOR] : NULL);
     if (ns_css_keyword_is(out->values[NS_CSS_FONT_WEIGHT], "bolder") ||
         ns_css_keyword_is(out->values[NS_CSS_FONT_WEIGHT], "lighter")) {
         int parent_weight = parent_style
@@ -37172,6 +37244,7 @@ cascade_for(GArray *matches, ns_style *out, const ns_style *parent_style,
             NS_CSS_STOP_COLOR,
         };
         for (gsize i = 0; i < G_N_ELEMENTS(color_props); i++) {
+            color_mix_current(out, color_props[i], out->values[NS_CSS_COLOR]);
             ns_css_value *v = out->values[color_props[i]];
             if (!v || v->kind != NS_CSS_V_KEYWORD || !v->u.keyword) continue;
             if (strcmp(v->u.keyword, "currentcolor") == 0) {

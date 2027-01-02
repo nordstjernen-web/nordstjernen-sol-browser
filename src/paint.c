@@ -14572,7 +14572,7 @@ box_overflow_clip_path(cairo_t *cr, const ns_box *b, double px, double py,
         else        cairo_rectangle(cr, ex0, py, ex1 - ex0, ph);
         return;
     }
-    corner_radii radii = box_border_radii(b);
+    corner_radii radii = reference_box_radii(b, NS_CLIP_BOX_PADDING);
     if (!corner_radii_zero(radii))
         rounded_rect_path(cr, px, py, pw, ph, radii);
     else

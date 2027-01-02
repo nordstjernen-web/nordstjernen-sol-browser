@@ -16191,11 +16191,16 @@ layout_flex_row_wrap(ns_box *box, double cw,
                 ns_box *c = items->pdata[fl->start + k];
                 if (dy != 0) shift_box_tree(c, 0, dy);
                 if (per_line > 0.5) {
-                    const char *eff_align = align;
-                    const char *as = c->style
-                        ? ns_style_keyword(c->style, NS_CSS_ALIGN_SELF) : NULL;
-                    if (as && strcmp(as, "auto") != 0) eff_align = as;
-                    if (flex_align_stretches(eff_align) &&
+                    const char *eff_align = flex_item_align(c, align);
+                    gboolean mt_auto = c->style &&
+                        keyword_is(c->style->values[NS_CSS_MARGIN_TOP], "auto");
+                    gboolean mb_auto = c->style &&
+                        keyword_is(c->style->values[NS_CSS_MARGIN_BOTTOM], "auto");
+                    if (mt_auto || mb_auto) {
+                        if (mt_auto)
+                            shift_box_tree(c, 0, mb_auto ? per_line / 2.0
+                                                         : per_line);
+                    } else if (flex_align_stretches(eff_align) &&
                         flex_item_cross_size_auto(c)) {
                         guint idx = fl->start + k;
                         double pre_h = c->content_height;
@@ -18815,8 +18820,6 @@ layout_grid(ns_box *box, double cw,
     if (row_line_tracks < 1) row_line_tracks = 1;
 
     double col_sizes[NS_CSS_TRACKS_MAX] = {0};
-    double avail = cw - (n_cols > 1 ? col_gap * (n_cols - 1) : 0);
-    if (avail < 0) avail = 0;
 
     GPtrArray *items = g_ptr_array_new();
     GArray *col_starts = g_array_new(FALSE, FALSE, sizeof(int));
@@ -18871,8 +18874,6 @@ layout_grid(ns_box *box, double cw,
             grid_extend_with_auto_tracks(&cols_buf, n_cols, max_end,
                 box->style->values[NS_CSS_GRID_AUTO_COLUMNS]);
             n_cols = max_end;
-            avail = cw - (n_cols > 1 ? col_gap * (n_cols - 1) : 0);
-            if (avail < 0) avail = 0;
         }
     }
 
@@ -18972,8 +18973,6 @@ layout_grid(ns_box *box, double cw,
         }
         cols_buf = flow_cols;
         n_cols = used_cols;
-        avail = cw - (n_cols > 1 ? col_gap * (n_cols - 1) : 0);
-        if (avail < 0) avail = 0;
     }
 
     const ns_css_value *auto_rows_v = box->style
@@ -19019,6 +19018,7 @@ layout_grid(ns_box *box, double cw,
         guint item_phase = fixed_row ? (fixed_col ? 0 : 1) : 2;
         if (phase != item_phase) continue;
         int start_row = fixed_row ? rs_start : (dense ? 0 : auto_row);
+        if (fixed_col && !fixed_row && !dense && s < auto_col) start_row++;
         int start_col = fixed_col ? s : (fixed_row || dense ? 0 : auto_col);
         int placed_row = start_row;
         int placed_col = fixed_col ? s : 0;
@@ -19078,22 +19078,21 @@ layout_grid(ns_box *box, double cw,
             col_collapsed[t] = TRUE;
             cols_buf.tracks[t].kind = NS_CSS_TRACK_PX;
             cols_buf.tracks[t].v = 0;
+            cols_buf.tracks[t].pct = 0;
             cols_buf.tracks[t].math = 0;
             cols_buf.tracks[t].has_min = FALSE;
         }
     }
-    {
-        double gaps_total = 0;
-        for (int t = 0; t < n_cols; t++) {
-            gboolean later = FALSE;
-            for (int u = t + 1; u < n_cols; u++)
-                if (!col_collapsed[u]) { later = TRUE; break; }
-            col_gap_after[t] = (!col_collapsed[t] && later) ? col_gap : 0;
-            gaps_total += col_gap_after[t];
-        }
-        avail = cw - gaps_total;
-        if (avail < 0) avail = 0;
+    double gaps_total = 0;
+    for (int t = 0; t < n_cols; t++) {
+        gboolean later = FALSE;
+        for (int u = t + 1; u < n_cols; u++)
+            if (!col_collapsed[u]) { later = TRUE; break; }
+        col_gap_after[t] = (!col_collapsed[t] && later) ? col_gap : 0;
+        gaps_total += col_gap_after[t];
     }
+    double avail = cw - gaps_total;
+    if (avail < 0) avail = 0;
 
     double col_content[NS_CSS_TRACKS_MAX] = {0};
     double col_min[NS_CSS_TRACKS_MAX] = {0};
@@ -19209,8 +19208,10 @@ layout_grid(ns_box *box, double cw,
             }
             if (off != 0 || extra_gap != 0) {
                 col_x[0] = inner_x + off;
-                for (int t = 0; t < n_cols; t++)
-                    col_x[t + 1] = col_x[t] + col_sizes[t] + col_gap_after[t] + extra_gap;
+                for (int t = 0; t < n_cols; t++) {
+                    col_gap_after[t] += extra_gap;
+                    col_x[t + 1] = col_x[t] + col_sizes[t] + col_gap_after[t];
+                }
             }
         }
     }
@@ -25094,7 +25095,6 @@ process_absolute_boxes(ns_box *root, GHashTable *styles, double viewport_width)
             try_index = -1;
             goto anchor_retry;
         }
-        try_settled = TRUE;
         g_strfreev(try_options);
     }
     g_free(batch_y);
