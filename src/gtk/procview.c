@@ -4005,6 +4005,7 @@ do_load_full(NsProcView *v, const char *url, gboolean record,
         v->deferred_record = record;
         v->deferred_history = history;
         v->deferred_user_activated = user_activated;
+        post_emit(v, NS_PROC_EVT_LOADING, "0");
         return;
     }
     v->last_vp_w = css_viewport_w(v);
@@ -5338,6 +5339,7 @@ on_resize(GtkDrawingArea *area, int width, int height, gpointer data)
         gboolean hist = v->deferred_history;
         gboolean activated = v->deferred_user_activated;
         v->deferred_url = NULL;
+        post_emit(v, NS_PROC_EVT_LOADING, "1");
         do_load(v, u, rec, hist, activated);
         g_free(u);
         return;

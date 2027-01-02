@@ -3,6 +3,15 @@ Changelog:
 
 1.0.63:
 ======
+* Tabs: when many tabs are open, each one shows only the icon of its page, in
+  the middle of the tab, and the active tab shows only its close button. They
+  showed a lone "…" next to the icon. When not even the icons fit, the row of
+  tabs scrolls with the mouse wheel and keeps the active tab in view; the last
+  tabs were drawn below the window buttons, and the window could not be made
+  narrower than all its tabs. A click next to the icon also selects the tab.
+* Tabs: a tab opened in the background shows a page icon until it is loaded,
+  which happens when it is first shown. It looked as if it was loading all the
+  time.
 * The address of a `new Worker()` that is called through another frame is
   resolved against the address of that frame, and `new SharedWorker()` in a
   frame follows the `<base href>` of that frame. Both ask the `base-uri`

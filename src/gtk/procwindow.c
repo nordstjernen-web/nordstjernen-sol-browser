@@ -78,6 +78,8 @@ typedef struct {
     GtkWidget      *notebook;
     GtkWidget      *tabstrip;
     GtkWidget      *tabbox;
+    GtkWidget      *tabscroll;
+    guint           tab_reveal_idle;
     GtkWidget      *newtab_btn;
     GtkWidget      *newtab_label;
     GtkWidget      *address;
@@ -147,6 +149,8 @@ procwindow_free(gpointer data)
         g_source_remove(pw->address_select_idle);
     if (pw->address_click_select_idle)
         g_source_remove(pw->address_click_select_idle);
+    if (pw->tab_reveal_idle)
+        g_source_remove(pw->tab_reveal_idle);
     GtkSettings *settings = gtk_settings_get_default();
     for (gsize i = 0; settings && i < G_N_ELEMENTS(pw->theme_watch); i++)
         if (pw->theme_watch[i])
@@ -2445,8 +2449,13 @@ pw_leave_element_fullscreen(ProcWindow *pw)
 enum {
     NS_TAB_MAX_WIDTH = 220,
     NS_TAB_FOOT = 8,
+    NS_TAB_ICON_SIZE = 16,
     NS_TAB_ICON_ROOM = 18,
-    NS_TAB_ROOM_FOR_CLOSE = 72,
+    NS_TAB_LABEL_PAD = 4,
+    NS_TAB_PAD_SKEW = 6,
+    NS_TAB_ROOM_FOR_TITLE = 56,
+    NS_TAB_ROOM_FOR_CLOSE = 80,
+    NS_TAB_SCROLL_STEP = 48,
     NS_SIDEBAR_WIDTH = 220,
 };
 
@@ -2477,8 +2486,43 @@ tab_measure(GtkWidget *tab, GtkOrientation orientation, int for_size,
     }
     *minimum = MIN(*minimum, ns_ui_px(NS_TAB_ICON_ROOM));
     if (tab_is_active(tab))
-        *minimum += close_min;
+        *minimum = MAX(*minimum, close_min);
     *natural += close_nat;
+}
+
+static int
+tab_centred_x(int width, int item_width)
+{
+    return (width - ns_ui_px(NS_TAB_PAD_SKEW) - item_width) / 2;
+}
+
+static void
+tab_allocate_close(GtkWidget *tab, GtkWidget *close, int width, int height,
+                   int close_width, gboolean alone)
+{
+    gboolean rtl = gtk_widget_get_direction(tab) == GTK_TEXT_DIR_RTL;
+    int x = alone ? tab_centred_x(width, close_width)
+                  : rtl ? 0 : width - close_width;
+    gtk_widget_size_allocate(
+        close, &(GtkAllocation){ x, 0, close_width, height }, -1);
+}
+
+static void
+tab_allocate_label(GtkWidget *tab, GtkWidget *label, int width, int height,
+                   int room, gboolean centred)
+{
+    gboolean rtl = gtk_widget_get_direction(tab) == GTK_TEXT_DIR_RTL;
+    int icon = ns_ui_px(NS_TAB_ICON_SIZE);
+    int label_min = 0;
+    gtk_widget_measure(label, GTK_ORIENTATION_HORIZONTAL, -1, &label_min, NULL,
+                       NULL, NULL);
+    int label_width = MAX(room, label_min);
+    int start = centred ? tab_centred_x(width, icon) : rtl ? width : 0;
+    if (rtl && centred)
+        start += icon + ns_ui_px(NS_TAB_LABEL_PAD);
+    gtk_widget_size_allocate(
+        label, &(GtkAllocation){ rtl ? start - label_width : start, 0,
+                                 label_width, height }, -1);
 }
 
 static void
@@ -2487,28 +2531,25 @@ tab_allocate(GtkWidget *tab, int width, int height, int baseline)
     (void)baseline;
     GtkWidget *label = gtk_widget_get_first_child(tab);
     GtkWidget *close = gtk_widget_get_last_child(tab);
-    gboolean closable = tab_is_active(tab) ||
-                        width >= ns_ui_px(NS_TAB_ROOM_FOR_CLOSE);
+    gboolean active = tab_is_active(tab);
+    gboolean closable = active || width >= ns_ui_px(NS_TAB_ROOM_FOR_CLOSE);
     int close_width = 0;
     if (closable)
         gtk_widget_measure(close, GTK_ORIENTATION_HORIZONTAL, -1, NULL,
                            &close_width, NULL, NULL);
+    int room = width - close_width;
+    gboolean close_alone = active && room < ns_ui_px(NS_TAB_ICON_ROOM);
+    gboolean titled = room >= ns_ui_px(NS_TAB_ROOM_FOR_TITLE);
     gtk_widget_set_child_visible(close, closable);
-    gboolean rtl = gtk_widget_get_direction(tab) == GTK_TEXT_DIR_RTL;
-    int label_min = 0;
-    gtk_widget_measure(label, GTK_ORIENTATION_HORIZONTAL, -1, &label_min, NULL,
-                       NULL, NULL);
-    int label_width = MAX(width - close_width, label_min);
+    gtk_widget_set_child_visible(label, !close_alone);
     gtk_widget_set_child_visible(
-        g_object_get_data(G_OBJECT(tab), "ns-tab-text"),
-        label_width > label_min);
-    gtk_widget_size_allocate(
-        label, &(GtkAllocation){ rtl ? width - label_width : 0, 0,
-                                 label_width, height }, -1);
+        g_object_get_data(G_OBJECT(tab), "ns-tab-text"), titled);
+    if (!close_alone)
+        tab_allocate_label(tab, label, width, height, room,
+                           !titled && !closable);
     if (closable)
-        gtk_widget_size_allocate(
-            close, &(GtkAllocation){ rtl ? 0 : width - close_width, 0,
-                                     close_width, height }, -1);
+        tab_allocate_close(tab, close, width, height, close_width,
+                           close_alone);
 }
 
 static int
@@ -2589,6 +2630,79 @@ static GtkLayoutManager *
 tabbox_layout_new(void)
 {
     return gtk_custom_layout_new(NULL, tabbox_measure, tabbox_allocate);
+}
+
+static gboolean
+reveal_active_tab(gpointer user_data)
+{
+    ProcWindow *pw = user_data;
+    pw->tab_reveal_idle = 0;
+    if (pw->side_tabs)
+        return G_SOURCE_REMOVE;
+    GtkWidget *tab = gtk_widget_get_first_child(pw->tabbox);
+    while (tab && !tab_is_active(tab))
+        tab = gtk_widget_get_next_sibling(tab);
+    graphene_rect_t at;
+    if (!tab || !gtk_widget_compute_bounds(tab, pw->tabbox, &at))
+        return G_SOURCE_REMOVE;
+    int foot = ns_ui_px(NS_TAB_FOOT);
+    GtkAdjustment *adj = gtk_scrolled_window_get_hadjustment(
+        GTK_SCROLLED_WINDOW(pw->tabscroll));
+    gtk_adjustment_clamp_page(adj, at.origin.x - foot,
+                              at.origin.x + at.size.width + foot);
+    return G_SOURCE_REMOVE;
+}
+
+static void
+queue_reveal_active_tab(ProcWindow *pw)
+{
+    if (!pw->tab_reveal_idle)
+        pw->tab_reveal_idle = g_idle_add_full(
+            GDK_PRIORITY_REDRAW + 10, reveal_active_tab, pw, NULL);
+}
+
+static void
+on_tab_room_changed(GtkAdjustment *adj, gpointer user_data)
+{
+    (void)adj;
+    queue_reveal_active_tab(user_data);
+}
+
+static gboolean
+on_tabs_scrolled(GtkEventControllerScroll *scroll, double dx, double dy,
+                 gpointer user_data)
+{
+    ProcWindow *pw = user_data;
+    GtkAdjustment *adj = gtk_scrolled_window_get_hadjustment(
+        GTK_SCROLLED_WINDOW(pw->tabscroll));
+    if (pw->side_tabs ||
+        gtk_adjustment_get_upper(adj) <= gtk_adjustment_get_page_size(adj))
+        return GDK_EVENT_PROPAGATE;
+    gboolean in_pixels =
+        gtk_event_controller_scroll_get_unit(scroll) == GDK_SCROLL_UNIT_SURFACE;
+    double step = in_pixels ? 1 : ns_ui_px(NS_TAB_SCROLL_STEP);
+    gtk_adjustment_set_value(
+        adj, gtk_adjustment_get_value(adj) + (dx + dy) * step);
+    return GDK_EVENT_STOP;
+}
+
+static GtkWidget *
+tabscroll_new(ProcWindow *pw)
+{
+    GtkWidget *scroller = gtk_scrolled_window_new();
+    GtkScrolledWindow *sw = GTK_SCROLLED_WINDOW(scroller);
+    gtk_scrolled_window_set_policy(sw, GTK_POLICY_EXTERNAL, GTK_POLICY_NEVER);
+    gtk_scrolled_window_set_propagate_natural_width(sw, TRUE);
+    gtk_scrolled_window_set_kinetic_scrolling(sw, FALSE);
+    gtk_scrolled_window_set_child(sw, pw->tabbox);
+    g_signal_connect(gtk_scrolled_window_get_hadjustment(sw), "changed",
+                     G_CALLBACK(on_tab_room_changed), pw);
+    GtkEventController *wheel = gtk_event_controller_scroll_new(
+        GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES);
+    gtk_event_controller_set_propagation_phase(wheel, GTK_PHASE_CAPTURE);
+    g_signal_connect(wheel, "scroll", G_CALLBACK(on_tabs_scrolled), pw);
+    gtk_widget_add_controller(scroller, wheel);
+    return scroller;
 }
 
 static void
@@ -2871,16 +2985,34 @@ update_active_tab(ProcWindow *pw)
         toggle_css_class(w, "ns-tab-divided", !after_active && page != current);
         after_active = page == current;
     }
+    queue_reveal_active_tab(pw);
+}
+
+static void
+show_page(ProcWindow *pw, GtkWidget *page)
+{
+    int idx = gtk_notebook_page_num(GTK_NOTEBOOK(pw->notebook), page);
+    if (idx >= 0)
+        gtk_notebook_set_current_page(GTK_NOTEBOOK(pw->notebook), idx);
 }
 
 static void
 on_tab_clicked(GtkButton *button, gpointer user_data)
 {
-    ProcWindow *pw = g_object_get_data(G_OBJECT(button), "ns-pw");
-    GtkWidget *page = user_data;
-    int idx = gtk_notebook_page_num(GTK_NOTEBOOK(pw->notebook), page);
-    if (idx >= 0)
-        gtk_notebook_set_current_page(GTK_NOTEBOOK(pw->notebook), idx);
+    show_page(g_object_get_data(G_OBJECT(button), "ns-pw"), user_data);
+}
+
+static void
+on_tab_edge_pressed(GtkGestureClick *click, int n_press, double x, double y,
+                    gpointer user_data)
+{
+    (void)n_press;
+    GtkWidget *tab =
+        gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(click));
+    if (gtk_widget_pick(tab, x, y, GTK_PICK_DEFAULT) != tab)
+        return;
+    gtk_gesture_set_state(GTK_GESTURE(click), GTK_EVENT_SEQUENCE_CLAIMED);
+    show_page(user_data, g_object_get_data(G_OBJECT(tab), "ns-page"));
 }
 
 static void
@@ -2994,6 +3126,11 @@ proc_window_add_tab_opener(ProcWindow *pw, const char *url,
     g_object_set_data(G_OBJECT(close), "ns-pw", pw);
     g_signal_connect(close, "clicked", G_CALLBACK(on_tab_close), page);
     gtk_box_append(GTK_BOX(wrapper), close);
+
+    GtkGesture *edge_click = gtk_gesture_click_new();
+    g_signal_connect(edge_click, "pressed", G_CALLBACK(on_tab_edge_pressed),
+                     pw);
+    gtk_widget_add_controller(wrapper, GTK_EVENT_CONTROLLER(edge_click));
 
     g_object_set_data(G_OBJECT(wrapper), "ns-page", page);
     g_object_set_data(G_OBJECT(wrapper), "ns-tab-text", label);
@@ -4630,6 +4767,9 @@ pw_place_tabs(ProcWindow *pw)
     gtk_widget_set_layout_manager(
         pw->tabbox, side ? gtk_box_layout_new(GTK_ORIENTATION_VERTICAL)
                          : tabbox_layout_new());
+    gtk_scrolled_window_set_policy(
+        GTK_SCROLLED_WINDOW(pw->tabscroll),
+        side ? GTK_POLICY_NEVER : GTK_POLICY_EXTERNAL, GTK_POLICY_NEVER);
     toggle_css_class(pw->window, "ns-side-tabs", side);
     gtk_widget_set_visible(pw->newtab_label, side);
     gtk_widget_set_hexpand(gtk_widget_get_prev_sibling(pw->newtab_label),
@@ -4707,7 +4847,8 @@ proc_window_new(GtkApplication *app)
     gtk_widget_add_css_class(pw->tabstrip, "ns-tabstrip");
     pw->tabbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_widget_set_layout_manager(pw->tabbox, tabbox_layout_new());
-    gtk_box_append(GTK_BOX(pw->tabstrip), pw->tabbox);
+    pw->tabscroll = tabscroll_new(pw);
+    gtk_box_append(GTK_BOX(pw->tabstrip), pw->tabscroll);
     pw->newtab_btn = gtk_button_new();
     gtk_button_set_has_frame(GTK_BUTTON(pw->newtab_btn), FALSE);
     GtkWidget *newtab_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
