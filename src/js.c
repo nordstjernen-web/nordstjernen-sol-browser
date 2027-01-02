@@ -24530,7 +24530,7 @@ typedef struct ns_xhr_state {
 static gint64
 ns_xhr_gen(JSContext *ctx, JSValueConst obj)
 {
-    JSValue g = JS_GetPropertyStr(ctx, obj, "_gen");
+    JSValue g = JS_GetPropertyStr(ctx, obj, "__ndXhrGen");
     int64_t gen = 0;
     JS_ToInt64(ctx, &gen, g);
     JS_FreeValue(ctx, g);
@@ -24540,7 +24540,7 @@ ns_xhr_gen(JSContext *ctx, JSValueConst obj)
 static void
 ns_xhr_bump_gen(JSContext *ctx, JSValueConst obj)
 {
-    JS_SetPropertyStr(ctx, obj, "_gen",
+    JS_SetPropertyStr(ctx, obj, "__ndXhrGen",
                       JS_NewInt64(ctx, ns_xhr_gen(ctx, obj) + 1));
 }
 
@@ -24630,7 +24630,7 @@ ns_xhr_getResponseHeader(JSContext *ctx, JSValueConst this_val,
     if (argc < 1) return JS_NULL;
     const char *name = JS_ToCString(ctx, argv[0]);
     if (!name) return JS_NULL;
-    JSValue hdrs_v = JS_GetPropertyStr(ctx, this_val, "_responseHeaders");
+    JSValue hdrs_v = JS_GetPropertyStr(ctx, this_val, "__ndXhrResponseHeaders");
     const char *hdrs = JS_ToCString(ctx, hdrs_v);
     JS_FreeValue(ctx, hdrs_v);
     JSValue ret = JS_NULL;
@@ -24670,7 +24670,7 @@ ns_xhr_getAllResponseHeaders(JSContext *ctx, JSValueConst this_val,
 {
     (void)argc; (void)argv;
     NS_HO_THIS(ctx, this_val, NS_HO_XHR);
-    JSValue hdrs_v = JS_GetPropertyStr(ctx, this_val, "_responseHeaders");
+    JSValue hdrs_v = JS_GetPropertyStr(ctx, this_val, "__ndXhrResponseHeaders");
     if (JS_IsString(hdrs_v)) return hdrs_v;
     JS_FreeValue(ctx, hdrs_v);
     return JS_NewString(ctx, "");
@@ -25202,8 +25202,8 @@ ns_xhr_abort(JSContext *ctx, JSValueConst this_val,
 {
     (void)argc; (void)argv;
     NS_HO_THIS(ctx, this_val, NS_HO_XHR);
-    JSValue state_v = JS_GetPropertyStr(ctx, this_val, "_readyState");
-    JSValue sent_v = JS_GetPropertyStr(ctx, this_val, "_sendFlag");
+    JSValue state_v = JS_GetPropertyStr(ctx, this_val, "__ndXhrReadyState");
+    JSValue sent_v = JS_GetPropertyStr(ctx, this_val, "__ndXhrSendFlag");
     int32_t state = 0;
     JS_ToInt32(ctx, &state, state_v);
     gboolean sent = JS_ToBool(ctx, sent_v) > 0;
@@ -25213,14 +25213,14 @@ ns_xhr_abort(JSContext *ctx, JSValueConst this_val,
     if (in_flight) {
         ns_xhr_cancel_request(ctx, this_val);
         ns_xhr_bump_gen(ctx, this_val);
-        JS_SetPropertyStr(ctx, this_val, "_aborted", JS_TRUE);
-        JS_SetPropertyStr(ctx, this_val, "_sendFlag", JS_FALSE);
-        JS_SetPropertyStr(ctx, this_val, "_readyState", JS_NewInt32(ctx, 4));
+        JS_SetPropertyStr(ctx, this_val, "__ndXhrAborted", JS_TRUE);
+        JS_SetPropertyStr(ctx, this_val, "__ndXhrSendFlag", JS_FALSE);
+        JS_SetPropertyStr(ctx, this_val, "__ndXhrReadyState", JS_NewInt32(ctx, 4));
         JS_SetPropertyStr(ctx, this_val, "status", JS_NewInt32(ctx, 0));
         ns_target_fire_event(ctx, this_val, "readystatechange");
         ns_xhr_fire_progress_event(ctx, this_val, "abort", 0, 0, FALSE);
         ns_xhr_fire_progress_event(ctx, this_val, "loadend", 0, 0, FALSE);
-        JSValue after_v = JS_GetPropertyStr(ctx, this_val, "_readyState");
+        JSValue after_v = JS_GetPropertyStr(ctx, this_val, "__ndXhrReadyState");
         int32_t after = 0;
         JS_ToInt32(ctx, &after, after_v);
         JS_FreeValue(ctx, after_v);
@@ -25228,14 +25228,14 @@ ns_xhr_abort(JSContext *ctx, JSValueConst this_val,
     }
     if (state == 4) {
         ns_xhr_bump_gen(ctx, this_val);
-        JS_SetPropertyStr(ctx, this_val, "_readyState", JS_NewInt32(ctx, 0));
+        JS_SetPropertyStr(ctx, this_val, "__ndXhrReadyState", JS_NewInt32(ctx, 0));
         JS_SetPropertyStr(ctx, this_val, "status", JS_NewInt32(ctx, 0));
         JS_SetPropertyStr(ctx, this_val, "statusText", JS_NewString(ctx, ""));
         JS_SetPropertyStr(ctx, this_val, "responseText", JS_NewString(ctx, ""));
         JS_SetPropertyStr(ctx, this_val, "response", JS_NewString(ctx, ""));
         JS_SetPropertyStr(ctx, this_val, "responseXML", JS_NULL);
         JS_SetPropertyStr(ctx, this_val, "responseURL", JS_NewString(ctx, ""));
-        JS_SetPropertyStr(ctx, this_val, "_responseHeaders", JS_NewString(ctx, ""));
+        JS_SetPropertyStr(ctx, this_val, "__ndXhrResponseHeaders", JS_NewString(ctx, ""));
     }
     return JS_UNDEFINED;
 }
@@ -25248,7 +25248,7 @@ ns_xhr_overrideMimeType(JSContext *ctx, JSValueConst this_val,
     if (argc > 0) {
         JSValue mime = JS_ToString(ctx, argv[0]);
         if (JS_IsException(mime)) return mime;
-        JS_SetPropertyStr(ctx, this_val, "_mimeOverride", mime);
+        JS_SetPropertyStr(ctx, this_val, "__ndXhrMimeOverride", mime);
     }
     return JS_UNDEFINED;
 }
@@ -25257,7 +25257,7 @@ static const char *
 ns_xhr_text_encoding(JSContext *ctx, JSValueConst obj,
                      const char *content_type)
 {
-    JSValue mv = JS_GetPropertyStr(ctx, obj, "_mimeOverride");
+    JSValue mv = JS_GetPropertyStr(ctx, obj, "__ndXhrMimeOverride");
     const char *mime = JS_IsUndefined(mv) ? NULL : JS_ToCString(ctx, mv);
     g_autofree char *label = ns_html_content_type_charset(mime);
     if (mime) JS_FreeCString(ctx, mime);
@@ -25455,7 +25455,7 @@ ns_xhr_deliver_events(ns_xhr_state *st, ns_response *resp, GError *err)
                     : g_strdup("");
             }
         }
-        JS_SetPropertyStr(ctx, st->obj, "_responseHeaders",
+        JS_SetPropertyStr(ctx, st->obj, "__ndXhrResponseHeaders",
                           JS_NewString(ctx, hdrs));
         g_free(hdrs);
         const char *body = (allow && resp->body) ? (const char *)resp->body->data : "";
@@ -25531,9 +25531,9 @@ ns_xhr_deliver_events(ns_xhr_state *st, ns_response *resp, GError *err)
         if (rt) JS_FreeCString(ctx, rt);
     } else {
         JS_SetPropertyStr(ctx, st->obj, "status", JS_NewInt32(ctx, 0));
-        JS_SetPropertyStr(ctx, st->obj, "_readyState", JS_NewInt32(ctx, 4));
+        JS_SetPropertyStr(ctx, st->obj, "__ndXhrReadyState", JS_NewInt32(ctx, 4));
     }
-    JSValue aborted_v = JS_GetPropertyStr(ctx, st->obj, "_aborted");
+    JSValue aborted_v = JS_GetPropertyStr(ctx, st->obj, "__ndXhrAborted");
     gboolean aborted = JS_ToBool(ctx, aborted_v);
     JS_FreeValue(ctx, aborted_v);
     if (!aborted) {
@@ -25544,22 +25544,22 @@ ns_xhr_deliver_events(ns_xhr_state *st, ns_response *resp, GError *err)
         if (!network_error) {
             gsize blen = delivery_len;
             if (!st->headers_signalled) {
-                JS_SetPropertyStr(ctx, st->obj, "_readyState",
+                JS_SetPropertyStr(ctx, st->obj, "__ndXhrReadyState",
                                   JS_NewInt32(ctx, 2));
                 ns_target_fire_event(ctx, st->obj, "readystatechange");
             }
             if (!st->headers_signalled || blen > st->signalled_len) {
-                JS_SetPropertyStr(ctx, st->obj, "_readyState",
+                JS_SetPropertyStr(ctx, st->obj, "__ndXhrReadyState",
                                   JS_NewInt32(ctx, 3));
                 ns_target_fire_event(ctx, st->obj, "readystatechange");
                 ns_xhr_fire_progress_event(ctx, st->obj, "progress",
                                            (double)blen, (double)blen, TRUE);
             }
-            JS_SetPropertyStr(ctx, st->obj, "_readyState", JS_NewInt32(ctx, 4));
+            JS_SetPropertyStr(ctx, st->obj, "__ndXhrReadyState", JS_NewInt32(ctx, 4));
         } else {
-            JS_SetPropertyStr(ctx, st->obj, "_readyState", JS_NewInt32(ctx, 4));
+            JS_SetPropertyStr(ctx, st->obj, "__ndXhrReadyState", JS_NewInt32(ctx, 4));
         }
-        JS_SetPropertyStr(ctx, st->obj, "_sendFlag", JS_FALSE);
+        JS_SetPropertyStr(ctx, st->obj, "__ndXhrSendFlag", JS_FALSE);
         ns_target_fire_event(ctx, st->obj, "readystatechange");
         if (network_error)
             ns_xhr_fire_progress_event(ctx, st->obj, "error", 0, 0, FALSE);
@@ -25652,16 +25652,16 @@ ns_xhr_on_chunk(gpointer user_data, const char *hop_url, long status,
         JS_SetPropertyStr(ctx, st->obj, "responseURL",
                           JS_NewString(ctx, hop_url));
         if (ns_origin_matches(st->opaque_origin, st->origin_url, hop_url)) {
-            JS_SetPropertyStr(ctx, st->obj, "_responseHeaders",
+            JS_SetPropertyStr(ctx, st->obj, "__ndXhrResponseHeaders",
                               JS_NewString(ctx, raw_headers));
         } else {
             char *exposed = ns_cors_exposed_raw_headers(
                 raw_headers, st->with_credentials);
-            JS_SetPropertyStr(ctx, st->obj, "_responseHeaders",
+            JS_SetPropertyStr(ctx, st->obj, "__ndXhrResponseHeaders",
                               JS_NewString(ctx, exposed ? exposed : ""));
             g_free(exposed);
         }
-        JS_SetPropertyStr(ctx, st->obj, "_readyState", JS_NewInt32(ctx, 2));
+        JS_SetPropertyStr(ctx, st->obj, "__ndXhrReadyState", JS_NewInt32(ctx, 2));
         ns_target_fire_event(ctx, st->obj, "readystatechange");
         if (ns_xhr_gen(ctx, st->obj) != st->gen || !st->ctx) {
             ns_js_budget_pop(st->js, &bg);
@@ -25685,7 +25685,7 @@ ns_xhr_on_chunk(gpointer user_data, const char *hop_url, long status,
         }
     }
     st->signalled_len = st->partial->len;
-    JS_SetPropertyStr(ctx, st->obj, "_readyState", JS_NewInt32(ctx, 3));
+    JS_SetPropertyStr(ctx, st->obj, "__ndXhrReadyState", JS_NewInt32(ctx, 3));
     ns_target_fire_event(ctx, st->obj, "readystatechange");
     if (ns_xhr_gen(ctx, st->obj) == st->gen && st->ctx)
         ns_xhr_fire_progress_event(ctx, st->obj, "progress",
@@ -25764,9 +25764,9 @@ ns_xhr_emit_blocked_idle(gpointer user_data)
             return G_SOURCE_REMOVE;
         }
         JS_SetPropertyStr(ctx, st->obj, "status", JS_NewInt32(ctx, 0));
-        JS_SetPropertyStr(ctx, st->obj, "_readyState", JS_NewInt32(ctx, 4));
-        JS_SetPropertyStr(ctx, st->obj, "_sendFlag", JS_FALSE);
-        JSValue aborted_v = JS_GetPropertyStr(ctx, st->obj, "_aborted");
+        JS_SetPropertyStr(ctx, st->obj, "__ndXhrReadyState", JS_NewInt32(ctx, 4));
+        JS_SetPropertyStr(ctx, st->obj, "__ndXhrSendFlag", JS_FALSE);
+        JSValue aborted_v = JS_GetPropertyStr(ctx, st->obj, "__ndXhrAborted");
         gboolean aborted = JS_ToBool(ctx, aborted_v);
         JS_FreeValue(ctx, aborted_v);
         if (!aborted) {
@@ -25864,17 +25864,17 @@ ns_xhr_open(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
             break;
         }
     }
-    JS_SetPropertyStr(ctx, this_val, "_method",
+    JS_SetPropertyStr(ctx, this_val, "__ndXhrMethod",
                       JS_NewString(ctx, normalized_method));
-    JS_SetPropertyStr(ctx, this_val, "_url", JS_NewString(ctx, url));
+    JS_SetPropertyStr(ctx, this_val, "__ndXhrUrl", JS_NewString(ctx, url));
     g_free(uppercase_method);
     if (password) JS_FreeCString(ctx, password);
     if (username) JS_FreeCString(ctx, username);
     JS_FreeCString(ctx, method);
     JS_FreeCString(ctx, url);
-    JS_SetPropertyStr(ctx, this_val, "_sync", async ? JS_FALSE : JS_TRUE);
-    JS_SetPropertyStr(ctx, this_val, "_headers", JS_NewArray(ctx));
-    JS_SetPropertyStr(ctx, this_val, "_aborted", JS_FALSE);
+    JS_SetPropertyStr(ctx, this_val, "__ndXhrSync", async ? JS_FALSE : JS_TRUE);
+    JS_SetPropertyStr(ctx, this_val, "__ndXhrHeaders", JS_NewArray(ctx));
+    JS_SetPropertyStr(ctx, this_val, "__ndXhrAborted", JS_FALSE);
     ns_xhr_bump_gen(ctx, this_val);
     JS_SetPropertyStr(ctx, this_val, "status", JS_NewInt32(ctx, 0));
     JS_SetPropertyStr(ctx, this_val, "statusText", JS_NewString(ctx, ""));
@@ -25882,9 +25882,9 @@ ns_xhr_open(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
     JS_SetPropertyStr(ctx, this_val, "response", JS_NewString(ctx, ""));
     JS_SetPropertyStr(ctx, this_val, "responseXML", JS_NULL);
     JS_SetPropertyStr(ctx, this_val, "responseURL", JS_NewString(ctx, ""));
-    JS_SetPropertyStr(ctx, this_val, "_responseHeaders", JS_NewString(ctx, ""));
-    JS_SetPropertyStr(ctx, this_val, "_sendFlag", JS_FALSE);
-    JS_SetPropertyStr(ctx, this_val, "_readyState", JS_NewInt32(ctx, 1));
+    JS_SetPropertyStr(ctx, this_val, "__ndXhrResponseHeaders", JS_NewString(ctx, ""));
+    JS_SetPropertyStr(ctx, this_val, "__ndXhrSendFlag", JS_FALSE);
+    JS_SetPropertyStr(ctx, this_val, "__ndXhrReadyState", JS_NewInt32(ctx, 1));
     ns_target_fire_event(ctx, this_val, "readystatechange");
     return JS_UNDEFINED;
 }
@@ -25902,7 +25902,7 @@ ns_xhr_pump_until_done(JSContext *ctx, JSValueConst this_val, gint64 gen)
     while (g_get_monotonic_time() < deadline) {
         if (js->halted || ns_xhr_gen(ctx, this_val) != gen)
             break;
-        JSValue rs = JS_GetPropertyStr(ctx, this_val, "_readyState");
+        JSValue rs = JS_GetPropertyStr(ctx, this_val, "__ndXhrReadyState");
         int32_t state = 0;
         JS_ToInt32(ctx, &state, rs);
         JS_FreeValue(ctx, rs);
@@ -25922,8 +25922,8 @@ ns_xhr_setRequestHeader(JSContext *ctx, JSValueConst this_val,
     if (argc < 2)
         return JS_ThrowTypeError(ctx,
             "setRequestHeader requires at least 2 arguments");
-    JSValue state = JS_GetPropertyStr(ctx, this_val, "_readyState");
-    JSValue sent = JS_GetPropertyStr(ctx, this_val, "_sendFlag");
+    JSValue state = JS_GetPropertyStr(ctx, this_val, "__ndXhrReadyState");
+    JSValue sent = JS_GetPropertyStr(ctx, this_val, "__ndXhrSendFlag");
     int32_t ready_state = 0;
     JS_ToInt32(ctx, &ready_state, state);
     gboolean send_flag = JS_ToBool(ctx, sent);
@@ -25959,11 +25959,11 @@ ns_xhr_setRequestHeader(JSContext *ctx, JSValueConst this_val,
         g_strstrip(normalized_value);
         char *line = g_strdup_printf("%s: %s", name, normalized_value);
         g_free(normalized_value);
-        JSValue arr = JS_GetPropertyStr(ctx, this_val, "_headers");
+        JSValue arr = JS_GetPropertyStr(ctx, this_val, "__ndXhrHeaders");
         if (!JS_IsArray(arr)) {
             JS_FreeValue(ctx, arr);
             arr = JS_NewArray(ctx);
-            JS_SetPropertyStr(ctx, this_val, "_headers", JS_DupValue(ctx, arr));
+            JS_SetPropertyStr(ctx, this_val, "__ndXhrHeaders", JS_DupValue(ctx, arr));
         }
         uint32_t len = ns_js_array_length(ctx, arr);
         JS_SetPropertyUint32(ctx, arr, len, JS_NewString(ctx, line));
@@ -26149,8 +26149,8 @@ static JSValue
 ns_xhr_send(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     NS_HO_THIS(ctx, this_val, NS_HO_XHR);
-    JSValue state_v = JS_GetPropertyStr(ctx, this_val, "_readyState");
-    JSValue sent_v = JS_GetPropertyStr(ctx, this_val, "_sendFlag");
+    JSValue state_v = JS_GetPropertyStr(ctx, this_val, "__ndXhrReadyState");
+    JSValue sent_v = JS_GetPropertyStr(ctx, this_val, "__ndXhrSendFlag");
     int32_t ready_state = 0;
     JS_ToInt32(ctx, &ready_state, state_v);
     gboolean send_flag = JS_ToBool(ctx, sent_v);
@@ -26162,18 +26162,18 @@ ns_xhr_send(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
     if (ns_js_realm_is_retired(js_from_ctx(ctx), ctx))
         return ns_throw_dom_exception(ctx, "NetworkError", 19,
             "XMLHttpRequest: the document that made this call is gone");
-    JSValue sync_v = JS_GetPropertyStr(ctx, this_val, "_sync");
+    JSValue sync_v = JS_GetPropertyStr(ctx, this_val, "__ndXhrSync");
     gboolean sync_request = JS_ToBool(ctx, sync_v) > 0;
     JS_FreeValue(ctx, sync_v);
     if (sync_request &&
         !ns_js_feature_allowed(js_from_ctx(ctx), ctx, "sync-xhr"))
         return ns_throw_dom_exception(ctx, "NetworkError", 19,
             "Synchronous XMLHttpRequest is disallowed by permissions policy");
-    JSValue url_v = JS_GetPropertyStr(ctx, this_val, "_url");
+    JSValue url_v = JS_GetPropertyStr(ctx, this_val, "__ndXhrUrl");
     const char *url = JS_ToCString(ctx, url_v);
     JS_FreeValue(ctx, url_v);
     if (!url) return JS_UNDEFINED;
-    JSValue method_v = JS_GetPropertyStr(ctx, this_val, "_method");
+    JSValue method_v = JS_GetPropertyStr(ctx, this_val, "__ndXhrMethod");
     const char *method = JS_ToCString(ctx, method_v);
     JS_FreeValue(ctx, method_v);
     if (!ns_xhr_method_allowed(method)) {
@@ -26239,7 +26239,7 @@ ns_xhr_send(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
     st->start_ms = ns_perf_now_ms(_js);
     if (method) st->method = g_strdup(method);
 
-    JSValue headers_arr = JS_GetPropertyStr(ctx, this_val, "_headers");
+    JSValue headers_arr = JS_GetPropertyStr(ctx, this_val, "__ndXhrHeaders");
     GPtrArray *hdrs = NULL;
     if (JS_IsArray(headers_arr)) {
         uint32_t hlen = ns_js_array_length(ctx, headers_arr);
@@ -26309,7 +26309,7 @@ ns_xhr_send(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
     gboolean blocked_csp = xhr_csp &&
         !ns_csp_allows(xhr_csp, NS_CSP_CONNECT, st->url,
                        ns_js_realm_url_or_current(st->js, ctx));
-    JS_SetPropertyStr(ctx, this_val, "_sendFlag", JS_TRUE);
+    JS_SetPropertyStr(ctx, this_val, "__ndXhrSendFlag", JS_TRUE);
     ns_xhr_fire_progress_event(ctx, this_val, "loadstart", 0, 0, FALSE);
     if (send_body && body) {
         JSValue upload = JS_GetPropertyStr(ctx, this_val, "upload");
@@ -26367,8 +26367,8 @@ ns_window_xhr_ctor(JSContext *ctx, JSValueConst this_val,
     (void)argc; (void)argv;
     JSValue obj = ns_ho_construct(ctx, this_val, NS_HO_XHR);
     if (JS_IsException(obj)) return obj;
-    JS_SetPropertyStr(ctx, obj, "_readyState",  JS_NewInt32(ctx, 0));
-    JS_SetPropertyStr(ctx, obj, "_gen",         JS_NewInt32(ctx, 0));
+    JS_SetPropertyStr(ctx, obj, "__ndXhrReadyState", JS_NewInt32(ctx, 0));
+    JS_SetPropertyStr(ctx, obj, "__ndXhrGen", JS_NewInt32(ctx, 0));
     JS_SetPropertyStr(ctx, obj, "status",       JS_NewInt32(ctx, 0));
     JS_SetPropertyStr(ctx, obj, "statusText",   JS_NewString(ctx, ""));
     JS_SetPropertyStr(ctx, obj, "responseText", JS_NewString(ctx, ""));
@@ -26376,10 +26376,10 @@ ns_window_xhr_ctor(JSContext *ctx, JSValueConst this_val,
     JS_SetPropertyStr(ctx, obj, "responseXML",  JS_NULL);
     JS_SetPropertyStr(ctx, obj, "responseType", JS_NewString(ctx, ""));
     JS_SetPropertyStr(ctx, obj, "responseURL", JS_NewString(ctx, ""));
-    JS_SetPropertyStr(ctx, obj, "_responseHeaders", JS_NewString(ctx, ""));
+    JS_SetPropertyStr(ctx, obj, "__ndXhrResponseHeaders", JS_NewString(ctx, ""));
     JS_SetPropertyStr(ctx, obj, "timeout", JS_NewInt32(ctx, 0));
     JS_SetPropertyStr(ctx, obj, "withCredentials", JS_FALSE);
-    JS_SetPropertyStr(ctx, obj, "_sendFlag", JS_FALSE);
+    JS_SetPropertyStr(ctx, obj, "__ndXhrSendFlag", JS_FALSE);
     static const char *const xhr_event_handlers[] = {
         "onreadystatechange", "onloadstart", "onprogress", "onabort",
         "onerror", "onload", "ontimeout", "onloadend",
@@ -26402,7 +26402,7 @@ ns_xhr_get_readyState(JSContext *ctx, JSValueConst this_val)
 {
     ns_hostobj *d = ns_ho_of(this_val, NS_HO_XHR);
     if (!d) return ns_ho_illegal(ctx);
-    JSValue state = JS_GetPropertyStr(ctx, d->state, "_readyState");
+    JSValue state = JS_GetPropertyStr(ctx, d->state, "__ndXhrReadyState");
     if (JS_IsUndefined(state)) {
         JS_FreeValue(ctx, state);
         return JS_NewInt32(ctx, 0);
@@ -26483,7 +26483,7 @@ ns_xhr_set_responseType(JSContext *ctx, JSValueConst this_val,
         JS_FreeValue(ctx, str);
         return JS_UNDEFINED;
     }
-    JSValue state_v = JS_GetPropertyStr(ctx, d->state, "_readyState");
+    JSValue state_v = JS_GetPropertyStr(ctx, d->state, "__ndXhrReadyState");
     int32_t state = 0;
     JS_ToInt32(ctx, &state, state_v);
     JS_FreeValue(ctx, state_v);
@@ -28235,7 +28235,7 @@ ns_js_cancel_filereader_idles(ns_js *js, gboolean free_array)
 static gboolean
 ns_filereader_current(JSContext *ctx, JSValueConst self, gint64 gen)
 {
-    JSValue g = JS_GetPropertyStr(ctx, self, "_gen");
+    JSValue g = JS_GetPropertyStr(ctx, self, "__ndReaderGen");
     int64_t now = -1;
     JS_ToInt64(ctx, &now, g);
     JS_FreeValue(ctx, g);
@@ -28245,7 +28245,7 @@ ns_filereader_current(JSContext *ctx, JSValueConst self, gint64 gen)
 static void
 ns_filereader_fire(JSContext *ctx, JSValueConst self, const char *type)
 {
-    JSValue tv = JS_GetPropertyStr(ctx, self, "_total");
+    JSValue tv = JS_GetPropertyStr(ctx, self, "__ndReaderTotal");
     double total = 0;
     JS_ToFloat64(ctx, &total, tv);
     JS_FreeValue(ctx, tv);
@@ -28263,8 +28263,8 @@ ns_filereader_run(JSContext *ctx, JSValueConst self, gint64 gen)
     live = live && ns_filereader_current(ctx, self, gen);
     if (live) {
         JS_SetPropertyStr(ctx, self, "result",
-                          JS_GetPropertyStr(ctx, self, "_pending"));
-        JS_SetPropertyStr(ctx, self, "_pending", JS_UNDEFINED);
+                          JS_GetPropertyStr(ctx, self, "__ndReaderPending"));
+        JS_SetPropertyStr(ctx, self, "__ndReaderPending", JS_UNDEFINED);
         JS_SetPropertyStr(ctx, self, "readyState", JS_NewInt32(ctx, 2));
         ns_filereader_fire(ctx, self, "load");
     }
@@ -28455,14 +28455,14 @@ ns_filereader_read(JSContext *ctx, JSValueConst this_val, int argc,
     case 2:  pending = ns_filereader_data_url(ctx, argv[0], bytes, len); break;
     default: pending = JS_NewStringLen(ctx, bytes, len); break;
     }
-    JSValue gv = JS_GetPropertyStr(ctx, this_val, "_gen");
+    JSValue gv = JS_GetPropertyStr(ctx, this_val, "__ndReaderGen");
     int64_t gen = 0;
     JS_ToInt64(ctx, &gen, gv);
     JS_FreeValue(ctx, gv);
     gen++;
-    JS_SetPropertyStr(ctx, this_val, "_gen", JS_NewInt64(ctx, gen));
-    JS_SetPropertyStr(ctx, this_val, "_total", JS_NewInt64(ctx, (int64_t)len));
-    JS_SetPropertyStr(ctx, this_val, "_pending", pending);
+    JS_SetPropertyStr(ctx, this_val, "__ndReaderGen", JS_NewInt64(ctx, gen));
+    JS_SetPropertyStr(ctx, this_val, "__ndReaderTotal", JS_NewInt64(ctx, (int64_t)len));
+    JS_SetPropertyStr(ctx, this_val, "__ndReaderPending", pending);
     JS_SetPropertyStr(ctx, this_val, "result", JS_NULL);
     JS_SetPropertyStr(ctx, this_val, "error", JS_NULL);
     JS_SetPropertyStr(ctx, this_val, "readyState", JS_NewInt32(ctx, 1));
@@ -28484,12 +28484,12 @@ ns_filereader_abort(JSContext *ctx, JSValueConst this_val, int argc,
         JS_SetPropertyStr(ctx, this_val, "result", JS_NULL);
         return JS_UNDEFINED;
     }
-    JSValue gv = JS_GetPropertyStr(ctx, this_val, "_gen");
+    JSValue gv = JS_GetPropertyStr(ctx, this_val, "__ndReaderGen");
     int64_t gen = 0;
     JS_ToInt64(ctx, &gen, gv);
     JS_FreeValue(ctx, gv);
-    JS_SetPropertyStr(ctx, this_val, "_gen", JS_NewInt64(ctx, gen + 1));
-    JS_SetPropertyStr(ctx, this_val, "_pending", JS_UNDEFINED);
+    JS_SetPropertyStr(ctx, this_val, "__ndReaderGen", JS_NewInt64(ctx, gen + 1));
+    JS_SetPropertyStr(ctx, this_val, "__ndReaderPending", JS_UNDEFINED);
     JS_SetPropertyStr(ctx, this_val, "readyState", JS_NewInt32(ctx, 2));
     JS_SetPropertyStr(ctx, this_val, "result", JS_NULL);
     JS_SetPropertyStr(ctx, this_val, "error", ns_make_abort_error(ctx));
@@ -28508,7 +28508,7 @@ ns_window_filereader_ctor(JSContext *ctx, JSValueConst this_val,
     JS_SetPropertyStr(ctx, obj, "result",     JS_NULL);
     JS_SetPropertyStr(ctx, obj, "error",      JS_NULL);
     JS_SetPropertyStr(ctx, obj, "readyState", JS_NewInt32(ctx, 0));
-    JS_SetPropertyStr(ctx, obj, "_gen",       JS_NewInt32(ctx, 0));
+    JS_SetPropertyStr(ctx, obj, "__ndReaderGen", JS_NewInt32(ctx, 0));
     static const char *const handlers[] = {
         "onload", "onerror", "onloadend", "onprogress", "onabort", "onloadstart",
     };
@@ -34516,9 +34516,11 @@ ns_net_add_private_names(JSContext *ctx)
         "__ndHeaderMap", "__ndSetCookies", "__ndPairs", "__ndOwner",
         "__ndNotify", "__ndReady", "__ndSync", "__ndSetSearchRaw", "__nd",
         "__ndSP", "__ndMediaSourceObjectURL", "__ndMediaBySrc",
-        "__ns_broadcast_channels", "_gen", "_sync", "_readyState",
-        "_sendFlag", "_aborted", "_mimeOverride", "_url", "_method",
-        "_headers", "_responseHeaders", "_pending", "_total",
+        "__ns_broadcast_channels", "__ndXhrGen", "__ndXhrSync",
+        "__ndXhrReadyState", "__ndXhrSendFlag", "__ndXhrAborted",
+        "__ndXhrMimeOverride", "__ndXhrUrl", "__ndXhrMethod",
+        "__ndXhrHeaders", "__ndXhrResponseHeaders", "__ndReaderGen",
+        "__ndReaderTotal", "__ndReaderPending",
     };
     for (gsize i = 0; i < G_N_ELEMENTS(names); i++)
         JS_AddEnginePrivateName(ctx, names[i]);
