@@ -1194,9 +1194,11 @@ ns_net_coep_requires_corp(const char *doc_url)
 }
 
 static gboolean
-ns_net_corp_blocks(const char *url, const char *top_url, const char *raw_headers)
+ns_net_corp_blocks(const char *url, const char *top_url, gboolean opaque_origin,
+                   const char *raw_headers)
 {
-    if (!top_url || !*top_url || !url || ns_url_same_origin(top_url, url))
+    if (!top_url || !*top_url || !url ||
+        (!opaque_origin && ns_url_same_origin(top_url, url)))
         return FALSE;
     g_autofree char *corp =
         ns_net_raw_header_values(raw_headers, "Cross-Origin-Resource-Policy");
@@ -1204,7 +1206,7 @@ ns_net_corp_blocks(const char *url, const char *top_url, const char *raw_headers
     if (value && g_ascii_strcasecmp(value, "same-origin") == 0)
         return TRUE;
     if (value && g_ascii_strcasecmp(value, "same-site") == 0)
-        return !ns_url_is_same_site(top_url, url);
+        return opaque_origin || !ns_url_is_same_site(top_url, url);
     if (value && g_ascii_strcasecmp(value, "cross-origin") == 0)
         return FALSE;
     return ns_net_coep_requires_corp(top_url);
@@ -7709,13 +7711,14 @@ ns_fetch_sync_hop(const char *url, const char *top_url, const char *method,
                 cached = NULL;
             } else {
                 const char *cache_dest = ns_net_fetch_destination(extra_headers);
-                gboolean cache_no_cors = !is_navigation &&
+                gboolean cache_no_cors = !is_navigation && !frame_navigation &&
                     !ns_fetch_wants_cors(extra_headers) &&
                     strcmp(cache_dest, "font") != 0 &&
                     !ns_net_dest_is_worker(cache_dest);
                 if (cache_no_cors &&
                     ns_net_corp_blocks(cached->final_url ? cached->final_url : url,
-                                       top_url, cached->policy_headers)) {
+                                       top_url, opaque_origin,
+                                       cached->policy_headers)) {
                     ns_cache_entry_free(cached);
                     g_free(cache_partition);
                     g_free(top_origin);
@@ -8169,7 +8172,7 @@ ns_fetch_sync_hop(const char *url, const char *top_url, const char *method,
                    !header_ctx.set_cookie_seen &&
                    !header_ctx.cache_cleared &&
                    !(no_cors_request &&
-                     ns_net_corp_blocks(url, top_url,
+                     ns_net_corp_blocks(url, top_url, opaque_origin,
                                         raw_block ? raw_block : resp->raw_headers))) {
             g_autofree char *policy_headers =
                 response_cached_header_block(raw_block);
@@ -8230,7 +8233,7 @@ ns_fetch_sync_hop(const char *url, const char *top_url, const char *method,
     ns_write_ctx_clear(&write_ctx);
     ns_cache_entry_free(cached);
     if (!resp->error && no_cors_request &&
-        ns_net_corp_blocks(url, top_url, resp->raw_headers)) {
+        ns_net_corp_blocks(url, top_url, opaque_origin, resp->raw_headers)) {
         if (resp->body) g_byte_array_set_size(resp->body, 0);
         resp->error = g_strdup("blocked by Cross-Origin-Resource-Policy");
     }

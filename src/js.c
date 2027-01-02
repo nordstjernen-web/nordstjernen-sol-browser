@@ -84199,8 +84199,10 @@ ns_js_node_request_headers(const ns_node *node, const char *page_url,
         if (!own || !*own || g_ascii_strncasecmp(own, "about:", 6) == 0 ||
             g_ascii_strncasecmp(own, "blob:", 5) == 0)
             continue;
-        opaque = g_ascii_strncasecmp(own, "data:", 5) == 0;
-        url = opaque ? page_url : own;
+        if (g_ascii_strncasecmp(own, "data:", 5) == 0)
+            opaque = TRUE;
+        else
+            url = own;
     }
     unsigned sandbox = ns_iframe_effective_sandbox(holder);
     if ((sandbox & NS_SANDBOX_ACTIVE) &&

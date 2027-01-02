@@ -1,6 +1,14 @@
 Changelog:
 ==Significant changes in each release:
 
+1.0.64-dev:
+======
+* Security: a sandboxed document without its own origin can no longer load
+  images, scripts and other resources that a server marks with
+  `Cross-Origin-Resource-Policy: same-origin` or `same-site`. It counted as
+  the site its address names. Requests of a `data:` frame inside another
+  frame are attributed to that frame and not to the top-level page.
+
 1.0.63:
 ======
 * Tabs: when many tabs are open, each one shows only the icon of its page, in
