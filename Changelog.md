@@ -70,6 +70,9 @@ Changelog:
   not on audio.
 * Code that nothing used is removed, and helpers that existed in several
   copies are shared.
+* WebGPU: the `ArrayBuffer` of a mapped range can no longer be moved away
+  with `transfer()`, which made `unmap()` drop what the page had written.
+  `structuredClone()` and `postMessage()` can still move it.
 * WebGPU: `getMappedRange()` throws an `OperationError` for a range that
   overlaps one the page already has, as the standard says. Each call made
   another copy, and the last copy overwrote the others at `unmap()`.

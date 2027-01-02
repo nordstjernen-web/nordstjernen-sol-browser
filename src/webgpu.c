@@ -889,6 +889,7 @@ wg_buffer_getMappedRange(JSContext *ctx, JSValueConst this_val,
         js_free_rt(rt, copy);
         return ab;
     }
+    JS_SetArrayBufferUntransferable(ab, TRUE);
     if (!b->mapped_ranges)
         b->mapped_ranges = g_array_new(FALSE, FALSE, sizeof(ns_wg_mapped_range));
     ns_wg_mapped_range range = { JS_DupValue(ctx, ab), (size_t)offset, (size_t)sz };
