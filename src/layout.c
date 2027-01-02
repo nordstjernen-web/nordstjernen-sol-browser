@@ -20315,6 +20315,21 @@ inline_run_fit_first_line(ns_box *run, const GArray *floats, double inner_x,
 }
 
 static gboolean
+list_item_marker_needs_line(const ns_box *box)
+{
+    const ns_style *s = box->style;
+    if (!s || !box->dom || !ns_css_display_of(s).list_item) return FALSE;
+    const ns_css_value *image = s->values[NS_CSS_LIST_STYLE_IMAGE];
+    char marker[64];
+    double baseline;
+    if (keyword_is(s->values[NS_CSS_LIST_STYLE_TYPE], "none") &&
+        !(image && image->kind == NS_CSS_V_URL))
+        return FALSE;
+    return !box_first_baseline(box, &baseline) &&
+           ns_paint_li_marker_text(box->dom, s, marker, sizeof marker);
+}
+
+static gboolean
 empty_block_collapses_through_at(const ns_box *box, int clear, int depth)
 {
     if (!(box && box->kind == NS_BOX_BLOCK && clear == 0 &&
@@ -22385,6 +22400,8 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
             cursor_y -= text_box_trim_edge(box, child_inherited, TEXT_BOX_TRIM_END, 0);
         cursor_y = MAX(cursor_y, inner_y);
     }
+    if (list_item_marker_needs_line(box))
+        cursor_y = MAX(cursor_y, inner_y + inline_line_height(child_inherited));
 
     if (multicol) {
         g_column_flow = outer_flow;
