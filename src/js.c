@@ -17734,7 +17734,6 @@ ns_window_is_remote(JSValueConst win)
 static JSContext *ns_window_owning_realm(ns_js *js, JSValueConst win);
 static const char *ns_realm_recorded_origin(ns_js *js, JSContext *realm);
 static gboolean ns_realms_same_origin(ns_js *js, JSContext *a, JSContext *b);
-static JSContext *ns_js_main_realm(ns_js *js);
 
 JSContext *
 ns_js_callback_realm(JSContext *ctx, JSValueConst cb)
