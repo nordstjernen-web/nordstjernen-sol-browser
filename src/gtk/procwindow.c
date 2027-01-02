@@ -3629,12 +3629,16 @@ on_site_permission_selected(GObject *dropdown, GParamSpec *pspec, gpointer ud)
     guint sel = gtk_drop_down_get_selected(GTK_DROP_DOWN(dropdown));
     ns_perm_state state = sel == 1 ? NS_PERM_ALLOW
                         : sel == 2 ? NS_PERM_DENY : NS_PERM_ASK;
-    ns_perm_set(origin, kind, state);
+    if (g_object_get_data(dropdown, "ns-perm-private"))
+        ns_perm_set_for_session(origin, kind, state);
+    else
+        ns_perm_set(origin, kind, state);
 }
 
 static void
 site_permission_row(GtkWidget *grid, int row, const char *origin,
-                    ns_perm_kind kind, const char *label)
+                    gboolean private_tab, ns_perm_kind kind,
+                    const char *label)
 {
     GtkWidget *name = gtk_label_new(label);
     gtk_widget_set_halign(name, GTK_ALIGN_START);
@@ -3650,6 +3654,8 @@ site_permission_row(GtkWidget *grid, int row, const char *origin,
     g_object_set_data_full(G_OBJECT(dd), "ns-perm-origin", g_strdup(origin),
                            g_free);
     g_object_set_data(G_OBJECT(dd), "ns-perm-kind", GINT_TO_POINTER(kind));
+    g_object_set_data(G_OBJECT(dd), "ns-perm-private",
+                      GINT_TO_POINTER(private_tab));
     g_signal_connect(dd, "notify::selected",
                      G_CALLBACK(on_site_permission_selected), NULL);
     set_accessible_label(dd, label);
@@ -3683,7 +3689,8 @@ show_site_permissions(ProcWindow *pw)
     gtk_grid_set_row_spacing(GTK_GRID(grid), 6);
     gtk_grid_set_column_spacing(GTK_GRID(grid), 24);
     for (int k = 0; k < NS_CAP_COUNT; k++)
-        site_permission_row(grid, k, origin, (ns_perm_kind)k,
+        site_permission_row(grid, k, origin, ns_proc_view_is_private(v),
+                            (ns_perm_kind)k,
                             ns_i18n(ns_capability_info_get((ns_perm_kind)k)->label));
     gtk_box_append(GTK_BOX(box), grid);
     g_free(origin);

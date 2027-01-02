@@ -175,8 +175,6 @@ int  ns_rproc_shm_commit(unsigned char *at, size_t len);
 int  ns_rproc_http_tick_page(ns_rproc_http *r, ns_rproc_http_tick *out);
 void ns_rproc_http_tick_clear(ns_rproc_http_tick *out);
 char *ns_rproc_http_link_at(ns_rproc_http *r, int x, int y);
-char *ns_rproc_http_link_cursor_at(ns_rproc_http *r, int x, int y,
-                                   char **out_cursor);
 char *ns_rproc_http_clipboard(ns_rproc_http *r);
 char *ns_rproc_http_click(ns_rproc_http *r, int x, int y, int mods);
 char *ns_rproc_http_press(ns_rproc_http *r, int x, int y, int mods,

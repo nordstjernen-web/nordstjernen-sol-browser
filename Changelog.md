@@ -3,6 +3,73 @@ Changelog:
 
 1.0.63-dev:
 ======
+* Forms: resetting a form brings back the option the page marked as
+  selected, also inside an option group. Choosing another option used to
+  overwrite that mark, so a reset fell back to the first option, and
+  defaultSelected changed with the choice.
+* Forms: minlength and maxlength are checked only after the user has edited
+  the field, as the standard says. A form with a short pre-filled value
+  could not be submitted, and a negative limit made every value invalid.
+* Forms: a read-only field no longer takes typing, Backspace or Delete, and
+  typing stops at maxlength. Only pasting respected the limit.
+* Forms: stepping a number field no longer shows rounding noise: 0.2 plus
+  0.1 is 0.3 and not 0.30000000000000004.
+* Image maps: a polygon with more than 32 corners is no longer cut short.
+* Private tabs: a permission given in a private tab is no longer saved to
+  disk.
+* Find in page: Shift+Enter goes to the previous match, as its button says.
+* Printing: a landscape page is no longer turned to portrait.
+* Sound: when the sound helper stops by itself, the next sound starts a new
+  one.
+* CSS: currentColor inside color-mix() and relative colours uses the
+  element's own text colour instead of black, and such colours work in the
+  border, outline, column-rule and text-decoration shorthands.
+* CSS: border-radius accepts a calc() with a division. The slash was taken
+  for the one between the horizontal and vertical radii.
+* CSS: an invalid part now makes the whole flex, margin, padding or border
+  shorthand invalid, and text-decoration without a line removes the line.
+* CSS: auto margins above and below an item work in a wrapping flex
+  container.
+* CSS grid: an item placed in an earlier column goes to the next row, an
+  item that spans columns includes the space added by justify-content, and
+  empty auto-fit columns given in percent collapse.
+* Painting: content clipped by rounded corners follows the inner edge of the
+  border, and an SVG marker without orient is not turned.
+* Tables: rowIndex, sectionRowIndex and cellIndex give the real position,
+  and insertRow(), deleteRow(), createTHead() and the like act on the
+  table's own rows, not on those of a table inside it, and report a wrong
+  index.
+* JavaScript: errors from crypto.subtle, permissions, the clipboard,
+  AbortSignal.timeout() and other APIs are real DOMException or TypeError
+  objects.
+* XMLHttpRequest: response gives the text received so far while loading, and
+  a JSON reply that starts with a byte order mark is read.
+* CloseWatcher: close is sent once, cancel is sent first, and a destroyed
+  watcher stays silent.
+* EventSource: the event target is the EventSource itself, listener objects
+  and once work, and the last event ID changes only when an event is
+  complete.
+* EventSource and WebSocket: messages that arrive faster than the page can
+  handle them wait instead of being dropped.
+* Web Audio: disconnect() without arguments works, a source that was not
+  started is silent in an offline render, low-shelf and high-shelf filters
+  work, and the filter defaults match the standard.
+* Content Security Policy: a source of * with a port, and the secure version
+  of 'self' or of an http: source, are allowed. Preloaded images and fonts
+  are checked against img-src and font-src.
+* Network: a compressed reply made of several gzip parts is read in full
+  when a part starts in a later piece, a 304 reply that sets a cookie still
+  shows the cached page, and a data: URL may contain a plain percent sign.
+* Cookies: with cookies turned off, scripts can no longer set or read them.
+* Web Cryptography: verifying an ECDSA signature of the wrong length gives
+  false instead of an error.
+* IndexedDB: a write that could not be committed is reported as an error.
+* Text encoding: charset= counts only in a meta tag, not in a comment or a
+  link.
+* Picture-in-picture and the presentation modes are on video elements only,
+  not on audio.
+* Code that nothing used is removed, and helpers that existed in several
+  copies are shared.
 * The build file, threat model and guidelines for OSS Scanner (`.oss-scanner/`)
   are removed: the project is not part of that program.
 * Documentation: the outdated development plan, `NORDSTJERNEN.md`, is removed.
