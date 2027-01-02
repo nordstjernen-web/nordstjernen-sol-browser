@@ -55,6 +55,62 @@ PROBE_SCRIPT = ("<script>addEventListener('load', function () { var go = functio
                 " d.setAttribute('%s', %s); }, %d); };"
                 " (document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()).then(go, go); });"
                 "</script>")
+EXPLAIN = r"""(function (path, up) {
+  var props = %s;
+  function at(p) {
+    return p.split('/').slice(1).reduce(function (e, i) { return e && e.children[+i]; }, document.body);
+  }
+  function info(p, role) {
+    var e = at(p);
+    if (!e) return null;
+    var r = e.getBoundingClientRect(), s = getComputedStyle(e), style = {};
+    props.forEach(function (k) { style[k] = s.getPropertyValue(k); });
+    var cls = typeof e.className === 'string' && e.className.trim() ? '.' + e.className.trim().split(/\s+/).slice(0, 2).join('.') : '';
+    return {path: p, role: role, name: e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') + cls,
+            box: [r.left, r.top + scrollY, r.width, r.height], style: style,
+            text: e.childElementCount ? '' : e.textContent.trim().slice(0, 40)};
+  }
+  var out = [], steps = path.split('/'), last = +steps[steps.length - 1];
+  for (var k = Math.min(up, steps.length - 1); k > 0; k--) out.push(info(steps.slice(0, -k).join('/'), 'ancestor'));
+  for (var i = Math.max(0, last - 2); steps.length > 1 && i < last; i++)
+    out.push(info(steps.slice(0, -1).concat(i).join('/'), 'before it'));
+  out.push(info(path, 'element'));
+  var e = at(path);
+  for (var c = 0; e && c < Math.min(e.childElementCount, 12); c++) out.push(info(path + '/' + c, 'child'));
+  return JSON.stringify(out.filter(Boolean));
+})(%s, %d)"""
+EXPLAIN_RULES = r"""(function (path, props) {
+  var e = path.split('/').slice(1).reduce(function (e, i) { return e && e.children[+i]; }, document.body), out = [];
+  if (!e) return '[]';
+  function declares(style) {
+    return props.some(function (p) { return style.getPropertyValue(p) !== ''; });
+  }
+  function walk(rules, where) {
+    for (var i = 0; i < rules.length; i++) {
+      var r = rules[i], condition = r.conditionText || '';
+      if (r.media && !matchMedia(r.media.mediaText).matches) continue;
+      try {
+        if (r.selectorText && e.matches(r.selectorText) && declares(r.style))
+          out.push(where + r.selectorText + ' { ' + r.style.cssText + ' }');
+      } catch (x) {}
+      if (r.cssRules) walk(r.cssRules, where + (condition ? '[' + condition + '] ' : ''));
+    }
+  }
+  if (e.style && declares(e.style)) out.push('style attribute { ' + e.style.cssText + ' }');
+  for (var k = 0; k < document.styleSheets.length; k++) walk(document.styleSheets[k].cssRules, '');
+  return JSON.stringify(out);
+})(%s, %s)"""
+EXPLAINED_PROPS = (
+    "display position float clear box-sizing min-width max-width min-height max-height margin-top margin-right "
+    "margin-bottom margin-left padding-top padding-right padding-bottom padding-left border-top-width "
+    "border-right-width border-bottom-width border-left-width top right bottom left overflow-x overflow-y "
+    "font-family font-size font-weight font-style line-height letter-spacing word-spacing white-space "
+    "word-break overflow-wrap text-align text-indent text-transform vertical-align flex-direction flex-wrap "
+    "flex-grow flex-shrink flex-basis align-items align-self align-content justify-content justify-items "
+    "justify-self order row-gap column-gap grid-template-columns grid-template-rows grid-auto-flow "
+    "grid-column-start grid-column-end grid-row-start grid-row-end aspect-ratio object-fit table-layout "
+    "border-collapse border-spacing column-count column-width list-style-type list-style-position direction "
+    "writing-mode transform zoom contain visibility content-visibility").split()
 STILL = "<style>*,*::before,*::after{animation:none!important;transition:none!important}</style>"
 SERIALIZE = r"""new Promise(done => setTimeout(() => {
   for (const el of document.querySelectorAll('input, textarea, select')) {
@@ -1215,6 +1271,77 @@ class ChromeLoads:
                 del self.cdp.events[:]
 
 
+def ns_eval(binary, url, script, a):
+    home = tempfile.mkdtemp(prefix="sitebench-ns-")
+    try:
+        proc = subprocess.run([binary, "--headless", "--viewport=%dx%d" % (a.vw, a.vh), "--settle-ms=%d" % a.settle_ms,
+                               "--dump=none", "--eval=" + script, url], stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, env=isolated_env(home, a.locale), timeout=a.timeout)
+        text = proc.stdout.decode("utf-8", "replace")
+        return text[6:] if text.startswith("eval: ") else text
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def css_numbers(value):
+    return re.sub(r"-?\d+(?:\.\d+)?", lambda m: "%g" % round(float(m.group(0)), 1), value.replace('"', "").strip())
+
+
+def differing_styles(ch, ns):
+    return [p for p in EXPLAINED_PROPS if p in ns["style"] and css_numbers(ch["style"][p]) != css_numbers(ns["style"][p])]
+
+
+def explain_box(box):
+    return "%g,%g %g×%g" % tuple(round(v, 1) for v in box)
+
+
+def explain_lines(site, path, ch, ns, label):
+    ours = {e["path"]: e for e in ns}
+    lines = ["# %s %s: Chrome and %s" % (site, path, label), "",
+             "| | Element | Chrome | %s | Styles that differ |" % label, "| --- | --- | --- | --- | --- |"]
+    for e in ch:
+        mine = ours.get(e["path"])
+        moved = mine and any(abs(x - y) > TOL for x, y in zip(e["box"], mine["box"]))
+        styles = ["%s: %s → %s" % (p, e["style"][p], mine["style"][p]) for p in differing_styles(e, mine)] if mine else []
+        lines.append("| %s | `%s` %s%s | %s | %s | %s |" % (
+            e["role"], e["path"], e["name"], " “%s”" % e["text"] if e["text"] else "", explain_box(e["box"]),
+            ("**%s**" if moved else "%s") % explain_box(mine["box"]) if mine else "missing",
+            "; ".join(styles).replace("|", "\\|")))
+    return lines
+
+
+def cmd_explain(a):
+    names, _ = prepare(a)
+    if a.site not in names:
+        fail("no snapshot of %s under %s" % (a.site, a.snapshots))
+    httpd, base_url = serve(a.snapshots, a.settle_ms)
+    url = base_url + urllib.parse.quote(a.site) + "/index.html"
+    script = EXPLAIN % (json.dumps(EXPLAINED_PROPS), json.dumps(a.path), a.up)
+    chrome = ChromeLoads(a.chrome, a)
+
+    def in_chrome(cdp, s, times):
+        run = lambda js: json.loads(cdp.call("Runtime.evaluate", {"expression": js, "returnByValue": True},
+                                             session=s)["result"]["value"])
+        boxes = run(script)
+        return boxes, run(EXPLAIN_RULES % (json.dumps(a.path), json.dumps(EXPLAINED_PROPS + ["width", "height"])))
+
+    try:
+        measured, err = chrome.visit(url, in_chrome)
+        if err:
+            fail("Chrome: " + err)
+        ns = json.loads(ns_eval(a.bin, url, script, a) or "[]")
+    finally:
+        chrome.close()
+        httpd.shutdown()
+    boxes, rules = measured
+    if not any(e["path"] == a.path for e in boxes):
+        fail("%s has no element %s (paths are in the score report, such as b/1/3)" % (a.site, a.path))
+    lines = explain_lines(a.site, a.path, boxes, ns, a.label)
+    lines += ["", "Rules that size and place it in Chrome:", ""] + ["- `%s`" % r[:400].replace("`", "'") for r in rules]
+    print("\n".join(lines))
+    return 0
+
+
 def median(values):
     values = sorted(v for v in values if v is not None)
     if not values:
@@ -1728,6 +1855,13 @@ def main():
     g.add_argument("--labels", default=None, help="names of the builds (default: nordstjernen, or before,after)")
     g.add_argument("--max-height", type=int, default=8000, help="compare the page down to this many pixels")
     g.set_defaults(jobs=1)
+    e = sub.add_parser("explain", parents=[shared],
+                       help="show one element, its surroundings and its rules in Chrome and in a build")
+    e.add_argument("site")
+    e.add_argument("path", help="element path as the reports print it, such as b/1/3/0")
+    e.add_argument("--bin", default=os.environ.get("NS_BIN") or default_binary())
+    e.add_argument("--label", default="nordstjernen")
+    e.add_argument("--up", type=int, default=2, help="ancestors to show")
     a = p.parse_args()
     a.only = {x for x in a.only.split(",") if x}
     if a.cmd == "freeze":
@@ -1759,10 +1893,12 @@ def main():
             if not os.access(binary, os.X_OK):
                 p.error("not an executable: %s" % binary)
         return cmd_perf(a) if a.cmd == "perf" else cmd_paint(a)
-    if a.cmd == "score":
+    if a.cmd in ("score", "explain"):
         if not os.access(a.bin, os.X_OK):
             p.error("not an executable: %s" % a.bin)
-        return cmd_score(a)
+        if a.cmd == "explain" and not re.fullmatch(r"b(/\d+)*", a.path):
+            p.error("a path looks like b/1/3/0, not %s" % a.path)
+        return cmd_score(a) if a.cmd == "score" else cmd_explain(a)
     return cmd_freeze(a)
 
 

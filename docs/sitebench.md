@@ -471,7 +471,19 @@ scripts/sitebench/snapshot.py paint                        # builddir's build ag
 scripts/sitebench/snapshot.py paint /path/to/old/nordstjernen builddir/src/gtk/nordstjernen
 ```
 
-Both commands exit with status 2 on usage errors and when they fail to
+- `explain` shows one element in both browsers, for finding out why it
+  differs. It takes a site and an element path as the reports print it, and
+  prints the boxes of the element, its `--up` nearest ancestors (default 2),
+  the two siblings before it and its first twelve children, with the computed
+  styles that differ between the two browsers, then the rules that give the
+  element its size and place in Chrome. It loads the page once in each
+  browser and takes a second or two.
+
+```sh
+scripts/sitebench/snapshot.py explain cpan b/0/0/2/0/0/0
+```
+
+These commands exit with status 2 on usage errors and when they fail to
 run at all.
 
 Both reports (`sitebench-out/report/snapshots.md` and `snapshots.json`)
