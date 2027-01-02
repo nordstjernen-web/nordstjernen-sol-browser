@@ -33403,10 +33403,12 @@ ns_port_bridge_send(JSContext *ctx, JSValueConst port, guint64 id,
         JS_FreeValue(ctx, bridge_worker);
         return JS_UNDEFINED;
     }
+    ns_worker_host_ref(host);
     gboolean bad_transfer = FALSE;
     ns_worker_walk_transfers(ctx, argc, argv, FALSE, &bad_transfer, NULL,
                              bridge_worker);
     if (bad_transfer) {
+        ns_worker_host_unref(host);
         JS_FreeValue(ctx, bridge_worker);
         return ns_throw_dom_exception(ctx, "DataCloneError", 25,
             "MessagePort.postMessage: a value in the transfer list is not "
@@ -33416,6 +33418,7 @@ ns_port_bridge_send(JSContext *ctx, JSValueConst port, guint64 id,
     ns_worker_message *msg = ns_worker_message_new(ctx, host, argv[0], ports);
     JS_FreeValue(ctx, ports);
     if (!msg) {
+        ns_worker_host_unref(host);
         JS_FreeValue(ctx, bridge_worker);
         return JS_EXCEPTION;
     }
@@ -33423,6 +33426,7 @@ ns_port_bridge_send(JSContext *ctx, JSValueConst port, guint64 id,
     ns_worker_walk_transfers(ctx, argc, argv, TRUE, NULL, msg, bridge_worker);
     JS_FreeValue(ctx, bridge_worker);
     ns_worker_msg_send(host, msg, to_owner);
+    ns_worker_host_unref(host);
     return JS_UNDEFINED;
 }
 
@@ -33432,18 +33436,25 @@ ns_worker_post_message(JSContext *ctx, JSValueConst this_val,
 {
     ns_worker_host *host = JS_GetOpaque(this_val, ns_worker_class_id);
     if (!host || argc < 1 || g_atomic_int_get(&host->closing)) return JS_UNDEFINED;
+    ns_worker_host_ref(host);
     gboolean bad_transfer = FALSE;
     ns_worker_walk_transfers(ctx, argc, argv, FALSE, &bad_transfer, NULL,
                              this_val);
-    if (bad_transfer)
+    if (bad_transfer) {
+        ns_worker_host_unref(host);
         return ns_throw_dom_exception(ctx, "DataCloneError", 25,
             "Worker.postMessage: a value in the transfer list is not transferable");
+    }
     JSValue ports = ns_worker_transfer_ports(ctx, argc, argv);
     ns_worker_message *msg = ns_worker_message_new(ctx, host, argv[0], ports);
     JS_FreeValue(ctx, ports);
-    if (!msg) return JS_EXCEPTION;
+    if (!msg) {
+        ns_worker_host_unref(host);
+        return JS_EXCEPTION;
+    }
     ns_worker_walk_transfers(ctx, argc, argv, TRUE, NULL, msg, this_val);
     ns_worker_msg_send(host, msg, FALSE);
+    ns_worker_host_unref(host);
     return JS_UNDEFINED;
 }
 
@@ -35623,8 +35634,10 @@ ns_shared_worker_ctor(JSContext *ctx, JSValueConst this_val, int argc,
                                                  name ? name : "",
                                                  base_url ? base_url : abs_url,
                                                  is_module);
+    ns_worker_host_ref(host);
     ns_shared_worker_add_client(ctx, host, obj);
     ns_shared_worker_connect(ctx, host, port);
+    ns_worker_host_unref(host);
     JS_FreeValue(ctx, port);
     return obj;
 }
