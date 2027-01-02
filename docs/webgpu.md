@@ -185,6 +185,10 @@ must be mapped, the offset must be a multiple of 8, the size a multiple of
 an `OperationError` in JavaScript. The wrapper tracks the mapped range
 from `mappedAtCreation`, `mapAsync()` and `unmap()`/`destroy()`.
 
+The page writes to a private copy of the range. `unmap()` and `destroy()`
+ask wgpu-native for the mapped memory again before they copy it back,
+because wgpu frees the mapping by itself when it loses the device.
+
 ### Shader validation and bounds checks
 
 WebGPU never hands page shaders to a GPU driver: wgpu-native parses the

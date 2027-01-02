@@ -70,6 +70,11 @@ Changelog:
   not on audio.
 * Code that nothing used is removed, and helpers that existed in several
   copies are shared.
+* Security: WebGPU no longer writes to buffer memory the graphics library
+  may already have freed. Data a page wrote to a mapped buffer was copied
+  back through an address kept from `getMappedRange()`, which is no longer
+  valid once the library has lost the device. `getMappedRange()` on a
+  destroyed device throws an `OperationError`; it ended the tab.
 * The build file, threat model and guidelines for OSS Scanner (`.oss-scanner/`)
   are removed: the project is not part of that program.
 * Documentation: the outdated development plan, `NORDSTJERNEN.md`, is removed.

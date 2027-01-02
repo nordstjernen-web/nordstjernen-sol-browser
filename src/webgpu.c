@@ -68,7 +68,7 @@ typedef struct {
 
 typedef struct { WGPUErrorType type; char *message; } ns_wg_pending_error;
 typedef struct { WGPUQueue queue; ns_wg_error_sink *sink; } ns_wg_queue;
-typedef struct { JSValue ab; uint8_t *mapped; size_t size; } ns_wg_mapped_range;
+typedef struct { JSValue ab; size_t offset; size_t size; } ns_wg_mapped_range;
 typedef struct { WGPUBuffer buffer; uint64_t size; uint32_t usage; WGPUDevice device; GArray *mapped_ranges; gboolean mapped; uint64_t map_offset; uint64_t map_size; uint32_t map_mode; } ns_wg_buffer;
 typedef struct { WGPUQuerySet qs; } ns_wg_queryset;
 typedef struct { WGPUComputePipeline pipe; } ns_wg_compute_pipe;
@@ -771,11 +771,13 @@ wg_buffer_detach_ranges(JSContext *ctx, ns_wg_buffer *b)
             ns_wg_mapped_range *r = &g_array_index(b->mapped_ranges, ns_wg_mapped_range, i);
             size_t len = 0;
             uint8_t *data = JS_GetArrayBuffer(ctx, &len, r->ab);
-            if (!data)
+            if (!data) {
                 JS_FreeValue(ctx, JS_GetException(ctx));
-            else if (memory_live && b->map_mode == WGPUMapMode_Write &&
-                     len == r->size)
-                memcpy(r->mapped, data, len);
+            } else if (memory_live && b->map_mode == WGPUMapMode_Write &&
+                       len == r->size) {
+                void *mapped = wgpuBufferGetMappedRange(b->buffer, r->offset, len);
+                if (mapped) memcpy(mapped, data, len);
+            }
             JS_DetachArrayBuffer(ctx, r->ab);
             JS_FreeValue(ctx, r->ab);
         }
@@ -842,6 +844,9 @@ wg_buffer_getMappedRange(JSContext *ctx, JSValueConst this_val,
     if (argc >= 2 && !JS_IsUndefined(argv[1]) &&
         JS_ToInt64(ctx, &size, argv[1]) < 0)
         return JS_EXCEPTION;
+    if (wg_device_was_destroyed(b->device))
+        return JS_ThrowTypeError(ctx,
+            "OperationError: getMappedRange: the device was destroyed");
     if (offset < 0 || (offset & 7))
         return JS_ThrowTypeError(ctx,
             "OperationError: getMappedRange: offset must be a non-negative "
@@ -873,7 +878,7 @@ wg_buffer_getMappedRange(JSContext *ctx, JSValueConst this_val,
     }
     if (!b->mapped_ranges)
         b->mapped_ranges = g_array_new(FALSE, FALSE, sizeof(ns_wg_mapped_range));
-    ns_wg_mapped_range range = { JS_DupValue(ctx, ab), (uint8_t *)p, (size_t)sz };
+    ns_wg_mapped_range range = { JS_DupValue(ctx, ab), (size_t)offset, (size_t)sz };
     g_array_append_val(b->mapped_ranges, range);
     return ab;
 }
