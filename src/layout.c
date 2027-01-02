@@ -97,6 +97,27 @@ ns_inline_text_indent_px(const ns_box *run, const ns_style *s, double basis)
     return run && run->inline_split_tail ? 0 : ns_text_indent_px(s, basis);
 }
 
+double
+ns_inline_origin_dx(const ns_box *run, const ns_style *s, double basis)
+{
+    double indent = ns_inline_text_indent_px(run, s, basis);
+    return indent < 0 &&
+           !ns_css_keyword_is(s->values[NS_CSS_DIRECTION], "rtl") ? indent : 0;
+}
+
+void
+ns_inline_layout_set_line_width(NsPangoLayout *layout, const ns_box *run,
+                                const ns_style *s, double content_width,
+                                gboolean unwrapped)
+{
+    double indent = ns_inline_text_indent_px(run, s, content_width);
+    ns_pango_layout_set_width(layout, unwrapped ? -1
+        : ns_paint_layout_width_units(content_width + MAX(-indent, 0)));
+    if (indent != 0)
+        ns_pango_layout_set_indent(layout,
+            ns_paint_int_saturate(indent * NS_PANGO_SCALE));
+}
+
 static double
 ns_text_indent_px(const ns_style *s, double basis)
 {
@@ -10291,17 +10312,11 @@ inline_layout(ns_box *box, double content_width, const ns_style *parent_style)
         parent_style ? parent_style->values[NS_CSS_WHITE_SPACE] : NULL, "nowrap") ||
         keyword_is(parent_style ? parent_style->values[NS_CSS_WHITE_SPACE] : NULL, "pre");
     gboolean ellip = ns_paint_run_ellipsizes(box, parent_style);
-    if (ws_nowrap && !ellip)
-        ns_pango_layout_set_width(layout, -1);
-    else
-        ns_pango_layout_set_width(layout, ns_paint_layout_width_units(content_width));
+    ns_inline_layout_set_line_width(layout, box, parent_style, content_width,
+                                    ws_nowrap && !ellip);
     ns_pango_layout_set_wrap(layout, ns_paint_wrap_mode_for_box(box, parent_style));
     if (!(box->inline_atomics && box->inline_atomics->len > 0))
         ns_paint_apply_css_line_spacing(layout, parent_style);
-    {
-        double ti = ns_inline_text_indent_px(box, parent_style, content_width);
-        if (ti > 0) ns_pango_layout_set_indent(layout, ns_paint_int_saturate(ti * NS_PANGO_SCALE));
-    }
     if (ellip)
         ns_pango_layout_set_ellipsize(layout,
                                       ns_paint_ellipsize_mode(parent_style));
@@ -10370,7 +10385,7 @@ inline_layout(ns_box *box, double content_width, const ns_style *parent_style)
     if (line_count > 1 && inline_run_ends_in_abs_line(box))
         line_heights[--flow_lines] = 0;
     if (g_abs_static && g_abs_ph_set && box->inline_atomics) {
-        double indent = ns_inline_text_indent_px(box, parent_style, content_width);
+        double origin_dx = ns_inline_origin_dx(box, parent_style, content_width);
         for (guint i = 0; i < box->inline_atomics->len; i++) {
             const ns_inline_atomic *a =
                 &g_array_index(box->inline_atomics, ns_inline_atomic, i);
@@ -10392,7 +10407,7 @@ inline_layout(ns_box *box, double content_width, const ns_style *parent_style)
                              (gsize)line->start_index < a->byte_off &&
                              line_index < line_count;
             st->run   = box;
-            st->rel_x = indent + (double)pos.x / NS_PANGO_SCALE;
+            st->rel_x = origin_dx + (double)pos.x / NS_PANGO_SCALE;
             st->at_block_start = a->box->static_below_line;
             st->rel_y = below ? line_y + line_heights[line_index] : line_y;
             st->byte_off = a->byte_off;
@@ -10457,9 +10472,8 @@ inline_layout(ns_box *box, double content_width, const ns_style *parent_style)
             if (!ns_pango_layout_iter_next_line(iter)) break;
         }
         ns_pango_layout_iter_free(iter);
-        double text_x0 = box->x;
-        double ti = ns_inline_text_indent_px(box, parent_style, content_width);
-        if (ti < 0) text_x0 += ti;
+        double text_x0 = box->x +
+            ns_inline_origin_dx(box, parent_style, content_width);
         for (guint i = 0; i < box->inline_atomics->len; i++) {
             const ns_inline_atomic *a =
                 &g_array_index(box->inline_atomics, ns_inline_atomic, i);
@@ -10528,15 +10542,11 @@ inline_box_hit_layout(const ns_box *box, const ns_style *parent_style,
         parent_style ? parent_style->values[NS_CSS_WHITE_SPACE] : NULL;
     gboolean unwrapped = (keyword_is(ws, "nowrap") || keyword_is(ws, "pre")) &&
                          !ns_paint_run_ellipsizes(box, parent_style);
-    ns_pango_layout_set_width(layout, unwrapped
-        ? -1 : ns_paint_layout_width_units(box->content_width));
+    ns_inline_layout_set_line_width(layout, box, parent_style,
+                                    box->content_width, unwrapped);
     ns_pango_layout_set_wrap(layout, ns_paint_wrap_mode_for_box(box, parent_style));
     if (!(box->inline_atomics && box->inline_atomics->len > 0))
         ns_paint_apply_css_line_spacing(layout, parent_style);
-    {
-        double ti = ns_inline_text_indent_px(box, parent_style, box->content_width);
-        if (ti > 0) ns_pango_layout_set_indent(layout, ns_paint_int_saturate(ti * NS_PANGO_SCALE));
-    }
     if (ns_paint_run_ellipsizes(box, parent_style))
         ns_pango_layout_set_ellipsize(layout,
                                       ns_paint_ellipsize_mode(parent_style));
@@ -10553,6 +10563,7 @@ inline_box_hit_layout(const ns_box *box, const ns_style *parent_style,
     ns_paint_apply_text_align(layout, parent_style);
     ns_paint_align_unwrapped_lines(layout, box->content_width);
     ns_paint_start_align_overflow(layout);
+    *local_x -= ns_inline_origin_dx(box, parent_style, box->content_width);
     ns_inline_unshift_point(box, layout, local_x, local_y);
     return layout;
 }
@@ -13300,6 +13311,19 @@ text_input_intrinsic_width(const ns_box *box)
 
 static double ratio_transferred_width(const ns_box *box);
 
+static double
+widest_line_with_hanging_first(NsPangoLayout *layout, double indent)
+{
+    double widest = 0, shift = indent;
+    for (GSList *l = ns_pango_layout_get_lines_readonly(layout); l; l = l->next) {
+        NsPangoRectangle line;
+        ns_pango_layout_line_get_extents(l->data, NULL, &line);
+        widest = MAX(widest, text_width_px(line.width) + shift);
+        shift = 0;
+    }
+    return widest;
+}
+
 static void
 set_first_line_indent(NsPangoLayout *layout, const ns_box *run,
                       const ns_style *parent_style)
@@ -13377,6 +13401,8 @@ measure_natural_width(ns_box *box, const ns_style *parent_style)
                                           (slack + indent) * NS_PANGO_SCALE);
                 if (fw > pw) pw = fw;
             }
+        } else if (indent < 0) {
+            pw = widest_line_with_hanging_first(layout, indent) + slack;
         }
         if (box->inline_atomics) {
             for (guint ai = 0; ai < box->inline_atomics->len; ai++) {
@@ -13768,7 +13794,8 @@ measure_min_width(ns_box *box, const ns_style *parent_style)
         gboolean ranges_differ = FALSE;
         NsPangoWrapMode wrap = ns_paint_min_content_wrap(
             i18n, box, parent_style, &ranges_differ);
-        gboolean indented = ns_inline_text_indent_px(box, parent_style, 0) > 0;
+        double indent = ns_inline_text_indent_px(box, parent_style, 0);
+        gboolean indented = indent != 0;
         gboolean by_units = (wrap == NS_PANGO_WRAP_CHAR || ranges_differ) &&
                             !indented;
         double fast = wrap != NS_PANGO_WRAP_WORD || ranges_differ || indented
@@ -13799,6 +13826,8 @@ measure_min_width(ns_box *box, const ns_style *parent_style)
         double pw;
         if (by_units) {
             pw = layout_widest_unbreakable_px(layout, wrap, box);
+        } else if (indent < 0) {
+            pw = widest_line_with_hanging_first(layout, indent);
         } else {
             ns_text_measure m;
             text_measure(layout, &m);
