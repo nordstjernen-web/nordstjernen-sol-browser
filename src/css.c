@@ -1853,6 +1853,8 @@ font_family_substitute(const char *token)
              g_str_has_prefix(lo, "roboto") ||
              g_str_has_prefix(lo, "optimistic text"))
         ret = g_strdup("sans-serif");
+    else if (strcmp(lo, "courier") == 0)
+        ret = g_strdup("Courier New");
     g_free(lo);
     return ret;
 }
@@ -2158,7 +2160,7 @@ font_family_resolve(const char *css_family)
     }
     if (!list->len)
         font_family_list_add(list, platform_family_for_generic(
-                                       substitute ? substitute : "sans-serif"));
+                                       substitute ? substitute : "serif"));
     g_free(substitute);
     return g_string_free(list, FALSE);
 }
