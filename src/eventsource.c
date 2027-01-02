@@ -160,6 +160,7 @@ typedef struct {
     char       *last_id;
     gboolean    past_first_line;
     long        status;
+    gboolean    in_block;
     gboolean    opened;
     gboolean    fatal;
     gboolean    is_event_stream;
@@ -301,7 +302,7 @@ ns_es_header_cb(char *buffer, size_t size, size_t nitems, void *userdata)
     ns_es_parse *p = userdata;
     if (size != 0 && nitems > G_MAXSIZE / size) return 0;
     size_t total = size * nitems;
-    if (total >= 5 && !g_ascii_strncasecmp(buffer, "HTTP/", 5)) {
+    if (ns_net_header_begins_response(buffer, total, &p->in_block)) {
         long code = 0;
         const char *sp = memchr(buffer, ' ', total);
         if (sp) {

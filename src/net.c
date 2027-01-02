@@ -101,6 +101,7 @@ typedef struct ns_header_ctx {
     GString *raw;
     long     status;
     gboolean http1;
+    gboolean in_block;
     gboolean body_framed;
     gboolean set_cookie_seen;
     char    *clear_site_data;
@@ -3183,6 +3184,20 @@ ns_header_clear_site_data(ns_header_ctx *hc)
     }
 }
 
+gboolean
+ns_net_header_begins_response(const char *line, gsize len, gboolean *in_block)
+{
+    if (len <= 2) *in_block = FALSE;
+    if (*in_block || len < 6 || g_ascii_strncasecmp(line, "HTTP/", 5) != 0 ||
+        !g_ascii_isdigit(line[5]))
+        return FALSE;
+    gsize end = 6;
+    while (end < len && (g_ascii_isdigit(line[end]) || line[end] == '.')) end++;
+    *in_block = end + 1 < len && (line[end] == ' ' || line[end] == '\t') &&
+                g_ascii_isdigit(line[end + 1]);
+    return *in_block;
+}
+
 static size_t
 ns_header_cb(char *buffer, size_t size, size_t nitems, void *userdata)
 {
@@ -3191,7 +3206,7 @@ ns_header_cb(char *buffer, size_t size, size_t nitems, void *userdata)
         return 0;
     size_t bytes = size * nitems;
 
-    if (bytes >= 5 && g_ascii_strncasecmp(buffer, "HTTP/", 5) == 0) {
+    if (ns_net_header_begins_response(buffer, bytes, &hc->in_block)) {
         if (hc->raw) g_string_set_size(hc->raw, 0);
         g_clear_pointer(&hc->content_encoding, g_free);
         g_clear_pointer(&hc->clear_site_data, g_free);

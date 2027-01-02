@@ -111,6 +111,9 @@ typedef struct ns_response {
 
 void ns_response_free(ns_response *resp);
 
+gboolean ns_net_header_begins_response(const char *line, gsize len,
+                                       gboolean *in_block);
+
 char *ns_build_error_page(const char *url, long status,
                           const char *transport_error);
 

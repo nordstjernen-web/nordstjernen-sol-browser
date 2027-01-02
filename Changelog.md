@@ -3,6 +3,10 @@ Changelog:
 
 1.0.64-dev:
 ======
+* Security: a response header whose name starts with `HTTP/` is no longer
+  taken for the start of a new response. It made the browser forget the
+  headers before it, such as `Cross-Origin-Resource-Policy`, and the
+  compression of the body.
 * Security: going back to a page kept in memory brings back its
   Content-Security-Policy, Referrer-Policy, `Cross-Origin-Embedder-Policy`
   and `Connection-Allowlist`. Another page of the same site opened in between
