@@ -27300,11 +27300,14 @@ ns_css_stylesheet_has_active_rules(const ns_css_stylesheet *sh)
     return sh && sh->has_active_rules;
 }
 
+static void incr_struct_keys_forget_sheet(const ns_css_stylesheet *sheet);
+
 void
 ns_css_stylesheet_free(ns_css_stylesheet *s)
 {
     if (g_highlight_rules) g_array_set_size(g_highlight_rules, 0);
     if (!s || s->cached) return;
+    incr_struct_keys_forget_sheet(s);
     if (s->rules) g_ptr_array_free(s->rules, TRUE);
     if (s->imports) g_array_free(s->imports, TRUE);
     if (s->layers) g_hash_table_destroy(s->layers);
@@ -40065,16 +40068,10 @@ incr_struct_keys_extend(const ns_css_stylesheet *ua,
     return TRUE;
 }
 
-static gboolean
-incr_ensure_struct_keys(const ns_css_stylesheet *ua,
-                        const ns_css_stylesheet *const *author, gsize n,
-                        guint64 sig)
+static void
+incr_struct_keys_rebuild(const ns_css_stylesheet *ua,
+                         const ns_css_stylesheet *const *author, gsize n)
 {
-    if (g_struct_ready && g_struct_sig == sig) return TRUE;
-    if (incr_struct_keys_extend(ua, author, n)) {
-        g_struct_sig = sig;
-        return TRUE;
-    }
     if (g_struct_serials) g_hash_table_remove_all(g_struct_serials);
     else g_struct_serials = g_hash_table_new_full(g_int64_hash, g_int64_equal,
                                                   g_free, NULL);
@@ -40166,9 +40163,89 @@ incr_ensure_struct_keys(const ns_css_stylesheet *ua,
     }
     incr_own_attr_deps(g_struct_attrs);
     incr_own_attr_deps(g_struct_anc_attrs);
-    g_struct_sig = sig;
     g_struct_ready = TRUE;
-    return FALSE;
+}
+
+typedef struct incr_pending_sheet {
+    const ns_css_stylesheet *sheet;
+    guint64 serial;
+} incr_pending_sheet;
+
+static GArray *g_struct_pending;
+static guint64 g_struct_pending_sig;
+
+static void
+incr_struct_keys_defer_sheet(const ns_css_stylesheet *sheet)
+{
+    if (!sheet || (g_struct_ready && g_struct_serials &&
+                   g_hash_table_contains(g_struct_serials, &sheet->serial)))
+        return;
+    for (guint i = 0; i < g_struct_pending->len; i++) {
+        const incr_pending_sheet *p =
+            &g_array_index(g_struct_pending, incr_pending_sheet, i);
+        if (p->sheet == sheet && p->serial == sheet->serial) return;
+    }
+    incr_pending_sheet pending = { sheet, sheet->serial };
+    g_array_append_val(g_struct_pending, pending);
+}
+
+static void
+incr_struct_keys_defer(const ns_css_stylesheet *ua,
+                       const ns_css_stylesheet *const *author, gsize n,
+                       guint64 sig)
+{
+    if (!g_struct_pending)
+        g_struct_pending = g_array_new(FALSE, FALSE, sizeof(incr_pending_sheet));
+    incr_struct_keys_defer_sheet(ua);
+    for (gsize i = 0; i < n; i++) incr_struct_keys_defer_sheet(author[i]);
+    g_struct_pending_sig = sig;
+}
+
+static void
+incr_struct_keys_forget_sheet(const ns_css_stylesheet *sheet)
+{
+    for (guint i = 0; g_struct_pending && i < g_struct_pending->len; i++) {
+        incr_pending_sheet *p =
+            &g_array_index(g_struct_pending, incr_pending_sheet, i);
+        if (p->sheet == sheet) p->sheet = NULL;
+    }
+}
+
+static void
+incr_struct_keys_flush(void)
+{
+    if (!g_struct_pending || g_struct_pending->len == 0) return;
+    g_autoptr(GPtrArray) sheets = g_ptr_array_new();
+    gboolean intact = TRUE;
+    for (guint i = 0; i < g_struct_pending->len; i++) {
+        const incr_pending_sheet *p =
+            &g_array_index(g_struct_pending, incr_pending_sheet, i);
+        if (p->sheet && p->sheet->serial == p->serial)
+            g_ptr_array_add(sheets, (gpointer)p->sheet);
+        else
+            intact = FALSE;
+    }
+    g_array_set_size(g_struct_pending, 0);
+    const ns_css_stylesheet *const *list =
+        (const ns_css_stylesheet *const *)sheets->pdata;
+    if (!intact)
+        g_struct_ready = FALSE;
+    else if (!incr_struct_keys_extend(NULL, list, sheets->len))
+        incr_struct_keys_rebuild(NULL, list, sheets->len);
+    g_struct_sig = g_struct_pending_sig;
+}
+
+static gboolean
+incr_ensure_struct_keys(const ns_css_stylesheet *ua,
+                        const ns_css_stylesheet *const *author, gsize n,
+                        guint64 sig)
+{
+    incr_struct_keys_flush();
+    if (g_struct_ready && g_struct_sig == sig) return TRUE;
+    gboolean extended = incr_struct_keys_extend(ua, author, n);
+    if (!extended) incr_struct_keys_rebuild(ua, author, n);
+    g_struct_sig = sig;
+    return extended;
 }
 
 static gboolean
@@ -40746,6 +40823,7 @@ ns_css_mark_childlist_replaced(ns_node *parent, ns_node *added,
                                ns_node *const *removed, guint n_removed)
 {
     if (!parent || !incr_node_connected(parent)) return;
+    incr_struct_keys_flush();
     gboolean gated = added &&
                      incr_has_mut_begin_replaced(added, removed, n_removed);
     incr_mark_childlist(parent, added, NULL, NULL, added && n_removed == 0);
@@ -40758,6 +40836,7 @@ ns_css_mark_childlist_removed(ns_node *parent, ns_node *const *removed,
                               ns_node *previous_sibling)
 {
     if (!parent || !incr_node_connected(parent)) return;
+    incr_struct_keys_flush();
     gboolean gated = n_removed > 0 &&
                      incr_has_mut_begin_nodes(removed, n_removed, FALSE);
     incr_mark_childlist(parent, NULL, next_sibling, previous_sibling,
@@ -41089,6 +41168,7 @@ incr_mark_state_side(const ns_node *hover, GHashTable *other_chain,
 static gboolean
 incr_state_change_supported(incr_state st)
 {
+    incr_struct_keys_flush();
     return g_struct_ready && !g_state_loose[st] && !g_incr_prev_hover_lost;
 }
 
@@ -41223,6 +41303,7 @@ incr_mark_attr_change(ns_node *target, const char *name, const char *old_value)
 gboolean
 ns_css_attr_may_affect_style(const ns_node *target, const char *name)
 {
+    incr_struct_keys_flush();
     if (!name || !*name || !g_struct_ready || !g_attr_keys) return TRUE;
     if (is_presentational_attr_name(name)) return TRUE;
     if (target && (target->flags & NS_NODE_STYLE_USES_ATTR)) return TRUE;
@@ -44469,8 +44550,13 @@ ns_css_compute(ns_node *doc,
         && fabs(g_incr_zoom - 1.0) <= 0.001;
     gboolean incr_want = incr_usable;
     guint64 cq_sig = cq_map_signature(g_cq_map);
-    gboolean struct_kept =
-        incr_ensure_struct_keys(cached_ua, author_sheets, n_sheets, sig);
+    gboolean struct_kept = FALSE;
+    if (incr_want && g_incr_prev_styles && g_incr_prev_doc == doc &&
+        g_incr_prev_sig != sig)
+        struct_kept = incr_ensure_struct_keys(cached_ua, author_sheets,
+                                              n_sheets, sig);
+    else
+        incr_struct_keys_defer(cached_ua, author_sheets, n_sheets, sig);
     guint64 font_gen = g_font_generation_cb ? g_font_generation_cb() : 0;
     guint env_changed =
         (g_incr_prev_cq_sig != cq_sig ? STYLE_READS_CONTAINER : 0) |
