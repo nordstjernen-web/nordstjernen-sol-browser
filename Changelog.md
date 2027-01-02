@@ -70,6 +70,8 @@ Changelog:
   not on audio.
 * Code that nothing used is removed, and helpers that existed in several
   copies are shared.
+* WebGPU: `queue.submit()` after `device.destroy()` does nothing, as the
+  standard says, and a canvas keeps its last picture. Both ended the tab.
 * Security: WebGPU no longer writes to buffer memory the graphics library
   may already have freed. Data a page wrote to a mapped buffer was copied
   back through an address kept from `getMappedRange()`, which is no longer

@@ -162,7 +162,9 @@ bits become a validation error, zero copy strides become
 JavaScript, `GPUQuerySet.destroy()` releases instead of destroying,
 `wgpuTextureGetTextureBindingViewDimension` (unimplemented upstream) is
 never called, and a command buffer that failed validation at `finish()`
-or was already submitted is never passed to `wgpuQueueSubmit`.
+or was already submitted is never passed to `wgpuQueueSubmit`. Nothing is
+submitted once the page has called `device.destroy()`, neither by the page
+nor to read back a canvas.
 
 `queue.submit()` reads the whole command-buffer list into a private array
 before it touches any handle, so a getter on the argument that resubmits

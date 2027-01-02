@@ -67,7 +67,7 @@ typedef struct {
 } ns_wg_device;
 
 typedef struct { WGPUErrorType type; char *message; } ns_wg_pending_error;
-typedef struct { WGPUQueue queue; ns_wg_error_sink *sink; } ns_wg_queue;
+typedef struct { WGPUQueue queue; WGPUDevice device; ns_wg_error_sink *sink; } ns_wg_queue;
 typedef struct { JSValue ab; size_t offset; size_t size; } ns_wg_mapped_range;
 typedef struct { WGPUBuffer buffer; uint64_t size; uint32_t usage; WGPUDevice device; GArray *mapped_ranges; gboolean mapped; uint64_t map_offset; uint64_t map_size; uint32_t map_mode; } ns_wg_buffer;
 typedef struct { WGPUQuerySet qs; } ns_wg_queryset;
@@ -177,6 +177,7 @@ static void wg_on_uncaptured_error(WGPUDevice const *device, WGPUErrorType type,
 static gboolean wg_pop_internal_scope(WGPUDevice device, WGPUErrorType *type,
                                       char **message);
 static gboolean wg_mark_canvases_pending(void);
+static gboolean wg_device_was_destroyed(WGPUDevice device);
 static void wg_report_error(ns_wg_error_sink *sink, WGPUErrorType type,
                             const char *message);
 
@@ -678,9 +679,11 @@ wg_queue_submit(JSContext *ctx, JSValueConst this_val,
                             "queue.submit: a command buffer is invalid, was "
                             "already submitted, or appears more than once");
     } else if (n > 0) {
-        wgpuQueueSubmit(q->queue, n, cmds);
-        if (wg_mark_canvases_pending())
-            ns_js_request_repaint(js_from_ctx(ctx));
+        if (!wg_device_was_destroyed(q->device)) {
+            wgpuQueueSubmit(q->queue, n, cmds);
+            if (wg_mark_canvases_pending())
+                ns_js_request_repaint(js_from_ctx(ctx));
+        }
         for (guint i = 0; i < consumed->len; i++) {
             ns_wg_cmdbuf *cb = g_ptr_array_index(consumed, i);
             wgpuCommandBufferRelease(cb->cmd);
@@ -701,6 +704,7 @@ wg_queue_finalizer(JSRuntime *rt, JSValue val)
     ns_wg_queue *q = JS_GetOpaque(val, g_queue_class);
     if (!q) return;
     if (q->queue) wgpuQueueRelease(q->queue);
+    if (q->device) wgpuDeviceRelease(q->device);
     g_free(q);
 }
 
@@ -729,13 +733,16 @@ wg_report_error(ns_wg_error_sink *sink, WGPUErrorType type, const char *message)
 }
 
 static JSValue
-wg_make_queue(JSContext *ctx, WGPUQueue queue, ns_wg_error_sink *sink)
+wg_make_queue(JSContext *ctx, const ns_wg_device *d)
 {
     JSValue obj = JS_NewObjectClass(ctx, g_queue_class);
     if (JS_IsException(obj)) return obj;
     ns_wg_queue *q = g_new0(ns_wg_queue, 1);
-    q->queue = queue;
-    q->sink = sink;
+    wgpuQueueAddRef(d->queue);
+    q->queue = d->queue;
+    wgpuDeviceAddRef(d->device);
+    q->device = d->device;
+    q->sink = d->sink;
     JS_SetOpaque(obj, q);
     JS_SetPropertyStr(ctx, obj, "label", JS_NewString(ctx, ""));
     return obj;
@@ -1002,8 +1009,7 @@ wg_device_getQueue(JSContext *ctx, JSValueConst this_val,
     (void)argc; (void)argv;
     ns_wg_device *d = JS_GetOpaque(this_val, g_device_class);
     if (!d) return JS_UNDEFINED;
-    wgpuQueueAddRef(d->queue);
-    return wg_make_queue(ctx, d->queue, d->sink);
+    return wg_make_queue(ctx, d);
 }
 
 static void
@@ -1087,8 +1093,7 @@ wg_make_device(JSContext *ctx, WGPUDevice device, ns_wg_error_sink *sink,
     JS_SetOpaque(obj, d);
     wg_link_event_target(ctx, obj);
 
-    wgpuQueueAddRef(d->queue);
-    JS_SetPropertyStr(ctx, obj, "queue", wg_make_queue(ctx, d->queue, sink));
+    JS_SetPropertyStr(ctx, obj, "queue", wg_make_queue(ctx, d));
     {
         JSValue lost_funcs[2];
         JSValue lost = JS_NewPromiseCapability(ctx, lost_funcs);
@@ -5063,6 +5068,7 @@ ns_webgpu_canvas_surface(const ns_node *canvas)
     int w = c->w, h = c->h;
     if (w <= 0 || h <= 0) return NULL;
     if (c->surf && !c->pending) return c->surf;
+    if (wg_device_was_destroyed(c->device)) return c->surf;
 
     gboolean half = c->format == WGPUTextureFormat_RGBA16Float;
     uint32_t bpp = half ? 8u : 4u;
