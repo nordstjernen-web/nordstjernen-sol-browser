@@ -1985,6 +1985,7 @@ ns_pango_fc_font_file_is_missing (FcPattern *font_pattern)
   const char *file;
 
   return FcPatternGetString (font_pattern, FC_FILE, 0, (FcChar8 **)(void*)&file) == FcResultMatch &&
+         !strstr (file, NS_PANGO_FC_MEMORY_FONT_PREFIX) &&
          g_access (file, F_OK) != 0 &&
          errno == ENOENT;
 }
