@@ -50,7 +50,7 @@ PROBE = r"""(function(){
   walk(document.body, 'b');
   return out.join('\n');
 })()"""
-PROBE_SCRIPT = ("<script>addEventListener('load', function () { var go = function () { setTimeout(function () {"
+PROBE_SCRIPT = ("<script>document.currentScript.remove();addEventListener('load', function () { var go = function () { setTimeout(function () {"
                 " var d = document.documentElement; d.setAttribute('%s', innerWidth + 'x' + innerHeight);"
                 " d.setAttribute('%s', %s); }, %d); };"
                 " (document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()).then(go, go); });"
