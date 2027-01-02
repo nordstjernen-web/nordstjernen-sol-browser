@@ -27465,7 +27465,9 @@ ns_abort_signal_static_timeout(JSContext *ctx, JSValueConst this_val,
         if (!abort_js->pending_aborts) abort_js->pending_aborts = g_ptr_array_new();
         g_ptr_array_add(abort_js->pending_aborts, t);
     }
-    t->source_id = ns_js_attach_timeout(abort_js, (guint)ms, ns_abort_signal_timeout_fire, t);
+    t->source_id = ns_js_attach_timeout(abort_js,
+                                        (guint)MIN(ms, (int64_t)G_MAXUINT),
+                                        ns_abort_signal_timeout_fire, t);
     return sig;
 }
 

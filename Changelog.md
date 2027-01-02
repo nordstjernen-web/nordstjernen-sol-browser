@@ -136,6 +136,9 @@ Changelog:
 * Security: what a removed frame knew about the windows it had opened is
   forgotten together with the frame. Another frame that got the same place in
   memory could have received messages meant for the old one.
+* `AbortSignal.timeout()` with a delay of 2^32 milliseconds or more waits for
+  the longest time the browser can count. It aborted far too early, at once
+  for exactly 2^32.
 
 1.0.63:
 ======
