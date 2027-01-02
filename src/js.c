@@ -21120,6 +21120,56 @@ ns_computed_simple_shorthand(JSContext *ctx, const ns_node *n,
     return NULL;
 }
 
+static gboolean
+ns_computed_specified_margin_px(const ns_box *b, const char *name, double *px)
+{
+    int prop = ns_css_prop_id(name);
+    if (!b->style || prop < 0 || b->collapsed_border ||
+        (prop != NS_CSS_MARGIN_TOP && prop != NS_CSS_MARGIN_BOTTOM))
+        return FALSE;
+    const ns_css_value *v = b->style->values[prop];
+    if (v && (v->kind != NS_CSS_V_LENGTH ||
+              v->u.length.unit != NS_CSS_UNIT_PX))
+        return FALSE;
+    *px = v ? v->u.length.v : 0;
+    return TRUE;
+}
+
+static const struct { const char *keyword; const char *percent; }
+ns_font_stretch_percents[] = {
+    { "normal", "100%" },          { "ultra-condensed", "50%" },
+    { "extra-condensed", "62.5%" }, { "condensed", "75%" },
+    { "semi-condensed", "87.5%" }, { "semi-expanded", "112.5%" },
+    { "expanded", "125%" },        { "extra-expanded", "150%" },
+    { "ultra-expanded", "200%" },
+};
+
+static char *
+ns_computed_font_stretch(const ns_style *s, gboolean as_keyword)
+{
+    const ns_css_value *v = s ? s->values[NS_CSS_FONT_STRETCH] : NULL;
+    if (v && v->kind != NS_CSS_V_KEYWORD && !as_keyword) return NULL;
+    const char *kw = ns_style_keyword(s, NS_CSS_FONT_STRETCH);
+    if (!kw) kw = "normal";
+    for (gsize i = 0; i < G_N_ELEMENTS(ns_font_stretch_percents); i++)
+        if (strcmp(kw, ns_font_stretch_percents[i].keyword) == 0 ||
+            strcmp(kw, ns_font_stretch_percents[i].percent) == 0)
+            return g_strdup(as_keyword ? ns_font_stretch_percents[i].keyword
+                                       : ns_font_stretch_percents[i].percent);
+    return g_strdup(kw);
+}
+
+static char *
+ns_computed_border_spacing(const ns_style *s)
+{
+    const ns_css_value *v = s->values[NS_CSS_BORDER_SPACING];
+    if (!v) return g_strdup("0px");
+    if (v->kind != NS_CSS_V_SIZE) return NULL;
+    return v->u.size.w == v->u.size.h
+        ? g_strdup_printf("%gpx", v->u.size.w)
+        : g_strdup_printf("%gpx %gpx", v->u.size.w, v->u.size.h);
+}
+
 static char *
 ns_computed_box_edge_px(const ns_box *b, const char *name)
 {
@@ -21144,6 +21194,8 @@ ns_computed_box_edge_px(const ns_box *b, const char *name)
     }
     if (!e || !side) return NULL;
     double v;
+    if (ns_computed_specified_margin_px(b, name, &v))
+        return g_strdup_printf("%gpx", v);
     if (strcmp(side, "top") == 0) v = e->top;
     else if (strcmp(side, "right") == 0) v = e->right;
     else if (strcmp(side, "bottom") == 0) v = e->bottom;
@@ -21910,7 +21962,10 @@ ns_computed_lookup(JSContext *ctx, const ns_node *n, const char *name)
         char *fstyle = ns_computed_lookup(ctx, n, "font-style");
         char *fvariant = ns_computed_lookup(ctx, n, "font-variant-caps");
         char *fweight = ns_computed_lookup(ctx, n, "font-weight");
-        char *fstretch = ns_computed_lookup(ctx, n, "font-stretch");
+        ns_js *fjs = js_from_ctx(ctx);
+        char *fstretch = ns_computed_font_stretch(
+            fjs && fjs->style_table ? g_hash_table_lookup(fjs->style_table, n)
+                                    : NULL, TRUE);
         char *fsize = ns_computed_lookup(ctx, n, "font-size");
         char *flh = ns_computed_lookup(ctx, n, "line-height");
         char *ffamily = ns_computed_lookup(ctx, n, "font-family");
@@ -22200,6 +22255,15 @@ ns_computed_lookup(JSContext *ctx, const ns_node *n, const char *name)
         char *tracks = ns_css_tracks_computed_serialize(computed, root_style,
                                                         tracks_id);
         if (tracks) return tracks;
+    }
+
+    if (computed && tracks_id == NS_CSS_FONT_STRETCH) {
+        char *stretch = ns_computed_font_stretch(computed, FALSE);
+        if (stretch) return stretch;
+    }
+    if (computed && tracks_id == NS_CSS_BORDER_SPACING) {
+        char *spacing = ns_computed_border_spacing(computed);
+        if (spacing) return spacing;
     }
 
     if (strcmp(name, "width") == 0 || strcmp(name, "height") == 0) {

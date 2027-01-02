@@ -60,6 +60,9 @@ Changelog:
 * A WebSocket that the server closes with a reason that is not valid UTF-8 is
   reported as failed with code 1007, like a text message that is not valid.
   The page saw a clean close with a garbled reason.
+* `getComputedStyle()` returns the margins that the style sets, also where the
+  margins of children collapse through a block, `border-spacing` as one length
+  when both are the same, and `font-stretch` as a percentage.
 * Security: a page cannot ask for passkeys of a whole top-level name that is
   missing from the public suffix list, such as `corp` or `lan`. Every host
   below such a name could have used the same passkey. A page on
