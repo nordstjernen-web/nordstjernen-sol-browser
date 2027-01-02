@@ -5821,7 +5821,10 @@ ns_paint_align_unwrapped_lines(NsPangoLayout *layout, double content_width)
         return;
 #endif
     }
-    ns_pango_layout_set_width(layout, ns_paint_layout_width_units(content_width));
+    double hanging = MAX(-ns_pango_layout_get_indent(layout), 0) /
+                     (double)NS_PANGO_SCALE;
+    ns_pango_layout_set_width(
+        layout, ns_paint_layout_width_units(content_width + hanging));
 }
 
 static void paint_walk(cairo_t *cr, const ns_box *b, const char *highlight);
@@ -6955,16 +6958,15 @@ inline_layout_begin(const ns_box *b, const ns_style *s,
     if (b->vertical_wm)
         ns_pango_layout_set_width(layout, b->vertical_extent > 0
             ? ns_paint_int_saturate(b->vertical_extent * NS_PANGO_SCALE) : -1);
-    else if (ns_style_is_nowrap(s) && !ns_paint_run_ellipsizes(b, s))
-        ns_pango_layout_set_width(layout, -1);
     else
-        ns_pango_layout_set_width(layout, ns_paint_layout_width_units(b->content_width));
+        ns_inline_layout_set_line_width(
+            layout, b, s, b->content_width,
+            ns_style_is_nowrap(s) && !ns_paint_run_ellipsizes(b, s));
     ns_pango_layout_set_wrap(layout, ns_paint_wrap_mode_for_box(b, s));
     if (!(b->inline_atomics && b->inline_atomics->len > 0))
         ns_paint_apply_css_line_spacing(layout, s);
-    {
-        double ti = ns_inline_text_indent_px(
-            b, s, b->vertical_wm ? 0 : b->content_width);
+    if (b->vertical_wm) {
+        double ti = ns_inline_text_indent_px(b, s, 0);
         if (ti > 0)
             ns_pango_layout_set_indent(layout, ns_paint_int_saturate(ti * NS_PANGO_SCALE));
     }
@@ -8364,8 +8366,7 @@ paint_inline_color(const ns_box *b, const ns_style *s)
 static double
 paint_inline_text_x(const ns_box *b, const ns_style *s)
 {
-    double ti = ns_inline_text_indent_px(b, s, b->content_width);
-    return b->x + (ti < 0 ? ti : 0);
+    return b->x + ns_inline_origin_dx(b, s, b->content_width);
 }
 
 static NsPangoLayout *
@@ -8999,9 +9000,7 @@ ns_paint_sync_inline_atomic_offsets(ns_box *root)
     if (root->inline_atomics && root->text && *root->text) {
         const ns_style *s = inherited_style(root);
         NsPangoLayout *layout = paint_inline_make_layout(root, s, NULL);
-        double text_x = 0;
-        double ti = ns_inline_text_indent_px(root, s, root->content_width);
-        if (ti < 0) text_x = ti;
+        double text_x = ns_inline_origin_dx(root, s, root->content_width);
         for (guint i = 0; i < root->inline_atomics->len; i++) {
             ns_inline_atomic *atomic =
                 &g_array_index(root->inline_atomics, ns_inline_atomic, i);
@@ -9038,7 +9037,8 @@ inline_point_to_index(const ns_box *b, double rel_x, double rel_y,
     }
 
     double y_offset = ns_paint_inline_y_offset_for_layout(b, layout);
-    double layout_x = rel_x;
+    double layout_x = rel_x - ns_inline_origin_dx(b, inherited_style(b),
+                                                  b->content_width);
     double layout_y = rel_y - y_offset;
     ns_inline_unshift_point(b, layout, &layout_x, &layout_y);
     if (layout_y < 0) layout_y = 0;
@@ -9207,6 +9207,7 @@ ns_paint_inline_on_shifted_text(const ns_box *b, double rel_x, double rel_y)
     NsPangoLayout *layout = ns_paint_build_inline_layout(NULL, b);
     if (!layout) return FALSE;
     double layout_y = rel_y - ns_paint_inline_y_offset_for_layout(b, layout);
+    rel_x -= ns_inline_origin_dx(b, inherited_style(b), b->content_width);
     gboolean on = ns_inline_unshift_point(b, layout, &rel_x, &layout_y);
     g_object_unref(layout);
     return on;
@@ -9297,7 +9298,8 @@ inline_geometry_open(const ns_box *b, gboolean element_box, inline_geometry *g)
     if (!g->layout) return FALSE;
     g->y_origin = b->vertical_wm
         ? b->y : b->y + ns_paint_inline_y_offset_for_layout(b, g->layout);
-    g->dx = 0;
+    g->dx = b->vertical_wm
+        ? 0 : ns_inline_origin_dx(b, inherited_style(b), b->content_width);
     g->truncated = !b->vertical_wm &&
         ns_pango_layout_get_ellipsize(g->layout) != NS_PANGO_ELLIPSIZE_NONE &&
         (b->line_clamp.end > 0 || ns_pango_layout_is_ellipsized(g->layout));

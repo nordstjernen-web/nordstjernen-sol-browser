@@ -1793,6 +1793,15 @@ get_x_offset (NsPangoLayout     *layout,
               int             *x_offset)
 {
   NsPangoAlignment alignment = get_alignment (layout, line);
+  gboolean rtl = ns_pango_context_get_base_dir (layout->context) == NS_PANGO_DIRECTION_RTL;
+  int indent = line->is_paragraph_start ? MAX (layout->indent, 0) : MAX (-layout->indent, 0);
+
+  if (layout_width == 0 && layout->width != 0)
+    indent = 0;
+
+  /* The indentation takes space at the start side of the line, and the line is
+   * aligned in what is left, as CSS does for text-indent. */
+  layout_width -= indent;
 
   /* Alignment */
   if (layout_width == 0 && layout->width != 0)
@@ -1810,40 +1819,10 @@ get_x_offset (NsPangoLayout     *layout,
     *x_offset = 0;
 
   if (*x_offset < 0 && line_width > layout_width)
-    *x_offset = ns_pango_context_get_base_dir (layout->context) == NS_PANGO_DIRECTION_RTL
-                ? layout_width - line_width : 0;
+    *x_offset = rtl ? layout_width - line_width : 0;
 
-  /* Indentation */
-
-  /* For center, we ignore indentation; I think I've seen word
-   * processors that still do the indentation here as if it were
-   * indented left/right, though we can't sensibly do that without
-   * knowing whether left/right is the "normal" thing for this text
-   */
-
-  if (alignment == NS_PANGO_ALIGN_CENTER)
-    return;
-
-  if (line->is_paragraph_start)
-    {
-      if (layout->indent > 0)
-        {
-          if (alignment == NS_PANGO_ALIGN_LEFT)
-            *x_offset += layout->indent;
-          else
-            *x_offset -= layout->indent;
-        }
-    }
-  else
-    {
-      if (layout->indent < 0)
-        {
-          if (alignment == NS_PANGO_ALIGN_LEFT)
-            *x_offset -= layout->indent;
-          else
-            *x_offset += layout->indent;
-        }
-    }
+  if (!rtl)
+    *x_offset += indent;
 }
 
 static void
