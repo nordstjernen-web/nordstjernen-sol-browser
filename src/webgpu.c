@@ -90,7 +90,7 @@ typedef struct { WGPUBindGroupLayout layout; } ns_wg_bgl;
 typedef struct { WGPUPipelineLayout layout; } ns_wg_pllayout;
 typedef struct { WGPUBindGroup group; } ns_wg_bindgroup;
 typedef struct { WGPUSampler sampler; } ns_wg_sampler;
-typedef struct { WGPURenderBundleEncoder enc; } ns_wg_bundle_encoder;
+typedef struct { WGPURenderBundleEncoder enc; WGPUDevice device; gboolean finished; } ns_wg_bundle_encoder;
 typedef struct { WGPURenderBundle bundle; } ns_wg_bundle;
 
 typedef struct {
@@ -4416,6 +4416,7 @@ wg_bundle_encoder_finalizer(JSRuntime *rt, JSValue val)
     ns_wg_bundle_encoder *b = JS_GetOpaque(val, g_bundle_encoder_class);
     if (!b) return;
     if (b->enc) wgpuRenderBundleEncoderRelease(b->enc);
+    if (b->device) wgpuDeviceRelease(b->device);
     g_free(b);
 }
 
@@ -4433,7 +4434,7 @@ static WGPURenderBundleEncoder
 wg_bundle_enc(JSValueConst this_val)
 {
     ns_wg_bundle_encoder *b = JS_GetOpaque(this_val, g_bundle_encoder_class);
-    return b ? b->enc : NULL;
+    return b && !b->finished ? b->enc : NULL;
 }
 
 static JSValue
@@ -4484,12 +4485,17 @@ wg_device_createRenderBundleEncoder(JSContext *ctx, JSValueConst this_val,
     desc.stencilReadOnly = JS_ToBool(ctx, js);
     JS_FreeValue(ctx, js);
 
+    if (desc.sampleCount != 1 && desc.sampleCount != 4)
+        return JS_ThrowTypeError(ctx,
+            "createRenderBundleEncoder: sampleCount must be 1 or 4");
     WGPURenderBundleEncoder enc = wgpuDeviceCreateRenderBundleEncoder(d->device, &desc);
     if (!enc) return JS_ThrowTypeError(ctx, "createRenderBundleEncoder failed");
     JSValue obj = JS_NewObjectClass(ctx, g_bundle_encoder_class);
     if (JS_IsException(obj)) { wgpuRenderBundleEncoderRelease(enc); return obj; }
     ns_wg_bundle_encoder *b = g_new0(ns_wg_bundle_encoder, 1);
     b->enc = enc;
+    wgpuDeviceAddRef(d->device);
+    b->device = d->device;
     JS_SetOpaque(obj, b);
     JS_SetPropertyStr(ctx, obj, "label", JS_NewString(ctx, ""));
     return obj;
@@ -4511,14 +4517,15 @@ static JSValue
 wg_bundle_setBindGroup(JSContext *ctx, JSValueConst this_val,
                        int argc, JSValueConst *argv)
 {
-    WGPURenderBundleEncoder enc = wg_bundle_enc(this_val);
-    if (!enc || argc < 2) return JS_UNDEFINED;
+    if (argc < 2) return JS_UNDEFINED;
     uint32_t index = wg_arg_u32(ctx, argc, argv, 0, 0);
     ns_wg_bindgroup *bg = JS_GetOpaque(argv[1], g_bindgroup_class);
     uint32_t offsets[NS_WG_MAX_DYNAMIC_OFFSETS];
     size_t n = wg_read_dynamic_offsets(ctx, argc, argv, offsets);
     if (JS_HasException(ctx)) return JS_EXCEPTION;
-    wgpuRenderBundleEncoderSetBindGroup(enc, index, bg ? bg->group : NULL, n, offsets);
+    WGPURenderBundleEncoder enc = wg_bundle_enc(this_val);
+    if (enc)
+        wgpuRenderBundleEncoderSetBindGroup(enc, index, bg ? bg->group : NULL, n, offsets);
     return JS_UNDEFINED;
 }
 
@@ -4526,8 +4533,7 @@ static JSValue
 wg_bundle_setVertexBuffer(JSContext *ctx, JSValueConst this_val,
                           int argc, JSValueConst *argv)
 {
-    WGPURenderBundleEncoder enc = wg_bundle_enc(this_val);
-    if (!enc || argc < 2) return JS_UNDEFINED;
+    if (argc < 2) return JS_UNDEFINED;
     ns_wg_buffer *b = JS_GetOpaque(argv[1], g_buffer_class);
     if (!b || !b->buffer) return JS_UNDEFINED;
     int64_t off = 0, size = -1;
@@ -4537,7 +4543,10 @@ wg_bundle_setVertexBuffer(JSContext *ctx, JSValueConst this_val,
     if (argc >= 4 && !JS_IsUndefined(argv[3]) &&
         JS_ToInt64(ctx, &size, argv[3]) < 0)
         return JS_EXCEPTION;
-    wgpuRenderBundleEncoderSetVertexBuffer(enc, wg_arg_u32(ctx, argc, argv, 0, 0),
+    uint32_t slot = wg_arg_u32(ctx, argc, argv, 0, 0);
+    WGPURenderBundleEncoder enc = wg_bundle_enc(this_val);
+    if (!enc) return JS_UNDEFINED;
+    wgpuRenderBundleEncoderSetVertexBuffer(enc, slot,
         b->buffer, off > 0 ? (uint64_t)off : 0,
         size < 0 ? WGPU_WHOLE_SIZE : (uint64_t)size);
     return JS_UNDEFINED;
@@ -4547,8 +4556,7 @@ static JSValue
 wg_bundle_setIndexBuffer(JSContext *ctx, JSValueConst this_val,
                          int argc, JSValueConst *argv)
 {
-    WGPURenderBundleEncoder enc = wg_bundle_enc(this_val);
-    if (!enc || argc < 2) return JS_UNDEFINED;
+    if (argc < 2) return JS_UNDEFINED;
     ns_wg_buffer *b = JS_GetOpaque(argv[0], g_buffer_class);
     if (!b || !b->buffer) return JS_UNDEFINED;
     const char *fs = JS_IsString(argv[1]) ? JS_ToCString(ctx, argv[1]) : NULL;
@@ -4562,6 +4570,8 @@ wg_bundle_setIndexBuffer(JSContext *ctx, JSValueConst this_val,
     if (argc >= 4 && !JS_IsUndefined(argv[3]) &&
         JS_ToInt64(ctx, &size, argv[3]) < 0)
         return JS_EXCEPTION;
+    WGPURenderBundleEncoder enc = wg_bundle_enc(this_val);
+    if (!enc) return JS_UNDEFINED;
     wgpuRenderBundleEncoderSetIndexBuffer(enc, b->buffer, fmt,
         off > 0 ? (uint64_t)off : 0, size < 0 ? WGPU_WHOLE_SIZE : (uint64_t)size);
     return JS_UNDEFINED;
@@ -4570,12 +4580,14 @@ wg_bundle_setIndexBuffer(JSContext *ctx, JSValueConst this_val,
 static JSValue
 wg_bundle_draw(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
+    uint32_t vertices = wg_arg_u32(ctx, argc, argv, 0, 0);
+    uint32_t instances = wg_arg_u32(ctx, argc, argv, 1, 1);
+    uint32_t first_vertex = wg_arg_u32(ctx, argc, argv, 2, 0);
+    uint32_t first_instance = wg_arg_u32(ctx, argc, argv, 3, 0);
     WGPURenderBundleEncoder enc = wg_bundle_enc(this_val);
     if (enc)
-        wgpuRenderBundleEncoderDraw(enc, wg_arg_u32(ctx, argc, argv, 0, 0),
-                                    wg_arg_u32(ctx, argc, argv, 1, 1),
-                                    wg_arg_u32(ctx, argc, argv, 2, 0),
-                                    wg_arg_u32(ctx, argc, argv, 3, 0));
+        wgpuRenderBundleEncoderDraw(enc, vertices, instances, first_vertex,
+                                    first_instance);
     return JS_UNDEFINED;
 }
 
@@ -4583,14 +4595,16 @@ static JSValue
 wg_bundle_drawIndexed(JSContext *ctx, JSValueConst this_val,
                       int argc, JSValueConst *argv)
 {
-    WGPURenderBundleEncoder enc = wg_bundle_enc(this_val);
-    if (!enc) return JS_UNDEFINED;
+    uint32_t indices = wg_arg_u32(ctx, argc, argv, 0, 0);
+    uint32_t instances = wg_arg_u32(ctx, argc, argv, 1, 1);
+    uint32_t first_index = wg_arg_u32(ctx, argc, argv, 2, 0);
     int32_t base = 0;
     if (argc >= 4) JS_ToInt32(ctx, &base, argv[3]);
-    wgpuRenderBundleEncoderDrawIndexed(enc, wg_arg_u32(ctx, argc, argv, 0, 0),
-                                       wg_arg_u32(ctx, argc, argv, 1, 1),
-                                       wg_arg_u32(ctx, argc, argv, 2, 0), base,
-                                       wg_arg_u32(ctx, argc, argv, 4, 0));
+    uint32_t first_instance = wg_arg_u32(ctx, argc, argv, 4, 0);
+    WGPURenderBundleEncoder enc = wg_bundle_enc(this_val);
+    if (enc)
+        wgpuRenderBundleEncoderDrawIndexed(enc, indices, instances, first_index,
+                                           base, first_instance);
     return JS_UNDEFINED;
 }
 
@@ -4598,9 +4612,9 @@ static JSValue
 wg_bundle_drawIndirect(JSContext *ctx, JSValueConst this_val,
                        int argc, JSValueConst *argv)
 {
-    WGPURenderBundleEncoder enc = wg_bundle_enc(this_val);
     uint64_t off = 0;
     ns_wg_buffer *b = wg_indirect_args(ctx, argc, argv, &off);
+    WGPURenderBundleEncoder enc = wg_bundle_enc(this_val);
     if (enc && b) wgpuRenderBundleEncoderDrawIndirect(enc, b->buffer, off);
     return JS_UNDEFINED;
 }
@@ -4609,9 +4623,9 @@ static JSValue
 wg_bundle_drawIndexedIndirect(JSContext *ctx, JSValueConst this_val,
                               int argc, JSValueConst *argv)
 {
-    WGPURenderBundleEncoder enc = wg_bundle_enc(this_val);
     uint64_t off = 0;
     ns_wg_buffer *b = wg_indirect_args(ctx, argc, argv, &off);
+    WGPURenderBundleEncoder enc = wg_bundle_enc(this_val);
     if (enc && b) wgpuRenderBundleEncoderDrawIndexedIndirect(enc, b->buffer, off);
     return JS_UNDEFINED;
 }
@@ -4621,9 +4635,11 @@ wg_bundle_finish(JSContext *ctx, JSValueConst this_val,
                  int argc, JSValueConst *argv)
 {
     (void)argc; (void)argv;
-    WGPURenderBundleEncoder enc = wg_bundle_enc(this_val);
-    if (!enc) return JS_UNDEFINED;
-    WGPURenderBundle bundle = wgpuRenderBundleEncoderFinish(enc, NULL);
+    ns_wg_bundle_encoder *e = JS_GetOpaque(this_val, g_bundle_encoder_class);
+    if (!e || !e->enc || e->finished || wg_device_was_destroyed(e->device))
+        return JS_UNDEFINED;
+    e->finished = TRUE;
+    WGPURenderBundle bundle = wgpuRenderBundleEncoderFinish(e->enc, NULL);
     if (!bundle) return JS_UNDEFINED;
     JSValue obj = JS_NewObjectClass(ctx, g_bundle_class);
     if (JS_IsException(obj)) { wgpuRenderBundleRelease(bundle); return obj; }

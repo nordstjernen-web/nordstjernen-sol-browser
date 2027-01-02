@@ -70,6 +70,10 @@ Changelog:
   not on audio.
 * Code that nothing used is removed, and helpers that existed in several
   copies are shared.
+* WebGPU: using a render bundle encoder again after `finish()`, finishing
+  one after `device.destroy()`, or creating one with a `sampleCount` other
+  than 1 or 4 no longer ends the tab. The first two do nothing and the last
+  throws a `TypeError`.
 * WebGPU: a mapped buffer, or a device with a handler on `device.lost`, is
   freed once the page no longer uses it. Both kept themselves in memory for
   as long as the tab was open.

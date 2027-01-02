@@ -164,7 +164,10 @@ JavaScript, `GPUQuerySet.destroy()` releases instead of destroying,
 never called, and a command buffer that failed validation at `finish()`
 or was already submitted is never passed to `wgpuQueueSubmit`. Nothing is
 submitted once the page has called `device.destroy()`, neither by the page
-nor to read back a canvas.
+nor to read back a canvas. A `GPURenderBundleEncoder` ignores every call
+after `finish()`, and its `sampleCount` must be 1 or 4. A bundle whose
+recorded commands are invalid still aborts: `wgpuRenderBundleEncoderFinish`
+has no way to report it.
 
 `queue.submit()` reads the whole command-buffer list into a private array
 before it touches any handle, so a getter on the argument that resubmits
