@@ -164,6 +164,27 @@ typedef enum
   WordNumbers
 } WordType;
 
+static gboolean
+is_printable_ascii (gunichar wc)
+{
+  return wc > ' ' && wc < 0x7f;
+}
+
+static gboolean
+ascii_line_break_allowed (gunichar before, gunichar prev, gunichar next)
+{
+  if (prev == '-')
+    {
+      if (g_ascii_isdigit (next))
+        return before < 0x80 && g_ascii_isalnum (before);
+      return strchr ("!$),./:;?]}", next) == NULL;
+    }
+  if (prev == '?')
+    return strchr ("!\"'),./:;?]}", next) == NULL;
+  return strchr ("(<[{", next) != NULL && !g_ascii_isalnum (prev) &&
+         strchr ("$'(/<@[^_`{", prev) == NULL;
+}
+
 static void
 default_break (const char    *text,
                int            length,
@@ -1598,8 +1619,13 @@ default_break (const char    *text,
 	      break_type == G_UNICODE_BREAK_SYMBOL)
 	    break_op = BREAK_PROHIBITED; /* Rule LB13 */
 
-	  if (prev_wc == '/' && wc > ' ' && wc < 0x7f)
-	    break_op = BREAK_PROHIBITED;
+	  /* Browsers break after any space and use rules of their own between
+	     two ASCII characters */
+	  if (prev_break_type == G_UNICODE_BREAK_SPACE)
+	    break_op = BREAK_ALLOWED;
+	  else if (is_printable_ascii (prev_wc) && is_printable_ascii (wc))
+	    break_op = ascii_line_break_allowed (prev_prev_wc, prev_wc, wc)
+	               ? BREAK_ALLOWED : BREAK_PROHIBITED;
 
 	  if (break_type == G_UNICODE_BREAK_NON_BREAKING_GLUE &&
 	      (prev_break_type != G_UNICODE_BREAK_SPACE &&
