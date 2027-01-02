@@ -376,7 +376,9 @@ render_request_fonts(const ns_render_ctx *c, GHashTable *styles)
             }
             const ns_node *sheet_doc = c->sheet_docs ? c->sheet_docs[i] : NULL;
             if (sheet_doc && sheet_doc != c->doc &&
-                !ns_engine_frame_csp_allows(sheet_doc, NS_CSP_FONT, abs)) {
+                !ns_engine_frame_csp_allows(sheet_doc, NS_CSP_FONT, abs,
+                                            c->document_url ? c->document_url
+                                                            : c->base_url)) {
                 g_free(abs);
                 continue;
             }

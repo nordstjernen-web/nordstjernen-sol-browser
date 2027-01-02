@@ -308,6 +308,7 @@ static gboolean
 source_matches(const char *src, const char *resource_url, const char *doc_url)
 {
     if (!src || !*src) return FALSE;
+    if (doc_url && g_ascii_strncasecmp(doc_url, "blob:", 5) == 0) doc_url += 5;
     if (strcmp(src, "'none'") == 0) return FALSE;
     if (strcmp(src, "*") == 0)      return is_network_scheme_url(resource_url);
     if (strcmp(src, "'self'") == 0) return self_matches(resource_url, doc_url);

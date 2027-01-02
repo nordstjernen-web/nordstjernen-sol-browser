@@ -41,6 +41,10 @@ Changelog:
   `Cross-Origin-Resource-Policy: same-origin` or `same-site`. It counted as
   the site its address names. Requests of a `data:` frame inside another
   frame are attributed to that frame and not to the top-level page.
+* A frame that shows a `blob:` or `data:` URL can load the style sheets, images
+  and fonts that the Content-Security-Policy of the page around it allows with
+  `'self'` or with a host name alone. They were refused because the address of
+  the frame was compared with the policy, and a `data:` URL has no host.
 * Security: a late answer to a passkey request of a page that was left cannot
   settle a request of the next page. Both pages numbered their requests from
   1, so the next page could see its request fail, or get an answer that was

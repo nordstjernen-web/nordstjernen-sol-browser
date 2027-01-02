@@ -57824,9 +57824,8 @@ ns_js_start_image_load(ns_js *js, ns_node *el, const char *src)
     r->start_ms = ns_perf_now_ms(js);
     g_hash_table_insert(js->js_image_loads, el, r);
     const ns_csp *csp = ns_js_node_csp(js, el);
-    const char *frame_url = ns_js_node_frame_url(js, el);
     if (csp && !ns_csp_allows(csp, NS_CSP_IMG, abs_url,
-                              frame_url ? frame_url : js->current_url)) {
+                              ns_engine_policy_url(el, ns_js_top_url(js)))) {
         r->blocked = TRUE;
         r->ready_idle = ns_js_attach_timeout(js, 0, ns_js_image_ready_idle, r);
         return;
@@ -79830,7 +79829,8 @@ ns_link_fetch_allowed(ns_js *js, const ns_node *n, const char *abs_url,
     const ns_csp *link_csp = ns_js_node_csp(js, n);
     gboolean csp = !mixed && link_csp &&
         !ns_csp_allows_with_nonce(link_csp, ns_link_csp_kind(n), abs_url,
-                                  origin, ns_element_get_attr(n, "nonce"),
+                                  ns_engine_policy_url(n, ns_js_top_url(js)),
+                                  ns_element_get_attr(n, "nonce"),
                                   !(n->flags & NS_NODE_NOT_PARSER_INSERTED));
     if ((mixed || csp) && js->log_cb) {
         char *line = g_strdup_printf("%s: link %s",
