@@ -12049,8 +12049,7 @@ paint_marker_symbol(cairo_t *cr, const marker_symbol *at, const char *kind)
     }
     double radius = at->size / 2.0;
     gboolean hollow = kind && strcmp(kind, "circle") == 0;
-    cairo_arc(cr, x + radius, y + radius, hollow ? MAX(radius - 0.5, 0) : radius,
-              0, 2 * G_PI);
+    cairo_arc(cr, x + radius, y + radius, radius, 0, 2 * G_PI);
     if (hollow) {
         cairo_set_line_width(cr, 1.0);
         cairo_stroke(cr);
@@ -12096,9 +12095,10 @@ paint_marker(cairo_t *cr, const ns_box *b)
         font_size = ns_css_used_font_px(ms);
     double cy = marker_line_baseline(b, s);
     gboolean rtl = strcmp(ns_css_node_dir(b->dom), "rtl") == 0;
-    double content_x = b->x + b->margin.left + b->border.left +
-                       b->padding.left;
-    double edge_x = rtl ? content_x + b->content_width : content_x;
+    double edge_x = b->x + b->margin.left;
+    if (rtl)
+        edge_x += b->border.left + b->padding.left + b->content_width +
+                  b->padding.right + b->border.right;
     double cx = rtl ? edge_x + font_size * 0.8 : edge_x - font_size * 0.8;
 
     if (marker_img) {

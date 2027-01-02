@@ -45,6 +45,8 @@ Changelog:
   and fonts that the Content-Security-Policy of the page around it allows with
   `'self'` or with a host name alone. They were refused because the address of
   the frame was compared with the policy, and a `data:` URL has no host.
+* The bullets of lists have the size and place they have in other browsers, and
+  the border and padding of a list item no longer move its marker.
 * Security: a late answer to a passkey request of a page that was left cannot
   settle a request of the next page. Both pages numbered their requests from
   1, so the next page could see its request fail, or get an answer that was
