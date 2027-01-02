@@ -14,6 +14,7 @@ G_BEGIN_DECLS
 
 typedef struct ns_box ns_box;
 typedef struct ns_node ns_node;
+typedef struct ns_js ns_js;
 
 typedef struct ns_video {
     char        *url;
@@ -141,6 +142,7 @@ ns_texture     *ns_video_cache_frame_for_node(ns_video_cache *cache,
                                               gboolean *out_anonymous_fetch);
 void            ns_video_cache_set_base(ns_video_cache *cache,
                                         const char *base_url);
+void            ns_video_cache_set_js(ns_video_cache *cache, ns_js *js);
 void            ns_video_cache_set_js_cb(ns_video_cache *cache,
                                          ns_video_js_cb cb, gpointer user_data);
 void            ns_video_cache_set_audio_cb(ns_video_cache *cache,

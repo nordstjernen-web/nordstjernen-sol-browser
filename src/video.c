@@ -193,6 +193,7 @@ struct ns_video_cache {
     GHashTable       *node_state;
     GPtrArray        *pending;
     char             *base_url;
+    ns_js            *js;
     ns_video_js_cb    js_cb;
     gpointer          js_user;
     ns_video_audio_cb audio_cb;
@@ -642,6 +643,12 @@ ns_video_cache_set_base(ns_video_cache *cache, const char *base_url)
 }
 
 void
+ns_video_cache_set_js(ns_video_cache *cache, ns_js *js)
+{
+    if (cache) cache->js = js;
+}
+
+void
 ns_video_cache_set_js_cb(ns_video_cache *cache, ns_video_js_cb cb, gpointer user_data)
 {
     if (!cache) return;
@@ -733,8 +740,8 @@ ns_video_fetch_media(ns_video_cache *cache, const ns_node *dom,
                      gpointer user_data)
 {
     const char *requester = NULL;
-    g_auto(GStrv) client = ns_js_node_request_headers(dom, cache->base_url,
-                                                      NULL, &requester);
+    g_auto(GStrv) client = ns_js_element_request_headers(
+        cache->js, dom, cache->base_url, NULL, &requester);
     ns_net_fetch_media_async(url, requester, (const char *const *)client, NULL,
                              done, user_data);
 }
@@ -2828,8 +2835,8 @@ ns_video_cache_start(ns_video_cache *cache, const ns_node *dom, ns_box *box,
     static const char *const media_headers[] = {
         "X-ND-Resource-Type: media", NULL
     };
-    g_auto(GStrv) headers = ns_js_node_request_headers(
-        dom, cache->base_url, media_headers, &requester);
+    g_auto(GStrv) headers = ns_js_element_request_headers(
+        cache->js, dom, cache->base_url, media_headers, &requester);
     gboolean opaque = g_strv_contains((const char *const *)headers,
                                       "X-ND-Opaque-Origin: 1");
     if (anonymous) {
@@ -2865,8 +2872,8 @@ ns_video_cache_start(ns_video_cache *cache, const ns_node *dom, ns_box *box,
         pp->video = v;
         pp->cache = cache;
         g_ptr_array_add(cache->pending, pp);
-        g_auto(GStrv) poster_client = ns_js_node_request_headers(
-            dom, cache->base_url, NULL, &requester);
+        g_auto(GStrv) poster_client = ns_js_element_request_headers(
+            cache->js, dom, cache->base_url, NULL, &requester);
         g_auto(GStrv) pheaders = ns_net_image_request_headers(
             poster_abs, requester, (const char *const *)poster_client, NULL,
             anonymous);

@@ -11591,7 +11591,7 @@ cors_allows(gboolean opaque, const char *doc_url, const char *resp_url,
             const char *cors_header)
 {
     if (resp_url && g_str_has_prefix(resp_url, "blob:"))
-        return ns_net_blob_url_visible_to(resp_url, doc_url);
+        return ns_net_blob_url_visible_to(resp_url, doc_url, opaque);
     if (resp_url && g_str_has_prefix(resp_url, "data:")) return TRUE;
     if (resp_url && g_str_has_prefix(resp_url, "about:"))
         return ns_net_url_is_chrome_page(doc_url);
@@ -27879,7 +27879,8 @@ ns_window_url_create_object(JSContext *ctx, JSValueConst this_val,
 {
     (void)this_val;
     ns_js *js = js_from_ctx(ctx);
-    const char *page = js ? ns_js_realm_url_or_current(js, ctx) : NULL;
+    const char *page = js && !ns_js_realm_origin_is_opaque(js, ctx)
+        ? ns_js_realm_url_or_current(js, ctx) : NULL;
     char *origin = page ? ns_url_origin_from(page) : NULL;
     char *uuid = g_uuid_string_random();
     char *url = g_strdup_printf("blob:%s/%s",
@@ -57834,16 +57835,9 @@ ns_js_start_image_load(ns_js *js, ns_node *el, const char *src)
     const ns_node *owner_doc = el;
     while (owner_doc && owner_doc->kind != NS_NODE_DOCUMENT)
         owner_doc = owner_doc->parent;
-    JSContext *maker = NULL;
-    if (!owner_doc) {
-        maker = ns_js_detached_tree_realm(js, el, TRUE);
-        if (!maker) maker = js->ctx;
-    }
-    const char *requester = maker ? ns_js_realm_url_or_current(js, maker)
-                                  : NULL;
-    g_auto(GStrv) client = maker
-        ? ns_js_realm_request_headers(js, maker, NULL)
-        : ns_js_node_request_headers(el, ns_js_top_url(js), NULL, &requester);
+    const char *requester = NULL;
+    g_auto(GStrv) client = ns_js_element_request_headers(
+        js, el, ns_js_top_url(js), NULL, &requester);
     r->img = ns_image_cache_get_for_doc(js->image_cache, abs_url, requester,
                                         (const char *const *)client, owner_doc,
                                         ns_net_fetch_priority_hint(
@@ -84065,6 +84059,14 @@ ns_js_realm_csp_headers_dup(ns_js *js, JSContext *realm)
 }
 
 void
+ns_js_register_csp(const ns_js *js)
+{
+    if (!js || js->worker_host) return;
+    g_auto(GStrv) all = ns_js_csp_headers_dup(js);
+    ns_net_csp_register(js, js->current_url, (const char *const *)all);
+}
+
+void
 ns_js_add_csp_header(ns_js *js, const char *header_value)
 {
     if (!js || !header_value || !*header_value) return;
@@ -84073,10 +84075,7 @@ ns_js_add_csp_header(ns_js *js, const char *header_value)
     if (!js->csp_headers)
         js->csp_headers = g_ptr_array_new_with_free_func(g_free);
     g_ptr_array_add(js->csp_headers, g_strdup(header_value));
-    if (!js->worker_host) {
-        g_auto(GStrv) all = ns_js_csp_headers_dup(js);
-        ns_net_csp_register(js, js->current_url, (const char *const *)all);
-    }
+    ns_js_register_csp(js);
     if (js->csp) {
         ns_csp_merge(js->csp, parsed);
         ns_csp_free(parsed);
@@ -84151,6 +84150,21 @@ ns_find_named_frame(const ns_node *n, const char *name, int depth)
     return NULL;
 }
 
+static const ns_node *
+ns_js_requesting_node(ns_js *js, const ns_node *node, JSContext **realm)
+{
+    *realm = NULL;
+    if (!js || !node) return node;
+    gboolean owned;
+    ns_js_node_owning_frame(js, node, &owned);
+    if (owned) return node;
+    *realm = ns_js_detached_tree_realm(js, node, TRUE);
+    if (!*realm) *realm = js->ctx;
+    return ns_js_realm_is_main(js, *realm)
+        ? ns_js_page_document_node(js)
+        : ns_iframe_document_node(ns_js_frame_of_realm(js, *realm));
+}
+
 static char *
 ns_js_holder_origin(ns_js *js, const ns_node *node)
 {
@@ -84199,8 +84213,10 @@ ns_js_node_request_headers(const ns_node *node, const char *page_url,
         if (!own || !*own || g_ascii_strncasecmp(own, "about:", 6) == 0 ||
             g_ascii_strncasecmp(own, "blob:", 5) == 0)
             continue;
-        opaque = g_ascii_strncasecmp(own, "data:", 5) == 0;
-        url = opaque ? page_url : own;
+        if (g_ascii_strncasecmp(own, "data:", 5) == 0)
+            opaque = TRUE;
+        else
+            url = own;
     }
     unsigned sandbox = ns_iframe_effective_sandbox(holder);
     if ((sandbox & NS_SANDBOX_ACTIVE) &&
@@ -84244,11 +84260,28 @@ ns_js_realm_request_headers(ns_js *js, JSContext *realm,
     return (char **)g_ptr_array_free(out, FALSE);
 }
 
+char **
+ns_js_element_request_headers(ns_js *js, const ns_node *el,
+                              const char *page_url, const char *const *base,
+                              const char **requester)
+{
+    JSContext *realm;
+    const ns_node *node = ns_js_requesting_node(js, el, &realm);
+    if (node || !realm)
+        return ns_js_node_request_headers(node, page_url, base, requester);
+    *requester = ns_js_realm_url_or_current(js, realm);
+    return ns_js_realm_request_headers(js, realm, base);
+}
+
 char *
 ns_js_node_requester(ns_js *js, const ns_node *node)
 {
+    JSContext *realm;
+    node = ns_js_requesting_node(js, node, &realm);
+    if (!node && realm) return g_strdup("null");
     g_autofree char *origin = ns_js_holder_origin(js, node);
-    if (strcmp(origin, "null") == 0) return g_steal_pointer(&origin);
+    if (ns_js_document_origin_is_opaque(js) || strcmp(origin, "null") == 0)
+        return g_strdup("null");
     return g_strdup(ns_js_frame_effective_url(
         js, node ? ns_js_node_frame(node->parent) : NULL));
 }
@@ -84333,7 +84366,9 @@ ns_js_link_url(ns_js *js, const ns_node *link)
 gboolean
 ns_js_link_allows_downloads(ns_js *js, const ns_node *link)
 {
-    unsigned sb = ns_iframe_effective_sandbox(link);
+    JSContext *realm;
+    unsigned sb = ns_iframe_effective_sandbox(
+        ns_js_requesting_node(js, link, &realm));
     if (!(sb & NS_SANDBOX_ACTIVE) || (sb & NS_SANDBOX_ALLOW_DOWNLOADS))
         return TRUE;
     if (js && js->log_cb)

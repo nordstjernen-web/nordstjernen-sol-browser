@@ -101,6 +101,7 @@ typedef struct ns_header_ctx {
     GString *raw;
     long     status;
     gboolean http1;
+    gboolean in_block;
     gboolean body_framed;
     gboolean set_cookie_seen;
     char    *clear_site_data;
@@ -1194,9 +1195,11 @@ ns_net_coep_requires_corp(const char *doc_url)
 }
 
 static gboolean
-ns_net_corp_blocks(const char *url, const char *top_url, const char *raw_headers)
+ns_net_corp_blocks(const char *url, const char *top_url, gboolean opaque_origin,
+                   const char *raw_headers)
 {
-    if (!top_url || !*top_url || !url || ns_url_same_origin(top_url, url))
+    if (!top_url || !*top_url || !url ||
+        (!opaque_origin && ns_url_same_origin(top_url, url)))
         return FALSE;
     g_autofree char *corp =
         ns_net_raw_header_values(raw_headers, "Cross-Origin-Resource-Policy");
@@ -1204,7 +1207,7 @@ ns_net_corp_blocks(const char *url, const char *top_url, const char *raw_headers
     if (value && g_ascii_strcasecmp(value, "same-origin") == 0)
         return TRUE;
     if (value && g_ascii_strcasecmp(value, "same-site") == 0)
-        return !ns_url_is_same_site(top_url, url);
+        return opaque_origin || !ns_url_is_same_site(top_url, url);
     if (value && g_ascii_strcasecmp(value, "cross-origin") == 0)
         return FALSE;
     return ns_net_coep_requires_corp(top_url);
@@ -3181,6 +3184,20 @@ ns_header_clear_site_data(ns_header_ctx *hc)
     }
 }
 
+gboolean
+ns_net_header_begins_response(const char *line, gsize len, gboolean *in_block)
+{
+    if (len <= 2) *in_block = FALSE;
+    if (*in_block || len < 6 || g_ascii_strncasecmp(line, "HTTP/", 5) != 0 ||
+        !g_ascii_isdigit(line[5]))
+        return FALSE;
+    gsize end = 6;
+    while (end < len && (g_ascii_isdigit(line[end]) || line[end] == '.')) end++;
+    *in_block = end + 1 < len && (line[end] == ' ' || line[end] == '\t') &&
+                g_ascii_isdigit(line[end + 1]);
+    return *in_block;
+}
+
 static size_t
 ns_header_cb(char *buffer, size_t size, size_t nitems, void *userdata)
 {
@@ -3189,7 +3206,7 @@ ns_header_cb(char *buffer, size_t size, size_t nitems, void *userdata)
         return 0;
     size_t bytes = size * nitems;
 
-    if (bytes >= 5 && g_ascii_strncasecmp(buffer, "HTTP/", 5) == 0) {
+    if (ns_net_header_begins_response(buffer, bytes, &hc->in_block)) {
         if (hc->raw) g_string_set_size(hc->raw, 0);
         g_clear_pointer(&hc->content_encoding, g_free);
         g_clear_pointer(&hc->clear_site_data, g_free);
@@ -7709,13 +7726,14 @@ ns_fetch_sync_hop(const char *url, const char *top_url, const char *method,
                 cached = NULL;
             } else {
                 const char *cache_dest = ns_net_fetch_destination(extra_headers);
-                gboolean cache_no_cors = !is_navigation &&
+                gboolean cache_no_cors = !is_navigation && !frame_navigation &&
                     !ns_fetch_wants_cors(extra_headers) &&
                     strcmp(cache_dest, "font") != 0 &&
                     !ns_net_dest_is_worker(cache_dest);
                 if (cache_no_cors &&
                     ns_net_corp_blocks(cached->final_url ? cached->final_url : url,
-                                       top_url, cached->policy_headers)) {
+                                       top_url, opaque_origin,
+                                       cached->policy_headers)) {
                     ns_cache_entry_free(cached);
                     g_free(cache_partition);
                     g_free(top_origin);
@@ -8169,7 +8187,7 @@ ns_fetch_sync_hop(const char *url, const char *top_url, const char *method,
                    !header_ctx.set_cookie_seen &&
                    !header_ctx.cache_cleared &&
                    !(no_cors_request &&
-                     ns_net_corp_blocks(url, top_url,
+                     ns_net_corp_blocks(url, top_url, opaque_origin,
                                         raw_block ? raw_block : resp->raw_headers))) {
             g_autofree char *policy_headers =
                 response_cached_header_block(raw_block);
@@ -8230,7 +8248,7 @@ ns_fetch_sync_hop(const char *url, const char *top_url, const char *method,
     ns_write_ctx_clear(&write_ctx);
     ns_cache_entry_free(cached);
     if (!resp->error && no_cors_request &&
-        ns_net_corp_blocks(url, top_url, resp->raw_headers)) {
+        ns_net_corp_blocks(url, top_url, opaque_origin, resp->raw_headers)) {
         if (resp->body) g_byte_array_set_size(resp->body, 0);
         resp->error = g_strdup("blocked by Cross-Origin-Resource-Policy");
     }
@@ -9421,12 +9439,14 @@ ns_net_set_blob_resolver(ns_net_blob_resolver resolver, gpointer user_data)
 }
 
 gboolean
-ns_net_blob_url_visible_to(const char *blob_url, const char *doc_url)
+ns_net_blob_url_visible_to(const char *blob_url, const char *doc_url,
+                           gboolean opaque_origin)
 {
     if (!doc_url || !*doc_url) return TRUE;
     if (!blob_url || !g_str_has_prefix(blob_url, "blob:")) return FALSE;
     g_autofree char *blob_origin = ns_url_origin_from(blob_url + 5);
-    g_autofree char *doc_origin = g_str_has_prefix(doc_url, "blob:")
+    g_autofree char *doc_origin = opaque_origin ? NULL
+        : g_str_has_prefix(doc_url, "blob:")
         ? ns_url_origin_from(doc_url + 5) : ns_url_origin_from(doc_url);
     if (!blob_origin || !*blob_origin) blob_origin = g_strdup("null");
     if (!doc_origin || !*doc_origin) doc_origin = g_strdup("null");
@@ -9435,12 +9455,15 @@ ns_net_blob_url_visible_to(const char *blob_url, const char *doc_url)
 
 static gboolean
 ns_net_complete_blob(const char *url, const char *top_url,
+                     const char *const *extra_headers,
                      GCancellable *cancellable,
                      GAsyncReadyCallback callback, gpointer user_data)
 {
     if (!g_blob_resolver || !g_str_has_prefix(url, "blob:")) return FALSE;
+    gboolean opaque_origin = extra_headers &&
+        g_strv_contains(extra_headers, "X-ND-Opaque-Origin: 1");
     char *type = NULL;
-    GBytes *bytes = ns_net_blob_url_visible_to(url, top_url)
+    GBytes *bytes = ns_net_blob_url_visible_to(url, top_url, opaque_origin)
         ? g_blob_resolver(url, &type, g_blob_resolver_ud) : NULL;
     GTask *task = g_task_new(NULL, cancellable, callback, user_data);
     g_task_set_source_tag(task, ns_net_fetch_async);
@@ -9455,7 +9478,6 @@ ns_net_complete_blob(const char *url, const char *top_url,
         resp->content_type = type;
         g_bytes_unref(bytes);
     } else {
-        resp->status = 404;
         resp->error = g_strdup("blob URL not found");
         g_free(type);
     }
@@ -9528,7 +9550,8 @@ ns_net_request_async_streaming_full(const char         *url,
 {
     g_return_if_fail(url != NULL);
 
-    if (ns_net_complete_blob(url, top_url, cancellable, callback, user_data))
+    if (ns_net_complete_blob(url, top_url, extra_headers, cancellable, callback,
+                             user_data))
         return;
 
     char *key = (!cancellable && !body && (!on_chunk || may_join))

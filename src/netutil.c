@@ -66,11 +66,16 @@ process_site_host(const char *host)
 char *
 ns_url_process_site(const char *url)
 {
-    if (!url || !*url) return NULL;
-    if (url_has_scheme(url, "view-source:"))
-        return ns_url_process_site(url + strlen("view-source:"));
-    if (url_has_scheme(url, "blob:"))
-        return ns_url_process_site(url + strlen("blob:"));
+    if (!url) return NULL;
+    for (;;) {
+        if (url_has_scheme(url, "view-source:"))
+            url += strlen("view-source:");
+        else if (url_has_scheme(url, "blob:"))
+            url += strlen("blob:");
+        else
+            break;
+    }
+    if (!*url) return NULL;
     if (url_has_scheme(url, "data:") || url_has_scheme(url, "javascript:"))
         return NULL;
     if (url_has_scheme(url, "about:"))

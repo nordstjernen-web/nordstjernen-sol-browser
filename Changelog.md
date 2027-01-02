@@ -1,6 +1,47 @@
 Changelog:
 ==Significant changes in each release:
 
+1.0.64-dev:
+======
+* `XMLHttpRequest` reports a network error with status 0 for a `blob:` address
+  that does not exist or was revoked, as `fetch()` does. It gave status 404.
+* An address with very many `view-source:` or `blob:` prefixes can no longer
+  exhaust the stack of the browser window in builds without optimisation.
+* Security: a response header whose name starts with `HTTP/` is no longer
+  taken for the start of a new response. It made the browser forget the
+  headers before it, such as `Cross-Origin-Resource-Policy`, and the
+  compression of the body.
+* Security: going back to a page kept in memory brings back its
+  Content-Security-Policy, Referrer-Policy, `Cross-Origin-Embedder-Policy`
+  and `Connection-Allowlist`. Another page of the same site opened in between
+  left the page with that page's rules, or with none, for its images, fonts
+  and styles.
+* A page no longer has images, styles and other resources blocked by the
+  policy of the page that was open before it on the same site.
+* Security: a sandboxed page or frame without its own origin no longer makes
+  `blob:` addresses that carry the origin of its site. Opening such an
+  address in the tab ran its content with the full rights of the site. The
+  address now starts with `blob:null/`, and the document can still use it
+  for its own images, media, styles, frames and downloads.
+* A page with a `Content-Security-Policy: sandbox` that gives it no origin
+  now counts as another site for its frames and downloads, as a sandboxed
+  frame already did.
+* A file that a frame from another site builds itself and offers for download
+  is saved. The request was checked against the page around the frame.
+* Security: audio and video elements that a sandboxed document, or a frame
+  from another site, creates outside its page can no longer load media marked
+  `Cross-Origin-Resource-Policy: same-origin` or `same-site`. A frame from
+  another site can play media it builds itself in such an element.
+* Security: a sandboxed frame without `allow-downloads` can no longer start a
+  download by clicking a link that is not part of its page. Downloads from
+  such a link are requested in the name of the frame and no longer in the
+  name of the top-level page.
+* Security: a sandboxed document without its own origin can no longer load
+  images, scripts and other resources that a server marks with
+  `Cross-Origin-Resource-Policy: same-origin` or `same-site`. It counted as
+  the site its address names. Requests of a `data:` frame inside another
+  frame are attributed to that frame and not to the top-level page.
+
 1.0.63:
 ======
 * Tabs: when many tabs are open, each one shows only the icon of its page, in

@@ -170,6 +170,7 @@ void   ns_js_set_viewport_scroll_cb(ns_js *js, ns_js_viewport_scroll_cb cb,
 void   ns_js_set_load_delay_cb(ns_js *js, gboolean (*cb)(gpointer), gpointer user_data);
 void   ns_js_set_early_inject_src(ns_js *js, const char *src);
 void   ns_js_add_csp_header(ns_js *js, const char *header_value);
+void   ns_js_register_csp(const ns_js *js);
 void   ns_js_set_permissions_policy(ns_js *js, const char *header_value);
 void   ns_js_set_cross_origin_isolated(ns_js *js, gboolean isolated);
 void   ns_js_set_document_charset(ns_js *js, const char *charset);
@@ -217,6 +218,10 @@ unsigned ns_js_mark_document_sandbox(ns_node *doc, const char *csp_header,
 char **ns_js_node_request_headers(const ns_node *node, const char *page_url,
                                   const char *const *base,
                                   const char **requester);
+char **ns_js_element_request_headers(ns_js *js, const ns_node *el,
+                                     const char *page_url,
+                                     const char *const *base,
+                                     const char **requester);
 const char *ns_js_link_download_name(ns_js *js, const ns_node *link,
                                      const char *url);
 gboolean ns_js_link_allows_downloads(ns_js *js, const ns_node *link);

@@ -95,6 +95,9 @@ struct ns_browser {
     gboolean        images_fetched;
     gboolean        has_deferred_lazy;
     gboolean        bfcache_ok;
+    char           *referrer_policy;
+    char           *connection_allowlist;
+    gboolean        cross_origin_isolated;
     double          cur_scroll_x;
     double          cur_scroll_y;
     double          js_scroll_x;
@@ -1665,16 +1668,41 @@ browser_find_meta_referrer(const ns_node *node, int depth)
     return found;
 }
 
-static void
+static char *
 browser_register_referrer_policy(const ns_node *doc, const char *url)
 {
     g_autofree char *header = g_steal_pointer(&g_pending_referrer_policy);
     const char *meta = browser_find_meta_referrer(doc, 0);
-    g_autofree char *combined = g_strjoin(",", header ? header : "",
-                                          meta ? meta : "", NULL);
+    char *combined = g_strjoin(",", header ? header : "", meta ? meta : "",
+                               NULL);
     ns_net_referrer_policy_register(doc, url, combined);
+    return combined;
 }
 
+static GSList *g_parked_browsers;
+
+static void
+browser_forget_policies(gpointer data, gpointer unused)
+{
+    (void)unused;
+    ns_browser *b = data;
+    ns_net_csp_unregister(b->doc);
+    if (b->js) ns_net_csp_unregister(b->js);
+    ns_net_referrer_policy_unregister(b->doc);
+    ns_net_coep_unregister(b->doc);
+}
+
+static void
+browser_restore_policies(ns_browser *b)
+{
+    g_slist_foreach(g_parked_browsers, browser_forget_policies, NULL);
+    ns_js_register_csp(b->js);
+    ns_net_referrer_policy_register(b->doc, b->base_url, b->referrer_policy);
+    if (b->cross_origin_isolated) ns_net_coep_register(b->doc, b->base_url);
+    if (b->js && b->connection_allowlist)
+        ns_net_connection_allowlist_register(b->js, b->base_url,
+                                             b->connection_allowlist, TRUE);
+}
 
 void
 ns_browser_set_system_text_antialias(int follow)
@@ -1700,8 +1728,9 @@ browser_build_from_doc(ns_node *doc, char *base, int viewport_width,
     ns_css_set_target_fragment(has_fragment && fragment && *fragment
                                    ? fragment : NULL);
 
+    g_slist_foreach(g_parked_browsers, browser_forget_policies, NULL);
     browser_register_early_csp(doc, url, csp_header);
-    browser_register_referrer_policy(doc, url);
+    char *referrer_policy = browser_register_referrer_policy(doc, url);
     gboolean cross_origin_isolated = g_pending_cross_origin_isolated;
     g_pending_cross_origin_isolated = FALSE;
     if (cross_origin_isolated)
@@ -1722,6 +1751,8 @@ browser_build_from_doc(ns_node *doc, char *base, int viewport_width,
     b->vw = vw;
     b->vh = vh;
     b->bfcache_ok = bfcache_ok;
+    b->referrer_policy = referrer_policy;
+    b->cross_origin_isolated = cross_origin_isolated;
     b->caret_paint_visible = TRUE;
     b->css_cache = g_hash_table_new_full(g_str_hash, g_str_equal, g_free,
                                          (GDestroyNotify)g_bytes_unref);
@@ -1765,6 +1796,7 @@ browser_build_from_doc(ns_node *doc, char *base, int viewport_width,
         ns_js_set_audio_cb(b->js, browser_js_audio, b);
         ns_js_set_media_seek_cb(b->js, browser_media_seek, b);
         ns_js_set_media_play_cb(b->js, browser_media_play, b);
+        ns_video_cache_set_js(b->videos, b->js);
         ns_js_set_media_source_cb(b->js, browser_media_source, b);
         ns_js_set_media_forget_cb(b->js, browser_media_forget, b);
         ns_js_set_media_muted_cb(b->js, browser_media_muted, b);
@@ -1785,7 +1817,8 @@ browser_build_from_doc(ns_node *doc, char *base, int viewport_width,
         g_clear_pointer(&g_pending_permissions_policy, g_free);
         ns_js_set_connection_allowlist(b->js, base,
                                        g_pending_connection_allowlist);
-        g_clear_pointer(&g_pending_connection_allowlist, g_free);
+        b->connection_allowlist =
+            g_steal_pointer(&g_pending_connection_allowlist);
         ns_js_set_document_sandbox(b->js, doc, csp_header,
                                    g_pending_untrusted_transport);
         browser_apply_meta_csp(b->js, doc, 0);
@@ -7155,6 +7188,7 @@ ns_browser_bfcache_park(ns_browser *browser)
     if (!browser) return;
     if (browser->js)
         ns_js_fire_page_transition(browser->js, "pagehide", TRUE);
+    g_parked_browsers = g_slist_prepend(g_parked_browsers, browser);
 }
 
 void
@@ -7162,6 +7196,8 @@ ns_browser_bfcache_restore(ns_browser *browser, int viewport_width,
                            double viewport_height)
 {
     if (!browser) return;
+    g_parked_browsers = g_slist_remove(g_parked_browsers, browser);
+    browser_restore_policies(browser);
     if (viewport_width > 0 && viewport_height > 0.0)
         ns_browser_set_viewport(browser, viewport_width, viewport_height);
     if (browser->js) {
@@ -7182,9 +7218,8 @@ void
 ns_browser_close(ns_browser *browser)
 {
     if (!browser) return;
-    ns_net_csp_unregister(browser->doc);
-    ns_net_referrer_policy_unregister(browser->doc);
-    ns_net_coep_unregister(browser->doc);
+    g_parked_browsers = g_slist_remove(g_parked_browsers, browser);
+    browser_forget_policies(browser, NULL);
     if (browser->media_events_source)
         g_source_remove(browser->media_events_source);
     if (browser->img_sessions) {
@@ -7216,6 +7251,8 @@ ns_browser_close(ns_browser *browser)
     g_free(browser->base_url);
     g_free(browser->doc_charset);
     g_free(browser->doc_language);
+    g_free(browser->referrer_policy);
+    g_free(browser->connection_allowlist);
     g_free(browser->pending_nav);
     g_free(browser->pending_nav_initiator);
     g_free(browser->pending_download);
