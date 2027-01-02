@@ -41,6 +41,11 @@ Changelog:
   `Cross-Origin-Resource-Policy: same-origin` or `same-site`. It counted as
   the site its address names. Requests of a `data:` frame inside another
   frame are attributed to that frame and not to the top-level page.
+* An `EventSource` closes when the server answers with a redirect that has no
+  `Location`, or with another 3xx status that is no redirect. It sent the
+  request again every few seconds without end. `EventSource` also works
+  through a proxy for `https:` addresses; the answer of the proxy was taken
+  for the one of the server.
 * A WebSocket that the server closes with a reason that is not valid UTF-8 is
   reported as failed with code 1007, like a text message that is not valid.
   The page saw a clean close with a garbled reason.

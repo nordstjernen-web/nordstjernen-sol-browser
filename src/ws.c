@@ -544,6 +544,7 @@ ns_ws_worker_curl(gpointer data)
     curl_easy_setopt(curl, CURLOPT_CONNECT_ONLY, 2L);
     curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, ns_ws_response_header);
     curl_easy_setopt(curl, CURLOPT_HEADERDATA, ws);
+    curl_easy_setopt(curl, CURLOPT_SUPPRESS_CONNECT_HEADERS, 1L);
     curl_easy_setopt(curl, CURLOPT_HTTP_VERSION,
                      (long)CURL_HTTP_VERSION_1_1);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, NS_USER_AGENT);

@@ -364,8 +364,7 @@ ns_es_header_cb(char *buffer, size_t size, size_t nitems, void *userdata)
             } else if (p->status == 200 && p->is_event_stream) {
                 p->opened = TRUE;
                 ns_es_post(p->es, ns_es_invoke_open, NULL, NULL);
-            } else if (p->status >= 200 &&
-                       (p->status < 300 || p->status >= 400)) {
+            } else if (p->status >= 200) {
                 p->fatal = TRUE;
             }
         }
@@ -439,6 +438,7 @@ ns_es_connect_once(ns_es *es, const char *url, const char *origin,
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &p);
     curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, ns_es_header_cb);
     curl_easy_setopt(curl, CURLOPT_HEADERDATA, &p);
+    curl_easy_setopt(curl, CURLOPT_SUPPRESS_CONNECT_HEADERS, 1L);
     curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
     curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, ns_es_progress);
     curl_easy_setopt(curl, CURLOPT_XFERINFODATA, es);
