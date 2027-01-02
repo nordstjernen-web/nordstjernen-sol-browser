@@ -773,9 +773,11 @@ wg_buffer_detach_ranges(JSContext *ctx, ns_wg_buffer *b)
 {
     if (!b) return FALSE;
     gboolean memory_live = !wg_device_was_destroyed(b->device);
-    if (b->mapped_ranges) {
-        for (guint i = 0; i < b->mapped_ranges->len; i++) {
-            ns_wg_mapped_range *r = &g_array_index(b->mapped_ranges, ns_wg_mapped_range, i);
+    GArray *ranges = b->mapped_ranges;
+    b->mapped_ranges = NULL;
+    if (ranges) {
+        for (guint i = 0; i < ranges->len; i++) {
+            ns_wg_mapped_range *r = &g_array_index(ranges, ns_wg_mapped_range, i);
             size_t len = 0;
             uint8_t *data = JS_GetArrayBuffer(ctx, &len, r->ab);
             if (!data) {
@@ -788,7 +790,7 @@ wg_buffer_detach_ranges(JSContext *ctx, ns_wg_buffer *b)
             JS_DetachArrayBuffer(ctx, r->ab);
             JS_FreeValue(ctx, r->ab);
         }
-        g_array_set_size(b->mapped_ranges, 0);
+        g_array_free(ranges, TRUE);
     }
     return TRUE;
 }
@@ -808,6 +810,16 @@ wg_buffer_finalizer(JSRuntime *rt, JSValue val)
     g_free(b);
 }
 
+static void
+wg_buffer_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
+{
+    ns_wg_buffer *b = JS_GetOpaque(val, g_buffer_class);
+    if (!b || !b->mapped_ranges) return;
+    for (guint i = 0; i < b->mapped_ranges->len; i++)
+        JS_MarkValue(rt, g_array_index(b->mapped_ranges, ns_wg_mapped_range, i).ab,
+                     mark_func);
+}
+
 static JSValue
 wg_buffer_destroy(JSContext *ctx, JSValueConst this_val,
                   int argc, JSValueConst *argv)
@@ -824,14 +836,10 @@ wg_buffer_destroy(JSContext *ctx, JSValueConst this_val,
 static void *
 wg_ab_free(JSRuntime *rt, void *opaque, void *ptr, size_t size)
 {
+    (void)opaque;
     if (size != 0)
         return NULL;
     js_free_rt(rt, ptr);
-    if (opaque) {
-        JSValue *held = opaque;
-        JS_FreeValueRT(rt, *held);
-        g_free(held);
-    }
     return NULL;
 }
 
@@ -879,13 +887,9 @@ wg_buffer_getMappedRange(JSContext *ctx, JSValueConst this_val,
     uint8_t *copy = js_malloc_rt(rt, sz ? (size_t)sz : 1);
     if (!copy) return JS_ThrowOutOfMemory(ctx);
     memcpy(copy, p, (size_t)sz);
-    JSValue *held = g_new(JSValue, 1);
-    *held = JS_DupValue(ctx, this_val);
     JSValue ab = JS_NewArrayBuffer(ctx, copy, (size_t)sz, 0, wg_ab_free,
-                                   held, false);
+                                   NULL, false);
     if (JS_IsException(ab)) {
-        JS_FreeValue(ctx, *held);
-        g_free(held);
         js_free_rt(rt, copy);
         return ab;
     }
@@ -1062,6 +1066,13 @@ wg_device_finalizer(JSRuntime *rt, JSValue val)
     if (d->queue) wgpuQueueRelease(d->queue);
     if (d->device) wgpuDeviceRelease(d->device);
     g_free(d);
+}
+
+static void
+wg_device_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
+{
+    ns_wg_device *d = JS_GetOpaque(val, g_device_class);
+    if (d) JS_MarkValue(rt, d->lost_resolve, mark_func);
 }
 
 static void
@@ -2608,6 +2619,13 @@ wg_context_finalizer(JSRuntime *rt, JSValue val)
     if (c->device) wgpuDeviceRelease(c->device);
     if (c->queue) wgpuQueueRelease(c->queue);
     g_free(c);
+}
+
+static void
+wg_context_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
+{
+    ns_wg_context *c = JS_GetOpaque(val, g_context_class);
+    if (c) JS_MarkValue(rt, c->current, mark_func);
 }
 
 static WGPUStringView
@@ -4906,16 +4924,24 @@ wg_install_interfaces(JSContext *ctx, JSValueConst global)
 }
 
 static void
-wg_register_class(JSContext *ctx, JSClassID *id, const char *name,
-                  JSClassFinalizer *finalizer)
+wg_register_marked_class(JSContext *ctx, JSClassID *id, const char *name,
+                         JSClassFinalizer *finalizer, JSClassGCMark *gc_mark)
 {
     JSClassDef def;
     memset(&def, 0, sizeof def);
     def.class_name = name;
     def.finalizer = finalizer;
+    def.gc_mark = gc_mark;
     ns_new_class_id(id);
     if (!JS_IsRegisteredClass(JS_GetRuntime(ctx), *id))
         JS_NewClass(JS_GetRuntime(ctx), *id, &def);
+}
+
+static void
+wg_register_class(JSContext *ctx, JSClassID *id, const char *name,
+                  JSClassFinalizer *finalizer)
+{
+    wg_register_marked_class(ctx, id, name, finalizer, NULL);
 }
 
 void
@@ -4924,14 +4950,14 @@ ns_webgpu_install(JSContext *ctx, ns_js *js, JSValueConst navigator)
     (void)js;
     wg_register_class(ctx, &g_adapter_class, "GPUAdapter",
                       wg_adapter_finalizer);
-    wg_register_class(ctx, &g_device_class, "GPUDevice",
-                      wg_device_finalizer);
+    wg_register_marked_class(ctx, &g_device_class, "GPUDevice",
+                             wg_device_finalizer, wg_device_gc_mark);
     wg_register_class(ctx, &g_queue_class, "GPUQueue",
                       wg_queue_finalizer);
-    wg_register_class(ctx, &g_buffer_class, "GPUBuffer",
-                      wg_buffer_finalizer);
-    wg_register_class(ctx, &g_context_class, "GPUCanvasContext",
-                      wg_context_finalizer);
+    wg_register_marked_class(ctx, &g_buffer_class, "GPUBuffer",
+                             wg_buffer_finalizer, wg_buffer_gc_mark);
+    wg_register_marked_class(ctx, &g_context_class, "GPUCanvasContext",
+                             wg_context_finalizer, wg_context_gc_mark);
     wg_register_class(ctx, &g_texture_class, "GPUTexture",
                       wg_texture_finalizer);
     wg_register_class(ctx, &g_view_class, "GPUTextureView",

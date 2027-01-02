@@ -70,6 +70,9 @@ Changelog:
   not on audio.
 * Code that nothing used is removed, and helpers that existed in several
   copies are shared.
+* WebGPU: a mapped buffer, or a device with a handler on `device.lost`, is
+  freed once the page no longer uses it. Both kept themselves in memory for
+  as long as the tab was open.
 * WebGPU: the `ArrayBuffer` of a mapped range can no longer be moved away
   with `transfer()`, which made `unmap()` drop what the page had written.
   `structuredClone()` and `postMessage()` can still move it.
