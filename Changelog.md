@@ -1,6 +1,9 @@
 Changelog:
 ==Significant changes in each release:
 
+1.0.64-dev:
+======
+
 1.0.63:
 ======
 * Tabs: when many tabs are open, each one shows only the icon of its page, in
