@@ -1634,11 +1634,10 @@ node_is_table_or_cell(const ns_node *n)
            ns_node_is_tag(n, NS_TAG_TH);
 }
 
-static void
-box_border_sides(const ns_box *b, const ns_style *s, border_side out[4])
+static border_side
+border_side_of_style(const ns_style *s, int side, double width,
+                     gboolean color_may_be_current)
 {
-    const double widths[4] = { b->border.top, b->border.right,
-                               b->border.bottom, b->border.left };
     static const ns_css_prop styles[4] = {
         NS_CSS_BORDER_TOP_STYLE, NS_CSS_BORDER_RIGHT_STYLE,
         NS_CSS_BORDER_BOTTOM_STYLE, NS_CSS_BORDER_LEFT_STYLE,
@@ -1647,20 +1646,197 @@ box_border_sides(const ns_box *b, const ns_style *s, border_side out[4])
         NS_CSS_BORDER_TOP_COLOR, NS_CSS_BORDER_RIGHT_COLOR,
         NS_CSS_BORDER_BOTTOM_COLOR, NS_CSS_BORDER_LEFT_COLOR,
     };
-    for (int i = 0; i < 4; i++) {
-        const ns_css_value *style = s->values[styles[i]];
-        const ns_css_value *color = s->values[colors[i]];
-        gboolean drawn = widths[i] > 0 && style &&
-                         style->kind == NS_CSS_V_KEYWORD && style->u.keyword &&
-                         !keyword_is(style, "none") &&
-                         !keyword_is(style, "hidden");
-        out[i].width = drawn ? widths[i] : 0;
-        out[i].style = drawn ? style->u.keyword : "none";
-        out[i].color = rgba_of(color ? color : s->values[NS_CSS_COLOR],
-                               0, 0, 0, 1);
-        out[i].current = !node_is_table_or_cell(b->dom) &&
-            (!color || ns_style_prop_from_currentcolor(s, colors[i]));
+    const ns_css_value *style = s->values[styles[side]];
+    const ns_css_value *color = s->values[colors[side]];
+    gboolean drawn = width > 0 && style &&
+                     style->kind == NS_CSS_V_KEYWORD && style->u.keyword &&
+                     !keyword_is(style, "none") &&
+                     !keyword_is(style, "hidden");
+    return (border_side){
+        .width = drawn ? width : 0,
+        .style = drawn ? style->u.keyword : "none",
+        .color = rgba_of(color ? color : s->values[NS_CSS_COLOR], 0, 0, 0, 1),
+        .current = color_may_be_current &&
+            (!color || ns_style_prop_from_currentcolor(s, colors[side])),
+    };
+}
+
+static void
+box_border_sides(const ns_box *b, const ns_style *s, border_side out[4])
+{
+    const double widths[4] = { b->border.top, b->border.right,
+                               b->border.bottom, b->border.left };
+    gboolean collapsed = b->collapsed_border || b->table_borders;
+    for (int i = 0; i < 4; i++)
+        out[i] = border_side_of_style(s, i, collapsed ? 0 : widths[i],
+                                      !node_is_table_or_cell(b->dom));
+}
+
+typedef struct collapsed_strip {
+    const ns_table_edge *edge;
+    double   center, start, end;
+    gboolean vertical;
+} collapsed_strip;
+
+static gboolean
+table_edges_look_same(const ns_table_edge *a, const ns_table_edge *b)
+{
+    return a && b && a->style == b->style && a->width == b->width &&
+           a->side == b->side;
+}
+
+static double
+collapsed_junction_half_width(const ns_table_edge *before,
+                              const ns_table_edge *after)
+{
+    return MAX(before ? before->width : 0, after ? after->width : 0) / 2.0;
+}
+
+static const ns_table_edge *
+table_down_edge(const ns_table_borders *tb, gint row, guint col)
+{
+    return row >= 0 && row < (gint)tb->rows
+        ? &tb->down[(gsize)row * (tb->cols + 1) + col] : NULL;
+}
+
+static const ns_table_edge *
+table_across_edge(const ns_table_borders *tb, guint row, gint col)
+{
+    return col >= 0 && col < (gint)tb->cols
+        ? &tb->across[(gsize)row * tb->cols + (guint)col] : NULL;
+}
+
+static void
+collect_across_strips(const ns_table_borders *tb, const double *col_x,
+                      const double *row_y, guint r, GArray *strips)
+{
+    for (guint c = 0; c < tb->cols; ) {
+        const ns_table_edge *edge = table_across_edge(tb, r, (gint)c);
+        guint end = c + 1;
+        while (end < tb->cols &&
+               table_edges_look_same(edge, table_across_edge(tb, r, (gint)end)))
+            end++;
+        if (edge && edge->style) {
+            collapsed_strip strip = {
+                edge, row_y[r],
+                col_x[c] - collapsed_junction_half_width(
+                    table_down_edge(tb, (gint)r - 1, c),
+                    table_down_edge(tb, (gint)r, c)),
+                col_x[end] + collapsed_junction_half_width(
+                    table_down_edge(tb, (gint)r - 1, end),
+                    table_down_edge(tb, (gint)r, end)),
+                FALSE,
+            };
+            g_array_append_val(strips, strip);
+        }
+        c = end;
     }
+}
+
+static void
+collect_down_strips(const ns_table_borders *tb, const double *col_x,
+                    const double *row_y, guint first, guint last, guint c,
+                    GArray *strips)
+{
+    for (guint r = first; r < last; ) {
+        const ns_table_edge *edge = table_down_edge(tb, (gint)r, c);
+        guint end = r + 1;
+        while (end < last &&
+               table_edges_look_same(edge, table_down_edge(tb, (gint)end, c)))
+            end++;
+        if (edge && edge->style) {
+            collapsed_strip strip = {
+                edge, col_x[c],
+                row_y[r] - collapsed_junction_half_width(
+                    table_across_edge(tb, r, (gint)c - 1),
+                    table_across_edge(tb, r, (gint)c)),
+                row_y[end] + collapsed_junction_half_width(
+                    table_across_edge(tb, end, (gint)c - 1),
+                    table_across_edge(tb, end, (gint)c)),
+                TRUE,
+            };
+            g_array_append_val(strips, strip);
+        }
+        r = end;
+    }
+}
+
+static int
+collapsed_strip_cmp(const void *pa, const void *pb)
+{
+    const collapsed_strip *a = pa, *b = pb;
+    if (a->edge->width != b->edge->width)
+        return a->edge->width < b->edge->width ? -1 : 1;
+    return a->vertical != b->vertical ? b->vertical - a->vertical : 0;
+}
+
+static void
+paint_collapsed_strip(cairo_t *cr, const collapsed_strip *strip)
+{
+    double near_edge = strip->center - strip->edge->width / 2.0;
+    double l = strip->vertical ? near_edge : strip->start;
+    double t = strip->vertical ? strip->start : near_edge;
+    double r = strip->vertical ? near_edge + strip->edge->width : strip->end;
+    double b = strip->vertical ? strip->end : near_edge + strip->edge->width;
+    double width = strip->edge->width;
+    cairo_matrix_t m;
+    cairo_get_matrix(cr, &m);
+    if (m.xy == 0 && m.yx == 0) {
+        l = snap_device_x(cr, l);
+        t = snap_device_y(cr, t);
+        r = strip->vertical ? snap_inner_edge(cr, l, l + width, width, 1, FALSE)
+                            : snap_device_x(cr, r);
+        b = strip->vertical ? snap_device_y(cr, b)
+                            : snap_inner_edge(cr, t, t + width, width, 1, TRUE);
+    }
+    border_side sides[4] = {
+        { .style = "none" }, { .style = "none" },
+        { .style = "none" }, { .style = "none" },
+    };
+    int side = strip->vertical ? 3 : 0;
+    sides[side] = border_side_of_style(strip->edge->style, strip->edge->side,
+                                       width, FALSE);
+    if (strcmp(sides[side].style, "inset") == 0) sides[side].style = "ridge";
+    else if (strcmp(sides[side].style, "outset") == 0) sides[side].style = "groove";
+    const double outer[4][2] = { { l, t }, { r, t }, { r, b }, { l, b } };
+    const double across[4][2] = { { l, b }, { r, b }, { r, b }, { l, b } };
+    const double down[4][2] = { { r, t }, { r, t }, { r, b }, { r, b } };
+    paint_square_border(cr, sides, outer, strip->vertical ? down : across);
+}
+
+static void
+paint_collapsed_borders(cairo_t *cr, const ns_box *table)
+{
+    const ns_table_borders *tb = table->table_borders;
+    double *col_x = g_new(double, tb->cols + 1);
+    double *row_y = g_new(double, tb->rows + 1);
+    for (guint c = 0; c <= tb->cols; c++) col_x[c] = table->x + tb->col_x[c];
+    guint rows = 0;
+    for (const ns_box *row = table->first_child; row && rows < tb->rows;
+         row = row->next_sibling) {
+        if (row->kind != NS_BOX_TABLE_ROW) continue;
+        row_y[rows++] = row->y;
+        row_y[rows] = row->y + row->content_height;
+    }
+    double x0, y0, x1, y1;
+    cairo_clip_extents(cr, &x0, &y0, &x1, &y1);
+    guint first = 0, last = rows;
+    while (first + 1 < last && row_y[first + 1] < y0) first++;
+    while (last > first + 1 && row_y[last - 1] > y1) last--;
+    GArray *strips = g_array_new(FALSE, FALSE, sizeof(collapsed_strip));
+    for (guint c = 0; rows > 0 && c <= tb->cols; c++)
+        collect_down_strips(tb, col_x, row_y, first, last, c, strips);
+    for (guint r = first; rows > 0 && r <= last; r++)
+        collect_across_strips(tb, col_x, row_y, r, strips);
+    if (strips->len > 1)
+        qsort(strips->data, strips->len, sizeof(collapsed_strip),
+              collapsed_strip_cmp);
+    if (strips->len > 0) paint_mark(FALSE);
+    for (guint i = 0; i < strips->len; i++)
+        paint_collapsed_strip(cr, &g_array_index(strips, collapsed_strip, i));
+    g_array_free(strips, TRUE);
+    g_free(row_y);
+    g_free(col_x);
 }
 
 static double
@@ -15162,6 +15338,8 @@ paint_walk_box(cairo_t *cr, const ns_box *b, const char *highlight)
     for (guint i = 0; i < n_children; i++)
         if (!abs_box_adopted(entries[i].box, b))
             paint_walk(cr, entries[i].box, highlight);
+    if (b->table_borders && !skip_contents && !self_hidden)
+        paint_collapsed_borders(cr, b);
     if (!skip_contents) paint_adopted_abs_boxes(cr, b, highlight);
     if (has_transform || has_sticky) g_paint_no_cull--;
     GPtrArray *deferred_mine = NULL;
