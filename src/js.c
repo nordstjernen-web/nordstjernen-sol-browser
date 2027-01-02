@@ -451,6 +451,7 @@ static const ns_node *ns_dom_tree_parent(const ns_node *n);
 static void ns_nodelist_decorate(JSContext *ctx, JSValueConst arr);
 static JSValue ns_nodelist_from_array(JSContext *ctx, JSValue arr);
 static char *ns_js_doc_base_url(ns_js *js);
+static char *ns_js_realm_base_url(ns_js *js, JSContext *realm);
 static char *ns_js_decode_data_url(const char *url, gsize *out_len);
 static JSValue ns_make_token_list(JSContext *ctx, JSValueConst element,
                                   const char *attr);
@@ -35279,7 +35280,7 @@ ns_worker_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *ar
         }
         abs_url = g_strdup(raw);
     } else {
-        g_autofree char *base = ns_js_doc_base_url(js);
+        g_autofree char *base = ns_js_realm_base_url(js, ctx);
         abs_url = base && *base ? ns_url_resolve(base, raw)
                                 : ns_url_resolve(NULL, raw);
     }
@@ -35549,9 +35550,7 @@ ns_shared_worker_ctor(JSContext *ctx, JSValueConst this_val, int argc,
             "SharedWorker: the document that made this call is gone");
     const char *raw = JS_ToCString(ctx, argv[0]);
     if (!raw) return JS_EXCEPTION;
-    g_autofree char *base = ctx == js->ctx
-        ? ns_js_doc_base_url(js)
-        : g_strdup(ns_js_realm_url_or_current(js, ctx));
+    g_autofree char *base = ns_js_realm_base_url(js, ctx);
     g_autofree char *abs_url = base && *base ? ns_url_resolve(base, raw)
                                              : ns_url_resolve(NULL, raw);
     JS_FreeCString(ctx, raw);
@@ -52629,7 +52628,8 @@ ns_node_is_url_element(const ns_node *n)
 }
 
 static char *
-ns_js_document_base_url(ns_js *js, const ns_node *doc, const char *current_url)
+ns_js_document_base_url(const ns_node *doc, const char *current_url,
+                        const ns_csp *csp)
 {
     if (doc) {
         if (doc->kind == NS_NODE_DOCUMENT && !ns_node_tag_index(doc))
@@ -52642,17 +52642,16 @@ ns_js_document_base_url(ns_js *js, const ns_node *doc, const char *current_url)
             if (current_url && *current_url) {
                 char *r = ns_url_resolve(current_url, bh);
                 if (r) {
-                    if (js && js->csp &&
-                        !ns_csp_allows(js->csp, NS_CSP_BASE_URI, r,
-                                       current_url)) {
+                    if (csp &&
+                        !ns_csp_allows(csp, NS_CSP_BASE_URI, r, current_url)) {
                         g_free(r);
                         continue;
                     }
                     return r;
                 }
             }
-            if (js && js->csp &&
-                !ns_csp_allows(js->csp, NS_CSP_BASE_URI, bh, current_url))
+            if (csp &&
+                !ns_csp_allows(csp, NS_CSP_BASE_URI, bh, current_url))
                 continue;
             return g_strdup(bh);
         }
@@ -52664,14 +52663,22 @@ char *
 ns_js_base_url_for_document(ns_js *js, const ns_node *doc,
                             const char *document_url)
 {
-    return ns_js_document_base_url(js, doc, document_url);
+    return ns_js_document_base_url(doc, document_url, js ? js->csp : NULL);
 }
 
 static char *
 ns_js_doc_base_url(ns_js *js)
 {
     if (!js) return NULL;
-    return ns_js_document_base_url(js, js->current_doc, js->current_url);
+    return ns_js_document_base_url(js->current_doc, js->current_url, js->csp);
+}
+
+static char *
+ns_js_realm_base_url(ns_js *js, JSContext *realm)
+{
+    return ns_js_document_base_url(ns_js_context_document(realm),
+                                   ns_js_realm_url_or_current(js, realm),
+                                   ns_js_realm_csp(js, realm));
 }
 
 static const char *
@@ -57499,7 +57506,7 @@ ns_js_node_document_base_url(ns_js *js, const ns_node *node)
         }
     }
     const char *fallback = ns_js_node_doc_base(js, node);
-    return ns_js_document_base_url(js, doc, fallback);
+    return ns_js_document_base_url(doc, fallback, js ? js->csp : NULL);
 }
 
 static char *
@@ -84318,7 +84325,8 @@ ns_js_link_url(ns_js *js, const ns_node *link)
     const char *raw = ns_element_get_attr_len(link, "href", &len);
     if (!raw) return NULL;
     g_autofree char *base = ns_js_document_base_url(
-        js, ns_iframe_document_node(frame), ns_js_frame_effective_url(js, frame));
+        ns_iframe_document_node(frame), ns_js_frame_effective_url(js, frame),
+        js->csp);
     return ns_js_url_parse_in_document(js, link, base, raw, len);
 }
 

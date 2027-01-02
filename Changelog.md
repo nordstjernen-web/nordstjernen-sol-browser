@@ -3,6 +3,10 @@ Changelog:
 
 1.0.63-dev:
 ======
+* The address of a `new Worker()` that is called through another frame is
+  resolved against the address of that frame, and `new SharedWorker()` in a
+  frame follows the `<base href>` of that frame. Both ask the `base-uri`
+  policy of the frame whether its `<base href>` counts.
 * A removed frame that had made a `ShadowRealm` is freed with its realm. It
   was kept until the page was closed.
 * Security: a shared worker made from a `data:` URL in a frame follows the
