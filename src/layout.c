@@ -14224,6 +14224,45 @@ table_initial_content_width(ns_box *box, gboolean explicit_width,
     return available;
 }
 
+static gboolean
+table_cell_row_baseline(const ns_box *cell, double *out)
+{
+    const ns_css_value *va = cell->style
+        ? cell->style->values[NS_CSS_VERTICAL_ALIGN] : NULL;
+    if (keyword_is(va, "top") || keyword_is(va, "middle") ||
+        keyword_is(va, "bottom"))
+        return FALSE;
+    return box_first_baseline(cell, out);
+}
+
+static double
+table_row_baseline(const ns_box *row, double *out_descent)
+{
+    double baseline = 0, descent = 0;
+    for (const ns_box *cell = row->first_child; cell; cell = cell->next_sibling) {
+        double b;
+        if (!table_cell_row_baseline(cell, &b)) continue;
+        baseline = MAX(baseline, b);
+        if (cell->rowspan > 1) continue;
+        descent = MAX(descent, box_vertical_edges(cell) +
+                               cell->measured_content_height - b);
+    }
+    *out_descent = descent;
+    return baseline;
+}
+
+static void
+table_row_align_baselines(ns_box *row, double row_baseline)
+{
+    for (ns_box *cell = row->first_child; cell; cell = cell->next_sibling) {
+        double b;
+        if (!table_cell_row_baseline(cell, &b) || b >= row_baseline) continue;
+        for (ns_box *ch = cell->first_child; ch; ch = ch->next_sibling)
+            shift_box_tree(ch, 0, row_baseline - b);
+        if (cell->rowspan > 1) cell->content_height += row_baseline - b;
+    }
+}
+
 static void
 layout_table(ns_box *box, double parent_content_width, const ns_style *inherited_style)
 {
@@ -14549,6 +14588,11 @@ layout_table(ns_box *box, double parent_content_width, const ns_style *inherited
             if (rspan <= 1 && cell_outer_h > row_height) row_height = cell_outer_h;
             col += (guint)span;
         }
+        double row_descent;
+        double row_baseline = table_row_baseline(row, &row_descent);
+        if (row_baseline + row_descent > row_height)
+            row_height = row_baseline + row_descent;
+        table_row_align_baselines(row, row_baseline);
         const ns_css_value *rhv = row->style ? row->style->values[NS_CSS_HEIGHT] : NULL;
         if (rhv && (rhv->kind == NS_CSS_V_LENGTH || rhv->kind == NS_CSS_V_CALC)) {
             double rh = length_resolve(rhv, 0, -1);
