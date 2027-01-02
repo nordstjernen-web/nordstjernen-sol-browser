@@ -170,6 +170,7 @@ void   ns_js_set_viewport_scroll_cb(ns_js *js, ns_js_viewport_scroll_cb cb,
 void   ns_js_set_load_delay_cb(ns_js *js, gboolean (*cb)(gpointer), gpointer user_data);
 void   ns_js_set_early_inject_src(ns_js *js, const char *src);
 void   ns_js_add_csp_header(ns_js *js, const char *header_value);
+void   ns_js_register_csp(const ns_js *js);
 void   ns_js_set_permissions_policy(ns_js *js, const char *header_value);
 void   ns_js_set_cross_origin_isolated(ns_js *js, gboolean isolated);
 void   ns_js_set_document_charset(ns_js *js, const char *charset);

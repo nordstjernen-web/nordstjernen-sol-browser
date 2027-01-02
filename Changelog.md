@@ -3,6 +3,13 @@ Changelog:
 
 1.0.64-dev:
 ======
+* Security: going back to a page kept in memory brings back its
+  Content-Security-Policy, Referrer-Policy, `Cross-Origin-Embedder-Policy`
+  and `Connection-Allowlist`. Another page of the same site opened in between
+  left the page with that page's rules, or with none, for its images, fonts
+  and styles.
+* A page no longer has images, styles and other resources blocked by the
+  policy of the page that was open before it on the same site.
 * Security: a sandboxed page or frame without its own origin no longer makes
   `blob:` addresses that carry the origin of its site. Opening such an
   address in the tab ran its content with the full rights of the site. The

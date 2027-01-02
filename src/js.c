@@ -84059,6 +84059,14 @@ ns_js_realm_csp_headers_dup(ns_js *js, JSContext *realm)
 }
 
 void
+ns_js_register_csp(const ns_js *js)
+{
+    if (!js || js->worker_host) return;
+    g_auto(GStrv) all = ns_js_csp_headers_dup(js);
+    ns_net_csp_register(js, js->current_url, (const char *const *)all);
+}
+
+void
 ns_js_add_csp_header(ns_js *js, const char *header_value)
 {
     if (!js || !header_value || !*header_value) return;
@@ -84067,10 +84075,7 @@ ns_js_add_csp_header(ns_js *js, const char *header_value)
     if (!js->csp_headers)
         js->csp_headers = g_ptr_array_new_with_free_func(g_free);
     g_ptr_array_add(js->csp_headers, g_strdup(header_value));
-    if (!js->worker_host) {
-        g_auto(GStrv) all = ns_js_csp_headers_dup(js);
-        ns_net_csp_register(js, js->current_url, (const char *const *)all);
-    }
+    ns_js_register_csp(js);
     if (js->csp) {
         ns_csp_merge(js->csp, parsed);
         ns_csp_free(parsed);
