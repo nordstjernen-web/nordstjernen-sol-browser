@@ -616,6 +616,22 @@ ns_csp_inline_script_allowed(const ns_csp *csp,
     return TRUE;
 }
 
+gboolean
+ns_csp_inline_speculation_rules_allowed(const ns_csp *csp,
+                                        const char *body, gsize body_len,
+                                        const char *nonce)
+{
+    if (!csp) return TRUE;
+    for (guint i = 0; i < csp->policies->len; i++) {
+        const ns_csp_policy *p = g_ptr_array_index(csp->policies, i);
+        if (policy_inline_script_allowed(p, body, body_len, nonce)) continue;
+        if (!list_has_token(p->sources[inline_script_kind(p)],
+                            "'inline-speculation-rules'"))
+            return FALSE;
+    }
+    return TRUE;
+}
+
 static gboolean
 policy_inline_event_handler_allowed(const ns_csp_policy *p)
 {

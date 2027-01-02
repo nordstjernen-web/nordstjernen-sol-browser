@@ -2642,6 +2642,7 @@ static __thread gboolean g_sel_ns_prefix;
 static __thread gboolean g_sel_has_hover;
 static __thread gboolean g_sel_has_active;
 static __thread gboolean g_sel_strict;
+static __thread gboolean g_sel_ua_sheet;
 static __thread int g_sel_has_depth;
 static __thread GHashTable *g_sel_namespaces;
 
@@ -3301,6 +3302,14 @@ selector_add_group_specificity(ns_css_selector *sel, const GPtrArray *group)
 
 static gboolean ns_css_html_ci_attr(const char *name);
 
+static gboolean
+css_attr_name_is_hidden(const char *name)
+{
+    return ns_attr_name_is_internal(name) && !g_sel_ua_sheet &&
+           strcmp(name, NS_SHADOW_ATTR) != 0 &&
+           strcmp(name, NS_HOST_SCOPE_ATTR) != 0;
+}
+
 static ns_css_selector *
 parse_one_selector_rel(const char **pp, const char *end, int depth,
                        gboolean relative)
@@ -3726,6 +3735,8 @@ parse_one_selector_rel(const char **pp, const char *end, int depth,
                 ap.name_bit = ns_attr_name_bloom_bit(ap.name);
                 css_attr_pred_keep_case(&ap, attr_name);
                 ap.html_ci = ns_css_html_ci_attr(ap.name);
+                if (css_attr_name_is_hidden(ap.name))
+                    cmp->never_match = cmp->known_unmatched = TRUE;
                 g_free(attr_name);
                 ap.op   = NS_CSS_ATTR_PRESENT;
                 p = css_skip_ws_comments(p, end);
@@ -34942,7 +34953,8 @@ attr_function_value(const char *args, const ns_node *node, int depth,
         }
     }
     char *lname = g_ascii_strdown(toks[0], -1);
-    const char *raw = node && node->kind == NS_NODE_ELEMENT
+    const char *raw = node && node->kind == NS_NODE_ELEMENT &&
+                      !ns_attr_name_is_internal(lname)
         ? ns_element_get_attr(node, lname) : NULL;
     g_free(lname);
     if (raw) {
@@ -36021,6 +36033,15 @@ static const char *kUaQuirks =
     "img[align=left i] { margin-right: 3px; }\n"
     "img[align=right i] { margin-left: 3px; }\n";
 
+static ns_css_stylesheet *
+ua_sheet_parse(const char *css)
+{
+    g_sel_ua_sheet = TRUE;
+    ns_css_stylesheet *sheet = ns_css_stylesheet_parse(css, -1);
+    g_sel_ua_sheet = FALSE;
+    return sheet;
+}
+
 static const ns_css_stylesheet *
 ua_sheet_for(const ns_node *doc)
 {
@@ -36029,12 +36050,12 @@ ua_sheet_for(const ns_node *doc)
     if (doc && (doc->flags & NS_NODE_QUIRKS)) {
         if (!quirks) {
             char *css = g_strconcat(kUa, kUaQuirks, NULL);
-            quirks = ns_css_stylesheet_parse(css, -1);
+            quirks = ua_sheet_parse(css);
             g_free(css);
         }
         return quirks;
     }
-    if (!standard) standard = ns_css_stylesheet_parse(kUa, -1);
+    if (!standard) standard = ua_sheet_parse(kUa);
     return standard;
 }
 

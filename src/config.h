@@ -15,6 +15,7 @@ typedef enum ns_referer_policy {
     NS_REFERER_SAME_ORIGIN,
     NS_REFERER_STRICT_ORIGIN_WHEN_CROSS,
     NS_REFERER_UNSAFE_URL,
+    NS_REFERER_ORIGIN,
 } ns_referer_policy;
 
 typedef enum ns_cookie_policy {

@@ -2144,10 +2144,7 @@ wgl_dispatch_context_event(JSContext *ctx, ns_webgl *g, const char *type)
     if (!JS_IsObject(g->canvas_obj)) return;
     JSValue ev = ns_js_webgl_context_event(ctx, g->canvas_obj, type);
     if (!JS_IsException(ev)) {
-        JSValue dispatch = JS_GetPropertyStr(ctx, g->canvas_obj, "dispatchEvent");
-        JS_FreeValue(ctx, JS_Call(ctx, dispatch, g->canvas_obj, 1,
-                                  (JSValueConst *)&ev));
-        JS_FreeValue(ctx, dispatch);
+        JS_FreeValue(ctx, ns_js_dispatch_engine_event(ctx, g->canvas_obj, ev));
     }
     if (JS_IsException(ev)) JS_FreeValue(ctx, JS_GetException(ctx));
     JS_FreeValue(ctx, ev);

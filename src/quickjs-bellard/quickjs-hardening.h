@@ -281,6 +281,12 @@ static inline JSExternalPointerEntry *js_ept_entry(uint32_t idx)
     return seg ? &seg[idx & (JS_EPT_SEG_SIZE - 1)] : NULL;
 }
 
+static no_inline __attribute__((noreturn)) void js_ept_exhausted(void)
+{
+    fprintf(stderr, "quickjs heap cage: no room for another external pointer\n");
+    abort();
+}
+
 static uint32_t js_ept_alloc(void *ptr, uint32_t tag)
 {
     js_ptr_tables_lock();
@@ -291,18 +297,14 @@ static uint32_t js_ept_alloc(void *ptr, uint32_t tag)
         js_ept_free_head = e->next_free;
     } else {
         idx = js_ept_count;
-        if (idx >= JS_EPT_SEGS * JS_EPT_SEG_SIZE) {
-            js_ptr_tables_unlock();
-            return 0;
-        }
+        if (idx >= JS_EPT_SEGS * JS_EPT_SEG_SIZE)
+            js_ept_exhausted();
         uint32_t seg = idx >> JS_EPT_SEG_SHIFT;
         JSExternalPointerEntry *entries = atomic_load(&js_ept_segments[seg]);
         if (!entries) {
             entries = calloc(JS_EPT_SEG_SIZE, sizeof(*entries));
-            if (!entries) {
-                js_ptr_tables_unlock();
-                return 0;
-            }
+            if (!entries)
+                js_ept_exhausted();
             atomic_store(&js_ept_segments[seg], entries);
         }
         js_ept_count++;
@@ -315,13 +317,13 @@ static uint32_t js_ept_alloc(void *ptr, uint32_t tag)
     return idx;
 }
 
-static void js_ept_release(uint32_t idx)
+static void js_ept_release(uint32_t idx, uint32_t tag)
 {
     JSExternalPointerEntry *e = js_ept_entry(idx);
     if (!e)
         return;
     js_ptr_tables_lock();
-    if (e->tag) {
+    if (e->tag == tag) {
         e->ptr = NULL;
         e->tag = 0;
         e->next_free = js_ept_free_head;
@@ -360,7 +362,7 @@ static void *js_ept_load(uint32_t idx, uint32_t tag)
 static void js_ept_clear(uint32_t *slot)
 {
     if (*slot) {
-        js_ept_release(*slot);
+        js_ept_release(*slot, JS_EPT_TAG_ABUF_OPAQUE);
         *slot = 0;
     }
 }

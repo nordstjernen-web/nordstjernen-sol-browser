@@ -5,7 +5,8 @@
     var arrayBufferByteLength =
         Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength').get;
     var dateGetTime = Date.prototype.getTime;
-    var hostDefine = global.__ndDefineProperty;
+    var dispatchEngineEvent = global.__ndDispatchEngineEvent;
+    var idlDefineState = global.__ndDefineState;
 
     function idlBrand(map) {
         return function (obj) {
@@ -105,8 +106,12 @@
         return event;
     }
 
+    function idlDispatchTrusted(target, event) {
+        return dispatchEngineEvent(target, idlTrustedEvent(event));
+    }
+
     function idlFireEvent(target, type) {
-        return target.dispatchEvent(idlTrustedEvent(new Event(type)));
+        return idlDispatchTrusted(target, new Event(type));
     }
 
     function idlEventTarget() {
@@ -114,18 +119,15 @@
     }
 
     function idlPinTarget(event, target) {
-        hostDefine(event, 'target', {
-            get: function () { return target; },
-            set: function () {},
-            configurable: true
-        });
+        idlDefineState(event, 'target', undefined,
+                       function () { return target; }, function () {});
     }
 
     function idlDispatchPath(event, path) {
         if (typeof __ndDispatchPath === 'function')
             return __ndDispatchPath(event, path);
         for (var i = 0; i < path.length; i++) {
-            path[i].dispatchEvent(event);
+            dispatchEngineEvent(path[i], event);
             if (event.cancelBubble) break;
         }
         return !event.defaultPrevented;
@@ -153,7 +155,9 @@
         idlSingletonBrand: idlSingletonBrand,
         idlHandlerState: idlHandlerState,
         idlTrustedEvent: idlTrustedEvent,
+        idlDispatchTrusted: idlDispatchTrusted,
         idlFireEvent: idlFireEvent,
+        idlDefineState: idlDefineState,
         idlEventTarget: idlEventTarget,
         idlPinTarget: idlPinTarget,
         idlDispatchPath: idlDispatchPath,

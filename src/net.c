@@ -997,7 +997,8 @@ ns_net_referer_for(const char *url, const char *top_url,
     gboolean same_origin = ns_url_same_origin(top_url, url);
     if (policy == NS_REFERER_SAME_ORIGIN && !same_origin)
         return NULL;
-    if (policy == NS_REFERER_UNSAFE_URL || same_origin) {
+    if (policy == NS_REFERER_UNSAFE_URL ||
+        (same_origin && policy != NS_REFERER_ORIGIN)) {
         g_autoptr(ns_url_parts) p = ns_url_parts_new(top_url);
         if (!p || !p->origin || !*p->origin) return NULL;
         char *full = g_strconcat(p->origin, p->pathname ? p->pathname : "",
@@ -6986,6 +6987,27 @@ ns_net_crossorigin_is_anonymous(const char *crossorigin)
 {
     return crossorigin &&
            g_ascii_strcasecmp(crossorigin, "use-credentials") != 0;
+}
+
+gboolean
+ns_net_crossorigin_uses_credentials(const char *crossorigin)
+{
+    return crossorigin && !ns_net_crossorigin_is_anonymous(crossorigin);
+}
+
+char **
+ns_net_module_request_headers(const char *url, const char *doc_url,
+                              gboolean use_credentials)
+{
+    const char *const *headers = ns_net_accept_headers_for(NS_FETCH_DEST_SCRIPT);
+    GPtrArray *out = g_ptr_array_new();
+    for (int i = 0; headers && headers[i]; i++)
+        g_ptr_array_add(out, g_strdup(headers[i]));
+    g_ptr_array_add(out, g_strdup("X-ND-CORS: 1"));
+    if (!use_credentials && !ns_url_same_origin(doc_url, url))
+        g_ptr_array_add(out, g_strdup("X-ND-Credentials: omit"));
+    g_ptr_array_add(out, NULL);
+    return (char **)g_ptr_array_free(out, FALSE);
 }
 
 static void

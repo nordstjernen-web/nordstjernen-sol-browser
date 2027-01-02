@@ -568,6 +568,8 @@ typedef struct {
     char                *url;
     ns_fetch_destination dest;
     const char          *priority_hint;
+    gboolean             module;
+    gboolean             use_credentials;
 } preload_target;
 
 static void
@@ -591,6 +593,16 @@ ns_engine_preload_destination(const char *rel, const char *as)
     return NS_FETCH_DEST_DEFAULT;
 }
 
+static gboolean
+preload_is_module(const ns_node *element)
+{
+    if (ns_node_is_tag(element, NS_TAG_SCRIPT)) {
+        const char *type = ns_element_get_attr(element, "type");
+        return type && g_ascii_strcasecmp(type, "module") == 0;
+    }
+    return ns_rel_has_token(ns_element_get_attr(element, "rel"), "modulepreload");
+}
+
 static void
 preload_add_hinted(GPtrArray *out, GHashTable *seen, const char *base,
                    const char *ref, ns_fetch_destination dest,
@@ -612,6 +624,10 @@ preload_add_hinted(GPtrArray *out, GHashTable *seen, const char *base,
     target->priority_hint = element
         ? ns_net_fetch_priority_hint(ns_element_get_attr(element, "fetchpriority"))
         : NULL;
+    target->module = element && dest == NS_FETCH_DEST_SCRIPT &&
+                     preload_is_module(element);
+    target->use_credentials = element && ns_net_crossorigin_uses_credentials(
+        ns_element_get_attr(element, "crossorigin"));
     g_ptr_array_add(out, target);
 }
 
@@ -799,6 +815,10 @@ ns_engine_early_hints(const char *document_url, GPtrArray *hints)
         }
         g_hash_table_add(g_early_hint_slots, slot);
         const char *const *headers = ns_net_accept_headers_for(dest);
+        g_auto(GStrv) module_headers = ns_rel_has_token(hint->rel, "modulepreload")
+            ? ns_net_module_request_headers(hint->url, document_url, FALSE)
+            : NULL;
+        if (module_headers) headers = (const char *const *)module_headers;
         if (dest != NS_FETCH_DEST_DEFAULT) {
             char *key = ns_net_request_key(hint->url, document_url, "GET",
                                            headers);
@@ -916,6 +936,10 @@ ns_engine_speculative_preload(ns_node *doc, const char *base_url,
                                target->url, NULL, TRUE))
             continue;
         const char *const *headers = ns_net_accept_headers_for(target->dest);
+        g_auto(GStrv) module_headers = target->module
+            ? ns_net_module_request_headers(target->url, base_url,
+                                            target->use_credentials) : NULL;
+        if (module_headers) headers = (const char *const *)module_headers;
         g_auto(GStrv) hinted =
             ns_net_headers_with_fetch_priority(headers, target->priority_hint);
         if (hinted) headers = (const char *const *)hinted;

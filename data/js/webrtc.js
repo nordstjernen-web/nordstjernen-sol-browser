@@ -5,8 +5,8 @@
     try { delete global.__nd_rtc; } catch (e) {}
     if (!native || typeof native.create !== 'function') return;
 
+    var defineState = global.__ndDefineState;
     var Promise = global.Promise;
-    var hostDefine = global.__ndDefineProperty;
     var MediaStream = global.MediaStream;
     var MediaStreamTrack = global.MediaStreamTrack;
 
@@ -90,8 +90,8 @@
         proto.dispatchEvent = function (ev) {
             var self = this;
             try {
-                hostDefine(ev, 'target', { value: self, configurable: true });
-                hostDefine(ev, 'currentTarget', { value: self, configurable: true });
+                defineState(ev, 'target', self);
+                defineState(ev, 'currentTarget', self);
             } catch (e) {}
             var handler = self['on' + ev.type];
             if (typeof handler === 'function') {

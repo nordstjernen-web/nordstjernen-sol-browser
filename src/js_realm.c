@@ -8,6 +8,7 @@
 
 static JSClassID ns_shadowrealm_class_id;
 static JSClassID ns_shadowrealm_handle_class_id;
+static JSClassID ns_shadowrealm_context_class_id;
 
 typedef struct {
     JSContext *outer;
@@ -36,18 +37,37 @@ ns_shadowrealm_finalizer(JSRuntime *rt, JSValue val)
 }
 
 static void
+ns_shadowrealm_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
+{
+    ns_shadowrealm *r = JS_GetOpaque(val, ns_shadowrealm_class_id);
+    if (r && r->child) JS_MarkContextRef(rt, r->child, mark_func);
+}
+
+static void
 ns_shadowrealm_handle_finalizer(JSRuntime *rt, JSValue val)
 {
     (void)rt;
     realm_unref(JS_GetOpaque(val, ns_shadowrealm_handle_class_id));
 }
 
+static void
+ns_shadowrealm_context_finalizer(JSRuntime *rt, JSValue val)
+{
+    ns_js_shadow_realm_remove(rt,
+        JS_GetOpaque(val, ns_shadowrealm_context_class_id));
+}
+
 static JSClassDef ns_shadowrealm_class = {
     "ShadowRealm", .finalizer = ns_shadowrealm_finalizer,
+    .gc_mark = ns_shadowrealm_mark,
 };
 
 static JSClassDef ns_shadowrealm_handle_class = {
     "ShadowRealmHandle", .finalizer = ns_shadowrealm_handle_finalizer,
+};
+
+static JSClassDef ns_shadowrealm_context_class = {
+    "ShadowRealmContext", .finalizer = ns_shadowrealm_context_finalizer,
 };
 
 static ns_shadowrealm *
@@ -140,13 +160,34 @@ realm_wrap_value(JSContext *into, ns_shadowrealm *r, JSValue v,
         "ShadowRealm: evaluation result must be a primitive or a callable");
 }
 
+static JSContext *
+realm_new_context(JSContext *outer)
+{
+    JSContext *child = JS_NewContext(JS_GetRuntime(outer));
+    if (!child) {
+        JS_ThrowOutOfMemory(outer);
+        return NULL;
+    }
+    JSValue lifetime = JS_NewObjectClass(child, ns_shadowrealm_context_class_id);
+    if (JS_IsException(lifetime)) {
+        JS_FreeContext(child);
+        return NULL;
+    }
+    JS_SetOpaque(lifetime, child);
+    JS_SetClassProto(child, ns_shadowrealm_context_class_id, lifetime);
+    JS_SetContextOpaque(child, JS_GetContextOpaque(outer));
+    ns_js_pin_realm(outer);
+    ns_js_shadow_realm_add(child, outer);
+    return child;
+}
+
 static JSValue
 ns_shadowrealm_ctor(JSContext *ctx, JSValueConst new_target,
                     int argc, JSValueConst *argv)
 {
     (void)argc; (void)argv;
-    JSContext *child = JS_NewContext(JS_GetRuntime(ctx));
-    if (!child) return JS_ThrowOutOfMemory(ctx);
+    JSContext *child = realm_new_context(ctx);
+    if (!child) return JS_EXCEPTION;
     JSValue proto = JS_GetPropertyStr(ctx, new_target, "prototype");
     JSValue obj = JS_IsObject(proto)
         ? JS_NewObjectProtoClass(ctx, proto, ns_shadowrealm_class_id)
@@ -154,9 +195,7 @@ ns_shadowrealm_ctor(JSContext *ctx, JSValueConst new_target,
     JS_FreeValue(ctx, proto);
     if (JS_IsException(obj)) { JS_FreeContext(child); return obj; }
     ns_shadowrealm *r = g_new0(ns_shadowrealm, 1);
-    JS_SetContextOpaque(child, JS_GetContextOpaque(ctx));
     r->outer = ctx;
-    ns_js_pin_realm(ctx);
     r->child = child;
     r->realm_obj = JS_VALUE_GET_PTR(obj);
     r->refs = 1;
@@ -238,6 +277,10 @@ ns_js_realm_install(JSContext *ctx, JSValueConst global)
         if (!JS_IsRegisteredClass(rt, ns_shadowrealm_handle_class_id))
             JS_NewClass(rt, ns_shadowrealm_handle_class_id,
                         &ns_shadowrealm_handle_class);
+        ns_new_class_id(&ns_shadowrealm_context_class_id);
+        if (!JS_IsRegisteredClass(rt, ns_shadowrealm_context_class_id))
+            JS_NewClass(rt, ns_shadowrealm_context_class_id,
+                        &ns_shadowrealm_context_class);
         JSValue ctor = JS_NewCFunction2(ctx, ns_shadowrealm_ctor, "ShadowRealm",
                                         0, JS_CFUNC_constructor, 0);
         JSValue proto = JS_NewObject(ctx);

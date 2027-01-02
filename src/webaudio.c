@@ -952,6 +952,7 @@ typedef struct ns_wa_rt {
 static ns_wa_rt *
 ns_wa_rt_find(ns_js *js, JSValueConst obj)
 {
+    if (!JS_IsObject(obj)) return NULL;
     for (guint i = 0; js->webaudio_rt && i < js->webaudio_rt->len; i++) {
         ns_wa_rt *rt = g_ptr_array_index(js->webaudio_rt, i);
         if (JS_VALUE_GET_PTR(rt->obj) == JS_VALUE_GET_PTR(obj)) return rt;

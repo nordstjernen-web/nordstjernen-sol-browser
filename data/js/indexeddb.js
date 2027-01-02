@@ -16,6 +16,7 @@
     var idlSingletonBrand = idl.idlSingletonBrand;
     var idlHandlerState = idl.idlHandlerState;
     var idlTrustedEvent = idl.idlTrustedEvent;
+    var idlDispatchTrusted = idl.idlDispatchTrusted;
     var idlEventTarget = idl.idlEventTarget;
     var idlPinTarget = idl.idlPinTarget;
     var idlDispatchPath = idl.idlDispatchPath;
@@ -428,7 +429,7 @@
         }));
         loadStores(db, info);
         databases.get(db).versionChanged = function (newVersion) {
-            db.dispatchEvent(newVersionChangeEvent('versionchange', databases.get(db).version, newVersion));
+            idlDispatchTrusted(db, newVersionChangeEvent('versionchange', databases.get(db).version, newVersion));
         };
         queue.connections.push(databases.get(db));
         return db;
@@ -505,7 +506,7 @@
                 proceed();
                 return;
             }
-            request.dispatchEvent(newVersionChangeEvent('blocked', queue.connections[0].version, newVersion));
+            idlDispatchTrusted(request, newVersionChangeEvent('blocked', queue.connections[0].version, newVersion));
             queue.waiting = function () {
                 if (queue.connections.length) return;
                 queue.waiting = null;
@@ -662,7 +663,7 @@
             s.done = true;
             s.active = false;
             if (s.beforeComplete) s.beforeComplete();
-            tx.dispatchEvent(idlTrustedEvent(new EventClass('complete')));
+            idlDispatchTrusted(tx, new EventClass('complete'));
             transactionFinished(tx);
             if (s.afterComplete) s.afterComplete();
         });
@@ -1500,7 +1501,7 @@
         rs.result = db;
         rs.transaction = tx;
         rs.readyState = 'done';
-        req.dispatchEvent(newVersionChangeEvent('upgradeneeded', oldVersion, wanted));
+        idlDispatchTrusted(req, newVersionChangeEvent('upgradeneeded', oldVersion, wanted));
         if (ts.aborted) return;
         backend.setVersion(ds.name, wanted);
         refreshDatabase(db);

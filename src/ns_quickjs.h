@@ -42,9 +42,6 @@ bool JS_IsRunningScript(JSContext *ctx);
 int JS_FreezeObject(JSContext *ctx, JSValueConst obj);
 JSValue JS_EvalThis2(JSContext *ctx, JSValueConst this_obj, const char *input,
                      size_t input_len, JSEvalOptions *options);
-JSValue __js_printf_like(3, 4) JS_ThrowDOMException(JSContext *ctx,
-                                                    const char *name,
-                                                    const char *fmt, ...);
 const char *JS_GetVersion(void);
 JSValue JS_ToNumber(JSContext *ctx, JSValueConst val);
 JSValue JS_GetPropertyInt64(JSContext *ctx, JSValueConst obj, int64_t idx);

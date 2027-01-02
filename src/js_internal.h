@@ -82,6 +82,7 @@ struct ns_js {
     GPtrArray    *replaced_realms;
     GPtrArray    *lock_clients;
     GHashTable   *realm_identities;
+    GHashTable   *shadow_realms;
     GHashTable   *frame_contexts;
     GHashTable   *realm_frames;
     GHashTable   *url_origin_memo;
@@ -96,6 +97,7 @@ struct ns_js {
     GHashTable   *nonced_scripts;
     gboolean      importer_nonced;
     GHashTable   *frame_windows;
+    GHashTable   *frame_links;
     GArray       *font_ready_resolvers;
     gboolean      fonts_loadingdone_armed;
     gboolean      fonts_idle_watched;
@@ -225,6 +227,7 @@ struct ns_js {
     ns_node      *raf_frame_ctx;
     JSValue       pristine_promise;
     JSValue       ext_state;
+    JSValue       active_touches;
     JSValue       fonts_set;
     GHashTable   *style_table;
     const struct ns_box *layout_root;
@@ -271,6 +274,7 @@ struct ns_js {
     int            mouse_buttons;
     int            touch_primary;
     gboolean       touch_compat;
+    gboolean       has_hidden_nodes;
     double         last_mouse_x[2];
     double         last_mouse_y[2];
     gboolean       has_last_mouse[2];
@@ -397,8 +401,6 @@ struct ns_js {
     gboolean      raf_host_driven;
     gboolean      page_hidden;
     gboolean      concealed_geometry;
-    JSValue       iframe_doc;
-    int           iframe_doc_set;
     ns_csp *csp;
     char         *permissions_policy;
     GPtrArray    *csp_headers;
@@ -572,6 +574,8 @@ JSValue ns_js_error_new(JSContext *ctx, const char *name, const char *message);
 void ns_js_promise_reject(JSContext *ctx, JSValue resolvers[2], const char *message);
 JSValue ns_js_webgl_context_event(JSContext *ctx, JSValueConst target,
                                 const char *type);
+JSValue ns_js_dispatch_engine_event(JSContext *ctx, JSValueConst target,
+                                    JSValueConst ev);
 const ns_node *ns_unwrap_element(JSValueConst val);
 
 JSValue
