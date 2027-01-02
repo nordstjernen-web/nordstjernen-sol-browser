@@ -72,6 +72,7 @@ JSClassID ns_new_class_id(JSClassID *pclass_id)
 #include "debuglog.h"
 #include "engine.h"
 #include "ext.h"
+#include "forms.h"
 #include "html.h"
 #include "idb.h"
 #include "image.h"
@@ -1788,26 +1789,50 @@ ns_js_usp_serialize(JSContext *ctx, JSValueConst usp,
     return out;
 }
 
+JSValue
+ns_js_error_new(JSContext *ctx, const char *name, const char *message)
+{
+    gboolean native = strcmp(name, "TypeError") == 0 ||
+                      strcmp(name, "RangeError") == 0;
+    JSValue global = JS_GetGlobalObject(ctx);
+    JSValue ctor = JS_GetPropertyStr(ctx, global,
+                                     native ? name : "DOMException");
+    JS_FreeValue(ctx, global);
+    JSValue err = JS_UNDEFINED;
+    if (JS_IsConstructor(ctx, ctor)) {
+        JSValue args[2] = {
+            JS_NewString(ctx, message), JS_NewString(ctx, name),
+        };
+        err = JS_CallConstructor(ctx, ctor, native ? 1 : 2, args);
+        JS_FreeValue(ctx, args[0]);
+        JS_FreeValue(ctx, args[1]);
+    }
+    JS_FreeValue(ctx, ctor);
+    if (JS_IsObject(err)) return err;
+    if (JS_IsException(err)) JS_FreeValue(ctx, JS_GetException(ctx));
+    err = JS_NewError(ctx);
+    JS_SetPropertyStr(ctx, err, "name", JS_NewString(ctx, name));
+    JS_SetPropertyStr(ctx, err, "message", JS_NewString(ctx, message));
+    return err;
+}
+
 void
 ns_js_promise_reject(JSContext *ctx, JSValue resolvers[2], const char *message)
 {
-    JSValue err = JS_NewError(ctx);
     const char *colon = strchr(message, ':');
     gsize name_len = colon ? (gsize)(colon - message) : strlen(message);
-    gboolean is_dom_name = name_len > 5 && name_len < 64 &&
+    gboolean is_error_name = name_len > 5 && name_len < 64 &&
         memcmp(message + name_len - 5, "Error", 5) == 0;
-    for (gsize i = 0; is_dom_name && i < name_len; i++)
-        if (!g_ascii_isalnum((guchar)message[i])) is_dom_name = FALSE;
-    if (is_dom_name) {
-        char *nm = g_strndup(message, name_len);
-        JS_SetPropertyStr(ctx, err, "name", JS_NewString(ctx, nm));
-        g_free(nm);
-        const char *rest = colon ? colon + 1 : message;
-        while (*rest == ' ') rest++;
-        JS_SetPropertyStr(ctx, err, "message", JS_NewString(ctx, rest));
-    } else {
-        JS_SetPropertyStr(ctx, err, "message", JS_NewString(ctx, message));
+    for (gsize i = 0; is_error_name && i < name_len; i++)
+        if (!g_ascii_isalnum((guchar)message[i])) is_error_name = FALSE;
+    g_autofree char *name = is_error_name ? g_strndup(message, name_len)
+                                          : g_strdup("TypeError");
+    const char *text = message;
+    if (is_error_name && colon) {
+        text = colon + 1;
+        while (*text == ' ') text++;
     }
+    JSValue err = ns_js_error_new(ctx, name, text);
     JS_Call(ctx, resolvers[1], JS_UNDEFINED, 1, &err);
     JS_FreeValue(ctx, err);
     JS_FreeValue(ctx, resolvers[0]);
@@ -11223,29 +11248,7 @@ ns_js_fetch_state_free(ns_js_fetch_state *st)
 static JSValue
 ns_make_abort_error(JSContext *ctx)
 {
-    JSValue g = JS_GetGlobalObject(ctx);
-    JSValue ctor = JS_GetPropertyStr(ctx, g, "DOMException");
-    JS_FreeValue(ctx, g);
-    JSValue exc = JS_UNDEFINED;
-    if (JS_IsObject(ctor)) {
-        JSValue args[2] = {
-            JS_NewString(ctx, "The operation was aborted."),
-            JS_NewString(ctx, "AbortError"),
-        };
-        exc = JS_CallConstructor(ctx, ctor, 2, args);
-        JS_FreeValue(ctx, args[0]);
-        JS_FreeValue(ctx, args[1]);
-    }
-    JS_FreeValue(ctx, ctor);
-    if (JS_IsException(exc) || !JS_IsObject(exc)) {
-        if (JS_IsException(exc)) JS_FreeValue(ctx, JS_GetException(ctx));
-        JS_FreeValue(ctx, exc);
-        exc = JS_NewError(ctx);
-        JS_SetPropertyStr(ctx, exc, "name", JS_NewString(ctx, "AbortError"));
-        JS_SetPropertyStr(ctx, exc, "message",
-                          JS_NewString(ctx, "The operation was aborted."));
-    }
-    return exc;
+    return ns_js_error_new(ctx, "AbortError", "The operation was aborted.");
 }
 
 static void
@@ -12263,9 +12266,8 @@ ns_fetch_defer_stream_body(JSContext *ctx, JSValueConst this_val,
         JS_FreeValue(ctx, JS_GetException(ctx));
         JS_FreeValue(ctx, then_fn);
         if (!JS_IsException(drain_p)) JS_FreeValue(ctx, drain_p);
-        JSValue err = JS_NewError(ctx);
-        JS_SetPropertyStr(ctx, err, "message",
-                          JS_NewString(ctx, "fetch: could not read body stream"));
+        JSValue err = ns_js_error_new(ctx, "TypeError",
+                                      "fetch: could not read body stream");
         JSValueConst rargs[1] = { err };
         JSValue r = JS_Call(ctx, resolving[1], JS_UNDEFINED, 1, rargs);
         if (JS_IsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
@@ -12652,17 +12654,8 @@ ns_audio_analysis_throw(JSContext *ctx, JSValueConst this_val,
                         int argc, JSValueConst *argv)
 {
     (void)this_val; (void)argc; (void)argv;
-    JSValue err = JS_NewError(ctx);
-    JS_DefinePropertyValueStr(ctx, err, "name",
-        JS_NewString(ctx, "NotSupportedError"),
-        JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
-    JS_DefinePropertyValueStr(ctx, err, "message",
-        JS_NewString(ctx, "Nordstjernen does not implement Web Audio analysis"),
-        JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
-    JS_DefinePropertyValueStr(ctx, err, "code",
-        JS_NewInt32(ctx, 9),
-        JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
-    return JS_Throw(ctx, err);
+    return JS_Throw(ctx, ns_js_error_new(ctx, "NotSupportedError",
+        "Nordstjernen does not implement Web Audio analysis"));
 }
 
 static JSClassID ns_hostobj_class_id;
@@ -13878,11 +13871,7 @@ ns_promise_reject_dom(JSContext *ctx, const char *name, const char *message)
     JSValue resolvers[2];
     JSValue promise = JS_NewPromiseCapability(ctx, resolvers);
     if (JS_IsException(promise)) return promise;
-    JSValue err = JS_NewError(ctx);
-    JS_DefinePropertyValueStr(ctx, err, "name", JS_NewString(ctx, name),
-        JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
-    JS_DefinePropertyValueStr(ctx, err, "message", JS_NewString(ctx, message),
-        JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
+    JSValue err = ns_js_error_new(ctx, name, message);
     JS_Call(ctx, resolvers[1], JS_UNDEFINED, 1, &err);
     JS_FreeValue(ctx, err);
     JS_FreeValue(ctx, resolvers[0]);
@@ -15785,20 +15774,8 @@ ns_eme_request_access(JSContext *ctx, JSValueConst this_val,
                       int argc, JSValueConst *argv)
 {
     (void)this_val; (void)argc; (void)argv;
-    JSValue resolvers[2];
-    JSValue promise = JS_NewPromiseCapability(ctx, resolvers);
-    if (JS_IsException(promise)) return promise;
-    JSValue err = JS_NewError(ctx);
-    JS_SetPropertyStr(ctx, err, "name",
-                      JS_NewString(ctx, "NotSupportedError"));
-    JS_SetPropertyStr(ctx, err, "message",
-                      JS_NewString(ctx, "No supported key system"));
-    JS_SetPropertyStr(ctx, err, "code", JS_NewInt32(ctx, 9));
-    JS_Call(ctx, resolvers[1], JS_UNDEFINED, 1, &err);
-    JS_FreeValue(ctx, err);
-    JS_FreeValue(ctx, resolvers[0]);
-    JS_FreeValue(ctx, resolvers[1]);
-    return promise;
+    return ns_promise_reject_dom(ctx, "NotSupportedError",
+                                 "No supported key system");
 }
 
 static gboolean
@@ -15995,18 +15972,33 @@ ns_media_set_media_keys(JSContext *ctx, JSValueConst this_val,
         JS_FreeValue(ctx, resolvers[1]);
         return promise;
     }
-    JSValue err = JS_NewError(ctx);
-    JS_SetPropertyStr(ctx, err, "name",
-                      JS_NewString(ctx, "NotSupportedError"));
-    JS_SetPropertyStr(ctx, err, "message",
-                      JS_NewString(ctx,
-                          "Nordstjernen does not implement EME / DRM"));
-    JS_SetPropertyStr(ctx, err, "code", JS_NewInt32(ctx, 9));
-    JS_Call(ctx, resolvers[1], JS_UNDEFINED, 1, &err);
-    JS_FreeValue(ctx, err);
-    JS_FreeValue(ctx, resolvers[0]);
-    JS_FreeValue(ctx, resolvers[1]);
+    ns_js_promise_reject(ctx, resolvers,
+        "NotSupportedError: Nordstjernen does not implement EME / DRM");
     return promise;
+}
+
+static gboolean
+ns_audio_input_remove(JSContext *ctx, JSValueConst dest, JSValueConst src)
+{
+    JSValue ins = JS_GetPropertyStr(ctx, dest, "_inputs");
+    gboolean removed = FALSE;
+    if (JS_IsObject(ins)) {
+        ns_js *js = js_from_ctx(ctx);
+        uint32_t n = ns_js_array_length(ctx, ins);
+        JSValue kept = JS_NewArray(ctx);
+        uint32_t k = 0, i = 0;
+        for (; i < n && !ns_js_interrupt_due(js); i++) {
+            JSValue input = JS_GetPropertyUint32(ctx, ins, i);
+            if (JS_IsObject(input) && !JS_IsStrictEqual(ctx, input, src))
+                JS_SetPropertyUint32(ctx, kept, k++, JS_DupValue(ctx, input));
+            JS_FreeValue(ctx, input);
+        }
+        removed = i == n && k < n;
+        if (removed) JS_SetPropertyStr(ctx, dest, "_inputs", kept);
+        else         JS_FreeValue(ctx, kept);
+    }
+    JS_FreeValue(ctx, ins);
+    return removed;
 }
 
 static JSValue
@@ -16021,6 +16013,12 @@ ns_audio_node_connect(JSContext *ctx, JSValueConst this_val,
             if (JS_IsObject(ins)) {
                 uint32_t n = ns_js_array_length(ctx, ins);
                 JS_SetPropertyUint32(ctx, ins, n, JS_DupValue(ctx, this_val));
+                JSValue outs = JS_GetPropertyStr(ctx, this_val, "_outputs");
+                if (JS_IsObject(outs))
+                    JS_SetPropertyUint32(ctx, outs,
+                                         ns_js_array_length(ctx, outs),
+                                         JS_DupValue(ctx, argv[0]));
+                JS_FreeValue(ctx, outs);
                 ns_webaudio_rt_touch(js_from_ctx(ctx));
             }
             JS_FreeValue(ctx, ins);
@@ -16067,25 +16065,26 @@ static JSValue
 ns_audio_node_disconnect(JSContext *ctx, JSValueConst this_val,
                          int argc, JSValueConst *argv)
 {
-    (void)this_val;
-    if (argc >= 1 && JS_IsObject(argv[0])) {
-        JSValue ins = JS_GetPropertyStr(ctx, argv[0], "_inputs");
-        if (JS_IsObject(ins)) {
-            ns_js *js = js_from_ctx(ctx);
-            uint32_t n = ns_js_array_length(ctx, ins);
-            JSValue kept = JS_NewArray(ctx);
-            uint32_t k = 0, i = 0;
-            for (; i < n && !ns_js_interrupt_due(js); i++) {
-                JSValue src = JS_GetPropertyUint32(ctx, ins, i);
-                if (JS_IsObject(src) && !JS_IsStrictEqual(ctx, src, this_val))
-                    JS_SetPropertyUint32(ctx, kept, k++, JS_DupValue(ctx, src));
-                JS_FreeValue(ctx, src);
-            }
-            if (i == n) JS_SetPropertyStr(ctx, argv[0], "_inputs", kept);
-            else        JS_FreeValue(ctx, kept);
-        }
-        JS_FreeValue(ctx, ins);
+    ns_js *js = js_from_ctx(ctx);
+    gboolean one = argc >= 1 && JS_IsObject(argv[0]);
+    JSValue outs = JS_GetPropertyStr(ctx, this_val, "_outputs");
+    if (!JS_IsObject(outs)) {
+        JS_FreeValue(ctx, outs);
+        return JS_UNDEFINED;
     }
+    uint32_t n = ns_js_array_length(ctx, outs), k = 0, i = 0;
+    JSValue kept = JS_NewArray(ctx);
+    for (; i < n && !ns_js_interrupt_due(js); i++) {
+        JSValue dest = JS_GetPropertyUint32(ctx, outs, i);
+        if (one && !JS_IsStrictEqual(ctx, dest, argv[0]))
+            JS_SetPropertyUint32(ctx, kept, k++, JS_DupValue(ctx, dest));
+        else
+            ns_audio_input_remove(ctx, dest, this_val);
+        JS_FreeValue(ctx, dest);
+    }
+    if (i == n) JS_SetPropertyStr(ctx, this_val, "_outputs", kept);
+    else        JS_FreeValue(ctx, kept);
+    JS_FreeValue(ctx, outs);
     return JS_UNDEFINED;
 }
 
@@ -16111,15 +16110,17 @@ ns_audio_make_node(JSContext *ctx, const char *kind)
     JS_SetPropertyStr(ctx, n, "channelCountMode", JS_NewString(ctx, "max"));
     JS_SetPropertyStr(ctx, n, "channelInterpretation",
                       JS_NewString(ctx, "speakers"));
-    JS_SetPropertyStr(ctx, n, "gain",         ns_audio_make_param(ctx, 1.0));
-    JS_SetPropertyStr(ctx, n, "frequency",    ns_audio_make_param(ctx, 440.0));
+    gboolean biquad = kind && strcmp(kind, "biquad") == 0;
+    JS_SetPropertyStr(ctx, n, "gain",
+                      ns_audio_make_param(ctx, biquad ? 0.0 : 1.0));
+    JS_SetPropertyStr(ctx, n, "frequency",
+                      ns_audio_make_param(ctx, biquad ? 350.0 : 440.0));
     JS_SetPropertyStr(ctx, n, "detune",       ns_audio_make_param(ctx, 0.0));
     JS_SetPropertyStr(ctx, n, "playbackRate", ns_audio_make_param(ctx, 1.0));
     JS_SetPropertyStr(ctx, n, "buffer", JS_NULL);
     JS_SetPropertyStr(ctx, n, "loop", JS_FALSE);
     JS_SetPropertyStr(ctx, n, "type",
-                      JS_NewString(ctx, kind && strcmp(kind, "biquad") == 0
-                                        ? "lowpass" : "sine"));
+                      JS_NewString(ctx, biquad ? "lowpass" : "sine"));
     JS_SetPropertyStr(ctx, n, "fftSize",           JS_NewInt32(ctx, 2048));
     JS_SetPropertyStr(ctx, n, "frequencyBinCount", JS_NewInt32(ctx, 1024));
     JS_SetPropertyStr(ctx, n, "offset",       ns_audio_make_param(ctx, 1.0));
@@ -16134,6 +16135,7 @@ ns_audio_make_node(JSContext *ctx, const char *kind)
     JS_SetPropertyStr(ctx, n, "curve", JS_NULL);
     JS_SetPropertyStr(ctx, n, "_kind", JS_NewString(ctx, kind ? kind : "gain"));
     JS_SetPropertyStr(ctx, n, "_inputs", JS_NewArray(ctx));
+    JS_SetPropertyStr(ctx, n, "_outputs", JS_NewArray(ctx));
     JS_SetPropertyStr(ctx, n, "_listeners", JS_NewArray(ctx));
     ns_bind_fn(ctx, n, "connect",              ns_audio_node_connect,      1);
     ns_bind_fn(ctx, n, "disconnect",           ns_audio_node_disconnect,   0);
@@ -20138,15 +20140,6 @@ ns_nav_settled_promise(JSContext *ctx, JSValue value, gboolean reject)
 }
 
 static JSValue
-ns_nav_dom_error(JSContext *ctx, const char *name, const char *msg)
-{
-    JSValue err = JS_NewError(ctx);
-    JS_SetPropertyStr(ctx, err, "name", JS_NewString(ctx, name));
-    JS_SetPropertyStr(ctx, err, "message", JS_NewString(ctx, msg));
-    return err;
-}
-
-static JSValue
 ns_nav_result(JSContext *ctx, JSValue committed, JSValue finished)
 {
     JSValue o = JS_NewObject(ctx);
@@ -20325,9 +20318,9 @@ ns_nav_navigate(JSContext *ctx, JSValueConst this_val,
     ns_js *js = js_from_ctx(ctx);
     if (!js || argc < 1)
         return ns_nav_result(ctx,
-            ns_nav_settled_promise(ctx, ns_nav_dom_error(ctx, "SyntaxError",
+            ns_nav_settled_promise(ctx, ns_js_error_new(ctx, "SyntaxError",
                 "navigate: a URL is required"), TRUE),
-            ns_nav_settled_promise(ctx, ns_nav_dom_error(ctx, "SyntaxError",
+            ns_nav_settled_promise(ctx, ns_js_error_new(ctx, "SyntaxError",
                 "navigate: a URL is required"), TRUE));
     ns_history_ensure_stack(js);
     const char *raw = JS_ToCString(ctx, argv[0]);
@@ -20343,9 +20336,9 @@ ns_nav_navigate(JSContext *ctx, JSValueConst this_val,
     if (raw) JS_FreeCString(ctx, raw);
     if (!url)
         return ns_nav_result(ctx,
-            ns_nav_settled_promise(ctx, ns_nav_dom_error(ctx, "SyntaxError",
+            ns_nav_settled_promise(ctx, ns_js_error_new(ctx, "SyntaxError",
                 "navigate: the URL could not be parsed"), TRUE),
-            ns_nav_settled_promise(ctx, ns_nav_dom_error(ctx, "SyntaxError",
+            ns_nav_settled_promise(ctx, ns_js_error_new(ctx, "SyntaxError",
                 "navigate: the URL could not be parsed"), TRUE));
 
     JSValue state = JS_UNDEFINED;
@@ -20414,9 +20407,9 @@ ns_nav_navigate(JSContext *ctx, JSValueConst this_val,
     if (prevented) {
         JS_FreeValue(ctx, ev);
         ret = ns_nav_result(ctx,
-            ns_nav_settled_promise(ctx, ns_nav_dom_error(ctx, "AbortError",
+            ns_nav_settled_promise(ctx, ns_js_error_new(ctx, "AbortError",
                 "navigate: canceled by a navigate handler"), TRUE),
-            ns_nav_settled_promise(ctx, ns_nav_dom_error(ctx, "AbortError",
+            ns_nav_settled_promise(ctx, ns_js_error_new(ctx, "AbortError",
                 "navigate: canceled by a navigate handler"), TRUE));
     } else if (intercepted && same_origin) {
         JSValue cres[2], fres[2];
@@ -20482,9 +20475,9 @@ ns_nav_navigate(JSContext *ctx, JSValueConst this_val,
         }
         if (reject_msg) {
             ret = ns_nav_result(ctx,
-                ns_nav_settled_promise(ctx, ns_nav_dom_error(ctx, "SecurityError",
+                ns_nav_settled_promise(ctx, ns_js_error_new(ctx, "SecurityError",
                     reject_msg), TRUE),
-                ns_nav_settled_promise(ctx, ns_nav_dom_error(ctx, "SecurityError",
+                ns_nav_settled_promise(ctx, ns_js_error_new(ctx, "SecurityError",
                     reject_msg), TRUE));
         } else {
             JSValue cur1 = ns_nav_current_entry_value(ctx, js);
@@ -20550,10 +20543,10 @@ ns_nav_traverse_to(JSContext *ctx, JSValueConst this_val,
     if (!js || argc < 1)
         return ns_nav_result(ctx,
             ns_nav_settled_promise(ctx,
-                ns_nav_dom_error(ctx, "InvalidStateError",
+                ns_js_error_new(ctx, "InvalidStateError",
                     "traverseTo: a key is required"), TRUE),
             ns_nav_settled_promise(ctx,
-                ns_nav_dom_error(ctx, "InvalidStateError",
+                ns_js_error_new(ctx, "InvalidStateError",
                     "traverseTo: a key is required"), TRUE));
     ns_history_ensure_stack(js);
     const char *key = JS_ToCString(ctx, argv[0]);
@@ -20567,10 +20560,10 @@ ns_nav_traverse_to(JSContext *ctx, JSValueConst this_val,
     if (target < 0)
         return ns_nav_result(ctx,
             ns_nav_settled_promise(ctx,
-                ns_nav_dom_error(ctx, "InvalidStateError",
+                ns_js_error_new(ctx, "InvalidStateError",
                     "traverseTo: no entry has that key"), TRUE),
             ns_nav_settled_promise(ctx,
-                ns_nav_dom_error(ctx, "InvalidStateError",
+                ns_js_error_new(ctx, "InvalidStateError",
                     "traverseTo: no entry has that key"), TRUE));
     return ns_nav_traverse_delta(ctx, js, target - js->history_pos);
 }
@@ -24959,6 +24952,10 @@ ns_xhr_deliver_events(ns_xhr_state *st, ns_response *resp, GError *err)
         const char *rt = JS_ToCString(ctx, rt_v);
         JS_FreeValue(ctx, rt_v);
         if (rt && strcmp(rt, "json") == 0) {
+            if (blen >= 3 && memcmp(body, "\xEF\xBB\xBF", 3) == 0) {
+                body += 3;
+                blen -= 3;
+            }
             if (blen == 0) {
                 JS_SetPropertyStr(ctx, st->obj, "response", JS_NULL);
             } else {
@@ -25166,8 +25163,10 @@ ns_xhr_on_chunk(gpointer user_data, const char *hop_url, long status,
         g_free(content_type);
         if (JS_IsException(text))
             JS_FreeValue(ctx, JS_GetException(ctx));
-        else
+        else {
+            JS_SetPropertyStr(ctx, st->obj, "response", JS_DupValue(ctx, text));
             JS_SetPropertyStr(ctx, st->obj, "responseText", text);
+        }
     }
     st->signalled_len = st->partial->len;
     JS_SetPropertyStr(ctx, st->obj, "_readyState", JS_NewInt32(ctx, 3));
@@ -26763,10 +26762,6 @@ ns_abort_signal_throw_if_aborted(JSContext *ctx, JSValueConst this_val,
     if (aborted) {
         JSValue reason = JS_GetPropertyStr(ctx, this_val, "reason");
         if (JS_IsException(reason)) return reason;
-        if (JS_IsUndefined(reason) || JS_IsNull(reason)) {
-            JS_FreeValue(ctx, reason);
-            return JS_ThrowTypeError(ctx, "signal is aborted");
-        }
         return JS_Throw(ctx, reason);
     }
     return JS_UNDEFINED;
@@ -26938,11 +26933,8 @@ ns_abort_signal_timeout_fire(gpointer user_data)
     JS_FreeValue(ctx, aborted);
     if (!already) {
         JS_SetPropertyStr(ctx, sig, "aborted", JS_TRUE);
-        JSValue reason = JS_NewError(ctx);
-        JS_SetPropertyStr(ctx, reason, "name",
-                          JS_NewString(ctx, "TimeoutError"));
-        JS_SetPropertyStr(ctx, reason, "message",
-                          JS_NewString(ctx, "signal timed out"));
+        JSValue reason = ns_js_error_new(ctx, "TimeoutError",
+                                         "signal timed out");
         JS_SetPropertyStr(ctx, sig, "reason", reason);
         ns_target_fire_event(ctx, sig, "abort");
     }
@@ -26983,29 +26975,51 @@ ns_window_abort_controller_ctor(JSContext *ctx, JSValueConst this_val,
     return obj;
 }
 
+static gboolean
+ns_close_watcher_deactivate(JSContext *ctx, JSValueConst watcher)
+{
+    JSValue active_v = JS_GetPropertyStr(ctx, watcher, "_active");
+    gboolean active = JS_ToBool(ctx, active_v) > 0;
+    JS_FreeValue(ctx, active_v);
+    if (active) JS_SetPropertyStr(ctx, watcher, "_active", JS_FALSE);
+    return active;
+}
+
 static JSValue
-ns_close_watcher_fire(JSContext *ctx, JSValueConst this_val,
-                      int argc, JSValueConst *argv)
+ns_close_watcher_close(JSContext *ctx, JSValueConst this_val,
+                       int argc, JSValueConst *argv)
 {
     (void)argc; (void)argv;
-    JSValue evt = ns_event_new(ctx);
-    JS_SetPropertyStr(ctx, evt, "type", JS_NewString(ctx, "close"));
-    JS_SetPropertyStr(ctx, evt, "target", JS_DupValue(ctx, this_val));
-    JSValue disp = JS_GetPropertyStr(ctx, this_val, "dispatchEvent");
-    if (JS_IsFunction(ctx, disp)) {
-        JSValue r = ns_engine_dispatch(ctx, disp, this_val, evt);
-        JS_FreeValue(ctx, r);
-    }
-    JS_FreeValue(ctx, disp);
-    JS_FreeValue(ctx, evt);
+    if (ns_close_watcher_deactivate(ctx, this_val))
+        ns_target_fire_event(ctx, this_val, "close");
     return JS_UNDEFINED;
 }
 
 static JSValue
-ns_close_watcher_noop(JSContext *ctx, JSValueConst this_val,
-                      int argc, JSValueConst *argv)
+ns_close_watcher_request_close(JSContext *ctx, JSValueConst this_val,
+                               int argc, JSValueConst *argv)
 {
-    (void)ctx; (void)this_val; (void)argc; (void)argv;
+    JSValue active_v = JS_GetPropertyStr(ctx, this_val, "_active");
+    gboolean active = JS_ToBool(ctx, active_v) > 0;
+    JS_FreeValue(ctx, active_v);
+    if (!active) return JS_UNDEFINED;
+    JSValue ev = ns_target_make_event(ctx, this_val, "cancel");
+    JS_SetPropertyStr(ctx, ev, "cancelable", JS_TRUE);
+    ns_target_dispatch_with_event(ctx, this_val, "cancel", ev);
+    JSValue prevented_v = JS_GetPropertyStr(ctx, ev, "defaultPrevented");
+    gboolean prevented = JS_ToBool(ctx, prevented_v) > 0;
+    JS_FreeValue(ctx, prevented_v);
+    JS_FreeValue(ctx, ev);
+    return prevented ? JS_UNDEFINED
+                     : ns_close_watcher_close(ctx, this_val, argc, argv);
+}
+
+static JSValue
+ns_close_watcher_destroy(JSContext *ctx, JSValueConst this_val,
+                         int argc, JSValueConst *argv)
+{
+    (void)argc; (void)argv;
+    ns_close_watcher_deactivate(ctx, this_val);
     return JS_UNDEFINED;
 }
 
@@ -27029,9 +27043,10 @@ ns_window_close_watcher_ctor(JSContext *ctx, JSValueConst this_val,
     ns_bind_fn(ctx, obj, "addEventListener",    ns_target_addEventListener,    2);
     ns_bind_fn(ctx, obj, "removeEventListener", ns_target_removeEventListener, 2);
     ns_bind_fn(ctx, obj, "dispatchEvent",       ns_target_dispatchEvent,       1);
-    ns_bind_fn(ctx, obj, "requestClose",        ns_close_watcher_fire,         0);
-    ns_bind_fn(ctx, obj, "close",               ns_close_watcher_fire,         0);
-    ns_bind_fn(ctx, obj, "destroy",             ns_close_watcher_noop,         0);
+    ns_bind_fn(ctx, obj, "requestClose",        ns_close_watcher_request_close, 0);
+    JS_DefinePropertyValueStr(ctx, obj, "_active", JS_TRUE, JS_PROP_WRITABLE);
+    ns_bind_fn(ctx, obj, "close",               ns_close_watcher_close,        0);
+    ns_bind_fn(ctx, obj, "destroy",             ns_close_watcher_destroy,      0);
     return obj;
 }
 
@@ -28942,104 +28957,6 @@ typedef struct ns_js_ws {
 } ns_js_ws;
 
 static void
-ns_js_ws_log_exception(JSContext *ctx, const char *type)
-{
-    ns_js *js = js_from_ctx(ctx);
-    JSValue ex = JS_GetException(ctx);
-    if (js && js->log_cb) {
-        const char *m = JS_ToCString(ctx, ex);
-        if (m) {
-            JSValue stack = ns_js_exception_frames(ctx, ex);
-            const char *stk = NULL;
-            if (!JS_IsUndefined(stack) && !JS_IsNull(stack))
-                stk = JS_ToCString(ctx, stack);
-            char *line = g_strdup_printf("JS error in WebSocket %s: %s%s%s",
-                                         type ? type : "event", m,
-                                         stk ? "\n" : "", stk ? stk : "");
-            js->log_cb(line, js->log_user_data);
-            g_free(line);
-            if (stk) JS_FreeCString(ctx, stk);
-            JS_FreeValue(ctx, stack);
-            JS_FreeCString(ctx, m);
-        }
-    }
-    JS_FreeValue(ctx, ex);
-}
-
-static void
-ns_js_ws_dispatch(JSContext *ctx, JSValueConst this_v,
-                  const char *on_name, JSValue event)
-{
-    ns_js *js = js_from_ctx(ctx);
-    ns_realm_scope scope;
-    ns_js_realm_scope_enter(js, ns_target_handler_realm(ctx, this_v,
-                                on_name && g_str_has_prefix(on_name, "on")
-                                    ? on_name + 2 : on_name, "fn"),
-                            &scope);
-    JSValue cb = JS_GetPropertyStr(ctx, this_v, on_name);
-    if (JS_IsFunction(ctx, cb)) {
-        JSValueConst args[1] = { event };
-        JSValue r = JS_Call(ctx, cb, this_v, 1, args);
-        if (JS_IsException(r)) {
-            ns_js_ws_log_exception(ctx, on_name);
-        }
-        JS_FreeValue(ctx, r);
-    }
-    JS_FreeValue(ctx, cb);
-    const char *type = on_name && g_str_has_prefix(on_name, "on")
-                       ? on_name + 2 : on_name;
-    if (type && *type) {
-        JSValue listeners = JS_GetPropertyStr(ctx, this_v, "_listeners");
-        if (JS_IsArray(listeners)) {
-            JSValue lenv = JS_GetPropertyStr(ctx, listeners, "length");
-            uint32_t n = 0; JS_ToUint32(ctx, &n, lenv); JS_FreeValue(ctx, lenv);
-            for (uint32_t i = 0; i < n; i++) {
-                JSValue entry = JS_GetPropertyUint32(ctx, listeners, i);
-                if (JS_IsObject(entry)) {
-                    JSValue tv = JS_GetPropertyStr(ctx, entry, "type");
-                    const char *ts = JS_ToCString(ctx, tv);
-                    JS_FreeValue(ctx, tv);
-                    gboolean match = ts && strcmp(ts, type) == 0;
-                    if (ts) JS_FreeCString(ctx, ts);
-                    if (match) {
-                        JSValue fn = JS_GetPropertyStr(ctx, entry, "fn");
-                        if (JS_IsFunction(ctx, fn)) {
-                            JSValueConst a[1] = { event };
-                            JSValue r = JS_Call(ctx, fn, this_v, 1, a);
-                            if (JS_IsException(r))
-                                ns_js_ws_log_exception(ctx, type);
-                            JS_FreeValue(ctx, r);
-                        }
-                        JS_FreeValue(ctx, fn);
-                    }
-                }
-                JS_FreeValue(ctx, entry);
-            }
-        }
-        JS_FreeValue(ctx, listeners);
-    }
-    JS_FreeValue(ctx, event);
-    ns_js_realm_scope_leave(js, &scope);
-}
-
-static JSValue
-ns_js_ws_event(JSContext *ctx, const char *type)
-{
-    JSValue ev = ns_event_new(ctx);
-    JS_SetPropertyStr(ctx, ev, "type", JS_NewString(ctx, type));
-    JS_SetPropertyStr(ctx, ev, "bubbles", JS_FALSE);
-    JS_SetPropertyStr(ctx, ev, "cancelable", JS_FALSE);
-    JS_SetPropertyStr(ctx, ev, "defaultPrevented", JS_FALSE);
-    ns_bind_fn(ctx, ev, "preventDefault",           ns_event_prevent_default, 0);
-    ns_bind_fn(ctx, ev, "stopPropagation",          ns_event_stop_propagation, 0);
-    ns_event_define_cancel_bubble(ctx, ev);
-    JS_SetPropertyStr(ctx, ev, "_is_trusted", JS_TRUE);
-    ns_bind_fn(ctx, ev, "stopImmediatePropagation", ns_event_stop_immediate, 0);
-    ns_bind_fn(ctx, ev, "composedPath",             ns_event_composed_path,    0);
-    return ev;
-}
-
-static void
 ns_js_ws_free_storage(ns_js_ws *s)
 {
     g_free(s->origin);
@@ -29736,7 +29653,7 @@ ns_js_es_on_open(gpointer user_data)
     ns_budget_guard bg = {0};
     ns_js_budget_push(js, &bg);
     JS_SetPropertyStr(ctx, wrapper, "readyState", JS_NewInt32(ctx, 1));
-    ns_js_ws_dispatch(ctx, wrapper, "onopen", ns_js_ws_event(ctx, "open"));
+    ns_target_fire_event(ctx, wrapper, "open");
     ns_js_budget_pop(js, &bg);
     JS_FreeValue(ctx, wrapper);
 }
@@ -29753,16 +29670,15 @@ ns_js_es_on_message(const char *event, const char *data, const char *last_id,
     ns_budget_guard bg = {0};
     ns_js_budget_push(js, &bg);
     const char *type = (event && *event) ? event : "message";
-    JSValue ev = ns_js_ws_event(ctx, type);
+    JSValue ev = ns_target_make_event(ctx, wrapper, type);
     ns_event_adopt_interface(ctx, ev, "MessageEvent");
     JS_SetPropertyStr(ctx, ev, "data", JS_NewString(ctx, data ? data : ""));
     JS_SetPropertyStr(ctx, ev, "lastEventId",
                       JS_NewString(ctx, last_id ? last_id : ""));
     JS_SetPropertyStr(ctx, ev, "origin",
                       JS_NewString(ctx, s->origin ? s->origin : ""));
-    char *on_name = g_strconcat("on", type, NULL);
-    ns_js_ws_dispatch(ctx, wrapper, on_name, ev);
-    g_free(on_name);
+    ns_target_dispatch_with_event(ctx, wrapper, type, ev);
+    JS_FreeValue(ctx, ev);
     ns_js_budget_pop(js, &bg);
     JS_FreeValue(ctx, wrapper);
 }
@@ -29778,7 +29694,7 @@ ns_js_es_on_error(gboolean fatal, gpointer user_data)
     ns_budget_guard bg = {0};
     ns_js_budget_push(js, &bg);
     JS_SetPropertyStr(ctx, wrapper, "readyState", JS_NewInt32(ctx, fatal ? 2 : 0));
-    ns_js_ws_dispatch(ctx, wrapper, "onerror", ns_js_ws_event(ctx, "error"));
+    ns_target_fire_event(ctx, wrapper, "error");
     ns_js_budget_pop(js, &bg);
     if (fatal && s->pinned) {
         s->pinned = FALSE;
@@ -35419,24 +35335,6 @@ ns_worker_install_constructor(JSContext *ctx, JSValueConst global)
     JS_SetPropertyStr(ctx, global, "SharedWorker", shared);
 }
 
-static JSValue
-ns_sw_reject(JSContext *ctx, const char *name, const char *msg)
-{
-    JSValue resolvers[2];
-    JSValue promise = JS_NewPromiseCapability(ctx, resolvers);
-    if (JS_IsException(promise)) return promise;
-    JSValue err = JS_NewError(ctx);
-    JS_SetPropertyStr(ctx, err, "name", JS_NewString(ctx, name ? name : "SecurityError"));
-    JS_SetPropertyStr(ctx, err, "message", JS_NewString(ctx, msg ? msg : "registration failed"));
-    JSValueConst args[1] = { err };
-    JSValue r = JS_Call(ctx, resolvers[1], JS_UNDEFINED, 1, args);
-    JS_FreeValue(ctx, r);
-    JS_FreeValue(ctx, err);
-    JS_FreeValue(ctx, resolvers[0]);
-    JS_FreeValue(ctx, resolvers[1]);
-    return promise;
-}
-
 static char *
 ns_sw_default_scope(const char *abs_url)
 {
@@ -35463,19 +35361,19 @@ ns_sw_register(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *ar
 {
     ns_js *js = js_from_ctx(ctx);
     if (!js)
-        return ns_sw_reject(ctx, "InvalidStateError", "ServiceWorker unavailable");
+        return ns_promise_reject_dom(ctx, "InvalidStateError", "ServiceWorker unavailable");
     if (argc < 1)
-        return ns_sw_reject(ctx, "TypeError", "register requires a script URL");
+        return ns_promise_reject_dom(ctx, "TypeError", "register requires a script URL");
     const char *raw = JS_ToCString(ctx, argv[0]);
     if (!raw) return JS_EXCEPTION;
     if (ns_js_realm_is_retired(js, ctx)) {
         JS_FreeCString(ctx, raw);
-        return ns_sw_reject(ctx, "SecurityError",
+        return ns_promise_reject_dom(ctx, "SecurityError",
                             "the document that made this call is gone");
     }
     if (ns_js_realm_origin_is_opaque(js, ctx)) {
         JS_FreeCString(ctx, raw);
-        return ns_sw_reject(ctx, "SecurityError",
+        return ns_promise_reject_dom(ctx, "SecurityError",
                             "a document with an opaque origin cannot "
                             "register a service worker");
     }
@@ -35483,18 +35381,18 @@ ns_sw_register(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *ar
     if (ns_js_document_origin_is_opaque(js) ||
         !ns_url_same_origin(doc_url, ns_js_top_url(js))) {
         JS_FreeCString(ctx, raw);
-        return ns_sw_reject(ctx, "SecurityError",
+        return ns_promise_reject_dom(ctx, "SecurityError",
                             "service workers need a document of the page's "
                             "origin");
     }
     char *abs_url = ns_url_resolve(doc_url, raw);
     JS_FreeCString(ctx, raw);
     if (!abs_url)
-        return ns_sw_reject(ctx, "TypeError", "invalid script URL");
+        return ns_promise_reject_dom(ctx, "TypeError", "invalid script URL");
     if (ns_url_is_http_or_https(abs_url) &&
         !ns_url_same_origin(doc_url, abs_url)) {
         g_free(abs_url);
-        return ns_sw_reject(ctx, "SecurityError",
+        return ns_promise_reject_dom(ctx, "SecurityError",
                             "script URL origin does not match the document");
     }
 
@@ -35514,21 +35412,21 @@ ns_sw_register(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *ar
     if (!ns_url_same_origin(abs_url, scope)) {
         g_free(abs_url);
         g_free(scope);
-        return ns_sw_reject(ctx, "SecurityError",
+        return ns_promise_reject_dom(ctx, "SecurityError",
                             "scope origin does not match the script URL");
     }
     if (!ns_sw_url_trustworthy(doc_url) ||
         !ns_sw_url_trustworthy(abs_url)) {
         g_free(abs_url);
         g_free(scope);
-        return ns_sw_reject(ctx, "SecurityError",
+        return ns_promise_reject_dom(ctx, "SecurityError",
                             "service workers need a secure context");
     }
     g_autofree char *max_scope = ns_sw_default_scope(abs_url);
     if (!g_str_has_prefix(scope, max_scope)) {
         g_free(abs_url);
         g_free(scope);
-        return ns_sw_reject(ctx, "SecurityError",
+        return ns_promise_reject_dom(ctx, "SecurityError",
                             "scope is not under the script's directory");
     }
 
@@ -35536,7 +35434,7 @@ ns_sw_register(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *ar
     policy.base_url = doc_url;
     char *policy_error = NULL;
     if (!ns_worker_script_url_allowed(&policy, abs_url, FALSE, &policy_error)) {
-        JSValue ret = ns_sw_reject(ctx, "SecurityError",
+        JSValue ret = ns_promise_reject_dom(ctx, "SecurityError",
                                    policy_error ? policy_error : "blocked");
         g_free(policy_error);
         g_free(abs_url);
@@ -35548,13 +35446,13 @@ ns_sw_register(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *ar
                        ns_js_realm_url_or_current(js, ctx))) {
         g_free(abs_url);
         g_free(scope);
-        return ns_sw_reject(ctx, "SecurityError",
+        return ns_promise_reject_dom(ctx, "SecurityError",
                             "blocked by Content-Security-Policy worker-src");
     }
     if (ns_js_worker_limit_reached(js, "ServiceWorker", abs_url)) {
         g_free(abs_url);
         g_free(scope);
-        return ns_sw_reject(ctx, "QuotaExceededError",
+        return ns_promise_reject_dom(ctx, "QuotaExceededError",
                             "this page already runs the maximum number of "
                             "workers");
     }
@@ -44218,6 +44116,7 @@ ns_element_cloneNode(JSContext *ctx, JSValueConst this_val,
 static void
 ns_select_choose(ns_node *select, ns_node *chosen)
 {
+    ns_select_remember_defaults(select);
     for (ns_node *o = ns_select_next_option(select, NULL); o;
          o = ns_select_next_option(select, o))
         ns_element_remove_attr(o, "selected");
@@ -48471,14 +48370,7 @@ ns_js_value_matches_pattern(const char *v, const char *pat)
         }
         return ok > 0;
     }
-    char *a = g_strdup_printf("^(?:%s)$", pat);
-    GError *err = NULL;
-    GRegex *re = g_regex_new(a, 0, 0, &err);
-    g_free(a);
-    if (!re) { g_clear_error(&err); return TRUE; }
-    gboolean ok = g_regex_match(re, v ? v : "", 0, NULL);
-    g_regex_unref(re);
-    return ok;
+    return ns_form_value_matches_pattern(v, pat);
 }
 
 static gboolean
@@ -48606,22 +48498,7 @@ ns_js_compute_validity(const ns_node *n,
             *pattern_mismatch = TRUE;
         }
     }
-    if (ns_form_control_length_limits_apply(n) &&
-        ns_element_get_attr(n, "data-nd-user-edited")) {
-        const char *minlen = ns_element_get_attr(n, "minlength");
-        const char *maxlen = ns_element_get_attr(n, "maxlength");
-        glong vlen = (glong)g_utf8_strlen(value, -1);
-        if (minlen) {
-            char *e = NULL;
-            glong mn = (glong)g_ascii_strtoll(minlen, &e, 10);
-            if (e != minlen && vlen < mn) *too_short = TRUE;
-        }
-        if (maxlen) {
-            char *e = NULL;
-            glong mx = (glong)g_ascii_strtoll(maxlen, &e, 10);
-            if (e != maxlen && vlen > mx) *too_long = TRUE;
-        }
-    }
+    ns_form_length_violation(n, value, too_short, too_long);
     if (is_input && type) {
         gboolean under = FALSE, over = FALSE;
         if (ns_input_value_range_state(n, value, &under, &over)) {
@@ -49012,7 +48889,7 @@ ns_element_get_default_selected(JSContext *ctx, JSValueConst this_val)
     (void)ctx;
     const ns_node *n = ns_unwrap_element(this_val);
     if (!n) return JS_FALSE;
-    return ns_element_get_attr(n, "selected") ? JS_TRUE : JS_FALSE;
+    return JS_NewBool(ctx, ns_option_default_selected(n));
 }
 
 static JSValue
@@ -49021,8 +48898,13 @@ ns_element_set_default_selected(JSContext *ctx, JSValueConst this_val, JSValueCo
     ns_node *el = ns_unwrap_element_mut(this_val);
     if (!el) return JS_UNDEFINED;
     ns_js *_j = js_from_ctx(ctx);
-    if (JS_ToBool(ctx, val)) ns_js_set_attr_recorded(_j, el, "selected", "");
-    else                     ns_js_remove_attr_recorded(_j, el, "selected");
+    if (JS_ToBool(ctx, val)) {
+        ns_element_set_attr(el, NS_OPTION_DEFAULT_ATTR, "1");
+        ns_js_set_attr_recorded(_j, el, "selected", "");
+    } else {
+        ns_element_remove_attr(el, NS_OPTION_DEFAULT_ATTR);
+        ns_js_remove_attr_recorded(_j, el, "selected");
+    }
     return JS_UNDEFINED;
 }
 
@@ -49053,8 +48935,10 @@ ns_element_set_selected(JSContext *ctx, JSValueConst this_val, JSValueConst val)
     if (ns_node_is_tag(n, NS_TAG_OPTION)) {
         ns_node *sel = n->parent;
         if (ns_node_is_tag(sel, NS_TAG_OPTGROUP)) sel = sel->parent;
-        if (ns_node_is_tag(sel, NS_TAG_SELECT))
+        if (ns_node_is_tag(sel, NS_TAG_SELECT)) {
+            ns_select_remember_defaults(sel);
             ns_element_remove_attr(sel, "data-nd-noselect");
+        }
     }
     if (on && ns_node_is_tag(n, NS_TAG_OPTION)) {
         ns_node *p = n->parent;
@@ -51590,34 +51474,48 @@ ns_collect_links(const ns_node *n, JSContext *ctx, JSValue arr, uint32_t *idx,
 
 static void
 ns_collect_children_named(const ns_node *parent, const char *a, const char *b,
-                          JSContext *ctx, JSValue arr, uint32_t *idx)
+                          GPtrArray *out)
 {
     for (const ns_node *c = parent->first_child; c; c = c->next_sibling)
         if (ns_node_is_element_named(c, a) ||
             (b && ns_node_is_element_named(c, b)))
-            JS_SetPropertyUint32(ctx, arr, (*idx)++, ns_make_element(ctx, c));
+            g_ptr_array_add(out, (gpointer)c);
 }
 
 static void
-ns_collect_table_rows(const ns_node *tbl, JSContext *ctx, JSValue arr,
-                      uint32_t *idx)
+ns_collect_table_rows(const ns_node *tbl, GPtrArray *out)
 {
     if (!ns_node_is_tag(tbl, NS_TAG_TABLE)) {
-        ns_collect_children_named(tbl, "tr", NULL, ctx, arr, idx);
+        ns_collect_children_named(tbl, "tr", NULL, out);
         return;
     }
     for (const ns_node *c = tbl->first_child; c; c = c->next_sibling)
         if (ns_node_is_tag(c, NS_TAG_THEAD))
-            ns_collect_children_named(c, "tr", NULL, ctx, arr, idx);
+            ns_collect_children_named(c, "tr", NULL, out);
     for (const ns_node *c = tbl->first_child; c; c = c->next_sibling) {
         if (ns_node_is_tag(c, NS_TAG_TR))
-            JS_SetPropertyUint32(ctx, arr, (*idx)++, ns_make_element(ctx, c));
+            g_ptr_array_add(out, (gpointer)c);
         else if (ns_node_is_tag(c, NS_TAG_TBODY))
-            ns_collect_children_named(c, "tr", NULL, ctx, arr, idx);
+            ns_collect_children_named(c, "tr", NULL, out);
     }
     for (const ns_node *c = tbl->first_child; c; c = c->next_sibling)
         if (ns_node_is_tag(c, NS_TAG_TFOOT))
-            ns_collect_children_named(c, "tr", NULL, ctx, arr, idx);
+            ns_collect_children_named(c, "tr", NULL, out);
+}
+
+static void
+ns_collect_row_cells(const ns_node *row, GPtrArray *out)
+{
+    ns_collect_children_named(row, "td", "th", out);
+}
+
+static void
+ns_append_nodes(JSContext *ctx, JSValue arr, uint32_t *idx, GPtrArray *nodes)
+{
+    for (guint k = 0; k < nodes->len; k++)
+        JS_SetPropertyUint32(ctx, arr, (*idx)++,
+                             ns_make_element(ctx, g_ptr_array_index(nodes, k)));
+    g_ptr_array_free(nodes, TRUE);
 }
 
 static void
@@ -51639,6 +51537,7 @@ ns_live_build(JSContext *ctx, ns_live_back *b)
     JSValue arr = JS_NewArray(ctx);
     ns_js *js = js_from_ctx(ctx);
     const ns_node *root;
+    GPtrArray *nodes;
     switch (b->kind) {
     case NS_LIVE_BY_NAME:
     case NS_LIVE_LINKS:
@@ -51732,13 +51631,19 @@ ns_live_build(JSContext *ctx, ns_live_back *b)
         ns_collect_labels_for(ctx, ns_js_tree_scope_root(root), root, arr, &i, 0);
         break;
     case NS_LIVE_TABLE_ROWS:
-        ns_collect_table_rows(root, ctx, arr, &i);
+        nodes = g_ptr_array_new();
+        ns_collect_table_rows(root, nodes);
+        ns_append_nodes(ctx, arr, &i, nodes);
         break;
     case NS_LIVE_TABLE_TBODIES:
-        ns_collect_children_named(root, "tbody", NULL, ctx, arr, &i);
+        nodes = g_ptr_array_new();
+        ns_collect_children_named(root, "tbody", NULL, nodes);
+        ns_append_nodes(ctx, arr, &i, nodes);
         break;
     case NS_LIVE_ROW_CELLS:
-        ns_collect_children_named(root, "td", "th", ctx, arr, &i);
+        nodes = g_ptr_array_new();
+        ns_collect_row_cells(root, nodes);
+        ns_append_nodes(ctx, arr, &i, nodes);
         break;
     case NS_LIVE_MAP_AREAS:
         ns_live_collect_descendants(root, "area", ctx, arr, &i, 0);
@@ -52796,6 +52701,49 @@ ns_element_tr_cells(JSContext *ctx, JSValueConst this_val)
 {
     if (!ns_unwrap_element(this_val)) return JS_NewArray(ctx);
     return ns_make_live(ctx, this_val, NS_LIVE_ROW_CELLS, NULL);
+}
+
+static JSValue
+ns_table_index_of(JSContext *ctx, GPtrArray *nodes, const ns_node *el)
+{
+    guint index = 0;
+    gboolean found = g_ptr_array_find(nodes, el, &index);
+    return JS_NewInt32(ctx, found ? (int32_t)index : -1);
+}
+
+static JSValue
+ns_element_tr_index(JSContext *ctx, JSValueConst this_val, gboolean in_section)
+{
+    const ns_node *el = ns_unwrap_element(this_val);
+    const ns_node *owner = el ? el->parent : NULL;
+    gboolean section = ns_node_is_tag(owner, NS_TAG_THEAD) ||
+                       ns_node_is_tag(owner, NS_TAG_TBODY) ||
+                       ns_node_is_tag(owner, NS_TAG_TFOOT);
+    if (section && !in_section) owner = owner->parent;
+    if (!ns_node_is_tag(owner, NS_TAG_TABLE) && !(section && in_section))
+        return JS_NewInt32(ctx, -1);
+    g_autoptr(GPtrArray) rows = g_ptr_array_new();
+    ns_collect_table_rows(owner, rows);
+    return ns_table_index_of(ctx, rows, el);
+}
+
+static JSValue
+ns_element_get_rowIndex(JSContext *ctx, JSValueConst this_val)
+{ return ns_element_tr_index(ctx, this_val, FALSE); }
+
+static JSValue
+ns_element_get_sectionRowIndex(JSContext *ctx, JSValueConst this_val)
+{ return ns_element_tr_index(ctx, this_val, TRUE); }
+
+static JSValue
+ns_element_get_cellIndex(JSContext *ctx, JSValueConst this_val)
+{
+    const ns_node *el = ns_unwrap_element(this_val);
+    if (!el || !ns_node_is_tag(el->parent, NS_TAG_TR))
+        return JS_NewInt32(ctx, -1);
+    g_autoptr(GPtrArray) cells = g_ptr_array_new();
+    ns_collect_row_cells(el->parent, cells);
+    return ns_table_index_of(ctx, cells, el);
 }
 
 static JSValue
@@ -56201,17 +56149,6 @@ ns_js_request_submit_form(JSContext *ctx, const ns_node *form,
     return JS_UNDEFINED;
 }
 
-static gboolean
-ns_node_is_reset_trigger(const ns_node *el)
-{
-    if (!el || el->kind != NS_NODE_ELEMENT || !el->name) return FALSE;
-    const char *t = ns_element_get_attr(el, "type");
-    if (!t) return FALSE;
-    if (g_ascii_strcasecmp(t, "reset") != 0) return FALSE;
-    return g_ascii_strcasecmp(el->name, "button") == 0 ||
-           g_ascii_strcasecmp(el->name, "input")  == 0;
-}
-
 static void
 ns_js_reset_owned_outputs(ns_js *js, ns_node *form, ns_node *scan,
                           const ns_node *doc, int depth)
@@ -56599,7 +56536,7 @@ ns_element_activation_behavior(JSContext *ctx, const ns_node *act,
             if (JS_IsException(r)) return r;
             JS_FreeValue(ctx, r);
         }
-    } else if (ns_node_is_reset_trigger(act)) {
+    } else if (ns_form_is_reset_trigger(act)) {
         ns_node *form = (ns_node *)ns_js_form_owner_for(act, js);
         if (form) {
             JSValue r = ns_js_reset_form(ctx, form);
@@ -56766,6 +56703,7 @@ ns_js_select_toggle_option(ns_js *js, ns_node *option)
         select = select->parent;
     if (!select || !ns_node_is_tag(select, NS_TAG_SELECT)) return FALSE;
     if (ns_node_is_disabled_form_control(option)) return FALSE;
+    ns_select_remember_defaults(select);
     if (ns_element_get_attr(option, "selected"))
         ns_element_remove_attr(option, "selected");
     else
@@ -58363,114 +58301,90 @@ ns_input_setRangeText(JSContext *ctx, JSValueConst this_val,
 }
 
 static ns_node *
-ns_first_descendant_named_rec(ns_node *root, const char *name, int depth)
+ns_table_child_named(ns_node *tbl, const char *name)
 {
-    if (!root || depth >= 512) return NULL;
-    for (ns_node *c = root->first_child; c; c = c->next_sibling) {
-        if (ns_node_is_embedded_doc(c) || ns_node_is_shadow_root(c)) continue;
-        if (c->kind == NS_NODE_ELEMENT && c->name &&
-            g_ascii_strcasecmp(c->name, name) == 0)
-            return c;
-        ns_node *d = ns_first_descendant_named_rec(c, name, depth + 1);
-        if (d) return d;
-    }
+    for (ns_node *c = tbl->first_child; c; c = c->next_sibling)
+        if (ns_node_is_element_named(c, name)) return c;
     return NULL;
 }
 
-static ns_node *
-ns_first_descendant_named(ns_node *root, const char *name)
+static void
+ns_table_insert_child(ns_js *js, ns_node *parent, ns_node *child, ns_node *ref)
 {
-    return ns_first_descendant_named_rec(root, name, 0);
+    if (ref) ns_element_insert_before_single(js, parent, child, ref);
+    else     ns_node_append_child(parent, child);
+    if (!js) return;
+    ns_js_record_child_change(js, parent, child, NULL,
+                              child->prev_sibling, child->next_sibling);
+    js->mutated = TRUE;
+    ns_qcache_invalidate(js);
 }
 
 static void
-ns_collect_descendants_named_rec(ns_node *root, const char *name,
-                                 GPtrArray *out, int depth)
+ns_table_remove_child(ns_js *js, ns_node *child)
 {
-    if (!root || depth >= 512) return;
-    for (ns_node *c = root->first_child; c; c = c->next_sibling) {
-        if (ns_node_is_embedded_doc(c) || ns_node_is_shadow_root(c)) continue;
-        if (c->kind == NS_NODE_ELEMENT && c->name &&
-            g_ascii_strcasecmp(c->name, name) == 0)
-            g_ptr_array_add(out, c);
-        ns_collect_descendants_named_rec(c, name, out, depth + 1);
-    }
-}
-
-static void
-ns_collect_descendants_named(ns_node *root, const char *name, GPtrArray *out)
-{
-    ns_collect_descendants_named_rec(root, name, out, 0);
+    ns_node *parent = child->parent;
+    ns_node *prev = child->prev_sibling, *next = child->next_sibling;
+    ns_node_remove(child);
+    ns_js_orphan_node(js, child);
+    if (!js) return;
+    ns_js_record_child_change(js, parent, NULL, child, prev, next);
+    js->mutated = TRUE;
+    ns_qcache_invalidate(js);
 }
 
 static JSValue
-ns_table_create_section(JSContext *ctx, JSValueConst this_val, const char *name,
-                        gboolean before_body)
+ns_table_create_section(JSContext *ctx, JSValueConst this_val, const char *name)
 {
     ns_node *tbl = ns_unwrap_element_mut(this_val);
     if (!tbl) return JS_NULL;
-    ns_node *existing = ns_first_descendant_named(tbl, name);
+    gboolean is_body = strcmp(name, "tbody") == 0;
+    ns_node *existing = is_body ? NULL : ns_table_child_named(tbl, name);
     if (existing) return ns_make_element(ctx, existing);
-    ns_node *sec = ns_node_new_element(g_strdup(name));
-    ns_js *_j = js_from_ctx(ctx);
-    if (before_body) {
-        ns_node *body = ns_first_descendant_named(tbl, "tbody");
-        if (body && body->parent == tbl)
-            ns_element_insert_before_single(_j, tbl, sec, body);
-        else
-            ns_node_append_child(tbl, sec);
-    } else {
-        ns_node_append_child(tbl, sec);
+    ns_node *ref = NULL;
+    if (is_body) {
+        for (ns_node *c = tbl->first_child; c; c = c->next_sibling)
+            if (ns_node_is_tag(c, NS_TAG_TBODY)) ref = c->next_sibling;
+    } else if (strcmp(name, "caption") == 0) {
+        ref = tbl->first_child;
+    } else if (strcmp(name, "thead") == 0) {
+        ref = tbl->first_child;
+        while (ref && (ref->kind != NS_NODE_ELEMENT ||
+                       ns_node_is_tag(ref, NS_TAG_CAPTION) ||
+                       ns_node_is_element_named(ref, "colgroup")))
+            ref = ref->next_sibling;
     }
-    if (_j) { _j->mutated = TRUE; ns_qcache_invalidate(_j); }
+    ns_node *sec = ns_node_new_element(g_strdup(name));
+    ns_table_insert_child(js_from_ctx(ctx), tbl, sec, ref);
     return ns_make_element(ctx, sec);
 }
 
 static JSValue
 ns_table_createTHead(JSContext *ctx, JSValueConst this_val,
                      int argc, JSValueConst *argv)
-{ (void)argc; (void)argv; return ns_table_create_section(ctx, this_val, "thead", TRUE); }
+{ (void)argc; (void)argv; return ns_table_create_section(ctx, this_val, "thead"); }
 
 static JSValue
 ns_table_createTBody(JSContext *ctx, JSValueConst this_val,
                      int argc, JSValueConst *argv)
-{ (void)argc; (void)argv; return ns_table_create_section(ctx, this_val, "tbody", FALSE); }
+{ (void)argc; (void)argv; return ns_table_create_section(ctx, this_val, "tbody"); }
 
 static JSValue
 ns_table_createTFoot(JSContext *ctx, JSValueConst this_val,
                      int argc, JSValueConst *argv)
-{ (void)argc; (void)argv; return ns_table_create_section(ctx, this_val, "tfoot", FALSE); }
+{ (void)argc; (void)argv; return ns_table_create_section(ctx, this_val, "tfoot"); }
 
 static JSValue
 ns_table_createCaption(JSContext *ctx, JSValueConst this_val,
                        int argc, JSValueConst *argv)
-{
-    (void)argc; (void)argv;
-    ns_node *tbl = ns_unwrap_element_mut(this_val);
-    if (!tbl) return JS_NULL;
-    ns_node *existing = ns_first_descendant_named(tbl, "caption");
-    if (existing) return ns_make_element(ctx, existing);
-    ns_node *cap = ns_node_new_element(g_strdup("caption"));
-    ns_js *_j = js_from_ctx(ctx);
-    if (tbl->first_child)
-        ns_element_insert_before_single(_j, tbl, cap, tbl->first_child);
-    else
-        ns_node_append_child(tbl, cap);
-    if (_j) { _j->mutated = TRUE; ns_qcache_invalidate(_j); }
-    return ns_make_element(ctx, cap);
-}
+{ (void)argc; (void)argv; return ns_table_create_section(ctx, this_val, "caption"); }
 
 static void
 ns_table_delete_section(JSContext *ctx, JSValueConst this_val, const char *name)
 {
     ns_node *tbl = ns_unwrap_element_mut(this_val);
-    if (!tbl) return;
-    ns_node *existing = ns_first_descendant_named(tbl, name);
-    if (!existing) return;
-    ns_js *_j = js_from_ctx(ctx);
-    ns_node_remove(existing);
-    ns_js_orphan_node(_j, existing);
-    if (_j) { _j->mutated = TRUE; ns_qcache_invalidate(_j); }
+    ns_node *existing = tbl ? ns_table_child_named(tbl, name) : NULL;
+    if (existing) ns_table_remove_child(js_from_ctx(ctx), existing);
 }
 
 static JSValue
@@ -58553,49 +58467,66 @@ done:
 }
 
 static JSValue
+ns_table_index_error(JSContext *ctx, int32_t idx, guint len)
+{
+    g_autofree char *message = g_strdup_printf(
+        "The index %d is outside the range [-1, %u]", idx, len);
+    return ns_throw_dom_exception(ctx, "IndexSizeError", 1, message);
+}
+
+static JSValue
 ns_table_insertRow(JSContext *ctx, JSValueConst this_val,
                    int argc, JSValueConst *argv)
 {
     int32_t idx = -1;
-    if (argc >= 1 && JS_ToInt32(ctx, &idx, argv[0])) return JS_EXCEPTION;
+    if (argc >= 1 && !JS_IsUndefined(argv[0]) &&
+        JS_ToInt32(ctx, &idx, argv[0]))
+        return JS_EXCEPTION;
     ns_node *tbl = ns_unwrap_element_mut(this_val);
     if (!tbl) return JS_NULL;
-    GPtrArray *rows = g_ptr_array_new();
-    ns_collect_descendants_named(tbl, "tr", rows);
-    if (idx > (int32_t)rows->len) idx = (int32_t)rows->len;
-    ns_node *new_tr = ns_node_new_element(g_strdup("tr"));
-    ns_js *_j = js_from_ctx(ctx);
-    if (idx < 0 || idx == (int32_t)rows->len) {
-        ns_node *parent;
+    g_autoptr(GPtrArray) rows = g_ptr_array_new();
+    ns_collect_table_rows(tbl, rows);
+    if (idx < -1 || idx > (int32_t)rows->len)
+        return ns_table_index_error(ctx, idx, rows->len);
+    ns_js *js = js_from_ctx(ctx);
+    ns_node *parent = tbl, *ref = NULL;
+    if (idx >= 0 && (guint)idx < rows->len) {
+        ref = g_ptr_array_index(rows, idx);
+        parent = ref->parent;
+    } else if (ns_node_is_tag(tbl, NS_TAG_TABLE)) {
         if (rows->len > 0) {
             parent = ((ns_node *)g_ptr_array_index(rows, rows->len - 1))->parent;
-        } else if (ns_node_is_tag(tbl, NS_TAG_TABLE)) {
+        } else {
             parent = NULL;
             for (ns_node *c = tbl->first_child; c; c = c->next_sibling)
                 if (ns_node_is_tag(c, NS_TAG_TBODY)) parent = c;
             if (!parent) {
                 parent = ns_node_new_element(g_strdup("tbody"));
-                ns_node_append_child(tbl, parent);
+                ns_table_insert_child(js, tbl, parent, NULL);
             }
-        } else {
-            parent = tbl;
         }
-        if (!parent) parent = tbl;
-        ns_node_append_child(parent, new_tr);
-    } else {
-        ns_node *ref = g_ptr_array_index(rows, idx);
-        if (ref && ref->parent)
-            ns_element_insert_before_single(_j, ref->parent, new_tr, ref);
-        else
-            ns_node_append_child(tbl, new_tr);
     }
-    g_ptr_array_free(rows, TRUE);
-    if (_j) {
-        ns_js_record_child_change(_j, new_tr->parent, new_tr, NULL,
-                                  new_tr->prev_sibling, new_tr->next_sibling);
-        _j->mutated = TRUE;
+    ns_node *row = ns_node_new_element(g_strdup("tr"));
+    ns_table_insert_child(js, parent, row, ref);
+    return ns_make_element(ctx, row);
+}
+
+static JSValue
+ns_table_delete_indexed(JSContext *ctx, GPtrArray *nodes, int argc,
+                        JSValueConst *argv)
+{
+    int32_t idx = 0;
+    if (argc < 1)
+        return JS_ThrowTypeError(ctx, "1 argument required, but only 0 present");
+    if (JS_ToInt32(ctx, &idx, argv[0])) return JS_EXCEPTION;
+    if (idx < -1 || idx >= (int32_t)nodes->len)
+        return ns_table_index_error(ctx, idx, nodes->len);
+    if (idx == -1) {
+        if (nodes->len == 0) return JS_UNDEFINED;
+        idx = (int32_t)nodes->len - 1;
     }
-    return ns_make_element(ctx, new_tr);
+    ns_table_remove_child(js_from_ctx(ctx), g_ptr_array_index(nodes, idx));
+    return JS_UNDEFINED;
 }
 
 static JSValue
@@ -58603,26 +58534,10 @@ ns_table_deleteRow(JSContext *ctx, JSValueConst this_val,
                    int argc, JSValueConst *argv)
 {
     ns_node *tbl = ns_unwrap_element_mut(this_val);
-    if (!tbl || argc < 1) return JS_UNDEFINED;
-    int32_t idx = -1;
-    JS_ToInt32(ctx, &idx, argv[0]);
-    GPtrArray *rows = g_ptr_array_new();
-    ns_collect_descendants_named(tbl, "tr", rows);
-    if (idx < 0) idx = (int32_t)rows->len - 1;
-    if (idx >= 0 && (uint32_t)idx < rows->len) {
-        ns_node *r = g_ptr_array_index(rows, idx);
-        ns_js *_j = js_from_ctx(ctx);
-        ns_node *parent = r->parent;
-        ns_node *prev = r->prev_sibling, *next = r->next_sibling;
-        ns_node_remove(r);
-        ns_js_orphan_node(_j, r);
-        if (_j) {
-            ns_js_record_child_change(_j, parent, NULL, r, prev, next);
-            _j->mutated = TRUE;
-        }
-    }
-    g_ptr_array_free(rows, TRUE);
-    return JS_UNDEFINED;
+    if (!tbl) return JS_UNDEFINED;
+    g_autoptr(GPtrArray) rows = g_ptr_array_new();
+    ns_collect_table_rows(tbl, rows);
+    return ns_table_delete_indexed(ctx, rows, argc, argv);
 }
 
 static JSValue
@@ -58630,31 +58545,19 @@ ns_tr_insertCell(JSContext *ctx, JSValueConst this_val,
                  int argc, JSValueConst *argv)
 {
     int32_t idx = -1;
-    if (argc >= 1 && JS_ToInt32(ctx, &idx, argv[0])) return JS_EXCEPTION;
+    if (argc >= 1 && !JS_IsUndefined(argv[0]) &&
+        JS_ToInt32(ctx, &idx, argv[0]))
+        return JS_EXCEPTION;
     ns_node *tr = ns_unwrap_element_mut(this_val);
     if (!tr) return JS_NULL;
-    GPtrArray *cells = g_ptr_array_new();
-    for (ns_node *c = tr->first_child; c; c = c->next_sibling) {
-        if (c->kind == NS_NODE_ELEMENT && c->name &&
-            (g_ascii_strcasecmp(c->name, "td") == 0 ||
-             g_ascii_strcasecmp(c->name, "th") == 0))
-            g_ptr_array_add(cells, c);
-    }
-    if (idx > (int32_t)cells->len) idx = (int32_t)cells->len;
+    g_autoptr(GPtrArray) cells = g_ptr_array_new();
+    ns_collect_row_cells(tr, cells);
+    if (idx < -1 || idx > (int32_t)cells->len)
+        return ns_table_index_error(ctx, idx, cells->len);
+    ns_node *ref = idx >= 0 && (guint)idx < cells->len
+        ? g_ptr_array_index(cells, idx) : NULL;
     ns_node *cell = ns_node_new_element(g_strdup("td"));
-    ns_js *_j = js_from_ctx(ctx);
-    if (idx < 0 || idx == (int32_t)cells->len) {
-        ns_node_append_child(tr, cell);
-    } else {
-        ns_node *ref = g_ptr_array_index(cells, idx);
-        ns_element_insert_before_single(_j, tr, cell, ref);
-    }
-    g_ptr_array_free(cells, TRUE);
-    if (_j) {
-        ns_js_record_child_change(_j, cell->parent, cell, NULL,
-                                  cell->prev_sibling, cell->next_sibling);
-        _j->mutated = TRUE;
-    }
+    ns_table_insert_child(js_from_ctx(ctx), tr, cell, ref);
     return ns_make_element(ctx, cell);
 }
 
@@ -58663,31 +58566,10 @@ ns_tr_deleteCell(JSContext *ctx, JSValueConst this_val,
                  int argc, JSValueConst *argv)
 {
     ns_node *tr = ns_unwrap_element_mut(this_val);
-    if (!tr || argc < 1) return JS_UNDEFINED;
-    int32_t idx = -1;
-    JS_ToInt32(ctx, &idx, argv[0]);
-    GPtrArray *cells = g_ptr_array_new();
-    for (ns_node *c = tr->first_child; c; c = c->next_sibling) {
-        if (c->kind == NS_NODE_ELEMENT && c->name &&
-            (g_ascii_strcasecmp(c->name, "td") == 0 ||
-             g_ascii_strcasecmp(c->name, "th") == 0))
-            g_ptr_array_add(cells, c);
-    }
-    if (idx < 0) idx = (int32_t)cells->len - 1;
-    if (idx >= 0 && (uint32_t)idx < cells->len) {
-        ns_node *r = g_ptr_array_index(cells, idx);
-        ns_js *_j = js_from_ctx(ctx);
-        ns_node *parent = r->parent;
-        ns_node *prev = r->prev_sibling, *next = r->next_sibling;
-        ns_node_remove(r);
-        ns_js_orphan_node(_j, r);
-        if (_j) {
-            ns_js_record_child_change(_j, parent, NULL, r, prev, next);
-            _j->mutated = TRUE;
-        }
-    }
-    g_ptr_array_free(cells, TRUE);
-    return JS_UNDEFINED;
+    if (!tr) return JS_UNDEFINED;
+    g_autoptr(GPtrArray) cells = g_ptr_array_new();
+    ns_collect_row_cells(tr, cells);
+    return ns_table_delete_indexed(ctx, cells, argc, argv);
 }
 
 static JSValue
@@ -60083,9 +59965,7 @@ ns_fullscreen_reject(JSContext *ctx, JSValueConst reject, JSValueConst element,
 {
     JSValueConst args[1] = { element };
     JS_EnqueueJob(ctx, ns_fullscreen_error_job, 1, args);
-    JSValue err = JS_NewError(ctx);
-    JS_SetPropertyStr(ctx, err, "name", JS_NewString(ctx, "TypeError"));
-    JS_SetPropertyStr(ctx, err, "message", JS_NewString(ctx, message));
+    JSValue err = ns_js_error_new(ctx, "TypeError", message);
     JSValue r = JS_Call(ctx, reject, JS_UNDEFINED, 1, (JSValueConst[]){ err });
     JS_FreeValue(ctx, r);
     JS_FreeValue(ctx, err);
@@ -63432,9 +63312,9 @@ static const JSCFunctionListEntry ns_element_proto_funcs[] = {
     JS_CGETSET_DEF("tBodies",         ns_element_table_tbodies,      NULL),
     JS_CGETSET_DEF("cells",           ns_element_tr_cells,           NULL),
     JS_CGETSET_DEF("areas",           ns_element_map_areas,          NULL),
-    JS_CGETSET_DEF("rowIndex",        ns_element_get_zero_int,       NULL),
-    JS_CGETSET_DEF("sectionRowIndex", ns_element_get_zero_int,       NULL),
-    JS_CGETSET_DEF("cellIndex",       ns_element_get_zero_int,       NULL),
+    JS_CGETSET_DEF("rowIndex",        ns_element_get_rowIndex,       NULL),
+    JS_CGETSET_DEF("sectionRowIndex", ns_element_get_sectionRowIndex,       NULL),
+    JS_CGETSET_DEF("cellIndex",       ns_element_get_cellIndex,       NULL),
     JS_CGETSET_MAGIC_DEF("colSpan",   ns_element_int_attr_getter,    ns_element_int_attr_setter, 6),
     JS_CGETSET_MAGIC_DEF("rowSpan",   ns_element_int_attr_getter,    ns_element_int_attr_setter, 7),
     JS_CGETSET_DEF("returnValue",     ns_dialog_get_returnValue,     ns_dialog_set_returnValue),
@@ -67181,9 +67061,8 @@ ns_ce_whenDefined(JSContext *ctx, JSValueConst this_val,
     }
     if (!ns_ce_name_valid(raw)) {
         JS_FreeCString(ctx, raw);
-        JSValue err = JS_NewError(ctx);
-        JS_SetPropertyStr(ctx, err, "message",
-                          JS_NewString(ctx, "Invalid custom element name"));
+        JSValue err = ns_js_error_new(ctx, "SyntaxError",
+                                      "Invalid custom element name");
         JS_Call(ctx, resolving[1], JS_UNDEFINED, 1, (JSValueConst[]){ err });
         JS_FreeValue(ctx, err);
         JS_FreeValue(ctx, resolving[0]);

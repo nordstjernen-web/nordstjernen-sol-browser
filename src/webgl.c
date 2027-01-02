@@ -5913,14 +5913,8 @@ wgl_makeXRCompatible(JSContext *ctx, JSValueConst this_val, int argc, JSValueCon
     JSValue resolvers[2];
     JSValue promise = JS_NewPromiseCapability(ctx, resolvers);
     if (JS_IsException(promise)) return promise;
-    JSValue err = JS_NewError(ctx);
-    JS_SetPropertyStr(ctx, err, "name", JS_NewString(ctx, "InvalidStateError"));
-    JS_SetPropertyStr(ctx, err, "message",
-                      JS_NewString(ctx, "No XR device is available."));
-    JS_FreeValue(ctx, JS_Call(ctx, resolvers[1], JS_UNDEFINED, 1, &err));
-    JS_FreeValue(ctx, err);
-    JS_FreeValue(ctx, resolvers[0]);
-    JS_FreeValue(ctx, resolvers[1]);
+    ns_js_promise_reject(ctx, resolvers,
+                         "InvalidStateError: No XR device is available.");
     return promise;
 }
 

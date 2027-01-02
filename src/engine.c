@@ -541,8 +541,8 @@ fetch_css_bytes(const char *url, const char *top_url, const ns_node *owner,
     return bytes;
 }
 
-static gboolean
-rel_has_token(const char *rel, const char *token)
+gboolean
+ns_rel_has_token(const char *rel, const char *token)
 {
     if (!rel || !token || !*token) return FALSE;
     gchar **parts = g_strsplit_set(rel, " \t\r\n\f", -1);
@@ -560,8 +560,8 @@ rel_has_token(const char *rel, const char *token)
 static gboolean
 rel_is_stylesheet(const char *rel)
 {
-    return rel_has_token(rel, "stylesheet") &&
-           !rel_has_token(rel, "alternate");
+    return ns_rel_has_token(rel, "stylesheet") &&
+           !ns_rel_has_token(rel, "alternate");
 }
 
 typedef struct {
@@ -582,10 +582,12 @@ preload_target_free(gpointer p)
 ns_fetch_destination
 ns_engine_preload_destination(const char *rel, const char *as)
 {
-    if (rel_has_token(rel, "modulepreload")) return NS_FETCH_DEST_SCRIPT;
+    if (ns_rel_has_token(rel, "modulepreload")) return NS_FETCH_DEST_SCRIPT;
     if (!as || !*as) return NS_FETCH_DEST_DEFAULT;
     if (g_ascii_strcasecmp(as, "script") == 0) return NS_FETCH_DEST_SCRIPT;
     if (g_ascii_strcasecmp(as, "style") == 0)  return NS_FETCH_DEST_STYLE;
+    if (g_ascii_strcasecmp(as, "image") == 0)  return NS_FETCH_DEST_IMAGE;
+    if (g_ascii_strcasecmp(as, "font") == 0)   return NS_FETCH_DEST_FONT;
     return NS_FETCH_DEST_DEFAULT;
 }
 
@@ -629,8 +631,8 @@ preload_collect(const ns_node *n, const char *base, gboolean include_images,
                            NS_FETCH_DEST_SCRIPT, n);
     } else if (ns_node_is_tag(n, NS_TAG_LINK)) {
         const char *rel = ns_element_get_attr(n, "rel");
-        if (rel && (rel_has_token(rel, "preconnect") ||
-                    rel_has_token(rel, "dns-prefetch"))) {
+        if (rel && (ns_rel_has_token(rel, "preconnect") ||
+                    ns_rel_has_token(rel, "dns-prefetch"))) {
             const char *href = ns_element_get_attr(n, "href");
             char *abs = (href && *href) ? ns_url_resolve(base, href) : NULL;
             char *origin = abs ? ns_url_origin_from(abs) : NULL;
@@ -642,15 +644,15 @@ preload_collect(const ns_node *n, const char *base, gboolean include_images,
             }
             g_free(origin);
             g_free(abs);
-        } else if (rel && rel_has_token(rel, "stylesheet")) {
+        } else if (rel && ns_rel_has_token(rel, "stylesheet")) {
             preload_add_hinted(out, seen, base, ns_element_get_attr(n, "href"),
                                NS_FETCH_DEST_STYLE, n);
-        } else if (rel && (rel_has_token(rel, "prefetch") ||
-                           rel_has_token(rel, "compression-dictionary"))) {
+        } else if (rel && (ns_rel_has_token(rel, "prefetch") ||
+                           ns_rel_has_token(rel, "compression-dictionary"))) {
             preload_add_hinted(out, seen, base, ns_element_get_attr(n, "href"),
                                NS_FETCH_DEST_DEFAULT, n);
-        } else if (rel && (rel_has_token(rel, "preload") ||
-                           rel_has_token(rel, "modulepreload"))) {
+        } else if (rel && (ns_rel_has_token(rel, "preload") ||
+                           ns_rel_has_token(rel, "modulepreload"))) {
             preload_add_hinted(out, seen, base, ns_element_get_attr(n, "href"),
                                ns_engine_preload_destination(
                                    rel, ns_element_get_attr(n, "as")), n);
@@ -772,15 +774,15 @@ ns_engine_early_hints(const char *document_url, GPtrArray *hints)
     for (guint i = 0; i < hints->len; i++) {
         const ns_net_link_hint *hint = g_ptr_array_index(hints, i);
         if (!hint->url || !hint->rel) continue;
-        if (rel_has_token(hint->rel, "preconnect") ||
-            rel_has_token(hint->rel, "dns-prefetch")) {
+        if (ns_rel_has_token(hint->rel, "preconnect") ||
+            ns_rel_has_token(hint->rel, "dns-prefetch")) {
             g_autofree char *origin = ns_url_origin_from(hint->url);
             if (origin && ns_url_is_http_or_https(origin))
                 ns_net_preconnect_async(origin, document_url);
             continue;
         }
-        if (!rel_has_token(hint->rel, "preload") &&
-            !rel_has_token(hint->rel, "modulepreload"))
+        if (!ns_rel_has_token(hint->rel, "preload") &&
+            !ns_rel_has_token(hint->rel, "modulepreload"))
             continue;
         ns_fetch_destination dest =
             ns_engine_preload_destination(hint->rel, hint->as);

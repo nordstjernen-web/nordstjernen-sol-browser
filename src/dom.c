@@ -211,6 +211,51 @@ ns_form_control_length_limits_apply(const ns_node *control)
     return ns_input_type_supports_text_constraints(ns_element_get_attr(control, "type"));
 }
 
+static glong
+ns_length_limit(const ns_node *control, const char *attr)
+{
+    const char *text = ns_element_get_attr(control, attr);
+    if (!text || !ns_form_control_length_limits_apply(control)) return -1;
+    char *end = NULL;
+    gint64 limit = g_ascii_strtoll(text, &end, 10);
+    return end != text && limit >= 0 && limit <= G_MAXINT ? (glong)limit : -1;
+}
+
+void
+ns_form_length_violation(const ns_node *control, const char *value,
+                         gboolean *too_short, gboolean *too_long)
+{
+    *too_short = *too_long = FALSE;
+    if (!value || !*value ||
+        !ns_element_get_attr(control, "data-nd-user-edited"))
+        return;
+    glong length = g_utf8_strlen(value, -1);
+    glong min = ns_length_limit(control, "minlength");
+    glong max = ns_length_limit(control, "maxlength");
+    *too_short = min >= 0 && length < min;
+    *too_long = max >= 0 && length > max;
+}
+
+gsize
+ns_form_insert_room(const ns_node *control, const char *value, gsize lo,
+                    gsize hi, const char *insert, gsize insert_len)
+{
+    glong max = ns_length_limit(control, "maxlength");
+    if (max < 0) return insert_len;
+    glong room = max - g_utf8_strlen(value, (gssize)lo) -
+                 g_utf8_strlen(value + hi, -1);
+    if (room <= 0) return 0;
+    if (g_utf8_strlen(insert, (gssize)insert_len) <= room) return insert_len;
+    return (gsize)(g_utf8_offset_to_pointer(insert, room) - insert);
+}
+
+void
+ns_format_stepped_number(char *buf, gsize size, double value)
+{
+    gboolean whole = value == floor(value);
+    g_ascii_formatd(buf, (int)size, whole ? "%.17g" : "%.15g", value);
+}
+
 gboolean
 ns_form_control_supports_required(const ns_node *control)
 {
@@ -373,7 +418,7 @@ ns_input_number_to_value(ns_form_input_kind kind, double v, char *buf,
     case NS_FORM_INPUT_NUMBER:
     case NS_FORM_INPUT_RANGE: {
         char num[G_ASCII_DTOSTR_BUF_SIZE];
-        g_ascii_dtostr(num, sizeof num, v == 0 ? 0 : v);
+        ns_format_stepped_number(num, sizeof num, v == 0 ? 0 : v);
         g_string_append(out, num);
         break;
     }
@@ -2324,22 +2369,16 @@ ns_doc_class_index_remove_token(GHashTable *map, const char *tok, gsize tok_len,
     if (bucket) ns_doc_index_bucket_remove(bucket, node);
 }
 
-static gboolean
-ns_class_is_ws(char c)
-{
-    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
-}
-
 void
 ns_doc_class_index_register(ns_node *doc, const char *class_attr, ns_node *node)
 {
     if (!doc || !ns_node_class_index(doc) || !class_attr || !node) return;
     const char *p = class_attr;
     while (*p) {
-        while (*p && ns_class_is_ws(*p)) p++;
+        while (*p && ns_clsset_ws(*p)) p++;
         if (!*p) break;
         const char *tok = p;
-        while (*p && !ns_class_is_ws(*p)) p++;
+        while (*p && !ns_clsset_ws(*p)) p++;
         ns_doc_class_index_add_token(ns_node_class_index(doc), tok, (gsize)(p - tok), node);
     }
 }
@@ -2350,10 +2389,10 @@ ns_doc_class_index_unregister(ns_node *doc, const char *class_attr, ns_node *nod
     if (!doc || !ns_node_class_index(doc) || !class_attr || !node) return;
     const char *p = class_attr;
     while (*p) {
-        while (*p && ns_class_is_ws(*p)) p++;
+        while (*p && ns_clsset_ws(*p)) p++;
         if (!*p) break;
         const char *tok = p;
-        while (*p && !ns_class_is_ws(*p)) p++;
+        while (*p && !ns_clsset_ws(*p)) p++;
         ns_doc_class_index_remove_token(ns_node_class_index(doc), tok, (gsize)(p - tok), node);
     }
 }
@@ -2726,6 +2765,47 @@ ns_option_select(const ns_node *option)
     return ns_node_is_tag(p, NS_TAG_SELECT) ? p : NULL;
 }
 
+void
+ns_select_remember_defaults(ns_node *select)
+{
+    if (!ns_node_is_tag(select, NS_TAG_SELECT) ||
+        ns_element_get_attr(select, NS_SELECT_CHANGED_ATTR))
+        return;
+    ns_element_set_attr(select, NS_SELECT_CHANGED_ATTR, "1");
+    for (ns_node *o = ns_select_next_option(select, NULL); o;
+         o = ns_select_next_option(select, o)) {
+        if (ns_element_get_attr(o, "selected"))
+            ns_element_set_attr(o, NS_OPTION_DEFAULT_ATTR, "1");
+        else
+            ns_element_remove_attr(o, NS_OPTION_DEFAULT_ATTR);
+    }
+}
+
+static void
+ns_select_restore_defaults(ns_node *select)
+{
+    if (!ns_element_get_attr(select, NS_SELECT_CHANGED_ATTR)) return;
+    ns_element_remove_attr(select, NS_SELECT_CHANGED_ATTR);
+    for (ns_node *o = ns_select_next_option(select, NULL); o;
+         o = ns_select_next_option(select, o)) {
+        if (ns_element_get_attr(o, NS_OPTION_DEFAULT_ATTR))
+            ns_element_set_attr(o, "selected", "");
+        else
+            ns_element_remove_attr(o, "selected");
+        ns_element_remove_attr(o, NS_OPTION_DEFAULT_ATTR);
+    }
+}
+
+gboolean
+ns_option_default_selected(const ns_node *option)
+{
+    const ns_node *select = ns_option_select(option);
+    gboolean changed = select &&
+                       ns_element_get_attr(select, NS_SELECT_CHANGED_ATTR);
+    return ns_element_get_attr(option, changed ? NS_OPTION_DEFAULT_ATTR
+                                               : "selected") != NULL;
+}
+
 gboolean
 ns_select_picks_first_option(const ns_node *select)
 {
@@ -2838,10 +2918,7 @@ ns_form_reset_control(ns_node *n)
         ns_element_remove_attr(n, "data-nd-user-edited");
     } else if (ns_node_is_tag(n, NS_TAG_SELECT)) {
         ns_element_remove_attr(n, "data-nd-noselect");
-        for (ns_node *o = n->first_child; o; o = o->next_sibling) {
-            if (ns_node_is_tag(o, NS_TAG_OPTION))
-                ns_element_remove_attr(o, "selected");
-        }
+        ns_select_restore_defaults(n);
     }
 }
 
@@ -3447,6 +3524,8 @@ ns_map_point_in_poly(const double *pts, int npairs, double x, double y)
     return in;
 }
 
+#define NS_MAP_COORDS_MAX 65536
+
 static gboolean
 ns_area_hit(const char *shape, const char *coords, double lx, double ly,
             double iw, double ih)
@@ -3456,8 +3535,9 @@ ns_area_hit(const char *shape, const char *coords, double lx, double ly,
     gboolean is_default = shape && g_ascii_strcasecmp(shape, "default") == 0;
     if (is_default)
         return lx >= 0 && ly >= 0 && lx <= iw && ly <= ih;
-    double c[64];
-    int n = coords ? ns_map_parse_coords(coords, c, 64) : 0;
+    int max = coords ? (int)MIN(strlen(coords) / 2 + 1, NS_MAP_COORDS_MAX) : 1;
+    g_autofree double *c = g_new0(double, max);
+    int n = coords ? ns_map_parse_coords(coords, c, max) : 0;
     if (is_circle) {
         if (n < 3) return FALSE;
         double dx = lx - c[0], dy = ly - c[1];

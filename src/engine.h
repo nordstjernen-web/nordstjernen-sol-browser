@@ -50,6 +50,7 @@ typedef struct ns_engine_preload_result {
 
 gboolean ns_engine_preload_result_for(const char *url,
                                       ns_engine_preload_result *out);
+gboolean ns_rel_has_token(const char *rel, const char *token);
 ns_fetch_destination ns_engine_preload_destination(const char *rel,
                                                   const char *as);
 

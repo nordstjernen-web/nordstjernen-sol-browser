@@ -568,6 +568,7 @@ double ns_webaudio_schedule_floor(ns_js *js, JSContext *ctx,
                                   JSValueConst audio_ctx);
 void     ns_webaudio_rt_free(ns_js *js);
 void     ns_webaudio_bind_param(JSContext *ctx, JSValueConst param);
+JSValue ns_js_error_new(JSContext *ctx, const char *name, const char *message);
 void ns_js_promise_reject(JSContext *ctx, JSValue resolvers[2], const char *message);
 JSValue ns_js_webgl_context_event(JSContext *ctx, JSValueConst target,
                                 const char *type);
