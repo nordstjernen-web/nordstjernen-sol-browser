@@ -3,6 +3,12 @@ Changelog:
 
 1.0.63-dev:
 ======
+* A worker that has ended gives back its thread and its memory at the next
+  frame of the page, or when another worker is started. They were kept until
+  the page was closed, so a page that starts and stops workers over and over
+  used more and more memory, and a removed frame that had started a worker was
+  never freed. Workers that are still shutting down count towards the limit of
+  64 for each page.
 * `MutationObserver.observe()` refuses an `attributeFilter` with more than
   4096 names or 1 MB of text, and passes on an error that happens while the
   list is read. A page could give a list with a made-up length and use up the

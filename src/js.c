@@ -149,6 +149,7 @@ struct ns_worker_host {
     JSValue       owner_obj;
     GThread      *thread;
     gint          joined;
+    gint          finished;
     GMainContext *context;
     GMainLoop    *loop;
     ns_js        *worker_js;
@@ -30402,6 +30403,7 @@ ns_worker_host_stop(ns_worker_host *host, gboolean join)
 
     if (thread && thread != g_thread_self())
         g_thread_join(thread);
+    ns_worker_context_drain(host);
 }
 
 static void
@@ -35025,6 +35027,16 @@ ns_worker_js_new(ns_worker_host *host)
     return js;
 }
 
+static void
+ns_worker_thread_leave(ns_worker_host *host)
+{
+    g_atomic_int_set(&host->closing, 1);
+    ns_worker_context_drain(host);
+    g_main_context_pop_thread_default(host->context);
+    g_atomic_int_set(&host->finished, 1);
+    ns_worker_host_unref(host);
+}
+
 static gpointer
 ns_worker_thread(gpointer data)
 {
@@ -35051,10 +35063,7 @@ ns_worker_thread(gpointer data)
         ns_worker_post_owner_error(host, error ? error : "Worker load failed",
                                    host->url, 0, 0, TRUE);
         g_free(error);
-        g_atomic_int_set(&host->closing, 1);
-        ns_worker_context_drain(host);
-        g_main_context_pop_thread_default(host->context);
-        ns_worker_host_unref(host);
+        ns_worker_thread_leave(host);
         return NULL;
     }
 
@@ -35064,10 +35073,7 @@ ns_worker_thread(gpointer data)
                                    host->url, 0, 0, TRUE);
         g_free(final_url);
         g_free(body);
-        g_atomic_int_set(&host->closing, 1);
-        ns_worker_context_drain(host);
-        g_main_context_pop_thread_default(host->context);
-        ns_worker_host_unref(host);
+        ns_worker_thread_leave(host);
         return NULL;
     }
 
@@ -35116,10 +35122,7 @@ ns_worker_thread(gpointer data)
     host->worker_js = NULL;
     g_mutex_unlock(&host->lock);
     ns_js_free(js);
-    g_atomic_int_set(&host->closing, 1);
-    ns_worker_context_drain(host);
-    g_main_context_pop_thread_default(host->context);
-    ns_worker_host_unref(host);
+    ns_worker_thread_leave(host);
     return NULL;
 }
 
@@ -35171,13 +35174,35 @@ ns_worker_fail_job(JSContext *ctx, int argc, JSValueConst *argv)
 #define NS_MAX_WORKERS_PER_PAGE 64
 
 static gboolean
+ns_shared_worker_entry_is(gpointer key, gpointer value, gpointer host)
+{
+    (void)key;
+    return value == host;
+}
+
+static void
+ns_js_reap_workers(ns_js *js)
+{
+    for (guint i = js->workers ? js->workers->len : 0; i > 0; i--) {
+        ns_worker_host *host = g_ptr_array_index(js->workers, i - 1);
+        if (!g_atomic_int_get(&host->finished)) continue;
+        ns_worker_host_stop(host, TRUE);
+        if (g_atomic_int_get(&host->ref_count) != 1) continue;
+        g_ptr_array_remove_index(js->workers, i - 1);
+        if (js->shared_workers)
+            g_hash_table_foreach_remove(js->shared_workers,
+                                        ns_shared_worker_entry_is, host);
+        JS_SetOpaque(host->owner_obj, NULL);
+        JS_FreeValue(js->ctx, host->owner_obj);
+        ns_worker_host_unref(host);
+    }
+}
+
+static gboolean
 ns_js_worker_limit_reached(ns_js *js, const char *kind, const char *url)
 {
-    guint live = 0;
-    for (guint i = 0; js->workers && i < js->workers->len; i++) {
-        ns_worker_host *h = g_ptr_array_index(js->workers, i);
-        if (!g_atomic_int_get(&h->closing)) live++;
-    }
+    ns_js_reap_workers(js);
+    guint live = js->workers ? js->workers->len : 0;
     if (live < NS_MAX_WORKERS_PER_PAGE) return FALSE;
     if (js->log_cb) {
         char *line = g_strdup_printf("%s %s: this page already runs %u "
@@ -41120,6 +41145,7 @@ ns_js_run_animation_frame_internal(ns_js *js, gboolean fallback)
     ns_js_flush_ready_images(js);
     ns_js_flush_autofocus(js);
     ns_drain_microtasks(js);
+    ns_js_reap_workers(js);
     ns_js_retire_realms(js);
     ns_js_sweep_orphans(js);
     ns_js_promote_deferred_iframes(js);
