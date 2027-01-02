@@ -158,7 +158,7 @@ name or a default:
 
 | Kind | Default | On change |
 |------|---------|-----------|
-| `camera` | ask | when the state is no longer allow, live tracks of the page are stopped, and the engine itself releases the camera and microphone the origin held, blanks its camera pictures and stops sending them in calls |
+| `camera` | ask | when the state is no longer allow, live tracks of that origin are stopped in the page and its frames, and the engine itself releases the camera and microphone the origin held, blanks its camera pictures and stops sending them in calls |
 | `webgl` | allow | the page is reloaded when the blocked state flips |
 | `downloads` | allow | gated in the shell: an offer (`X-Download`) is held while the prompt is open and dropped on deny |
 | `popups` | allow | `window.open()` returns null on deny (the engine keeps the state); on ask the shell holds the open request while the prompt is open |

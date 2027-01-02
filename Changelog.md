@@ -91,6 +91,8 @@ Changelog:
   the same time, both requests get an answer, and the answer to the frame is
   not taken for the page's. The later request used to replace the earlier
   one, which then waited for good.
+* Camera: a frame that asks for the camera or microphone is told the answer.
+  Only the page itself was told, so the frame waited for good.
 * Security: the other side of a WebRTC connection can have at most 256 data
   channels and tracks waiting for the page. There was no limit while the
   page was busy.

@@ -7020,36 +7020,6 @@ ns_browser_take_pending_capabilities(ns_browser *browser)
     return ns_js_take_pending_capabilities();
 }
 
-static void
-browser_eval_quiet(ns_browser *browser, const char *src, const char *name)
-{
-    if (!browser || !browser->js) return;
-    char *r = ns_js_eval_source(browser->js, src, name);
-    free(r);
-}
-
-static gboolean
-browser_page_has_origin(ns_browser *browser, const char *origin)
-{
-    if (!browser || !browser->js) return FALSE;
-    char *page = ns_url_origin_from(ns_js_current_url(browser->js));
-    gboolean same = page && g_strcmp0(page, origin) == 0;
-    g_free(page);
-    return same;
-}
-
-static void
-browser_revoke_camera(ns_browser *browser, const char *origin)
-{
-    if (!browser || !browser->js) return;
-    if (browser_page_has_origin(browser, origin))
-        browser_eval_quiet(browser,
-                           "typeof __nd_camera_revoke === 'function' && "
-                           "__nd_camera_revoke()",
-                           "camera-revoke");
-    ns_js_media_revoke(browser->js, origin);
-}
-
 void
 ns_browser_clear_permissions(void)
 {
@@ -7092,12 +7062,8 @@ ns_browser_set_permission(ns_browser *browser, const char *kind,
         return 0;
     }
     gboolean answered = ns_camera_set_state(origin, st);
-    if (answered && browser_page_has_origin(browser, origin))
-        browser_eval_quiet(browser,
-                           st == 1 ? "__nd_camera_resolve_pending(true)"
-                                   : "__nd_camera_resolve_pending(false)",
-                           "camera-resolve");
-    if (st != 1) browser_revoke_camera(browser, origin);
+    if (browser && answered) ns_js_media_answer(browser->js, origin, st == 1);
+    if (browser && st != 1) ns_js_media_revoke(browser->js, origin);
     return 0;
 }
 
@@ -7105,14 +7071,9 @@ void
 ns_browser_resolve_camera(ns_browser *browser, const char *origin, int allow)
 {
     ns_camera_set_decision(origin, allow);
-    if (browser_page_has_origin(browser, origin)) {
-        char *r = ns_js_eval_source(browser->js,
-            allow ? "__nd_camera_resolve_pending(true)"
-                  : "__nd_camera_resolve_pending(false)",
-            "camera-resolve");
-        free(r);
-    }
-    if (!allow) browser_revoke_camera(browser, origin);
+    if (!browser) return;
+    ns_js_media_answer(browser->js, origin, allow != 0);
+    if (!allow) ns_js_media_revoke(browser->js, origin);
 }
 
 static void
