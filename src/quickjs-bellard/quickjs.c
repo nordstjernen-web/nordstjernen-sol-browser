@@ -41900,7 +41900,8 @@ static JSValue JS_ReadObjectTag(BCReaderState *s)
             JS_FreeAtom(ctx, atom);
             goto fail;
         }
-        ret = JS_DefinePropertyValue(ctx, obj, atom, val, JS_PROP_C_W_E);
+        ret = JS_DefinePagePropertyValue(ctx, obj, atom, val,
+                                         JS_PROP_C_W_E);
         JS_FreeAtom(ctx, atom);
         if (ret < 0)
             goto fail;

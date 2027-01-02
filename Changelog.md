@@ -127,6 +127,9 @@ Changelog:
   of the same name on the object, and the browser ran the script behind it in
   the middle of a transfer. Whether a request is synchronous is now decided
   once, when `send()` is called.
+* IndexedDB gives back every property of a stored object. One with a name that
+  the browser also uses for itself, such as `_origin` or `_closed`, was missing
+  when the object was read, and a page that stored it again lost the value.
 * `structuredClone()` and `postMessage()` copy every object that a getter, a
   `Map` or a `DOMRect` hands out for the copy. When such an object was freed
   and the next one got the same address, the first one was sent in its place.
