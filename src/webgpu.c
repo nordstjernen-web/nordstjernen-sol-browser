@@ -1012,7 +1012,7 @@ wg_device_createBuffer(JSContext *ctx, JSValueConst this_val,
         return JS_ThrowTypeError(ctx, "createBuffer: wgpu returned null");
 
     JSValue obj = JS_NewObjectClass(ctx, g_buffer_class);
-    if (JS_IsException(obj)) return obj;
+    if (JS_IsException(obj)) { wgpuBufferRelease(wbuf); return obj; }
     ns_wg_buffer *b = g_new0(ns_wg_buffer, 1);
     b->buffer = wbuf;
     b->size = desc.size;
@@ -1117,7 +1117,7 @@ wg_make_device(JSContext *ctx, WGPUDevice device, ns_wg_error_sink *sink,
                gboolean core)
 {
     JSValue obj = JS_NewObjectClass(ctx, g_device_class);
-    if (JS_IsException(obj)) return obj;
+    if (JS_IsException(obj)) { wgpuDeviceRelease(device); return obj; }
     ns_wg_device *d = g_new0(ns_wg_device, 1);
     d->device = device;
     wg_device_note_destroyed(device, FALSE);
@@ -1313,8 +1313,10 @@ wg_adapter_requestDevice(JSContext *ctx, JSValueConst this_val,
     wg_device_wait wait = *pending;
     if (pending->done) g_free(pending);
     else pending->abandoned = 1;
-    if (!wait.device)
+    if (!wait.device) {
+        if (wait.done) g_free(sink);
         return wg_promise_rejected(ctx, "requestDevice: no device");
+    }
     return wg_promise_resolved(ctx, wg_make_device(ctx, wait.device, sink,
                                                    wg_adapter_is_core(a->adapter)));
 }
@@ -1353,7 +1355,7 @@ static JSValue
 wg_make_adapter(JSContext *ctx, WGPUAdapter adapter)
 {
     JSValue obj = JS_NewObjectClass(ctx, g_adapter_class);
-    if (JS_IsException(obj)) return obj;
+    if (JS_IsException(obj)) { wgpuAdapterRelease(adapter); return obj; }
     ns_wg_adapter *a = g_new0(ns_wg_adapter, 1);
     a->adapter = adapter;
     JS_SetOpaque(obj, a);
@@ -1788,7 +1790,7 @@ static JSValue
 wg_make_view(JSContext *ctx, WGPUTextureView view)
 {
     JSValue obj = JS_NewObjectClass(ctx, g_view_class);
-    if (JS_IsException(obj)) return obj;
+    if (JS_IsException(obj)) { wgpuTextureViewRelease(view); return obj; }
     ns_wg_view *v = g_new0(ns_wg_view, 1);
     v->view = view;
     JS_SetOpaque(obj, v);
@@ -1869,7 +1871,7 @@ static JSValue
 wg_make_texture(JSContext *ctx, WGPUTexture texture)
 {
     JSValue obj = JS_NewObjectClass(ctx, g_texture_class);
-    if (JS_IsException(obj)) return obj;
+    if (JS_IsException(obj)) { wgpuTextureRelease(texture); return obj; }
     ns_wg_texture *t = g_new0(ns_wg_texture, 1);
     t->texture = texture;
     t->w = wgpuTextureGetWidth(texture);
@@ -2230,7 +2232,7 @@ static JSValue
 wg_make_pass(JSContext *ctx, WGPURenderPassEncoder pass)
 {
     JSValue obj = JS_NewObjectClass(ctx, g_pass_class);
-    if (JS_IsException(obj)) return obj;
+    if (JS_IsException(obj)) { wgpuRenderPassEncoderRelease(pass); return obj; }
     ns_wg_pass *p = g_new0(ns_wg_pass, 1);
     p->pass = pass;
     JS_SetOpaque(obj, p);
@@ -2251,7 +2253,10 @@ static JSValue
 wg_make_cmdbuf(JSContext *ctx, WGPUCommandBuffer cmd)
 {
     JSValue obj = JS_NewObjectClass(ctx, g_cmdbuf_class);
-    if (JS_IsException(obj)) return obj;
+    if (JS_IsException(obj)) {
+        if (cmd) wgpuCommandBufferRelease(cmd);
+        return obj;
+    }
     ns_wg_cmdbuf *c = g_new0(ns_wg_cmdbuf, 1);
     c->cmd = cmd;
     JS_SetOpaque(obj, c);
@@ -2460,7 +2465,7 @@ static JSValue
 wg_make_encoder(JSContext *ctx, WGPUCommandEncoder enc, const ns_wg_device *d)
 {
     JSValue obj = JS_NewObjectClass(ctx, g_encoder_class);
-    if (JS_IsException(obj)) return obj;
+    if (JS_IsException(obj)) { wgpuCommandEncoderRelease(enc); return obj; }
     ns_wg_encoder *e = g_new0(ns_wg_encoder, 1);
     e->enc = enc;
     wgpuDeviceAddRef(d->device);
@@ -2932,7 +2937,7 @@ wg_device_createShaderModule(JSContext *ctx, JSValueConst this_val,
     if (!mod) return JS_ThrowTypeError(ctx, "createShaderModule failed");
 
     JSValue obj = JS_NewObjectClass(ctx, g_shader_class);
-    if (JS_IsException(obj)) return obj;
+    if (JS_IsException(obj)) { wgpuShaderModuleRelease(mod); return obj; }
     ns_wg_shader *s = g_new0(ns_wg_shader, 1);
     s->mod = mod;
     JS_SetOpaque(obj, s);
@@ -3241,7 +3246,7 @@ wg_device_createRenderPipeline(JSContext *ctx, JSValueConst this_val,
     if (!pipe) return JS_ThrowTypeError(ctx, "createRenderPipeline failed");
 
     JSValue obj = JS_NewObjectClass(ctx, g_pipeline_class);
-    if (JS_IsException(obj)) return obj;
+    if (JS_IsException(obj)) { wgpuRenderPipelineRelease(pipe); return obj; }
     ns_wg_pipeline *p = g_new0(ns_wg_pipeline, 1);
     p->pipe = pipe;
     JS_SetOpaque(obj, p);
@@ -3291,7 +3296,7 @@ static JSValue
 wg_make_bgl(JSContext *ctx, WGPUBindGroupLayout layout)
 {
     JSValue obj = JS_NewObjectClass(ctx, g_bgl_class);
-    if (JS_IsException(obj)) return obj;
+    if (JS_IsException(obj)) { wgpuBindGroupLayoutRelease(layout); return obj; }
     ns_wg_bgl *b = g_new0(ns_wg_bgl, 1);
     b->layout = layout;
     JS_SetOpaque(obj, b);
@@ -3512,7 +3517,7 @@ wg_device_createPipelineLayout(JSContext *ctx, JSValueConst this_val,
         return JS_ThrowTypeError(ctx, "createPipelineLayout failed");
 
     JSValue obj = JS_NewObjectClass(ctx, g_pllayout_class);
-    if (JS_IsException(obj)) return obj;
+    if (JS_IsException(obj)) { wgpuPipelineLayoutRelease(layout); return obj; }
     ns_wg_pllayout *p = g_new0(ns_wg_pllayout, 1);
     p->layout = layout;
     JS_SetOpaque(obj, p);
@@ -3632,7 +3637,7 @@ wg_device_createBindGroup(JSContext *ctx, JSValueConst this_val,
     if (!group) return JS_ThrowTypeError(ctx, "createBindGroup failed");
 
     JSValue obj = JS_NewObjectClass(ctx, g_bindgroup_class);
-    if (JS_IsException(obj)) return obj;
+    if (JS_IsException(obj)) { wgpuBindGroupRelease(group); return obj; }
     ns_wg_bindgroup *b = g_new0(ns_wg_bindgroup, 1);
     b->group = group;
     JS_SetOpaque(obj, b);
@@ -4002,7 +4007,7 @@ wg_device_createSampler(JSContext *ctx, JSValueConst this_val,
     WGPUSampler sampler = wgpuDeviceCreateSampler(d->device, &desc);
     if (!sampler) return JS_ThrowTypeError(ctx, "createSampler failed");
     JSValue obj = JS_NewObjectClass(ctx, g_sampler_class);
-    if (JS_IsException(obj)) return obj;
+    if (JS_IsException(obj)) { wgpuSamplerRelease(sampler); return obj; }
     ns_wg_sampler *s = g_new0(ns_wg_sampler, 1);
     s->sampler = sampler;
     JS_SetOpaque(obj, s);
@@ -4281,7 +4286,10 @@ wg_device_createQuerySet(JSContext *ctx, JSValueConst this_val,
         qs = wgpuDeviceCreateQuerySet(d->device, &desc);
     }
     JSValue obj = JS_NewObjectClass(ctx, g_queryset_class);
-    if (JS_IsException(obj)) return obj;
+    if (JS_IsException(obj)) {
+        if (qs) wgpuQuerySetRelease(qs);
+        return obj;
+    }
     ns_wg_queryset *q = g_new0(ns_wg_queryset, 1);
     q->qs = qs;
     JS_SetOpaque(obj, q);
@@ -4382,7 +4390,7 @@ wg_device_createComputePipeline(JSContext *ctx, JSValueConst this_val,
     if (!pipe) return JS_ThrowTypeError(ctx, "createComputePipeline failed");
 
     JSValue obj = JS_NewObjectClass(ctx, g_compute_pipe_class);
-    if (JS_IsException(obj)) return obj;
+    if (JS_IsException(obj)) { wgpuComputePipelineRelease(pipe); return obj; }
     ns_wg_compute_pipe *p = g_new0(ns_wg_compute_pipe, 1);
     p->pipe = pipe;
     JS_SetOpaque(obj, p);
@@ -4479,7 +4487,7 @@ wg_encoder_beginComputePass(JSContext *ctx, JSValueConst this_val,
     WGPUComputePassEncoder pass = wgpuCommandEncoderBeginComputePass(e->enc, NULL);
     if (!pass) return JS_UNDEFINED;
     JSValue obj = JS_NewObjectClass(ctx, g_compute_pass_class);
-    if (JS_IsException(obj)) return obj;
+    if (JS_IsException(obj)) { wgpuComputePassEncoderRelease(pass); return obj; }
     ns_wg_compute_pass *p = g_new0(ns_wg_compute_pass, 1);
     p->pass = pass;
     JS_SetOpaque(obj, p);

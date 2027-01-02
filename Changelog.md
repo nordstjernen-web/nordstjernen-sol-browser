@@ -70,6 +70,9 @@ Changelog:
   not on audio.
 * Code that nothing used is removed, and helpers that existed in several
   copies are shared.
+* WebGPU: graphics objects are released when a page that has run out of memory
+  cannot be given them, and a refused `requestDevice()` leaves no memory
+  behind.
 * WebGPU: an error thrown while an argument is converted to a number reaches
   the page, and the call does nothing. Drawing, dispatching, copying and
   `queue.submit()` went on with a default value, and a later call could throw
