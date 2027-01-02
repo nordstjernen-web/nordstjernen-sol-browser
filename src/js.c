@@ -20982,13 +20982,19 @@ static char *
 ns_computed_box_edge_px(const ns_box *b, const char *name)
 {
     if (!b) return NULL;
+    ns_edges specified;
     const ns_edges *e = NULL;
     const char *side = NULL;
     if (g_str_has_prefix(name, "margin-")) { e = &b->margin; side = name + 7; }
     else if (g_str_has_prefix(name, "padding-")) { e = &b->padding; side = name + 8; }
     else if (g_str_has_prefix(name, "border-") &&
              g_str_has_suffix(name, "-width")) {
-        e = &b->border;
+        if (b->collapsed_border || b->table_borders) {
+            specified = ns_style_border_edges(b->style);
+            e = &specified;
+        } else {
+            e = &b->border;
+        }
         if (g_str_has_prefix(name, "border-top-")) side = "top";
         else if (g_str_has_prefix(name, "border-right-")) side = "right";
         else if (g_str_has_prefix(name, "border-bottom-")) side = "bottom";

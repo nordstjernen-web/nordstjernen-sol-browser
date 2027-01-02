@@ -870,6 +870,23 @@ edges_from_style(const ns_style *s, double basis,
     if (style_takes_no_margin(s)) memset(margin, 0, sizeof(*margin));
 }
 
+static ns_table_borders *table_borders_ensure(ns_box *table);
+
+static void
+box_style_edges(const ns_box *box, double basis,
+                ns_edges *margin, ns_edges *padding, ns_edges *border)
+{
+    edges_from_style(box->style, basis, margin, padding, border);
+    if (box->collapsed_border) {
+        *border = *box->collapsed_border;
+    } else if (box->kind == NS_BOX_TABLE) {
+        const ns_table_borders *tb = table_borders_ensure((ns_box *)box);
+        if (!tb) return;
+        memset(padding, 0, sizeof(*padding));
+        *border = tb->table;
+    }
+}
+
 ns_edges
 ns_style_border_edges(const ns_style *s)
 {
@@ -1245,6 +1262,16 @@ box_append_child(ns_box *parent, ns_box *child)
     box_link_child(parent, child);
 }
 
+static void
+table_borders_free(ns_table_borders *tb)
+{
+    g_free(tb->across);
+    g_free(tb->down);
+    g_free(tb->cells);
+    g_free(tb->col_x);
+    g_free(tb);
+}
+
 void
 ns_box_free(ns_box *box)
 {
@@ -1265,6 +1292,7 @@ ns_box_free(ns_box *box)
         if (cur->links) g_array_free(cur->links, TRUE);
         if (cur->attrs) g_array_free(cur->attrs, TRUE);
         if (cur->table_col_hints) g_array_free(cur->table_col_hints, TRUE);
+        g_clear_pointer(&cur->table_borders, table_borders_free);
         if (cur->grid_col_tracks) g_array_free(cur->grid_col_tracks, TRUE);
         if (cur->grid_row_tracks) g_array_free(cur->grid_row_tracks, TRUE);
         if (cur->column_sets) g_array_free(cur->column_sets, TRUE);
@@ -2613,6 +2641,8 @@ build_table_row(const ns_node *tr, GHashTable *styles)
     }
     row->dom = tr;
     row->style = g_hash_table_lookup(styles, tr);
+    if (node_is_row_group(tr->parent, styles))
+        row->row_group_style = g_hash_table_lookup(styles, tr->parent);
     const ns_node *c = tr->first_child;
     while (c) {
         if (is_cell_element(c, styles)) {
@@ -4442,7 +4472,7 @@ static void
 gauge_part_fill(const ns_box *parent, ns_box *part, double frac, gboolean rtl)
 {
     double w = parent->content_width * frac, h = parent->content_height;
-    edges_from_style(part->style, w, &part->margin, &part->padding,
+    box_style_edges(part, w, &part->margin, &part->padding,
                      &part->border);
     part->x = parent->x + parent->margin.left + parent->border.left +
               parent->padding.left - part->margin.left +
@@ -6714,7 +6744,7 @@ ns_box_range_fraction_at(const ns_box *box, double x, double y)
 static void
 range_part_place(ns_box *part, double x, double y, double w, double h)
 {
-    edges_from_style(part->style, w, &part->margin, &part->padding,
+    box_style_edges(part, w, &part->margin, &part->padding,
                      &part->border);
     part->x = x - part->margin.left;
     part->y = y - part->margin.top;
@@ -11833,7 +11863,7 @@ inline_run_first_word_width(ns_box *run, const ns_style *style)
         ns_box *leading = inline_run_leading_atomic_box(run);
         if (!leading) return min_width_of(run, style);
         ns_edges margin, padding, border;
-        edges_from_style(leading->style, 0, &margin, &padding, &border);
+        box_style_edges(leading, 0, &margin, &padding, &border);
         return min_width_of(leading, style) + MAX(margin.left, 0) +
                MAX(margin.right, 0);
     }
@@ -12069,7 +12099,7 @@ static void
 layout_image(ns_box *box, double parent_content_width)
 {
     double cb_basis = box_cb_basis(box, parent_content_width);
-    edges_from_style(box->style, cb_basis,
+    box_style_edges(box, cb_basis,
                      &box->margin, &box->padding, &box->border);
     box->first_baseline = 0;
     if (img_alt_fallback_size(box, parent_content_width)) return;
@@ -12322,7 +12352,7 @@ grid_column_flow_width(ns_box *box, const ns_style *child_style,
                                : measure_natural_width(c, child_style);
         if (c->style) {
             ns_edges m = {0}, pd = {0}, bd = {0};
-            edges_from_style(c->style, 0, &m, &pd, &bd);
+            box_style_edges(c, 0, &m, &pd, &bd);
             w += m.left + m.right + pd.left + pd.right + bd.left + bd.right;
         }
         if (w > column) column = w;
@@ -12517,14 +12547,14 @@ table_caption_min_content_width(ns_box *box, const ns_style *inherited)
         if (c->kind != NS_BOX_TABLE_CAPTION) continue;
         const ns_style *cs = c->style ? c->style : inherited;
         ns_edges m = {0}, pd = {0}, bd = {0};
-        edges_from_style(c->style, 0, &m, &pd, &bd);
+        box_style_edges(c, 0, &m, &pd, &bd);
         double w = min_width_of(c, cs) +
                    m.left + m.right + pd.left + pd.right + bd.left + bd.right;
         if (w > widest) widest = w;
     }
     if (widest <= 0) return 0;
     ns_edges m = {0}, pd = {0}, bd = {0};
-    edges_from_style(box->style, 0, &m, &pd, &bd);
+    box_style_edges(box, 0, &m, &pd, &bd);
     return MAX(widest - pd.left - pd.right - bd.left - bd.right, 0);
 }
 
@@ -12548,6 +12578,7 @@ table_intrinsic_width(ns_box *box, const ns_style *inherited, gboolean min)
     double captions = table_caption_min_content_width(box, inherited);
     guint max_cols = table_column_count(box);
     if (max_cols == 0) return captions;
+    table_borders_ensure(box);
     double *cols = g_new0(double, max_cols);
     double hsp = 0, vsp = 0;
     table_border_spacing(box->style, &hsp, &vsp);
@@ -12562,7 +12593,7 @@ table_intrinsic_width(ns_box *box, const ns_style *inherited, gboolean min)
             int span = cell->colspan > 0 ? cell->colspan : 1;
             const ns_style *cs = cell->style ? cell->style : inherited;
             ns_edges m = {0}, pd = {0}, bd = {0};
-            edges_from_style(cell->style, 0, &m, &pd, &bd);
+            box_style_edges(cell, 0, &m, &pd, &bd);
             double extra = m.left + m.right + pd.left + pd.right +
                            bd.left + bd.right;
             double content_min = min_content_width_of(cell, cs);
@@ -12647,7 +12678,7 @@ replaced_height_for_width(const ns_box *box)
     if (h > 0 && ns_css_keyword_is(box->style->values[NS_CSS_BOX_SIZING],
                                    "border-box")) {
         ns_edges m = {0}, pd = {0}, bd = {0};
-        edges_from_style(box->style, 0, &m, &pd, &bd);
+        box_style_edges(box, 0, &m, &pd, &bd);
         h -= pd.top + pd.bottom + bd.top + bd.bottom;
         if (h < 0) h = 0;
     }
@@ -13386,7 +13417,7 @@ measure_natural_width(ns_box *box, const ns_style *parent_style)
         if (w >= 0) {
             if (flex_box_is_border_box(box)) {
                 ns_edges m = {0}, pd = {0}, bd = {0};
-                edges_from_style(box->style, 0, &m, &pd, &bd);
+                box_style_edges(box, 0, &m, &pd, &bd);
                 w -= pd.left + pd.right + bd.left + bd.right;
                 if (w < 0) w = 0;
             }
@@ -13454,7 +13485,7 @@ ratio_height_limit_to_width(const ns_box *box, const ns_css_value *v,
     }
     if (h < 0) return -1;
     ns_edges m = {0}, pd = {0}, bd = {0};
-    edges_from_style(box->style, 0, &m, &pd, &bd);
+    box_style_edges(box, 0, &m, &pd, &bd);
     double horiz = pd.left + pd.right + bd.left + bd.right;
     double vert = pd.top + pd.bottom + bd.top + bd.bottom;
     gboolean border_box = flex_box_is_border_box(box);
@@ -13501,7 +13532,7 @@ definite_width_limit(const ns_box *box, const ns_css_value *v)
     if (limit < 0) return -1;
     if (flex_box_is_border_box(box)) {
         ns_edges m = {0}, pd = {0}, bd = {0};
-        edges_from_style(box->style, 0, &m, &pd, &bd);
+        box_style_edges(box, 0, &m, &pd, &bd);
         limit -= pd.left + pd.right + bd.left + bd.right;
         if (limit < 0) limit = 0;
     }
@@ -13594,7 +13625,7 @@ measure_max_content_width(ns_box *box, const ns_style *parent_style)
         double outer = w;
         if (c->style) {
             ns_edges m = {0}, pd = {0}, bd = {0};
-            edges_from_style(c->style, 0, &m, &pd, &bd);
+            box_style_edges(c, 0, &m, &pd, &bd);
             outer += m.left + m.right + pd.left + pd.right + bd.left + bd.right;
         }
         if (flex_row) {
@@ -13800,7 +13831,7 @@ measure_min_width(ns_box *box, const ns_style *parent_style)
                 if (ns_css_keyword_is(box->style->values[NS_CSS_BOX_SIZING],
                                       "border-box")) {
                     ns_edges m = {0}, pd = {0}, bd = {0};
-                    edges_from_style(box->style, 0, &m, &pd, &bd);
+                    box_style_edges(box, 0, &m, &pd, &bd);
                     extras = pd.left + pd.right + bd.left + bd.right;
                     w -= extras;
                     if (w < 0) w = 0;
@@ -13831,7 +13862,7 @@ measure_min_width(ns_box *box, const ns_style *parent_style)
         if (transferred >= 0) {
             if (flex_box_is_border_box(box)) {
                 ns_edges m = {0}, pd = {0}, bd = {0};
-                edges_from_style(box->style, 0, &m, &pd, &bd);
+                box_style_edges(box, 0, &m, &pd, &bd);
                 transferred -= pd.left + pd.right + bd.left + bd.right;
                 if (transferred < 0) transferred = 0;
             }
@@ -13934,7 +13965,7 @@ measure_min_content_width(ns_box *box, const ns_style *parent_style)
         double outer = w;
         if (c->style) {
             ns_edges m = {0}, pd = {0}, bd = {0};
-            edges_from_style(c->style, 0, &m, &pd, &bd);
+            box_style_edges(c, 0, &m, &pd, &bd);
             outer += m.left + m.right + pd.left + pd.right + bd.left + bd.right;
         }
         if (outer > max_child) max_child = outer;
@@ -14008,7 +14039,7 @@ layout_fixed_table_columns(ns_box *box, double cw, guint max_cols,
             double w = 0;
             if (table_width_from_style(cell->style, cw, &w)) {
                 ns_edges m = {0}, pd = {0}, bd = {0};
-                edges_from_style(cell->style, cw, &m, &pd, &bd);
+                box_style_edges(cell, cw, &m, &pd, &bd);
                 double edges = pd.left + pd.right + bd.left + bd.right;
                 w = (flex_box_is_border_box(cell) ? MAX(w, edges) : w + edges)
                     + m.left + m.right;
@@ -14173,59 +14204,232 @@ table_is_collapse(const ns_style *s)
            g_ascii_strcasecmp(bc->u.keyword, "collapse") == 0;
 }
 
-typedef struct ns_cell_pos {
-    ns_box *cell;
-    guint   r0, c0, cov, rsp;
-} ns_cell_pos;
+#define NS_TABLE_BORDER_EDGES_MAX (1u << 21)
+
+static const struct { ns_css_prop width, style; } kBorderSideProps[4] = {
+    { NS_CSS_BORDER_TOP_WIDTH,    NS_CSS_BORDER_TOP_STYLE },
+    { NS_CSS_BORDER_RIGHT_WIDTH,  NS_CSS_BORDER_RIGHT_STYLE },
+    { NS_CSS_BORDER_BOTTOM_WIDTH, NS_CSS_BORDER_BOTTOM_STYLE },
+    { NS_CSS_BORDER_LEFT_WIDTH,   NS_CSS_BORDER_LEFT_STYLE },
+};
+
+static int
+collapsed_border_style_rank(const ns_css_value *style)
+{
+    static const char *const weakest_first[] = {
+        "inset", "groove", "outset", "ridge", "dotted", "dashed", "solid",
+        "double",
+    };
+    for (gsize i = 0; i < G_N_ELEMENTS(weakest_first); i++)
+        if (keyword_is(style, weakest_first[i])) return (int)i + 1;
+    return 0;
+}
 
 static void
-table_collapse_borders(ns_box *box, guint max_cols)
+table_edge_offer(ns_table_edge *edge, const ns_style *s, guint8 side)
 {
-    if (max_cols == 0) return;
-    guint R = 0;
-    for (ns_box *row = box->first_child; row; row = row->next_sibling)
-        if (row->kind == NS_BOX_TABLE_ROW) R++;
-    if (R == 0) return;
-    if ((gsize)R > G_MAXSIZE / sizeof(ns_box *) / max_cols) return;
+    if (edge->hidden || edge->inside_cell) return;
+    const ns_css_value *style = s->values[kBorderSideProps[side].style];
+    if (keyword_is(style, "hidden")) {
+        *edge = (ns_table_edge){ .hidden = TRUE };
+        return;
+    }
+    float width = (float)border_side_width(s, kBorderSideProps[side].width,
+                                           kBorderSideProps[side].style);
+    if (width <= 0) return;
+    if (edge->style) {
+        const ns_css_value *held =
+            edge->style->values[kBorderSideProps[edge->side].style];
+        if (width < edge->width ||
+            (width == edge->width && collapsed_border_style_rank(style) <=
+                                     collapsed_border_style_rank(held)))
+            return;
+    }
+    edge->style = s;
+    edge->width = width;
+    edge->side = side;
+}
 
-    ns_box **grid = g_new0(ns_box *, (gsize)R * max_cols);
-    GArray *cells = g_array_new(FALSE, FALSE, sizeof(ns_cell_pos));
+static ns_table_edge *
+table_edge_above(const ns_table_borders *tb, guint row, guint col)
+{
+    return &tb->across[(gsize)row * tb->cols + col];
+}
+
+static ns_table_edge *
+table_edge_left_of(const ns_table_borders *tb, guint row, guint col)
+{
+    return &tb->down[(gsize)row * (tb->cols + 1) + col];
+}
+
+static void
+table_borders_offer_area(ns_table_borders *tb, const ns_style *s,
+                         guint row, guint row_end, guint col, guint col_end)
+{
+    if (!s) return;
+    for (guint c = col; c < col_end; c++) {
+        table_edge_offer(table_edge_above(tb, row, c), s, 0);
+        table_edge_offer(table_edge_above(tb, row_end, c), s, 2);
+    }
+    for (guint r = row; r < row_end; r++) {
+        table_edge_offer(table_edge_left_of(tb, r, col), s, 3);
+        table_edge_offer(table_edge_left_of(tb, r, col_end), s, 1);
+    }
+}
+
+typedef struct table_cell_area {
+    ns_box *cell;
+    guint   row, row_end, col, col_end;
+} table_cell_area;
+
+static GArray *
+table_cell_areas(const ns_box *table, const ns_table_borders *tb)
+{
+    GArray *areas = g_array_new(FALSE, FALSE, sizeof(table_cell_area));
+    guint *taken_until = g_new0(guint, tb->cols);
     guint r = 0;
-    for (ns_box *row = box->first_child; row; row = row->next_sibling) {
+    for (ns_box *row = table->first_child; row; row = row->next_sibling) {
         if (row->kind != NS_BOX_TABLE_ROW) continue;
         guint col = 0;
         for (ns_box *cell = row->first_child; cell; cell = cell->next_sibling) {
-            while (col < max_cols && grid[r * max_cols + col]) col++;
-            if (col >= max_cols) break;
-            guint cov = cell->colspan > 0 ? (guint)cell->colspan : 1;
-            guint rsp = cell->rowspan > 0 ? (guint)cell->rowspan : 1;
-            for (guint dr = 0; dr < rsp && r + dr < R; dr++)
-                for (guint dc = 0; dc < cov && col + dc < max_cols; dc++)
-                    grid[(r + dr) * max_cols + (col + dc)] = cell;
-            ns_cell_pos cp = { cell, r, col, cov, rsp };
-            g_array_append_val(cells, cp);
-            col += cov;
+            while (col < tb->cols && taken_until[col] > r) col++;
+            if (col >= tb->cols) break;
+            guint rowspan = cell->rowspan > 0 ? (guint)cell->rowspan : 1;
+            guint colspan = cell->colspan > 0 ? (guint)cell->colspan : 1;
+            table_cell_area area = {
+                cell, r, r + MIN(rowspan, tb->rows - r),
+                col, col + MIN(colspan, tb->cols - col),
+            };
+            for (guint c = area.col; c < area.col_end; c++)
+                taken_until[c] = area.row_end;
+            g_array_append_val(areas, area);
+            col = area.col_end;
         }
         r++;
     }
+    g_free(taken_until);
+    return areas;
+}
 
-    for (guint i = 0; i < cells->len; i++) {
-        ns_cell_pos *cp = &g_array_index(cells, ns_cell_pos, i);
-        gboolean right_nb = FALSE, below_nb = FALSE;
-        guint cr = cp->c0 + cp->cov;
-        if (cr < max_cols)
-            for (guint rr = cp->r0; rr < cp->r0 + cp->rsp && rr < R; rr++)
-                if (grid[rr * max_cols + cr]) { right_nb = TRUE; break; }
-        guint br = cp->r0 + cp->rsp;
-        if (br < R)
-            for (guint cc = cp->c0; cc < cp->c0 + cp->cov && cc < max_cols; cc++)
-                if (grid[br * max_cols + cc]) { below_nb = TRUE; break; }
-        if (right_nb) cp->cell->border.right = 0;
-        if (below_nb) cp->cell->border.bottom = 0;
+static void
+table_borders_offer_cells(ns_table_borders *tb, const GArray *areas)
+{
+    for (guint i = 0; i < areas->len; i++) {
+        const table_cell_area *a = &g_array_index(areas, table_cell_area, i);
+        for (guint r = a->row; r < a->row_end; r++)
+            for (guint c = a->col; c < a->col_end; c++) {
+                if (r > a->row) table_edge_above(tb, r, c)->inside_cell = TRUE;
+                if (c > a->col) table_edge_left_of(tb, r, c)->inside_cell = TRUE;
+            }
     }
+    for (guint i = 0; i < areas->len; i++) {
+        const table_cell_area *a = &g_array_index(areas, table_cell_area, i);
+        table_borders_offer_area(tb, a->cell->style, a->row, a->row_end,
+                                 a->col, a->col_end);
+    }
+}
 
-    g_array_free(cells, TRUE);
-    g_free(grid);
+static void
+table_borders_offer_rows(ns_table_borders *tb, const ns_box *table)
+{
+    guint r = 0;
+    for (const ns_box *row = table->first_child; row; row = row->next_sibling)
+        if (row->kind == NS_BOX_TABLE_ROW) {
+            table_borders_offer_area(tb, row->style, r, r + 1, 0, tb->cols);
+            r++;
+        }
+    r = 0;
+    const ns_box *group = NULL;
+    guint group_row = 0;
+    for (const ns_box *row = table->first_child; row; row = row->next_sibling) {
+        if (row->kind != NS_BOX_TABLE_ROW) continue;
+        const ns_node *parent = row->dom ? row->dom->parent : NULL;
+        if (group && (!parent || group->dom->parent != parent)) {
+            table_borders_offer_area(tb, group->row_group_style, group_row, r,
+                                     0, tb->cols);
+            group = NULL;
+        }
+        if (!group && row->row_group_style) {
+            group = row;
+            group_row = r;
+        }
+        r++;
+    }
+    if (group)
+        table_borders_offer_area(tb, group->row_group_style, group_row, r, 0,
+                                 tb->cols);
+}
+
+static void
+table_borders_offer_columns(ns_table_borders *tb, const ns_box *table)
+{
+    guint col = 0;
+    for (guint i = 0; table->table_col_hints && i < table->table_col_hints->len; i++) {
+        const ns_table_col_hint *hint =
+            &g_array_index(table->table_col_hints, ns_table_col_hint, i);
+        for (int k = 0; k < MAX(hint->span, 1) && col < tb->cols; k++, col++)
+            table_borders_offer_area(tb, hint->style, 0, tb->rows, col, col + 1);
+    }
+}
+
+static double
+table_edges_half_width(const ns_table_edge *edge, gsize stride, guint n)
+{
+    float widest = 0;
+    for (guint i = 0; i < n; i++) widest = MAX(widest, edge[i * stride].width);
+    return widest / 2.0;
+}
+
+static ns_edges
+table_area_half_borders(const ns_table_borders *tb, guint row, guint row_end,
+                        guint col, guint col_end)
+{
+    gsize down_stride = tb->cols + 1;
+    return (ns_edges){
+        .top = table_edges_half_width(table_edge_above(tb, row, col), 1,
+                                      col_end - col),
+        .right = table_edges_half_width(table_edge_left_of(tb, row, col_end),
+                                        down_stride, row_end - row),
+        .bottom = table_edges_half_width(table_edge_above(tb, row_end, col), 1,
+                                         col_end - col),
+        .left = table_edges_half_width(table_edge_left_of(tb, row, col),
+                                       down_stride, row_end - row),
+    };
+}
+
+static ns_table_borders *
+table_borders_ensure(ns_box *table)
+{
+    if (table->table_borders) return table->table_borders;
+    if (!table_is_collapse(table->style)) return NULL;
+    guint cols = table_column_count(table), rows = 0;
+    for (const ns_box *row = table->first_child; row; row = row->next_sibling)
+        if (row->kind == NS_BOX_TABLE_ROW) rows++;
+    if (rows == 0 || cols == 0 ||
+        ((guint64)rows + 1) * ((guint64)cols + 1) > NS_TABLE_BORDER_EDGES_MAX)
+        return NULL;
+    ns_table_borders *tb = g_new0(ns_table_borders, 1);
+    tb->rows = rows;
+    tb->cols = cols;
+    tb->across = g_new0(ns_table_edge, ((gsize)rows + 1) * cols);
+    tb->down = g_new0(ns_table_edge, (gsize)rows * (cols + 1));
+    tb->col_x = g_new0(double, cols + 1);
+    GArray *areas = table_cell_areas(table, tb);
+    table_borders_offer_cells(tb, areas);
+    table_borders_offer_rows(tb, table);
+    table_borders_offer_columns(tb, table);
+    table_borders_offer_area(tb, table->style, 0, rows, 0, cols);
+    tb->table = table_area_half_borders(tb, 0, rows, 0, cols);
+    tb->cells = g_new0(ns_edges, areas->len);
+    for (guint i = 0; i < areas->len; i++) {
+        const table_cell_area *a = &g_array_index(areas, table_cell_area, i);
+        tb->cells[i] = table_area_half_borders(tb, a->row, a->row_end, a->col,
+                                               a->col_end);
+        a->cell->collapsed_border = &tb->cells[i];
+    }
+    g_array_free(areas, TRUE);
+    table->table_borders = tb;
+    return tb;
 }
 
 static double
@@ -14295,7 +14499,7 @@ static void
 layout_table(ns_box *box, double parent_content_width, const ns_style *inherited_style)
 {
     double cb_basis = box_cb_basis(box, parent_content_width);
-    edges_from_style(box->style, cb_basis,
+    box_style_edges(box, cb_basis,
                      &box->margin, &box->padding, &box->border);
     double horiz_total = box->margin.left + box->margin.right +
                          box->padding.left + box->padding.right +
@@ -14384,7 +14588,7 @@ layout_table(ns_box *box, double parent_content_width, const ns_style *inherited
                 int span = cell->colspan > 0 ? cell->colspan : 1;
                 const ns_style *cs = cell->style ? cell->style : measure_inherited;
                 double natural = measure_natural_width(cell, cs);
-                edges_from_style(cell->style, cw > 0 ? cw : 1000.0,
+                box_style_edges(cell, cw > 0 ? cw : 1000.0,
                                  &cell->margin, &cell->padding, &cell->border);
                 double h_extra = cell->padding.left + cell->padding.right
                     + cell->border.left + cell->border.right
@@ -14454,7 +14658,7 @@ layout_table(ns_box *box, double parent_content_width, const ns_style *inherited
                     int span = cell->colspan > 0 ? cell->colspan : 1;
                     const ns_style *cs = cell->style ? cell->style : measure_inherited;
                     ns_edges m = {0}, pd = {0}, bd = {0};
-                    edges_from_style(cell->style, cw > 0 ? cw : 1000.0,
+                    box_style_edges(cell, cw > 0 ? cw : 1000.0,
                                      &m, &pd, &bd);
                     double h_extra = pd.left + pd.right + bd.left + bd.right +
                                      m.left + m.right;
@@ -14582,7 +14786,7 @@ layout_table(ns_box *box, double parent_content_width, const ns_style *inherited
             }
             cell->x = inner_x + (col < max_cols ? col_x[col] : 0);
             cell->y = cursor_y;
-            edges_from_style(cell->style, cell_outer_w,
+            box_style_edges(cell, cell_outer_w,
                              &cell->margin, &cell->padding, &cell->border);
             double cell_inner_w = cell_outer_w
                 - cell->padding.left - cell->padding.right
@@ -14681,8 +14885,11 @@ layout_table(ns_box *box, double parent_content_width, const ns_style *inherited
             }
         }
     }
-    if (table_is_collapse(box->style))
-        table_collapse_borders(box, max_cols);
+    if (box->table_borders)
+        for (guint i = 0; i <= max_cols; i++)
+            box->table_borders->col_x[i] = inner_x - box->x +
+                (i < max_cols ? col_x[i]
+                              : col_x[max_cols - 1] + col_widths[max_cols - 1]);
     g_free(rs_remain);
     g_free(rs_cell);
     g_free(col_widths);
@@ -15063,7 +15270,7 @@ estimate_natural_width(const ns_box *b, double cap)
                 (c->style->values[NS_CSS_MARGIN_LEFT] ||
                  c->style->values[NS_CSS_MARGIN_RIGHT])) {
                 ns_edges m = {0}, pd = {0}, bd = {0};
-                edges_from_style(c->style, 0, &m, &pd, &bd);
+                box_style_edges(c, 0, &m, &pd, &bd);
                 cw_child += m.left + m.right;
             }
             if (column_flex) {
@@ -15087,7 +15294,7 @@ estimate_natural_width(const ns_box *b, double cap)
             b->style->values[NS_CSS_BORDER_LEFT_WIDTH] ||
             b->style->values[NS_CSS_BORDER_RIGHT_WIDTH]) {
             ns_edges bm = {0}, bpd = {0}, bbd = {0};
-            edges_from_style(b->style, cap, &bm, &bpd, &bbd);
+            box_style_edges(b, cap, &bm, &bpd, &bbd);
             w += bpd.left + bpd.right + bbd.left + bbd.right;
         }
     } else {
@@ -15702,7 +15909,7 @@ flex_item_keep_auto_margins(ns_box *c, double share)
 static void
 flex_row_item_edges(ns_box *c, double cw)
 {
-    edges_from_style(c->style, cw, &c->margin, &c->padding, &c->border);
+    box_style_edges(c, cw, &c->margin, &c->padding, &c->border);
     c->cb_width_override = cw;
     c->cb_width_set = TRUE;
 }
@@ -16837,7 +17044,7 @@ layout_flex_column(ns_box *box, double cw,
     g_array_set_size(contribs, items->len);
     for (guint i = 0; i < items->len; i++) {
         ns_box *c = items->pdata[i];
-        edges_from_style(c->style, cw, &c->margin, &c->padding, &c->border);
+        box_style_edges(c, cw, &c->margin, &c->padding, &c->border);
         c->x = inner_x;
         c->y = inner_y;
         if (flex_column_defer_item(c, cw, percentage_basis_h, &lens[i]))
@@ -18334,7 +18541,7 @@ grid_item_outer_extras(const ns_box *c)
 {
     if (!c->style) return 0;
     ns_edges m = {0}, pd = {0}, bd = {0};
-    edges_from_style(c->style, 0, &m, &pd, &bd);
+    box_style_edges(c, 0, &m, &pd, &bd);
     return m.left + m.right + pd.left + pd.right + bd.left + bd.right;
 }
 
@@ -18610,7 +18817,7 @@ grid_item_edge_extra(const ns_box *c, gboolean leading)
 {
     if (!c->style) return 0;
     ns_edges m = {0}, pd = {0}, bd = {0};
-    edges_from_style(c->style, 0, &m, &pd, &bd);
+    box_style_edges(c, 0, &m, &pd, &bd);
     return leading ? m.left + pd.left + bd.left : m.right + pd.right + bd.right;
 }
 
@@ -19191,7 +19398,7 @@ layout_grid(ns_box *box, double cw,
             double mw = min_width_of(c, ci->inherited);
             if (c->style) {
                 ns_edges m = {0}, pd = {0}, bd = {0};
-                edges_from_style(c->style, mw, &m, &pd, &bd);
+                box_style_edges(c, mw, &m, &pd, &bd);
                 double extra = m.left + m.right + pd.left + pd.right +
                                bd.left + bd.right;
                 mw += extra;
@@ -19220,7 +19427,7 @@ layout_grid(ns_box *box, double cw,
             double mw = min_width_of(c, ci->inherited);
             if (c->style) {
                 ns_edges m = {0}, pd = {0}, bd = {0};
-                edges_from_style(c->style, mw, &m, &pd, &bd);
+                box_style_edges(c, mw, &m, &pd, &bd);
                 double extra = m.left + m.right + pd.left + pd.right +
                                bd.left + bd.right;
                 mw += extra;
@@ -19331,7 +19538,7 @@ layout_grid(ns_box *box, double cw,
         double w = 0;
         for (int k = 0; k < sp; k++)
             w += col_sizes[chosen + k] + (k > 0 ? col_gap_after[chosen + k - 1] : 0);
-        edges_from_style(c->style, w, &c->margin, &c->padding, &c->border);
+        box_style_edges(c, w, &c->margin, &c->padding, &c->border);
         double cw_for_item = w - c->margin.left - c->margin.right;
         if (cw_for_item < 0) cw_for_item = 0;
         c->x = grid_rtl ? col_x[chosen + sp - 1] : col_x[chosen];
@@ -20373,7 +20580,7 @@ static double
 layout_rendered_legend(ns_box *fieldset, ns_box *legend, double cw,
                        double inner_x, const ns_style *inherited)
 {
-    edges_from_style(legend->style, cw,
+    box_style_edges(legend, cw,
                      &legend->margin, &legend->padding, &legend->border);
     double outer_extras = legend->padding.left + legend->padding.right +
                           legend->border.left + legend->border.right +
@@ -21185,7 +21392,7 @@ layout_column_spanner(ns_box *c, const GArray *floats, gboolean after_spanner,
                       double *prev_margin_bottom)
 {
     column_flow flow = g_column_flow;
-    edges_from_style(c->style, flow.w, &c->margin, &c->padding, &c->border);
+    box_style_edges(c, flow.w, &c->margin, &c->padding, &c->border);
     double top = after_spanner
         ? *cursor_y + collapsed_margin(*prev_margin_bottom, c->margin.top)
         : MAX(*cursor_y + *prev_margin_bottom, floats_max_bottom(floats)) +
@@ -21402,7 +21609,7 @@ box_edges_for_layout(const ns_box *b, double basis, ns_edges *margin,
         memset(border, 0, sizeof(*border));
         return;
     }
-    edges_from_style(b->style, basis, margin, padding, border);
+    box_style_edges(b, basis, margin, padding, border);
 }
 
 static gboolean
@@ -21762,7 +21969,7 @@ layout_block(ns_box *box, double parent_content_width, const ns_style *inherited
         int fside = float_side_of(c->style);
         int clr = clear_kind_of(c->style);
         if (box_floats_in_block(c)) {
-            edges_from_style(c->style, cw,
+            box_style_edges(c, cw,
                              &c->margin, &c->padding, &c->border);
             double float_max_w = cw;
             double float_floor_w = 0;
@@ -23256,7 +23463,7 @@ inline_containing_block(const ns_box *root, const ns_node *cb_dom,
     out->kind = NS_BOX_BLOCK;
     out->style = g_hash_table_lookup(styles, cb_dom);
     ns_edges m = {0}, pd = {0}, bd = {0};
-    edges_from_style(out->style, 0, &m, &pd, &bd);
+    box_style_edges(out, 0, &m, &pd, &bd);
     out->x = x + bd.left;
     out->y = y + bd.top;
     out->content_width = MAX(0, w - bd.left - bd.right);
@@ -25063,7 +25270,7 @@ process_absolute_boxes(ns_box *root, GHashTable *styles, double viewport_width)
         layout_box(abox, layout_w, cs);
         if (!stretch_w && !has_explicit_width && abox->kind == NS_BOX_BLOCK) {
             ns_edges fm = {0}, fp = {0}, fb = {0};
-            edges_from_style(abox->style, avail, &fm, &fp, &fb);
+            box_style_edges(abox, avail, &fm, &fp, &fb);
             double box_extras = fp.left + fp.right + fb.left + fb.right;
             double outer_extras = box_extras + fm.left + fm.right;
             double fit = measure_natural_width(abox, cs);
