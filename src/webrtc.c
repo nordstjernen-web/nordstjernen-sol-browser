@@ -1153,6 +1153,12 @@ ns_webrtc_realm_busy(const ns_js *js, JSContext *realm)
     return FALSE;
 }
 
+gboolean
+ns_webrtc_has_peers(const ns_js *js)
+{
+    return js && js->webrtc && g_hash_table_size(js->webrtc->peers) > 0;
+}
+
 void
 ns_webrtc_stop_ungranted(ns_js *js)
 {

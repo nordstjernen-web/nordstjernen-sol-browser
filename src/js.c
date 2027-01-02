@@ -13815,6 +13815,16 @@ ns_js_media_revoke(ns_js *js, const char *origin)
 #endif
 }
 
+gboolean
+ns_js_media_in_use(const ns_js *js)
+{
+    if (!js) return FALSE;
+#ifdef NS_HAVE_WEBRTC
+    if (ns_webrtc_has_peers(js)) return TRUE;
+#endif
+    return js->mic_holds > 0 || js->camera_holds > 0;
+}
+
 static JSValue
 ns_cam_release(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {

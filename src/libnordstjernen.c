@@ -7219,13 +7219,18 @@ ns_browser_bfcache_eligible(ns_browser *browser)
     return browser && browser->bfcache_ok;
 }
 
-void
+int
 ns_browser_bfcache_park(ns_browser *browser)
 {
-    if (!browser) return;
-    if (browser->js)
-        ns_js_fire_page_transition(browser->js, "pagehide", TRUE);
-    g_parked_browsers = g_slist_prepend(g_parked_browsers, browser);
+    if (!browser) return 0;
+    gboolean keep = TRUE;
+    if (browser->js) {
+        keep = !ns_js_media_in_use(browser->js);
+        ns_js_fire_page_transition(browser->js, "pagehide", keep);
+        keep = keep && !ns_js_media_in_use(browser->js);
+    }
+    if (keep) g_parked_browsers = g_slist_prepend(g_parked_browsers, browser);
+    return keep;
 }
 
 void

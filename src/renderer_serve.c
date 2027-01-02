@@ -81,11 +81,10 @@ session_bfcache_park_or_close(ns_renderer_session *s, ns_browser *b)
 {
     if (!b)
         return;
-    if (!ns_browser_bfcache_eligible(b)) {
+    if (!ns_browser_bfcache_eligible(b) || !ns_browser_bfcache_park(b)) {
         ns_browser_close(b);
         return;
     }
-    ns_browser_bfcache_park(b);
     if (s->bf_n >= NS_BFCACHE_MAX) {
         ns_browser_close(s->bf[0]);
         for (int i = 1; i < s->bf_n; i++)

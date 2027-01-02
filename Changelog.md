@@ -75,6 +75,10 @@ Changelog:
   a frame from the same site followed the policy of the page around it. Linked
   style sheets of a frame follow only the policy of the frame too, and accept
   the nonce it names.
+* Security: leaving a page that uses the camera or microphone, or has a
+  WebRTC connection open, closes the page. It was kept for the Back button
+  with everything running, so a call could go on for up to two minutes
+  after the user had left it.
 * Security: taking back a site's camera and microphone permission turns the
   devices off and stops them in calls, whatever the page does. The browser
   asked a script function of the page to stop the tracks, which the page
