@@ -67936,6 +67936,28 @@ ns_url_is_potentially_trustworthy(const char *url)
     return ns_host_is_loopback(host);
 }
 
+static gboolean
+ns_url_is_plain_http(const char *url)
+{
+    if (url && g_str_has_prefix(url, "blob:")) url += strlen("blob:");
+    return url && g_str_has_prefix(url, "http:") &&
+           !ns_url_is_potentially_trustworthy(url);
+}
+
+gboolean
+ns_js_document_is_plain_http(ns_js *js, JSContext *realm)
+{
+    if (!js) return FALSE;
+    if (ns_url_is_plain_http(ns_js_calling_document_url(js, realm)) ||
+        ns_url_is_plain_http(ns_js_top_url(js)))
+        return TRUE;
+    for (const ns_node *frame = ns_js_frame_of_realm(js, realm); frame;
+         frame = ns_js_node_frame(frame->parent))
+        if (ns_url_is_plain_http(ns_element_get_attr(frame, "data-nd-frame-url")))
+            return TRUE;
+    return FALSE;
+}
+
 static JSValue
 ns_window_fetch_later(JSContext *ctx, JSValueConst this_val,
                       int argc, JSValueConst *argv)

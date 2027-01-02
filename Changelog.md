@@ -223,6 +223,48 @@ Changelog:
   not on audio.
 * Code that nothing used is removed, and helpers that existed in several
   copies are shared.
+* WebGPU: a page loaded over plain `http:` from another computer gets no
+  adapter, and neither does any frame inside it, as the standard reserves
+  WebGPU for secure pages. `https:` pages, local files and
+  `http://localhost` are not affected.
+* WebGPU: the adapter's `info.description` is empty. On some systems it told
+  every page the exact version of the graphics driver.
+* WebGPU: graphics objects are released when a page that has run out of memory
+  cannot be given them, and a refused `requestDevice()` leaves no memory
+  behind.
+* WebGPU: an error thrown while an argument is converted to a number reaches
+  the page, and the call does nothing. Drawing, dispatching, copying and
+  `queue.submit()` went on with a default value, and a later call could throw
+  the error instead. `createBuffer()` without a descriptor throws a
+  `TypeError` instead of returning a rejected promise.
+* WebGPU: `setBindGroup()` no longer throws an unrelated "no setter for
+  property" error when a page draws in response to a message from a frame.
+* WebGPU: `uncapturederror` events arrive for a page and its frames alike.
+  When both had an error at the same time, only one of them was told. A page
+  closed before its events were sent no longer stops them for later pages.
+* WebGPU: using a render bundle encoder again after `finish()`, finishing
+  one after `device.destroy()`, or creating one with a `sampleCount` other
+  than 1 or 4 no longer ends the tab. The first two do nothing and the last
+  throws a `TypeError`.
+* WebGPU: a mapped buffer, or a device with a handler on `device.lost`, is
+  freed once the page no longer uses it. Both kept themselves in memory for
+  as long as the tab was open.
+* WebGPU: the `ArrayBuffer` of a mapped range can no longer be moved away
+  with `transfer()`, which made `unmap()` drop what the page had written.
+  `structuredClone()` and `postMessage()` can still move it.
+* WebGPU: `getMappedRange()` throws an `OperationError` for a range that
+  overlaps one the page already has, as the standard says. Each call made
+  another copy, and the last copy overwrote the others at `unmap()`.
+* WebGPU: `getMappedRange()` converts its arguments before it checks that
+  the buffer is mapped. An argument whose conversion unmapped the buffer
+  ended the tab; it now gets the `OperationError`.
+* WebGPU: `queue.submit()` after `device.destroy()` does nothing, as the
+  standard says, and a canvas keeps its last picture. Both ended the tab.
+* Security: WebGPU no longer writes to buffer memory the graphics library
+  may already have freed. Data a page wrote to a mapped buffer was copied
+  back through an address kept from `getMappedRange()`, which is no longer
+  valid once the library has lost the device. `getMappedRange()` on a
+  destroyed device throws an `OperationError`; it ended the tab.
 * The build file, threat model and guidelines for OSS Scanner (`.oss-scanner/`)
   are removed: the project is not part of that program.
 * Documentation: the outdated development plan, `NORDSTJERNEN.md`, is removed.

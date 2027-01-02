@@ -528,6 +528,7 @@ JSContext *ns_js_callback_realm(JSContext *ctx, JSValueConst cb);
 JSContext *ns_js_live_realm(ns_js *js, JSContext *realm);
 gboolean ns_js_mic_granted(ns_js *js, JSContext *ctx);
 gboolean ns_js_camera_granted(ns_js *js, JSContext *ctx);
+gboolean ns_js_document_is_plain_http(ns_js *js, JSContext *realm);
 gboolean ns_js_call_task(ns_js *js, JSValueConst fn, int argc, JSValueConst *argv,
                          const char *what);
 gboolean ns_js_value_bytes(JSContext *ctx, JSValueConst value, const uint8_t **out_data,

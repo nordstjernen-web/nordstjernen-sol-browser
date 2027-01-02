@@ -32,10 +32,15 @@ files and `scripts/fetch-wgpu-native.sh`, and rebuild.
 ## Runtime gating
 
 In a build that contains WebGPU, the API is **available by default**.
-`navigator.gpu.requestAdapter()` resolves to `null` only when WebGPU is
-switched off on `about:settings` (saved as the `webgpu` config key, on by
-default; the change applies to pages loaded afterwards). Even then it can be turned
-on for one run by:
+`navigator.gpu.requestAdapter()` resolves to `null` for a page loaded over
+plain `http:` from another computer and for every frame inside one,
+whatever the address of the frame, because the standard limits WebGPU to
+secure contexts. Other pages from `https:`, `file:`, `about:` and the local host
+(`http://localhost`) get an adapter.
+
+It also resolves to `null` when WebGPU is switched off on `about:settings`
+(saved as the `webgpu` config key, on by default; the change applies to pages
+loaded afterwards). Even then it can be turned on for one run by:
 
 - starting the browser with the **`--enable-webgpu`** command-line flag, or
 - setting the environment variable **`NS_WEBGPU_ALLOW=1`** (what the flag
@@ -59,6 +64,9 @@ a working **render-to-canvas** path:
   `wgslLanguageFeatures`.
 - `GPUAdapter` — `requestDevice()`, `info` (`vendor`/`architecture`/
   `device`/`description`), `features`, `limits`, `isFallbackAdapter`.
+  `description` is always empty, because wgpu-native fills it with the
+  driver version. `device` is the name of the GPU, which WebGL gives to
+  pages as well.
 - `GPUDevice` — `queue`, `features`, `limits`, `createBuffer()`,
   `createCommandEncoder()`, `getQueue()`, `destroy()`.
 - `GPUQueue` — `writeBuffer()`, `submit()`.
@@ -162,7 +170,12 @@ bits become a validation error, zero copy strides become
 JavaScript, `GPUQuerySet.destroy()` releases instead of destroying,
 `wgpuTextureGetTextureBindingViewDimension` (unimplemented upstream) is
 never called, and a command buffer that failed validation at `finish()`
-or was already submitted is never passed to `wgpuQueueSubmit`.
+or was already submitted is never passed to `wgpuQueueSubmit`. Nothing is
+submitted once the page has called `device.destroy()`, neither by the page
+nor to read back a canvas. A `GPURenderBundleEncoder` ignores every call
+after `finish()`, and its `sampleCount` must be 1 or 4. A bundle whose
+recorded commands are invalid still aborts: `wgpuRenderBundleEncoderFinish`
+has no way to report it.
 
 `queue.submit()` reads the whole command-buffer list into a private array
 before it touches any handle, so a getter on the argument that resubmits
@@ -181,9 +194,13 @@ that shrank after the view was created.
 range the buffer is currently mapped with before calling
 `wgpuBufferGetMappedRange` (the wrapper is fatal on any error): the buffer
 must be mapped, the offset must be a multiple of 8, the size a multiple of
-4, and the range must fall inside the mapped region. Anything else throws
-an `OperationError` in JavaScript. The wrapper tracks the mapped range
+4, and the range must fall inside the mapped region and not overlap one
+already handed out. Anything else throws an `OperationError` in JavaScript. The wrapper tracks the mapped range
 from `mappedAtCreation`, `mapAsync()` and `unmap()`/`destroy()`.
+
+The page writes to a private copy of the range. `unmap()` and `destroy()`
+ask wgpu-native for the mapped memory again before they copy it back,
+because wgpu frees the mapping by itself when it loses the device.
 
 ### Shader validation and bounds checks
 
