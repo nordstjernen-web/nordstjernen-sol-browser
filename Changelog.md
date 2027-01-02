@@ -108,6 +108,10 @@ Changelog:
   devices off and stops them in calls, whatever the page does. The browser
   asked a script function of the page to stop the tracks, which the page
   could replace and which did not reach its frames.
+* Security: when a page and a frame from another site both use the camera or
+  microphone, taking back the permission of one releases what that site
+  held and stops its camera picture. Its share stayed open as long as the
+  other site was allowed.
 
 1.0.63:
 ======

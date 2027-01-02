@@ -282,8 +282,6 @@ struct ns_js {
     gint64         user_activation_us;
     gboolean       user_ever_activated;
     GHashTable    *media_grant_origins;
-    int            mic_holds;
-    int            camera_holds;
     struct ns_rtc_host *webrtc;
     GHashTable   *canvas_states;
     GPtrArray    *linked_canvases;

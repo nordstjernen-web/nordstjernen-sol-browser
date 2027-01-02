@@ -2903,18 +2903,25 @@ ns_js_run_in_realm(ns_js *js, JSContext *realm, void (*fn)(gpointer),
     ns_js_realm_scope_leave(js, &scope);
 }
 
-static gboolean ns_media_origin_granted(ns_js *js, JSContext *ctx);
+typedef struct {
+    int mic;
+    int camera;
+} ns_media_holds;
+
+static ns_media_holds *ns_media_origin_holds(ns_js *js, JSContext *ctx);
 
 gboolean
 ns_js_mic_granted(ns_js *js, JSContext *ctx)
 {
-    return js && js->mic_holds > 0 && ns_media_origin_granted(js, ctx);
+    const ns_media_holds *holds = ns_media_origin_holds(js, ctx);
+    return holds && holds->mic > 0;
 }
 
 gboolean
 ns_js_camera_granted(ns_js *js, JSContext *ctx)
 {
-    return js && js->camera_holds > 0 && ns_media_origin_granted(js, ctx);
+    const ns_media_holds *holds = ns_media_origin_holds(js, ctx);
+    return holds && holds->camera > 0;
 }
 
 gboolean
@@ -13761,12 +13768,41 @@ ns_media_grant_key(ns_js *js, JSContext *ctx)
     return origin;
 }
 
+static ns_media_holds *
+ns_media_origin_holds(ns_js *js, JSContext *ctx)
+{
+    if (!js || !js->media_grant_origins) return NULL;
+    g_autofree char *key = ns_media_grant_key(js, ctx);
+    return g_hash_table_lookup(js->media_grant_origins, key);
+}
+
 static gboolean
 ns_media_origin_granted(ns_js *js, JSContext *ctx)
 {
-    if (!js || !js->media_grant_origins) return FALSE;
-    g_autofree char *key = ns_media_grant_key(js, ctx);
-    return g_hash_table_contains(js->media_grant_origins, key);
+    return ns_media_origin_holds(js, ctx) != NULL;
+}
+
+static void
+ns_media_holds_free(gpointer data)
+{
+    ns_media_holds *holds = data;
+    for (; holds->mic > 0; holds->mic--) ns_mic_release();
+    for (; holds->camera > 0; holds->camera--) ns_camera_release();
+    g_free(holds);
+}
+
+static ns_media_holds *
+ns_media_origin_grant(ns_js *js, JSContext *ctx)
+{
+    ns_media_holds *holds = ns_media_origin_holds(js, ctx);
+    if (holds) return holds;
+    if (!js->media_grant_origins)
+        js->media_grant_origins = g_hash_table_new_full(
+            g_str_hash, g_str_equal, g_free, ns_media_holds_free);
+    holds = g_new0(ns_media_holds, 1);
+    g_hash_table_insert(js->media_grant_origins, ns_media_grant_key(js, ctx),
+                        holds);
+    return holds;
 }
 
 static JSValue
@@ -13787,17 +13823,28 @@ ns_cam_request(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *ar
         return JS_NewString(ctx, "denied");
     int d = ns_camera_permission(js, realm_url);
     if (d == 1) {
-        if (want_video && ns_camera_acquire()) js->camera_holds++;
-        if (want_audio && ns_mic_acquire()) js->mic_holds++;
-        if (!js->media_grant_origins)
-            js->media_grant_origins = g_hash_table_new_full(
-                g_str_hash, g_str_equal, g_free, NULL);
-        g_hash_table_add(js->media_grant_origins, ns_media_grant_key(js, ctx));
+        ns_media_holds *holds = ns_media_origin_grant(js, ctx);
+        if (want_video && ns_camera_acquire()) holds->camera++;
+        if (want_audio && ns_mic_acquire()) holds->mic++;
         return JS_NewString(ctx, "granted");
     }
     if (d == 0)
         return JS_NewString(ctx, "denied");
     return JS_NewString(ctx, "pending");
+}
+
+static void
+ns_media_stop_ungranted_views(ns_js *js, const ns_node *root)
+{
+    for (const ns_node *n = root; n; n = ns_node_next_in_subtree(n, root, TRUE)) {
+        if (n->kind != NS_NODE_ELEMENT ||
+            g_strcmp0(ns_element_get_attr(n, NS_MEDIA_STREAM_ATTR), "camera") != 0)
+            continue;
+        JSContext *realm = ns_js_node_script_realm(js, n);
+        if (realm && ns_js_camera_granted(js, realm)) continue;
+        ns_element_set_attr((ns_node *)n, NS_MEDIA_STREAM_ATTR, "");
+        js->mutated = TRUE;
+    }
 }
 
 void
@@ -13806,10 +13853,12 @@ ns_js_media_revoke(ns_js *js, const char *origin)
     if (!js || !origin || !js->media_grant_origins ||
         !g_hash_table_remove(js->media_grant_origins, origin))
         return;
-    if (g_hash_table_size(js->media_grant_origins) == 0) {
-        for (; js->mic_holds > 0; js->mic_holds--) ns_mic_release();
-        for (; js->camera_holds > 0; js->camera_holds--) ns_camera_release();
-    }
+    ns_media_stop_ungranted_views(js, ns_js_page_document_node(js));
+    GHashTableIter it;
+    gpointer root;
+    g_hash_table_iter_init(&it, js->orphan_nodes);
+    while (g_hash_table_iter_next(&it, &root, NULL))
+        ns_media_stop_ungranted_views(js, root);
 #ifdef NS_HAVE_WEBRTC
     ns_webrtc_stop_ungranted(js);
 #endif
@@ -13822,17 +13871,24 @@ ns_js_media_in_use(const ns_js *js)
 #ifdef NS_HAVE_WEBRTC
     if (ns_webrtc_has_peers(js)) return TRUE;
 #endif
-    return js->mic_holds > 0 || js->camera_holds > 0;
+    if (!js->media_grant_origins) return FALSE;
+    GHashTableIter it;
+    gpointer value;
+    g_hash_table_iter_init(&it, js->media_grant_origins);
+    while (g_hash_table_iter_next(&it, NULL, &value)) {
+        const ns_media_holds *holds = value;
+        if (holds->mic > 0 || holds->camera > 0) return TRUE;
+    }
+    return FALSE;
 }
 
 static JSValue
 ns_cam_release(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     (void)this_val; (void)argc; (void)argv;
-    ns_js *js = js_from_ctx(ctx);
-    if (!js || js->camera_holds <= 0 || !ns_media_origin_granted(js, ctx))
-        return JS_UNDEFINED;
-    js->camera_holds--;
+    ns_media_holds *holds = ns_media_origin_holds(js_from_ctx(ctx), ctx);
+    if (!holds || holds->camera <= 0) return JS_UNDEFINED;
+    holds->camera--;
     ns_camera_release();
     return JS_UNDEFINED;
 }
@@ -13841,10 +13897,9 @@ static JSValue
 ns_mic_release_js(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     (void)this_val; (void)argc; (void)argv;
-    ns_js *js = js_from_ctx(ctx);
-    if (!js || js->mic_holds <= 0 || !ns_media_origin_granted(js, ctx))
-        return JS_UNDEFINED;
-    js->mic_holds--;
+    ns_media_holds *holds = ns_media_origin_holds(js_from_ctx(ctx), ctx);
+    if (!holds || holds->mic <= 0) return JS_UNDEFINED;
+    holds->mic--;
     ns_mic_release();
     return JS_UNDEFINED;
 }
@@ -13879,8 +13934,7 @@ ns_audio_node_is_mic(JSContext *ctx, JSValueConst node)
         JS_FreeValue(ctx, t);
     }
     if (!mic) return FALSE;
-    ns_js *js = js_from_ctx(ctx);
-    return js && js->mic_holds > 0 && ns_media_origin_granted(js, ctx);
+    return ns_js_mic_granted(js_from_ctx(ctx), ctx);
 }
 
 static JSValue
@@ -60138,7 +60192,7 @@ ns_media_apply_stream(JSContext *ctx, JSValueConst element)
     char *source = ns_media_stream_source(ctx, element);
     gboolean allowed = FALSE;
     if (source && strcmp(source, "camera") == 0)
-        allowed = js && js->camera_holds > 0 && ns_media_origin_granted(js, ctx);
+        allowed = ns_js_camera_granted(js, ctx);
     else if (source && g_str_has_prefix(source, "rtc:"))
         allowed = strlen(source) <= 48;
     const char *want = allowed ? source : "";
@@ -75942,8 +75996,6 @@ ns_js_free(ns_js *js)
 #ifdef NS_HAVE_WEBRTC
     ns_webrtc_free(js);
 #endif
-    for (; js->mic_holds > 0; js->mic_holds--) ns_mic_release();
-    for (; js->camera_holds > 0; js->camera_holds--) ns_camera_release();
     if (js->media_grant_origins) {
         g_hash_table_destroy(js->media_grant_origins);
         js->media_grant_origins = NULL;
