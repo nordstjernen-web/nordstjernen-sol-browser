@@ -14535,6 +14535,86 @@ table_initial_content_width(ns_box *box, gboolean explicit_width,
     return available;
 }
 
+static void
+table_cell_align_in_space(ns_box *cell, double space)
+{
+    const ns_css_value *va = cell->style
+        ? cell->style->values[NS_CSS_VERTICAL_ALIGN] : NULL;
+    double share = keyword_is(va, "middle") ? 0.5
+                 : keyword_is(va, "bottom") ? 1.0 : 0;
+    if (space <= 0 || share <= 0) return;
+    for (ns_box *ch = cell->first_child; ch; ch = ch->next_sibling)
+        shift_box_tree(ch, 0, space * share);
+}
+
+static double
+table_grow_rows(ns_box **rows, guint n, const double *grow)
+{
+    double shift = 0;
+    for (guint i = 0; i < n; i++) {
+        if (shift > 0) translate_subtree(rows[i], 0, shift);
+        rows[i]->content_height += grow[i];
+        for (ns_box *cell = rows[i]->first_child; cell; cell = cell->next_sibling) {
+            if (cell->kind != NS_BOX_TABLE_CELL || cell->rowspan > 1) continue;
+            table_cell_align_in_space(cell, grow[i]);
+            cell->content_height += grow[i];
+        }
+        shift += grow[i];
+    }
+    return shift;
+}
+
+static gboolean
+table_row_height_is_auto(const ns_box *row)
+{
+    const ns_css_value *h = row->style ? row->style->values[NS_CSS_HEIGHT] : NULL;
+    return !h || !(h->kind == NS_CSS_V_LENGTH || h->kind == NS_CSS_V_CALC);
+}
+
+static double
+table_share_lacking_height(ns_box **earlier, guint n, const ns_box *last,
+                           double *last_height, double lacking)
+{
+    double auto_sum = table_row_height_is_auto(last) ? *last_height : 0;
+    double sum = *last_height;
+    for (guint i = 0; i < n; i++) {
+        sum += earlier[i]->content_height;
+        if (table_row_height_is_auto(earlier[i]))
+            auto_sum += earlier[i]->content_height;
+    }
+    double whole = auto_sum > 0 ? auto_sum : sum;
+    if (whole <= 0) {
+        *last_height += lacking;
+        return 0;
+    }
+    double *grow = g_new0(double, n);
+    for (guint i = 0; i < n; i++)
+        if (auto_sum <= 0 || table_row_height_is_auto(earlier[i]))
+            grow[i] = lacking * earlier[i]->content_height / whole;
+    if (auto_sum <= 0 || table_row_height_is_auto(last))
+        *last_height += lacking * *last_height / whole;
+    double moved = table_grow_rows(earlier, n, grow);
+    g_free(grow);
+    return moved;
+}
+
+static void
+table_stretch_row_spanning_cells(const GPtrArray *rows)
+{
+    for (guint r = 0; r < rows->len; r++) {
+        const ns_box *row = g_ptr_array_index(rows, r);
+        for (ns_box *cell = row->first_child; cell; cell = cell->next_sibling) {
+            if (cell->rowspan <= 1) continue;
+            guint end = MIN(r + (guint)cell->rowspan, rows->len) - 1;
+            const ns_box *last = g_ptr_array_index(rows, end);
+            double h = last->y + last->content_height - cell->y -
+                       box_vertical_edges(cell);
+            table_cell_align_in_space(cell, h - cell->measured_content_height);
+            if (h > cell->content_height) cell->content_height = h;
+        }
+    }
+}
+
 static gboolean
 table_cell_row_baseline(const ns_box *cell, double *out)
 {
@@ -14839,6 +14919,7 @@ layout_table(ns_box *box, double parent_content_width, const ns_style *inherited
 
     int *rs_remain = g_new0(int, max_cols);
     ns_box **rs_cell = g_new0(ns_box *, max_cols);
+    GPtrArray *rows = g_ptr_array_new();
     for (ns_box *row = box->first_child; row; row = row->next_sibling) {
         if (row->kind != NS_BOX_TABLE_ROW) continue;
         row->x = inner_x + hsp;
@@ -14918,13 +14999,15 @@ layout_table(ns_box *box, double parent_content_width, const ns_style *inherited
             ns_box *rc = rs_cell[i];
             if (g_hash_table_contains(ending_rowspans, rc)) continue;
             g_hash_table_add(ending_rowspans, rc);
-            double span_bottom = cursor_y + row_height;
-            double avail = span_bottom - rc->y
-                         - rc->margin.top - rc->margin.bottom
-                         - rc->padding.top - rc->padding.bottom
-                         - rc->border.top - rc->border.bottom;
-            if (rc->content_height > avail)
-                row_height += rc->content_height - avail;
+            double lacking = rc->content_height + box_vertical_edges(rc) -
+                             (cursor_y + row_height - rc->y);
+            if (lacking <= 0) continue;
+            guint spanned = (guint)MIN(rc->rowspan - 1, (int)rows->len);
+            double moved = table_share_lacking_height(
+                (ns_box **)rows->pdata + rows->len - spanned, spanned, row,
+                &row_height, lacking);
+            if (moved > 0) translate_subtree(row, 0, moved);
+            cursor_y += moved;
         }
         if (ending_rowspans) g_hash_table_destroy(ending_rowspans);
         for (ns_box *cell = row->first_child; cell; cell = cell->next_sibling) {
@@ -14934,35 +15017,14 @@ layout_table(ns_box *box, double parent_content_width, const ns_style *inherited
                          - cell->padding.top - cell->padding.bottom
                          - cell->border.top - cell->border.bottom;
             double extra = avail - cell->measured_content_height;
-            if (extra > 0) {
-                double factor = 0;
-                const ns_css_value *va = cell->style
-                    ? cell->style->values[NS_CSS_VERTICAL_ALIGN] : NULL;
-                if (va && va->kind == NS_CSS_V_KEYWORD && va->u.keyword) {
-                    if (g_ascii_strcasecmp(va->u.keyword, "middle") == 0)
-                        factor = 0.5;
-                    else if (g_ascii_strcasecmp(va->u.keyword, "bottom") == 0)
-                        factor = 1.0;
-                }
-                if (factor > 0)
-                    for (ns_box *ch = cell->first_child; ch; ch = ch->next_sibling)
-                        shift_box_tree(ch, 0, extra * factor);
-            }
+            table_cell_align_in_space(cell, extra);
             if (avail > cell->content_height) cell->content_height = avail;
         }
         row->content_height = row_height;
         cursor_y += row_height + vsp;
-        for (guint i = 0; i < max_cols; i++) {
-            if (rs_remain[i] > 0 && --rs_remain[i] == 0 && rs_cell[i]) {
-                ns_box *rc = rs_cell[i];
-                double h = cursor_y - vsp - rc->y
-                    - rc->margin.top - rc->margin.bottom
-                    - rc->padding.top - rc->padding.bottom
-                    - rc->border.top - rc->border.bottom;
-                if (h > rc->content_height) rc->content_height = h;
-                rs_cell[i] = NULL;
-            }
-        }
+        for (guint i = 0; i < max_cols; i++)
+            if (rs_remain[i] > 0 && --rs_remain[i] == 0) rs_cell[i] = NULL;
+        g_ptr_array_add(rows, row);
     }
     if (box->table_borders)
         for (guint i = 0; i <= max_cols; i++)
@@ -15013,37 +15075,13 @@ layout_table(ns_box *box, double parent_content_width, const ns_style *inherited
                 if (auto_rows == 0 || !percent_row[ri])
                     grow[ri] += left / sharers;
             g_free(percent_row);
-            double shift = 0;
-            ri = 0;
-            for (ns_box *row = box->first_child; row; row = row->next_sibling) {
-                if (row->kind != NS_BOX_TABLE_ROW) continue;
-                double per = grow[ri++];
-                if (shift > 0) translate_subtree(row, 0, shift);
-                row->content_height += per;
-                for (ns_box *cell = row->first_child; cell;
-                     cell = cell->next_sibling) {
-                    if (cell->kind != NS_BOX_TABLE_CELL) continue;
-                    double factor = 0;
-                    const ns_css_value *va = cell->style
-                        ? cell->style->values[NS_CSS_VERTICAL_ALIGN] : NULL;
-                    if (va && va->kind == NS_CSS_V_KEYWORD && va->u.keyword) {
-                        if (g_ascii_strcasecmp(va->u.keyword, "middle") == 0)
-                            factor = 0.5;
-                        else if (g_ascii_strcasecmp(va->u.keyword, "bottom") == 0)
-                            factor = 1.0;
-                    }
-                    if (factor > 0)
-                        for (ns_box *ch = cell->first_child; ch;
-                             ch = ch->next_sibling)
-                            shift_box_tree(ch, 0, per * factor);
-                    cell->content_height += per;
-                }
-                shift += per;
-            }
+            table_grow_rows((ns_box **)rows->pdata, rows->len, grow);
             g_free(grow);
             grid_height = target;
         }
     }
+    table_stretch_row_spanning_cells(rows);
+    g_ptr_array_free(rows, TRUE);
     double grid_bottom = inner_y + grid_height +
                          box->padding.bottom + box->border.bottom;
     double bottom = layout_table_captions(box, TRUE, child_inherited, grid_bottom);
