@@ -3,6 +3,8 @@ Changelog:
 
 1.0.64-dev:
 ======
+* An address with very many `view-source:` or `blob:` prefixes can no longer
+  exhaust the stack of the browser window in builds without optimisation.
 * Security: a response header whose name starts with `HTTP/` is no longer
   taken for the start of a new response. It made the browser forget the
   headers before it, such as `Cross-Origin-Resource-Policy`, and the
