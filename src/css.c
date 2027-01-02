@@ -20514,7 +20514,41 @@ expand_keyword_shorthand(GArray *decls_out, const char *pname, const char *vtext
     return TRUE;
 }
 
-static gboolean
+static char *
+webkit_flow_relative_alias(const char *name)
+{
+    static const struct { const char *side; const char *logical; } sides[] = {
+        { "before", "block-start" }, { "after", "block-end" },
+        { "start", "inline-start" }, { "end", "inline-end" },
+    };
+    static const char *const boxes[] = { "margin-", "padding-", "border-" };
+    static const struct { const char *name; const char *logical; } sizes[] = {
+        { "logical-width", "inline-size" },
+        { "logical-height", "block-size" },
+        { "min-logical-width", "min-inline-size" },
+        { "min-logical-height", "min-block-size" },
+        { "max-logical-width", "max-inline-size" },
+        { "max-logical-height", "max-block-size" },
+    };
+    for (gsize i = 0; i < G_N_ELEMENTS(sizes); i++)
+        if (strcmp(name, sizes[i].name) == 0) return g_strdup(sizes[i].logical);
+    for (gsize b = 0; b < G_N_ELEMENTS(boxes); b++) {
+        if (!g_str_has_prefix(name, boxes[b])) continue;
+        const char *side = name + strlen(boxes[b]);
+        gsize len = strcspn(side, "-");
+        const char *part = side + len;
+        gboolean known_part = !*part ||
+            (strcmp(boxes[b], "border-") == 0 &&
+             (strcmp(part, "-width") == 0 || strcmp(part, "-style") == 0 ||
+              strcmp(part, "-color") == 0));
+        for (gsize i = 0; known_part && i < G_N_ELEMENTS(sides); i++)
+            if (strlen(sides[i].side) == len && strncmp(side, sides[i].side, len) == 0)
+                return g_strconcat(boxes[b], sides[i].logical, part, NULL);
+    }
+    return NULL;
+}
+
+static char *
 webkit_prefixed_alias(const char *name)
 {
     static const char *const unprefixed[] = {
@@ -20536,10 +20570,10 @@ webkit_prefixed_alias(const char *name)
         "transition-duration", "transition-property",
         "transition-timing-function",
     };
-    if (!g_str_has_prefix(name, "-webkit-")) return FALSE;
+    if (!g_str_has_prefix(name, "-webkit-")) return NULL;
     for (gsize i = 0; i < G_N_ELEMENTS(unprefixed); i++)
-        if (strcmp(name + 8, unprefixed[i]) == 0) return TRUE;
-    return FALSE;
+        if (strcmp(name + 8, unprefixed[i]) == 0) return g_strdup(unprefixed[i]);
+    return webkit_flow_relative_alias(name + 8);
 }
 
 static gboolean
@@ -20748,8 +20782,8 @@ parse_declaration_block(const char **pp, const char *end,
         } else {
             pname = ascii_lower(name, strlen(name));
             g_free(name);
-            if (webkit_prefixed_alias(pname)) {
-                char *plain = g_strdup(pname + 8);
+            char *plain = webkit_prefixed_alias(pname);
+            if (plain) {
                 g_free(pname);
                 pname = plain;
             }
