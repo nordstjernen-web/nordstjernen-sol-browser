@@ -195,6 +195,7 @@ struct ns_js {
     ns_node       *current_doc;
     GHashTable    *frame_urls;
     GHashTable    *realm_doc_origins;
+    GHashTable    *mse_owners;
     GHashTable    *frame_referrers;
     gpointer       realm_scope_base;
     char         **top_url_slot;

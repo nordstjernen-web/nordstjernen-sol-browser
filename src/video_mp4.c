@@ -22,6 +22,8 @@ struct ns_mp4_player {
     ns_os_vdec *dec;
     gsize       next;
     gboolean    draining;
+    int         silent;
+    int         silent_limit;
     double      skip_before;
 };
 
@@ -58,6 +60,7 @@ ns_mp4_player_new(const guint8 *bytes, gsize len, int *out_w, int *out_h,
     memcpy(p->data, bytes, len);
     p->len = p->cap = len;
     p->skip_before = -1.0;
+    ns_mp4_player_renew_silence(p);
     ns_mp4_init(&p->mp4);
     ns_mp4_parse(&p->mp4, p->data, p->len);
     ns_mp4_track *v = ns_mp4_track_of(&p->mp4, 'v');
@@ -117,11 +120,13 @@ frame_texture(ns_os_frame *f)
 gboolean
 ns_mp4_player_next(ns_mp4_player *p, ns_texture **out_tex, double *out_pts)
 {
+    if (p->silent >= p->silent_limit) return FALSE;
     int refused = 0;
     for (;;) {
         ns_os_frame f;
         ns_os_status st = ns_os_vdec_receive(p->dec, &f);
         if (st == NS_OS_FRAME) {
+            p->silent = 0;
             double t = (double)f.pts_us / 1e6;
             if (p->skip_before >= 0.0 && t < p->skip_before - 0.05) {
                 ns_os_frame_clear(&f);
@@ -136,11 +141,15 @@ ns_mp4_player_next(ns_mp4_player *p, ns_texture **out_tex, double *out_pts)
         if (st == NS_OS_ERROR) return FALSE;
         ns_mp4_track *v = player_track(p);
         if (p->next < v->count) {
+            if (p->silent >= p->silent_limit) {
+                p->silent_limit = NS_OS_RETRY_SILENT_PACKETS;
+                return FALSE;
+            }
             ns_mp4_sample *s = &v->samples[p->next];
             if (s->offset <= p->len && s->size <= p->len - s->offset) {
                 double ts = ns_mp4_sample_time(v, s) * 1e6;
                 gint64 pts_us = isfinite(ts)
-                    ? (gint64)CLAMP(ts, -9e18, 9e18) : 0;
+                    ? (gint64)CLAMP(ts, -NS_OS_MAX_PTS_US, NS_OS_MAX_PTS_US) : 0;
                 int r = ns_os_vdec_send(p->dec, p->data + s->offset, s->size,
                                         pts_us);
                 if (r < 0) {
@@ -148,6 +157,7 @@ ns_mp4_player_next(ns_mp4_player *p, ns_texture **out_tex, double *out_pts)
                     continue;
                 }
                 refused = 0;
+                p->silent++;
                 p->next++;
                 p->draining = FALSE;
                 continue;
@@ -157,6 +167,15 @@ ns_mp4_player_next(ns_mp4_player *p, ns_texture **out_tex, double *out_pts)
         ns_os_vdec_drain(p->dec);
         p->draining = TRUE;
     }
+}
+
+gboolean
+ns_mp4_player_renew_silence(ns_mp4_player *p)
+{
+    gboolean used_up = p->silent >= p->silent_limit;
+    p->silent = 0;
+    p->silent_limit = NS_OS_MAX_SILENT_PACKETS;
+    return used_up;
 }
 
 gboolean
@@ -174,6 +193,7 @@ ns_mp4_player_seek(ns_mp4_player *p, double seconds)
     if (best == v->count) return FALSE;
     ns_os_vdec_flush(p->dec);
     p->next = best;
+    p->silent = 0;
     p->draining = FALSE;
     p->skip_before = seconds > 0.0 ? seconds : -1.0;
     return TRUE;
@@ -203,6 +223,7 @@ ns_mp4_player_extend(ns_mp4_player *p, const guint8 *bytes, gsize len,
     }
     memcpy(p->data + p->len, bytes + p->len, len - p->len);
     p->len = len;
+    ns_mp4_player_renew_silence(p);
     ns_mp4_parse(&p->mp4, p->data, p->len);
     if (p->draining) {
         ns_os_vdec_flush(p->dec);

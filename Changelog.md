@@ -352,6 +352,47 @@ Changelog:
   page. A UTF-8 page that declares `iso-8859-1` is always decoded as
   `windows-1252`. JSON opened as a page is read as UTF-8. An encoding named
   only in an XML declaration is used, and XML that names none is UTF-8.
+* Security: reading the streams of a media file starts only decoders for the
+  audio and video formats the browser plays. On a system with a full FFmpeg
+  a file could name any other format and have its decoder run, in the page's
+  renderer for video and in the sound helper for audio.
+* Security: a `MediaSource` belongs to the document that created it. Streams
+  were numbered from 1 in every document, so the first one of a page and the
+  first one of a cross-origin frame shared their buffer: their data mixed,
+  and each could read the other's buffered ranges and remove its data.
+  Streams now have random numbers, and only the document that created one
+  can add to it, query it or remove from it. `buffered` of a media element
+  tells nothing about a stream from another origin.
+* Security: the time to append many small media segments to a `SourceBuffer`
+  at once no longer grows with the square of their number, which could
+  freeze the page. The segments are taken out of the buffer in one step and
+  the player is updated once per append. A `SourceBuffer` holds at most
+  131072 segments.
+* Security: the copy of a `MediaSource` stream kept for the decoder no longer
+  grows without limit when a page keeps adding media and removing it again
+  while the video is paused. Past 512 MB it is built anew from what is
+  buffered around the playback position.
+* Security (builds without FFmpeg): the limit of two million samples for an
+  MP4 file now covers all its tracks together for fragmented files too. A
+  small file could make the parser reserve more than a gigabyte.
+* Security: a video counts as ended where the decoder takes 256 packets in a
+  row without giving a picture. The page was busy until the whole file had
+  gone through the decoder, which with GStreamer could take about 20 ms for
+  each packet. A looping video or an unfinished `MediaSource` stream can
+  stand still from there until the page or the user seeks or new data
+  arrives.
+* Video: after a seek that found no picture, such as one to a damaged part
+  or to the very end, seeking to another position shows the picture there.
+  After a seek to the very end, `play()` starts from the beginning; the video
+  ended again at once.
+* Video: a file whose first pictures have times before zero, which an edit
+  list allows, plays with GStreamer. Such a time turned into a huge one, and
+  playback jumped back again and again or stood still. Seek targets and
+  picture times too large for the decoders are limited as well.
+* Video: an MP4 file that is loaded again while it grows is read on only if
+  its header still has the same time scale and decoder settings. With a
+  changed header the new part played at the wrong speed or with a garbled
+  picture. Playback now stops where the earlier part ended.
 
 1.0.62:
 ======

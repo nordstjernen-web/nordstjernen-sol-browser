@@ -338,7 +338,7 @@ ns_os_vdec_send(ns_os_vdec *d, const uint8_t *data, size_t len, int64_t pts_us)
 {
     if (!d || !d->src || !data || !len) return 0;
     GstBuffer *buf = gst_buffer_new_memdup(data, len);
-    GST_BUFFER_PTS(buf) = (GstClockTime)pts_us * GST_USECOND;
+    GST_BUFFER_PTS(buf) = (GstClockTime)(pts_us > 0 ? pts_us : 0) * GST_USECOND;
     if (gst_app_src_push_buffer(d->src, buf) != GST_FLOW_OK) return 0;
     d->inflight++;
     return 1;

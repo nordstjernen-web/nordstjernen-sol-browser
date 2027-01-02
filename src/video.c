@@ -44,6 +44,7 @@ static gboolean ns_video_is_layered(const ns_video_cache *cache,
 
 #define NS_VIDEO_MAX_BYTES (256u * 1024u * 1024u)
 #define NS_VIDEO_FIRST_STALL_S 0.25
+#define NS_VIDEO_MAX_SEEK_S 1e9
 
 typedef struct ns_vtt_cue {
     double start;
@@ -230,6 +231,7 @@ typedef struct ns_node_media_state {
 #define NS_MSE_OPEN_NEXT_S 1.0
 #define NS_MSE_NEXT_FRAMES_PER_TICK 2
 #define NS_MSE_MAX_INITS 64
+#define NS_MSE_MAX_CHUNKS 131072
 #define NS_MSE_WINDOW_TRIM_BYTES (96u * 1024u * 1024u)
 
 typedef struct ns_mse_chunk {
@@ -462,10 +464,8 @@ ns_mse_webm_unit(const guint8 *d, gsize n)
 }
 
 static gsize
-ns_mse_next_unit(const GByteArray *pending, const GByteArray *init)
+ns_mse_next_unit(const guint8 *d, gsize n, const GByteArray *init)
 {
-    const guint8 *d = pending->data;
-    gsize n = pending->len;
     if (n == 0) return 0;
     const guint8 *kind = init && init->len >= 4 ? init->data : d;
     gsize kind_len = init && init->len >= 4 ? init->len : n;
@@ -675,7 +675,8 @@ static gint64
 ns_video_deadline(const ns_video *v, double t)
 {
     if (v->speed <= 0.0) return v->clock_us;
-    return v->clock_us + (gint64)((t - v->clock_time) / v->speed * 1e6);
+    double wait_us = (t - v->clock_time) / v->speed * 1e6;
+    return v->clock_us + (gint64)CLAMP(wait_us, -9e15, 9e15);
 }
 
 static ns_video *
@@ -1020,7 +1021,13 @@ ns_video_play(ns_video *v, gint64 now_us)
 {
     if (!v || !v->player) return;
     if (v->playing) return;
-    if (v->ended) { v->cur_time = 0.0; v->ended = FALSE; }
+    if (v->ended) {
+        v->cur_time = 0.0;
+        v->prev_tick_time = 0.0;
+        v->last_emit_time = 0.0;
+        v->ended = FALSE;
+        ns_video_player_request_seek(v->player);
+    }
     ns_video_set_clock(v, now_us, v->cur_time);
     v->playing = TRUE;
 }
@@ -1093,6 +1100,7 @@ ns_video_apply_node_state(ns_video_cache *cache, ns_video *v,
         v->cur_time = st->seek_time;
         v->prev_tick_time = st->seek_time;
         v->last_emit_time = st->seek_time;
+        ns_video_player_request_seek(v->player);
         if (v->playing)
             ns_video_set_clock(v, g_get_monotonic_time(), st->seek_time);
     }
@@ -1266,6 +1274,7 @@ ns_video_cache_seek_node(ns_video_cache *cache, const void *dom_node,
                          double seconds, gint64 now_us)
 {
     if (!cache || !dom_node) return FALSE;
+    seconds = MIN(seconds, NS_VIDEO_MAX_SEEK_S);
     ns_video *v = ns_video_cache_find_by_node(cache, dom_node);
     if (v && v->is_live) return FALSE;
     if (!v || !v->player) {
@@ -1303,6 +1312,7 @@ ns_video_cache_seek_node(ns_video_cache *cache, const void *dom_node,
     if (v->playing)
         ns_video_set_clock(v, now_us, t);
 
+    ns_video_player_request_seek(v->player);
     if (v->mse_id)
         ns_video_mse_seek(cache, v, from, t);
     else
@@ -1679,6 +1689,7 @@ ns_video_build_player(ns_pending *pending, ns_response *resp)
     if (v->natural_width <= 0)  v->natural_width  = ns_video_player_width(player);
     if (v->natural_height <= 0) v->natural_height = ns_video_player_height(player);
 
+    if (v->cur_time > 0.0) ns_video_player_request_seek(player);
     {
         gboolean ended = FALSE;
         ns_texture *frame = ns_video_player_frame_at(player, v->cur_time,
@@ -1993,6 +2004,10 @@ ns_video_mse_window_extend(ns_video *v, ns_mse_stream *s)
 {
     if (!v->player || !v->mse_window || !s->video_chunks) return TRUE;
     gsize before = v->mse_window->len;
+    if (before > 2 * (gsize)NS_VIDEO_MAX_BYTES) {
+        v->mse_window_wanted = TRUE;
+        return FALSE;
+    }
     if (v->mse_window_ranged) {
         ns_mse_run run = {
             v->mse_window, v->mse_window_init, v->mse_window_serial, TRUE,
@@ -2238,19 +2253,21 @@ ns_video_cache_mse_append(ns_video_cache *cache, guint stream_id, char kind,
     }
     g_byte_array_append(*pending, data, (guint)len);
     gboolean ok = TRUE;
-    for (;;) {
-        gsize unit = ns_mse_next_unit(*pending, init);
+    guint used = 0;
+    while (ok) {
+        const guint8 *next = (*pending)->data + used;
+        gsize unit = ns_mse_next_unit(next, (*pending)->len - used, init);
         if (unit == 0) break;
-        guint8 *bytes = g_memdup2((*pending)->data, unit);
-        g_byte_array_remove_range(*pending, 0, (guint)unit);
-        ok = ns_video_mse_append_unit(cache, s, stream_id, kind, bytes, unit);
-        g_free(bytes);
+        ok = ns_video_mse_append_unit(cache, s, stream_id, kind, next, unit);
+        if (ok) used += (guint)unit;
         init = kind == 'a' ? s->audio_init : s->video_init;
-        if (!ok) {
-            g_byte_array_set_size(*pending, 0);
-            break;
-        }
     }
+    if (used > 0)
+        ns_video_mse_sync(cache, s, ns_video_for_mse_id(cache, stream_id));
+    if (!ok)
+        g_byte_array_set_size(*pending, 0);
+    else if (used > 0)
+        g_byte_array_remove_range(*pending, 0, used);
     return ok;
 }
 
@@ -2334,6 +2351,7 @@ ns_video_mse_append_unit(ns_video_cache *cache, ns_mse_stream *s,
     guint *generation = kind == 'a' ? &s->audio_gen : &s->video_gen;
     gboolean separate = kind != 'a' && s->audio_init;
     if (new_generation && !separate) {
+        ns_video_mse_sync(cache, s, sv);
         g_byte_array_set_size(*dst, 0);
         g_array_set_size(*chunks, 0);
         (*generation)++;
@@ -2352,7 +2370,9 @@ ns_video_mse_append_unit(ns_video_cache *cache, ns_mse_stream *s,
         g_byte_array_append(*init, data, (guint)len);
         if (new_generation && separate) return TRUE;
     }
-    if ((*dst)->len + len > NS_VIDEO_MAX_BYTES) return FALSE;
+    if ((*dst)->len + len > NS_VIDEO_MAX_BYTES ||
+        (*chunks)->len >= NS_MSE_MAX_CHUNKS)
+        return FALSE;
     guint chunk_offset = (*dst)->len;
     g_byte_array_append(*dst, data, len);
     if (kind == 'a') s->audio_dirty = TRUE;
@@ -2391,7 +2411,6 @@ ns_video_mse_append_unit(ns_video_cache *cache, ns_mse_stream *s,
                    "aend=%.1f%s\n",
                    stream_id, kind, len, (*dst)->len, s->video_end,
                    s->audio_end, new_generation ? " NEW-GEN" : "");
-    ns_video_mse_sync(cache, s, sv);
     return TRUE;
 }
 
@@ -3084,7 +3103,7 @@ ns_video_missed_frames(const ns_video *v, double pts, guint passed_over)
     if (v->speed <= 1.0) return passed_over;
     double refreshes = (pts - v->presented_pts) * NS_VIDEO_REFRESH_HZ / v->speed;
     double missed = floor(refreshes + 0.5) - 1.0;
-    return missed > 0.0 ? MIN(passed_over, (guint)missed) : 0;
+    return missed > 0.0 ? (guint)MIN(missed, (double)passed_over) : 0;
 }
 
 static void

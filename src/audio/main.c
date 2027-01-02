@@ -517,6 +517,37 @@ bytes_are_container(const unsigned char *b, size_t n)
 }
 
 #define AH_FORMAT_ALLOWLIST "matroska,webm,ogg,mov,mp4,m4a,flac,wav,aac,mp3"
+#define AH_DECODER_ALLOWLIST \
+    "aac,libfdk_aac,aac_at,mp3float,mp3,flac,opus,libopus,vorbis,libvorbis," \
+    "alac,pcm_u8,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le," \
+    "pcm_s32be,pcm_f32le,pcm_f64le,pcm_alaw,pcm_mulaw"
+
+static const AVCodec *
+ah_find_decoder(enum AVCodecID id)
+{
+    switch (id) {
+    case AV_CODEC_ID_AAC:
+    case AV_CODEC_ID_MP3:
+    case AV_CODEC_ID_FLAC:
+    case AV_CODEC_ID_OPUS:
+    case AV_CODEC_ID_VORBIS:
+    case AV_CODEC_ID_ALAC:
+    case AV_CODEC_ID_PCM_U8:
+    case AV_CODEC_ID_PCM_S16LE:
+    case AV_CODEC_ID_PCM_S16BE:
+    case AV_CODEC_ID_PCM_S24LE:
+    case AV_CODEC_ID_PCM_S24BE:
+    case AV_CODEC_ID_PCM_S32LE:
+    case AV_CODEC_ID_PCM_S32BE:
+    case AV_CODEC_ID_PCM_F32LE:
+    case AV_CODEC_ID_PCM_F64LE:
+    case AV_CODEC_ID_PCM_ALAW:
+    case AV_CODEC_ID_PCM_MULAW:
+        return avcodec_find_decoder(id);
+    default:
+        return NULL;
+    }
+}
 
 static int
 ah_refuse_io_open(AVFormatContext *s, AVIOContext **pb, const char *url,
@@ -660,6 +691,7 @@ decode_libav(const unsigned char *bytes, size_t n,
     fmt->io_open = ah_refuse_io_open;
     AVDictionary *opts = NULL;
     av_dict_set(&opts, "format_whitelist", AH_FORMAT_ALLOWLIST, 0);
+    av_dict_set(&opts, "codec_whitelist", AH_DECODER_ALLOWLIST, 0);
     int rc = avformat_open_input(&fmt, NULL, NULL, &opts);
     av_dict_free(&opts);
     if (rc < 0) {
@@ -675,7 +707,7 @@ decode_libav(const unsigned char *bytes, size_t n,
                             out_ch);
         goto done;
     }
-    codec = avcodec_find_decoder(fmt->streams[sidx]->codecpar->codec_id);
+    codec = ah_find_decoder(fmt->streams[sidx]->codecpar->codec_id);
     if (!codec) goto done;
 
     dec = avcodec_alloc_context3(codec);
@@ -916,6 +948,7 @@ ain_open(ns_audio_player *p, const char *path)
     AVDictionary *opts = NULL;
     av_dict_set(&opts, "protocol_whitelist", "file", 0);
     av_dict_set(&opts, "format_whitelist", AH_FORMAT_ALLOWLIST, 0);
+    av_dict_set(&opts, "codec_whitelist", AH_DECODER_ALLOWLIST, 0);
     int rc = avformat_open_input(&p->in_fmt, path, NULL, &opts);
     av_dict_free(&opts);
     if (rc < 0) return 0;
@@ -945,7 +978,7 @@ ain_open(ns_audio_player *p, const char *path)
         }
         return ain_open_finish(p, path);
     }
-    const AVCodec *codec = avcodec_find_decoder(par->codec_id);
+    const AVCodec *codec = ah_find_decoder(par->codec_id);
     if (!codec) { ain_close(p); return 0; }
     p->in_dec = avcodec_alloc_context3(codec);
     if (!p->in_dec ||

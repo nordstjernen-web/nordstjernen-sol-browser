@@ -10,6 +10,9 @@
 #include <stdint.h>
 
 #define NS_OS_MAX_DIM 16384
+#define NS_OS_MAX_SILENT_PACKETS 256
+#define NS_OS_RETRY_SILENT_PACKETS 32
+#define NS_OS_MAX_PTS_US 9e15
 
 #ifdef __cplusplus
 extern "C" {

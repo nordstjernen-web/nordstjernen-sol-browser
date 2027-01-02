@@ -810,7 +810,6 @@
 
     var ndMseNative = typeof global.__ndMseAppend === 'function' &&
                       typeof global.__ndMseEos === 'function';
-    var ndMseNextId = 0;
     var ndAttachedSources = new Map();
     var ndSourceBufferQuota = { a: 12 * 1024 * 1024, v: 150 * 1024 * 1024 };
 
@@ -1151,7 +1150,7 @@
         var s = mediaSources.get(ms);
         var url;
         if (ndMseNative) {
-            s.mseId = ++ndMseNextId;
+            s.mseId = global.__ndMseOpen();
             ndAttachedSources.set(s.mseId, new WeakRef(ms));
             url = 'blob:nd-mse/' + s.mseId;
             s.url = url;

@@ -31,6 +31,9 @@ gboolean ns_media_source_codec_yields_to_os(const char *codec);
 gboolean ns_video_player_extend(ns_video_player *player, const guint8 *bytes,
                                 gsize len);
 
+/* For a position the page or the user chose: the next frame_at moves the
+ * demuxer even where playback had run out of pictures. */
+void   ns_video_player_request_seek(ns_video_player *player);
 ns_texture *ns_video_player_frame_at(ns_video_player *player, double seconds,
                                      gboolean loop, gboolean *out_ended);
 void   ns_video_player_prefetch(ns_video_player *player, double until,

@@ -509,6 +509,8 @@ static JSValue ns_event_initKeyboardEvent(JSContext *ctx, JSValueConst this_val,
 static JSValue ns_element_get_list_ref(JSContext *ctx, JSValueConst this_val);
 static JSValue ns_window_url_create_object(JSContext *ctx, JSValueConst this_val,
                                             int argc, JSValueConst *argv);
+static JSValue ns_window_mse_open(JSContext *ctx, JSValueConst this_val,
+                                  int argc, JSValueConst *argv);
 static JSValue ns_window_mse_append(JSContext *ctx, JSValueConst this_val,
                                     int argc, JSValueConst *argv);
 static JSValue ns_window_mse_eos(JSContext *ctx, JSValueConst this_val,
@@ -59444,6 +59446,9 @@ ns_media_get_mse_ranges(JSContext *ctx, JSValueConst this_val, JSValue *out)
     const ns_node *el = ns_unwrap_element(this_val);
     guint id = el ? ns_video_mse_url_id(ns_element_get_attr(el, "src")) : 0;
     if (!id || !js || !js->mse_buffered_cb) return FALSE;
+    JSContext *owner = g_hash_table_lookup(js->mse_owners, GUINT_TO_POINTER(id));
+    if (!owner || (owner != ctx && !ns_realms_same_origin(js, owner, ctx)))
+        return FALSE;
     GArray *edges = ns_media_mse_edges(js, id);
     *out = ns_media_time_ranges(ctx, (const double *)(void *)edges->data,
                                 edges->len / 2);
@@ -70731,6 +70736,7 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
     ns_bind_fn(ctx, global, "__nsWptActivate",       ns_wpt_activate,                  0);
     ns_bind_fn(ctx, global, "__ndUpdateBlobURL",     ns_window_url_update_object,      2);
     ns_bind_fn(ctx, global, "__ndRegistrableDomain", ns_window_registrable_domain,     1);
+    ns_bind_fn(ctx, global, "__ndMseOpen",           ns_window_mse_open,               0);
     ns_bind_fn(ctx, global, "__ndMseAppend",         ns_window_mse_append,             3);
     ns_js_webauthn_install(ctx, global);
     ns_bind_fn(ctx, global, "__ndMseEos",            ns_window_mse_eos,                1);
@@ -71629,6 +71635,7 @@ ns_js_new(ns_js_log_cb log_cb, gpointer log_user_data,
                                            NULL, g_free);
     js->realm_doc_origins = g_hash_table_new_full(g_direct_hash, g_direct_equal,
                                               NULL, g_free);
+    js->mse_owners = g_hash_table_new(g_direct_hash, g_direct_equal);
     js->frame_referrers = g_hash_table_new_full(g_direct_hash, g_direct_equal,
                                                 NULL, g_free);
     js->frame_windows = g_hash_table_new(g_direct_hash, g_direct_equal);
@@ -75082,6 +75089,7 @@ ns_js_reset_runtime_state(ns_js *js)
         g_hash_table_remove_all(js->frame_urls);
     if (js->realm_doc_origins)
         g_hash_table_remove_all(js->realm_doc_origins);
+    g_hash_table_remove_all(js->mse_owners);
     if (js->frame_referrers)
         g_hash_table_remove_all(js->frame_referrers);
     g_clear_pointer(&js->muted_error_scripts, g_hash_table_destroy);
@@ -76202,6 +76210,7 @@ ns_js_free(ns_js *js)
         g_hash_table_destroy(js->realm_doc_origins);
         js->realm_doc_origins = NULL;
     }
+    g_clear_pointer(&js->mse_owners, g_hash_table_destroy);
     if (js->frame_referrers) {
         g_hash_table_destroy(js->frame_referrers);
         js->frame_referrers = NULL;
@@ -80982,6 +80991,9 @@ ns_js_realm_forget(ns_js *js, JSContext *realm, ns_node *frame)
     ns_js_frame_origins_changed(js);
     if (js->replaced_realms) g_ptr_array_remove(js->replaced_realms, realm);
     g_hash_table_remove(js->realm_doc_origins, realm);
+    g_hash_table_iter_init(&it, js->mse_owners);
+    while (g_hash_table_iter_next(&it, NULL, &value))
+        if (value == realm) g_hash_table_iter_remove(&it);
     ns_perf_forget_realm(js, realm);
     if (!frame) return;
     g_hash_table_remove(js->frame_csps, frame);
@@ -83528,14 +83540,42 @@ ns_js_window_action_applied(ns_js *js)
 }
 
 static JSValue
+ns_window_mse_open(JSContext *ctx, JSValueConst this_val,
+                   int argc, JSValueConst *argv)
+{
+    (void)this_val; (void)argc; (void)argv;
+    ns_js *js = js_from_ctx(ctx);
+    guint32 id = 0;
+    if (!js) return JS_NewInt32(ctx, 0);
+    do {
+        if (!ns_security_csprng_fill(&id, sizeof id))
+            return JS_ThrowInternalError(ctx, "no random numbers available");
+        id &= G_MAXINT32;
+    } while (!id || g_hash_table_contains(js->mse_owners, GUINT_TO_POINTER(id)));
+    g_hash_table_insert(js->mse_owners, GUINT_TO_POINTER(id), ctx);
+    return JS_NewInt32(ctx, (int32_t)id);
+}
+
+static guint32
+ns_mse_id_arg(ns_js *js, JSContext *ctx, JSValueConst value)
+{
+    guint32 id = 0;
+    if (JS_ToUint32(ctx, &id, value)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return 0;
+    }
+    return g_hash_table_lookup(js->mse_owners, GUINT_TO_POINTER(id)) == ctx
+        ? id : 0;
+}
+
+static JSValue
 ns_window_mse_append(JSContext *ctx, JSValueConst this_val,
                      int argc, JSValueConst *argv)
 {
     (void)this_val;
     ns_js *js = js_from_ctx(ctx);
     if (!js || !js->mse_cb || argc < 3) return JS_FALSE;
-    guint32 id = 0;
-    JS_ToUint32(ctx, &id, argv[0]);
+    guint32 id = ns_mse_id_arg(js, ctx, argv[0]);
     const char *kind_s = JS_ToCString(ctx, argv[1]);
     char kind = kind_s && kind_s[0] == 'a' ? 'a' : 'v';
     if (kind_s) JS_FreeCString(ctx, kind_s);
@@ -83560,8 +83600,7 @@ ns_window_mse_eos(JSContext *ctx, JSValueConst this_val,
     (void)this_val;
     ns_js *js = js_from_ctx(ctx);
     if (!js || !js->mse_cb || argc < 1) return JS_FALSE;
-    guint32 id = 0;
-    JS_ToUint32(ctx, &id, argv[0]);
+    guint32 id = ns_mse_id_arg(js, ctx, argv[0]);
     if (!id) return JS_FALSE;
     js->mse_cb(id, 'v', NULL, 0, TRUE, js->mse_user_data);
     return JS_TRUE;
@@ -83617,8 +83656,7 @@ ns_mse_buffered_query(JSContext *ctx, int argc, JSValueConst *argv,
 {
     ns_js *js = js_from_ctx(ctx);
     if (!js || !js->mse_buffered_cb || argc < 2) return 0.0;
-    guint32 id = 0;
-    JS_ToUint32(ctx, &id, argv[0]);
+    guint32 id = ns_mse_id_arg(js, ctx, argv[0]);
     const char *kind_s = JS_ToCString(ctx, argv[1]);
     char kind = kind_s && kind_s[0] == 'a' ? 'a' : 'v';
     if (kind_s) JS_FreeCString(ctx, kind_s);
@@ -83655,9 +83693,8 @@ ns_window_mse_remove(JSContext *ctx, JSValueConst this_val,
     (void)this_val;
     ns_js *js = js_from_ctx(ctx);
     if (!js || !js->mse_remove_cb || argc < 4) return JS_FALSE;
-    guint32 id = 0;
+    guint32 id = ns_mse_id_arg(js, ctx, argv[0]);
     double start = 0.0, end = 0.0;
-    JS_ToUint32(ctx, &id, argv[0]);
     const char *kind_s = JS_ToCString(ctx, argv[1]);
     char kind = kind_s && kind_s[0] == 'a' ? 'a' : 'v';
     if (kind_s) JS_FreeCString(ctx, kind_s);
@@ -83675,8 +83712,7 @@ ns_window_mse_bytes(JSContext *ctx, JSValueConst this_val,
     (void)this_val;
     ns_js *js = js_from_ctx(ctx);
     if (!js || !js->mse_bytes_cb || argc < 2) return JS_NewFloat64(ctx, -1.0);
-    guint32 id = 0;
-    JS_ToUint32(ctx, &id, argv[0]);
+    guint32 id = ns_mse_id_arg(js, ctx, argv[0]);
     const char *kind_s = JS_ToCString(ctx, argv[1]);
     char kind = kind_s && kind_s[0] == 'a' ? 'a' : 'v';
     if (kind_s) JS_FreeCString(ctx, kind_s);
