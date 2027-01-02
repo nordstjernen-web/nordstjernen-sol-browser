@@ -75,6 +75,9 @@ Changelog:
   a frame from the same site followed the policy of the page around it. Linked
   style sheets of a frame follow only the policy of the frame too, and accept
   the nonce it names.
+* Security: a page that may use the microphone can no longer freeze its tab
+  by asking for the sound spectrum in a very large array. At most 8192
+  values are calculated and the rest of the array is set to zero.
 * WebRTC: in a call where sixteen people have already been heard, a new
   speaker takes the place of one who has been silent for five seconds.
   Everyone after the sixteenth used to stay silent until the end of the
