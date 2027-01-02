@@ -130,6 +130,9 @@ Changelog:
 * `structuredClone()` and `postMessage()` copy every object that a getter, a
   `Map` or a `DOMRect` hands out for the copy. When such an object was freed
   and the next one got the same address, the first one was sent in its place.
+* Security: message ports that wait in the queue of another port, which waits
+  in the queue of a third, and so on, are sent to a worker down to a depth of
+  512. There was no limit, and a page could crash its own process.
 
 1.0.63:
 ======

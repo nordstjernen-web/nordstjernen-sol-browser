@@ -30356,6 +30356,7 @@ typedef struct ns_worker_message {
     guint64        *xfer_ids;
     guint           n_xfer;
     GPtrArray      *followups;
+    guint           depth;
     GPtrArray      *shared_buffers;
 } ns_worker_message;
 
@@ -30729,7 +30730,7 @@ ns_worker_ship_port_queue(JSContext *ctx, JSValueConst port,
                           JSValueConst bridge_worker)
 {
     JSValue q = JS_GetPropertyStr(ctx, port, "_queue");
-    if (JS_IsArray(q)) {
+    if (msg->depth < NS_SC_MAX_DEPTH && JS_IsArray(q)) {
         uint32_t qlen = ns_js_array_length(ctx, q);
         for (uint32_t j = 0; j < qlen; j++) {
             JSValue qi = JS_GetPropertyUint32(ctx, q, j);
@@ -30747,6 +30748,7 @@ ns_worker_ship_port_queue(JSContext *ctx, JSValueConst port,
                                                           queued_ports);
             if (!fm) JS_FreeValue(ctx, JS_GetException(ctx));
             if (fm) {
+                fm->depth = msg->depth + 1;
                 JSValueConst queued_args[2] = { qi, queued_ports };
                 ns_worker_walk_transfers(ctx, 2, queued_args, TRUE, NULL, fm,
                                          bridge_worker);
