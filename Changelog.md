@@ -75,6 +75,45 @@ Changelog:
   a frame from the same site followed the policy of the page around it. Linked
   style sheets of a frame follow only the policy of the frame too, and accept
   the nonce it names.
+* WebRTC: a video packet that arrives twice, ahead of a missing one, is kept
+  once. The second copy used to take up room in the waiting list until
+  the list overflowed and the picture froze until the next key frame.
+* Security: a page that may use the microphone can no longer freeze its tab
+  by asking for the sound spectrum in a very large array. At most 8192
+  values are calculated and the rest of the array is set to zero.
+* WebRTC: in a call where sixteen people have already been heard, a new
+  speaker takes the place of one who has been silent for five seconds.
+  Everyone after the sixteenth used to stay silent until the end of the
+  call.
+* Documentation: `docs/webrtc.md` says that WebRTC does not use the
+  configured proxy.
+* Camera: when a page and a frame from another site ask for the camera at
+  the same time, both requests get an answer, and the answer to the frame is
+  not taken for the page's. The later request used to replace the earlier
+  one, which then waited for good.
+* Camera: a frame that asks for the camera or microphone is told the answer.
+  Only the page itself was told, so the frame waited for good.
+* Security: the other side of a WebRTC connection can have at most 256 data
+  channels and tracks waiting for the page. There was no limit while the
+  page was busy.
+* WebRTC: a data channel can no longer be used where a call track is
+  expected, nor a track as a data channel.
+* Security: WebRTC video checks the picture size of a key frame before
+  decoding it. A picture of more than 4096 pixels a side was thrown away
+  only after the decoder had set aside memory for it, several hundred
+  megabytes at the largest size.
+* Security: leaving a page that uses the camera or microphone, or has a
+  WebRTC connection open, closes the page. It was kept for the Back button
+  with everything running, so a call could go on for up to two minutes
+  after the user had left it.
+* Security: taking back a site's camera and microphone permission turns the
+  devices off and stops them in calls, whatever the page does. The browser
+  asked a script function of the page to stop the tracks, which the page
+  could replace and which did not reach its frames.
+* Security: when a page and a frame from another site both use the camera or
+  microphone, taking back the permission of one releases what that site
+  held and stops its camera picture. Its share stayed open as long as the
+  other site was allowed.
 
 1.0.63:
 ======

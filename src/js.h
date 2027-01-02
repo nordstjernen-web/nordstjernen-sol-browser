@@ -156,6 +156,9 @@ void   ns_js_set_capability_state(int capability, const char *origin, int state)
 void   ns_js_clear_capability_states(void);
 void   ns_js_capability_resume(ns_js *js, int capability, gboolean allow);
 char  *ns_js_take_pending_capabilities(void);
+void   ns_js_media_answer(ns_js *js, const char *origin, gboolean allow);
+void   ns_js_media_revoke(ns_js *js, const char *origin);
+gboolean ns_js_media_in_use(const ns_js *js);
 void   ns_js_set_opener(ns_js *js, const char *token, const char *origin);
 gboolean ns_js_popup_pending(void);
 char  *ns_js_popup_take_outbox(void);

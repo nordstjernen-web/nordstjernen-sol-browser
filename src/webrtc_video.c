@@ -273,12 +273,23 @@ ns_rtc_video_report(ns_rtc_video_sink *sink)
     rtcSendMessage(sink->track, (const char *)buf, sizeof buf);
 }
 
+static gboolean
+ns_rtc_video_key_size_ok(const guint8 *data, guint len)
+{
+    vpx_codec_stream_info_t info = { .sz = sizeof info };
+    return vpx_codec_peek_stream_info(vpx_codec_vp8_dx(), data, len, &info) ==
+               VPX_CODEC_OK &&
+           info.w > 0 && info.h > 0 &&
+           info.w <= NS_RTC_VIDEO_MAX_SIDE && info.h <= NS_RTC_VIDEO_MAX_SIDE;
+}
+
 static void
 ns_rtc_video_decode(ns_rtc_video *v, ns_rtc_video_sink *sink)
 {
     if (sink->frame->len < 3) return;
     gboolean key = (sink->frame->data[0] & 1) == 0;
-    if (sink->need_key && !key) {
+    if (key ? !ns_rtc_video_key_size_ok(sink->frame->data, sink->frame->len)
+            : sink->need_key) {
         ns_rtc_video_request_key(v, sink);
         return;
     }
@@ -364,6 +375,14 @@ ns_rtc_video_drain(ns_rtc_video *v, ns_rtc_video_sink *sink)
     }
 }
 
+static gboolean
+ns_rtc_video_is_pending(const ns_rtc_video_sink *sink, guint16 seq)
+{
+    for (int i = 0; i < sink->n_pending; i++)
+        if (sink->pending[i].seq == seq) return TRUE;
+    return FALSE;
+}
+
 static void
 ns_rtc_video_packet_in(ns_rtc_video *v, ns_rtc_video_sink *sink, guint16 seq,
                        guint32 timestamp, gboolean marker, const guint8 *payload,
@@ -385,7 +404,7 @@ ns_rtc_video_packet_in(ns_rtc_video *v, ns_rtc_video_sink *sink, guint16 seq,
         ns_rtc_video_consume(v, sink, timestamp, marker, payload, len);
         sink->expected++;
         ns_rtc_video_drain(v, sink);
-    } else if (ahead < 0x8000) {
+    } else if (ahead < 0x8000 && !ns_rtc_video_is_pending(sink, seq)) {
         if (sink->n_pending == NS_RTC_VIDEO_PENDING) {
             g_atomic_int_add(&v->packets_lost, ahead);
             for (int i = 0; i < sink->n_pending; i++) g_free(sink->pending[i].data);

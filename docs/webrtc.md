@@ -109,3 +109,7 @@ ones the library generated.
 Host ICE candidates carry the machine's local addresses, as in every
 browser without mDNS candidate obfuscation. A page can therefore learn
 them by creating a peer connection.
+
+WebRTC traffic does not use the configured proxy: STUN, TURN and media
+packets go straight to the network, so a page and the servers it names
+can learn the address the proxy would hide.

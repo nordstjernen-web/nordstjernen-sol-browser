@@ -14,7 +14,7 @@ static void ns_camera_close(ns_camera *cam);
 
 static GMutex      g_camera_lock;
 static GHashTable *g_camera_decisions;
-static char *g_camera_pending;
+static GQueue g_camera_pending = G_QUEUE_INIT;
 
 void
 ns_camera_info_free(ns_camera_info *info)
@@ -39,8 +39,7 @@ char *
 ns_camera_take_pending_origin(void)
 {
     g_mutex_lock(&g_camera_lock);
-    char *origin = g_camera_pending;
-    g_camera_pending = NULL;
+    char *origin = g_queue_pop_head(&g_camera_pending);
     g_mutex_unlock(&g_camera_lock);
     return origin;
 }
@@ -67,9 +66,13 @@ ns_camera_set_state(const char *origin, int state)
         ns_camera_record_decision(origin, state == NS_CAMERA_ALLOW);
     else if (g_camera_decisions && !was_pending)
         g_hash_table_remove(g_camera_decisions, origin);
-    if (state != NS_CAMERA_ASK && g_camera_pending &&
-        g_strcmp0(g_camera_pending, origin) == 0)
-        g_clear_pointer(&g_camera_pending, g_free);
+    GList *waiting = state != NS_CAMERA_ASK
+        ? g_queue_find_custom(&g_camera_pending, origin, (GCompareFunc)strcmp)
+        : NULL;
+    if (waiting) {
+        g_free(waiting->data);
+        g_queue_delete_link(&g_camera_pending, waiting);
+    }
     g_mutex_unlock(&g_camera_lock);
     return was_pending && state != NS_CAMERA_ASK;
 }
@@ -120,8 +123,7 @@ ns_camera_permission(ns_js *js, const char *realm_url)
 
     g_hash_table_insert(g_camera_decisions, g_strdup(origin),
                         GINT_TO_POINTER(3));
-    g_free(g_camera_pending);
-    g_camera_pending = g_strdup(origin);
+    g_queue_push_tail(&g_camera_pending, g_strdup(origin));
     g_mutex_unlock(&g_camera_lock);
     g_free(origin);
     return -1;

@@ -287,7 +287,11 @@ void
 ns_mic_fill_frequency(guint8 *out, int n)
 {
     if (!out || n <= 0) return;
-    int win = n > NS_MIC_RING / 2 ? NS_MIC_RING : n * 2;
+    if (n > NS_MIC_RING / 2) {
+        memset(out + NS_MIC_RING / 2, 0, (gsize)(n - NS_MIC_RING / 2));
+        n = NS_MIC_RING / 2;
+    }
+    int win = n * 2;
     float snap[NS_MIC_RING];
     g_mutex_lock(&g_mic_lock);
     if (!g_mic_dev) {
