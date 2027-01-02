@@ -396,6 +396,11 @@ ns_ws_handle_frame(ns_ws *ws, const guint8 *data, gsize len,
         char *reason = NULL;
         if (data && len >= 2 && len <= 125) {
             code = (data[0] << 8) | data[1];
+            if (len > 2 &&
+                !g_utf8_validate((const char *)data + 2, len - 2, NULL)) {
+                *bad_utf8 = TRUE;
+                return;
+            }
             if (len > 2)
                 reason = g_strndup((const char *)data + 2, len - 2);
         } else if (data && len == 1) {
