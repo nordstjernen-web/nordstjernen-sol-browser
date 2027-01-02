@@ -21004,6 +21004,8 @@ ns_font_stretch_percents[] = {
 static char *
 ns_computed_font_stretch(const ns_style *s, gboolean as_keyword)
 {
+    const ns_css_value *v = s ? s->values[NS_CSS_FONT_STRETCH] : NULL;
+    if (v && v->kind != NS_CSS_V_KEYWORD && !as_keyword) return NULL;
     const char *kw = ns_style_keyword(s, NS_CSS_FONT_STRETCH);
     if (!kw) kw = "normal";
     for (gsize i = 0; i < G_N_ELEMENTS(ns_font_stretch_percents); i++)
@@ -22112,8 +22114,10 @@ ns_computed_lookup(JSContext *ctx, const ns_node *n, const char *name)
         if (tracks) return tracks;
     }
 
-    if (computed && tracks_id == NS_CSS_FONT_STRETCH)
-        return ns_computed_font_stretch(computed, FALSE);
+    if (computed && tracks_id == NS_CSS_FONT_STRETCH) {
+        char *stretch = ns_computed_font_stretch(computed, FALSE);
+        if (stretch) return stretch;
+    }
     if (computed && tracks_id == NS_CSS_BORDER_SPACING) {
         char *spacing = ns_computed_border_spacing(computed);
         if (spacing) return spacing;
