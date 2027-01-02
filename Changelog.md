@@ -41,6 +41,12 @@ Changelog:
   `Cross-Origin-Resource-Policy: same-origin` or `same-site`. It counted as
   the site its address names. Requests of a `data:` frame inside another
   frame are attributed to that frame and not to the top-level page.
+* Security: a page in a frame has its own Content-Security-Policy applied to
+  its `<style>` elements, its `style` attributes and the files its style sheets
+  `@import`. The policy of a frame from another site was ignored for these, and
+  a frame from the same site followed the policy of the page around it. Linked
+  style sheets of a frame follow only the policy of the frame too, and accept
+  the nonce it names.
 
 1.0.63:
 ======
