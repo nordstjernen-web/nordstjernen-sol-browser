@@ -663,7 +663,7 @@ ns_pango_context_get_metrics (NsPangoContext               *context,
   sample_str = ns_pango_language_get_sample_string (language);
   text_len = strlen (sample_str);
   items = ns_pango_itemize_with_font (context, context->base_dir,
-                                   sample_str, 0, text_len,
+                                   sample_str, 0, 0, text_len,
                                    NULL, NULL,
                                    desc);
 

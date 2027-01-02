@@ -1825,19 +1825,20 @@ ns_pango_attr_list_insert_internal (NsPangoAttrList  *list,
     }
   else
     {
-      guint i, p;
+      guint low = 0, high = list->attributes->len;
 
-      for (i = 0, p = list->attributes->len; i < p; i++)
+      while (low < high)
         {
-          NsPangoAttribute *cur = g_ptr_array_index (list->attributes, i);
+          guint mid = low + (high - low) / 2;
+          NsPangoAttribute *cur = g_ptr_array_index (list->attributes, mid);
 
           if (cur->start_index > start_index ||
               (before && cur->start_index == start_index))
-            {
-              g_ptr_array_insert (list->attributes, i, attr);
-              break;
-            }
+            high = mid;
+          else
+            low = mid + 1;
         }
+      g_ptr_array_insert (list->attributes, low, attr);
     }
 }
 
@@ -2033,25 +2034,25 @@ ns_pango_attr_list_filter (NsPangoAttrList       *list,
   if (!list->attributes || list->attributes->len == 0)
     return NULL;
 
-  for (i = 0, p = list->attributes->len; i < p; i++)
+  for (i = 0, p = 0; i < list->attributes->len; i++)
     {
       NsPangoAttribute *tmp_attr = g_ptr_array_index (list->attributes, i);
 
-      if ((*func) (tmp_attr, data))
+      if (!(*func) (tmp_attr, data))
         {
-          g_ptr_array_remove_index (list->attributes, i);
-          i--; /* Need to look at this index again */
-          p--;
-
-          if (G_UNLIKELY (!new))
-            {
-              new = ns_pango_attr_list_new ();
-              new->attributes = g_ptr_array_new ();
-            }
-
-          g_ptr_array_add (new->attributes, tmp_attr);
+          list->attributes->pdata[p++] = tmp_attr;
+          continue;
         }
+
+      if (G_UNLIKELY (!new))
+        {
+          new = ns_pango_attr_list_new ();
+          new->attributes = g_ptr_array_new ();
+        }
+
+      g_ptr_array_add (new->attributes, tmp_attr);
     }
+  g_ptr_array_set_size (list->attributes, p);
 
   return new;
 }

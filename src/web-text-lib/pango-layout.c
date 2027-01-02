@@ -4502,6 +4502,66 @@ apply_attributes_to_runs (NsPangoLayout   *layout,
     }
 }
 
+typedef struct
+{
+  NsPangoAttrList *list;
+  NsPangoAttrList  view;
+  guint            next;
+} AttrWindow;
+
+static void
+attr_window_init (AttrWindow      *window,
+                  NsPangoAttrList *list)
+{
+  window->list = list;
+  window->next = 0;
+  _ns_pango_attr_list_init (&window->view);
+}
+
+static void
+attr_window_clear (AttrWindow *window)
+{
+  if (window->view.attributes)
+    g_ptr_array_free (window->view.attributes, TRUE);
+}
+
+static NsPangoAttrList *
+attr_window_move (AttrWindow *window,
+                  guint       start,
+                  guint       end)
+{
+  GPtrArray *all = window->list ? window->list->attributes : NULL;
+  GPtrArray *active = window->view.attributes;
+  guint kept = 0;
+
+  if (!all)
+    return NULL;
+
+  if (!active)
+    active = window->view.attributes = g_ptr_array_new ();
+
+  for (guint i = 0; i < active->len; i++)
+    {
+      NsPangoAttribute *attr = g_ptr_array_index (active, i);
+
+      if (attr->end_index > start)
+        active->pdata[kept++] = attr;
+    }
+  g_ptr_array_set_size (active, kept);
+
+  for (; window->next < all->len; window->next++)
+    {
+      NsPangoAttribute *attr = g_ptr_array_index (all, window->next);
+
+      if (attr->start_index >= end)
+        break;
+      if (attr->end_index > start)
+        g_ptr_array_add (active, attr);
+    }
+
+  return active->len ? &window->view : NULL;
+}
+
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 
@@ -4515,7 +4575,7 @@ ns_pango_layout_check_lines (NsPangoLayout *layout)
   NsPangoAttrList *itemize_attrs;
   NsPangoAttrList *shape_attrs;
   NsPangoAttrList *glue_attrs = NULL;
-  NsPangoAttrIterator iter;
+  AttrWindow itemize_window, shape_window, glue_window;
   NsPangoDirection prev_base_dir = NS_PANGO_DIRECTION_NEUTRAL;
   NsPangoDirection base_dir = NS_PANGO_DIRECTION_NEUTRAL;
   ParaBreakState state;
@@ -4539,9 +4599,6 @@ ns_pango_layout_check_lines (NsPangoLayout *layout)
       glue_attrs = ns_pango_attr_list_filter (attrs, is_break_glue, NULL);
       shape_attrs = ns_pango_attr_list_filter (attrs, affects_break_or_shape, NULL);
       itemize_attrs = ns_pango_attr_list_filter (attrs, affects_itemization, NULL);
-
-      if (itemize_attrs)
-        _ns_pango_attr_list_get_iterator (itemize_attrs, &iter);
     }
   else
     {
@@ -4549,6 +4606,10 @@ ns_pango_layout_check_lines (NsPangoLayout *layout)
       shape_attrs = NULL;
       itemize_attrs = NULL;
     }
+
+  attr_window_init (&itemize_window, itemize_attrs);
+  attr_window_init (&shape_window, shape_attrs);
+  attr_window_init (&glue_window, glue_attrs);
 
   if (!layout->log_attrs)
     {
@@ -4599,6 +4660,8 @@ ns_pango_layout_check_lines (NsPangoLayout *layout)
       int delim_len;
       const char *end;
       int delimiter_index, next_para_index;
+      int para_start, para_end;
+      NsPangoAttrList *para_shape_attrs;
 
       if (layout->single_paragraph)
         {
@@ -4639,25 +4702,30 @@ ns_pango_layout_check_lines (NsPangoLayout *layout)
       g_assert (delim_len < 4); /* PS is 3 bytes */
       g_assert (delim_len >= 0);
 
+      para_start = start - layout->text;
+      para_end = para_start + next_para_index;
+      para_shape_attrs = attr_window_move (&shape_window, para_start, para_end);
+
       state.attrs = itemize_attrs;
       state.items = ns_pango_itemize_with_font (layout->context,
                                              base_dir,
                                              layout->text,
-                                             start - layout->text,
+                                             para_start,
+                                             start_offset,
                                              end - start,
-                                             itemize_attrs,
-                                             itemize_attrs ? &iter : NULL,
+                                             attr_window_move (&itemize_window, para_start, para_end),
+                                             NULL,
                                              NULL);
 
-      apply_attributes_to_items (state.items, shape_attrs);
+      apply_attributes_to_items (state.items, para_shape_attrs);
 
       if (need_log_attrs)
         get_items_log_attrs (layout->text,
                              start - layout->text,
                              delimiter_index + delim_len,
                              state.items,
-                             glue_attrs,
-                             shape_attrs,
+                             attr_window_move (&glue_window, para_start, para_end),
+                             para_shape_attrs,
                              layout->log_attrs + start_offset,
                              layout->n_chars + 1 - start_offset);
 
@@ -4727,12 +4795,11 @@ ns_pango_layout_check_lines (NsPangoLayout *layout)
   if (state.has_emphasis)
     ns_pango_layout_add_emphasis_room (layout);
 
-  if (itemize_attrs)
-    {
-      ns_pango_attr_list_unref (itemize_attrs);
-      _ns_pango_attr_iterator_destroy (&iter);
-    }
+  attr_window_clear (&itemize_window);
+  attr_window_clear (&shape_window);
+  attr_window_clear (&glue_window);
 
+  ns_pango_attr_list_unref (itemize_attrs);
   ns_pango_attr_list_unref (glue_attrs);
   ns_pango_attr_list_unref (shape_attrs);
   ns_pango_attr_list_unref (attrs);
